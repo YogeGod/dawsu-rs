@@ -9,8 +9,7 @@ use crate::browser_preview::{PreviewAction, PreviewFooterState};
 use crate::browser_table::{TableEvent, TableRow, TableState};
 use dawsu_application::desktop_services::SampleFingerprintCache;
 use dawsu_application::media_pool::{
-    AudioCodec, AudioFileMetadata, MediaLocation, MediaPoolCache, MediaSampleEntry,
-    resolve_importable_sample, resolve_location_root, resolve_media_path,
+    AudioCodec, AudioFileMetadata, MediaLocation, MediaPoolCache, MediaSampleEntry, resolve_importable_sample, resolve_location_root, resolve_media_path,
 };
 use dawsu_application::media_pool_query::{MediaQuery, query_media_pool};
 use dawsu_application::{Application, view::SceneSnapshot};
@@ -50,16 +49,9 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
     }
     let lane = key.to_string();
     if drag.library {
-        return drag.root.clone().map(|root| SampleDrop::Library {
-            lane,
-            root,
-            path: drag.path.clone(),
-        });
+        return drag.root.clone().map(|root| SampleDrop::Library { lane, root, path: drag.path.clone() });
     }
-    Some(SampleDrop::Mapset {
-        lane,
-        path: drag.path.clone(),
-    })
+    Some(SampleDrop::Mapset { lane, path: drag.path.clone() })
 }
 
 /// Applies a validated `SampleDrop` onto a target timeline lane, enforcing allowlisted roots,
@@ -85,14 +77,7 @@ pub fn compare_entries((a, a_folder): (&str, bool), (b, b_folder): (&str, bool))
     b_folder
         .cmp(&a_folder)
         .then_with(|| fold(a).cmp(&fold(b)))
-        .then_with(|| {
-            a.chars()
-                .zip(b.chars())
-                .find(|(x, y)| x != y)
-                .map_or(a.len().cmp(&b.len()), |(x, y)| {
-                    x.is_uppercase().cmp(&y.is_uppercase())
-                })
-        })
+        .then_with(|| a.chars().zip(b.chars()).find(|(x, y)| x != y).map_or(a.len().cmp(&b.len()), |(x, y)| x.is_uppercase().cmp(&y.is_uppercase())))
 }
 
 /// The map folder's active lane samples: each lane's sample file once, with the first lane row.
@@ -123,12 +108,7 @@ pub fn outline_bars(peaks: &[f64]) -> Vec<(f64, f64, f64, f64)> {
         .enumerate()
         .map(|(index, peak)| {
             let height = peak.clamp(0.04, 1.0);
-            (
-                index as f64 + 0.15,
-                ((1.0 - height) / 2.0 * 1000.0 + 0.5).floor() / 1000.0,
-                0.7,
-                height,
-            )
+            (index as f64 + 0.15, ((1.0 - height) / 2.0 * 1000.0 + 0.5).floor() / 1000.0, 0.7, height)
         })
         .collect()
 }
@@ -165,31 +145,18 @@ impl Browser {
     }
 }
 
-pub fn show(
-    ui: &mut egui::Ui,
-    app: &mut Application,
-    scene: Option<&SceneSnapshot>,
-    state: &mut Browser,
-) {
+pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
     let p = crate::theme::palette();
     ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
     ui.add_space(6.0);
 
     // Ensure caches live under `app.data_root()` so headless tests stay isolated in scratch dirs.
     let data_root = app.data_root().to_path_buf();
-    let pool_cache = state
-        .pool_cache
-        .get_or_insert_with(|| MediaPoolCache::new(data_root.join("media-pool")))
-        .clone();
-    let fingerprints = state
-        .fingerprints
-        .get_or_insert_with(|| SampleFingerprintCache::new(data_root.join("sample-fingerprints")))
-        .clone();
+    let pool_cache = state.pool_cache.get_or_insert_with(|| MediaPoolCache::new(data_root.join("media-pool"))).clone();
+    let fingerprints = state.fingerprints.get_or_insert_with(|| SampleFingerprintCache::new(data_root.join("sample-fingerprints"))).clone();
 
     // Auto-invalidate mapset folder cache when difficulty opens, reloads, or saves.
-    let current_map_stamp = app
-        .document()
-        .map(|d| (d.path.clone(), app.document_generation()));
+    let current_map_stamp = app.document().map(|d| (d.path.clone(), app.document_generation()));
     if state.last_mapset_stamp != current_map_stamp {
         if let Some((old_path, _)) = &state.last_mapset_stamp
             && let Some(old_dir) = old_path.parent()
@@ -228,12 +195,7 @@ pub fn show(
             if snap.scanning {
                 ui.ctx().request_repaint_after(Duration::from_millis(150));
             }
-            let (entries, lane_map) = build_location_entries(
-                app,
-                scene,
-                &state.location,
-                snap.index.as_deref().map(|i| i.entries()).unwrap_or(&[]),
-            );
+            let (entries, lane_map) = build_location_entries(app, scene, &state.location, snap.index.as_deref().map(|i| i.entries()).unwrap_or(&[]));
             (entries, lane_map, snap.scanning, snap.scanned_count, snap.error)
         }
         None => (Vec::new(), HashMap::new(), false, 0, None),
@@ -252,9 +214,7 @@ pub fn show(
         (None, false)
     };
 
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i128);
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i128);
     let result = query_media_pool(&merged_entries, &state.query, fp_index.as_deref(), now_ms);
 
     let is_external = !matches!(state.location, MediaLocation::Mapset);
@@ -263,11 +223,7 @@ pub fn show(
         .iter()
         .map(|row| {
             let e = &merged_entries[row.entry_index];
-            let drag = SampleDrag {
-                path: e.rel_path.clone(),
-                library: is_external,
-                root: is_external.then(|| active_root.clone()).flatten(),
-            };
+            let drag = SampleDrag { path: e.rel_path.clone(), library: is_external, root: is_external.then(|| active_root.clone()).flatten() };
             TableRow {
                 key: &e.rel_path,
                 name: &e.file_name,
@@ -333,11 +289,7 @@ pub fn show(
             },
         );
         if scanning {
-            ui.label(
-                RichText::new(format!("Indexing… ({scanned_count})"))
-                    .size(10.0)
-                    .color(p.muted),
-            );
+            ui.label(RichText::new(format!("Indexing… ({scanned_count})")).size(10.0).color(p.muted));
         }
     }
 
@@ -362,10 +314,7 @@ pub fn show(
     }
 
     // 6. Docked bottom Previewer card
-    let selected_entry = state
-        .selected_key
-        .as_deref()
-        .and_then(|k| merged_entries.iter().find(|e| e.rel_path == k));
+    let selected_entry = state.selected_key.as_deref().and_then(|k| merged_entries.iter().find(|e| e.rel_path == k));
     let selected_is_flac = selected_entry.is_some_and(|e| e.codec == AudioCodec::Flac);
     let busy = app.is_busy();
     let has_map = app.document().is_some();
@@ -377,17 +326,10 @@ pub fn show(
             None => sound.name,
         }
     });
-    let select_tooltip = target_title
-        .as_ref()
-        .map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
-    let can_select = has_map
-        && target_title.is_some()
-        && state.selected_key.is_some();
+    let select_tooltip = target_title.as_ref().map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
+    let can_select = has_map && target_title.is_some() && state.selected_key.is_some();
     let can_import = !busy && has_map && state.selected_key.is_some();
-    let preview_snap = state
-        .selected_key
-        .as_deref()
-        .and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
+    let preview_snap = state.selected_key.as_deref().and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
 
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
         ui.add_space(6.0);
@@ -414,12 +356,7 @@ pub fn show(
                 }
                 PreviewAction::ToggleSimilar => {
                     if let Some(key) = state.selected_key.clone() {
-                        state.query.similar_to = if state.query.similar_to.as_deref() == Some(&key)
-                        {
-                            None
-                        } else {
-                            Some(key)
-                        };
+                        state.query.similar_to = if state.query.similar_to.as_deref() == Some(&key) { None } else { Some(key) };
                     }
                 }
                 PreviewAction::Select => {
@@ -428,10 +365,8 @@ pub fn show(
                     }
                 }
                 PreviewAction::Import => {
-                    if let (Some(key), Some(map)) =
-                        (state.selected_key.clone(), app.document().map(|d| d.path.clone()))
-                        && let Err(err) = resolve_importable_sample(app, &state.location, &key)
-                            .and_then(|path| app.add_lane_from_file(&map, &path).map(|_| ()))
+                    if let (Some(key), Some(map)) = (state.selected_key.clone(), app.document().map(|d| d.path.clone()))
+                        && let Err(err) = resolve_importable_sample(app, &state.location, &key).and_then(|path| app.add_lane_from_file(&map, &path).map(|_| ()))
                     {
                         app.set_error(Some(err));
                     }
@@ -452,39 +387,21 @@ fn build_location_entries(
         return (disk_entries.to_vec(), lane_rows);
     }
 
-    let song_audio = app
-        .document()
-        .and_then(|d| d.file.general("AudioFilename"))
-        .map(|s| s.replace('\\', "/"));
+    let song_audio = app.document().and_then(|d| d.file.general("AudioFilename")).map(|s| s.replace('\\', "/"));
 
-    let mut entries: Vec<MediaSampleEntry> = disk_entries
-        .iter()
-        .filter(|e| {
-            !song_audio
-                .as_deref()
-                .is_some_and(|song| e.rel_path.eq_ignore_ascii_case(song))
-        })
-        .cloned()
-        .collect();
+    let mut entries: Vec<MediaSampleEntry> =
+        disk_entries.iter().filter(|e| !song_audio.as_deref().is_some_and(|song| e.rel_path.eq_ignore_ascii_case(song))).cloned().collect();
 
     if let Some(scene) = scene {
         for (sample, row) in mapset_samples(scene) {
             lane_rows.insert(sample.clone(), row);
             if !entries.iter().any(|e| e.rel_path == sample) {
                 // Merge unsaved `document.pending` samples staged in RAM before Save.
-                let clip = app
-                    .document()
-                    .and_then(|d| d.composer.lanes.get(row))
-                    .and_then(|id| app.lane_clip(id));
+                let clip = app.document().and_then(|d| d.composer.lanes.get(row)).and_then(|id| app.lane_clip(id));
                 let file_name = sample.rsplit('/').next().unwrap_or(&sample).to_string();
                 let codec = AudioCodec::from_path(Path::new(&sample)).unwrap_or(AudioCodec::Wav);
-                let (duration_ms, sample_rate, channels) = clip.map_or((0.0, 0, 0), |c| {
-                    (
-                        c.duration_ms(),
-                        c.sample_rate,
-                        u16::try_from(c.channels).unwrap_or(u16::MAX),
-                    )
-                });
+                let (duration_ms, sample_rate, channels) =
+                    clip.map_or((0.0, 0, 0), |c| (c.duration_ms(), c.sample_rate, u16::try_from(c.channels).unwrap_or(u16::MAX)));
                 entries.push(MediaSampleEntry {
                     rel_path: sample,
                     file_name,
@@ -502,12 +419,7 @@ fn build_location_entries(
     (entries, lane_rows)
 }
 
-fn trigger_preview(
-    app: &mut Application,
-    active_root: &Option<PathBuf>,
-    row: &TableRow<'_>,
-    auto_play: bool,
-) {
+fn trigger_preview(app: &mut Application, active_root: &Option<PathBuf>, row: &TableRow<'_>, auto_play: bool) {
     let meta = Some(AudioFileMetadata {
         duration_ms: row.duration_ms,
         sample_rate: row.sample_rate,
@@ -516,48 +428,26 @@ fn trigger_preview(
         codec: row.codec,
     });
     if let Some(lane_row) = row.lane_row {
-        app.request_media_preview_lane(
-            row.key.to_string(),
-            row.name.to_string(),
-            lane_row,
-            meta,
-            auto_play,
-        );
+        app.request_media_preview_lane(row.key.to_string(), row.name.to_string(), lane_row, meta, auto_play);
         return;
     }
     if let Some(root) = active_root {
         match resolve_media_path(root, row.key) {
-            Ok(path) => app.request_media_preview_file(
-                row.key.to_string(),
-                row.name.to_string(),
-                path,
-                meta,
-                auto_play,
-            ),
+            Ok(path) => app.request_media_preview_file(row.key.to_string(), row.name.to_string(), path, meta, auto_play),
             Err(err) => app.set_error(Some(err)),
         }
     }
 }
 
-fn assign_selected_to_active_lane(
-    app: &mut Application,
-    scene: Option<&SceneSnapshot>,
-    location: &MediaLocation,
-    rel_key: &str,
-) {
+fn assign_selected_to_active_lane(app: &mut Application, scene: Option<&SceneSnapshot>, location: &MediaLocation, rel_key: &str) {
     let Some(map) = app.document().map(|d| d.path.clone()) else {
         return;
     };
-    let Some(lane_key) = scene
-        .and_then(|s| s.lanes.get(app.active_lane()))
-        .filter(|l| l.can_replace)
-        .map(|l| l.source_key.clone())
-    else {
+    let Some(lane_key) = scene.and_then(|s| s.lanes.get(app.active_lane())).filter(|l| l.can_replace).map(|l| l.source_key.clone()) else {
         return;
     };
-    let assigned = resolve_importable_sample(app, location, rel_key).and_then(|canonical| {
-        dawsu_application::presentation::assign_sample(app, &map, &lane_key, canonical, false)
-    });
+    let assigned = resolve_importable_sample(app, location, rel_key)
+        .and_then(|canonical| dawsu_application::presentation::assign_sample(app, &map, &lane_key, canonical, false));
     if let Err(err) = assigned {
         app.set_error(Some(err));
     }
@@ -579,14 +469,7 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .iter()
-                .map(|b| {
-                    (
-                        b["x"].as_f64().unwrap(),
-                        b["y"].as_f64().unwrap(),
-                        b["width"].as_f64().unwrap(),
-                        b["height"].as_f64().unwrap(),
-                    )
-                })
+                .map(|b| (b["x"].as_f64().unwrap(), b["y"].as_f64().unwrap(), b["width"].as_f64().unwrap(), b["height"].as_f64().unwrap()))
                 .collect();
             assert_eq!(outline_bars(&peaks), want, "{x}");
         }
@@ -597,32 +480,14 @@ mod tests {
     fn a_dropped_sample_replaces_the_lane_s_sample() {
         let lane = Some(("file:kick.wav", true));
         let mapset = SampleDrag { path: "drums/snare.wav".into(), library: false, root: None };
-        assert_eq!(
-            drop_action(&mapset, lane),
-            Some(SampleDrop::Mapset {
-                lane: "file:kick.wav".into(),
-                path: "drums/snare.wav".into()
-            })
-        );
-        let library = SampleDrag {
-            path: "kits/clap.wav".into(),
-            library: true,
-            root: Some("E:/lib".into()),
-        };
+        assert_eq!(drop_action(&mapset, lane), Some(SampleDrop::Mapset { lane: "file:kick.wav".into(), path: "drums/snare.wav".into() }));
+        let library = SampleDrag { path: "kits/clap.wav".into(), library: true, root: Some("E:/lib".into()) };
         assert_eq!(
             drop_action(&library, lane),
-            Some(SampleDrop::Library {
-                lane: "file:kick.wav".into(),
-                root: "E:/lib".into(),
-                path: "kits/clap.wav".into()
-            })
+            Some(SampleDrop::Library { lane: "file:kick.wav".into(), root: "E:/lib".into(), path: "kits/clap.wav".into() })
         );
         let a = SampleDrag { path: "a.wav".into(), library: false, root: None };
-        assert_eq!(
-            drop_action(&a, Some(("file:kick.wav", false))),
-            None,
-            "a slider-body lane keeps its sample"
-        );
+        assert_eq!(drop_action(&a, Some(("file:kick.wav", false))), None, "a slider-body lane keeps its sample");
         assert_eq!(drop_action(&a, None), None, "no lane under the drop");
         assert_eq!(drop_action(&SampleDrag { library: true, ..a }, lane), None);
     }
@@ -632,10 +497,26 @@ mod tests {
     #[test]
     fn entries_sort_as_the_js_does() {
         let want = [
-            "Drums", "hats", "sfx", "(old) clap.wav", "808 kick.wav", "a.wav", "B.wav",
-            "drum-hitnormal10.wav", "drum-hitnormal2.wav", "kick 2.wav", "kick.wav", "Kick.wav",
-            "normal-hitwhistle.wav", "Normal-hitwhistle.wav", "sfx/boom.wav", "Snare.ogg",
-            "snare.wav", "soft-hitclap.wav", "soft-hitclap2.wav", "zz.mp3",
+            "Drums",
+            "hats",
+            "sfx",
+            "(old) clap.wav",
+            "808 kick.wav",
+            "a.wav",
+            "B.wav",
+            "drum-hitnormal10.wav",
+            "drum-hitnormal2.wav",
+            "kick 2.wav",
+            "kick.wav",
+            "Kick.wav",
+            "normal-hitwhistle.wav",
+            "Normal-hitwhistle.wav",
+            "sfx/boom.wav",
+            "Snare.ogg",
+            "snare.wav",
+            "soft-hitclap.wav",
+            "soft-hitclap2.wav",
+            "zz.mp3",
         ];
         let folder = |n: &str| ["Drums", "hats", "sfx"].contains(&n);
         let mut got: Vec<&str> = want.to_vec();

@@ -28,9 +28,9 @@ pub mod volume_envelope;
 pub mod volume_group;
 pub mod volume_raster;
 
-pub use compile::{compile, Compiled, Placement, ProblemKind, SaveProblem};
+pub use compile::{Compiled, Placement, ProblemKind, SaveProblem, compile};
 pub use cues::{cue_list, cue_list_filtered};
-pub use decompile::{decompile, Decompiled};
+pub use decompile::{Decompiled, decompile};
 pub use error::Error;
 pub use model::{BodyState, Hitsounds, Lane, LaneSource, Moment, MomentId, ObjectId, Place, SliderBody};
-pub use verify::{verify_compiled_osu, verify_envelope_preserved, VerificationMismatch};
+pub use verify::{VerificationMismatch, verify_compiled_osu, verify_envelope_preserved};

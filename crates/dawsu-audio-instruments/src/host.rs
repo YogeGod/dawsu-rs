@@ -137,25 +137,17 @@ fn default_sample_rate_hz() -> u32 {
 impl Vst3HostConfig {
     /// Effective sample rate in Hz (falls back to `44_100` when unset or zero).
     pub fn effective_sample_rate_hz(&self) -> u32 {
-        if self.sample_rate_hz > 0 {
-            self.sample_rate_hz
-        } else {
-            44_100
-        }
+        if self.sample_rate_hz > 0 { self.sample_rate_hz } else { 44_100 }
     }
 
     /// Builds the CLI argument list passed to `dawsu_vst3_host`.
     pub fn args(&self) -> Vec<String> {
-        let mut args = vec![
-            "--host".to_string(),
-            self.shm_name.clone(),
-            self.parent_pid.to_string(),
-            self.plugin_path.to_string_lossy().into_owned(),
-        ];
+        let mut args = vec!["--host".to_string(), self.shm_name.clone(), self.parent_pid.to_string(), self.plugin_path.to_string_lossy().into_owned()];
         if let Some(uid) = &self.plugin_uid
-            && !uid.is_empty() {
-                args.push(uid.clone());
-            }
+            && !uid.is_empty()
+        {
+            args.push(uid.clone());
+        }
         if self.offline {
             args.push("--offline".to_string());
         }
@@ -223,11 +215,7 @@ impl HostCommand {
             Self::SetBypass(on) => format!("{id}\tSET_BYPASS\t{}", u8::from(*on)),
             Self::NoteNames => format!("{id}\tNOTENAMES"),
             Self::Render(req) => {
-                let events: Vec<String> = req
-                    .events
-                    .iter()
-                    .map(|e| format!("{}:{}:{}:{}", e.frame, e.status, e.data1, e.data2))
-                    .collect();
+                let events: Vec<String> = req.events.iter().map(|e| format!("{}:{}:{}:{}", e.frame, e.status, e.data1, e.data2)).collect();
                 format!(
                     "{id}\tRENDER\t{}\t{}\t{}\t{}\t{}",
                     sanitize_field(&req.out_path.to_string_lossy()),
@@ -327,10 +315,7 @@ pub struct ProcessTransport {
 impl ProcessTransport {
     pub fn spawn(config: &Vst3HostConfig) -> Result<Self, HostError> {
         let mut cmd = Command::new(&config.host_executable);
-        cmd.args(config.args())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+        cmd.args(config.args()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -341,18 +326,10 @@ impl ProcessTransport {
     }
 
     fn from_command(mut cmd: Command) -> Result<Self, HostError> {
-        let mut child = cmd
-            .spawn()
-            .map_err(|err| HostError::SpawnFailed(err.to_string()))?;
+        let mut child = cmd.spawn().map_err(|err| HostError::SpawnFailed(err.to_string()))?;
 
-        let stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| HostError::SpawnFailed("child stdin pipe unavailable".to_string()))?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| HostError::SpawnFailed("child stdout pipe unavailable".to_string()))?;
+        let stdin = child.stdin.take().ok_or_else(|| HostError::SpawnFailed("child stdin pipe unavailable".to_string()))?;
+        let stdout = child.stdout.take().ok_or_else(|| HostError::SpawnFailed("child stdout pipe unavailable".to_string()))?;
 
         let (line_tx, line_rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -378,13 +355,7 @@ impl ProcessTransport {
             }
         });
 
-        Ok(Self {
-            child,
-            stdin,
-            line_rx,
-            read_timeout: DEFAULT_CONTROL_TIMEOUT,
-            render_timeout: DEFAULT_RENDER_TIMEOUT,
-        })
+        Ok(Self { child, stdin, line_rx, read_timeout: DEFAULT_CONTROL_TIMEOUT, render_timeout: DEFAULT_RENDER_TIMEOUT })
     }
 
     /// Overrides the timeout applied to interactive control reads (and `read_line`).
@@ -419,10 +390,7 @@ impl HostTransport for ProcessTransport {
             Ok(Err(err)) => Err(HostError::Io(err)),
             Err(mpsc::RecvTimeoutError::Timeout) => {
                 self.kill();
-                Err(HostError::Crashed(format!(
-                    "VST3 host control command timed out after {} ms",
-                    timeout.as_millis()
-                )))
+                Err(HostError::Crashed(format!("VST3 host control command timed out after {} ms", timeout.as_millis())))
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => Ok(None),
         }
@@ -467,10 +435,7 @@ pub struct HostSession<T: HostTransport = ProcessTransport> {
 impl HostSession<ProcessTransport> {
     /// Spawns `dawsu_vst3_host` (creating shared memory first) and completes the `READY` handshake.
     pub fn spawn(config: &Vst3HostConfig) -> Result<Self, HostError> {
-        let shm = crate::shm::ShmChannel::create(
-            &config.shm_name,
-            f64::from(config.effective_sample_rate_hz()),
-        )?;
+        let shm = crate::shm::ShmChannel::create(&config.shm_name, f64::from(config.effective_sample_rate_hz()))?;
         let transport = ProcessTransport::spawn(config)?;
         let mut session = Self::from_transport(transport)?;
         session.shm = Some(shm);
@@ -494,9 +459,7 @@ impl<T: HostTransport> HostSession<T> {
                 return Err(err);
             }
         }) else {
-            return Err(HostError::Crashed(
-                "host exited before sending READY".to_string(),
-            ));
+            return Err(HostError::Crashed("host exited before sending READY".to_string()));
         };
         let (plugin_name, protocol_version) = match parse_ready_banner(&banner) {
             Ok(parsed) => parsed,
@@ -507,20 +470,9 @@ impl<T: HostTransport> HostSession<T> {
         };
         if protocol_version != PROTOCOL_VERSION {
             transport.kill();
-            return Err(HostError::ProtocolMismatch {
-                expected: PROTOCOL_VERSION,
-                actual: protocol_version,
-            });
+            return Err(HostError::ProtocolMismatch { expected: PROTOCOL_VERSION, actual: protocol_version });
         }
-        Ok(Self {
-            transport,
-            shm: None,
-            plugin_name,
-            protocol_version,
-            next_id: 1,
-            crashed: false,
-            closed: false,
-        })
+        Ok(Self { transport, shm: None, plugin_name, protocol_version, next_id: 1, crashed: false, closed: false })
     }
 
     pub fn plugin_name(&self) -> &str {
@@ -551,9 +503,7 @@ impl<T: HostTransport> HostSession<T> {
         }
         if !self.transport.is_alive() {
             self.crashed = true;
-            return Err(HostError::Crashed(
-                "host process exited unexpectedly".to_string(),
-            ));
+            return Err(HostError::Crashed("host process exited unexpectedly".to_string()));
         }
 
         let id = self.next_id;
@@ -573,18 +523,12 @@ impl<T: HostTransport> HostSession<T> {
             return Ok(HostReply::Ok);
         }
 
-        let reply_timeout = if matches!(command, HostCommand::Render(_)) {
-            self.transport.render_timeout()
-        } else {
-            self.transport.default_timeout()
-        };
+        let reply_timeout = if matches!(command, HostCommand::Render(_)) { self.transport.render_timeout() } else { self.transport.default_timeout() };
         let line = match self.transport.read_line_timeout(reply_timeout) {
             Ok(Some(line)) => line,
             Ok(None) => {
                 self.crashed = true;
-                return Err(HostError::Crashed(
-                    "host closed stdout before replying".to_string(),
-                ));
+                return Err(HostError::Crashed("host closed stdout before replying".to_string()));
             }
             Err(err) => {
                 if !self.transport.is_alive() {
@@ -693,15 +637,9 @@ fn parse_ready_banner(line: &str) -> Result<(String, u32), HostError> {
         return Err(HostError::InvalidReply(line.to_string()));
     };
     let mut parts = rest.split('\t');
-    let name = parts
-        .next()
-        .ok_or_else(|| HostError::InvalidReply(line.to_string()))?;
-    let proto_str = parts
-        .next()
-        .ok_or_else(|| HostError::InvalidReply(line.to_string()))?;
-    let protocol = proto_str
-        .parse::<u32>()
-        .map_err(|_| HostError::InvalidReply(line.to_string()))?;
+    let name = parts.next().ok_or_else(|| HostError::InvalidReply(line.to_string()))?;
+    let proto_str = parts.next().ok_or_else(|| HostError::InvalidReply(line.to_string()))?;
+    let protocol = proto_str.parse::<u32>().map_err(|_| HostError::InvalidReply(line.to_string()))?;
     Ok((name.to_string(), protocol))
 }
 
@@ -709,13 +647,9 @@ fn parse_tagged_reply(line: &str, expected_id: u64) -> Result<HostReply, HostErr
     let Some((id_str, payload)) = line.split_once('\t') else {
         return Err(HostError::InvalidReply(line.to_string()));
     };
-    let id = id_str
-        .parse::<u64>()
-        .map_err(|_| HostError::InvalidReply(line.to_string()))?;
+    let id = id_str.parse::<u64>().map_err(|_| HostError::InvalidReply(line.to_string()))?;
     if id != expected_id {
-        return Err(HostError::InvalidReply(format!(
-            "reply id mismatch: expected {expected_id}, got {id}"
-        )));
+        return Err(HostError::InvalidReply(format!("reply id mismatch: expected {expected_id}, got {id}")));
     }
 
     if payload == "OK" {
@@ -742,9 +676,7 @@ fn parse_tagged_reply(line: &str, expected_id: u64) -> Result<HostReply, HostErr
             let Some((pitch_str, label)) = entry.split_once('=') else {
                 return Err(HostError::InvalidReply(line.to_string()));
             };
-            let pitch = pitch_str
-                .parse::<u8>()
-                .map_err(|_| HostError::InvalidReply(line.to_string()))?;
+            let pitch = pitch_str.parse::<u8>().map_err(|_| HostError::InvalidReply(line.to_string()))?;
             names.push((pitch, label.to_string()));
         }
         return Ok(HostReply::NoteNames(names));
@@ -754,22 +686,14 @@ fn parse_tagged_reply(line: &str, expected_id: u64) -> Result<HostReply, HostErr
         if parts.len() != 3 {
             return Err(HostError::InvalidReply(line.to_string()));
         }
-        let frames = parts[0]
-            .parse::<u64>()
-            .map_err(|_| HostError::InvalidReply(line.to_string()))?;
+        let frames = parts[0].parse::<u64>().map_err(|_| HostError::InvalidReply(line.to_string()))?;
         let truncated = match parts[1] {
             "0" => false,
             "1" => true,
             _ => return Err(HostError::InvalidReply(line.to_string())),
         };
-        let peak = parts[2]
-            .parse::<f32>()
-            .map_err(|_| HostError::InvalidReply(line.to_string()))?;
-        return Ok(HostReply::Rendered(RenderResult {
-            frames,
-            truncated,
-            peak,
-        }));
+        let peak = parts[2].parse::<f32>().map_err(|_| HostError::InvalidReply(line.to_string()))?;
+        return Ok(HostReply::Rendered(RenderResult { frames, truncated, peak }));
     }
 
     Err(HostError::InvalidReply(line.to_string()))
@@ -790,15 +714,7 @@ mod tests {
 
     impl MockTransport {
         fn new(replies: impl IntoIterator<Item = Option<&'static str>>) -> Self {
-            Self {
-                sent: Vec::new(),
-                replies: replies
-                    .into_iter()
-                    .map(|r| r.map(ToString::to_string))
-                    .collect(),
-                alive: true,
-                killed: false,
-            }
+            Self { sent: Vec::new(), replies: replies.into_iter().map(|r| r.map(ToString::to_string)).collect(), alive: true, killed: false }
         }
     }
 
@@ -838,18 +754,9 @@ mod tests {
         assert_eq!(offset_of!(ShmBlock, context), 48);
         assert_eq!(offset_of!(ShmBlock, events), 120);
         assert_eq!(offset_of!(ShmBlock, in_left), 120 + MAX_EVENTS * 8);
-        assert_eq!(
-            offset_of!(ShmBlock, in_right),
-            120 + MAX_EVENTS * 8 + MAX_FRAMES * 4
-        );
-        assert_eq!(
-            offset_of!(ShmBlock, left),
-            120 + MAX_EVENTS * 8 + MAX_FRAMES * 8
-        );
-        assert_eq!(
-            offset_of!(ShmBlock, right),
-            120 + MAX_EVENTS * 8 + MAX_FRAMES * 12
-        );
+        assert_eq!(offset_of!(ShmBlock, in_right), 120 + MAX_EVENTS * 8 + MAX_FRAMES * 4);
+        assert_eq!(offset_of!(ShmBlock, left), 120 + MAX_EVENTS * 8 + MAX_FRAMES * 8);
+        assert_eq!(offset_of!(ShmBlock, right), 120 + MAX_EVENTS * 8 + MAX_FRAMES * 12);
     }
 
     #[test]
@@ -874,10 +781,7 @@ mod tests {
         assert_eq!(session.get_state().unwrap(), "AQAAAA==");
         session.set_state("AQAAAA==").unwrap();
         session.set_bypass(true).unwrap();
-        assert_eq!(
-            session.note_names().unwrap(),
-            vec![(36, "Kick".to_string()), (38, "Snare".to_string())]
-        );
+        assert_eq!(session.note_names().unwrap(), vec![(36, "Kick".to_string()), (38, "Snare".to_string())]);
 
         let render = session
             .render(&RenderRequest {
@@ -885,30 +789,10 @@ mod tests {
                 max_frames: 44100,
                 quiet_frames: 2048,
                 threshold: 0.0005,
-                events: vec![
-                    MidiEvent {
-                        frame: 0,
-                        status: 0x90,
-                        data1: 60,
-                        data2: 100,
-                    },
-                    MidiEvent {
-                        frame: 4410,
-                        status: 0x80,
-                        data1: 60,
-                        data2: 0,
-                    },
-                ],
+                events: vec![MidiEvent { frame: 0, status: 0x90, data1: 60, data2: 100 }, MidiEvent { frame: 4410, status: 0x80, data1: 60, data2: 0 }],
             })
             .unwrap();
-        assert_eq!(
-            render,
-            RenderResult {
-                frames: 22050,
-                truncated: false,
-                peak: 0.85,
-            }
-        );
+        assert_eq!(render, RenderResult { frames: 22050, truncated: false, peak: 0.85 });
 
         session.quit().unwrap();
         let transport = session.into_transport();
@@ -931,13 +815,7 @@ mod tests {
     fn rejects_wrong_protocol_version() {
         let transport = MockTransport::new([Some("READY\tOldHost\t3")]);
         let err = HostSession::from_transport(transport).err().unwrap();
-        assert_eq!(
-            err,
-            HostError::ProtocolMismatch {
-                expected: 4,
-                actual: 3
-            }
-        );
+        assert_eq!(err, HostError::ProtocolMismatch { expected: 4, actual: 3 });
     }
 
     #[test]
@@ -965,24 +843,13 @@ mod tests {
             c.args(["-c", "sleep 30"]);
             c
         };
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
 
-        let mut transport =
-            ProcessTransport::from_command(cmd)
-                .unwrap()
-                .with_read_timeout(Duration::from_millis(120));
+        let mut transport = ProcessTransport::from_command(cmd).unwrap().with_read_timeout(Duration::from_millis(120));
         assert!(transport.is_alive());
         let err = transport.read_line().unwrap_err();
-        assert!(
-            matches!(err, HostError::Crashed(ref msg) if msg.contains("timed out")),
-            "expected timeout crash error, got {err:?}"
-        );
-        assert!(
-            !transport.is_alive(),
-            "wedged child must be terminated after read_line timeout"
-        );
+        assert!(matches!(err, HostError::Crashed(ref msg) if msg.contains("timed out")), "expected timeout crash error, got {err:?}");
+        assert!(!transport.is_alive(), "wedged child must be terminated after read_line timeout");
     }
 
     #[test]

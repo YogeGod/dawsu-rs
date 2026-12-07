@@ -6,10 +6,7 @@ use crate::presentation::scene_lane_key;
 use crate::{Application, lane_name};
 use dawsu_hitsounding::{
     Lane,
-    drums::{
-        BUILTIN_DRUM_MAPS, DrumMap, DrumViewRow, INSTRUMENT_KIT_PRESETS, drum_rows, lane_for_key,
-        lane_key,
-    },
+    drums::{BUILTIN_DRUM_MAPS, DrumMap, DrumViewRow, INSTRUMENT_KIT_PRESETS, drum_rows, lane_for_key, lane_key},
 };
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -98,10 +95,7 @@ impl DrumRowGroups {
             }
             groups.push(members);
         }
-        Self {
-            groups,
-            group_of_lane,
-        }
+        Self { groups, group_of_lane }
     }
 
     pub fn members_for_row(&self, row: usize) -> Option<&[usize]> {
@@ -124,33 +118,17 @@ pub(crate) struct ViewBuildContext<'a> {
     pub library: &'a DrumMapLibrary,
 }
 
-pub(crate) fn build_decorated_view(
-    ctx: ViewBuildContext<'_>,
-    app: &Application,
-    scene_lanes: Option<SceneLaneKeys<'_>>,
-) -> Option<DecoratedDrumView> {
+pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application, scene_lanes: Option<SceneLaneKeys<'_>>) -> Option<DecoratedDrumView> {
     let document = app.document()?;
     let composer = &document.composer;
     let model = composer.hitsounds();
-    let definitions: HashMap<_, _> = model
-        .lanes()
-        .iter()
-        .map(|lane| (&lane.identity, lane))
-        .collect();
+    let definitions: HashMap<_, _> = model.lanes().iter().map(|lane| (&lane.identity, lane)).collect();
     let hit_counts = hit_counts_for(document);
-    let presets: Vec<&'static str> = BUILTIN_DRUM_MAPS
-        .iter()
-        .map(|(name, _)| *name)
-        .chain(INSTRUMENT_KIT_PRESETS.iter().copied())
-        .collect();
+    let presets: Vec<&'static str> = BUILTIN_DRUM_MAPS.iter().map(|(name, _)| *name).chain(INSTRUMENT_KIT_PRESETS.iter().copied()).collect();
     let visible_lanes = visible_lanes(app);
     let assignable_lanes: Vec<AssignableLane> = visible_lanes
         .iter()
-        .map(|lane| AssignableLane {
-            key: lane_key(lane),
-            name: lane_name(&lane.identity),
-            scene_key: scene_lane_key(&lane.identity),
-        })
+        .map(|lane| AssignableLane { key: lane_key(lane), name: lane_name(&lane.identity), scene_key: scene_lane_key(&lane.identity) })
         .collect();
 
     let active_id = if ctx.library.contains_id(&ctx.preset.id) {
@@ -160,24 +138,13 @@ pub(crate) fn build_decorated_view(
     } else {
         ctx.preset.id.clone()
     };
-    let maps = ctx
-        .library
-        .list_items(&active_id, &ctx.preset.name, ctx.preset.rows.len());
+    let maps = ctx.library.list_items(&active_id, &ctx.preset.name, ctx.preset.rows.len());
 
     let Some((lane_order, lane_keys)) = scene_lanes.filter(|_| ctx.enabled) else {
         let lane_refs: Vec<&Lane> = visible_lanes.iter().collect();
-        let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(
-            &lane_refs,
-            &|id| app.lane_clip(id),
-            &hit_counts,
-            true,
-        );
-        let explicit_idxs: HashSet<usize> = ctx
-            .preset
-            .rows
-            .iter()
-            .filter_map(|row| row.lane.as_deref().and_then(|key| lane_for_key(key, &visible_lanes)))
-            .collect();
+        let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &|id| app.lane_clip(id), &hit_counts, true);
+        let explicit_idxs: HashSet<usize> =
+            ctx.preset.rows.iter().filter_map(|row| row.lane.as_deref().and_then(|key| lane_for_key(key, &visible_lanes))).collect();
         let mut claimed = explicit_idxs;
         let setup_rows: Vec<DrumSetupRow> = ctx
             .preset
@@ -185,10 +152,7 @@ pub(crate) fn build_decorated_view(
             .iter()
             .enumerate()
             .map(|(index, row)| {
-                let matched_idx = row
-                    .lane
-                    .as_deref()
-                    .and_then(|key| lane_for_key(key, &visible_lanes));
+                let matched_idx = row.lane.as_deref().and_then(|key| lane_for_key(key, &visible_lanes));
                 let matched = matched_idx.map(|i| lane_key(&visible_lanes[i]));
                 let mut merged_lane_keys = Vec::new();
                 let mut member_idxs = Vec::new();
@@ -204,16 +168,8 @@ pub(crate) fn build_decorated_view(
                         }
                     }
                 }
-                let (sample_label, lane_set) = matched_idx
-                    .map(|i| lane_display_meta(&visible_lanes[i]))
-                    .unwrap_or((None, None));
-                let muted = if member_idxs.is_empty() {
-                    row.muted
-                } else {
-                    member_idxs
-                        .iter()
-                        .all(|&i| app.is_muted(&visible_lanes[i].identity))
-                };
+                let (sample_label, lane_set) = matched_idx.map(|i| lane_display_meta(&visible_lanes[i])).unwrap_or((None, None));
+                let muted = if member_idxs.is_empty() { row.muted } else { member_idxs.iter().all(|&i| app.is_muted(&visible_lanes[i].identity)) };
                 DrumSetupRow {
                     assigned: matched.is_some(),
                     choke_group: row.choke_group,
@@ -221,11 +177,7 @@ pub(crate) fn build_decorated_view(
                     input_note: row.input_note,
                     lane_key: matched.or_else(|| row.lane.clone()),
                     lane_set,
-                    merged_lane_keys: if merged_lane_keys.len() > 1 {
-                        merged_lane_keys
-                    } else {
-                        Vec::new()
-                    },
+                    merged_lane_keys: if merged_lane_keys.len() > 1 { merged_lane_keys } else { Vec::new() },
                     midi_channel: row.midi_channel,
                     midi_note: row.midi_note,
                     muted,
@@ -254,10 +206,7 @@ pub(crate) fn build_decorated_view(
     let filled = |row: usize| {
         let (shown_key, shown_source_key) = lane_keys.get(row)?;
         let key = (shown_key != shown_source_key).then_some(shown_key.as_str())?;
-        model
-            .lanes()
-            .iter()
-            .find(|lane| scene_lane_key(&lane.identity) == key)
+        model.lanes().iter().find(|lane| scene_lane_key(&lane.identity) == key)
     };
     let visible_composer_rows: Vec<(usize, &Lane)> = lane_order
         .iter()
@@ -267,33 +216,13 @@ pub(crate) fn build_decorated_view(
         })
         .collect();
     let playing_refs: Vec<&Lane> = visible_composer_rows.iter().map(|(_, lane)| *lane).collect();
-    let (audio_groups, audio_group_of) = crate::sound_groups::group_lanes_by_sound(
-        &playing_refs,
-        &|id| app.lane_clip(id),
-        &hit_counts,
-        true,
-    );
-    let row_to_group: HashMap<usize, usize> = visible_composer_rows
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &(row, _))| audio_group_of[i].map(|g| (row, g)))
-        .collect();
-    let group_rows: Vec<Vec<usize>> = audio_groups
-        .iter()
-        .map(|group| {
-            group
-                .member_indices
-                .iter()
-                .map(|&idx| visible_composer_rows[idx].0)
-                .collect()
-        })
-        .collect();
+    let (audio_groups, audio_group_of) = crate::sound_groups::group_lanes_by_sound(&playing_refs, &|id| app.lane_clip(id), &hit_counts, true);
+    let row_to_group: HashMap<usize, usize> =
+        visible_composer_rows.iter().enumerate().filter_map(|(i, &(row, _))| audio_group_of[i].map(|g| (row, g))).collect();
+    let group_rows: Vec<Vec<usize>> = audio_groups.iter().map(|group| group.member_indices.iter().map(|&idx| visible_composer_rows[idx].0).collect()).collect();
 
-    let available: Vec<_> = visible_composer_rows
-        .iter()
-        .copied()
-        .flat_map(|(row, lane)| std::iter::once((row, lane)).chain(filled(row).map(|slot| (row, slot))))
-        .collect();
+    let available: Vec<_> =
+        visible_composer_rows.iter().copied().flat_map(|(row, lane)| std::iter::once((row, lane)).chain(filled(row).map(|slot| (row, slot)))).collect();
     let rows: HashMap<_, _> = available.iter().map(|(row, lane)| (&lane.identity, *row)).collect();
     let hidden = composer
         .lanes
@@ -302,12 +231,7 @@ pub(crate) fn build_decorated_view(
         .flat_map(|lane| [Some(lane), model.lane_slot(lane)].into_iter().flatten())
         .filter(|lane| !rows.contains_key(lane))
         .filter_map(|lane| definitions.get(lane).copied());
-    let lanes = available
-        .iter()
-        .map(|(_, lane)| *lane)
-        .chain(hidden)
-        .cloned()
-        .collect::<Vec<_>>();
+    let lanes = available.iter().map(|(_, lane)| *lane).chain(hidden).cloned().collect::<Vec<_>>();
     let entries = drum_rows(Some(ctx.preset), &lanes);
 
     let explicit_rows: HashSet<usize> = entries
@@ -349,16 +273,9 @@ pub(crate) fn build_decorated_view(
             DrumViewRow::Instrument { row, lane } if rows.contains_key(&lane.identity) => {
                 let primary = rows[&lane.identity];
                 let member_rows = merged_by_primary.get(&primary);
-                let merged = member_rows
-                    .filter(|m| m.len() > 1)
-                    .map(|m| m.iter().filter_map(|&r| playing_lane_key(r)).collect())
-                    .unwrap_or_default();
+                let merged = member_rows.filter(|m| m.len() > 1).map(|m| m.iter().filter_map(|&r| playing_lane_key(r)).collect()).unwrap_or_default();
                 let muted = member_rows
-                    .map(|m| {
-                        m.iter()
-                            .filter_map(|&r| composer.lanes.get(r))
-                            .all(|id| app.is_muted(id))
-                    })
+                    .map(|m| m.iter().filter_map(|&r| composer.lanes.get(r)).all(|id| app.is_muted(id)))
                     .unwrap_or_else(|| app.is_muted(&lane.identity));
                 let (sample_label, lane_set) = lane_display_meta(lane);
                 DrumSetupRow {
@@ -377,23 +294,21 @@ pub(crate) fn build_decorated_view(
                     snap_divisor: row.snap_divisor,
                 }
             }
-            DrumViewRow::Instrument { row, .. } | DrumViewRow::Unassigned(row) => {
-                DrumSetupRow {
-                    assigned: false,
-                    choke_group: row.choke_group,
-                    index,
-                    input_note: row.input_note,
-                    lane_key: row.lane.clone(),
-                    lane_set: None,
-                    merged_lane_keys: Vec::new(),
-                    midi_channel: row.midi_channel,
-                    midi_note: row.midi_note,
-                    muted: row.muted,
-                    name: row.name.clone(),
-                    sample_label: None,
-                    snap_divisor: row.snap_divisor,
-                }
-            }
+            DrumViewRow::Instrument { row, .. } | DrumViewRow::Unassigned(row) => DrumSetupRow {
+                assigned: false,
+                choke_group: row.choke_group,
+                index,
+                input_note: row.input_note,
+                lane_key: row.lane.clone(),
+                lane_set: None,
+                merged_lane_keys: Vec::new(),
+                midi_channel: row.midi_channel,
+                midi_note: row.midi_note,
+                muted: row.muted,
+                name: row.name.clone(),
+                sample_label: None,
+                snap_divisor: row.snap_divisor,
+            },
             DrumViewRow::Other(_) => {
                 unreachable!("first preset.rows.len() entries are preset rows")
             }
@@ -450,26 +365,14 @@ pub(crate) fn build_decorated_view(
                 }
                 let members: Vec<usize> = row_to_group
                     .get(&row)
-                    .map(|&g| {
-                        group_rows[g]
-                            .iter()
-                            .copied()
-                            .filter(|m| !shown_rows.contains(m) && !explicit_rows.contains(m))
-                            .collect::<Vec<_>>()
-                    })
+                    .map(|&g| group_rows[g].iter().copied().filter(|m| !shown_rows.contains(m) && !explicit_rows.contains(m)).collect::<Vec<_>>())
                     .filter(|v| !v.is_empty())
                     .unwrap_or_else(|| vec![row]);
                 let primary = members[0];
                 for &m in &members {
                     shown_rows.insert(m);
                 }
-                shown.push(DrumRowSnapshot {
-                    drum_row_index: None,
-                    midi_note: None,
-                    name: None,
-                    row: Some(primary),
-                    rows: members,
-                });
+                shown.push(DrumRowSnapshot { drum_row_index: None, midi_note: None, name: None, row: Some(primary), rows: members });
             }
         }
     }

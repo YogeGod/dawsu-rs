@@ -2,8 +2,8 @@
 //! the same sound twice in one chord. Report only: nothing here moves notes or hit objects.
 
 use crate::Application;
-use dawsu_keysounding::chords::{check_chords, ChordCheckKind};
 use dawsu_keysounding::KeysoundDocument;
+use dawsu_keysounding::chords::{ChordCheckKind, check_chords};
 use dawsu_osu_format::OsuFile;
 
 /// The sync window the Keysounds summary uses for chords (`detect_chords(.., 10.0)`).
@@ -44,10 +44,7 @@ pub fn chord_check_rows(doc: &KeysoundDocument, osu: &OsuFile) -> Vec<ChordCheck
 impl Application {
     /// The chord check of the Keysounds document against the open map (empty with no map).
     pub fn keysound_chord_checks(&self) -> Vec<ChordCheckRow> {
-        self.document
-            .as_ref()
-            .map(|d| chord_check_rows(&self.keysounds.document, &d.file))
-            .unwrap_or_default()
+        self.document.as_ref().map(|d| chord_check_rows(&self.keysounds.document, &d.file)).unwrap_or_default()
     }
 }
 
@@ -58,10 +55,7 @@ mod tests {
 
     #[test]
     fn rows_name_the_track_and_keep_the_time_to_jump_to() {
-        let osu = OsuFile::read(
-            b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n".to_vec(),
-        )
-        .file;
+        let osu = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n".to_vec()).file;
         let mut doc = KeysoundDocument::default();
         let mut track = KeysoundTrack::new(1, "Piano", 0, false);
         track.notes.push(KeysoundNote::new(1001.0, 1200.0, 64, 100));

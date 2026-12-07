@@ -43,14 +43,24 @@ pub(super) struct Matches {
 /// Why one source moment did or did not land on the target.
 #[derive(Debug, Clone, PartialEq)]
 pub enum MomentOutcome {
-    Matched { target_time: SongTime, distance_ms: f64 },
-    OutsideTolerance { nearest_target: SongTime, distance_ms: f64 },
+    Matched {
+        target_time: SongTime,
+        distance_ms: f64,
+    },
+    OutsideTolerance {
+        nearest_target: SongTime,
+        distance_ms: f64,
+    },
     /// The target difficulty has no moments.
     NoTarget,
     /// Under Later moment wins, a later source moment took this one's target moment.
-    DisplacedByLaterMoment { target_time: SongTime },
+    DisplacedByLaterMoment {
+        target_time: SongTime,
+    },
     /// Unmatched, then placed on a slider tick or slide as timed slider audio.
-    OnSliderBody { target_time: SongTime },
+    OnSliderBody {
+        target_time: SongTime,
+    },
 }
 
 /// One source moment and its outcome, in source time order.
@@ -62,10 +72,14 @@ pub struct MomentReport {
 
 /// One report per source moment in `from`; empty only when matching did not run (hitsounds off).
 pub(super) fn reports(matches: &Matches, from: &[&Moment], before: &[Moment]) -> Vec<MomentReport> {
-    let mut outcomes: Vec<MomentOutcome> = matches.nearest.iter().map(|nearest| match *nearest {
-        None => MomentOutcome::NoTarget,
-        Some((t, distance_ms)) => MomentOutcome::OutsideTolerance { nearest_target: before[t].time(), distance_ms },
-    }).collect();
+    let mut outcomes: Vec<MomentOutcome> = matches
+        .nearest
+        .iter()
+        .map(|nearest| match *nearest {
+            None => MomentOutcome::NoTarget,
+            Some((t, distance_ms)) => MomentOutcome::OutsideTolerance { nearest_target: before[t].time(), distance_ms },
+        })
+        .collect();
     for (&t, sources) in &matches.retained {
         for &s in sources {
             let distance_ms = matches.nearest[s].map_or(0.0, |n| n.1);
@@ -121,9 +135,7 @@ pub(super) fn match_moments(source_times: &[f64], target_times: &[f64], leniency
         matches.nearest.push(Some((target, distance)));
         let list = matches.retained.entry(target).or_default();
         // Under LaterWins, a later source moment at another time replaces what was there.
-        if policy == CopyCollisionPolicy::LaterWins
-            && list.last().is_some_and(|&p| source_times[p] != time)
-        {
+        if policy == CopyCollisionPolicy::LaterWins && list.last().is_some_and(|&p| source_times[p] != time) {
             matches.displaced.entry(target).or_default().append(list);
         }
         list.push(s);

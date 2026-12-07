@@ -48,7 +48,9 @@ fn wait(app: &mut Application) {
 
 /// Every file in the mapset folder, by name.
 fn files(scratch: &Scratch) -> BTreeMap<String, Vec<u8>> {
-    std::fs::read_dir(scratch.path("")).unwrap().flatten()
+    std::fs::read_dir(scratch.path(""))
+        .unwrap()
+        .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .map(|entry| (entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).unwrap()))
         .collect()

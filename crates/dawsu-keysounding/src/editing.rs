@@ -98,12 +98,7 @@ impl StrumDirection {
 ///
 /// If `index` is out of bounds or `split_ms` is not strictly inside `(note.start_ms, note.end_ms)`,
 /// returns a clone of `notes` unchanged.
-pub fn split_note_at(
-    notes: &[KeysoundNote],
-    index: usize,
-    split_ms: f64,
-    next_split_group: u64,
-) -> Vec<KeysoundNote> {
+pub fn split_note_at(notes: &[KeysoundNote], index: usize, split_ms: f64, next_split_group: u64) -> Vec<KeysoundNote> {
     let Some(target) = notes.get(index) else {
         return notes.to_vec();
     };
@@ -151,18 +146,10 @@ pub fn glue_notes(notes: &[KeysoundNote], indices: &[usize]) -> Vec<KeysoundNote
         if group.len() < 2 {
             continue;
         }
-        group.sort_by(|&a, &b| {
-            notes[a]
-                .start_ms
-                .total_cmp(&notes[b].start_ms)
-                .then_with(|| notes[a].end_ms.total_cmp(&notes[b].end_ms))
-        });
+        group.sort_by(|&a, &b| notes[a].start_ms.total_cmp(&notes[b].start_ms).then_with(|| notes[a].end_ms.total_cmp(&notes[b].end_ms)));
         let first = &notes[group[0]];
         let start_ms = first.start_ms;
-        let end_ms = group
-            .iter()
-            .map(|&i| notes[i].end_ms)
-            .fold(start_ms, f64::max);
+        let end_ms = group.iter().map(|&i| notes[i].end_ms).fold(start_ms, f64::max);
         merged.push(KeysoundNote {
             start_ms,
             end_ms,
@@ -179,12 +166,7 @@ pub fn glue_notes(notes: &[KeysoundNote], indices: &[usize]) -> Vec<KeysoundNote
         return notes.to_vec();
     }
 
-    let mut out: Vec<KeysoundNote> = notes
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !consumed.contains(i))
-        .map(|(_, n)| n.clone())
-        .collect();
+    let mut out: Vec<KeysoundNote> = notes.iter().enumerate().filter(|(i, _)| !consumed.contains(i)).map(|(_, n)| n.clone()).collect();
     out.extend(merged);
     sort_notes(&mut out);
     out
@@ -194,13 +176,7 @@ pub fn glue_notes(notes: &[KeysoundNote], indices: &[usize]) -> Vec<KeysoundNote
 /// nearest grid line `origin_ms + k * grid_ms`, blended by `strength` in `0.0..=1.0`.
 ///
 /// Each note's duration (`end_ms - start_ms`) is preserved.
-pub fn quantize_notes(
-    notes: &[KeysoundNote],
-    indices: Option<&[usize]>,
-    grid_ms: f64,
-    origin_ms: f64,
-    strength: f64,
-) -> Vec<KeysoundNote> {
+pub fn quantize_notes(notes: &[KeysoundNote], indices: Option<&[usize]>, grid_ms: f64, origin_ms: f64, strength: f64) -> Vec<KeysoundNote> {
     if grid_ms <= 0.0 || !grid_ms.is_finite() {
         return notes.to_vec();
     }
@@ -229,11 +205,7 @@ pub fn quantize_notes(
 
 /// Transposes selected notes (or all notes when `indices` is `None`) by `semitones`,
 /// clamping pitch to valid MIDI range `0..=127`.
-pub fn transpose_notes(
-    notes: &[KeysoundNote],
-    indices: Option<&[usize]>,
-    semitones: i8,
-) -> Vec<KeysoundNote> {
+pub fn transpose_notes(notes: &[KeysoundNote], indices: Option<&[usize]>, semitones: i8) -> Vec<KeysoundNote> {
     let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
 
     notes
@@ -282,11 +254,7 @@ pub fn trim_overlaps(notes: &[KeysoundNote]) -> Vec<KeysoundNote> {
 
 /// Sets the instrument velocity of selected notes (or all notes when `indices` is `None`),
 /// clamped to `1..=127` (TDD Responsibility 3a: modifies only note velocity).
-pub fn set_velocity(
-    notes: &[KeysoundNote],
-    indices: Option<&[usize]>,
-    velocity: u8,
-) -> Vec<KeysoundNote> {
+pub fn set_velocity(notes: &[KeysoundNote], indices: Option<&[usize]>, velocity: u8) -> Vec<KeysoundNote> {
     let clamped = velocity.clamp(1, 127);
     let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
 
@@ -327,16 +295,12 @@ pub fn deduplicate_notes(notes: &[KeysoundNote], tolerance_ms: f64) -> Vec<Keyso
 
     let mut kept: Vec<KeysoundNote> = Vec::with_capacity(sorted.len());
     for candidate in sorted {
-        let duplicate_idx = kept.iter().rposition(|existing| {
-            existing.pitch == candidate.pitch
-                && (candidate.start_ms - existing.start_ms).abs() <= tol
-        });
+        let duplicate_idx = kept.iter().rposition(|existing| existing.pitch == candidate.pitch && (candidate.start_ms - existing.start_ms).abs() <= tol);
         match duplicate_idx {
             Some(idx) => {
                 let existing = &kept[idx];
-                let candidate_better = candidate.velocity > existing.velocity
-                    || (candidate.velocity == existing.velocity
-                        && candidate.duration_ms() > existing.duration_ms());
+                let candidate_better =
+                    candidate.velocity > existing.velocity || (candidate.velocity == existing.velocity && candidate.duration_ms() > existing.duration_ms());
                 if candidate_better {
                     kept[idx] = candidate;
                 }
@@ -351,28 +315,14 @@ pub fn deduplicate_notes(notes: &[KeysoundNote], tolerance_ms: f64) -> Vec<Keyso
 
 /// Strums simultaneous chord notes in `notes` (or only `indices` when `Some`), offsetting each
 /// chord voice progressively by `spread_ms` while preserving note durations (`>= 20 ms`).
-pub fn strum_notes(
-    notes: &[KeysoundNote],
-    indices: Option<&[usize]>,
-    spread_ms: f64,
-    direction: StrumDirection,
-    chord_tolerance_ms: f64,
-) -> Vec<KeysoundNote> {
+pub fn strum_notes(notes: &[KeysoundNote], indices: Option<&[usize]>, spread_ms: f64, direction: StrumDirection, chord_tolerance_ms: f64) -> Vec<KeysoundNote> {
     if !spread_ms.is_finite() || spread_ms <= 0.0 {
         return notes.to_vec();
     }
     let tol = chord_tolerance_ms.max(0.0);
     let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
-    let mut target_indices: Vec<usize> = (0..notes.len())
-        .filter(|i| selected.as_ref().is_none_or(|s| s.contains(i)))
-        .collect();
-    target_indices.sort_by(|&a, &b| {
-        notes[a]
-            .start_ms
-            .total_cmp(&notes[b].start_ms)
-            .then_with(|| notes[a].pitch.cmp(&notes[b].pitch))
-            .then_with(|| a.cmp(&b))
-    });
+    let mut target_indices: Vec<usize> = (0..notes.len()).filter(|i| selected.as_ref().is_none_or(|s| s.contains(i))).collect();
+    target_indices.sort_by(|&a, &b| notes[a].start_ms.total_cmp(&notes[b].start_ms).then_with(|| notes[a].pitch.cmp(&notes[b].pitch)).then_with(|| a.cmp(&b)));
 
     let mut out = notes.to_vec();
     let mut cursor = 0usize;
@@ -380,9 +330,7 @@ pub fn strum_notes(
     while cursor < target_indices.len() {
         let anchor_start = out[target_indices[cursor]].start_ms;
         let mut end = cursor + 1;
-        while end < target_indices.len()
-            && (out[target_indices[end]].start_ms - anchor_start) <= tol
-        {
+        while end < target_indices.len() && (out[target_indices[end]].start_ms - anchor_start) <= tol {
             end += 1;
         }
         if end - cursor >= 2 {
@@ -392,14 +340,7 @@ pub fn strum_notes(
                 StrumDirection::Down => true,
                 StrumDirection::Alternate => chord_num % 2 == 1,
             };
-            chord.sort_by(|&a, &b| {
-                if descending {
-                    out[b].pitch.cmp(&out[a].pitch)
-                } else {
-                    out[a].pitch.cmp(&out[b].pitch)
-                }
-                .then_with(|| a.cmp(&b))
-            });
+            chord.sort_by(|&a, &b| if descending { out[b].pitch.cmp(&out[a].pitch) } else { out[a].pitch.cmp(&out[b].pitch) }.then_with(|| a.cmp(&b)));
             for (step, &idx) in chord.iter().enumerate() {
                 let dur = out[idx].duration_ms().max(20.0);
                 let new_start = (anchor_start + step as f64 * spread_ms).max(0.0);
@@ -428,18 +369,8 @@ fn splitmix64_unit(state: &mut u64) -> f64 {
 
 /// Applies deterministic timing (`+-timing_ms`) and velocity (`+-velocity_range`) humanisation
 /// to selected notes (or all notes when `indices` is `None`), preserving note durations.
-pub fn humanise_notes(
-    notes: &[KeysoundNote],
-    indices: Option<&[usize]>,
-    timing_ms: f64,
-    velocity_range: u8,
-    seed: u64,
-) -> Vec<KeysoundNote> {
-    let timing = if timing_ms.is_finite() && timing_ms > 0.0 {
-        timing_ms
-    } else {
-        0.0
-    };
+pub fn humanise_notes(notes: &[KeysoundNote], indices: Option<&[usize]>, timing_ms: f64, velocity_range: u8, seed: u64) -> Vec<KeysoundNote> {
+    let timing = if timing_ms.is_finite() && timing_ms > 0.0 { timing_ms } else { 0.0 };
     let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
     let mut rng_state = seed;
     let mut out = Vec::with_capacity(notes.len());
@@ -473,14 +404,7 @@ pub fn humanise_notes(
 
 /// Interpolates velocities of notes whose `start_ms` falls within `[min(start_ms, end_ms), max(start_ms, end_ms)]`
 /// using an exponential ramp controlled by `curve` (`0.0` linear, `> 0` ease-in, `< 0` ease-out).
-pub fn apply_velocity_ramp(
-    notes: &[KeysoundNote],
-    start_ms: f64,
-    end_ms: f64,
-    start_vel: u8,
-    end_vel: u8,
-    curve: f64,
-) -> Vec<KeysoundNote> {
+pub fn apply_velocity_ramp(notes: &[KeysoundNote], start_ms: f64, end_ms: f64, start_vel: u8, end_vel: u8, curve: f64) -> Vec<KeysoundNote> {
     if !start_ms.is_finite() || !end_ms.is_finite() {
         return notes.to_vec();
     }
@@ -489,11 +413,7 @@ pub fn apply_velocity_ramp(
     } else {
         (end_ms, start_ms, end_vel.clamp(1, 127), start_vel.clamp(1, 127))
     };
-    let clamped_curve = if curve.is_finite() {
-        curve.clamp(-4.0, 4.0)
-    } else {
-        0.0
-    };
+    let clamped_curve = if curve.is_finite() { curve.clamp(-4.0, 4.0) } else { 0.0 };
     let exponent = 2.0_f64.powf(clamped_curve);
     let span = t1 - t0;
 
@@ -503,15 +423,9 @@ pub fn apply_velocity_ramp(
             if note.start_ms < t0 || note.start_ms > t1 {
                 return note.clone();
             }
-            let t = if span.abs() < 1e-6 {
-                1.0
-            } else {
-                ((note.start_ms - t0) / span).clamp(0.0, 1.0)
-            };
+            let t = if span.abs() < 1e-6 { 1.0 } else { ((note.start_ms - t0) / span).clamp(0.0, 1.0) };
             let shaped = t.powf(exponent);
-            let vel = (f64::from(v0) + (f64::from(v1) - f64::from(v0)) * shaped)
-                .round()
-                .clamp(1.0, 127.0) as u8;
+            let vel = (f64::from(v0) + (f64::from(v1) - f64::from(v0)) * shaped).round().clamp(1.0, 127.0) as u8;
             let mut updated = note.clone();
             updated.velocity = vel;
             updated
@@ -520,12 +434,7 @@ pub fn apply_velocity_ramp(
 }
 
 fn sort_notes(notes: &mut [KeysoundNote]) {
-    notes.sort_by(|a, b| {
-        a.start_ms
-            .total_cmp(&b.start_ms)
-            .then_with(|| a.pitch.cmp(&b.pitch))
-            .then_with(|| a.end_ms.total_cmp(&b.end_ms))
-    });
+    notes.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms).then_with(|| a.pitch.cmp(&b.pitch)).then_with(|| a.end_ms.total_cmp(&b.end_ms)));
 }
 
 #[cfg(test)]
@@ -556,11 +465,7 @@ mod tests {
 
     #[test]
     fn glue_notes_merges_same_pitch_and_leaves_other_pitches() {
-        let notes = vec![
-            note(0.0, 200.0, 60, 90),
-            note(250.0, 500.0, 60, 70),
-            note(100.0, 300.0, 64, 80),
-        ];
+        let notes = vec![note(0.0, 200.0, 60, 90), note(250.0, 500.0, 60, 70), note(100.0, 300.0, 64, 80)];
         let glued = glue_notes(&notes, &[0, 1, 2]);
         assert_eq!(glued.len(), 2);
         assert_eq!(glued[0].pitch, 60);
@@ -599,11 +504,7 @@ mod tests {
 
     #[test]
     fn trim_overlaps_shortens_overlapping_same_pitch_only() {
-        let notes = vec![
-            note(0.0, 400.0, 60, 100),
-            note(200.0, 500.0, 60, 100),
-            note(100.0, 450.0, 64, 100),
-        ];
+        let notes = vec![note(0.0, 400.0, 60, 100), note(200.0, 500.0, 60, 100), note(100.0, 450.0, 64, 100)];
         let trimmed = trim_overlaps(&notes);
         assert_eq!(trimmed.len(), 3);
         let c4_first = trimmed.iter().find(|n| n.pitch == 60 && n.start_ms == 0.0).unwrap();
@@ -626,12 +527,7 @@ mod tests {
 
     #[test]
     fn deduplicate_notes_keeps_louder_within_tolerance() {
-        let notes = vec![
-            note(100.0, 300.0, 60, 70),
-            note(103.0, 250.0, 60, 110),
-            note(103.0, 250.0, 64, 90),
-            note(500.0, 700.0, 60, 80),
-        ];
+        let notes = vec![note(100.0, 300.0, 60, 70), note(103.0, 250.0, 60, 110), note(103.0, 250.0, 64, 90), note(500.0, 700.0, 60, 80)];
         let deduped = deduplicate_notes(&notes, 5.0);
         assert_eq!(deduped.len(), 3);
         assert_eq!(deduped[0].pitch, 60);
@@ -685,11 +581,7 @@ mod tests {
 
     #[test]
     fn humanise_notes_is_deterministic_bounded_and_preserves_duration() {
-        let notes = vec![
-            note(10.0, 210.0, 60, 100),
-            note(200.0, 400.0, 64, 5),
-            note(400.0, 600.0, 67, 125),
-        ];
+        let notes = vec![note(10.0, 210.0, 60, 100), note(200.0, 400.0, 64, 5), note(400.0, 600.0, 67, 125)];
         let h1 = humanise_notes(&notes, None, 20.0, 15, 42);
         let h2 = humanise_notes(&notes, None, 20.0, 15, 42);
         assert_eq!(h1, h2);
@@ -703,12 +595,7 @@ mod tests {
 
     #[test]
     fn apply_velocity_ramp_interpolates_linear_curved_and_reverse_drags() {
-        let notes = vec![
-            note(0.0, 100.0, 60, 50),
-            note(500.0, 600.0, 62, 50),
-            note(1000.0, 1100.0, 64, 50),
-            note(1500.0, 1600.0, 67, 99),
-        ];
+        let notes = vec![note(0.0, 100.0, 60, 50), note(500.0, 600.0, 62, 50), note(1000.0, 1100.0, 64, 50), note(1500.0, 1600.0, 67, 99)];
         let linear = apply_velocity_ramp(&notes, 0.0, 1000.0, 20, 120, 0.0);
         assert_eq!(linear[0].velocity, 20);
         assert_eq!(linear[1].velocity, 70);
@@ -726,11 +613,7 @@ mod tests {
 
     #[test]
     fn set_velocities_updates_clamps_and_ignores_oob() {
-        let notes = vec![
-            note(0.0, 100.0, 60, 50),
-            note(200.0, 300.0, 64, 80),
-            note(400.0, 500.0, 67, 100),
-        ];
+        let notes = vec![note(0.0, 100.0, 60, 50), note(200.0, 300.0, 64, 80), note(400.0, 500.0, 67, 100)];
         let updated = set_velocities(&notes, &[(0, 0), (2, 200), (0, 35), (99, 77)]);
         assert_eq!(updated[0].velocity, 35, "last write wins");
         assert_eq!(updated[1].velocity, 80, "untouched note preserved");

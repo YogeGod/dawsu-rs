@@ -17,13 +17,7 @@ pub enum HandleSlot {
 }
 
 impl HandleSlot {
-    pub const ALL: [Self; 5] = [
-        Self::TopLeft,
-        Self::TopCenterLeft,
-        Self::TopCenterRight,
-        Self::TopRight,
-        Self::BottomRight,
-    ];
+    pub const ALL: [Self; 5] = [Self::TopLeft, Self::TopCenterLeft, Self::TopCenterRight, Self::TopRight, Self::BottomRight];
 
     /// Resolves the active Cubase transform mode for this handle slot given whether `Alt` is held.
     pub const fn mode(self, alt: bool) -> TransformMode {
@@ -114,24 +108,13 @@ impl TransformMode {
             Self::MoveVertically => "Move Vertically",
             Self::CompressRight => "Compress Right (release Alt: Tilt Right)",
             Self::TiltRight => "Tilt Right (hold Alt: Compress Right)",
-            Self::ScaleAroundAbsoluteCenter => {
-                "Scale Around Absolute Center (hold Alt: Relative Center)"
-            }
-            Self::ScaleAroundRelativeCenter => {
-                "Scale Around Relative Center (release Alt: Absolute Center)"
-            }
+            Self::ScaleAroundAbsoluteCenter => "Scale Around Absolute Center (hold Alt: Relative Center)",
+            Self::ScaleAroundRelativeCenter => "Scale Around Relative Center (release Alt: Absolute Center)",
         }
     }
 
     pub const fn uses_scale_factor(self) -> bool {
-        matches!(
-            self,
-            Self::CompressLeft
-                | Self::ScaleVertically
-                | Self::CompressRight
-                | Self::ScaleAroundAbsoluteCenter
-                | Self::ScaleAroundRelativeCenter
-        )
+        matches!(self, Self::CompressLeft | Self::ScaleVertically | Self::CompressRight | Self::ScaleAroundAbsoluteCenter | Self::ScaleAroundRelativeCenter)
     }
 }
 
@@ -148,21 +131,9 @@ pub struct ValueBounds {
 }
 
 impl ValueBounds {
-    pub const HITSOUNDS: Self = Self {
-        floor: 5,
-        max: 100,
-        abs_center: 52.5,
-        preserve_silent: true,
-        respect_subfloor: true,
-    };
+    pub const HITSOUNDS: Self = Self { floor: 5, max: 100, abs_center: 52.5, preserve_silent: true, respect_subfloor: true };
 
-    pub const KEYSOUNDS: Self = Self {
-        floor: 1,
-        max: 127,
-        abs_center: 64.0,
-        preserve_silent: false,
-        respect_subfloor: false,
-    };
+    pub const KEYSOUNDS: Self = Self { floor: 1, max: 127, abs_center: 64.0, preserve_silent: false, respect_subfloor: false };
 
     pub fn range(self) -> f64 {
         f64::from((self.max - self.floor).max(1))
@@ -184,14 +155,8 @@ impl ValueBounds {
         if !candidate.is_finite() {
             return original.clamp(0, self.max);
         }
-        let item_floor = if self.respect_subfloor {
-            original.min(self.floor)
-        } else {
-            self.floor
-        };
-        candidate
-            .round_ties_even()
-            .clamp(f64::from(item_floor), f64::from(self.max)) as i32
+        let item_floor = if self.respect_subfloor { original.min(self.floor) } else { self.floor };
+        candidate.round_ties_even().clamp(f64::from(item_floor), f64::from(self.max)) as i32
     }
 }
 
@@ -206,49 +171,26 @@ pub fn selection_mean(values: impl IntoIterator<Item = i32>, bounds: ValueBounds
         sum += f64::from(v);
         count += 1;
     }
-    if count == 0 {
-        bounds.abs_center
-    } else {
-        sum / count as f64
-    }
+    if count == 0 { bounds.abs_center } else { sum / count as f64 }
 }
 
 /// Normalizes `time` within `[t_min, t_max]` into `[0.0, 1.0]`, returning `0.5` when the span is
 /// degenerate (`<= 1e-6`) or non-finite.
 pub fn normalized_u(time: f64, t_min: f64, t_max: f64) -> f64 {
     let span = t_max - t_min;
-    if !time.is_finite() || !span.is_finite() || span <= 1e-6 {
-        0.5
-    } else {
-        ((time - t_min) / span).clamp(0.0, 1.0)
-    }
+    if !time.is_finite() || !span.is_finite() || span <= 1e-6 { 0.5 } else { ((time - t_min) / span).clamp(0.0, 1.0) }
 }
 
 /// Evaluates a single item's transformed value from its original value `original`, normalized
 /// horizontal position `u` in `[0.0, 1.0]`, selection `mean`, `mode`, unclamped `delta_v`, and
 /// `bounds`.
-pub fn transform_value(
-    original: i32,
-    u: f64,
-    mean: f64,
-    mode: TransformMode,
-    delta_v: f64,
-    bounds: ValueBounds,
-) -> i32 {
+pub fn transform_value(original: i32, u: f64, mean: f64, mode: TransformMode, delta_v: f64, bounds: ValueBounds) -> i32 {
     if !delta_v.is_finite() || delta_v == 0.0 {
         return bounds.clamp_item(original, f64::from(original));
     }
-    let u = if u.is_finite() {
-        u.clamp(0.0, 1.0)
-    } else {
-        0.5
-    };
+    let u = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.5 };
     let v = f64::from(original);
-    let m = if mean.is_finite() {
-        mean
-    } else {
-        bounds.abs_center
-    };
+    let m = if mean.is_finite() { mean } else { bounds.abs_center };
     let f = bounds.scale_factor(delta_v);
     let candidate = match mode {
         TransformMode::TiltLeft => v + delta_v * (1.0 - u),
@@ -257,9 +199,7 @@ pub fn transform_value(
         TransformMode::MoveVertically => v + delta_v,
         TransformMode::CompressRight => m + (v - m) * (1.0 + (f - 1.0) * u),
         TransformMode::TiltRight => v + delta_v * u,
-        TransformMode::ScaleAroundAbsoluteCenter => {
-            bounds.abs_center + (v - bounds.abs_center) * f
-        }
+        TransformMode::ScaleAroundAbsoluteCenter => bounds.abs_center + (v - bounds.abs_center) * f,
         TransformMode::ScaleAroundRelativeCenter => m + (v - m) * f,
     };
     bounds.clamp_item(original, candidate)
@@ -267,13 +207,7 @@ pub fn transform_value(
 
 /// Transforms a slice of `(time_ms, original_value)` items in one pass using their shared time span
 /// and mean (or an explicit `mean_override` when aligning multi-hit moments).
-pub fn apply_transform(
-    items: &[(f64, i32)],
-    mode: TransformMode,
-    delta_v: f64,
-    bounds: ValueBounds,
-    mean_override: Option<f64>,
-) -> Vec<i32> {
+pub fn apply_transform(items: &[(f64, i32)], mode: TransformMode, delta_v: f64, bounds: ValueBounds, mean_override: Option<f64>) -> Vec<i32> {
     if items.is_empty() {
         return Vec::new();
     }
@@ -285,9 +219,7 @@ pub fn apply_transform(
             t_max = t_max.max(t);
         }
     }
-    let mean = mean_override.unwrap_or_else(|| {
-        selection_mean(items.iter().map(|&(_, v)| v), bounds)
-    });
+    let mean = mean_override.unwrap_or_else(|| selection_mean(items.iter().map(|&(_, v)| v), bounds));
     items
         .iter()
         .map(|&(t, v)| {
@@ -304,11 +236,7 @@ pub fn hud_readout(mode: TransformMode, delta_v: f64, bounds: ValueBounds, suffi
         let f = bounds.scale_factor(delta_v);
         format!("{label}  ×{f:.2}")
     } else {
-        let d = if delta_v.is_finite() {
-            delta_v.round_ties_even() as i32
-        } else {
-            0
-        };
+        let d = if delta_v.is_finite() { delta_v.round_ties_even() as i32 } else { 0 };
         if d > 0 {
             format!("{label}  +{d}{suffix}")
         } else if d < 0 {
@@ -327,31 +255,13 @@ mod tests {
     fn handle_slot_alt_pairing_matches_cubase_layout() {
         assert_eq!(HandleSlot::TopLeft.mode(false), TransformMode::TiltLeft);
         assert_eq!(HandleSlot::TopLeft.mode(true), TransformMode::CompressLeft);
-        assert_eq!(
-            HandleSlot::TopCenterLeft.mode(false),
-            TransformMode::ScaleVertically
-        );
-        assert_eq!(
-            HandleSlot::TopCenterLeft.mode(true),
-            TransformMode::ScaleVertically
-        );
-        assert_eq!(
-            HandleSlot::TopCenterRight.mode(false),
-            TransformMode::MoveVertically
-        );
+        assert_eq!(HandleSlot::TopCenterLeft.mode(false), TransformMode::ScaleVertically);
+        assert_eq!(HandleSlot::TopCenterLeft.mode(true), TransformMode::ScaleVertically);
+        assert_eq!(HandleSlot::TopCenterRight.mode(false), TransformMode::MoveVertically);
         assert_eq!(HandleSlot::TopRight.mode(false), TransformMode::TiltRight);
-        assert_eq!(
-            HandleSlot::TopRight.mode(true),
-            TransformMode::CompressRight
-        );
-        assert_eq!(
-            HandleSlot::BottomRight.mode(false),
-            TransformMode::ScaleAroundAbsoluteCenter
-        );
-        assert_eq!(
-            HandleSlot::BottomRight.mode(true),
-            TransformMode::ScaleAroundRelativeCenter
-        );
+        assert_eq!(HandleSlot::TopRight.mode(true), TransformMode::CompressRight);
+        assert_eq!(HandleSlot::BottomRight.mode(false), TransformMode::ScaleAroundAbsoluteCenter);
+        assert_eq!(HandleSlot::BottomRight.mode(true), TransformMode::ScaleAroundRelativeCenter);
     }
 
     #[test]
@@ -368,24 +278,12 @@ mod tests {
     fn compress_left_and_right_weight_dynamics_around_mean() {
         // Mean = 60. Dragging down by half range (-47.5) -> scale_factor = 0.0 (flat at anchor side).
         let items = [(0.0, 80), (500.0, 40), (1000.0, 60)];
-        let comp_l = apply_transform(
-            &items,
-            TransformMode::CompressLeft,
-            -47.5,
-            ValueBounds::HITSOUNDS,
-            None,
-        );
+        let comp_l = apply_transform(&items, TransformMode::CompressLeft, -47.5, ValueBounds::HITSOUNDS, None);
         // u=0 -> weight 1.0 -> collapses to mean 60; u=0.5 -> weight 0.5 -> halfway (50); u=1.0 -> unchanged (60).
         assert_eq!(comp_l, vec![60, 50, 60]);
 
         let items2 = [(0.0, 60), (500.0, 40), (1000.0, 80)];
-        let comp_r = apply_transform(
-            &items2,
-            TransformMode::CompressRight,
-            -47.5,
-            ValueBounds::HITSOUNDS,
-            None,
-        );
+        let comp_r = apply_transform(&items2, TransformMode::CompressRight, -47.5, ValueBounds::HITSOUNDS, None);
         assert_eq!(comp_r, vec![60, 50, 60]);
     }
 
@@ -393,37 +291,13 @@ mod tests {
     fn scale_vertically_move_vertically_and_center_modes_match_spec() {
         let items = [(0.0, 40), (1000.0, 80)];
         // Move +15
-        assert_eq!(
-            apply_transform(&items, TransformMode::MoveVertically, 15.0, ValueBounds::HITSOUNDS, None),
-            vec![55, 95]
-        );
+        assert_eq!(apply_transform(&items, TransformMode::MoveVertically, 15.0, ValueBounds::HITSOUNDS, None), vec![55, 95]);
         // Scale vertically by +half_range -> f = 2.0 -> 80, 100 (clamped)
-        assert_eq!(
-            apply_transform(&items, TransformMode::ScaleVertically, 47.5, ValueBounds::HITSOUNDS, None),
-            vec![80, 100]
-        );
+        assert_eq!(apply_transform(&items, TransformMode::ScaleVertically, 47.5, ValueBounds::HITSOUNDS, None), vec![80, 100]);
         // Relative center (mean = 60): f = 0.0 -> both collapse to 60
-        assert_eq!(
-            apply_transform(
-                &items,
-                TransformMode::ScaleAroundRelativeCenter,
-                -47.5,
-                ValueBounds::HITSOUNDS,
-                None
-            ),
-            vec![60, 60]
-        );
+        assert_eq!(apply_transform(&items, TransformMode::ScaleAroundRelativeCenter, -47.5, ValueBounds::HITSOUNDS, None), vec![60, 60]);
         // Absolute center (52.5): f = 0.0 -> both collapse to 52 (round_ties_even of 52.5 = 52)
-        assert_eq!(
-            apply_transform(
-                &items,
-                TransformMode::ScaleAroundAbsoluteCenter,
-                -47.5,
-                ValueBounds::HITSOUNDS,
-                None
-            ),
-            vec![52, 52]
-        );
+        assert_eq!(apply_transform(&items, TransformMode::ScaleAroundAbsoluteCenter, -47.5, ValueBounds::HITSOUNDS, None), vec![52, 52]);
     }
 
     #[test]
@@ -435,50 +309,20 @@ mod tests {
         assert_eq!(down, vec![0, 3, 5]);
 
         // NaN and Inf delta_v keep original values intact.
-        assert_eq!(
-            apply_transform(&items, TransformMode::TiltLeft, f64::NAN, ValueBounds::HITSOUNDS, None),
-            vec![0, 3, 50]
-        );
-        assert_eq!(
-            apply_transform(&items, TransformMode::ScaleVertically, f64::INFINITY, ValueBounds::HITSOUNDS, None),
-            vec![0, 3, 50]
-        );
+        assert_eq!(apply_transform(&items, TransformMode::TiltLeft, f64::NAN, ValueBounds::HITSOUNDS, None), vec![0, 3, 50]);
+        assert_eq!(apply_transform(&items, TransformMode::ScaleVertically, f64::INFINITY, ValueBounds::HITSOUNDS, None), vec![0, 3, 50]);
 
         // Keysounds bounds clamp cleanly to 1..=127 around abs_center 64.
         let ks_items = [(0.0, 20), (500.0, 120)];
-        assert_eq!(
-            apply_transform(&ks_items, TransformMode::MoveVertically, 30.0, ValueBounds::KEYSOUNDS, None),
-            vec![50, 127]
-        );
-        assert_eq!(
-            apply_transform(&ks_items, TransformMode::MoveVertically, -40.0, ValueBounds::KEYSOUNDS, None),
-            vec![1, 80]
-        );
-        assert_eq!(
-            apply_transform(
-                &ks_items,
-                TransformMode::ScaleAroundAbsoluteCenter,
-                -63.0,
-                ValueBounds::KEYSOUNDS,
-                None
-            ),
-            vec![64, 64]
-        );
+        assert_eq!(apply_transform(&ks_items, TransformMode::MoveVertically, 30.0, ValueBounds::KEYSOUNDS, None), vec![50, 127]);
+        assert_eq!(apply_transform(&ks_items, TransformMode::MoveVertically, -40.0, ValueBounds::KEYSOUNDS, None), vec![1, 80]);
+        assert_eq!(apply_transform(&ks_items, TransformMode::ScaleAroundAbsoluteCenter, -63.0, ValueBounds::KEYSOUNDS, None), vec![64, 64]);
     }
 
     #[test]
     fn hud_readout_formats_deltas_and_multipliers() {
-        assert_eq!(
-            hud_readout(TransformMode::TiltLeft, -26.0, ValueBounds::HITSOUNDS, "%"),
-            "Tilt Left  −26%"
-        );
-        assert_eq!(
-            hud_readout(TransformMode::MoveVertically, 12.0, ValueBounds::KEYSOUNDS, ""),
-            "Move  +12"
-        );
-        assert_eq!(
-            hud_readout(TransformMode::ScaleAroundRelativeCenter, 0.0, ValueBounds::HITSOUNDS, "%"),
-            "Rel Center  ×1.00"
-        );
+        assert_eq!(hud_readout(TransformMode::TiltLeft, -26.0, ValueBounds::HITSOUNDS, "%"), "Tilt Left  −26%");
+        assert_eq!(hud_readout(TransformMode::MoveVertically, 12.0, ValueBounds::KEYSOUNDS, ""), "Move  +12");
+        assert_eq!(hud_readout(TransformMode::ScaleAroundRelativeCenter, 0.0, ValueBounds::HITSOUNDS, "%"), "Rel Center  ×1.00");
     }
 }

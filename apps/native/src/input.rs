@@ -9,22 +9,80 @@ use eframe::egui;
 pub fn key(key: egui::Key) -> Option<Key> {
     use egui::Key as E;
     Some(match key {
-        E::A => Key::A, E::B => Key::B, E::C => Key::C, E::D => Key::D, E::E => Key::E, E::F => Key::F,
-        E::G => Key::G, E::H => Key::H, E::I => Key::I, E::J => Key::J, E::K => Key::K, E::L => Key::L,
-        E::M => Key::M, E::N => Key::N, E::O => Key::O, E::P => Key::P, E::Q => Key::Q, E::R => Key::R,
-        E::S => Key::S, E::T => Key::T, E::U => Key::U, E::V => Key::V, E::W => Key::W, E::X => Key::X,
-        E::Y => Key::Y, E::Z => Key::Z,
-        E::Num0 => Key::D0, E::Num1 => Key::D1, E::Num2 => Key::D2, E::Num3 => Key::D3, E::Num4 => Key::D4,
-        E::Num5 => Key::D5, E::Num6 => Key::D6, E::Num7 => Key::D7, E::Num8 => Key::D8, E::Num9 => Key::D9,
-        E::F1 => Key::F1, E::F2 => Key::F2, E::F3 => Key::F3, E::F4 => Key::F4, E::F5 => Key::F5, E::F6 => Key::F6,
-        E::F7 => Key::F7, E::F8 => Key::F8, E::F9 => Key::F9, E::F10 => Key::F10, E::F11 => Key::F11, E::F12 => Key::F12,
-        E::Space => Key::Space, E::Enter => Key::Enter, E::Tab => Key::Tab, E::Escape => Key::Escape,
-        E::Backspace => Key::Backspace, E::Delete => Key::Delete, E::Insert => Key::Insert,
-        E::Home => Key::Home, E::End => Key::End, E::PageUp => Key::PageUp, E::PageDown => Key::PageDown,
-        E::ArrowLeft => Key::Left, E::ArrowRight => Key::Right, E::ArrowUp => Key::Up, E::ArrowDown => Key::Down,
-        E::Comma => Key::Comma, E::Period => Key::Period, E::Minus => Key::Minus, E::Equals => Key::Equals,
-        E::Slash => Key::Slash, E::Backslash => Key::Backslash, E::Semicolon => Key::Semicolon, E::Quote => Key::Quote,
-        E::OpenBracket => Key::OpenBracket, E::CloseBracket => Key::CloseBracket, E::Backtick => Key::Grave,
+        E::A => Key::A,
+        E::B => Key::B,
+        E::C => Key::C,
+        E::D => Key::D,
+        E::E => Key::E,
+        E::F => Key::F,
+        E::G => Key::G,
+        E::H => Key::H,
+        E::I => Key::I,
+        E::J => Key::J,
+        E::K => Key::K,
+        E::L => Key::L,
+        E::M => Key::M,
+        E::N => Key::N,
+        E::O => Key::O,
+        E::P => Key::P,
+        E::Q => Key::Q,
+        E::R => Key::R,
+        E::S => Key::S,
+        E::T => Key::T,
+        E::U => Key::U,
+        E::V => Key::V,
+        E::W => Key::W,
+        E::X => Key::X,
+        E::Y => Key::Y,
+        E::Z => Key::Z,
+        E::Num0 => Key::D0,
+        E::Num1 => Key::D1,
+        E::Num2 => Key::D2,
+        E::Num3 => Key::D3,
+        E::Num4 => Key::D4,
+        E::Num5 => Key::D5,
+        E::Num6 => Key::D6,
+        E::Num7 => Key::D7,
+        E::Num8 => Key::D8,
+        E::Num9 => Key::D9,
+        E::F1 => Key::F1,
+        E::F2 => Key::F2,
+        E::F3 => Key::F3,
+        E::F4 => Key::F4,
+        E::F5 => Key::F5,
+        E::F6 => Key::F6,
+        E::F7 => Key::F7,
+        E::F8 => Key::F8,
+        E::F9 => Key::F9,
+        E::F10 => Key::F10,
+        E::F11 => Key::F11,
+        E::F12 => Key::F12,
+        E::Space => Key::Space,
+        E::Enter => Key::Enter,
+        E::Tab => Key::Tab,
+        E::Escape => Key::Escape,
+        E::Backspace => Key::Backspace,
+        E::Delete => Key::Delete,
+        E::Insert => Key::Insert,
+        E::Home => Key::Home,
+        E::End => Key::End,
+        E::PageUp => Key::PageUp,
+        E::PageDown => Key::PageDown,
+        E::ArrowLeft => Key::Left,
+        E::ArrowRight => Key::Right,
+        E::ArrowUp => Key::Up,
+        E::ArrowDown => Key::Down,
+        E::Comma => Key::Comma,
+        E::Period => Key::Period,
+        E::Minus => Key::Minus,
+        E::Equals => Key::Equals,
+        E::Slash => Key::Slash,
+        E::Backslash => Key::Backslash,
+        E::Semicolon => Key::Semicolon,
+        E::Quote => Key::Quote,
+        E::OpenBracket => Key::OpenBracket,
+        E::CloseBracket => Key::CloseBracket,
+        E::Backtick => Key::Grave,
         _ => return None,
     })
 }
@@ -99,11 +157,35 @@ pub fn collect_editor_chords(
         let maybe = match e {
             egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
             // A focused Browser sample row takes plain Up, Down, Enter and Space.
-            egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space, pressed: true, modifiers, .. } if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) => None,
+            egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space, pressed: true, modifiers, .. }
+                if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) =>
+            {
+                None
+            }
             // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
             egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
-            egui::Event::Key { key, pressed: true, modifiers, .. } if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) => None,
-            egui::Event::Key { key, pressed: true, modifiers, .. } if over_mixer && !(modifiers.ctrl || modifiers.alt || modifiers.command) && matches!(key, egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::PageUp | egui::Key::PageDown | egui::Key::Home | egui::Key::End) => None,
+            egui::Event::Key { key, pressed: true, modifiers, .. }
+                if taken.contains(key) && !(modifiers.ctrl || modifiers.shift || modifiers.alt || modifiers.command) =>
+            {
+                None
+            }
+            egui::Event::Key { key, pressed: true, modifiers, .. }
+                if over_mixer
+                    && !(modifiers.ctrl || modifiers.alt || modifiers.command)
+                    && matches!(
+                        key,
+                        egui::Key::ArrowUp
+                            | egui::Key::ArrowDown
+                            | egui::Key::ArrowLeft
+                            | egui::Key::ArrowRight
+                            | egui::Key::PageUp
+                            | egui::Key::PageDown
+                            | egui::Key::Home
+                            | egui::Key::End
+                    ) =>
+            {
+                None
+            }
             egui::Event::Key { key, pressed: true, modifiers, .. } => chord(*key, *modifiers),
             egui::Event::Cut | egui::Event::Copy | egui::Event::Paste(_) if !over_graph => clipboard_chord(e),
             _ => None,

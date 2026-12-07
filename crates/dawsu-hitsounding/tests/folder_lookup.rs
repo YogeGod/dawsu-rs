@@ -1,7 +1,7 @@
 //! Opening a map whose folder holds many files (a storyboard, a big custom sample set) stays
 //! quick: each hit sample is found in the listing without lowering every listed name again.
 
-use dawsu_hitsounding::{decompile, Decompiled, LaneSource};
+use dawsu_hitsounding::{Decompiled, LaneSource, decompile};
 use dawsu_osu_format::OsuFile;
 use std::time::{Duration, Instant};
 
@@ -43,10 +43,14 @@ fn a_folder_of_many_files_opens_quickly_and_finds_the_same_samples() {
     let eleventh = hits.moments().iter().find(|m| m.time().ms() == 2000.0).expect("the circle at 2000 ms");
     assert!(eleventh.hits().all(|lane| matches!(hits.lane(lane).map(|l| &l.source), Some(LaneSource::Skin))), "{eleventh:?}");
     // The listed names, in their own case, play.
-    let sources: Vec<_> = hits.lanes().iter().filter_map(|lane| match &lane.source {
-        LaneSource::File(name) => Some(name.as_str()),
-        LaneSource::Skin => None,
-    }).collect();
+    let sources: Vec<_> = hits
+        .lanes()
+        .iter()
+        .filter_map(|lane| match &lane.source {
+            LaneSource::File(name) => Some(name.as_str()),
+            LaneSource::Skin => None,
+        })
+        .collect();
     assert!(sources.contains(&"Soft-HitNormal3.WAV"), "{sources:?}");
     assert!(sources.contains(&"soft-hitwhistle10.wav"), "{sources:?}");
     assert!(!sources.iter().any(|name| name.contains("11")), "{sources:?}");

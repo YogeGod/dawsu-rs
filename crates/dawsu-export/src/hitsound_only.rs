@@ -51,12 +51,7 @@ pub fn write_hitsound_only_directory(
     samples: &[(String, Vec<u8>)],
     cancelled: &dyn Fn() -> bool,
 ) -> Result<HitsoundOnlyExportResult, String> {
-    let mapset = mapset_root.canonicalize().map_err(|error| {
-        format!(
-            "Could not open mapset folder {}: {error}",
-            mapset_root.display()
-        )
-    })?;
+    let mapset = mapset_root.canonicalize().map_err(|error| format!("Could not open mapset folder {}: {error}", mapset_root.display()))?;
     let root = resolve_directory(output_dir)?;
     if within(&root, &mapset) {
         return Err("Hitsound-only export directory must be outside the mapset folder.".into());
@@ -67,10 +62,7 @@ pub fn write_hitsound_only_directory(
         if name.contains(['/', '\\']) || normalized_relative(name).is_none() {
             return Err(format!("Unsafe Hitsound-only output filename: {name}"));
         }
-        files.push(ExportFile {
-            relative: PathBuf::from(name),
-            contents: Contents::Bytes(bytes),
-        });
+        files.push(ExportFile { relative: PathBuf::from(name), contents: Contents::Bytes(bytes) });
     }
 
     let song = osu_files.iter().find_map(|(_, bytes)| {
@@ -84,18 +76,11 @@ pub fn write_hitsound_only_directory(
         let source = mapset.join(&relative);
         match fs::metadata(&source) {
             Ok(metadata) if metadata.is_file() => {
-                let source = source
-                    .canonicalize()
-                    .map_err(|error| file_error("check source song for", &relative, error))?;
+                let source = source.canonicalize().map_err(|error| file_error("check source song for", &relative, error))?;
                 if !within(&source, &mapset) {
-                    return Err(format!(
-                        "Song audio {name} must be inside the mapset folder."
-                    ));
+                    return Err(format!("Song audio {name} must be inside the mapset folder."));
                 }
-                files.push(ExportFile {
-                    relative,
-                    contents: Contents::Song(source),
-                });
+                files.push(ExportFile { relative, contents: Contents::Song(source) });
                 copied_song = Some(name);
             }
             Ok(_) => {}
@@ -109,8 +94,7 @@ pub fn write_hitsound_only_directory(
         check_cancelled(cancelled)?;
         let key = file.relative.as_os_str().to_ascii_lowercase();
         if let Some(previous) = planned.get(&key) {
-            let matches = readers_equal(previous.contents.reader(), file.contents.reader())
-                .map_err(|error| file_error("check", &file.relative, error))?;
+            let matches = readers_equal(previous.contents.reader(), file.contents.reader()).map_err(|error| file_error("check", &file.relative, error))?;
             if !matches {
                 return Err(conflict(&file.relative));
             }
@@ -121,23 +105,13 @@ pub fn write_hitsound_only_directory(
         }
     }
     for file in &files {
-        if file
-            .relative
-            .ancestors()
-            .skip(1)
-            .any(|parent| planned.contains_key(&parent.as_os_str().to_ascii_lowercase()))
-        {
+        if file.relative.ancestors().skip(1).any(|parent| planned.contains_key(&parent.as_os_str().to_ascii_lowercase())) {
             return Err(conflict(&file.relative));
         }
     }
 
     check_cancelled(cancelled)?;
-    fs::create_dir_all(&root).map_err(|error| {
-        format!(
-            "Could not create export directory {}: {error}",
-            root.display()
-        )
-    })?;
+    fs::create_dir_all(&root).map_err(|error| format!("Could not create export directory {}: {error}", root.display()))?;
     // Keep difficulty, sample, and song write order so a retry can reuse completed files.
     for file in &files {
         check_cancelled(cancelled)?;
@@ -145,12 +119,8 @@ pub fn write_hitsound_only_directory(
         if existing_matches(&destination, file)? {
             continue;
         }
-        fs::create_dir_all(
-            destination
-                .parent()
-                .expect("resolved destination has a parent"),
-        )
-        .map_err(|error| file_error("create a folder for", &file.relative, error))?;
+        fs::create_dir_all(destination.parent().expect("resolved destination has a parent"))
+            .map_err(|error| file_error("create a folder for", &file.relative, error))?;
         if let Err(error) = file.contents.publish(&destination) {
             // A file may have appeared since the check. Accept it only if its bytes match.
             if !existing_matches(&destination, file)? {
@@ -183,67 +153,41 @@ fn normalized_relative(name: &str) -> Option<PathBuf> {
 
 /// Resolves links in the existing prefix, even when the requested export folder is new.
 fn resolve_directory(path: &Path) -> Result<PathBuf, String> {
-    let error = |error: io::Error| {
-        format!(
-            "Could not open export directory {}: {error}",
-            path.display()
-        )
-    };
+    let error = |error: io::Error| format!("Could not open export directory {}: {error}", path.display());
     let absolute = std::path::absolute(path).map_err(error)?;
     let mut missing = Vec::new();
     for ancestor in absolute.ancestors() {
         match ancestor.canonicalize() {
             Ok(mut resolved) => {
                 if !resolved.is_dir() {
-                    return Err(format!(
-                        "Export directory {} is not a folder.",
-                        ancestor.display()
-                    ));
+                    return Err(format!("Export directory {} is not a folder.", ancestor.display()));
                 }
                 resolved.extend(missing.into_iter().rev());
                 return Ok(resolved);
             }
-            Err(failure)
-                if failure.kind() == ErrorKind::NotFound && ancestor.file_name().is_some() =>
-            {
+            Err(failure) if failure.kind() == ErrorKind::NotFound && ancestor.file_name().is_some() => {
                 missing.push(ancestor.file_name().unwrap());
             }
             Err(failure) => return Err(error(failure)),
         }
     }
-    Err(format!(
-        "Could not resolve export directory {}.",
-        path.display()
-    ))
+    Err(format!("Could not resolve export directory {}.", path.display()))
 }
 
 fn within(path: &Path, root: &Path) -> bool {
-    path.components().zip(root.components()).all(|(a, b)| {
-        if cfg!(windows) {
-            a.as_os_str().eq_ignore_ascii_case(b.as_os_str())
-        } else {
-            a == b
-        }
-    }) && path.components().count() >= root.components().count()
+    path.components().zip(root.components()).all(|(a, b)| if cfg!(windows) { a.as_os_str().eq_ignore_ascii_case(b.as_os_str()) } else { a == b })
+        && path.components().count() >= root.components().count()
 }
 
 fn path_key(path: &Path) -> std::ffi::OsString {
-    if cfg!(windows) {
-        path.as_os_str().to_ascii_lowercase()
-    } else {
-        path.as_os_str().to_owned()
-    }
+    if cfg!(windows) { path.as_os_str().to_ascii_lowercase() } else { path.as_os_str().to_owned() }
 }
 
 fn checked_destination(root: &Path, mapset: &Path, relative: &Path) -> Result<PathBuf, String> {
     let destination = root.join(relative);
     let parent = destination.parent().expect("export path has a parent");
-    let resolved =
-        resolve_directory(parent).map_err(|error| file_error("check", relative, error))?;
-    if !within(&resolved, root)
-        || within(&resolved, mapset)
-        || path_key(&resolved) != path_key(parent)
-    {
+    let resolved = resolve_directory(parent).map_err(|error| file_error("check", relative, error))?;
+    if !within(&resolved, root) || within(&resolved, mapset) || path_key(&resolved) != path_key(parent) {
         return Err(conflict(relative));
     }
     Ok(destination)
@@ -253,9 +197,7 @@ fn existing_matches(destination: &Path, file: &ExportFile<'_>) -> Result<bool, S
     match fs::symlink_metadata(destination) {
         Ok(metadata) if metadata.is_file() => {
             let actual = File::open(destination).map(BufReader::new);
-            if readers_equal(file.contents.reader(), actual)
-                .map_err(|error| file_error("check", &file.relative, error))?
-            {
+            if readers_equal(file.contents.reader(), actual).map_err(|error| file_error("check", &file.relative, error))? {
                 Ok(true)
             } else {
                 Err(conflict(&file.relative))
@@ -267,10 +209,7 @@ fn existing_matches(destination: &Path, file: &ExportFile<'_>) -> Result<bool, S
     }
 }
 
-fn readers_equal(
-    left: io::Result<impl BufRead>,
-    right: io::Result<impl BufRead>,
-) -> io::Result<bool> {
+fn readers_equal(left: io::Result<impl BufRead>, right: io::Result<impl BufRead>) -> io::Result<bool> {
     let mut left = left?;
     let mut right = right?;
     loop {
@@ -289,25 +228,15 @@ fn readers_equal(
 }
 
 fn check_cancelled(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
-    if cancelled() {
-        Err("Hitsound-only export cancelled.".into())
-    } else {
-        Ok(())
-    }
+    if cancelled() { Err("Hitsound-only export cancelled.".into()) } else { Ok(()) }
 }
 
 fn conflict(path: &Path) -> String {
-    format!(
-        "Hitsound-only export conflicts with {}. Choose another folder or resolve the conflict and retry.",
-        path.display()
-    )
+    format!("Hitsound-only export conflicts with {}. Choose another folder or resolve the conflict and retry.", path.display())
 }
 
 fn file_error(action: &str, path: &Path, error: impl std::fmt::Display) -> String {
-    format!(
-        "Could not {action} Hitsound-only export file {}: {error}",
-        path.display()
-    )
+    format!("Could not {action} Hitsound-only export file {}: {error}", path.display())
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! A `.osu` file held as its original lines (Responsibilities 1, 2, 4 to 7 and 14).
 //! A line that was not edited is written from its original bytes (invariant 2).
 
-use crate::records::{self, HitObject, TimingPoint, KIND_CIRCLE, KIND_SLIDER, KIND_SPINNER};
+use crate::records::{self, HitObject, KIND_CIRCLE, KIND_SLIDER, KIND_SPINNER, TimingPoint};
 use crate::{Error, LineId};
 use dawsu_foundation::safe_write::{self, BackupPolicy, Warning as WriteWarning, WriteOutcome};
 use std::path::Path;
@@ -139,7 +139,14 @@ fn sample_line(line: LineId, text: &str, as_written: &str) -> Option<StoryboardS
         None => 100.0,
     };
     let path = split[3].replace("\\\\", "\\").trim_matches('"').replace('\\', "/");
-    Some(StoryboardSample { line, time, layer: split[2].trim().to_string(), path, raw_path: as_written.split(',').nth(3).unwrap_or(split[3]).to_string(), volume })
+    Some(StoryboardSample {
+        line,
+        time,
+        layer: split[2].trim().to_string(),
+        path,
+        raw_path: as_written.split(',').nth(3).unwrap_or(split[3]).to_string(),
+        volume,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +159,9 @@ pub enum SetOutcome {
 /// The answer of the one write (Responsibility 14, ADR 0038).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SaveOutcome {
-    Saved { warnings: Vec<WriteWarning> },
+    Saved {
+        warnings: Vec<WriteWarning>,
+    },
     /// The file changed since it was read; nothing was written.
     ChangedOnDisk,
     /// The file has no edits; nothing was written and no backup kept.
@@ -211,19 +220,16 @@ fn logical_text(content: &[u8], section: Option<&str>) -> Option<String> {
     let mut s: &str = &text;
     if section != Some("Metadata")
         && let Some(i) = s.find("//")
-            && i > 0 {
-                s = &s[..i];
-            }
+        && i > 0
+    {
+        s = &s[..i];
+    }
     Some(s.trim_end().to_string())
 }
 
 /// The section a header line opens, if it is one.
 fn header_name(logical: &str) -> Option<&str> {
-    if logical.starts_with('[') && logical.ends_with(']') && logical.len() >= 2 {
-        Some(&logical[1..logical.len() - 1])
-    } else {
-        None
-    }
+    if logical.starts_with('[') && logical.ends_with(']') && logical.len() >= 2 { Some(&logical[1..logical.len() - 1]) } else { None }
 }
 
 impl OsuFile {
@@ -236,7 +242,15 @@ impl OsuFile {
         let mut i = 0;
         let mut next_id = 0u64;
         let mut push = |lines: &mut Vec<Line>, content: &[u8], ending: LineEnding| {
-            lines.push(Line { id: LineId(next_id), content: content.to_vec(), ending, origin: Origin::Original, edited: false, original: content.to_vec(), section: None });
+            lines.push(Line {
+                id: LineId(next_id),
+                content: content.to_vec(),
+                ending,
+                origin: Origin::Original,
+                edited: false,
+                original: content.to_vec(),
+                section: None,
+            });
             next_id += 1;
         };
         while i < body.len() {
@@ -265,9 +279,10 @@ impl OsuFile {
         let mut current: Option<String> = None;
         for line in &mut lines {
             if let Some(text) = logical_text(&line.content, current.as_deref())
-                && let Some(name) = header_name(&text) {
-                    current = Some(name.to_string());
-                }
+                && let Some(name) = header_name(&text)
+            {
+                current = Some(name.to_string());
+            }
             line.section = current.clone();
         }
         let file = OsuFile { bom, lines, original: bytes.clone(), removed: Vec::new(), next_id };
@@ -382,7 +397,8 @@ impl OsuFile {
     /// Every `key:value` of `section` in file order, keys and values trimmed (as lazer reads
     /// `[Colours]`, `LegacyDecoder.cs:130-145` at 131fe72). Lines without a colon are left out.
     pub fn section_values(&self, section_name: &str) -> Vec<(String, String)> {
-        self.lines.iter()
+        self.lines
+            .iter()
             .filter(|line| line.section.as_deref() == Some(section_name))
             .filter_map(|line| logical_text(&line.content, Some(section_name)))
             .filter_map(|text| text.split_once(':').map(|(k, v)| (k.trim().to_string(), v.trim().to_string())))
@@ -614,9 +630,7 @@ impl OsuFile {
                 if kind & KIND_CIRCLE != 0 {
                     (at == 5).then(|| "0:0:0:0:".into())
                 } else if kind & KIND_SLIDER != 0 {
-                    let slides = crate::number::parse_int(fields.get(6)?)
-                        .ok()
-                        .filter(|&s| (0..=9000).contains(&s))?;
+                    let slides = crate::number::parse_int(fields.get(6)?).ok().filter(|&s| (0..=9000).contains(&s))?;
                     let nodes = records::slider_nodes(slides);
                     let hitsound = fields.get(4)?.trim().to_string();
                     match at {
@@ -681,9 +695,10 @@ impl OsuFile {
         let sections = self.sections();
         for (i, line) in self.lines.iter().enumerate() {
             if let Some(text) = logical_text(&line.content, sections[i].as_deref())
-                && header_name(&text) == Some(name) {
-                    return i;
-                }
+                && header_name(&text) == Some(name)
+            {
+                return i;
+            }
         }
         let rank = SECTION_ORDER.iter().position(|s| *s == name).unwrap_or(SECTION_ORDER.len());
         let later = self.lines.iter().enumerate().find_map(|(i, line)| {
@@ -719,9 +734,10 @@ impl OsuFile {
         for (i, _, text) in self.records_in(section) {
             let t = text.split(',').nth(if section == "HitObjects" { 2 } else { 0 }).and_then(|s| s.trim().parse::<f64>().ok());
             if let Some(t) = t
-                && t <= time {
-                    after = after.max(i);
-                }
+                && t <= time
+            {
+                after = after.max(i);
+            }
         }
         after
     }
@@ -936,11 +952,7 @@ impl OsuFile {
     pub fn save_new(&self, target: &Path) -> Result<SaveOutcome, Error> {
         match safe_write::create(target, &self.to_bytes()) {
             Ok(()) => Ok(SaveOutcome::Saved { warnings: vec![] }),
-            Err(dawsu_foundation::Error::Io { source, .. })
-                if source.kind() == std::io::ErrorKind::AlreadyExists =>
-            {
-                Ok(SaveOutcome::AlreadyExists)
-            }
+            Err(dawsu_foundation::Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::AlreadyExists => Ok(SaveOutcome::AlreadyExists),
             Err(e) => Err(Error::Write(e)),
         }
     }

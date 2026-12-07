@@ -28,11 +28,7 @@ pub struct TimeRangeMs {
 
 impl TimeRangeMs {
     pub fn contains(self, time_ms: i64) -> bool {
-        let (lo, hi) = if self.start_ms <= self.end_ms {
-            (self.start_ms, self.end_ms)
-        } else {
-            (self.end_ms, self.start_ms)
-        };
+        let (lo, hi) = if self.start_ms <= self.end_ms { (self.start_ms, self.end_ms) } else { (self.end_ms, self.start_ms) };
         (lo..=hi).contains(&time_ms)
     }
 }
@@ -176,10 +172,7 @@ pub fn apply_base_rules(base_moments: &[BaseMoment], rules: &[BaseRule]) -> Vec<
                 if let Some(existing) = hits.iter_mut().find(|h| h.sample.eq_ignore_ascii_case(lane)) {
                     existing.volume = vol;
                 } else {
-                    hits.push(BaseHit {
-                        sample: lane.clone(),
-                        volume: vol,
-                    });
+                    hits.push(BaseHit { sample: lane.clone(), volume: vol });
                 }
             }
             BaseRule::RemoveHit { lane, time_ms } => {
@@ -191,11 +184,7 @@ pub fn apply_base_rules(base_moments: &[BaseMoment], rules: &[BaseRule]) -> Vec<
         }
     }
 
-    by_time
-        .into_iter()
-        .filter(|(_, hits)| !hits.is_empty())
-        .map(|(time_ms, hits)| BaseMoment { time_ms, hits })
-        .collect()
+    by_time.into_iter().filter(|(_, hits)| !hits.is_empty()).map(|(time_ms, hits)| BaseMoment { time_ms, hits }).collect()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -250,20 +239,12 @@ pub(crate) struct BaseLayerTrack {
 }
 
 fn clamp_leniency(leniency_ms: f64) -> f64 {
-    if leniency_ms.is_finite() {
-        leniency_ms.clamp(0.0, MAX_LENIENCY_MS)
-    } else {
-        DEFAULT_LENIENCY_MS
-    }
+    if leniency_ms.is_finite() { leniency_ms.clamp(0.0, MAX_LENIENCY_MS) } else { DEFAULT_LENIENCY_MS }
 }
 
 fn canonical_mapset_folder(map_path: &Path) -> Result<PathBuf, String> {
-    let parent = map_path
-        .parent()
-        .ok_or_else(|| "Missing mapset folder.".to_string())?;
-    Ok(parent
-        .canonicalize()
-        .unwrap_or_else(|_| parent.to_path_buf()))
+    let parent = map_path.parent().ok_or_else(|| "Missing mapset folder.".to_string())?;
+    Ok(parent.canonicalize().unwrap_or_else(|_| parent.to_path_buf()))
 }
 
 pub(crate) fn storage_path(projects_root: &Path, map_path: &Path) -> Result<PathBuf, String> {
@@ -286,20 +267,13 @@ fn diff_label(document: &Document) -> String {
     if !version.trim().is_empty() {
         return version;
     }
-    document
-        .path
-        .file_stem()
-        .map(|name| name.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Current difficulty".to_string())
+    document.path.file_stem().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| "Current difficulty".to_string())
 }
 
 fn normalize_layer_keys(layer: &mut SharedBaseLayer) {
     let mut normalized_overrides: BTreeMap<String, BTreeSet<i64>> = BTreeMap::new();
     for (k, times) in std::mem::take(&mut layer.overrides_by_diff) {
-        normalized_overrides
-            .entry(k.to_ascii_lowercase())
-            .or_default()
-            .extend(times);
+        normalized_overrides.entry(k.to_ascii_lowercase()).or_default().extend(times);
     }
     layer.overrides_by_diff = normalized_overrides;
 
@@ -319,9 +293,7 @@ fn normalize_layer_keys(layer: &mut SharedBaseLayer) {
         if env.is_empty() {
             continue;
         }
-        normalized_envelopes
-            .entry(k.to_ascii_lowercase())
-            .or_insert(env);
+        normalized_envelopes.entry(k.to_ascii_lowercase()).or_insert(env);
     }
     layer.volume_envelopes_by_diff = normalized_envelopes;
 }
@@ -332,13 +304,9 @@ fn load_base(path: &Path) -> Result<Option<SharedBaseLayer>, String> {
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(format!("Could not read Shared Base file: {err}")),
     };
-    let mut layer: SharedBaseLayer = serde_json::from_slice(&bytes)
-        .map_err(|err| format!("Could not parse Shared Base file: {err}"))?;
+    let mut layer: SharedBaseLayer = serde_json::from_slice(&bytes).map_err(|err| format!("Could not parse Shared Base file: {err}"))?;
     if layer.version != SHARED_BASE_VERSION {
-        return Err(format!(
-            "Unsupported Shared Base file version {}.",
-            layer.version
-        ));
+        return Err(format!("Unsupported Shared Base file version {}.", layer.version));
     }
     normalize_layer_keys(&mut layer);
     Ok(Some(layer))
@@ -348,12 +316,9 @@ fn save_base(path: &Path, layer: &SharedBaseLayer) -> Result<(), String> {
     let Some(parent) = path.parent() else {
         return Err("Invalid Shared Base storage path.".into());
     };
-    fs::create_dir_all(parent)
-        .map_err(|err| format!("Could not create Shared Base folder: {err}"))?;
-    let bytes = serde_json::to_vec_pretty(layer)
-        .map_err(|err| format!("Could not encode Shared Base data: {err}"))?;
-    dawsu_foundation::safe_write::write_new(path, &bytes)
-        .map_err(|err| format!("Could not save Shared Base file: {err}"))
+    fs::create_dir_all(parent).map_err(|err| format!("Could not create Shared Base folder: {err}"))?;
+    let bytes = serde_json::to_vec_pretty(layer).map_err(|err| format!("Could not encode Shared Base data: {err}"))?;
+    dawsu_foundation::safe_write::write_new(path, &bytes).map_err(|err| format!("Could not save Shared Base file: {err}"))
 }
 
 fn delete_base(path: &Path) -> Result<(), String> {
@@ -392,13 +357,7 @@ fn capture_moments(hitsounds: &Hitsounds) -> Vec<BaseMoment> {
     }
     by_time
         .into_iter()
-        .map(|(time_ms, hits)| BaseMoment {
-            time_ms,
-            hits: hits
-                .into_iter()
-                .map(|(sample, volume)| BaseHit { sample, volume })
-                .collect(),
-        })
+        .map(|(time_ms, hits)| BaseMoment { time_ms, hits: hits.into_iter().map(|(sample, volume)| BaseHit { sample, volume }).collect() })
         .collect()
 }
 
@@ -411,11 +370,7 @@ pub(crate) fn snapshot_moments(hitsounds: &Hitsounds) -> MomentSnapshot {
             entry.insert(lane_key(lane), moment.hit_volume(lane));
         }
     }
-    by_time
-        .into_iter()
-        .filter(|(_, hits)| !hits.is_empty())
-        .map(|(time_ms, hits)| (time_ms, hits.into_iter().collect()))
-        .collect()
+    by_time.into_iter().filter(|(_, hits)| !hits.is_empty()).map(|(time_ms, hits)| (time_ms, hits.into_iter().collect())).collect()
 }
 
 fn diff_changed_times(before: &MomentSnapshot, after: &MomentSnapshot) -> Vec<i64> {
@@ -435,11 +390,7 @@ fn diff_changed_times(before: &MomentSnapshot, after: &MomentSnapshot) -> Vec<i6
     changed
 }
 
-fn project_counts_for_hitsounds(
-    hitsounds: &Hitsounds,
-    base_moments: &[BaseMoment],
-    leniency_ms: f64,
-) -> (usize, usize, usize) {
+fn project_counts_for_hitsounds(hitsounds: &Hitsounds, base_moments: &[BaseMoment], leniency_ms: f64) -> (usize, usize, usize) {
     let mut matched_objects: BTreeSet<usize> = BTreeSet::new();
     let mut orphaned = 0usize;
     for bm in base_moments {
@@ -449,21 +400,13 @@ fn project_counts_for_hitsounds(
             orphaned += 1;
         }
     }
-    let total_objects = hitsounds
-        .moments()
-        .iter()
-        .filter(|m| !matches!(m.place(), Place::NoObject))
-        .count();
+    let total_objects = hitsounds.moments().iter().filter(|m| !matches!(m.place(), Place::NoObject)).count();
     let matched = matched_objects.len();
     let empty = total_objects.saturating_sub(matched);
     (matched, empty, orphaned)
 }
 
-fn find_matching_object_moment(
-    hitsounds: &Hitsounds,
-    time_ms: i64,
-    leniency_ms: f64,
-) -> Option<(MomentId, i64)> {
+fn find_matching_object_moment(hitsounds: &Hitsounds, time_ms: i64, leniency_ms: f64) -> Option<(MomentId, i64)> {
     let target = time_ms as f64;
     hitsounds
         .moments()
@@ -489,12 +432,8 @@ fn build_status(document: &Document, layer: Option<&SharedBaseLayer>) -> SharedB
     let hitsounds = document.composer.hitsounds();
     let mut current_diff_inherited = 0usize;
     for moment in &layer.moments {
-        if let Some((_, matched_ms)) =
-            find_matching_object_moment(hitsounds, moment.time_ms, DEFAULT_LENIENCY_MS)
-        {
-            let is_overridden = overrides.is_some_and(|set| {
-                set.contains(&matched_ms) || set.contains(&moment.time_ms)
-            });
+        if let Some((_, matched_ms)) = find_matching_object_moment(hitsounds, moment.time_ms, DEFAULT_LENIENCY_MS) {
+            let is_overridden = overrides.is_some_and(|set| set.contains(&matched_ms) || set.contains(&moment.time_ms));
             if !is_overridden {
                 current_diff_inherited += 1;
             }
@@ -512,9 +451,7 @@ fn build_status(document: &Document, layer: Option<&SharedBaseLayer>) -> SharedB
 
 impl Application {
     fn shared_base_projects_root(&self) -> PathBuf {
-        self.project_root
-            .clone()
-            .unwrap_or_else(|| self.data_root.join("projects"))
+        self.project_root.clone().unwrap_or_else(|| self.data_root.join("projects"))
     }
 
     fn shared_base_file_path(&self) -> Result<PathBuf, String> {
@@ -557,11 +494,7 @@ impl Application {
         let path = self.shared_base_file_path()?;
         let (moments, label, key) = {
             let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
-            (
-                capture_moments(document.composer.hitsounds()),
-                diff_label(document),
-                diff_key(document),
-            )
+            (capture_moments(document.composer.hitsounds()), diff_label(document), diff_key(document))
         };
         let mut layer = load_base(&path)?.unwrap_or_default();
         layer.version = SHARED_BASE_VERSION;
@@ -573,31 +506,18 @@ impl Application {
         self.sync_shared_base_track();
         let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
         let status = build_status(document, Some(&layer));
-        self.status = format!(
-            "Captured {} Shared Base {} from {}.",
-            status.base_moment_count,
-            if status.base_moment_count == 1 {
-                "moment"
-            } else {
-                "moments"
-            },
-            label,
-        );
+        self.status =
+            format!("Captured {} Shared Base {} from {}.", status.base_moment_count, if status.base_moment_count == 1 { "moment" } else { "moments" }, label,);
         self.bump_view_revision();
         Ok(status)
     }
 
-    pub fn shared_base_apply_to_current(
-        &mut self,
-        leniency_ms: f64,
-        overwrite_overrides: bool,
-    ) -> Result<SharedBaseApplyResult, String> {
+    pub fn shared_base_apply_to_current(&mut self, leniency_ms: f64, overwrite_overrides: bool) -> Result<SharedBaseApplyResult, String> {
         if self.busy {
             return Err("Wait for the current job to finish first.".into());
         }
         let path = self.shared_base_file_path()?;
-        let mut layer = load_base(&path)?
-            .ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
+        let mut layer = load_base(&path)?.ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
         if layer.moments.is_empty() {
             return Err("No Shared Base captured for this mapset yet.".into());
         }
@@ -606,12 +526,7 @@ impl Application {
         let document = self.document.as_mut().ok_or("Open a difficulty first.")?;
         let key = diff_key(document);
         let diff_overrides = layer.overrides_by_diff.get(&key);
-        let diff_rules = layer
-            .rules_by_diff
-            .get(&key)
-            .or_else(|| layer.rules_by_diff.get(&key.to_ascii_lowercase()))
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
+        let diff_rules = layer.rules_by_diff.get(&key).or_else(|| layer.rules_by_diff.get(&key.to_ascii_lowercase())).map(Vec::as_slice).unwrap_or(&[]);
         let effective_moments = apply_base_rules(&layer.moments, diff_rules);
 
         let mut best_by_moment: BTreeMap<usize, BestBaseMomentMatch> = BTreeMap::new();
@@ -621,16 +536,12 @@ impl Application {
         {
             let hitsounds = document.composer.hitsounds();
             for base_moment in &effective_moments {
-                let Some((moment_id, matched_ms)) =
-                    find_matching_object_moment(hitsounds, base_moment.time_ms, leniency)
-                else {
+                let Some((moment_id, matched_ms)) = find_matching_object_moment(hitsounds, base_moment.time_ms, leniency) else {
                     unmatched_base_moments += 1;
                     continue;
                 };
 
-                let is_overridden = diff_overrides.is_some_and(|set| {
-                    set.contains(&matched_ms) || set.contains(&base_moment.time_ms)
-                });
+                let is_overridden = diff_overrides.is_some_and(|set| set.contains(&matched_ms) || set.contains(&base_moment.time_ms));
                 if is_overridden && !overwrite_overrides {
                     skipped_moment_ids.insert(moment_id.0);
                     continue;
@@ -645,25 +556,16 @@ impl Application {
                 if !base_moment.hits.is_empty() && resolved_hits.is_empty() {
                     continue;
                 }
-                let dist =
-                    (hitsounds.moment(moment_id).time().ms() - base_moment.time_ms as f64).abs();
-                let replace = best_by_moment
-                    .get(&moment_id.0)
-                    .is_none_or(|(_, prev_dist, _, _, _)| dist < *prev_dist);
+                let dist = (hitsounds.moment(moment_id).time().ms() - base_moment.time_ms as f64).abs();
+                let replace = best_by_moment.get(&moment_id.0).is_none_or(|(_, prev_dist, _, _, _)| dist < *prev_dist);
                 if replace {
-                    best_by_moment.insert(
-                        moment_id.0,
-                        (moment_id, dist, matched_ms, base_moment.time_ms, resolved_hits),
-                    );
+                    best_by_moment.insert(moment_id.0, (moment_id, dist, matched_ms, base_moment.time_ms, resolved_hits));
                 }
             }
         }
 
         let skipped_overrides = skipped_moment_ids.len();
-        let planned: Vec<PlannedBaseMoment> = best_by_moment
-            .into_values()
-            .map(|(id, _, matched_ms, base_ms, hits)| (id, matched_ms, base_ms, hits))
-            .collect();
+        let planned: Vec<PlannedBaseMoment> = best_by_moment.into_values().map(|(id, _, matched_ms, base_ms, hits)| (id, matched_ms, base_ms, hits)).collect();
         let mut touched_lanes: BTreeSet<SampleIdentity> = BTreeSet::new();
         for (_, _, _, hits) in &planned {
             for (lane, _) in hits {
@@ -675,8 +577,7 @@ impl Application {
         if !planned.is_empty() {
             document.composer.apply("Apply Shared Base", |h| {
                 for (moment_id, _, _, hits) in &planned {
-                    let existing: Vec<SampleIdentity> =
-                        h.moment(*moment_id).hits().cloned().collect();
+                    let existing: Vec<SampleIdentity> = h.moment(*moment_id).hits().cloned().collect();
                     for lane in existing {
                         h.remove_hit(*moment_id, &lane);
                     }
@@ -709,60 +610,37 @@ impl Application {
         self.sync_audio();
         self.refresh_recovery_edit();
 
-        let status = self
-            .document
-            .as_ref()
-            .map(|doc| build_status(doc, Some(&layer)))
-            .unwrap_or_default();
+        let status = self.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
         self.status = format!(
             "Applied Shared Base to {} {} ({} skipped, {} unmatched).",
             applied_moments,
-            if applied_moments == 1 {
-                "moment"
-            } else {
-                "moments"
-            },
+            if applied_moments == 1 { "moment" } else { "moments" },
             skipped_overrides,
             unmatched_base_moments,
         );
         self.bump_view_revision();
-        Ok(SharedBaseApplyResult {
-            applied_moments,
-            skipped_overrides,
-            unmatched_base_moments,
-            status,
-        })
+        Ok(SharedBaseApplyResult { applied_moments, skipped_overrides, unmatched_base_moments, status })
     }
 
     /// Applies the mapset's Shared Base to the currently open difficulty (in memory, 1 Undo step)
     /// and to every other sibling `.osu` difficulty in the mapset folder (with read-back
     /// verification and backups). Respects per-diff overrides unless `overwrite_overrides` is true.
     #[allow(clippy::disallowed_methods)]
-    pub fn shared_base_apply_to_all_diffs(
-        &mut self,
-        leniency_ms: f64,
-        overwrite_overrides: bool,
-    ) -> Result<SharedBaseApplyAllResult, String> {
+    pub fn shared_base_apply_to_all_diffs(&mut self, leniency_ms: f64, overwrite_overrides: bool) -> Result<SharedBaseApplyAllResult, String> {
         if self.busy {
             return Err("Wait for the current job to finish first.".into());
         }
         let current_result = self.shared_base_apply_to_current(leniency_ms, overwrite_overrides)?;
         let path = self.shared_base_file_path()?;
-        let mut layer = load_base(&path)?
-            .ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
+        let mut layer = load_base(&path)?.ok_or_else(|| "No Shared Base captured for this mapset yet.".to_string())?;
         let leniency = clamp_leniency(leniency_ms);
 
         let (current_path, siblings) = {
             let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
             (document.path.clone(), document.difficulties.clone())
         };
-        let current_canon = current_path
-            .canonicalize()
-            .unwrap_or_else(|_| current_path.clone());
-        let folder_files = current_path
-            .parent()
-            .and_then(|p| dawsu_osu_format::list_folder(p).ok())
-            .unwrap_or_default();
+        let current_canon = current_path.canonicalize().unwrap_or_else(|_| current_path.clone());
+        let folder_files = current_path.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
 
         let mut updated_diffs = usize::from(current_result.applied_moments > 0);
         let mut skipped_diffs = usize::from(current_result.applied_moments == 0);
@@ -773,23 +651,16 @@ impl Application {
         let policy = dawsu_foundation::safe_write::BackupPolicy::new(self.backups_folder(), 20);
 
         for sibling_path in siblings {
-            let sibling_canon = sibling_path
-                .canonicalize()
-                .unwrap_or_else(|_| sibling_path.clone());
+            let sibling_canon = sibling_path.canonicalize().unwrap_or_else(|_| sibling_path.clone());
             let is_same_file = if cfg!(windows) {
-                sibling_canon
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(&current_canon.to_string_lossy())
+                sibling_canon.to_string_lossy().eq_ignore_ascii_case(&current_canon.to_string_lossy())
             } else {
                 sibling_canon == current_canon
             };
             if is_same_file {
                 continue;
             }
-            let diff_name = sibling_path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| sibling_path.display().to_string());
+            let diff_name = sibling_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| sibling_path.display().to_string());
             let sibling_key = diff_name.to_ascii_lowercase();
 
             let original_bytes = match fs::read(&sibling_path) {
@@ -805,12 +676,7 @@ impl Application {
                 skipped_diffs += 1;
                 continue;
             }
-            let mut hits = match dawsu_hitsounding::decompile(
-                &parsed.file,
-                &folder_files,
-                &|| false,
-                &mut |_, _| {},
-            ) {
+            let mut hits = match dawsu_hitsounding::decompile(&parsed.file, &folder_files, &|| false, &mut |_, _| {}) {
                 dawsu_hitsounding::Decompiled::Done(hits) => hits,
                 dawsu_hitsounding::Decompiled::UnsupportedMode { .. } => {
                     skipped_diffs += 1;
@@ -823,12 +689,7 @@ impl Application {
             };
 
             let diff_overrides = layer.overrides_by_diff.get(&sibling_key);
-            let sibling_rules = layer
-                .rules_by_diff
-                .get(&sibling_key)
-                .or_else(|| layer.rules_by_diff.get(&diff_name))
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            let sibling_rules = layer.rules_by_diff.get(&sibling_key).or_else(|| layer.rules_by_diff.get(&diff_name)).map(Vec::as_slice).unwrap_or(&[]);
             let effective_sibling_moments = apply_base_rules(&layer.moments, sibling_rules);
             // Deduplicate per MomentId: keep only the closest base moment within leniency.
             let mut best_by_moment: BTreeMap<usize, BestBaseMomentMatch> = BTreeMap::new();
@@ -836,14 +697,10 @@ impl Application {
             let mut unresolved_moments = 0usize;
 
             for base_moment in &effective_sibling_moments {
-                let Some((moment_id, matched_ms)) =
-                    find_matching_object_moment(&hits, base_moment.time_ms, leniency)
-                else {
+                let Some((moment_id, matched_ms)) = find_matching_object_moment(&hits, base_moment.time_ms, leniency) else {
                     continue;
                 };
-                let is_overridden = diff_overrides.is_some_and(|set| {
-                    set.contains(&matched_ms) || set.contains(&base_moment.time_ms)
-                });
+                let is_overridden = diff_overrides.is_some_and(|set| set.contains(&matched_ms) || set.contains(&base_moment.time_ms));
                 if is_overridden && !overwrite_overrides {
                     skipped_moment_ids.insert(moment_id.0);
                     continue;
@@ -859,23 +716,15 @@ impl Application {
                     unresolved_moments += 1;
                     continue;
                 }
-                let dist =
-                    (hits.moment(moment_id).time().ms() - base_moment.time_ms as f64).abs();
-                let replace = best_by_moment
-                    .get(&moment_id.0)
-                    .is_none_or(|(_, prev_dist, _, _, _)| dist < *prev_dist);
+                let dist = (hits.moment(moment_id).time().ms() - base_moment.time_ms as f64).abs();
+                let replace = best_by_moment.get(&moment_id.0).is_none_or(|(_, prev_dist, _, _, _)| dist < *prev_dist);
                 if replace {
-                    best_by_moment.insert(
-                        moment_id.0,
-                        (moment_id, dist, matched_ms, base_moment.time_ms, resolved_hits),
-                    );
+                    best_by_moment.insert(moment_id.0, (moment_id, dist, matched_ms, base_moment.time_ms, resolved_hits));
                 }
             }
 
             if unresolved_moments > 0 {
-                failed_diffs.push(format!(
-                    "{diff_name}: skipped {unresolved_moments} moment(s) with unresolved sample names"
-                ));
+                failed_diffs.push(format!("{diff_name}: skipped {unresolved_moments} moment(s) with unresolved sample names"));
             }
             total_skipped_overrides += skipped_moment_ids.len();
             if best_by_moment.is_empty() {
@@ -883,14 +732,11 @@ impl Application {
                 continue;
             }
 
-            let planned: Vec<PlannedBaseMoment> = best_by_moment
-                .into_values()
-                .map(|(id, _, matched_ms, base_ms, new_hits)| (id, matched_ms, base_ms, new_hits))
-                .collect();
+            let planned: Vec<PlannedBaseMoment> =
+                best_by_moment.into_values().map(|(id, _, matched_ms, base_ms, new_hits)| (id, matched_ms, base_ms, new_hits)).collect();
 
             for (moment_id, _, _, new_hits) in &planned {
-                let existing: Vec<SampleIdentity> =
-                    hits.moment(*moment_id).hits().cloned().collect();
+                let existing: Vec<SampleIdentity> = hits.moment(*moment_id).hits().cloned().collect();
                 for lane in existing {
                     hits.remove_hit(*moment_id, &lane);
                 }
@@ -899,30 +745,20 @@ impl Application {
                 }
             }
 
-            let (out_file, problems) = match dawsu_hitsounding::compile(
-                &parsed.file,
-                &hits,
-                dawsu_hitsounding::Placement::GreenLines,
-                &|| false,
-                &mut |_, _| {},
-            ) {
-                dawsu_hitsounding::Compiled::Done { file, problems } => (file, problems),
-                dawsu_hitsounding::Compiled::Cancelled => {
-                    skipped_diffs += 1;
-                    continue;
-                }
-            };
+            let (out_file, problems) =
+                match dawsu_hitsounding::compile(&parsed.file, &hits, dawsu_hitsounding::Placement::GreenLines, &|| false, &mut |_, _| {}) {
+                    dawsu_hitsounding::Compiled::Done { file, problems } => (file, problems),
+                    dawsu_hitsounding::Compiled::Cancelled => {
+                        skipped_diffs += 1;
+                        continue;
+                    }
+                };
             if !problems.is_empty() {
-                failed_diffs.push(format!(
-                    "{diff_name}: {} compile problem(s) (open this diff to review)",
-                    problems.len()
-                ));
+                failed_diffs.push(format!("{diff_name}: {} compile problem(s) (open this diff to review)", problems.len()));
                 continue;
             }
             let compiled_bytes = out_file.to_bytes();
-            if let Err(mismatch) =
-                dawsu_hitsounding::verify_compiled_osu(&compiled_bytes, &hits, &folder_files)
-            {
+            if let Err(mismatch) = dawsu_hitsounding::verify_compiled_osu(&compiled_bytes, &hits, &folder_files) {
                 failed_diffs.push(format!("{diff_name}: verification failed ({mismatch})"));
                 continue;
             }
@@ -934,14 +770,8 @@ impl Application {
                 .unwrap_or(&layer.volume_envelope);
             let (out_file, _) = apply_envelope_to_osu(&out_file, effective_env);
             let out_bytes = out_file.to_bytes();
-            if dawsu_osu_format::OsuFile::read(out_bytes.clone())
-                .file
-                .format_version()
-                .is_none()
-            {
-                failed_diffs.push(format!(
-                    "{diff_name}: volume envelope verification failed (missing osu file format header)"
-                ));
+            if dawsu_osu_format::OsuFile::read(out_bytes.clone()).file.format_version().is_none() {
+                failed_diffs.push(format!("{diff_name}: volume envelope verification failed (missing osu file format header)"));
                 continue;
             }
             let clear_sibling_overrides = |layer: &mut SharedBaseLayer| -> bool {
@@ -970,9 +800,7 @@ impl Application {
                 skipped_diffs += 1;
                 continue;
             }
-            match out_file
-                .save_over_expected(&sibling_path, &original_bytes, &policy)
-            {
+            match out_file.save_over_expected(&sibling_path, &original_bytes, &policy) {
                 Ok(dawsu_osu_format::SaveOutcome::Saved { .. }) => {
                     updated_diffs += 1;
                     total_applied_moments += planned.len();
@@ -987,10 +815,7 @@ impl Application {
                     skipped_diffs += 1;
                 }
                 Ok(other) => {
-                    failed_diffs.push(format!(
-                        "{diff_name}: {}",
-                        crate::refusals::write(&other)
-                    ));
+                    failed_diffs.push(format!("{diff_name}: {}", crate::refusals::write(&other)));
                 }
                 Err(e) => {
                     failed_diffs.push(format!("{diff_name}: {e}"));
@@ -998,36 +823,18 @@ impl Application {
             }
         }
 
-        if layer_dirty
-            && let Err(e) = save_base(&path, &layer)
-        {
+        if layer_dirty && let Err(e) = save_base(&path, &layer) {
             failed_diffs.push(format!("Shared Base metadata could not be saved: {e}"));
         }
 
-        let status = self
-            .document
-            .as_ref()
-            .map(|doc| build_status(doc, Some(&layer)))
-            .unwrap_or_default();
+        let status = self.document.as_ref().map(|doc| build_status(doc, Some(&layer))).unwrap_or_default();
         self.status = if failed_diffs.is_empty() {
-            format!(
-                "Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {total_skipped_overrides} overrides kept)."
-            )
+            format!("Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {total_skipped_overrides} overrides kept).")
         } else {
-            format!(
-                "Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {} issue(s)).",
-                failed_diffs.len()
-            )
+            format!("Applied Shared Base across {updated_diffs} diff(s) ({total_applied_moments} moments, {} issue(s)).", failed_diffs.len())
         };
         self.bump_view_revision();
-        Ok(SharedBaseApplyAllResult {
-            updated_diffs,
-            skipped_diffs,
-            total_applied_moments,
-            total_skipped_overrides,
-            failed_diffs,
-            status,
-        })
+        Ok(SharedBaseApplyAllResult { updated_diffs, skipped_diffs, total_applied_moments, total_skipped_overrides, failed_diffs, status })
     }
 
     pub fn shared_base_clear_current_overrides(&mut self) -> Result<SharedBaseStatus, String> {
@@ -1069,30 +876,17 @@ impl Application {
         let Ok(Some(layer)) = load_base(&path) else {
             return Vec::new();
         };
-        let key = diff_file
-            .map(str::to_ascii_lowercase)
-            .unwrap_or_else(|| diff_key(document).to_ascii_lowercase());
-        layer
-            .rules_by_diff
-            .get(&key)
-            .or_else(|| diff_file.and_then(|d| layer.rules_by_diff.get(d)))
-            .cloned()
-            .unwrap_or_default()
+        let key = diff_file.map(str::to_ascii_lowercase).unwrap_or_else(|| diff_key(document).to_ascii_lowercase());
+        layer.rules_by_diff.get(&key).or_else(|| diff_file.and_then(|d| layer.rules_by_diff.get(d))).cloned().unwrap_or_default()
     }
 
     /// Appends a non-destructive per-difficulty rule (`MuteLane`, `ReplaceLane`, `AddHit`,
     /// `RemoveHit`, or `SliderBody`) to the open difficulty (or named `diff_file`).
-    pub fn shared_base_add_rule(
-        &mut self,
-        diff_file: Option<&str>,
-        rule: BaseRule,
-    ) -> Result<Vec<BaseRule>, String> {
+    pub fn shared_base_add_rule(&mut self, diff_file: Option<&str>, rule: BaseRule) -> Result<Vec<BaseRule>, String> {
         let path = self.shared_base_file_path()?;
         let key = {
             let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
-            diff_file
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_else(|| diff_key(document).to_ascii_lowercase())
+            diff_file.map(str::to_ascii_lowercase).unwrap_or_else(|| diff_key(document).to_ascii_lowercase())
         };
         let mut layer = load_base(&path)?.unwrap_or_default();
         layer.version = SHARED_BASE_VERSION;
@@ -1108,17 +902,11 @@ impl Application {
     }
 
     /// Removes the per-difficulty rule at `index` for the open difficulty (or named `diff_file`).
-    pub fn shared_base_remove_rule(
-        &mut self,
-        diff_file: Option<&str>,
-        index: usize,
-    ) -> Result<Vec<BaseRule>, String> {
+    pub fn shared_base_remove_rule(&mut self, diff_file: Option<&str>, index: usize) -> Result<Vec<BaseRule>, String> {
         let path = self.shared_base_file_path()?;
         let key = {
             let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
-            diff_file
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_else(|| diff_key(document).to_ascii_lowercase())
+            diff_file.map(str::to_ascii_lowercase).unwrap_or_else(|| diff_key(document).to_ascii_lowercase())
         };
         let Some(mut layer) = load_base(&path)? else {
             return Ok(Vec::new());
@@ -1153,11 +941,7 @@ impl Application {
         };
         if let Some(diff) = diff_file {
             let key = diff.to_ascii_lowercase();
-            if let Some(env) = layer
-                .volume_envelopes_by_diff
-                .get(&key)
-                .or_else(|| layer.volume_envelopes_by_diff.get(diff))
-            {
+            if let Some(env) = layer.volume_envelopes_by_diff.get(&key).or_else(|| layer.volume_envelopes_by_diff.get(diff)) {
                 return env.clone();
             }
         }
@@ -1166,11 +950,7 @@ impl Application {
 
     /// Saves a green-line-only master volume envelope (shared when `diff_file` is `None`, or
     /// per-difficulty when `diff_file` is `Some`).
-    pub fn shared_base_set_volume_envelope(
-        &mut self,
-        diff_file: Option<&str>,
-        envelope: VolumeEnvelope,
-    ) -> Result<VolumeEnvelope, String> {
+    pub fn shared_base_set_volume_envelope(&mut self, diff_file: Option<&str>, envelope: VolumeEnvelope) -> Result<VolumeEnvelope, String> {
         let path = self.shared_base_file_path()?;
         let mut layer = load_base(&path)?.unwrap_or_default();
         layer.version = SHARED_BASE_VERSION;
@@ -1204,76 +984,33 @@ impl Application {
             return Vec::new();
         };
         let leniency = clamp_leniency(leniency_ms);
-        let layer = storage_path(&self.shared_base_projects_root(), &document.path)
-            .ok()
-            .and_then(|p| load_base(&p).ok().flatten())
-            .unwrap_or_default();
-        let active_moments: Vec<BaseMoment> = if !layer.moments.is_empty() {
-            layer.moments.clone()
-        } else {
-            capture_moments(document.composer.hitsounds())
-        };
-        let active_canon = document
-            .path
-            .canonicalize()
-            .unwrap_or_else(|_| document.path.clone());
-        let folder_files = document
-            .path
-            .parent()
-            .and_then(|p| dawsu_osu_format::list_folder(p).ok())
-            .unwrap_or_default();
+        let layer = storage_path(&self.shared_base_projects_root(), &document.path).ok().and_then(|p| load_base(&p).ok().flatten()).unwrap_or_default();
+        let active_moments: Vec<BaseMoment> = if !layer.moments.is_empty() { layer.moments.clone() } else { capture_moments(document.composer.hitsounds()) };
+        let active_canon = document.path.canonicalize().unwrap_or_else(|_| document.path.clone());
+        let folder_files = document.path.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
 
         let mut tabs = Vec::with_capacity(document.difficulties.len());
         for diff_path in &document.difficulties {
-            let canon = diff_path
-                .canonicalize()
-                .unwrap_or_else(|_| diff_path.clone());
-            let is_active = if cfg!(windows) {
-                canon
-                    .to_string_lossy()
-                    .eq_ignore_ascii_case(&active_canon.to_string_lossy())
-            } else {
-                canon == active_canon
-            };
-            let file_name = diff_path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| diff_path.display().to_string());
+            let canon = diff_path.canonicalize().unwrap_or_else(|_| diff_path.clone());
+            let is_active = if cfg!(windows) { canon.to_string_lossy().eq_ignore_ascii_case(&active_canon.to_string_lossy()) } else { canon == active_canon };
+            let file_name = diff_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| diff_path.display().to_string());
             let lower_key = file_name.to_ascii_lowercase();
-            let rules = layer
-                .rules_by_diff
-                .get(&lower_key)
-                .or_else(|| layer.rules_by_diff.get(&file_name))
-                .map(Vec::as_slice)
-                .unwrap_or(&[]);
+            let rules = layer.rules_by_diff.get(&lower_key).or_else(|| layer.rules_by_diff.get(&file_name)).map(Vec::as_slice).unwrap_or(&[]);
             let effective = apply_base_rules(&active_moments, rules);
-            let has_volume_envelope = layer
-                .volume_envelopes_by_diff
-                .get(&lower_key)
-                .or_else(|| layer.volume_envelopes_by_diff.get(&file_name))
-                .is_some_and(|e| !e.is_empty());
+            let has_volume_envelope =
+                layer.volume_envelopes_by_diff.get(&lower_key).or_else(|| layer.volume_envelopes_by_diff.get(&file_name)).is_some_and(|e| !e.is_empty());
 
             let (version, matched, empty, orphaned) = if is_active {
-                let (m, e, o) =
-                    project_counts_for_hitsounds(document.composer.hitsounds(), &effective, leniency);
+                let (m, e, o) = project_counts_for_hitsounds(document.composer.hitsounds(), &effective, leniency);
                 (diff_label(document), m, e, o)
             } else {
                 match fs::read(diff_path) {
                     Ok(bytes) => {
                         let parsed = dawsu_osu_format::OsuFile::read(bytes).file;
-                        let ver = parsed
-                            .value("Metadata", "Version")
-                            .filter(|v| !v.trim().is_empty())
-                            .unwrap_or_else(|| file_name.clone());
-                        match dawsu_hitsounding::decompile(
-                            &parsed,
-                            &folder_files,
-                            &|| false,
-                            &mut |_, _| {},
-                        ) {
+                        let ver = parsed.value("Metadata", "Version").filter(|v| !v.trim().is_empty()).unwrap_or_else(|| file_name.clone());
+                        match dawsu_hitsounding::decompile(&parsed, &folder_files, &|| false, &mut |_, _| {}) {
                             dawsu_hitsounding::Decompiled::Done(h) => {
-                                let (m, e, o) =
-                                    project_counts_for_hitsounds(&h, &effective, leniency);
+                                let (m, e, o) = project_counts_for_hitsounds(&h, &effective, leniency);
                                 (ver, m, e, o)
                             }
                             _ => (ver, 0, 0, 0),
@@ -1301,18 +1038,9 @@ impl Application {
     /// Locates a moved mapset folder using `songs_folder` (matching exact folder name or
     /// difficulty filename) or relinks directly to `explicit_new_folder`, migrating any stored
     /// Shared Base and recent-file entry cleanly so work is never lost when a folder moves.
-    pub fn relink_moved_mapset(
-        &mut self,
-        missing_osu_path: &Path,
-        explicit_new_folder: Option<&Path>,
-    ) -> Result<RelinkMapsetResult, String> {
-        let missing_file = missing_osu_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("Missing difficulty filename.")?;
-        let old_folder = missing_osu_path
-            .parent()
-            .ok_or("Missing old mapset folder.")?;
+    pub fn relink_moved_mapset(&mut self, missing_osu_path: &Path, explicit_new_folder: Option<&Path>) -> Result<RelinkMapsetResult, String> {
+        let missing_file = missing_osu_path.file_name().and_then(|n| n.to_str()).ok_or("Missing difficulty filename.")?;
+        let old_folder = missing_osu_path.parent().ok_or("Missing old mapset folder.")?;
 
         let new_osu_path = if let Some(folder) = explicit_new_folder {
             let direct = folder.join(missing_file);
@@ -1324,11 +1052,7 @@ impl Application {
                     .map_err(|e| format!("Could not read folder: {e}"))?
                     .flatten()
                     .map(|e| e.path())
-                    .find(|p| {
-                        p.is_file()
-                            && p.extension()
-                                .is_some_and(|ext| ext.eq_ignore_ascii_case("osu"))
-                    })
+                    .find(|p| p.is_file() && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")))
                     .ok_or("No .osu difficulty found in the chosen folder.")?
             }
         } else {
@@ -1337,9 +1061,7 @@ impl Application {
                 return Err("Set your osu! Songs folder in Preferences or pick the moved folder directly.".into());
             }
             let index = songs_index::load_or_build_songs_index(songs_dir, &self.data_root, false);
-            index
-                .find_relink_candidate(missing_osu_path)
-                .ok_or_else(|| format!("Could not locate {missing_file} in the Songs folder."))?
+            index.find_relink_candidate(missing_osu_path).ok_or_else(|| format!("Could not locate {missing_file} in the Songs folder."))?
         };
 
         Ok(self.finish_relink_moved_mapset(missing_osu_path, old_folder, new_osu_path))
@@ -1347,36 +1069,16 @@ impl Application {
 
     /// Relinks a moved mapset directly to an already-resolved `.osu` difficulty path
     /// (used by the Tauri command after searching `SongsIndexCache` off the editor thread).
-    pub fn relink_moved_mapset_to_osu_path(
-        &mut self,
-        missing_osu_path: &Path,
-        new_osu_path: &Path,
-    ) -> Result<RelinkMapsetResult, String> {
-        let missing_file = missing_osu_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .ok_or("Missing difficulty filename.")?;
-        let old_folder = missing_osu_path
-            .parent()
-            .ok_or("Missing old mapset folder.")?;
+    pub fn relink_moved_mapset_to_osu_path(&mut self, missing_osu_path: &Path, new_osu_path: &Path) -> Result<RelinkMapsetResult, String> {
+        let missing_file = missing_osu_path.file_name().and_then(|n| n.to_str()).ok_or("Missing difficulty filename.")?;
+        let old_folder = missing_osu_path.parent().ok_or("Missing old mapset folder.")?;
         if !new_osu_path.is_file() {
-            return Err(format!(
-                "Could not locate {missing_file} in the Songs folder."
-            ));
+            return Err(format!("Could not locate {missing_file} in the Songs folder."));
         }
-        Ok(self.finish_relink_moved_mapset(
-            missing_osu_path,
-            old_folder,
-            new_osu_path.to_path_buf(),
-        ))
+        Ok(self.finish_relink_moved_mapset(missing_osu_path, old_folder, new_osu_path.to_path_buf()))
     }
 
-    fn finish_relink_moved_mapset(
-        &mut self,
-        missing_osu_path: &Path,
-        old_folder: &Path,
-        new_osu_path: PathBuf,
-    ) -> RelinkMapsetResult {
+    fn finish_relink_moved_mapset(&mut self, missing_osu_path: &Path, old_folder: &Path, new_osu_path: PathBuf) -> RelinkMapsetResult {
         let projects_root = self.shared_base_projects_root();
         let mut migrated_base = false;
         let old_base_path = projects_root.join(format!("base-{}.json", path_digest(old_folder)));
@@ -1392,11 +1094,7 @@ impl Application {
         let mut migrated_project = false;
         let old_proj_path = projects_root.join(format!("{}.json", path_digest(missing_osu_path)));
         let new_proj_path = projects_root.join(format!("{}.json", path_digest(&new_osu_path)));
-        if old_proj_path.is_file()
-            && old_proj_path != new_proj_path
-            && !new_proj_path.exists()
-            && fs::copy(&old_proj_path, &new_proj_path).is_ok()
-        {
+        if old_proj_path.is_file() && old_proj_path != new_proj_path && !new_proj_path.exists() && fs::copy(&old_proj_path, &new_proj_path).is_ok() {
             migrated_project = true;
         }
 
@@ -1478,11 +1176,7 @@ impl Application {
                 }
             }
         }
-        self.base_layer_track = Some(BaseLayerTrack {
-            path: document.path.clone(),
-            version,
-            snapshot: current_snapshot,
-        });
+        self.base_layer_track = Some(BaseLayerTrack { path: document.path.clone(), version, snapshot: current_snapshot });
     }
 }
 
@@ -1504,10 +1198,7 @@ mod tests {
     }
 
     fn folder_entries(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-            .collect();
+        let mut names: Vec<String> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
         names.sort();
         names
     }
@@ -1534,31 +1225,14 @@ mod tests {
     // The Shared Base UI (ui/lib/sharedBase.js, BaseDiffStrip, SharedBaseModal) reads these names.
     #[test]
     fn shared_base_json_field_names_stay_camel_case_for_the_ui() {
-        let status = SharedBaseStatus {
-            base_moment_count: 7,
-            ..SharedBaseStatus::default()
-        };
+        let status = SharedBaseStatus { base_moment_count: 7, ..SharedBaseStatus::default() };
         let status_json = serde_json::to_value(&status).unwrap();
         assert_eq!(status_json["baseMomentCount"], 7);
-        for key in [
-            "enabled",
-            "hasBase",
-            "sourceDifficulty",
-            "currentDiffOverrides",
-            "currentDiffInherited",
-        ] {
-            assert!(
-                status_json.get(key).is_some(),
-                "status lacks {key}: {status_json}"
-            );
+        for key in ["enabled", "hasBase", "sourceDifficulty", "currentDiffOverrides", "currentDiffInherited"] {
+            assert!(status_json.get(key).is_some(), "status lacks {key}: {status_json}");
         }
 
-        let apply = SharedBaseApplyResult {
-            applied_moments: 3,
-            skipped_overrides: 1,
-            unmatched_base_moments: 2,
-            status: status.clone(),
-        };
+        let apply = SharedBaseApplyResult { applied_moments: 3, skipped_overrides: 1, unmatched_base_moments: 2, status: status.clone() };
         let apply_json = serde_json::to_value(&apply).unwrap();
         assert_eq!(apply_json["appliedMoments"], 3);
         assert_eq!(apply_json["skippedOverrides"], 1);
@@ -1589,17 +1263,7 @@ mod tests {
         fs::create_dir_all(&mapset).unwrap();
         let diff_a = mapset.join("Test [Insane].osu");
         // Circle at 1000ms with whistle (2) and clap (8), circle at 2000ms with finish (4)
-        fs::write(
-            &diff_a,
-            sample_osu(
-                "Insane",
-                &[
-                    "256,192,1000,1,10,0:0:0:80:",
-                    "256,192,2000,1,4,0:0:0:65:",
-                ],
-            ),
-        )
-        .unwrap();
+        fs::write(&diff_a, sample_osu("Insane", &["256,192,1000,1,10,0:0:0:80:", "256,192,2000,1,4,0:0:0:65:"])).unwrap();
         let before_files = folder_entries(&mapset);
 
         let mut app = app_with_temp_data(&scratch);
@@ -1620,13 +1284,7 @@ mod tests {
         let projects_dir = scratch.path("appdata").join("projects");
         let base_path = storage_path(&projects_dir, &diff_a).unwrap();
         assert!(base_path.exists());
-        assert!(
-            base_path
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("base-")
-        );
+        assert!(base_path.file_name().unwrap().to_string_lossy().starts_with("base-"));
 
         // Reload in a fresh Application instance pointing at the same appdata.
         let mut reloaded = app_with_temp_data(&scratch);
@@ -1646,27 +1304,9 @@ mod tests {
         let hard = mapset.join("Song [Hard].osu");
 
         // Insane has hits at 1000ms (whistle+clap @ 80%) and 2000ms (finish @ 60%) and 4000ms (clap @ 70%)
-        fs::write(
-            &insane,
-            sample_osu(
-                "Insane",
-                &[
-                    "256,192,1000,1,10,0:0:0:80:",
-                    "256,192,2000,1,4,0:0:0:60:",
-                    "256,192,4000,1,8,0:0:0:70:",
-                ],
-            ),
-        )
-        .unwrap();
+        fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,10,0:0:0:80:", "256,192,2000,1,4,0:0:0:60:", "256,192,4000,1,8,0:0:0:70:"])).unwrap();
         // Hard has an object at 1003ms (within 5ms leniency), 2000ms (exact), and no object near 4000ms.
-        fs::write(
-            &hard,
-            sample_osu(
-                "Hard",
-                &["256,192,1003,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"],
-            ),
-        )
-        .unwrap();
+        fs::write(&hard, sample_osu("Hard", &["256,192,1003,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
 
         let mut app = app_with_temp_data(&scratch);
         open_map(&mut app, &insane);
@@ -1683,15 +1323,7 @@ mod tests {
         let after_snapshot = snapshot_moments(app.document().unwrap().composer.hitsounds());
         assert_ne!(after_snapshot, before_snapshot);
         let clap = resolve_sample("Skin|normal-hitclap").unwrap();
-        let m0 = app
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .find(|m| m.time().ms().round() as i64 == 1003)
-            .unwrap();
+        let m0 = app.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms().round() as i64 == 1003).unwrap();
         assert!(m0.has_hit(&clap));
         assert_eq!(m0.hit_volume(&clap), 80);
 
@@ -1709,25 +1341,8 @@ mod tests {
         let insane = mapset.join("Song [Insane].osu");
         let hard = mapset.join("Song [Hard].osu");
 
-        fs::write(
-            &insane,
-            sample_osu(
-                "Insane",
-                &[
-                    "256,192,1000,1,8,0:0:0:85:",
-                    "256,192,2000,1,4,0:0:0:75:",
-                ],
-            ),
-        )
-        .unwrap();
-        fs::write(
-            &hard,
-            sample_osu(
-                "Hard",
-                &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"],
-            ),
-        )
-        .unwrap();
+        fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
+        fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
 
         let mut app = app_with_temp_data(&scratch);
         open_map(&mut app, &insane);
@@ -1736,11 +1351,7 @@ mod tests {
         open_map(&mut app, &hard);
         // Simulate a mapper editing the 1000ms moment on Hard while Shared Base is enabled.
         let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-        app.document
-            .as_mut()
-            .unwrap()
-            .composer
-            .add(1000.0, whistle.clone(), 90, 5.0);
+        app.document.as_mut().unwrap().composer.add(1000.0, whistle.clone(), 90, 5.0);
         app.refresh_recovery_edit();
 
         let status = app.shared_base_status();
@@ -1751,15 +1362,7 @@ mod tests {
         let res_keep = app.shared_base_apply_to_current(5.0, false).unwrap();
         assert_eq!(res_keep.applied_moments, 1);
         assert_eq!(res_keep.skipped_overrides, 1);
-        let m1000 = app
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .find(|m| m.time().ms().round() as i64 == 1000)
-            .unwrap();
+        let m1000 = app.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms().round() as i64 == 1000).unwrap();
         assert!(m1000.has_hit(&whistle));
 
         // Apply with overwrite_overrides = true overwrites 1000ms and clears the override.
@@ -1767,15 +1370,7 @@ mod tests {
         assert_eq!(res_overwrite.applied_moments, 2);
         assert_eq!(res_overwrite.skipped_overrides, 0);
         assert_eq!(res_overwrite.status.current_diff_overrides, 0);
-        let m1000_after = app
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .find(|m| m.time().ms().round() as i64 == 1000)
-            .unwrap();
+        let m1000_after = app.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms().round() as i64 == 1000).unwrap();
         assert!(!m1000_after.has_hit(&whistle));
 
         // Clear removes the base file and disables Shared Base.
@@ -1798,30 +1393,9 @@ mod tests {
         let hard = mapset.join("Map - Test (Author) [Hard].osu");
         let normal = mapset.join("Map - Test (Author) [Normal].osu");
 
-        fs::write(
-            &insane,
-            sample_osu(
-                "Insane",
-                &[
-                    "256,192,1000,1,8,0:0:0:85:",
-                    "256,192,2000,1,4,0:0:0:75:",
-                ],
-            ),
-        )
-        .unwrap();
-        fs::write(
-            &hard,
-            sample_osu(
-                "Hard",
-                &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"],
-            ),
-        )
-        .unwrap();
-        fs::write(
-            &normal,
-            sample_osu("Normal", &["256,192,1000,1,0,0:0:0:100:"]),
-        )
-        .unwrap();
+        fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
+        fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
+        fs::write(&normal, sample_osu("Normal", &["256,192,1000,1,0,0:0:0:100:"])).unwrap();
 
         let mut app = app_with_temp_data(&scratch);
         open_map(&mut app, &insane);
@@ -1831,11 +1405,7 @@ mod tests {
         let projects_dir = scratch.path("appdata").join("projects");
         let base_path = storage_path(&projects_dir, &insane).unwrap();
         let mut layer = load_base(&base_path).unwrap().unwrap();
-        layer
-            .overrides_by_diff
-            .entry("map - test (author) [hard].osu".into())
-            .or_default()
-            .insert(1000);
+        layer.overrides_by_diff.entry("map - test (author) [hard].osu".into()).or_default().insert(1000);
         save_base(&base_path, &layer).unwrap();
 
         let res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
@@ -1844,20 +1414,11 @@ mod tests {
         assert_eq!(res.total_skipped_overrides, 1);
 
         let hard_text = fs::read_to_string(&hard).unwrap();
-        assert!(
-            hard_text.contains("256,192,1000,1,0,"),
-            "overridden 1000ms on Hard should stay untouched: {hard_text}"
-        );
-        assert!(
-            hard_text.contains("256,192,2000,1,4,"),
-            "2000ms on Hard should receive finish from Base: {hard_text}"
-        );
+        assert!(hard_text.contains("256,192,1000,1,0,"), "overridden 1000ms on Hard should stay untouched: {hard_text}");
+        assert!(hard_text.contains("256,192,2000,1,4,"), "2000ms on Hard should receive finish from Base: {hard_text}");
 
         let normal_text = fs::read_to_string(&normal).unwrap();
-        assert!(
-            normal_text.contains("256,192,1000,1,8,"),
-            "1000ms on Normal should receive clap from Base: {normal_text}"
-        );
+        assert!(normal_text.contains("256,192,1000,1,8,"), "1000ms on Normal should receive clap from Base: {normal_text}");
     }
 
     #[test]
@@ -1866,24 +1427,14 @@ mod tests {
         let mapset = scratch.path("mapset");
         fs::create_dir_all(&mapset).unwrap();
         let diff = mapset.join("Map - Test (Author) [Normal].osu");
-        fs::write(
-            &diff,
-            sample_osu("Normal", &["256,192,1000,1,0,0:0:0:100:"]),
-        )
-        .unwrap();
+        fs::write(&diff, sample_osu("Normal", &["256,192,1000,1,0,0:0:0:100:"])).unwrap();
 
         let mut app = app_with_temp_data(&scratch);
         open_map(&mut app, &diff);
         // Remove the default hitnormal so the 1000ms object has 0 explicit hits.
         let doc = app.document.as_mut().unwrap();
         let moment_id = MomentId(0);
-        let existing: Vec<_> = doc
-            .composer
-            .hitsounds()
-            .moment(moment_id)
-            .hits()
-            .cloned()
-            .collect();
+        let existing: Vec<_> = doc.composer.hitsounds().moment(moment_id).hits().cloned().collect();
         doc.composer.apply("Clear hits", |h| {
             for lane in existing {
                 h.remove_hit(moment_id, &lane);
@@ -1916,34 +1467,17 @@ mod tests {
         let base = vec![
             BaseMoment {
                 time_ms: 1000,
-                hits: vec![
-                    BaseHit { sample: "drum-hitnormal".into(), volume: 90 },
-                    BaseHit { sample: "soft-hitclap".into(), volume: 80 },
-                ],
+                hits: vec![BaseHit { sample: "drum-hitnormal".into(), volume: 90 }, BaseHit { sample: "soft-hitclap".into(), volume: 80 }],
             },
             BaseMoment {
                 time_ms: 3000,
-                hits: vec![
-                    BaseHit { sample: "drum-hitnormal".into(), volume: 90 },
-                    BaseHit { sample: "soft-hitclap".into(), volume: 80 },
-                ],
+                hits: vec![BaseHit { sample: "drum-hitnormal".into(), volume: 90 }, BaseHit { sample: "soft-hitclap".into(), volume: 80 }],
             },
         ];
         let rules = vec![
-            BaseRule::MuteLane {
-                lane: "soft-hitclap".into(),
-                range: Some(TimeRangeMs { start_ms: 0, end_ms: 2000 }),
-            },
-            BaseRule::ReplaceLane {
-                from: "drum-hitnormal".into(),
-                to: "soft-hitwhistle".into(),
-                range: Some(TimeRangeMs { start_ms: 2500, end_ms: 4000 }),
-            },
-            BaseRule::AddHit {
-                lane: "normal-hitfinish".into(),
-                time_ms: 1500,
-                volume: 75,
-            },
+            BaseRule::MuteLane { lane: "soft-hitclap".into(), range: Some(TimeRangeMs { start_ms: 0, end_ms: 2000 }) },
+            BaseRule::ReplaceLane { from: "drum-hitnormal".into(), to: "soft-hitwhistle".into(), range: Some(TimeRangeMs { start_ms: 2500, end_ms: 4000 }) },
+            BaseRule::AddHit { lane: "normal-hitfinish".into(), time_ms: 1500, volume: 75 },
         ];
         let out = apply_base_rules(&base, &rules);
         assert_eq!(out.len(), 3);
@@ -1966,14 +1500,8 @@ mod tests {
         fs::create_dir_all(&old_dir).unwrap();
         let hard = old_dir.join("Map [Hard].osu");
         let normal = old_dir.join("Map [Normal].osu");
-        fs::write(&hard, sample_osu("Hard", &[
-            "256,192,1000,1,8,0:0:0:100:",
-            "256,192,2000,1,2,0:0:0:100:",
-        ])).unwrap();
-        fs::write(&normal, sample_osu("Normal", &[
-            "256,192,1000,1,0,0:0:0:100:",
-            "256,192,3000,1,0,0:0:0:100:",
-        ])).unwrap();
+        fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,8,0:0:0:100:", "256,192,2000,1,2,0:0:0:100:"])).unwrap();
+        fs::write(&normal, sample_osu("Normal", &["256,192,1000,1,0,0:0:0:100:", "256,192,3000,1,0,0:0:0:100:"])).unwrap();
 
         let mut app = app_with_temp_data(&scratch);
         app.preferences.songs_folder = songs.clone();
@@ -1995,11 +1523,7 @@ mod tests {
                         volume: 100,
                         curve: dawsu_hitsounding::volume_envelope::CurveKind::Linear,
                     },
-                    dawsu_hitsounding::volume_envelope::VolumePoint {
-                        time_ms: 2000,
-                        volume: 60,
-                        curve: dawsu_hitsounding::volume_envelope::CurveKind::Step,
-                    },
+                    dawsu_hitsounding::volume_envelope::VolumePoint { time_ms: 2000, volume: 60, curve: dawsu_hitsounding::volume_envelope::CurveKind::Step },
                 ]),
             )
             .unwrap();
@@ -2056,19 +1580,13 @@ mod tests {
             },
         ];
         // `file_matches` (score 3) beats `folder_matches` (score 2) when exact folder moved.
-        assert_eq!(
-            songs_index::find_relink_candidate(&entries, &hard),
-            Some(renamed_diff_b.clone())
-        );
+        assert_eq!(songs_index::find_relink_candidate(&entries, &hard), Some(renamed_diff_b.clone()));
         // Folder-only match (score 2) when folder name matches but diff filename differs.
         let missing_same_folder_other_diff = moved_dir.join("DifferentName [Insane].osu");
-        let folder_only =
-            songs_index::find_relink_candidate(&entries[..1], &missing_same_folder_other_diff);
+        let folder_only = songs_index::find_relink_candidate(&entries[..1], &missing_same_folder_other_diff);
         assert_eq!(folder_only, Some(moved_dir.join("Map [Normal].osu")));
         // Direct relink to exact `.osu` path succeeds cleanly.
-        let exact = app
-            .relink_moved_mapset_to_osu_path(&missing_same_folder_other_diff, &renamed_diff_b)
-            .unwrap();
+        let exact = app.relink_moved_mapset_to_osu_path(&missing_same_folder_other_diff, &renamed_diff_b).unwrap();
         assert_eq!(exact.new_path, renamed_diff_b.to_string_lossy());
         assert!(songs_index::find_relink_candidate(&[], &hard).is_none());
     }
@@ -2098,19 +1616,9 @@ mod tests {
         .unwrap();
 
         let res = app.shared_base_apply_to_all_diffs(5.0, false).unwrap();
-        assert!(
-            res.failed_diffs.is_empty(),
-            "volume envelope must verify pre-envelope hits and succeed: {:?}",
-            res.failed_diffs
-        );
+        assert!(res.failed_diffs.is_empty(), "volume envelope must verify pre-envelope hits and succeed: {:?}", res.failed_diffs);
         let parsed_hard = dawsu_osu_format::OsuFile::read(fs::read(&hard).unwrap()).file;
-        assert!(
-            parsed_hard
-                .timing_points()
-                .iter()
-                .any(|tp| tp.volume() == Some(60)),
-            "expected Hard green/timing point volume scaled to 60%"
-        );
+        assert!(parsed_hard.timing_points().iter().any(|tp| tp.volume() == Some(60)), "expected Hard green/timing point volume scaled to 60%");
     }
 
     fn save_map(app: &mut Application) {
@@ -2121,10 +1629,7 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(
-            !app.save_review_pending(),
-            "unexpected save review during test"
-        );
+        assert!(!app.save_review_pending(), "unexpected save review during test");
         assert!(app.error.is_none(), "{:?}", app.error);
     }
 
@@ -2138,39 +1643,9 @@ mod tests {
         let hard = mapset.join("Map - Test (Author) [Hard].osu");
         let normal = mapset.join("Map - Test (Author) [Normal].osu");
 
-        fs::write(
-            &insane,
-            sample_osu(
-                "Insane",
-                &[
-                    "256,192,1000,1,8,0:0:0:85:",
-                    "256,192,2000,1,4,0:0:0:75:",
-                ],
-            ),
-        )
-        .unwrap();
-        fs::write(
-            &hard,
-            sample_osu(
-                "Hard",
-                &[
-                    "256,192,1000,1,0,0:0:0:100:",
-                    "256,192,2000,1,0,0:0:0:100:",
-                ],
-            ),
-        )
-        .unwrap();
-        fs::write(
-            &normal,
-            sample_osu(
-                "Normal",
-                &[
-                    "256,192,1000,1,2,0:0:0:90:",
-                    "256,192,2000,1,0,0:0:0:100:",
-                ],
-            ),
-        )
-        .unwrap();
+        fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,2000,1,4,0:0:0:75:"])).unwrap();
+        fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
+        fs::write(&normal, sample_osu("Normal", &["256,192,1000,1,2,0:0:0:90:", "256,192,2000,1,0,0:0:0:100:"])).unwrap();
 
         let mut app = app_with_temp_data(&scratch);
         open_map(&mut app, &insane);
@@ -2179,33 +1654,22 @@ mod tests {
         // Edit Hard via the real composer and save so Hard has its overridden 1000ms whistle.
         open_map(&mut app, &hard);
         let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-        app.document
-            .as_mut()
-            .unwrap()
-            .composer
-            .add(1000.0, whistle, 90, 5.0);
+        app.document.as_mut().unwrap().composer.add(1000.0, whistle, 90, 5.0);
         app.refresh_recovery_edit();
         save_map(&mut app);
 
         let projects_dir = scratch.path("appdata").join("projects");
         let base_path = storage_path(&projects_dir, &insane).unwrap();
-        let raw_layer: SharedBaseLayer =
-            serde_json::from_slice(&fs::read(&base_path).unwrap()).unwrap();
+        let raw_layer: SharedBaseLayer = serde_json::from_slice(&fs::read(&base_path).unwrap()).unwrap();
         assert!(
-            raw_layer
-                .overrides_by_diff
-                .contains_key("map - test (author) [hard].osu"),
+            raw_layer.overrides_by_diff.contains_key("map - test (author) [hard].osu"),
             "overrides must be recorded under lowercase key: {:?}",
             raw_layer.overrides_by_diff
         );
 
         // Also seed a legacy mixed-case override key on Normal to prove load_base migrates it.
         let mut seeded = raw_layer;
-        seeded
-            .overrides_by_diff
-            .entry("Map - Test (Author) [Normal].osu".into())
-            .or_default()
-            .insert(1000);
+        seeded.overrides_by_diff.entry("Map - Test (Author) [Normal].osu".into()).or_default().insert(1000);
         save_base(&base_path, &seeded).unwrap();
 
         // Switch back to Insane and apply to all difficulties with overwrite disabled.
@@ -2215,24 +1679,12 @@ mod tests {
         assert_eq!(res.total_skipped_overrides, 2);
 
         let hard_text = fs::read_to_string(&hard).unwrap();
-        assert!(
-            hard_text.contains("256,192,1000,1,2,"),
-            "Hard's overridden 1000ms whistle should stay untouched: {hard_text}"
-        );
-        assert!(
-            hard_text.contains("256,192,2000,1,4,"),
-            "Hard's 2000ms moment should receive finish from Base: {hard_text}"
-        );
+        assert!(hard_text.contains("256,192,1000,1,2,"), "Hard's overridden 1000ms whistle should stay untouched: {hard_text}");
+        assert!(hard_text.contains("256,192,2000,1,4,"), "Hard's 2000ms moment should receive finish from Base: {hard_text}");
 
         let normal_text = fs::read_to_string(&normal).unwrap();
-        assert!(
-            normal_text.contains("256,192,1000,1,2,"),
-            "Normal's legacy mixed-case 1000ms override should stay untouched: {normal_text}"
-        );
-        assert!(
-            normal_text.contains("256,192,2000,1,4,"),
-            "Normal's 2000ms moment should receive finish from Base: {normal_text}"
-        );
+        assert!(normal_text.contains("256,192,1000,1,2,"), "Normal's legacy mixed-case 1000ms override should stay untouched: {normal_text}");
+        assert!(normal_text.contains("256,192,2000,1,4,"), "Normal's 2000ms moment should receive finish from Base: {normal_text}");
     }
 
     #[test]
@@ -2243,22 +1695,8 @@ mod tests {
 
         let insane = mapset.join("Map - Test (Author) [Insane].osu");
         let hard = mapset.join("Map - Test (Author) [Hard].osu");
-        fs::write(
-            &insane,
-            sample_osu(
-                "Insane",
-                &[
-                    "256,192,1000,1,8,0:0:0:85:",
-                    "256,192,1004,1,2,0:0:0:70:",
-                ],
-            ),
-        )
-        .unwrap();
-        fs::write(
-            &hard,
-            sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:"]),
-        )
-        .unwrap();
+        fs::write(&insane, sample_osu("Insane", &["256,192,1000,1,8,0:0:0:85:", "256,192,1004,1,2,0:0:0:70:"])).unwrap();
+        fs::write(&hard, sample_osu("Hard", &["256,192,1000,1,0,0:0:0:100:"])).unwrap();
 
         let mut app = app_with_temp_data(&scratch);
         open_map(&mut app, &insane);
@@ -2270,20 +1708,9 @@ mod tests {
 
         let clap = resolve_sample("Skin|normal-hitclap").unwrap();
         let whistle = resolve_sample("Skin|normal-hitwhistle").unwrap();
-        let m1000 = app
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .find(|m| m.time().ms().round() as i64 == 1000)
-            .unwrap();
+        let m1000 = app.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms().round() as i64 == 1000).unwrap();
         assert!(m1000.has_hit(&clap), "exact 1000ms clap should win");
-        assert!(
-            !m1000.has_hit(&whistle),
-            "farther 1004ms whistle must not overwrite exact 1000ms match"
-        );
+        assert!(!m1000.has_hit(&whistle), "farther 1004ms whistle must not overwrite exact 1000ms match");
     }
 
     fn temporaries(dir: &Path) -> Vec<String> {

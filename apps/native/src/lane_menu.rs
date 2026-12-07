@@ -20,7 +20,18 @@ pub enum Item {
 }
 
 impl Item {
-    pub const ALL: [Item; 10] = [Item::Rename, Item::MoveUp, Item::MoveDown, Item::ReplaceSample, Item::Colour, Item::AddLayer, Item::Clone, Item::Alternate, Item::AddLane, Item::Delete];
+    pub const ALL: [Item; 10] = [
+        Item::Rename,
+        Item::MoveUp,
+        Item::MoveDown,
+        Item::ReplaceSample,
+        Item::Colour,
+        Item::AddLayer,
+        Item::Clone,
+        Item::Alternate,
+        Item::AddLane,
+        Item::Delete,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -167,7 +178,11 @@ impl LaneMenu {
     /// The Rename…, Lane colour… and Delete lane… dialogs. Returns a rename to apply (target, new
     /// name or `None` for the sample's own name) and a delete the mapper confirmed.
     #[allow(clippy::type_complexity)]
-    pub fn dialogs(&mut self, ctx: &eframe::egui::Context, app: &mut dawsu_application::Application) -> (Option<(Target, String, Option<String>)>, Option<Target>) {
+    pub fn dialogs(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        app: &mut dawsu_application::Application,
+    ) -> (Option<(Target, String, Option<String>)>, Option<Target>) {
         use eframe::egui;
         let current_map = app.document().map(|d| d.path.as_path());
         if self.rename.as_ref().is_some_and(|(t, ..)| current_map != Some(t.map.as_path())) {
@@ -220,9 +235,7 @@ impl LaneMenu {
             }
         }
         if let Some((_, colour_keys, name)) = &self.colour {
-            let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| {
-                colour_keys.iter().find_map(|k| l.lane_colours.get(k).cloned())
-            });
+            let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| colour_keys.iter().find_map(|k| l.lane_colours.get(k).cloned()));
             let (keys, name) = (colour_keys.clone(), name.clone());
             let title = format!("Lane color · {name}");
             let popup_open = egui::Popup::is_any_open(ctx);
@@ -352,7 +365,21 @@ mod tests {
     #[test]
     fn the_menu_has_tauri_s_ten_items_in_order() {
         let labels: Vec<&str> = items(&sample(), 0, &Ctx { lane_count: 4, ..Default::default() }).iter().map(|(i, _)| i.label()).collect();
-        assert_eq!(labels, ["Rename…", "Move up", "Move down", "Replace sample…", "Lane color…", "Add numbered layer", "Clone as next numbered variant", "Alternate selected hits with next lane", "Add lane…", "Delete lane…"]);
+        assert_eq!(
+            labels,
+            [
+                "Rename…",
+                "Move up",
+                "Move down",
+                "Replace sample…",
+                "Lane color…",
+                "Add numbered layer",
+                "Clone as next numbered variant",
+                "Alternate selected hits with next lane",
+                "Add lane…",
+                "Delete lane…"
+            ]
+        );
     }
 
     #[test]
@@ -421,17 +448,22 @@ mod tests {
         let rules = Ctx { lane_count: 4, ..Default::default() };
         let mut menu = LaneMenu { open: Some((Target { map: map.clone(), source_key: "a".into() }, egui::pos2(20.0, 20.0))), ..Default::default() };
         let ctx = egui::Context::default();
-        let frame = |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
+        let frame =
+            |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
         ctx.run_pass(frame(Vec::new()), |ctx| {
             assert!(menu.show(ctx, &lanes, &rules, Some(&map)).is_none());
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(menu.open.is_some());
         let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         let mut escape_remaining = true;
         ctx.run_pass(frame(vec![esc]), |ctx| {
             assert!(menu.show(ctx, &lanes, &rules, Some(&map)).is_none());
             escape_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(menu.open.is_none());
         assert!(!escape_remaining, "Escape must be consumed by the closing menu");
     }
@@ -450,31 +482,41 @@ mod tests {
         }
         let doc_path = app.document().unwrap().path.clone();
         let target = Target { map: doc_path, source_key: "normal-hitnormal".into() };
-        let mut menu = LaneMenu { rename: Some((target.clone(), "Skin|normal-hitnormal".into(), "normal-hitnormal".into(), "Kick".into())), ..Default::default() };
+        let mut menu =
+            LaneMenu { rename: Some((target.clone(), "Skin|normal-hitnormal".into(), "normal-hitnormal".into(), "Kick".into())), ..Default::default() };
         let ctx = egui::Context::default();
-        let frame = |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
+        let frame =
+            |events| egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))), events, ..Default::default() };
         ctx.run_pass(frame(Vec::new()), |ctx| {
             assert_eq!(menu.dialogs(ctx, &mut app), (None, None));
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(menu.rename.is_some());
         let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         let mut out = (None, None);
         ctx.run_pass(frame(vec![enter]), |ctx| {
             out = menu.dialogs(ctx, &mut app);
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert_eq!(out.0, Some((target.clone(), "Skin|normal-hitnormal".into(), Some("Kick".into()))));
         assert!(menu.rename.is_none());
 
         menu.rename = Some((target.clone(), "Skin|normal-hitnormal".into(), "normal-hitnormal".into(), "Snare".into()));
         ctx.run_pass(frame(Vec::new()), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
         let mut esc_remaining = true;
         ctx.run_pass(frame(vec![esc.clone()]), |ctx| {
             out = menu.dialogs(ctx, &mut app);
             esc_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert_eq!(out, (None, None));
         assert!(menu.rename.is_none());
         assert!(!esc_remaining, "Escape must be consumed by the Rename modal");
@@ -485,37 +527,49 @@ mod tests {
         ctx.run_pass(frame(Vec::new()), |ctx| {
             egui::Popup::open_id(ctx, popup_id);
             let _ = menu.dialogs(ctx, &mut app);
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(egui::Popup::is_id_open(&ctx, popup_id));
         ctx.run_pass(frame(vec![esc.clone()]), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(menu.colour.is_some(), "Escape with colour picker popup open must not close Lane colour modal");
         egui::Popup::close_id(&ctx, popup_id);
 
         // Lane colour and Delete modals also render in chrome::modal_frame and consume Escape.
         ctx.run_pass(frame(Vec::new()), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(menu.colour.is_some());
         let mut colour_esc_remaining = true;
         ctx.run_pass(frame(vec![esc.clone()]), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);
             colour_esc_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(menu.colour.is_none());
         assert!(!colour_esc_remaining, "Escape must be consumed by the Lane colour modal");
 
         menu.delete = Some((target.clone(), "Normal".into(), 2));
         ctx.run_pass(frame(Vec::new()), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(menu.delete.is_some());
         let mut delete_esc_remaining = true;
         ctx.run_pass(frame(vec![esc]), |ctx| {
             out = menu.dialogs(ctx, &mut app);
             delete_esc_remaining = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert_eq!(out, (None, None));
         assert!(menu.delete.is_none());
         assert!(!delete_esc_remaining, "Escape must be consumed by the Delete modal");
@@ -526,7 +580,9 @@ mod tests {
         menu.delete = Some((Target { map: other_map, source_key: "a".into() }, "d".into(), 1));
         ctx.run_pass(frame(Vec::new()), |ctx| {
             let _ = menu.dialogs(ctx, &mut app);
-        }).textures_delta.clear();
+        })
+        .textures_delta
+        .clear();
         assert!(!menu.modal(), "all lane modals must close on map switch");
     }
 }

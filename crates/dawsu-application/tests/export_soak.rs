@@ -48,9 +48,7 @@ fn soak_export_one(source_osu: &Path, idx: usize) -> Result<(), String> {
         Err(e) => return Err(format!("output::generate refused cleanly: {e}")),
     };
     let generated_path = gen_plan.files[0].path.clone();
-    gen_plan
-        .apply(&backups, &|| false)
-        .map_err(|e| format!("generate apply failed: {e}"))?;
+    gen_plan.apply(&backups, &|| false).map_err(|e| format!("generate apply failed: {e}"))?;
     if fs::read(&source_path).map_err(|e| format!("re-read source failed: {e}"))? != original_bytes {
         return Err("generate modified source .osu".into());
     }
@@ -61,9 +59,7 @@ fn soak_export_one(source_osu: &Path, idx: usize) -> Result<(), String> {
         Ok(plan) => plan,
         Err(e) => return Err(format!("output::copy refused cleanly: {e}")),
     };
-    copy_plan
-        .apply(&backups, &|| false)
-        .map_err(|e| format!("copy apply failed: {e}"))?;
+    copy_plan.apply(&backups, &|| false).map_err(|e| format!("copy apply failed: {e}"))?;
     if fs::read(&source_path).map_err(|e| format!("re-read source after copy failed: {e}"))? != original_bytes {
         return Err("copy modified source .osu".into());
     }
@@ -99,11 +95,7 @@ fn export_sample_soak_20_maps() {
         tested - rejected - refused - failures.len(),
         failures.len()
     );
-    assert!(
-        failures.is_empty(),
-        "Export sample soak failures:\n{}",
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "Export sample soak failures:\n{}", failures.join("\n"));
 }
 
 #[test]

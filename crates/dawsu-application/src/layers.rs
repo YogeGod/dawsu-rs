@@ -7,19 +7,11 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 
-pub(super) fn create(
-    document: &Document,
-    defaults: &Path,
-    lane: &SampleIdentity,
-) -> Result<(String, Vec<u8>, Arc<AudioClip>), String> {
+pub(super) fn create(document: &Document, defaults: &Path, lane: &SampleIdentity) -> Result<(String, Vec<u8>, Arc<AudioClip>), String> {
     let SampleIdentity::Standard { set, sound, .. } = *lane else {
         return Err("Choose a sample family to add a numbered layer.".into());
     };
-    let family = SampleIdentity::Standard {
-        set,
-        sound,
-        index: CustomIndex::new(0),
-    };
+    let family = SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) };
     let stem = lane_name(&family);
     let default_name = format!("{stem}.wav");
     let defaults_list = crate::pending::sample_folder(defaults);
@@ -32,8 +24,7 @@ pub(super) fn create(
         None => crate::default_sounds::path(&default_name).ok_or_else(no_wav)?,
     };
     let clip = decode(&source)?;
-    let bytes =
-        std::fs::read(&source).map_err(|error| format!("Reading {default_name}: {error}"))?;
+    let bytes = std::fs::read(&source).map_err(|error| format!("Reading {default_name}: {error}"))?;
 
     let name = create_backing(document, &family, "wav", &bytes, false)?;
     Ok((name, bytes, clip))
@@ -42,25 +33,18 @@ pub(super) fn create(
 /// The name a new sample file for `lane` takes. Nothing is written: the caller keeps the bytes as
 /// a pending file, which claims the name. Names on disk, names any difficulty or storyboard uses
 /// and pending names are all taken.
-pub(super) fn create_backing(
-    document: &Document,
-    lane: &SampleIdentity,
-    extension: &str,
-    bytes: &[u8],
-    allow_index_one: bool,
-) -> Result<String, String> {
+pub(super) fn create_backing(document: &Document, lane: &SampleIdentity, extension: &str, bytes: &[u8], allow_index_one: bool) -> Result<String, String> {
     let root = document.path.parent().ok_or("The map folder is unavailable.")?;
     let files = crate::pending::listing(root, &document.pending)?;
     let (mut indexes, mut references) = reservations(root, &files)?;
     indexes.extend(document.pending.taken_indexes());
     references.extend(document.pending.taken_names());
     let name = match *lane {
-        SampleIdentity::Standard { set, sound, .. } => {
-            next_numbered(document, &files, &indexes, &references, set, sound, extension, allow_index_one)?
-        }
+        SampleIdentity::Standard { set, sound, .. } => next_numbered(document, &files, &indexes, &references, set, sound, extension, allow_index_one)?,
         SampleIdentity::File(_) => {
             let hash = dawsu_foundation::digest::sha256_hex(bytes);
-            (1..=u32::MAX).map(|i| format!("dawsu-sample-{}-{i}.{extension}", &hash[..12]))
+            (1..=u32::MAX)
+                .map(|i| format!("dawsu-sample-{}-{i}.{extension}", &hash[..12]))
                 .find(|name| !references.contains(name) && find_case_insensitive(&files, name).is_none())
                 .ok_or("No safe sample name is available in this mapset.")?
         }
@@ -71,12 +55,7 @@ pub(super) fn create_backing(
 /// Computes a collision-safe, non-standard custom sample filename for an external sample added as
 /// a new lane. Never collides with osu! standard `<set>-<sound>` names, `,`, `|`, `:`, existing
 /// disk/pending files, or `.osu`/`.osb` references. Returns `(file_name, used_hash_fallback)`.
-pub(super) fn create_custom_file_name(
-    document: &Document,
-    source_stem: &str,
-    extension: &str,
-    bytes: &[u8],
-) -> Result<(String, bool), String> {
+pub(super) fn create_custom_file_name(document: &Document, source_stem: &str, extension: &str, bytes: &[u8]) -> Result<(String, bool), String> {
     let root = document.path.parent().ok_or("The map folder is unavailable.")?;
     let files = crate::pending::listing(root, &document.pending)?;
     let (_, mut references) = reservations(root, &files)?;
@@ -85,23 +64,14 @@ pub(super) fn create_custom_file_name(
     let sanitized: String = source_stem
         .trim()
         .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | ',' | '|' | '*' | '?' | '"' | '<' | '>') {
-                '_'
-            } else {
-                c
-            }
-        })
+        .map(|c| if c.is_control() || matches!(c, '/' | '\\' | ':' | ',' | '|' | '*' | '?' | '"' | '<' | '>') { '_' } else { c })
         .collect::<String>()
         .trim_matches(['.', ' '])
         .to_string();
 
     let is_free_custom = |candidate: &str| {
         !candidate.is_empty()
-            && !matches!(
-                read_sample_file_name(candidate),
-                Some(SampleIdentity::Standard { .. })
-            )
+            && !matches!(read_sample_file_name(candidate), Some(SampleIdentity::Standard { .. }))
             && !references.contains(&candidate.to_ascii_lowercase())
             && find_case_insensitive(&files, candidate).is_none()
     };
@@ -111,10 +81,7 @@ pub(super) fn create_custom_file_name(
         // If the original name itself would parse as an osu! standard sample (e.g.
         // `normal-hitnormal.wav`), use a hash-prefixed filename so it never hijacks a standard
         // bank slot, while the caller stores `sanitized` as the display name.
-        if !matches!(
-            read_sample_file_name(&base),
-            Some(SampleIdentity::Standard { .. })
-        ) {
+        if !matches!(read_sample_file_name(&base), Some(SampleIdentity::Standard { .. })) {
             if is_free_custom(&base) {
                 return Ok((base, false));
             }
@@ -150,8 +117,7 @@ fn next_numbered(
     if allow_index_one && !reserved.contains(&1) {
         let index_one_taken = ["wav", "ogg", "mp3"].iter().any(|ext| {
             let candidate = format!("{stem}.{ext}");
-            references.contains(&candidate.to_ascii_lowercase())
-                || find_case_insensitive(files, &candidate).is_some()
+            references.contains(&candidate.to_ascii_lowercase()) || find_case_insensitive(files, &candidate).is_some()
         });
         if !index_one_taken {
             return Ok(format!("{stem}.{extension}"));
@@ -162,12 +128,7 @@ fn next_numbered(
     let mut family_highest = 1;
     let mut file_highest = 1;
     for lane in lanes {
-        if let SampleIdentity::Standard {
-            set: other_set,
-            sound: other_sound,
-            index,
-        } = lane
-        {
+        if let SampleIdentity::Standard { set: other_set, sound: other_sound, index } = lane {
             file_highest = file_highest.max(index.get());
             if other_set == set && other_sound == sound {
                 family_highest = family_highest.max(index.get());
@@ -175,18 +136,9 @@ fn next_numbered(
         }
     }
 
-    let next_index = |current: u32| {
-        current
-            .checked_add(1)
-            .filter(|index| *index <= i32::MAX as u32)
-            .ok_or("No safe sample index is available in this mapset.")
-    };
+    let next_index = |current: u32| current.checked_add(1).filter(|index| *index <= i32::MAX as u32).ok_or("No safe sample index is available in this mapset.");
     let preferred = next_index(family_highest)?;
-    let index = if reserved.contains(&preferred) {
-        next_index(file_highest.max(reserved.last().copied().unwrap_or(1)))?
-    } else {
-        preferred
-    };
+    let index = if reserved.contains(&preferred) { next_index(file_highest.max(reserved.last().copied().unwrap_or(1)))? } else { preferred };
     Ok(format!("{stem}{index}.{extension}"))
 }
 
@@ -230,8 +182,7 @@ pub(super) fn read_beatmap_files(root: &Path, files: &[String]) -> Result<Vec<(S
             continue;
         }
         let path = safe_child(root, name)?;
-        let bytes = std::fs::read(path)
-            .map_err(|error| format!("Checking sample indexes in {name}: {error}"))?;
+        let bytes = std::fs::read(path).map_err(|error| format!("Checking sample indexes in {name}: {error}"))?;
         out.push((name.clone(), OsuFile::read(bytes)));
     }
     Ok(out)
@@ -249,26 +200,12 @@ pub(super) fn reservations_in<'a>(files: impl IntoIterator<Item = (&'a str, &'a 
     let mut storyboards = Vec::new();
     for (name, read) in files {
         let difficulty = Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu"));
-        if let Some(warning) = read.warnings.iter().find(|warning| {
-            matches!(
-                warning.section.as_str(),
-                "TimingPoints" | "HitObjects" | "Events"
-            )
-        }) {
-            return Err(format!(
-                "Cannot check sample indexes in {name} at line {}.",
-                warning.line_number
-            ));
+        if let Some(warning) = read.warnings.iter().find(|warning| matches!(warning.section.as_str(), "TimingPoints" | "HitObjects" | "Events")) {
+            return Err(format!("Cannot check sample indexes in {name} at line {}.", warning.line_number));
         }
         let file = &read.file;
         if difficulty {
-            reserved.indexes.extend(
-                file.timing_points()
-                    .iter()
-                    .filter_map(|point| point.sample_index())
-                    .filter(|index| *index > 0)
-                    .map(|index| index as u32),
-            );
+            reserved.indexes.extend(file.timing_points().iter().filter_map(|point| point.sample_index()).filter(|index| *index > 0).map(|index| index as u32));
             for object in file.hit_objects() {
                 if let Some(sample) = object.hit_sample() {
                     reserved.remember_sample(sample);

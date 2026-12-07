@@ -105,10 +105,16 @@ pub fn folder_name(group: &str) -> &str {
 /// One header row: a sample-set folder with its lane count, or a lane (an index into the rows).
 #[derive(Clone, Debug, PartialEq)]
 pub enum HeaderRow {
-    Folder { group: String, count: usize },
+    Folder {
+        group: String,
+        count: usize,
+    },
     Lane(usize),
     /// The Drums view's drum with no lane: its name, and its row in Drum Map Setup.
-    Drum { name: String, index: Option<usize> },
+    Drum {
+        name: String,
+        index: Option<usize>,
+    },
 }
 
 /// `groupedLaneRows` without folding: each folder in `folder_order` that has lanes, followed by its
@@ -128,12 +134,7 @@ pub fn header_rows(groups: &[Option<&str>], folder_order: &[&str]) -> Vec<Header
 }
 
 /// Draws one of Tauri's 7 16×16 lane icons (`lib/lanes.js` `laneIcons`) scaled cleanly to `rect`.
-pub fn draw_lane_icon(
-    painter: &eframe::egui::Painter,
-    rect: eframe::egui::Rect,
-    kind: LaneIcon,
-    colour: eframe::egui::Color32,
-) {
+pub fn draw_lane_icon(painter: &eframe::egui::Painter, rect: eframe::egui::Rect, kind: LaneIcon, colour: eframe::egui::Color32) {
     use eframe::egui::{Pos2, Shape, Stroke};
     let side = rect.width().min(rect.height()).max(1.0);
     let s = side / 16.0;

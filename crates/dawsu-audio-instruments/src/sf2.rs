@@ -40,10 +40,7 @@ pub struct Sf2Zone {
 
 impl Sf2Zone {
     pub fn matches(&self, pitch: u8, velocity: u8) -> bool {
-        pitch >= self.lokey
-            && pitch <= self.hikey
-            && velocity >= self.lovel
-            && velocity <= self.hivel
+        pitch >= self.lokey && pitch <= self.hikey && velocity >= self.lovel && velocity <= self.hivel
     }
 }
 
@@ -79,12 +76,8 @@ pub struct Sf2Instrument {
 
 impl Sf2Instrument {
     pub fn from_file(path: &Path) -> Result<Self, String> {
-        let bytes = fs::read(path)
-            .map_err(|e| format!("Could not read SoundFont {}: {e}", path.display()))?;
-        let fallback = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("SoundFont");
+        let bytes = fs::read(path).map_err(|e| format!("Could not read SoundFont {}: {e}", path.display()))?;
+        let fallback = path.file_stem().and_then(|s| s.to_str()).unwrap_or("SoundFont");
         let mut inst = Self::from_bytes(&bytes, fallback)?;
         inst.source_path = path.to_path_buf();
         Ok(inst)
@@ -148,12 +141,7 @@ impl Sf2Instrument {
         }
 
         let smpl = smpl_bytes.ok_or("SoundFont missing sdta/smpl sample data.")?;
-        let sample_pool: Vec<f32> = smpl
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|&c| f32::from(i16::from_le_bytes(c)) / 32768.0)
-            .collect();
+        let sample_pool: Vec<f32> = smpl.as_chunks::<2>().0.iter().map(|&c| f32::from(i16::from_le_bytes(c)) / 32768.0).collect();
 
         let shdr = parse_shdr(shdr_bytes.ok_or("SoundFont missing pdta/shdr.")?, sample_pool.len());
         let inst_headers = parse_inst(inst_bytes.ok_or("SoundFont missing pdta/inst.")?);
@@ -181,12 +169,7 @@ impl Sf2Instrument {
             let bag_end = phdrs[p + 1].bag_ndx.min(pbags.len().saturating_sub(1));
             let zones = resolve_preset_zones(bag_start, bag_end, &pbags, &pgens, &inst_zones);
             if !zones.is_empty() {
-                presets.push(Sf2Preset {
-                    name: hdr.name.clone(),
-                    bank: hdr.bank,
-                    program: hdr.preset,
-                    zones,
-                });
+                presets.push(Sf2Preset { name: hdr.name.clone(), bank: hdr.bank, program: hdr.preset, zones });
             }
         }
         presets.sort_by_key(|p| (p.bank, p.program));
@@ -195,13 +178,7 @@ impl Sf2Instrument {
             return Err("SoundFont contains no playable presets.".into());
         }
 
-        Ok(Self {
-            name: bank_name,
-            source_path: PathBuf::new(),
-            presets,
-            sample_pool,
-            samples: shdr,
-        })
+        Ok(Self { name: bank_name, source_path: PathBuf::new(), presets, sample_pool, samples: shdr })
     }
 
     pub fn summary(&self) -> SamplerSummary {
@@ -215,11 +192,7 @@ impl Sf2Instrument {
                 key_high = Some(key_high.map_or(z.hikey, |hi| hi.max(z.hikey)));
             }
         }
-        let presets = self
-            .presets
-            .iter()
-            .map(|p| format!("{:03}:{:03} {}", p.bank, p.program, p.name))
-            .collect();
+        let presets = self.presets.iter().map(|p| format!("{:03}:{:03} {}", p.bank, p.program, p.name)).collect();
         SamplerSummary {
             format: "sf2".into(),
             name: self.name.clone(),
@@ -232,19 +205,10 @@ impl Sf2Instrument {
     }
 
     /// Renders `notes` through the preset at `preset_index` (clamped to available presets).
-    pub fn render_notes(
-        &self,
-        preset_index: usize,
-        notes: &[SamplerNote],
-        sample_rate: u32,
-    ) -> Result<SamplerAudio, String> {
+    pub fn render_notes(&self, preset_index: usize, notes: &[SamplerNote], sample_rate: u32) -> Result<SamplerAudio, String> {
         let sr = sample_rate.max(8_000);
         if notes.is_empty() || self.presets.is_empty() {
-            return Ok(SamplerAudio {
-                samples: Vec::new(),
-                channels: 2,
-                sample_rate: sr,
-            });
+            return Ok(SamplerAudio { samples: Vec::new(), channels: 2, sample_rate: sr });
         }
         let preset = &self.presets[preset_index.min(self.presets.len() - 1)];
 
@@ -279,19 +243,10 @@ impl Sf2Instrument {
         }
 
         if pending.is_empty() {
-            return Ok(SamplerAudio {
-                samples: Vec::new(),
-                channels: 2,
-                sample_rate: sr,
-            });
+            return Ok(SamplerAudio { samples: Vec::new(), channels: 2, sample_rate: sr });
         }
 
-        let total_frames = pending
-            .iter()
-            .map(|p| p.end_frame.saturating_add(p.release_frames))
-            .max()
-            .unwrap_or(0)
-            .min(sr as usize * 30);
+        let total_frames = pending.iter().map(|p| p.end_frame.saturating_add(p.release_frames)).max().unwrap_or(0).min(sr as usize * 30);
         let mut out = vec![0.0_f32; total_frames * 2];
 
         for item in pending {
@@ -302,13 +257,8 @@ impl Sf2Instrument {
                 continue;
             }
             let slice = &self.sample_pool[sh.start..sh.end];
-            let clip = SamplerClip {
-                samples: slice.to_vec(),
-                channels: 1,
-                sample_rate: sh.sample_rate.max(8_000),
-            };
-            let semitones = f64::from(item.pitch) - f64::from(item.zone.root_key)
-                + (f64::from(item.zone.tune_cents) + f64::from(sh.pitch_correction)) / 100.0;
+            let clip = SamplerClip { samples: slice.to_vec(), channels: 1, sample_rate: sh.sample_rate.max(8_000) };
+            let semitones = f64::from(item.pitch) - f64::from(item.zone.root_key) + (f64::from(item.zone.tune_cents) + f64::from(sh.pitch_correction)) / 100.0;
             let pitch_ratio = 2.0_f64.powf(semitones / 12.0);
             let vel_gain = (f32::from(item.velocity) / 127.0).powf(1.5);
             let atten_gain = 10.0_f32.powf(-item.zone.attenuation_db / 20.0);
@@ -339,11 +289,7 @@ impl Sf2Instrument {
             *s = s.clamp(-1.0, 1.0);
         }
 
-        Ok(SamplerAudio {
-            samples: out,
-            channels: 2,
-            sample_rate: sr,
-        })
+        Ok(SamplerAudio { samples: out, channels: 2, sample_rate: sr })
     }
 }
 
@@ -352,12 +298,7 @@ fn iter_riff_chunks(data: &[u8]) -> Vec<(&[u8], &[u8])> {
     let mut cursor = 0usize;
     while cursor + 8 <= data.len() {
         let id = &data[cursor..cursor + 4];
-        let size = u32::from_le_bytes([
-            data[cursor + 4],
-            data[cursor + 5],
-            data[cursor + 6],
-            data[cursor + 7],
-        ]) as usize;
+        let size = u32::from_le_bytes([data[cursor + 4], data[cursor + 5], data[cursor + 6], data[cursor + 7]]) as usize;
         cursor += 8;
         let end = cursor.saturating_add(size).min(data.len());
         out.push((id, &data[cursor..end]));
@@ -402,32 +343,15 @@ fn parse_phdr(data: &[u8]) -> Vec<RawPhdr> {
 }
 
 fn parse_inst(data: &[u8]) -> Vec<RawInst> {
-    data.as_chunks::<22>()
-        .0
-        .iter()
-        .map(|c| RawInst {
-            bag_ndx: usize::from(u16::from_le_bytes([c[20], c[21]])),
-        })
-        .collect()
+    data.as_chunks::<22>().0.iter().map(|c| RawInst { bag_ndx: usize::from(u16::from_le_bytes([c[20], c[21]])) }).collect()
 }
 
 fn parse_bags(data: &[u8]) -> Vec<usize> {
-    data.as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| usize::from(u16::from_le_bytes([c[0], c[1]])))
-        .collect()
+    data.as_chunks::<4>().0.iter().map(|c| usize::from(u16::from_le_bytes([c[0], c[1]]))).collect()
 }
 
 fn parse_gens(data: &[u8]) -> Vec<RawGen> {
-    data.as_chunks::<4>()
-        .0
-        .iter()
-        .map(|c| RawGen {
-            oper: u16::from_le_bytes([c[0], c[1]]),
-            amount: u16::from_le_bytes([c[2], c[3]]),
-        })
-        .collect()
+    data.as_chunks::<4>().0.iter().map(|c| RawGen { oper: u16::from_le_bytes([c[0], c[1]]), amount: u16::from_le_bytes([c[2], c[3]]) }).collect()
 }
 
 fn parse_shdr(data: &[u8], pool_len: usize) -> Vec<Sf2SampleHeader> {
@@ -442,15 +366,7 @@ fn parse_shdr(data: &[u8], pool_len: usize) -> Vec<Sf2SampleHeader> {
             let sample_rate = u32::from_le_bytes([c[36], c[37], c[38], c[39]]);
             let original_pitch = c[40].min(127);
             let pitch_correction = c[41] as i8;
-            Sf2SampleHeader {
-                start,
-                end,
-                start_loop,
-                end_loop,
-                sample_rate,
-                original_pitch,
-                pitch_correction,
-            }
+            Sf2SampleHeader { start, end, start_loop, end_loop, sample_rate, original_pitch, pitch_correction }
         })
         .collect()
 }
@@ -530,13 +446,7 @@ fn apply_gen(acc: &mut ZoneAccum, item: RawGen) {
     }
 }
 
-fn resolve_instrument_zones(
-    bag_start: usize,
-    bag_end: usize,
-    ibags: &[usize],
-    igens: &[RawGen],
-    shdr: &[Sf2SampleHeader],
-) -> Vec<Sf2Zone> {
+fn resolve_instrument_zones(bag_start: usize, bag_end: usize, ibags: &[usize], igens: &[RawGen], shdr: &[Sf2SampleHeader]) -> Vec<Sf2Zone> {
     let mut out = Vec::new();
     let mut global = ZoneAccum::default();
     for bag_idx in bag_start..bag_end {
@@ -585,13 +495,7 @@ fn resolve_instrument_zones(
     out
 }
 
-fn resolve_preset_zones(
-    bag_start: usize,
-    bag_end: usize,
-    pbags: &[usize],
-    pgens: &[RawGen],
-    inst_zones: &[Vec<Sf2Zone>],
-) -> Vec<Sf2Zone> {
+fn resolve_preset_zones(bag_start: usize, bag_end: usize, pbags: &[usize], pgens: &[RawGen], inst_zones: &[Vec<Sf2Zone>]) -> Vec<Sf2Zone> {
     let mut out = Vec::new();
     let mut global = ZoneAccum::default();
     for bag_idx in bag_start..bag_end {

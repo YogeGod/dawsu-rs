@@ -29,13 +29,7 @@ fn tidy(app: &mut Application) {
 }
 
 /// Holds a close the app is not ready for, and asks about unsaved changes. True while asking.
-pub fn guard(
-    ctx: &egui::Context,
-    app: &mut Application,
-    state: &mut Closing,
-    update_state: &crate::updater::StagedUpdate,
-    update_armed: &mut bool,
-) -> bool {
+pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, update_state: &crate::updater::StagedUpdate, update_armed: &mut bool) -> bool {
     if state.pending_close_after_save && !state.allowed {
         if app.is_busy() || app.has_disk_write_in_flight() || app.save_problem_review() || app.save_review_files().is_some() {
             // Wait for the async save, any Save review prompt and any file-writing job to finish.

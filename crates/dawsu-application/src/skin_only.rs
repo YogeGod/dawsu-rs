@@ -33,9 +33,9 @@ fn skin_sounds() -> impl Iterator<Item = SampleIdentity> {
         Sound::Slider(SliderSound::Whistle),
         Sound::Slider(SliderSound::Tick),
     ];
-    [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum].into_iter().flat_map(move |set| {
-        sounds.into_iter().map(move |sound| SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) })
-    })
+    [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum]
+        .into_iter()
+        .flat_map(move |set| sounds.into_iter().map(move |sound| SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) }))
 }
 
 /// What a lane plays when beatmap samples are ignored: the skin's sound for its set and
@@ -54,22 +54,13 @@ fn skin_for(hits: &Hitsounds, played: &SampleIdentity) -> Option<SampleIdentity>
     };
     let mut lanes = hits.lanes().iter().filter(|lane| matches!(&lane.source, LaneSource::File(file) if file == name));
     let first = lanes.next()?;
-    let lane = std::iter::once(first)
-        .chain(lanes)
-        .find(|lane| matches!(lane.identity, SampleIdentity::Standard { .. }))
-        .unwrap_or(first);
+    let lane = std::iter::once(first).chain(lanes).find(|lane| matches!(lane.identity, SampleIdentity::Standard { .. })).unwrap_or(first);
     Some(skin_identity(lane))
 }
 
 /// The file a lane plays: a pending file's kept copy, the mapset's file, or the skin's sound
 /// (the default sounds folder's file, else the one dawsu! ships).
-pub(crate) fn sample_path(
-    lane: &Lane,
-    folder: &Path,
-    pending: &pending::Pending,
-    defaults: &Path,
-    defaults_list: &[String],
-) -> Result<PathBuf, String> {
+pub(crate) fn sample_path(lane: &Lane, folder: &Path, pending: &pending::Pending, defaults: &Path, defaults_list: &[String]) -> Result<PathBuf, String> {
     match &lane.source {
         LaneSource::File(name) => match pending.get(name) {
             Some(file) => Ok(file.path.clone()),
@@ -79,10 +70,7 @@ pub(crate) fn sample_path(
             let name = lane_name(&lane.plays_as());
             ["wav", "ogg", "mp3"]
                 .iter()
-                .find_map(|ext| {
-                    find_case_insensitive(defaults_list, &format!("{name}.{ext}"))
-                        .and_then(|n| safe_child(defaults, n).ok())
-                })
+                .find_map(|ext| find_case_insensitive(defaults_list, &format!("{name}.{ext}")).and_then(|n| safe_child(defaults, n).ok()))
                 // The chosen default sounds folder lacks it: osu!'s own sound, shipped with dawsu!.
                 .or_else(|| default_sounds::path(&format!("{name}.wav")))
                 .ok_or_else(|| format!("Sample unavailable: {}", lane_name(&lane.identity)))
@@ -263,8 +251,7 @@ mod tests {
         let mut app = open(&scratch);
         let hits_before = app.document().unwrap().composer.hitsounds().clone();
         let version = app.document().unwrap().composer.history.version();
-        let clips_before: Vec<(SampleIdentity, Arc<AudioClip>)> =
-            app.samples.iter().map(|(id, clip)| (id.clone(), clip.clone())).collect();
+        let clips_before: Vec<(SampleIdentity, Arc<AudioClip>)> = app.samples.iter().map(|(id, clip)| (id.clone(), clip.clone())).collect();
         app.set_skin_sounds_only(true);
         let _ = played_frames(&app);
         // Save and Export read the document and `samples`; neither changed.
@@ -302,8 +289,7 @@ mod tests {
         let mut app = open(&scratch);
         let hits = app.document().unwrap().composer.hitsounds().clone();
         let file = SampleIdentity::File("soft-hitclap2.wav".into());
-        let closed: HashMap<SampleIdentity, Arc<AudioClip>> =
-            HashMap::from([(file.clone(), app.samples[&file].clone())]);
+        let closed: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::from([(file.clone(), app.samples[&file].clone())]);
         assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(100), "off: its mapset clap");
         app.set_skin_sounds_only(true);
         assert_eq!(frames(app.listen_clip(&hits, &closed, &file)), Some(300), "on: the default soft-hitclap");

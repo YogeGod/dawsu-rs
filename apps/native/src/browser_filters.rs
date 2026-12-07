@@ -5,35 +5,17 @@
 use crate::browser::{BROWSER_TAGS, Browser};
 use dawsu_application::Application;
 use dawsu_application::desktop_services::SampleFingerprintCache;
-use dawsu_application::media_pool::{
-    MediaLocation, MediaPoolCache, normalize_custom_folders, resolve_location_root,
-};
-use dawsu_application::media_pool_query::{
-    BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter,
-};
+use dawsu_application::media_pool::{MediaLocation, MediaPoolCache, normalize_custom_folders, resolve_location_root};
+use dawsu_application::media_pool_query::{BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter};
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 
 /// Renders the top bar: `Location` selector dropdown, `Refresh` icon button, and `Filters` toggle.
-pub fn show_top_bar(
-    ui: &mut egui::Ui,
-    app: &mut Application,
-    state: &mut Browser,
-    pool_cache: &MediaPoolCache,
-    fingerprints: &SampleFingerprintCache,
-) {
+pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, pool_cache: &MediaPoolCache, fingerprints: &SampleFingerprintCache) {
     let p = crate::theme::palette();
     let avail = ui.available_width();
     let active_filters = state.query.active_filter_count();
-    let filter_label = if !state.filters_open && active_filters > 0 {
-        format!("Filters · {active_filters}")
-    } else {
-        "Filters".into()
-    };
-    let filter_w = if !state.filters_open && active_filters > 0 {
-        76.0
-    } else {
-        62.0
-    };
+    let filter_label = if !state.filters_open && active_filters > 0 { format!("Filters · {active_filters}") } else { "Filters".into() };
+    let filter_w = if !state.filters_open && active_filters > 0 { 76.0 } else { 62.0 };
     let loc_w = (avail - filter_w - 28.0 - 8.0).max(96.0);
 
     ui.horizontal(|ui| {
@@ -47,48 +29,34 @@ pub fn show_top_bar(
         let custom_folders = app.preferences().custom_media_folders.clone();
         let is_custom = matches!(state.location, MediaLocation::Custom { .. });
 
-        egui::ComboBox::from_id_salt("media-location")
-            .width(loc_w)
-            .selected_text(RichText::new(loc_label).size(11.5).color(p.text))
-            .show_ui(ui, |ui| {
-                if ui
-                    .selectable_label(state.location == MediaLocation::Mapset, "Mapset Folder")
-                    .clicked()
-                {
-                    switch_location = Some(MediaLocation::Mapset);
+        egui::ComboBox::from_id_salt("media-location").width(loc_w).selected_text(RichText::new(loc_label).size(11.5).color(p.text)).show_ui(ui, |ui| {
+            if ui.selectable_label(state.location == MediaLocation::Mapset, "Mapset Folder").clicked() {
+                switch_location = Some(MediaLocation::Mapset);
+            }
+            if ui.selectable_label(state.location == MediaLocation::HitsoundLibrary, "Hitsound Library").clicked() {
+                switch_location = Some(MediaLocation::HitsoundLibrary);
+            }
+            for folder in &custom_folders {
+                let loc = MediaLocation::Custom { path: folder.clone() };
+                let label = location_label(&loc, pool_cache);
+                if ui.selectable_label(state.location == loc, label).clicked() {
+                    switch_location = Some(loc);
                 }
-                if ui
-                    .selectable_label(
-                        state.location == MediaLocation::HitsoundLibrary,
-                        "Hitsound Library",
-                    )
-                    .clicked()
-                {
-                    switch_location = Some(MediaLocation::HitsoundLibrary);
-                }
-                for folder in &custom_folders {
-                    let loc = MediaLocation::Custom {
-                        path: folder.clone(),
-                    };
-                    let label = location_label(&loc, pool_cache);
-                    if ui.selectable_label(state.location == loc, label).clicked() {
-                        switch_location = Some(loc);
-                    }
-                }
-                ui.separator();
-                if ui.button("+ Add Folder…").clicked() {
-                    add_custom = true;
-                }
-                if is_custom && ui.button("Remove Folder").clicked() {
-                    remove_custom = true;
-                }
-                if ui.button("Open Folder in OS").clicked() {
-                    open_os = true;
-                }
-                if ui.button("Browse file for active lane…").clicked() {
-                    browse_file = true;
-                }
-            });
+            }
+            ui.separator();
+            if ui.button("+ Add Folder…").clicked() {
+                add_custom = true;
+            }
+            if is_custom && ui.button("Remove Folder").clicked() {
+                remove_custom = true;
+            }
+            if ui.button("Open Folder in OS").clicked() {
+                open_os = true;
+            }
+            if ui.button("Browse file for active lane…").clicked() {
+                browse_file = true;
+            }
+        });
 
         if let Some(next) = switch_location
             && next != state.location
@@ -96,15 +64,10 @@ pub fn show_top_bar(
             state.switch_location(next);
             app.cancel_media_preview();
         }
-        if add_custom
-            && let Some(folder) = rfd::FileDialog::new()
-                .set_title("Add media folder")
-                .pick_folder()
-        {
+        if add_custom && let Some(folder) = rfd::FileDialog::new().set_title("Add media folder").pick_folder() {
             app.update_preferences(|pr| {
                 pr.custom_media_folders.push(folder.clone());
-                pr.custom_media_folders =
-                    normalize_custom_folders(std::mem::take(&mut pr.custom_media_folders));
+                pr.custom_media_folders = normalize_custom_folders(std::mem::take(&mut pr.custom_media_folders));
             });
             app.save_preferences();
             let candidate = MediaLocation::Custom { path: folder };
@@ -126,39 +89,22 @@ pub fn show_top_bar(
             app.cancel_media_preview();
         }
         if open_os {
-            let res = resolve_location_root(app, &state.location)
-                .and_then(|root| dawsu_application::folders::open_directory(&root));
+            let res = resolve_location_root(app, &state.location).and_then(|root| dawsu_application::folders::open_directory(&root));
             if let Err(err) = res {
                 app.set_error(Some(err));
             }
         }
         if browse_file
-            && let (Some(map), Some(lane)) = (
-                app.document().map(|d| d.path.clone()),
-                app.document()
-                    .and_then(|d| d.composer.lanes.get(app.active_lane()).cloned()),
-            )
-            && let Some(file) = rfd::FileDialog::new()
-                .add_filter("Sample", &["wav", "ogg", "mp3"])
-                .pick_file()
+            && let (Some(map), Some(lane)) =
+                (app.document().map(|d| d.path.clone()), app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned()))
+            && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
             && let Err(err) = app.replace_lane_sample(&map, &lane, &file)
         {
             app.set_error(Some(err));
         }
 
-        let refresh = crate::chrome::icon_button(
-            ui,
-            "RotateCcw",
-            egui::vec2(24.0, 24.0),
-            13.0,
-            p.control,
-            p.hover,
-            false,
-            p.secondary,
-        );
-        refresh.widget_info(|| {
-            egui::WidgetInfo::labeled(egui::Role::Button, true, "Refresh media folder")
-        });
+        let refresh = crate::chrome::icon_button(ui, "RotateCcw", egui::vec2(24.0, 24.0), 13.0, p.control, p.hover, false, p.secondary);
+        refresh.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Refresh media folder"));
         if refresh.on_hover_text("Refresh media folder").clicked()
             && let Ok(root) = resolve_location_root(app, &state.location)
         {
@@ -193,12 +139,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String) {
         .fill(crate::chrome::WELL)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin {
-            left: 8,
-            right: 4,
-            top: 0,
-            bottom: 0,
-        })
+        .inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 })
         .show(ui, |ui| {
             ui.set_width((ui.available_width()).max(120.0));
             ui.set_height(28.0);
@@ -217,11 +158,7 @@ pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String) {
                 );
                 if !search.is_empty()
                     && ui
-                        .add(
-                            egui::Button::new(RichText::new("×").size(12.0).color(p.muted))
-                                .frame(false)
-                                .min_size(egui::vec2(18.0, 18.0)),
-                        )
+                        .add(egui::Button::new(RichText::new("×").size(12.0).color(p.muted)).frame(false).min_size(egui::vec2(18.0, 18.0)))
                         .on_hover_text("Clear search")
                         .clicked()
                 {
@@ -232,42 +169,23 @@ pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String) {
 }
 
 /// Renders empty-state messaging and folder picker CTA when the selected Location has no root.
-pub fn show_empty_location(
-    ui: &mut egui::Ui,
-    app: &mut Application,
-    location: &MediaLocation,
-    height: f32,
-) {
+pub fn show_empty_location(ui: &mut egui::Ui, app: &mut Application, location: &MediaLocation, height: f32) {
     let p = crate::theme::palette();
     ui.allocate_ui(egui::vec2(ui.available_width(), height), |ui| match location {
         MediaLocation::Mapset => {
-            ui.label(
-                RichText::new("Open a difficulty to browse its mapset folder.")
-                    .size(11.5)
-                    .color(p.muted),
-            );
+            ui.label(RichText::new("Open a difficulty to browse its mapset folder.").size(11.5).color(p.muted));
         }
         MediaLocation::HitsoundLibrary => {
-            ui.label(
-                RichText::new("No hitsound library folder yet.")
-                    .size(11.5)
-                    .color(p.muted),
-            );
+            ui.label(RichText::new("No hitsound library folder yet.").size(11.5).color(p.muted));
             if ui.button("Choose a library folder…").clicked()
-                && let Some(folder) = rfd::FileDialog::new()
-                    .set_title("Hitsound library")
-                    .pick_folder()
+                && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound library").pick_folder()
             {
                 app.update_preferences(|pr| pr.hitsound_library = Some(folder));
                 app.save_preferences();
             }
         }
         MediaLocation::Custom { .. } => {
-            ui.label(
-                RichText::new("Custom folder is unavailable.")
-                    .size(11.5)
-                    .color(p.muted),
-            );
+            ui.label(RichText::new("Custom folder is unavailable.").size(11.5).color(p.muted));
         }
     });
 }
@@ -277,16 +195,8 @@ fn location_label(location: &MediaLocation, pool_cache: &MediaPoolCache) -> Stri
         MediaLocation::Mapset => "Mapset Folder".into(),
         MediaLocation::HitsoundLibrary => "Hitsound Library".into(),
         MediaLocation::Custom { path } => {
-            let leaf = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("Folder");
-            if pool_cache.snapshot(path).error.is_some() {
-                format!("Missing: {leaf}")
-            } else {
-                format!("Folder: {leaf}")
-            }
+            let leaf = path.file_name().and_then(|s| s.to_str()).filter(|s| !s.is_empty()).unwrap_or("Folder");
+            if pool_cache.snapshot(path).error.is_some() { format!("Missing: {leaf}") } else { format!("Folder: {leaf}") }
         }
     }
 }
@@ -297,12 +207,9 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
     let p = crate::theme::palette();
     let mut changed = false;
 
-    egui::Frame::new()
-        .fill(p.chrome)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(6))
-        .inner_margin(egui::Margin::same(8))
-        .show(ui, |ui| {
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(
+        ui,
+        |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             let avail = ui.available_width();
             let half = ((avail - 6.0) * 0.5).max(80.0);
@@ -333,46 +240,16 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
 
             // Row 2: Channels | Size
             ui.horizontal(|ui| {
-                changed |= labeled_combo(
-                    ui,
-                    "media-filter-ch",
-                    "Ch",
-                    half,
-                    query.channels.label(),
-                    &mut query.channels,
-                    &ChannelFilter::ALL,
-                    ChannelFilter::label,
-                );
-                changed |= labeled_combo(
-                    ui,
-                    "media-filter-size",
-                    "Size",
-                    half,
-                    query.size.label(),
-                    &mut query.size,
-                    &SizeFilter::ALL,
-                    SizeFilter::label,
-                );
+                changed |=
+                    labeled_combo(ui, "media-filter-ch", "Ch", half, query.channels.label(), &mut query.channels, &ChannelFilter::ALL, ChannelFilter::label);
+                changed |= labeled_combo(ui, "media-filter-size", "Size", half, query.size.label(), &mut query.size, &SizeFilter::ALL, SizeFilter::label);
             });
 
             // Row 3: Date modified + Reset
             ui.horizontal(|ui| {
                 let has_active = query.active_filter_count() > 0;
-                let date_w = if has_active {
-                    (avail - 58.0).max(100.0)
-                } else {
-                    avail
-                };
-                changed |= labeled_combo(
-                    ui,
-                    "media-filter-date",
-                    "Date",
-                    date_w,
-                    query.date.label(),
-                    &mut query.date,
-                    &DateFilter::ALL,
-                    DateFilter::label,
-                );
+                let date_w = if has_active { (avail - 58.0).max(100.0) } else { avail };
+                changed |= labeled_combo(ui, "media-filter-date", "Date", date_w, query.date.label(), &mut query.date, &DateFilter::ALL, DateFilter::label);
                 if has_active {
                     let reset = ui.add(
                         egui::Button::new(RichText::new("Reset").size(11.0).color(p.secondary))
@@ -392,10 +269,7 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                 for tag in BROWSER_TAGS {
-                    let on = query
-                        .tag
-                        .as_deref()
-                        .is_some_and(|t| t.eq_ignore_ascii_case(tag));
+                    let on = query.tag.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(tag));
                     if tag_chip(ui, tag, on).clicked() {
                         query.tag = if on { None } else { Some(tag.to_string()) };
                         changed = true;
@@ -409,7 +283,8 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
                     }
                 }
             });
-        });
+        },
+    );
 
     changed
 }
@@ -429,45 +304,25 @@ fn labeled_combo<T: Copy + PartialEq>(
     let mut changed = false;
     let label_w = 28.0;
     let combo_w = (slot_width - label_w - 4.0).max(52.0);
-    ui.allocate_ui_with_layout(
-        egui::vec2(slot_width, 22.0),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.add_sized(
-                [label_w, 22.0],
-                egui::Label::new(RichText::new(label).size(11.0).color(p.muted)),
-            );
-            let combo = egui::ComboBox::from_id_salt(id)
-                .width(combo_w)
-                .selected_text(RichText::new(selected_text).size(11.0).color(p.text))
-                .show_ui(ui, |ui| {
-                    for &opt in options {
-                        let text = label_of(opt);
-                        if ui.selectable_value(current, opt, text).changed() {
-                            changed = true;
-                        }
-                    }
-                });
-            combo.response.widget_info(|| {
-                egui::WidgetInfo::labeled(
-                    egui::Role::ComboBox,
-                    true,
-                    format!("{label}: {selected_text}"),
-                )
-            });
-        },
-    );
+    ui.allocate_ui_with_layout(egui::vec2(slot_width, 22.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.add_sized([label_w, 22.0], egui::Label::new(RichText::new(label).size(11.0).color(p.muted)));
+        let combo = egui::ComboBox::from_id_salt(id).width(combo_w).selected_text(RichText::new(selected_text).size(11.0).color(p.text)).show_ui(ui, |ui| {
+            for &opt in options {
+                let text = label_of(opt);
+                if ui.selectable_value(current, opt, text).changed() {
+                    changed = true;
+                }
+            }
+        });
+        combo.response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ComboBox, true, format!("{label}: {selected_text}")));
+    });
     changed
 }
 
 fn tag_chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
     let p = crate::theme::palette();
-    let (fill, ink, stroke) = if on {
-        (p.accent, p.accent_ink, Stroke::new(1.0, p.accent))
-    } else {
-        (p.control, p.secondary, Stroke::new(1.0, p.border))
-    };
+    let (fill, ink, stroke) = if on { (p.accent, p.accent_ink, Stroke::new(1.0, p.accent)) } else { (p.control, p.secondary, Stroke::new(1.0, p.border)) };
     ui.add(
         egui::Button::new(RichText::new(text).size(10.5).color(ink))
             .fill(fill)

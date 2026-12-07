@@ -19,11 +19,7 @@ pub(crate) struct Watch {
 
 impl Default for Watch {
     fn default() -> Self {
-        Self {
-            next_scan: Instant::now() + SCAN_INTERVAL,
-            scan: None,
-            reported: Vec::new(),
-        }
+        Self { next_scan: Instant::now() + SCAN_INTERVAL, scan: None, reported: Vec::new() }
     }
 }
 
@@ -60,11 +56,8 @@ impl Watch {
         if Instant::now() >= self.next_scan
             && let Some(folder) = document.path.parent()
         {
-            self.scan = Some(start_scan(
-                folder.to_owned(),
-                document.files.iter().chain(&self.reported).cloned().collect(),
-                document.file.general("AudioFilename"),
-            ));
+            self.scan =
+                Some(start_scan(folder.to_owned(), document.files.iter().chain(&self.reported).cloned().collect(), document.file.general("AudioFilename")));
         }
         Vec::new()
     }
@@ -85,18 +78,8 @@ fn start_scan(folder: PathBuf, known: Vec<String>, song: Option<String>) -> Scan
             .into_iter()
             .take_while(|_| !stopped())
             .filter(|name| !known.contains(name.as_str()))
-            .filter(|name| {
-                !song
-                    .as_ref()
-                    .is_some_and(|song| song.eq_ignore_ascii_case(name))
-            })
-            .filter(|name| {
-                Path::new(name).extension().is_some_and(|ext| {
-                    ["wav", "ogg", "mp3"]
-                        .iter()
-                        .any(|audio| ext.eq_ignore_ascii_case(audio))
-                })
-            })
+            .filter(|name| !song.as_ref().is_some_and(|song| song.eq_ignore_ascii_case(name)))
+            .filter(|name| Path::new(name).extension().is_some_and(|ext| ["wav", "ogg", "mp3"].iter().any(|audio| ext.eq_ignore_ascii_case(audio))))
             .filter_map(|name| {
                 let path = safe_child(&folder, &name).ok()?;
                 let before = file_stamp(&path)?;

@@ -14,11 +14,7 @@ use crate::inspector_chrome::{SectionHeaderSpec, cubase_section, volume_gradient
 use crate::theme;
 use crate::timeline::Lanes;
 use crate::transport::clock;
-use dawsu_application::{
-    Application, SelectionVolumeScope, TimelineEdit,
-    selection::SliderBodySelection,
-    view::SceneSnapshot,
-};
+use dawsu_application::{Application, SelectionVolumeScope, TimelineEdit, selection::SliderBodySelection, view::SceneSnapshot};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
 use eframe::egui::{self, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, vec2};
 use std::collections::BTreeSet;
@@ -133,12 +129,7 @@ pub struct SliderBodyDraft {
 
 impl SliderBodyDraft {
     pub fn from_selection(body: &SliderBodySelection) -> Self {
-        Self {
-            set: body.set.and_then(sample_set_from_str),
-            whistle: body.whistle,
-            whistle_set: sample_set_from_str(body.whistle_set),
-            volume: body.volume,
-        }
+        Self { set: body.set.and_then(sample_set_from_str), whistle: body.whistle, whistle_set: sample_set_from_str(body.whistle_set), volume: body.volume }
     }
 }
 
@@ -236,7 +227,9 @@ pub fn parse_move_start(typed: &str, current_start_ms: f64) -> Option<f64> {
 
 /// The earliest selected hit's volume (header order breaks ties): what the Volume field shows.
 pub fn earliest_selected_volume(lanes: &Lanes) -> Option<i32> {
-    lanes.rows.iter()
+    lanes
+        .rows
+        .iter()
         .flat_map(|row| row.hits_ms.iter().zip(&row.volumes).zip(&row.selected).filter(|(_, s)| **s).filter_map(|((t, v), _)| v.map(|v| (*t, v))))
         .fold(None, |best: Option<(f64, i32)>, (t, v)| if best.is_none_or(|(bt, _)| t < bt) { Some((t, v)) } else { best })
         .map(|(_, v)| v)
@@ -245,14 +238,24 @@ pub fn earliest_selected_volume(lanes: &Lanes) -> Option<i32> {
 /// The Volume field (P2-04 S3): Enter shifts every selected hit by the change from the shown
 /// (earliest) volume, Ctrl/Cmd+Enter sets them all to the typed value.
 #[expect(clippy::too_many_arguments, reason = "one Inspector row's inputs")]
-fn volume_entry(ui: &mut egui::Ui, app: &mut Application, lanes: &Lanes, scope_mode: VolumeScopeMode, state: &mut SelectionState, key: SliderKey, busy: bool, label: egui::Id) {
+fn volume_entry(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    lanes: &Lanes,
+    scope_mode: VolumeScopeMode,
+    state: &mut SelectionState,
+    key: SliderKey,
+    busy: bool,
+    label: egui::Id,
+) {
     let Some(shown) = earliest_selected_volume(lanes) else { return };
     if state.vol_key != Some(key) {
         state.vol_key = Some(key);
         state.vol_text = None;
     }
     let text = state.vol_text.get_or_insert_with(|| shown.to_string());
-    let edit = ui.add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(34.0).font(egui::TextStyle::Monospace))
+    let edit = ui
+        .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(34.0).font(egui::TextStyle::Monospace))
         .labelled_by(label)
         .on_hover_text("Volume of the first selected hit.\nEnter: shift all · Ctrl+Enter: set all");
     let ctrl_enter = !busy && edit.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
@@ -281,10 +284,7 @@ fn volume_entry(ui: &mut egui::Ui, app: &mut Application, lanes: &Lanes, scope_m
 
 /// The volume range of the selected hits ("60–80%", or "80%" when they agree), from the lanes.
 pub fn selected_volume_range(lanes: &Lanes) -> Option<(i32, i32)> {
-    let volumes = lanes
-        .rows
-        .iter()
-        .flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
+    let volumes = lanes.rows.iter().flat_map(|row| row.volumes.iter().zip(&row.selected).filter(|(_, s)| **s).filter_map(|(v, _)| *v));
     volumes.fold(None, |range, v| Some(range.map_or((v, v), |(lo, hi): (i32, i32)| (lo.min(v), hi.max(v)))))
 }
 
@@ -315,10 +315,7 @@ fn selected_lane_identities(app: &Application, lanes: &Lanes) -> BTreeSet<Sample
     let Some(doc) = app.document() else { return BTreeSet::new() };
     let hits = doc.composer.hitsounds();
     let rows = crate::timeline::volume_rows(lanes, app.active_lane());
-    rows.into_iter()
-        .filter_map(|row| doc.composer.lanes.get(row))
-        .map(|lane| hits.lane_slot(lane).unwrap_or(lane).clone())
-        .collect()
+    rows.into_iter().filter_map(|row| doc.composer.lanes.get(row)).map(|lane| hits.lane_slot(lane).unwrap_or(lane).clone()).collect()
 }
 
 fn apply_volume_scope(app: &mut Application, lanes: &Lanes, mode: VolumeScopeMode) {
@@ -394,13 +391,8 @@ pub fn show(
             };
 
             let sounds = selected_sounds(lanes);
-            let meta = if sounds.is_empty() {
-                format!("On object: {}", selection.object)
-            } else {
-                format!("{sounds} · {}", selection.object)
-            };
-            ui.add(egui::Label::new(RichText::new(&meta).size(11.5).color(p.secondary)).truncate())
-                .on_hover_text(meta);
+            let meta = if sounds.is_empty() { format!("On object: {}", selection.object) } else { format!("{sounds} · {}", selection.object) };
+            ui.add(egui::Label::new(RichText::new(&meta).size(11.5).color(p.secondary)).truncate()).on_hover_text(meta);
 
             // Start timestamp + Move.
             let start_key = (path.clone(), selection.start.to_bits());
@@ -491,9 +483,8 @@ pub fn show(
             // Sample set pills (Soft / Normal / Drum) + Additions (W / F / C), wrapped safely inside 264 px.
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
-                for (pill, set) in sample_set_pills(selection.sample_set, selection.has_custom_file)
-                    .into_iter()
-                    .zip([SampleSet::Soft, SampleSet::Normal, SampleSet::Drum])
+                for (pill, set) in
+                    sample_set_pills(selection.sample_set, selection.has_custom_file).into_iter().zip([SampleSet::Soft, SampleSet::Normal, SampleSet::Drum])
                 {
                     let text = if pill.mixed { format!("{}*", pill.label) } else { pill.label.to_string() };
                     let btn = ui
@@ -511,11 +502,7 @@ pub fn show(
                         ("C", "Clap", additions.clap, Hitsound::Clap),
                     ] {
                         let text = if state_str == "mixed" { format!("{label}*") } else { label.to_string() };
-                        if ui
-                            .add_enabled(!busy, egui::Button::selectable(state_str == "on", RichText::new(text).size(11.5)))
-                            .on_hover_text(title)
-                            .clicked()
-                        {
+                        if ui.add_enabled(!busy, egui::Button::selectable(state_str == "on", RichText::new(text).size(11.5))).on_hover_text(title).clicked() {
                             app.toggle_selection_addition(sound);
                         }
                     }
@@ -573,11 +560,14 @@ pub fn show(
                     }
                     field_row(ui, "Whistle set", 28.0, |ui| {
                         ui.add_enabled_ui(!busy, |ui| {
-                            egui::ComboBox::from_id_salt("insp-body-whistle-set").width(96.0).selected_text(whistle_set_label(draft.whistle_set)).show_ui(ui, |ui| {
-                                for choice in [None, Some(SampleSet::Normal), Some(SampleSet::Soft), Some(SampleSet::Drum)] {
-                                    ui.selectable_value(&mut draft.whistle_set, choice, whistle_set_label(choice));
-                                }
-                            });
+                            egui::ComboBox::from_id_salt("insp-body-whistle-set").width(96.0).selected_text(whistle_set_label(draft.whistle_set)).show_ui(
+                                ui,
+                                |ui| {
+                                    for choice in [None, Some(SampleSet::Normal), Some(SampleSet::Soft), Some(SampleSet::Drum)] {
+                                        ui.selectable_value(&mut draft.whistle_set, choice, whistle_set_label(choice));
+                                    }
+                                },
+                            );
                         });
                     });
                     field_row(ui, "Body volume", 28.0, |ui| {
@@ -666,10 +656,7 @@ pub fn show(
 
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
-                    if button(ui, !busy && scene.range.is_some(), "Edit range…")
-                        .on_disabled_hover_text("Mark a range with the Range tool first")
-                        .clicked()
-                    {
+                    if button(ui, !busy && scene.range.is_some(), "Edit range…").on_disabled_hover_text("Mark a range with the Range tool first").clicked() {
                         app.command("editRange");
                     }
                     if button(ui, !busy, "Scale by volume…").clicked() {
@@ -701,25 +688,30 @@ fn format_volume_readout(lo: i32, hi: i32, draft: Option<i32>) -> String {
 
 fn compact_text_btn(ui: &mut egui::Ui, enabled: bool, text: &str, tip: &str) -> egui::Response {
     let p = theme::palette();
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(RichText::new(text).size(11.5))
-            .fill(p.control)
-            .corner_radius(4)
-            .min_size(vec2(26.0, 22.0)),
-    )
-    .on_hover_text(tip)
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(11.5)).fill(p.control).corner_radius(4).min_size(vec2(26.0, 22.0))).on_hover_text(tip)
 }
 
 fn compact_icon_btn(ui: &mut egui::Ui, enabled: bool, icon_name: &str, label: &str) -> egui::Response {
     let p = theme::palette();
     let sense = if enabled { Sense::click() } else { Sense::hover() };
     let (rect, resp) = ui.allocate_exact_size(vec2(24.0, 24.0), sense);
-    let fill = if !enabled { p.chrome } else if resp.hovered() { p.hover } else { p.control };
+    let fill = if !enabled {
+        p.chrome
+    } else if resp.hovered() {
+        p.hover
+    } else {
+        p.control
+    };
     ui.painter().rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     if let Some(tex) = crate::chrome::icon(ui.ctx(), icon_name) {
         let icon_r = Rect::from_center_size(rect.center(), vec2(12.0, 12.0));
-        let tint = if !enabled { p.disabled } else if resp.hovered() { p.text } else { p.secondary };
+        let tint = if !enabled {
+            p.disabled
+        } else if resp.hovered() {
+            p.text
+        } else {
+            p.secondary
+        };
         ui.painter().image(tex.id(), icon_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint);
     }
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));

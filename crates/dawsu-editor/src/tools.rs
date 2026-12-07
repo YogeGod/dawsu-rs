@@ -65,23 +65,9 @@ impl PointerInput {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ToolPreview {
     None,
-    Marquee {
-        from: SongTime,
-        to: SongTime,
-        from_row: i32,
-        to_row: i32,
-    },
-    RangeBand {
-        from: SongTime,
-        to: SongTime,
-        from_row: i32,
-        to_row: i32,
-    },
-    RampLine {
-        from: (SongTime, i32),
-        to: (SongTime, i32),
-        shape: RampShape,
-    },
+    Marquee { from: SongTime, to: SongTime, from_row: i32, to_row: i32 },
+    RangeBand { from: SongTime, to: SongTime, from_row: i32, to_row: i32 },
+    RampLine { from: (SongTime, i32), to: (SongTime, i32), shape: RampShape },
 }
 
 /// A time range across rows, made by the Range tool.
@@ -100,8 +86,7 @@ pub trait ToolTarget {
 
     fn hit_test(&self, at: &PointerInput) -> Option<Self::Item>;
     /// Items from `from` to `to` (inclusive) in rows `from_row..=to_row`.
-    fn in_range(&self, from: SongTime, to: SongTime, from_row: i32, to_row: i32)
-    -> Vec<Self::Item>;
+    fn in_range(&self, from: SongTime, to: SongTime, from_row: i32, to_row: i32) -> Vec<Self::Item>;
     fn item_time(&self, item: &Self::Item) -> SongTime;
     fn selection(&mut self) -> &mut Selection<Self::Item>;
     /// The editor's snap applied to a time (off, Grid, Grid relative or Objects).
@@ -122,11 +107,7 @@ pub trait ToolTarget {
             return vec![end];
         }
         let forward = end.ms() > start.ms();
-        let (lo, hi) = if forward {
-            (start.ms(), end.ms())
-        } else {
-            (end.ms(), start.ms())
-        };
+        let (lo, hi) = if forward { (start.ms(), end.ms()) } else { (end.ms(), start.ms()) };
         let mut found = Vec::new();
         let mut stack = vec![(lo, hi)];
         while let Some((a, b)) = stack.pop() {
@@ -144,20 +125,14 @@ pub trait ToolTarget {
         found.sort_by(f64::total_cmp);
         let mut steps: Vec<SongTime> = Vec::with_capacity(found.len() + 1);
         for ms in found {
-            if steps
-                .last()
-                .is_none_or(|prev| (ms - prev.ms()).abs() >= DEDUP_MS)
-            {
+            if steps.last().is_none_or(|prev| (ms - prev.ms()).abs() >= DEDUP_MS) {
                 steps.push(SongTime::from_ms(ms));
             }
         }
         if !forward {
             steps.reverse();
         }
-        if steps
-            .last()
-            .is_none_or(|prev| (end.ms() - prev.ms()).abs() >= DEDUP_MS)
-        {
+        if steps.last().is_none_or(|prev| (end.ms() - prev.ms()).abs() >= DEDUP_MS) {
             steps.push(end);
         }
         steps
@@ -178,12 +153,7 @@ pub trait ToolTarget {
     fn move_by(&mut self, items: &[Self::Item], delta_ms: f64, delta_rows: i32);
     /// Moves `items` by `(delta_ms, delta_rows)` without modifying selection and returns the
     /// updated item handles (used by on-the-fly Paint `Alt` lane / `Shift` time modifiers).
-    fn move_items(
-        &mut self,
-        items: &[Self::Item],
-        delta_ms: f64,
-        delta_rows: i32,
-    ) -> Vec<Self::Item> {
+    fn move_items(&mut self, items: &[Self::Item], delta_ms: f64, delta_rows: i32) -> Vec<Self::Item> {
         self.move_by(items, delta_ms, delta_rows);
         items.to_vec()
     }
@@ -223,41 +193,20 @@ pub enum ToolKind {
 }
 
 impl ToolKind {
-    pub const ALL: [ToolKind; 7] = [
-        ToolKind::Select,
-        ToolKind::Grab,
-        ToolKind::Range,
-        ToolKind::Draw,
-        ToolKind::Erase,
-        ToolKind::Mute,
-        ToolKind::Ramp,
-    ];
+    pub const ALL: [ToolKind; 7] = [ToolKind::Select, ToolKind::Grab, ToolKind::Range, ToolKind::Draw, ToolKind::Erase, ToolKind::Mute, ToolKind::Ramp];
 
     /// The command that selects this tool.
     pub fn command(self) -> CommandDefinition {
         let (id, description, key) = match self {
             ToolKind::Select => ("toolSelect", "Select and move", Some(Key::D1)),
             ToolKind::Grab => ("toolGrab", "Grab: pan time and lanes", Some(Key::D2)),
-            ToolKind::Range => (
-                "toolRange",
-                "Range: drag a time range across lanes, then Edit range",
-                None,
-            ),
-            ToolKind::Draw => (
-                "toolDraw",
-                "Draw (hold Alt to draw with any tool)",
-                Some(Key::D3),
-            ),
+            ToolKind::Range => ("toolRange", "Range: drag a time range across lanes, then Edit range", None),
+            ToolKind::Draw => ("toolDraw", "Draw (hold Alt to draw with any tool)", Some(Key::D3)),
             ToolKind::Erase => ("toolErase", "Erase", Some(Key::D4)),
-            ToolKind::Mute => (
-                "toolMute",
-                "Mute hits while listening (never saved)",
-                Some(Key::D5),
-            ),
+            ToolKind::Mute => ("toolMute", "Mute hits while listening (never saved)", Some(Key::D5)),
             ToolKind::Ramp => ("toolRamp", "Ramp volumes in the volume lane", Some(Key::D6)),
         };
-        let def = CommandDefinition::new(id, description)
-            .keys(&key.map(K::plain).into_iter().collect::<Vec<_>>());
+        let def = CommandDefinition::new(id, description).keys(&key.map(K::plain).into_iter().collect::<Vec<_>>());
         // The osu! preset: 2 is the placing tool (Draw), so Grab has no key there (old `Keymap.OsuKeys`).
         match self {
             ToolKind::Draw => def.osu(&[K::plain(Key::D2)]),
@@ -270,57 +219,27 @@ impl ToolKind {
     pub fn mouse_actions(self) -> &'static [MouseAction] {
         macro_rules! m {
             ($g:expr, $d:expr) => {
-                MouseAction {
-                    gesture: $g,
-                    description: $d,
-                }
+                MouseAction { gesture: $g, description: $d }
             };
         }
         match self {
             ToolKind::Select => &[
-                m!(
-                    "Click / drag (Select)",
-                    "Select items, drag a box, or drag items to move them"
-                ),
-                m!(
-                    "Ctrl+click / Shift+click",
-                    "Toggle an item / select from the last clicked item in this lane"
-                ),
-                m!(
-                    "Double-click / drag an item (Select tool)",
-                    "Delete the hit and wipe any crossed hits on that lane"
-                ),
-                m!(
-                    "Double-click / drag empty space (Select tool)",
-                    "Insert hits along the lane (drag up/down: volume, Alt: lane, Shift: time)"
-                ),
-                m!(
-                    "Right-click a hit / drag (Select)",
-                    "Delete the hit and any hits dragged across"
-                ),
+                m!("Click / drag (Select)", "Select items, drag a box, or drag items to move them"),
+                m!("Ctrl+click / Shift+click", "Toggle an item / select from the last clicked item in this lane"),
+                m!("Double-click / drag an item (Select tool)", "Delete the hit and wipe any crossed hits on that lane"),
+                m!("Double-click / drag empty space (Select tool)", "Insert hits along the lane (drag up/down: volume, Alt: lane, Shift: time)"),
+                m!("Right-click a hit / drag (Select)", "Delete the hit and any hits dragged across"),
                 m!("Right-click in the grid", "Pick a tool"),
             ],
             ToolKind::Grab => &[m!("Drag (Grab)", "Pan time and rows")],
-            ToolKind::Range => &[m!(
-                "Drag (Range)",
-                "Mark a time range over the rows dragged across; a click clears it"
-            )],
+            ToolKind::Range => &[m!("Drag (Range)", "Mark a time range over the rows dragged across; a click clears it")],
             ToolKind::Draw => &[
-                m!(
-                    "Click / drag (Draw)",
-                    "Paint items; a stroke starting on an item erases in that lane"
-                ),
+                m!("Click / drag (Draw)", "Paint items; a stroke starting on an item erases in that lane"),
                 m!("Right-click / drag (Draw)", "Erase hits dragged across"),
                 m!("Alt+drag", "Draw with any tool"),
             ],
-            ToolKind::Erase => &[m!(
-                "Click / drag (Erase)",
-                "Delete every item the pointer crosses"
-            )],
-            ToolKind::Mute => &[m!(
-                "Click an item (Mute)",
-                "Silence it while listening (never saved)"
-            )],
+            ToolKind::Erase => &[m!("Click / drag (Erase)", "Delete every item the pointer crosses")],
+            ToolKind::Mute => &[m!("Click an item (Mute)", "Silence it while listening (never saved)")],
             ToolKind::Ramp => &[m!("Drag in the value lane (Ramp)", "Draw a ramp")],
         }
     }
@@ -378,12 +297,7 @@ pub struct ToolBox<I> {
 
 impl<I: Clone + Eq + Hash> ToolBox<I> {
     pub fn new() -> Self {
-        ToolBox {
-            active: ToolKind::Select,
-            stroke: None,
-            saved_selection: None,
-            ramp_shape: RampShape::Linear,
-        }
+        ToolBox { active: ToolKind::Select, stroke: None, saved_selection: None, ramp_shape: RampShape::Linear }
     }
 
     pub fn active(&self) -> ToolKind {
@@ -407,28 +321,14 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             _ => self.active,
         };
         // The Ramp tool acts as Select in the grid.
-        if tool == ToolKind::Ramp && e.surface == PointerSurface::Grid {
-            ToolKind::Select
-        } else {
-            tool
-        }
+        if tool == ToolKind::Ramp && e.surface == PointerSurface::Grid { ToolKind::Select } else { tool }
     }
 
     /// Hits that a Draw press/move at `e` on `row` targets: checks the snapped grid position
     /// (matching the 5 ms merge window so zoomed-out clicks on a hit still erase it), and falls
     /// back to `hit_test` when snapping is off.
-    fn draw_hits_at<T: ToolTarget<Item = I>>(
-        target: &T,
-        e: &PointerInput,
-        row: i32,
-        at: SongTime,
-    ) -> Vec<I> {
-        let mut hits = target.in_range(
-            SongTime::from_ms(at.ms() - 5.0),
-            SongTime::from_ms(at.ms() + 5.0),
-            row,
-            row,
-        );
+    fn draw_hits_at<T: ToolTarget<Item = I>>(target: &T, e: &PointerInput, row: i32, at: SongTime) -> Vec<I> {
+        let mut hits = target.in_range(SongTime::from_ms(at.ms() - 5.0), SongTime::from_ms(at.ms() + 5.0), row, row);
         if hits.is_empty()
             && e.row == row
             && (at.ms() - e.time.ms()).abs() < 1e-6
@@ -487,16 +387,8 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             ToolKind::Select => self.select_down(target, e),
             ToolKind::Grab => self.stroke = Some(Stroke::Pan { last: e }),
             ToolKind::Range => {
-                target.show_preview(ToolPreview::RangeBand {
-                    from: e.time,
-                    to: e.time,
-                    from_row: e.row,
-                    to_row: e.row,
-                });
-                self.stroke = Some(Stroke::Range {
-                    start: e,
-                    dragged: false,
-                });
+                target.show_preview(ToolPreview::RangeBand { from: e.time, to: e.time, from_row: e.row, to_row: e.row });
+                self.stroke = Some(Stroke::Range { start: e, dragged: false });
             }
             ToolKind::Draw => {
                 let at = target.snap(e.time);
@@ -507,17 +399,9 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                         target.selection().remove(item);
                     }
                     target.delete(&hits);
-                    self.stroke = Some(Stroke::Wipe {
-                        row: e.row,
-                        last_time: e.time,
-                    });
+                    self.stroke = Some(Stroke::Wipe { row: e.row, last_time: e.time });
                 } else {
-                    self.stroke = Some(Stroke::Paint(crate::paint::begin(
-                        target,
-                        e,
-                        at,
-                        e.mods.alt(),
-                    )));
+                    self.stroke = Some(Stroke::Paint(crate::paint::begin(target, e, at, e.mods.alt())));
                 }
             }
             ToolKind::Erase => {
@@ -536,11 +420,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             ToolKind::Ramp => {
                 let value = e.row_value.unwrap_or(100.0).round() as i32;
                 let start = (target.snap(e.time), value);
-                target.show_preview(ToolPreview::RampLine {
-                    from: start,
-                    to: start,
-                    shape: self.ramp_shape,
-                });
+                target.show_preview(ToolPreview::RampLine { from: start, to: start, shape: self.ramp_shape });
                 self.stroke = Some(Stroke::Ramp { start, last: start });
             }
         }
@@ -554,10 +434,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     target.begin("Erase");
                     target.selection().remove(&item);
                     target.delete(&[item]);
-                    self.stroke = Some(Stroke::Wipe {
-                        row: e.row,
-                        last_time: e.time,
-                    });
+                    self.stroke = Some(Stroke::Wipe { row: e.row, last_time: e.time });
                 }
                 None => {
                     let at = target.snap(e.time);
@@ -576,8 +453,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     // even when the anchor sits on another row. Range and box select span rows.
                     let anchor = target.selection().primary().cloned();
                     if let Some(anchor) = anchor.filter(|a| *a != item) {
-                        let (from, to) =
-                            ordered(target.item_time(&anchor), target.item_time(&item));
+                        let (from, to) = ordered(target.item_time(&anchor), target.item_time(&item));
                         for i in target.in_range(from, to, e.row, e.row) {
                             if i != anchor {
                                 target.selection().add(i);
@@ -600,26 +476,15 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     return; // Ctrl toggled it off: nothing to drag.
                 }
                 let anchor = target.item_time(&item);
-                self.stroke = Some(Stroke::Move {
-                    start: e,
-                    anchor,
-                    applied_ms: 0.0,
-                    applied_rows: 0,
-                    moved: false,
-                    select_only,
-                    started_with_shift: e.mods.shift(),
-                });
+                self.stroke =
+                    Some(Stroke::Move { start: e, anchor, applied_ms: 0.0, applied_rows: 0, moved: false, select_only, started_with_shift: e.mods.shift() });
             }
             None => {
                 let additive = e.mods.ctrl() || e.mods.shift();
                 if !additive {
                     target.selection().clear();
                 }
-                self.stroke = Some(Stroke::Marquee {
-                    start: e,
-                    additive,
-                    last: e,
-                });
+                self.stroke = Some(Stroke::Marquee { start: e, additive, last: e });
             }
         }
     }
@@ -629,24 +494,13 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             return;
         };
         match stroke {
-            Stroke::Move {
-                start,
-                anchor,
-                applied_ms,
-                applied_rows,
-                moved,
-                started_with_shift,
-                ..
-            } => {
+            Stroke::Move { start, anchor, applied_ms, applied_rows, moved, started_with_shift, .. } => {
                 if !e.mods.shift() {
                     *started_with_shift = false;
                 }
                 let raw_ms = e.time.ms() - start.time.ms();
-                let delta_ms = if e.mods.shift() && !*started_with_shift {
-                    target.snap_offset_relative(*anchor, raw_ms)
-                } else {
-                    target.snap_offset(*anchor, raw_ms)
-                };
+                let delta_ms =
+                    if e.mods.shift() && !*started_with_shift { target.snap_offset_relative(*anchor, raw_ms) } else { target.snap_offset(*anchor, raw_ms) };
                 let delta_rows = e.row - start.row;
                 if !*moved {
                     if delta_ms == 0.0 && delta_rows == 0 {
@@ -664,12 +518,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             }
             Stroke::Marquee { start, last, .. } => {
                 *last = e;
-                target.show_preview(ToolPreview::Marquee {
-                    from: start.time,
-                    to: e.time,
-                    from_row: start.row.min(e.row),
-                    to_row: start.row.max(e.row),
-                });
+                target.show_preview(ToolPreview::Marquee { from: start.time, to: e.time, from_row: start.row.min(e.row), to_row: start.row.max(e.row) });
             }
             Stroke::Pan { last } => {
                 target.pan(last.time.ms() - e.time.ms(), (last.row - e.row) as f64);
@@ -677,12 +526,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             }
             Stroke::Range { start, dragged } => {
                 *dragged = true;
-                target.show_preview(ToolPreview::RangeBand {
-                    from: start.time,
-                    to: e.time,
-                    from_row: start.row.min(e.row),
-                    to_row: start.row.max(e.row),
-                });
+                target.show_preview(ToolPreview::RangeBand { from: start.time, to: e.time, from_row: start.row.min(e.row), to_row: start.row.max(e.row) });
             }
             Stroke::Paint(state) => crate::paint::moved(state, target, e),
             Stroke::Wipe { row, last_time } => {
@@ -710,8 +554,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             }
             Stroke::Erase { last } => {
                 let (from, to) = ordered(last.time, e.time);
-                let mut crossed =
-                    target.in_range(from, to, last.row.min(e.row), last.row.max(e.row));
+                let mut crossed = target.in_range(from, to, last.row.min(e.row), last.row.max(e.row));
                 if let Some(hit) = target.hit_test(&e)
                     && !crossed.contains(&hit)
                 {
@@ -728,11 +571,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             Stroke::Ramp { start, last } => {
                 let value = e.row_value.unwrap_or(last.1 as f64).round() as i32;
                 *last = (target.snap(e.time), value);
-                target.show_preview(ToolPreview::RampLine {
-                    from: *start,
-                    to: *last,
-                    shape: self.ramp_shape,
-                });
+                target.show_preview(ToolPreview::RampLine { from: *start, to: *last, shape: self.ramp_shape });
             }
         }
     }
@@ -743,18 +582,14 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             return;
         };
         match stroke {
-            Stroke::Move {
-                moved, select_only, ..
-            } => {
+            Stroke::Move { moved, select_only, .. } => {
                 if moved {
                     target.commit();
                 } else if let Some(item) = select_only {
                     target.selection().replace([item]);
                 }
             }
-            Stroke::Marquee {
-                start, additive, ..
-            } => {
+            Stroke::Marquee { start, additive, .. } => {
                 target.show_preview(ToolPreview::None);
                 let (from, to) = ordered(start.time, e.time);
                 let inside = target.in_range(from, to, start.row.min(e.row), start.row.max(e.row));
@@ -771,12 +606,7 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                 target.show_preview(ToolPreview::None);
                 if dragged {
                     let (from, to) = ordered(start.time, e.time);
-                    target.set_range(Some(TimeRange {
-                        from,
-                        to,
-                        from_row: start.row.min(e.row),
-                        to_row: start.row.max(e.row),
-                    }));
+                    target.set_range(Some(TimeRange { from, to, from_row: start.row.min(e.row), to_row: start.row.max(e.row) }));
                 } else {
                     target.set_range(None);
                 }
@@ -785,17 +615,8 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             Stroke::Ramp { start, last } => {
                 target.show_preview(ToolPreview::None);
                 let (from, to) = ordered(start.0, last.0);
-                let items: Vec<(f64, I)> = target
-                    .in_range(from, to, i32::MIN, i32::MAX)
-                    .into_iter()
-                    .map(|i| (target.item_time(&i).ms(), i))
-                    .collect();
-                let values = ramp(
-                    &items,
-                    (start.0.ms(), start.1),
-                    (last.0.ms(), last.1),
-                    self.ramp_shape,
-                );
+                let items: Vec<(f64, I)> = target.in_range(from, to, i32::MIN, i32::MAX).into_iter().map(|i| (target.item_time(&i).ms(), i)).collect();
+                let values = ramp(&items, (start.0.ms(), start.1), (last.0.ms(), last.1), self.ramp_shape);
                 if !values.is_empty() {
                     target.begin("Ramp");
                     target.set_values(&values);
@@ -812,28 +633,14 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
             return;
         };
         // Only strokes that changed the selection as a side effect put it back.
-        if matches!(
-            stroke,
-            Stroke::Move { .. }
-                | Stroke::Paint(_)
-                | Stroke::Wipe { .. }
-                | Stroke::Erase { .. }
-                | Stroke::Marquee {
-                    additive: false,
-                    ..
-                }
-        ) && let Some(saved) = saved
+        if matches!(stroke, Stroke::Move { .. } | Stroke::Paint(_) | Stroke::Wipe { .. } | Stroke::Erase { .. } | Stroke::Marquee { additive: false, .. })
+            && let Some(saved) = saved
         {
             target.selection().restore(saved);
         }
         match stroke {
-            Stroke::Move { moved: true, .. }
-            | Stroke::Paint(_)
-            | Stroke::Wipe { .. }
-            | Stroke::Erase { .. } => target.cancel(),
-            Stroke::Marquee { .. } | Stroke::Range { .. } | Stroke::Ramp { .. } => {
-                target.show_preview(ToolPreview::None)
-            }
+            Stroke::Move { moved: true, .. } | Stroke::Paint(_) | Stroke::Wipe { .. } | Stroke::Erase { .. } => target.cancel(),
+            Stroke::Marquee { .. } | Stroke::Range { .. } | Stroke::Ramp { .. } => target.show_preview(ToolPreview::None),
             Stroke::Move { .. } | Stroke::Pan { .. } => {}
         }
     }

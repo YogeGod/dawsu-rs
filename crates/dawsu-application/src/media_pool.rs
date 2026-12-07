@@ -7,8 +7,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 pub use dawsu_media_pool::{
-    AudioCodec, AudioFileMetadata, FolderWatch, MAX_MEDIA_POOL_FILES, MediaPoolCache,
-    MediaPoolIndex, MediaPoolSnapshot, MediaSampleEntry, resolve_media_path,
+    AudioCodec, AudioFileMetadata, FolderWatch, MAX_MEDIA_POOL_FILES, MediaPoolCache, MediaPoolIndex, MediaPoolSnapshot, MediaSampleEntry, resolve_media_path,
 };
 
 /// Maximum persisted user custom media folders in [`crate::Preferences`].
@@ -29,20 +28,10 @@ pub enum MediaLocation {
 
 /// Resolves an allowlisted media root from `app`'s open mapset, configured hitsound library, or
 /// persisted custom media folders.
-pub fn resolve_location_root(
-    app: &Application,
-    location: &MediaLocation,
-) -> Result<PathBuf, String> {
+pub fn resolve_location_root(app: &Application, location: &MediaLocation) -> Result<PathBuf, String> {
     match location {
-        MediaLocation::Mapset => app
-            .document()
-            .and_then(|d| d.path.parent().map(Path::to_path_buf))
-            .ok_or_else(|| "Open a difficulty first.".into()),
-        MediaLocation::HitsoundLibrary => app
-            .preferences()
-            .hitsound_library
-            .clone()
-            .ok_or_else(|| "Choose a hitsound library folder first.".into()),
+        MediaLocation::Mapset => app.document().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or_else(|| "Open a difficulty first.".into()),
+        MediaLocation::HitsoundLibrary => app.preferences().hitsound_library.clone().ok_or_else(|| "Choose a hitsound library folder first.".into()),
         MediaLocation::Custom { path } => {
             let wanted = normalize_root_key(path);
             app.preferences()
@@ -50,21 +39,14 @@ pub fn resolve_location_root(
                 .iter()
                 .find(|candidate| normalize_root_key(candidate) == wanted)
                 .cloned()
-                .ok_or_else(|| {
-                    "That custom media folder is no longer configured. Choose the sample again."
-                        .into()
-                })
+                .ok_or_else(|| "That custom media folder is no longer configured. Choose the sample again.".into())
         }
     }
 }
 
 /// Resolves a sample for `Select` (assign to lane), `+ Import` (add lane), or drag-and-drop:
 /// verifies root allowlist, canonical containment, and osu! hitsound format (`WAV`/`OGG`/`MP3`).
-pub fn resolve_importable_sample(
-    app: &Application,
-    location: &MediaLocation,
-    rel_path: &str,
-) -> Result<PathBuf, String> {
+pub fn resolve_importable_sample(app: &Application, location: &MediaLocation, rel_path: &str) -> Result<PathBuf, String> {
     let root = resolve_location_root(app, location)?;
     let canonical = resolve_media_path(&root, rel_path)?;
     // FLAC (and MP3 from outside the map) is converted to WAV on import (`stage_sample_source`).
@@ -74,28 +56,13 @@ pub fn resolve_importable_sample(
 
 /// Resolves an allowlisted custom or library root matching `root_path` (used when validating
 /// `SampleDrag` payloads whose `library == true`).
-pub fn resolve_library_or_custom_location(
-    app: &Application,
-    root_path: &Path,
-) -> Result<MediaLocation, String> {
+pub fn resolve_library_or_custom_location(app: &Application, root_path: &Path) -> Result<MediaLocation, String> {
     let wanted = normalize_root_key(root_path);
-    if app
-        .preferences()
-        .hitsound_library
-        .as_deref()
-        .is_some_and(|lib| normalize_root_key(lib) == wanted)
-    {
+    if app.preferences().hitsound_library.as_deref().is_some_and(|lib| normalize_root_key(lib) == wanted) {
         return Ok(MediaLocation::HitsoundLibrary);
     }
-    if let Some(found) = app
-        .preferences()
-        .custom_media_folders
-        .iter()
-        .find(|dir| normalize_root_key(dir) == wanted)
-    {
-        return Ok(MediaLocation::Custom {
-            path: found.clone(),
-        });
+    if let Some(found) = app.preferences().custom_media_folders.iter().find(|dir| normalize_root_key(dir) == wanted) {
+        return Ok(MediaLocation::Custom { path: found.clone() });
     }
     Err("The media folder changed. Choose the sample again.".into())
 }
@@ -125,8 +92,7 @@ mod tests {
 
     fn write_wav(path: &Path, rate: u32, channels: u16, frames: usize) {
         let samples = vec![0.25f32; frames * usize::from(channels)];
-        let bytes = crate::sample_checks::encode_pcm16_wav(&samples, rate, usize::from(channels))
-            .unwrap();
+        let bytes = crate::sample_checks::encode_pcm16_wav(&samples, rate, usize::from(channels)).unwrap();
         std::fs::write(path, bytes).unwrap();
     }
 
@@ -152,14 +118,7 @@ mod tests {
         // FLAC resolves; the import converts it to WAV (P2-04 S6).
         assert!(resolve_importable_sample(&app, &MediaLocation::HitsoundLibrary, "loop.flac").is_ok());
         assert!(
-            resolve_importable_sample(
-                &app,
-                &MediaLocation::Custom {
-                    path: outside.clone()
-                },
-                "secret.wav"
-            )
-            .is_err(),
+            resolve_importable_sample(&app, &MediaLocation::Custom { path: outside.clone() }, "secret.wav").is_err(),
             "unconfigured custom folder must be rejected"
         );
     }
@@ -170,9 +129,7 @@ mod tests {
         let lib = scratch.path("lib");
         let cache_dir = scratch.path("cache");
         std::fs::create_dir_all(&lib).unwrap();
-        let stereo: Vec<f32> = (0..(44_100 / 2) * 2)
-            .map(|i| (i as f32 * 0.03).sin() * 0.4)
-            .collect();
+        let stereo: Vec<f32> = (0..(44_100 / 2) * 2).map(|i| (i as f32 * 0.03).sin() * 0.4).collect();
         let ogg_bytes = crate::bounce_plan::encode_vorbis_ogg(&stereo, 44_100).unwrap();
         std::fs::write(lib.join("snare_room.ogg"), ogg_bytes).unwrap();
 
@@ -182,10 +139,6 @@ mod tests {
         assert_eq!(entry.sample_rate, 44_100);
         assert_eq!(entry.channels, 2);
         assert_eq!(entry.bit_depth, None);
-        assert!(
-            (entry.duration_ms - 500.0).abs() < 40.0,
-            "expected ~500 ms OGG duration, got {}",
-            entry.duration_ms
-        );
+        assert!((entry.duration_ms - 500.0).abs() < 40.0, "expected ~500 ms OGG duration, got {}", entry.duration_ms);
     }
 }

@@ -48,11 +48,7 @@ impl Application {
     /// The shared and per-difficulty Scale envelopes, when "Apply volume envelope" is on, and
     /// where the worker finds the Level curves. Reads no curves file.
     pub(super) fn export_envelopes(&self, options: &ExportOptions) -> Envelopes {
-        let shared_envelope = if options.apply_volume_envelope {
-            self.shared_base_volume_envelope(None)
-        } else {
-            VolumeEnvelope::default()
-        };
+        let shared_envelope = if options.apply_volume_envelope { self.shared_base_volume_envelope(None) } else { VolumeEnvelope::default() };
         let diff_envelopes: BTreeMap<String, VolumeEnvelope> = if options.apply_volume_envelope {
             options
                 .targets
@@ -117,12 +113,7 @@ impl Envelopes {
 
 /// Applies the Level curves to their Copy targets and the Scale envelopes to every other planned
 /// file (Export worker).
-pub(super) fn apply(
-    plan: &mut WritePlan,
-    envelopes: &Envelopes,
-    options: &ExportOptions,
-    cancel: &dyn Fn() -> bool,
-) -> Result<EnvelopeErrors, String> {
+pub(super) fn apply(plan: &mut WritePlan, envelopes: &Envelopes, options: &ExportOptions, cancel: &dyn Fn() -> bool) -> Result<EnvelopeErrors, String> {
     let (shared_envelope, diff_envelopes) = (&envelopes.shared, &envelopes.by_diff);
     let mut pre_envelope_errors: EnvelopeErrors = HashMap::new();
     if options.apply_volume_envelope {
@@ -131,19 +122,12 @@ pub(super) fn apply(
         let targets: BTreeSet<String> = options.targets.iter().filter_map(|t| curve_key(t)).collect();
         let mut level_lines = Vec::new();
         for planned_file in &mut plan.files {
-            let level = curve_key(&planned_file.path)
-                .filter(|k| targets.contains(k))
-                .and_then(|k| envelopes.levels.get(&k))
-                .filter(|c| !c.is_empty());
+            let level = curve_key(&planned_file.path).filter(|k| targets.contains(k)).and_then(|k| envelopes.levels.get(&k)).filter(|c| !c.is_empty());
             if let Some(curve) = level {
                 level_lines.push(apply_level(planned_file, curve, &folder_with_writes, cancel, &mut pre_envelope_errors)?);
                 continue;
             }
-            let key = planned_file
-                .path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_ascii_lowercase())
-                .unwrap_or_default();
+            let key = planned_file.path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
             let env = diff_envelopes.get(&key).filter(|e| !e.is_empty()).unwrap_or(shared_envelope);
             if !env.is_empty() {
                 let (patched, changed) = apply_envelope_to_osu(&planned_file.file, env);
@@ -156,9 +140,7 @@ pub(super) fn apply(
         plan.details.extend(envelopes.note.clone());
         plan.details.extend(level_lines);
         if total_env_changes > 0 {
-            plan.details.push(format!(
-                "Applied master volume curve ({total_env_changes} green-line update(s), 0 extra sample mixes)."
-            ));
+            plan.details.push(format!("Applied master volume curve ({total_env_changes} green-line update(s), 0 extra sample mixes)."));
         }
     }
     Ok(pre_envelope_errors)
@@ -176,9 +158,7 @@ fn apply_level(
     let out = match rasterize(&planned_file.file, curve, folder_with_writes) {
         Ok(out) => out,
         Err(RasterError::UnsupportedMode { mode }) => {
-            return Ok(format!(
-                "{name}: Level curve not written; volume curves are not supported for game mode {mode}; {SCALE_SKIPPED}"
-            ));
+            return Ok(format!("{name}: Level curve not written; volume curves are not supported for game mode {mode}; {SCALE_SKIPPED}"));
         }
         Err(e) => return Err(format!("{name}: {e}. Nothing was written.")),
     };
@@ -207,10 +187,7 @@ fn patch_verified(
     if let Some(ref pre_exp) = pre_expected
         && let Err(mismatch) = dawsu_hitsounding::verify_compiled_osu(&pre_bytes, pre_exp, folder_with_writes)
     {
-        let msg = mismatch.time_ms.map_or_else(
-            || mismatch.detail.clone(),
-            |t| format!("Pre-curve mismatch at {t:.0} ms: {}", mismatch.detail),
-        );
+        let msg = mismatch.time_ms.map_or_else(|| mismatch.detail.clone(), |t| format!("Pre-curve mismatch at {t:.0} ms: {}", mismatch.detail));
         pre_envelope_errors.insert(planned_file.path.clone(), (mismatch.time_ms, msg));
     }
     planned_file.replace_file(patched);
@@ -221,18 +198,15 @@ fn patch_verified(
             if let Some(ref pre_exp) = pre_expected
                 && let Err(mismatch) = dawsu_hitsounding::verify_envelope_preserved(pre_exp, &post_hits)
             {
-                let msg = mismatch.time_ms.map_or_else(
-                    || mismatch.detail.clone(),
-                    |t| format!("Volume curve mismatch at {t:.0} ms: {}", mismatch.detail),
-                );
+                let msg = mismatch.time_ms.map_or_else(|| mismatch.detail.clone(), |t| format!("Volume curve mismatch at {t:.0} ms: {}", mismatch.detail));
                 pre_envelope_errors.entry(planned_file.path.clone()).or_insert((mismatch.time_ms, msg));
             }
             planned_file.set_verify_hitsounds(post_hits);
         }
         dawsu_hitsounding::Decompiled::UnsupportedMode { mode } => {
-            pre_envelope_errors.entry(planned_file.path.clone()).or_insert_with(|| {
-                (None, format!("Volume curve output parsed as unsupported game mode {mode}."))
-            });
+            pre_envelope_errors
+                .entry(planned_file.path.clone())
+                .or_insert_with(|| (None, format!("Volume curve output parsed as unsupported game mode {mode}.")));
         }
         dawsu_hitsounding::Decompiled::Cancelled => {
             return Err("Export preview cancelled.".into());

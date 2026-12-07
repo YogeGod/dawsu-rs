@@ -48,10 +48,7 @@ fn write_minimal_flac(path: &Path, sample_rate: u32, channels: u16, bps: u16, to
     flac.extend_from_slice(&4096u16.to_be_bytes());
     flac.extend_from_slice(&4096u16.to_be_bytes());
     flac.extend_from_slice(&[0; 6]);
-    let packed: u64 = (u64::from(sample_rate) << 44)
-        | (u64::from(channels - 1) << 41)
-        | (u64::from(bps - 1) << 36)
-        | total_samples;
+    let packed: u64 = (u64::from(sample_rate) << 44) | (u64::from(channels - 1) << 41) | (u64::from(bps - 1) << 36) | total_samples;
     flac.extend_from_slice(&packed.to_be_bytes());
     flac.extend_from_slice(&[0; 16]);
     fs::write(path, flac).expect("write synthetic flac");
@@ -86,9 +83,7 @@ fn media_tab_wildcard_search_filters_sorting_and_cache_isolation() {
     assert!(harness.query_by_label("snare_room.flac").is_some());
 
     // Cache file landed inside scratch/data/media-pool (isolated from %LOCALAPPDATA%).
-    let cache_count = fs::read_dir(scratch.path("data/media-pool"))
-        .unwrap()
-        .count();
+    let cache_count = fs::read_dir(scratch.path("data/media-pool")).unwrap().count();
     assert!(cache_count >= 1, "expected media pool cache under scratch/data");
 
     // Wildcard search `*snare*` filters out kick_punch_01.wav.
@@ -150,19 +145,14 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     // Click row with Auto-play ON -> background preview decodes and begins playing.
     harness.get_by_label("snare_tight_04.wav").click();
     step_until(&mut harness, Duration::from_secs(5), |n| {
-        n.app
-            .media_preview_snapshot()
-            .is_some_and(|s| s.key == "snare_tight_04.wav" && !s.loading && s.playing)
+        n.app.media_preview_snapshot().is_some_and(|s| s.key == "snare_tight_04.wav" && !s.loading && s.playing)
     });
     assert!(harness.state().browser.row_focused);
 
     // Pressing Space on the focused Browser row stops preview cleanly (must NOT double-fire click).
     harness.key_press(egui::Key::Space);
     harness.run_steps(2);
-    assert!(
-        harness.state().app.media_preview_playback().is_none(),
-        "Space should stop preview without restarting it"
-    );
+    assert!(harness.state().app.media_preview_playback().is_none(), "Space should stop preview without restarting it");
 
     // Auto-play toggle persists in Preferences.
     harness.get_by_label("Auto-play").click();
@@ -172,18 +162,12 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     // + Import adds a new lane and becomes visible in Mapset Folder even before Save.
     harness.get_by_label("+ Import").click();
     harness.run_steps(3);
-    assert_eq!(
-        harness.state().scene.as_ref().unwrap().lanes.len(),
-        initial_lanes + 1,
-        "+ Import must add a new timeline lane"
-    );
+    assert_eq!(harness.state().scene.as_ref().unwrap().lanes.len(), initial_lanes + 1, "+ Import must add a new timeline lane");
 
     harness.state_mut().browser.location = MediaLocation::Mapset;
     harness.run_steps(3);
     assert!(
-        harness
-            .query_all_by_label("snare_tight_04.wav")
-            .any(|n| n.accesskit_node().role() == egui::Role::Button),
+        harness.query_all_by_label("snare_tight_04.wav").any(|n| n.accesskit_node().role() == egui::Role::Button),
         "unsaved imported pending sample must appear in Mapset Folder before Save"
     );
 
@@ -213,14 +197,10 @@ fn media_tab_virtualized_keyboard_navigation_refresh_and_cramped_viewport() {
         p.show_browser = true;
         p.media_auto_play = false;
     });
-    harness.state_mut().browser.location = MediaLocation::Custom {
-        path: custom.clone(),
-    };
+    harness.state_mut().browser.location = MediaLocation::Custom { path: custom.clone() };
 
     let custom_cache = MediaPoolIndex::cache_file_path(&custom, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| {
-        custom_cache.is_file()
-    });
+    step_until(&mut harness, Duration::from_secs(5), |_| custom_cache.is_file());
     harness.run_steps(3);
 
     // Focus row 0 and press ArrowDown 22 times past the virtualized viewport edge.
@@ -229,11 +209,7 @@ fn media_tab_virtualized_keyboard_navigation_refresh_and_cramped_viewport() {
     for step in 0..22 {
         harness.key_press(egui::Key::ArrowDown);
         harness.run_steps(2);
-        assert!(
-            harness.state().browser.row_focused,
-            "lost keyboard focus at step {step}, selected={:?}",
-            harness.state().browser.selected_key()
-        );
+        assert!(harness.state().browser.row_focused, "lost keyboard focus at step {step}, selected={:?}", harness.state().browser.selected_key());
     }
     assert_eq!(harness.state().browser.selected_key(), Some("sample_22.wav"));
 
@@ -242,11 +218,7 @@ fn media_tab_virtualized_keyboard_navigation_refresh_and_cramped_viewport() {
     write_wav(&custom.join("sample_00.wav"), 48_000, 2, 16, 24_000);
     harness.get_by_label("Refresh media folder").click();
     harness.run_steps(2);
-    step_until(&mut harness, Duration::from_secs(5), |_| {
-        fs::read_to_string(&custom_cache)
-            .ok()
-            .is_some_and(|text| text.contains("48000"))
-    });
+    step_until(&mut harness, Duration::from_secs(5), |_| fs::read_to_string(&custom_cache).ok().is_some_and(|text| text.contains("48000")));
 }
 
 #[test]
@@ -277,11 +249,7 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
     assert!(can_replace);
 
     // Unattached Mapset sample assigns cleanly via SampleDrag -> apply_drop.
-    let mapset_drag = SampleDrag {
-        path: "unattached_clap.wav".into(),
-        library: false,
-        root: None,
-    };
+    let mapset_drag = SampleDrag { path: "unattached_clap.wav".into(), library: false, root: None };
     let drop = drop_action(&mapset_drag, Some((&lane_key, true))).unwrap();
     assert!(matches!(drop, SampleDrop::Mapset { .. }));
     apply_drop(&mut harness.state_mut().app, &doc_path, drop).expect("unattached mapset drop");
@@ -290,15 +258,9 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
     let updated_lane_key = {
         harness.run_steps(2);
         let scene = harness.state().scene.as_ref().unwrap();
-        scene.lanes[harness.state().app.active_lane()]
-            .source_key
-            .clone()
+        scene.lanes[harness.state().app.active_lane()].source_key.clone()
     };
-    let custom_drag = SampleDrag {
-        path: "custom_hat.wav".into(),
-        library: true,
-        root: Some(custom.clone()),
-    };
+    let custom_drag = SampleDrag { path: "custom_hat.wav".into(), library: true, root: Some(custom.clone()) };
     let drop = drop_action(&custom_drag, Some((&updated_lane_key, true))).unwrap();
     apply_drop(&mut harness.state_mut().app, &doc_path, drop).expect("custom folder drop");
 
@@ -350,11 +312,7 @@ fn hiding_browser_cancels_preview_and_keysounds_space_yields_to_focused_row() {
     harness.state_mut().keys_mode = true;
     harness.run_steps(2);
     harness.get_by_label("snare_long.wav").click();
-    step_until(&mut harness, Duration::from_secs(5), |n| {
-        n.app
-            .media_preview_snapshot()
-            .is_some_and(|s| s.key == "snare_long.wav" && !s.loading && s.playing)
-    });
+    step_until(&mut harness, Duration::from_secs(5), |n| n.app.media_preview_snapshot().is_some_and(|s| s.key == "snare_long.wav" && !s.loading && s.playing));
     assert!(harness.state().browser.row_focused);
     assert!(!harness.state().app.is_playing());
 
@@ -362,23 +320,14 @@ fn hiding_browser_cancels_preview_and_keysounds_space_yields_to_focused_row() {
     harness.key_press(egui::Key::Space);
     harness.run_steps(2);
     assert!(harness.state().app.media_preview_playback().is_none());
-    assert!(
-        !harness.state().app.is_playing(),
-        "focused Browser row must prevent Keysounds Space from starting song playback"
-    );
+    assert!(!harness.state().app.is_playing(), "focused Browser row must prevent Keysounds Space from starting song playback");
 
     // Restart preview, then hide Browser via Preferences (Header/Menu path) -> preview stops.
     harness.state_mut().app.play_media_preview();
     assert!(harness.state().app.media_preview_playback().is_some());
-    harness
-        .state_mut()
-        .app
-        .update_preferences(|p| p.show_browser = false);
+    harness.state_mut().app.update_preferences(|p| p.show_browser = false);
     harness.run_steps(2);
-    assert!(
-        harness.state().app.media_preview_playback().is_none(),
-        "hiding Browser panel via Header/Menu/Prefs must cancel active Media Preview"
-    );
+    assert!(harness.state().app.media_preview_playback().is_none(), "hiding Browser panel via Header/Menu/Prefs must cancel active Media Preview");
     assert!(!harness.state().browser.row_focused);
 }
 

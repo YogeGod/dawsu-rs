@@ -98,13 +98,7 @@ pub fn uniform_batch_normalize(clips: &mut [Vec<f32>], target_dbfs: f32) -> Batc
         batch_peak = batch_peak.max(clip_peak);
     }
     if batch_peak < SILENT_PEAK_THRESHOLD || !batch_peak.is_finite() {
-        return BatchNormReport {
-            applied_gain_linear: 1.0,
-            applied_gain_db: 0.0,
-            peak_before_dbfs: f32::NEG_INFINITY,
-            target_dbfs,
-            silent_clip_indices,
-        };
+        return BatchNormReport { applied_gain_linear: 1.0, applied_gain_db: 0.0, peak_before_dbfs: f32::NEG_INFINITY, target_dbfs, silent_clip_indices };
     }
     let target_linear = 10.0f32.powf(target_dbfs / 20.0);
     let gain = target_linear / batch_peak;
@@ -134,9 +128,7 @@ pub fn apply_choke_fade(interleaved_stereo: &mut Vec<f32>, sample_rate: u32, cho
         return;
     }
     interleaved_stereo.truncate(max_frames * channels);
-    let fade_frames = ((CHOKE_FADE_OUT_MS / 1000.0) * f64::from(sample_rate.max(1)))
-        .round()
-        .max(1.0) as usize;
+    let fade_frames = ((CHOKE_FADE_OUT_MS / 1000.0) * f64::from(sample_rate.max(1))).round().max(1.0) as usize;
     let fade_len = fade_frames.min(max_frames);
     let fade_start = max_frames - fade_len;
     for f in 0..fade_len {
@@ -167,14 +159,7 @@ pub fn extract_waveform_peaks(interleaved_stereo: &[f32], bars: usize) -> Vec<f3
         .map(|i| {
             let start = i * chunk;
             let end = ((i + 1) * chunk).min(interleaved_stereo.len());
-            if start >= interleaved_stereo.len() {
-                0.0
-            } else {
-                interleaved_stereo[start..end]
-                    .iter()
-                    .fold(0.0f32, |acc, &s| acc.max(s.abs()))
-                    .min(1.0)
-            }
+            if start >= interleaved_stereo.len() { 0.0 } else { interleaved_stereo[start..end].iter().fold(0.0f32, |acc, &s| acc.max(s.abs())).min(1.0) }
         })
         .collect()
 }
@@ -208,14 +193,7 @@ pub fn calculate_osz_budget(base_bytes: u64, bounced_bytes: u64) -> OszBudgetSum
     } else {
         BudgetStatus::Safe
     };
-    OszBudgetSummary {
-        base_bytes,
-        bounced_bytes,
-        total_bytes,
-        limit_bytes: OSZ_RANKING_LIMIT_BYTES,
-        percent_used,
-        status,
-    }
+    OszBudgetSummary { base_bytes, bounced_bytes, total_bytes, limit_bytes: OSZ_RANKING_LIMIT_BYTES, percent_used, status }
 }
 
 #[cfg(test)]

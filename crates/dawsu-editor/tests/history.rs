@@ -87,11 +87,7 @@ fn r2_undo_redo_and_jumping_to_any_step() {
     push(&mut h, "C", 3);
     assert!(h.undo());
     assert_eq!(h.document(), &vec![1, 2]);
-    assert_eq!(
-        h.steps(),
-        vec!["A", "B", "C"],
-        "undone steps stay in the recent edits list"
-    );
+    assert_eq!(h.steps(), vec!["A", "B", "C"], "undone steps stay in the recent edits list");
     assert!(h.redo());
     assert_eq!(h.document(), &vec![1, 2, 3]);
     h.go_to(1);
@@ -199,10 +195,7 @@ fn r13a_steps_are_whole_document_copies_that_restore_exactly() {
     h.undo();
     assert_eq!(h.document(), &vec![(10, "line a"), (11, "line b")]);
     h.redo();
-    assert_eq!(
-        h.document(),
-        &vec![(10, "line a"), (11, "line b changed"), (12, "line c")]
-    );
+    assert_eq!(h.document(), &vec![(10, "line a"), (11, "line b changed"), (12, "line c")]);
 }
 
 #[test]
@@ -216,10 +209,7 @@ fn nested_begin_joins_the_open_transaction_and_an_empty_one_adds_no_step() {
     })
     .unwrap();
     h.commit();
-    assert!(
-        h.is_transaction_open(),
-        "the inner commit only leaves the inner begin"
-    );
+    assert!(h.is_transaction_open(), "the inner commit only leaves the inner begin");
     h.commit();
     assert_eq!(h.steps(), vec!["Outer"]);
     h.begin("Nothing");

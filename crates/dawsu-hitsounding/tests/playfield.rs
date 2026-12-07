@@ -3,7 +3,7 @@
 //! from lazer's algorithm on small synthetic maps.
 
 use dawsu_hitsounding::lazer::vector::Vector2;
-use dawsu_hitsounding::playfield::{playfield, Playfield};
+use dawsu_hitsounding::playfield::{Playfield, playfield};
 use dawsu_hitsounding::rules::Kind;
 use dawsu_osu_format::OsuFile;
 
@@ -90,7 +90,7 @@ fn taiko_maps_have_no_playfield() {
 
 #[test]
 fn every_save_pack_map_has_a_playfield_with_every_object() {
-    use dawsu_hitsounding::rules::{answer, Answer};
+    use dawsu_hitsounding::rules::{Answer, answer};
     let mut checked = 0;
     for (name, path) in dawsu_test_support::save_pack_files() {
         let file = OsuFile::read(std::fs::read(&path).unwrap()).file;

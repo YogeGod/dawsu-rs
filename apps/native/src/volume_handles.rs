@@ -2,9 +2,7 @@
 //! (`5..=100%`) and the Keysounds Velocity lane (`1..=127`).
 
 use crate::volume_handles_paint as paint;
-use dawsu_editor::volume_transform::{
-    HandleSlot, TransformMode, ValueBounds, normalized_u, selection_mean, transform_value,
-};
+use dawsu_editor::volume_transform::{HandleSlot, TransformMode, ValueBounds, normalized_u, selection_mean, transform_value};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Sense, Stroke};
 
 const MIN_LANE_H: f32 = 48.0;
@@ -122,10 +120,7 @@ impl OverlayGeometry {
         let x1 = raw_x1.clamp(lane.left(), lane.right());
         let mid = 0.5 * (x0 + x1);
         if (x1 - x0) < NARROW_THRESHOLD {
-            let box_rect = Rect::from_min_max(
-                Pos2::new(x0, lane.top() + 28.0),
-                Pos2::new(x1.max((x0 + 4.0).min(lane.right())), lane.bottom() - 2.0),
-            );
+            let box_rect = Rect::from_min_max(Pos2::new(x0, lane.top() + 28.0), Pos2::new(x1.max((x0 + 4.0).min(lane.right())), lane.bottom() - 2.0));
             let max_rx0 = (lane.right() - RAIL_W - 4.0).max(lane.left() + 4.0);
             let rx0 = (mid - RAIL_W * 0.5).clamp(lane.left() + 4.0, max_rx0);
             let rail_rect = Rect::from_min_size(Pos2::new(rx0, lane.top() + 4.0), egui::vec2(RAIL_W, RAIL_H));
@@ -149,18 +144,9 @@ impl OverlayGeometry {
                 Pos2::new(x1 - 13.0, top + 13.0),
                 Pos2::new(x1 - 13.0, bot - 13.0),
             ];
-            let left_strip = (x0 + 29.0 <= mid - 24.0)
-                .then(|| Rect::from_min_max(Pos2::new(x0 + 25.0, top), Pos2::new(mid - 24.0, top + 10.0)));
-            let right_strip = (mid + 28.0 <= x1 - 25.0)
-                .then(|| Rect::from_min_max(Pos2::new(mid + 24.0, top), Pos2::new(x1 - 25.0, top + 10.0)));
-            Some(Self {
-                box_rect,
-                narrow: false,
-                rail_rect: None,
-                leader_x: mid,
-                pill_centers,
-                border_strips: [left_strip, right_strip],
-            })
+            let left_strip = (x0 + 29.0 <= mid - 24.0).then(|| Rect::from_min_max(Pos2::new(x0 + 25.0, top), Pos2::new(mid - 24.0, top + 10.0)));
+            let right_strip = (mid + 28.0 <= x1 - 25.0).then(|| Rect::from_min_max(Pos2::new(mid + 24.0, top), Pos2::new(x1 - 25.0, top + 10.0)));
+            Some(Self { box_rect, narrow: false, rail_rect: None, leader_x: mid, pill_centers, border_strips: [left_strip, right_strip] })
         }
     }
 
@@ -253,9 +239,7 @@ impl State {
         if !ctrl && OverlayGeometry::compute(lane, bars, &x_of).is_some_and(|g| g.hit_test(pos).is_some()) {
             return true;
         }
-        pressed_left
-            && !mods.alt
-            && !bars.iter().any(|b| (x_of(b.ms) - pos.x).abs() <= bar_reach_px)
+        pressed_left && !mods.alt && !bars.iter().any(|b| (x_of(b.ms) - pos.x).abs() <= bar_reach_px)
     }
 }
 
@@ -266,14 +250,7 @@ pub fn delta_v_from_drag(start_y: f32, current_y: f32, lane_height: f32, bounds:
 }
 
 /// Pass 1 (M5): paints translucent pre-drag ghost bars behind the live Volume/Velocity bars.
-pub fn paint_ghosts(
-    painter: &egui::Painter,
-    state: &State,
-    lane: Rect,
-    centered_bars: bool,
-    x_of: impl Fn(f64) -> f32,
-    y_of: impl Fn(f32) -> f32,
-) {
+pub fn paint_ghosts(painter: &egui::Painter, state: &State, lane: Rect, centered_bars: bool, x_of: impl Fn(f64) -> f32, y_of: impl Fn(f32) -> f32) {
     let Some(drag) = &state.active_drag else { return };
     for &(_, ms, orig_val) in &drag.originals {
         let x = x_of(ms);
@@ -351,11 +328,7 @@ pub fn show_overlay(
             if released_left || !any_down {
                 let finished = state.active_drag.take().expect("checked above");
                 let updates = compute_updates(&finished, cfg.bounds);
-                events.push(Event::FinishTransform {
-                    mode: finished.last_mode,
-                    delta_v: finished.last_delta_v,
-                    updates,
-                });
+                events.push(Event::FinishTransform { mode: finished.last_mode, delta_v: finished.last_delta_v, updates });
             }
         }
     }
@@ -365,14 +338,14 @@ pub fn show_overlay(
         if pressed_right {
             state.marquee = None;
         } else {
-            if let Some(p) = pos && let Some(m) = state.marquee.as_mut() {
+            if let Some(p) = pos
+                && let Some(m) = state.marquee.as_mut()
+            {
                 m.current_pos = p;
             }
             if released_left || !any_down {
                 let m = state.marquee.take().expect("checked above");
-                if (m.current_pos.x - m.start_pos.x).abs() >= 3.0
-                    || (m.current_pos.y - m.start_pos.y).abs() >= 3.0
-                {
+                if (m.current_pos.x - m.start_pos.x).abs() >= 3.0 || (m.current_pos.y - m.start_pos.y).abs() >= 3.0 {
                     events.push(Event::MarqueeSelect {
                         x_lo: m.start_pos.x.min(m.current_pos.x),
                         x_hi: m.start_pos.x.max(m.current_pos.x),
@@ -399,10 +372,7 @@ pub fn show_overlay(
             paint::paint_pivot_guide(painter, drag, &g, cfg, &x_of, &y_of);
         }
         if let Some(rail) = g.rail_rect {
-            painter.line_segment(
-                [Pos2::new(g.leader_x, rail.bottom()), Pos2::new(g.leader_x, g.box_rect.top())],
-                Stroke::new(1.0, paint::CYAN),
-            );
+            painter.line_segment([Pos2::new(g.leader_x, rail.bottom()), Pos2::new(g.leader_x, g.box_rect.top())], Stroke::new(1.0, paint::CYAN));
             painter.rect_filled(rail, CornerRadius::same(4), paint::RAIL_FILL);
             painter.rect_stroke(rail, CornerRadius::same(4), Stroke::new(1.0, paint::CYAN), egui::StrokeKind::Inside);
         }
@@ -414,7 +384,10 @@ pub fn show_overlay(
                 let Some(rect) = strip else { continue };
                 let resp = ui.interact(rect, ui.scope_id().with((cfg.id_salt, "vol-border", s_idx)), Sense::click_and_drag());
                 any_hovered |= resp.hovered() || hover.is_some_and(|p| rect.contains(p) && !pointer_occluded(p));
-                if !started_drag && !state.is_active() && cfg.allow_marquee && pressed_left
+                if !started_drag
+                    && !state.is_active()
+                    && cfg.allow_marquee
+                    && pressed_left
                     && let Some(p) = pos.filter(|p| rect.contains(*p) && !pointer_occluded(*p))
                 {
                     started_drag = begin_drag(state, bars, HandleSlot::TopCenterRight, true, p.y, alt, cfg.bounds, released_left, &mut events);
@@ -430,13 +403,16 @@ pub fn show_overlay(
             let resp = ui.interact(hit_rect, ui.scope_id().with((cfg.id_salt, "vol-handle", slot)), sense);
             resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, mode.label()));
             let active_slot = state.active_drag.as_ref().is_some_and(|d| d.slot == slot && !d.is_border);
-            let hovered_pill = !suppressed
-                && (resp.hovered() || hover.is_some_and(|p| hit_rect.contains(p) && !pointer_occluded(p)));
+            let hovered_pill = !suppressed && (resp.hovered() || hover.is_some_and(|p| hit_rect.contains(p) && !pointer_occluded(p)));
             any_hovered |= hovered_pill;
             if !state.is_dragging() && !suppressed {
                 resp.on_hover_text(mode.tooltip());
             }
-            if !started_drag && !state.is_active() && cfg.allow_marquee && !suppressed && pressed_left
+            if !started_drag
+                && !state.is_active()
+                && cfg.allow_marquee
+                && !suppressed
+                && pressed_left
                 && let Some(p) = pos.filter(|p| hit_rect.contains(*p) && !pointer_occluded(*p))
             {
                 started_drag = begin_drag(state, bars, slot, false, p.y, alt, cfg.bounds, released_left, &mut events);
@@ -444,8 +420,22 @@ pub fn show_overlay(
             let lit = active_slot || hovered_pill;
             let alt_lit = alt && slot.has_alt_mode();
             let fill = if lit { paint::PILL_ACTIVE_FILL } else { paint::PILL_FILL };
-            let border = if lit { Stroke::new(1.2, paint::CYAN) } else if alt_lit { Stroke::new(1.0, paint::YELLOW) } else { Stroke::new(1.0, paint::PILL_BORDER) };
-            let col = if active_slot { Color32::WHITE } else if hovered_pill { paint::CYAN } else if alt_lit { paint::YELLOW } else { paint::ICON_IDLE };
+            let border = if lit {
+                Stroke::new(1.2, paint::CYAN)
+            } else if alt_lit {
+                Stroke::new(1.0, paint::YELLOW)
+            } else {
+                Stroke::new(1.0, paint::PILL_BORDER)
+            };
+            let col = if active_slot {
+                Color32::WHITE
+            } else if hovered_pill {
+                paint::CYAN
+            } else if alt_lit {
+                paint::YELLOW
+            } else {
+                paint::ICON_IDLE
+            };
             painter.rect_filled(vis_rect, CornerRadius::same(4), fill);
             painter.rect_stroke(vis_rect, CornerRadius::same(4), border, egui::StrokeKind::Inside);
             paint::paint_mode_glyph(painter, vis_rect, mode, col);
@@ -463,7 +453,12 @@ pub fn show_overlay(
     }
 
     // 4. Empty-background Volume/Velocity marquee selection.
-    if !started_drag && !state.is_active() && cfg.allow_marquee && !cfg.ramp_active && !alt && pressed_left
+    if !started_drag
+        && !state.is_active()
+        && cfg.allow_marquee
+        && !cfg.ramp_active
+        && !alt
+        && pressed_left
         && let Some(p) = pos.filter(|p| lane.contains(*p) && !pointer_occluded(*p))
         && (ctrl || !geom.is_some_and(|g| g.hit_test(p).is_some()))
         && !bars.iter().any(|b| (x_of(b.ms) - p.x).abs() <= cfg.bar_reach_px)
@@ -473,12 +468,7 @@ pub fn show_overlay(
                 events.push(Event::ClearSelection);
             }
         } else {
-            state.marquee = Some(Marquee {
-                start_pos: p,
-                current_pos: p,
-                additive: ctrl,
-                scope_rows: cfg.scope_rows.to_vec(),
-            });
+            state.marquee = Some(Marquee { start_pos: p, current_pos: p, additive: ctrl, scope_rows: cfg.scope_rows.to_vec() });
         }
     }
 
@@ -506,11 +496,7 @@ fn begin_drag(
     released_same_frame: bool,
     events: &mut Vec<Event>,
 ) -> bool {
-    let mut originals: Vec<(usize, f64, i32)> = bars
-        .iter()
-        .filter(|b| b.selected)
-        .map(|b| (b.id, b.ms, b.value))
-        .collect();
+    let mut originals: Vec<(usize, f64, i32)> = bars.iter().filter(|b| b.selected).map(|b| (b.id, b.ms, b.value)).collect();
     if originals.len() < 2 {
         return false;
     }
@@ -522,19 +508,8 @@ fn begin_drag(
     let t_max = originals.iter().map(|&(_, t, _)| t).fold(f64::NEG_INFINITY, f64::max);
     let mean = selection_mean(originals.iter().map(|&(_, _, v)| v), bounds);
     let mode = slot.mode(alt);
-    state.active_drag = Some(ActiveDrag {
-        slot,
-        is_border,
-        start_y,
-        last_y: start_y,
-        last_mode: mode,
-        last_delta_v: 0.0,
-        t_min,
-        t_max,
-        mean,
-        originals,
-        just_started: true,
-    });
+    state.active_drag =
+        Some(ActiveDrag { slot, is_border, start_y, last_y: start_y, last_mode: mode, last_delta_v: 0.0, t_min, t_max, mean, originals, just_started: true });
     events.push(Event::BeginTransform { mode });
     true
 }
@@ -553,39 +528,21 @@ fn compute_updates(drag: &ActiveDrag, bounds: ValueBounds) -> Vec<(usize, i32)> 
 
 /// Converts cached Hitsounds timeline bars into the shared [`Bar`] slice.
 pub fn from_timeline_bars(shown: &[crate::timeline::VolumeBar]) -> Vec<Bar> {
-    shown
-        .iter()
-        .enumerate()
-        .map(|(id, b)| Bar { id, ms: b.ms, value: b.volume, selected: b.selected })
-        .collect()
+    shown.iter().enumerate().map(|(id, b)| Bar { id, ms: b.ms, value: b.volume, selected: b.selected }).collect()
 }
 
 /// Translates shared smart-handle events into Hitsounds [`crate::timeline::Action`] entries.
-pub fn push_timeline_actions(
-    events: Vec<Event>,
-    volume_scope: &[usize],
-    ms_of: impl Fn(f32) -> f64,
-    actions: &mut Vec<crate::timeline::Action>,
-) {
+pub fn push_timeline_actions(events: Vec<Event>, volume_scope: &[usize], ms_of: impl Fn(f32) -> f64, actions: &mut Vec<crate::timeline::Action>) {
     use crate::timeline::Action;
     for ev in events {
         match ev {
-            Event::BeginTransform { mode } => actions.push(Action::VolumeTransform(
-                TransformAction::Begin { mode, lanes: volume_scope.to_vec() },
-            )),
-            Event::UpdateTransform { mode, delta_v } => actions.push(Action::VolumeTransform(
-                TransformAction::Update { mode, delta_v },
-            )),
+            Event::BeginTransform { mode } => actions.push(Action::VolumeTransform(TransformAction::Begin { mode, lanes: volume_scope.to_vec() })),
+            Event::UpdateTransform { mode, delta_v } => actions.push(Action::VolumeTransform(TransformAction::Update { mode, delta_v })),
             Event::FinishTransform { .. } => actions.push(Action::VolumeTransform(TransformAction::Finish)),
             Event::CancelTransform => actions.push(Action::VolumeTransform(TransformAction::Cancel)),
-            Event::MarqueeSelect { x_lo, x_hi, additive, scope_rows } => actions.push(
-                Action::VolumeMarquee {
-                    from_ms: ms_of(x_lo),
-                    to_ms: ms_of(x_hi),
-                    rows: scope_rows,
-                    additive,
-                },
-            ),
+            Event::MarqueeSelect { x_lo, x_hi, additive, scope_rows } => {
+                actions.push(Action::VolumeMarquee { from_ms: ms_of(x_lo), to_ms: ms_of(x_hi), rows: scope_rows, additive })
+            }
             Event::ClearSelection => actions.push(Action::Command("deselect")),
         }
     }
@@ -616,11 +573,7 @@ pub fn show_keysounds_velocity_overlay(
         backend_stroke_open: None,
         mean_override: None,
         scope_rows: &[],
-        allow_marquee: roll.drag.is_none()
-            && roll.ramp.is_none()
-            && roll.velocity.is_none()
-            && roll.vel_paint.is_none()
-            && !suppressed,
+        allow_marquee: roll.drag.is_none() && roll.ramp.is_none() && roll.velocity.is_none() && roll.vel_paint.is_none() && !suppressed,
     };
     let events = show_overlay(ui, painter, &mut roll.vel_handles, bars, &cfg, &x_of, y_of);
     let track_id = roll.track_id();
@@ -628,10 +581,7 @@ pub fn show_keysounds_velocity_overlay(
         match ev {
             Event::FinishTransform { updates, .. } if !updates.is_empty() => {
                 if let Some(track) = track_id {
-                    let pairs: Vec<[usize; 2]> = updates
-                        .into_iter()
-                        .map(|(idx, vel)| [idx, vel.clamp(1, 127) as usize])
-                        .collect();
+                    let pairs: Vec<[usize; 2]> = updates.into_iter().map(|(idx, vel)| [idx, vel.clamp(1, 127) as usize]).collect();
                     asks.push(crate::roll::Ask::Send(serde_json::json!({
                         "kind": "set_velocities",
                         "trackId": track,
@@ -659,10 +609,7 @@ pub fn show_keysounds_velocity_overlay(
 
 /// Builds smart-handle bars from Keysounds active track notes.
 pub fn from_keysound_notes(notes: &[crate::keysounds::Note], roll: &crate::roll::Roll) -> Vec<Bar> {
-    notes
-        .iter()
-        .map(|n| Bar { id: n.index, ms: n.start_ms, value: i32::from(n.velocity), selected: roll.is_selected(n.index) })
-        .collect()
+    notes.iter().map(|n| Bar { id: n.index, ms: n.start_ms, value: i32::from(n.velocity), selected: roll.is_selected(n.index) }).collect()
 }
 
 #[cfg(test)]
@@ -672,10 +619,7 @@ mod tests {
     #[test]
     fn wide_and_narrow_geometry_have_non_overlapping_pills_inside_lane() {
         let lane = Rect::from_min_max(Pos2::new(200.0, 500.0), Pos2::new(1000.0, 660.0));
-        let wide_bars = [
-            Bar { id: 0, ms: 1000.0, value: 60, selected: true },
-            Bar { id: 1, ms: 2000.0, value: 80, selected: true },
-        ];
+        let wide_bars = [Bar { id: 0, ms: 1000.0, value: 60, selected: true }, Bar { id: 1, ms: 2000.0, value: 80, selected: true }];
         let g = OverlayGeometry::compute(lane, &wide_bars, |ms| 200.0 + (ms / 5.0) as f32).unwrap();
         assert!(!g.narrow);
         assert!(g.rail_rect.is_none());
@@ -685,10 +629,7 @@ mod tests {
             }
         }
 
-        let narrow_bars = [
-            Bar { id: 0, ms: 10.0, value: 60, selected: true },
-            Bar { id: 1, ms: 50.0, value: 80, selected: true },
-        ];
+        let narrow_bars = [Bar { id: 0, ms: 10.0, value: 60, selected: true }, Bar { id: 1, ms: 50.0, value: 80, selected: true }];
         let ng = OverlayGeometry::compute(lane, &narrow_bars, |ms| 200.0 + (ms / 5.0) as f32).unwrap();
         assert!(ng.narrow);
         let rail = ng.rail_rect.unwrap();
@@ -706,10 +647,7 @@ mod tests {
     #[test]
     fn short_lane_and_single_selection_hide_handles() {
         let short_lane = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 40.0));
-        let bars = [
-            Bar { id: 0, ms: 100.0, value: 60, selected: true },
-            Bar { id: 1, ms: 500.0, value: 80, selected: true },
-        ];
+        let bars = [Bar { id: 0, ms: 100.0, value: 60, selected: true }, Bar { id: 1, ms: 500.0, value: 80, selected: true }];
         assert!(OverlayGeometry::compute(short_lane, &bars, |ms| ms as f32).is_none());
 
         let normal_lane = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 160.0));
@@ -729,24 +667,11 @@ mod tests {
     fn push_timeline_actions_preserves_negative_marquee_times() {
         let mut actions = Vec::new();
         push_timeline_actions(
-            vec![Event::MarqueeSelect {
-                x_lo: 10.0,
-                x_hi: 50.0,
-                additive: false,
-                scope_rows: vec![0],
-            }],
+            vec![Event::MarqueeSelect { x_lo: 10.0, x_hi: 50.0, additive: false, scope_rows: vec![0] }],
             &[0],
             |x| -500.0 + f64::from(x) * 5.0,
             &mut actions,
         );
-        assert_eq!(
-            actions,
-            vec![crate::timeline::Action::VolumeMarquee {
-                from_ms: -450.0,
-                to_ms: -250.0,
-                rows: vec![0],
-                additive: false,
-            }]
-        );
+        assert_eq!(actions, vec![crate::timeline::Action::VolumeMarquee { from_ms: -450.0, to_ms: -250.0, rows: vec![0], additive: false }]);
     }
 }

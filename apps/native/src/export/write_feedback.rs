@@ -18,10 +18,7 @@ pub(super) fn write_mode_label(mode: ExportWriteMode) -> &'static str {
     }
 }
 
-pub(super) fn completed_write(
-    last_write: Option<(u64, ExportWriteMode)>,
-    status: &ExportStatus<'_>,
-) -> Option<(usize, ExportWriteMode)> {
+pub(super) fn completed_write(last_write: Option<(u64, ExportWriteMode)>, status: &ExportStatus<'_>) -> Option<(usize, ExportWriteMode)> {
     let (id, mode) = last_write?;
     if status.write_id != Some(id) || status.writing || status.write_error.is_some() {
         return None;
@@ -35,10 +32,7 @@ pub(super) fn hitsound_only_folder(data_root: &Path, source: &Path, chosen: Opti
     if let Some(dir) = chosen {
         return dir.to_path_buf();
     }
-    let label = source
-        .parent()
-        .and_then(Path::file_name)
-        .map_or_else(|| "mapset".into(), |n| n.to_string_lossy().into_owned());
+    let label = source.parent().and_then(Path::file_name).map_or_else(|| "mapset".into(), |n| n.to_string_lossy().into_owned());
     data_root.join("exports").join(format!("{label}-hitsound-only"))
 }
 
@@ -113,10 +107,7 @@ mod tests {
     fn the_default_hitsound_only_folder_is_in_the_data_folder_named_after_the_mapset() {
         let data = Path::new("D:/data");
         let source = Path::new("E:/Songs/123 Artist - Song/Artist - Song (Me) [Hard].osu");
-        assert_eq!(
-            hitsound_only_folder(data, source, None),
-            Path::new("D:/data").join("exports").join("123 Artist - Song-hitsound-only")
-        );
+        assert_eq!(hitsound_only_folder(data, source, None), Path::new("D:/data").join("exports").join("123 Artist - Song-hitsound-only"));
         let chosen = Path::new("F:/out");
         assert_eq!(hitsound_only_folder(data, source, Some(chosen)), chosen);
     }

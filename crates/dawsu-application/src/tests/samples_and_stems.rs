@@ -39,11 +39,7 @@ mod local_default_samples {
     fn starting_from_a_data_folder_takes_default_sounds_from_its_preferences_only() {
         let scratch = Scratch::new("data-root-defaults");
         let app = Application::with_data_root(scratch.path("data"));
-        assert!(
-            app.preferences.default_samples.as_os_str().is_empty(),
-            "no folder outside the data folder: {}",
-            app.preferences.default_samples.display()
-        );
+        assert!(app.preferences.default_samples.as_os_str().is_empty(), "no folder outside the data folder: {}", app.preferences.default_samples.display());
     }
 
     #[test]

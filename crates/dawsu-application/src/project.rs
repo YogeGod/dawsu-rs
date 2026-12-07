@@ -198,12 +198,11 @@ pub(crate) struct HsCircleOwnership {
 }
 
 impl HsCircleOwnership {
-    pub(super) fn capture(
-        file: &dawsu_osu_format::OsuFile,
-        bytes: &[u8],
-        owned: &BTreeSet<dawsu_osu_format::LineId>,
-    ) -> Option<Self> {
-        let object_ordinals = file.hit_objects().iter().enumerate()
+    pub(super) fn capture(file: &dawsu_osu_format::OsuFile, bytes: &[u8], owned: &BTreeSet<dawsu_osu_format::LineId>) -> Option<Self> {
+        let object_ordinals = file
+            .hit_objects()
+            .iter()
+            .enumerate()
             .filter_map(|(ordinal, object)| (owned.contains(&object.line()) && owned_circle(object)).then_some(ordinal))
             .collect::<Vec<_>>();
         (!object_ordinals.is_empty()).then(|| Self { map_digest: sha256_hex(bytes), object_ordinals })
@@ -214,15 +213,16 @@ impl HsCircleOwnership {
             return BTreeSet::new();
         }
         let objects = file.hit_objects();
-        self.object_ordinals.iter()
+        self.object_ordinals
+            .iter()
             .map(|ordinal| objects.get(*ordinal).filter(|object| owned_circle(object)).map(|object| object.line()))
-            .collect::<Option<_>>().unwrap_or_default()
+            .collect::<Option<_>>()
+            .unwrap_or_default()
     }
 }
 
 fn owned_circle(object: &dawsu_osu_format::HitObject) -> bool {
-    matches!(object.kind(), dawsu_osu_format::ObjectKind::Circle)
-        && object.x() == 256.0 && object.y() == 192.0
+    matches!(object.kind(), dawsu_osu_format::ObjectKind::Circle) && object.x() == 256.0 && object.y() == 192.0
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,40 +246,32 @@ const SAMPLE_FOLDERS: [&str; 3] = ["normal", "soft", "drum"];
 impl LaneLayout {
     pub(crate) fn normalise(&mut self) {
         self.lane_colours.retain(|key, colour| {
-            lane_identity(key).is_some() && colour.len() == 7 && colour.starts_with('#')
-                && colour.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+            lane_identity(key).is_some() && colour.len() == 7 && colour.starts_with('#') && colour.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
         });
-        self.lane_names = std::mem::take(&mut self.lane_names).into_iter()
+        self.lane_names = std::mem::take(&mut self.lane_names)
+            .into_iter()
             .filter_map(|(key, name)| {
                 let lane = lane_identity(&key)?;
                 let name = name.trim();
-                (!name.is_empty() && name.chars().count() <= 120 && !name.chars().any(char::is_control)
-                    && name != super::lane_name(&lane)).then(|| (lane_key(&lane), name.to_owned()))
+                (!name.is_empty() && name.chars().count() <= 120 && !name.chars().any(char::is_control) && name != super::lane_name(&lane))
+                    .then(|| (lane_key(&lane), name.to_owned()))
             })
             .collect();
         let mut ordered = BTreeSet::new();
-        self.lane_order = self.lane_order.iter().filter_map(|key| {
-            let key = lane_key(&lane_identity(key)?);
-            ordered.insert(key.clone()).then_some(key)
-        }).collect();
-        let mut seen = BTreeSet::new();
-        self.folder_order
-            .retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()) && seen.insert(group.clone()));
-        self.folder_order.extend(
-            SAMPLE_FOLDERS
-                .into_iter()
-                .filter(|group| !seen.contains(*group))
-                .map(str::to_string),
-        );
-        self.collapsed_folders
-            .retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()));
-        self.collapsed_families = self
-            .collapsed_families
+        self.lane_order = self
+            .lane_order
             .iter()
-            .filter_map(|family| {
-                lane_identity(&format!("Skin|{family}")).map(|lane| super::lane_name(&lane))
+            .filter_map(|key| {
+                let key = lane_key(&lane_identity(key)?);
+                ordered.insert(key.clone()).then_some(key)
             })
             .collect();
+        let mut seen = BTreeSet::new();
+        self.folder_order.retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()) && seen.insert(group.clone()));
+        self.folder_order.extend(SAMPLE_FOLDERS.into_iter().filter(|group| !seen.contains(*group)).map(str::to_string));
+        self.collapsed_folders.retain(|group| SAMPLE_FOLDERS.contains(&group.as_str()));
+        self.collapsed_families =
+            self.collapsed_families.iter().filter_map(|family| lane_identity(&format!("Skin|{family}")).map(|lane| super::lane_name(&lane))).collect();
     }
 }
 
@@ -297,16 +289,10 @@ pub(crate) fn lane_identity(key: &str) -> Option<SampleIdentity> {
     let (kind, name) = key.split_once('|')?;
     match kind {
         "Skin" => match read_sample_file_name(&format!("{name}.wav"))? {
-            SampleIdentity::Standard { set, sound, .. } => Some(SampleIdentity::Standard {
-                set,
-                sound,
-                index: CustomIndex::new(0),
-            }),
+            SampleIdentity::Standard { set, sound, .. } => Some(SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) }),
             _ => None,
         },
-        "BeatmapFile" if check_map_path(name).is_ok() => {
-            Some(read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.into())))
-        }
+        "BeatmapFile" if check_map_path(name).is_ok() => Some(read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.into()))),
         "File" if check_map_path(name).is_ok() => Some(SampleIdentity::File(name.into())),
         "Standard" if check_map_path(name).is_ok() => read_sample_file_name(name),
         _ => None,
@@ -376,7 +362,10 @@ struct LegacyHsMoment {
 
 impl LegacyHsMode {
     fn ownership(&self) -> Option<HsCircleOwnership> {
-        let object_ordinals = self.moments.as_ref()?.iter()
+        let object_ordinals = self
+            .moments
+            .as_ref()?
+            .iter()
             .filter(|moment| moment.owned && moment.node == Some(0))
             .filter_map(|moment| usize::try_from(moment.object_index?).ok())
             .collect::<Vec<_>>();
@@ -431,11 +420,7 @@ impl Project {
                 let legacy = legacy_settings(root, map);
                 // The older sidecar was already optional once a native project saved its hits.
                 // A malformed copy should not block opening the native project for new view metadata.
-                let legacy = if settings.unanchored.is_none() {
-                    legacy?
-                } else {
-                    legacy.ok().flatten()
-                };
+                let legacy = if settings.unanchored.is_none() { legacy? } else { legacy.ok().flatten() };
                 if let Some(legacy) = legacy {
                     settings.unanchored = settings.unanchored.or(legacy.unanchored);
                     settings.lane_layout = settings.lane_layout.or(legacy.lane_layout);
@@ -456,14 +441,7 @@ impl Project {
         } else {
             (SessionSettings::default(), false)
         };
-        Ok(Self {
-            path,
-            expected,
-            has_saved_file,
-            settings,
-            kept_links: Vec::new(),
-            accepted_versions: Default::default(),
-        })
+        Ok(Self { path, expected, has_saved_file, settings, kept_links: Vec::new(), accepted_versions: Default::default() })
     }
 
     pub(super) fn path(&self) -> &Path {
@@ -481,21 +459,18 @@ impl Project {
         if self.settings == settings {
             return Ok(());
         }
-        let bytes = serde_json::to_vec_pretty(&FileData {
-            version: VERSION,
-            settings: settings.clone(),
-        })
-        .map_err(|e| e.to_string())?;
+        let bytes = serde_json::to_vec_pretty(&FileData { version: VERSION, settings: settings.clone() }).map_err(|e| e.to_string())?;
         if bytes.len() as u64 > MAX_PROJECT_BYTES {
             return Err("Session exceeds the supported size limit".into());
         }
         let folder = self.path.parent().expect("project path has a folder");
         fs::create_dir_all(folder).map_err(|e| e.to_string())?;
         if let Some(expected) = &self.expected {
-            match safe_write::replace(&self.path, expected, &bytes, &BackupPolicy::new(folder.join("backups"), 5))
-                .map_err(|e| e.to_string())? {
-                WriteOutcome::Saved { .. } => {},
-                WriteOutcome::ChangedOnDisk => return Err("The session file changed on disk. Use Revert to last saved to discard local changes and load the latest settings.".into()),
+            match safe_write::replace(&self.path, expected, &bytes, &BackupPolicy::new(folder.join("backups"), 5)).map_err(|e| e.to_string())? {
+                WriteOutcome::Saved { .. } => {}
+                WriteOutcome::ChangedOnDisk => {
+                    return Err("The session file changed on disk. Use Revert to last saved to discard local changes and load the latest settings.".into());
+                }
             }
         } else {
             safe_write::create(&self.path, &bytes).map_err(|e| e.to_string())?;
@@ -514,14 +489,9 @@ fn read_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
         Err(e) => return Err(e.to_string()),
     };
     let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if bytes.len() as u64 > limit {
-        return Err(format!(
-            "Session file exceeds the size limit: {}",
-            path.display()
-        ));
+        return Err(format!("Session file exceeds the size limit: {}", path.display()));
     }
     Ok(Some(bytes))
 }
@@ -531,11 +501,7 @@ fn legacy_path_key(path: &Path) -> String {
 }
 
 pub(super) fn path_digest(path: &Path) -> String {
-    if cfg!(windows) {
-        sha256_hex(legacy_path_key(path).as_bytes())
-    } else {
-        sha256_hex(path.as_os_str().as_encoded_bytes())
-    }
+    if cfg!(windows) { sha256_hex(legacy_path_key(path).as_bytes()) } else { sha256_hex(path.as_os_str().as_encoded_bytes()) }
 }
 
 fn legacy_settings(root: &Path, map: &Path) -> Result<Option<SessionSettings>, String> {
@@ -565,17 +531,11 @@ fn legacy_settings(root: &Path, map: &Path) -> Result<Option<SessionSettings>, S
     let legacy: LegacyProject = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     let mut layout = LaneLayout::default();
     if legacy.version >= 3 {
-        let slot_for = |key: &String| legacy.lane_slots.as_ref()
-            .and_then(|slots| slots.get(key)).unwrap_or(key).clone();
-        layout.lane_names = legacy.lane_names.iter()
-            .map(|(key, name)| (slot_for(key), name.clone())).collect();
+        let slot_for = |key: &String| legacy.lane_slots.as_ref().and_then(|slots| slots.get(key)).unwrap_or(key).clone();
+        layout.lane_names = legacy.lane_names.iter().map(|(key, name)| (slot_for(key), name.clone())).collect();
         layout.lane_order = legacy.lane_order.iter().map(slot_for).collect();
         for key in &legacy.lane_order {
-            let slot = legacy
-                .lane_slots
-                .as_ref()
-                .and_then(|slots| slots.get(key))
-                .unwrap_or(key);
+            let slot = legacy.lane_slots.as_ref().and_then(|slots| slots.get(key)).unwrap_or(key);
             if let Some(SampleIdentity::Standard { set, .. }) = lane_identity(slot) {
                 layout.folder_order.push(
                     match set {
@@ -593,11 +553,7 @@ fn legacy_settings(root: &Path, map: &Path) -> Result<Option<SessionSettings>, S
         .iter()
         .filter_map(|family| {
             let (set, sound) = family.split_once(':')?;
-            Some(format!(
-                "{}-{}",
-                set.to_ascii_lowercase(),
-                sound.to_ascii_lowercase()
-            ))
+            Some(format!("{}-{}", set.to_ascii_lowercase(), sound.to_ascii_lowercase()))
         })
         .collect();
     let lane_layout = if layout == LaneLayout::default() {
@@ -613,17 +569,23 @@ fn legacy_settings(root: &Path, map: &Path) -> Result<Option<SessionSettings>, S
         hidden_lanes: legacy.hidden_lanes,
         hs_circle_ownership: legacy.hs_mode.as_ref().and_then(LegacyHsMode::ownership),
         hs_mode: legacy.hs_mode.map(|state| state.enabled),
-        export_settings: legacy.export_settings
+        export_settings: legacy
+            .export_settings
             .and_then(|value| serde_json::from_value::<super::ExportSettings>(value).ok())
             .filter(|settings| settings.validate().is_ok()),
-        time_signatures: legacy.time_signatures.map(|signatures| signatures.into_iter().filter_map(|signature| {
-            let signature = super::EditorTimeSignature {
-                bar: signature.bar.try_into().ok()?,
-                numerator: signature.numerator.try_into().ok()?,
-                denominator: signature.denominator.try_into().ok()?,
-            };
-            signature.valid().then_some(signature)
-        }).collect()),
+        time_signatures: legacy.time_signatures.map(|signatures| {
+            signatures
+                .into_iter()
+                .filter_map(|signature| {
+                    let signature = super::EditorTimeSignature {
+                        bar: signature.bar.try_into().ok()?,
+                        numerator: signature.numerator.try_into().ok()?,
+                        denominator: signature.denominator.try_into().ok()?,
+                    };
+                    signature.valid().then_some(signature)
+                })
+                .collect()
+        }),
         song_offset: legacy.song_offset,
         locator_left: legacy.locator_left.unwrap_or_default(),
         locator_right: legacy.locator_right,
@@ -671,31 +633,14 @@ mod tests {
         assert_eq!(layout.folder_order, ["soft", "normal", "drum"]);
         assert!(layout.collapsed_families.contains("soft-hitclap"));
         assert_eq!(project.settings.hidden_lanes.as_ref().unwrap(), &BTreeSet::from(["BeatmapFile|replacement.wav".to_owned()]));
-        assert_eq!(
-            project
-                .settings
-                .lane_slots
-                .as_ref()
-                .unwrap()
-                .get("BeatmapFile|replacement.wav")
-                .unwrap(),
-            "BeatmapFile|soft-hitclap2.wav",
-        );
+        assert_eq!(project.settings.lane_slots.as_ref().unwrap().get("BeatmapFile|replacement.wav").unwrap(), "BeatmapFile|soft-hitclap2.wav",);
         assert_eq!(project.settings.locator_left, 21.0);
         assert_eq!(project.settings.locator_right, Some(400.0));
         assert!(project.settings.cycle);
-        let settings = SessionSettings {
-            song_offset: 9.5,
-            ..project.settings.clone()
-        };
+        let settings = SessionSettings { song_offset: 9.5, ..project.settings.clone() };
         project.save(settings.clone()).unwrap();
         assert_eq!(fs::read(legacy).unwrap(), contents);
-        assert_eq!(
-            Project::load(&project_root, Some(&legacy_root), map)
-                .unwrap()
-                .settings,
-            settings
-        );
+        assert_eq!(Project::load(&project_root, Some(&legacy_root), map).unwrap().settings, settings);
     }
 
     #[test]
@@ -711,7 +656,8 @@ mod tests {
                 {"ObjectIndex":2,"Node":1,"Owned":true},
                 {"ObjectIndex":-1,"Node":0,"Owned":true}
             ]
-        })).unwrap();
+        }))
+        .unwrap();
         let ownership = legacy.ownership().unwrap();
         let objects = file.hit_objects();
         assert_eq!(ownership.verified_lines(&file), BTreeSet::from([objects[1].line()]));
@@ -721,10 +667,7 @@ mod tests {
         assert!(ownership.verified_lines(&changed).is_empty());
 
         for ordinal in [2, 3] {
-            let invalid = HsCircleOwnership {
-                map_digest: sha256_hex(bytes),
-                object_ordinals: vec![1, ordinal],
-            };
+            let invalid = HsCircleOwnership { map_digest: sha256_hex(bytes), object_ordinals: vec![1, ordinal] };
             assert!(invalid.verified_lines(&file).is_empty());
         }
     }
@@ -745,7 +688,8 @@ mod tests {
             "current": {"map_digest": "abc", "moments": [{"object": 1, "node": 1, "time_bits": 0, "default_volume": 80,
                 "hits": [{"lane": "Skin|soft-hitclap", "volume": 80}, {"lane": "Skin|drum-hitclap", "volume": 80}]}]},
             "pending": null, "before": null,
-        })).unwrap();
+        }))
+        .unwrap();
         project.save(SessionSettings { unwritten: Some(unwritten.clone()), ..project.settings.clone() }).unwrap();
         let reloaded = Project::load(scratch.dir(), None, &map).unwrap();
         assert_eq!(reloaded.settings.unwritten, Some(unwritten));
@@ -759,42 +703,12 @@ mod tests {
         let map = scratch.path("map.osu");
         let mut first = Project::load(scratch.dir(), None, &map).unwrap();
         let mut stale_create = Project::load(scratch.dir(), None, &map).unwrap();
-        first
-            .save(SessionSettings {
-                song_offset: 5.0,
-                ..SessionSettings::default()
-            })
-            .unwrap();
-        assert!(
-            stale_create
-                .save(SessionSettings {
-                    song_offset: 10.0,
-                    ..SessionSettings::default()
-                })
-                .is_err()
-        );
+        first.save(SessionSettings { song_offset: 5.0, ..SessionSettings::default() }).unwrap();
+        assert!(stale_create.save(SessionSettings { song_offset: 10.0, ..SessionSettings::default() }).is_err());
         let mut stale_update = Project::load(scratch.dir(), None, &map).unwrap();
-        first
-            .save(SessionSettings {
-                song_offset: 15.0,
-                ..SessionSettings::default()
-            })
-            .unwrap();
-        assert!(
-            stale_update
-                .save(SessionSettings {
-                    song_offset: -5.0,
-                    ..SessionSettings::default()
-                })
-                .is_err()
-        );
-        assert_eq!(
-            Project::load(scratch.dir(), None, &map)
-                .unwrap()
-                .settings
-                .song_offset,
-            15.0
-        );
+        first.save(SessionSettings { song_offset: 15.0, ..SessionSettings::default() }).unwrap();
+        assert!(stale_update.save(SessionSettings { song_offset: -5.0, ..SessionSettings::default() }).is_err());
+        assert_eq!(Project::load(scratch.dir(), None, &map).unwrap().settings.song_offset, 15.0);
     }
 }
 
@@ -808,7 +722,8 @@ mod lane_layout_tests {
         let mut layout: LaneLayout = serde_json::from_value(json!({
             "lane_names": {"Skin|normal-hitclap": "  Snare  ", "not a lane": "Invalid"},
             "lane_order": ["Skin|normal-hitclap", "Skin|normal-hitnormal", "Skin|normal-hitclap", "bad"]
-        })).unwrap();
+        }))
+        .unwrap();
         layout.normalise();
         let result = serde_json::to_value(layout).unwrap();
         assert_eq!(result["lane_names"], json!({"Skin|normal-hitclap": "Snare"}));

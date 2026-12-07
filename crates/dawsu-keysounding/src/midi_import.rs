@@ -5,8 +5,7 @@
 //! (0-indexed, i.e. MIDI Channel 10) automatically flagged as a drum track.
 
 use crate::model::{
-    EditorTimeSignature, InstrumentSettings, KeysoundDocument, KeysoundNote, KeysoundTrack,
-    SustainSpan, TempoPoint, DEFAULT_TICKS_PER_QUARTER,
+    DEFAULT_TICKS_PER_QUARTER, EditorTimeSignature, InstrumentSettings, KeysoundDocument, KeysoundNote, KeysoundTrack, SustainSpan, TempoPoint,
 };
 use dawsu_foundation::{TimeDivision, TimedMidi};
 use std::collections::BTreeMap;
@@ -32,26 +31,16 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
             if ev.pressed {
                 active_down.entry(ch).or_insert(ev.time_ms);
             } else if let Some(start_ms) = active_down.remove(&ch)
-                && ev.time_ms > start_ms {
-                    sustain_by_track.entry((track.index, ch)).or_default().push(SustainSpan {
-                        start_ms,
-                        end_ms: ev.time_ms,
-                    });
-                }
+                && ev.time_ms > start_ms
+            {
+                sustain_by_track.entry((track.index, ch)).or_default().push(SustainSpan { start_ms, end_ms: ev.time_ms });
+            }
         }
         // Close any CC64 sustain held until end-of-track at that channel's last note end.
         for (ch, start_ms) in active_down {
-            let max_end_ms = track
-                .notes
-                .iter()
-                .filter(|n| (n.channel & 0x0F) == ch)
-                .map(|n| n.end_ms)
-                .fold(start_ms, f64::max);
+            let max_end_ms = track.notes.iter().filter(|n| (n.channel & 0x0F) == ch).map(|n| n.end_ms).fold(start_ms, f64::max);
             if max_end_ms > start_ms {
-                sustain_by_track.entry((track.index, ch)).or_default().push(SustainSpan {
-                    start_ms,
-                    end_ms: max_end_ms,
-                });
+                sustain_by_track.entry((track.index, ch)).or_default().push(SustainSpan { start_ms, end_ms: max_end_ms });
             }
         }
         for note in &track.notes {
@@ -77,12 +66,7 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
     let mut out = Vec::with_capacity(grouped.len());
     for (ordinal, ((track_idx, channel), mut notes)) in grouped.into_iter().enumerate() {
         let is_drum = channel == MIDI_DRUM_CHANNEL;
-        let base_name = timed
-            .tracks
-            .get(track_idx)
-            .and_then(|t| t.name.as_deref())
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
+        let base_name = timed.tracks.get(track_idx).and_then(|t| t.name.as_deref()).map(str::trim).filter(|s| !s.is_empty());
 
         let multi_channel = channels_per_midi_track.get(&track_idx).copied().unwrap_or(1) > 1;
         let name = match base_name {
@@ -93,12 +77,7 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
         };
 
         let program = first_program.get(&(track_idx, channel)).copied();
-        notes.sort_by(|a, b| {
-            a.start_ms
-                .total_cmp(&b.start_ms)
-                .then_with(|| a.pitch.cmp(&b.pitch))
-                .then_with(|| a.end_ms.total_cmp(&b.end_ms))
-        });
+        notes.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms).then_with(|| a.pitch.cmp(&b.pitch)).then_with(|| a.end_ms.total_cmp(&b.end_ms)));
 
         out.push(KeysoundTrack {
             id: (ordinal as u64) + 1,
@@ -108,16 +87,7 @@ pub fn import_midi_tracks(timed: &TimedMidi) -> Vec<KeysoundTrack> {
             is_drum_sync: false,
             muted: false,
             solo: false,
-            instrument: InstrumentSettings {
-                name,
-                program,
-                channel,
-                is_drum,
-                soundfont_path: None,
-                vst3_plugin_uid: None,
-                vst3_state_b64: None,
-                gain_db: 0.0,
-            },
+            instrument: InstrumentSettings { name, program, channel, is_drum, soundfont_path: None, vst3_plugin_uid: None, vst3_state_b64: None, gain_db: 0.0 },
             notes,
             sustain_spans: sustain_by_track.remove(&(track_idx, channel)).unwrap_or_default(),
             use_sustain_pedal: true,
@@ -136,50 +106,25 @@ pub fn import_timed_midi(timed: &TimedMidi) -> KeysoundDocument {
         TimeDivision::Smpte { .. } => DEFAULT_TICKS_PER_QUARTER,
     };
 
-    let tempo_points = timed
-        .tempo_map
-        .changes()
-        .iter()
-        .map(|c| TempoPoint {
-            tick: c.tick,
-            time_ms: c.time_ms,
-            us_per_quarter: c.us_per_quarter,
-        })
-        .collect();
+    let tempo_points = timed.tempo_map.changes().iter().map(|c| TempoPoint { tick: c.tick, time_ms: c.time_ms, us_per_quarter: c.us_per_quarter }).collect();
 
     let time_signatures = if timed.time_signatures.is_empty() {
-        vec![EditorTimeSignature {
-            time_ms: 0.0,
-            numerator: 4,
-            denominator: 4,
-        }]
+        vec![EditorTimeSignature { time_ms: 0.0, numerator: 4, denominator: 4 }]
     } else {
         timed
             .time_signatures
             .iter()
-            .map(|ts| EditorTimeSignature {
-                time_ms: ts.time_ms,
-                numerator: ts.signature.numerator,
-                denominator: ts.signature.denominator,
-            })
+            .map(|ts| EditorTimeSignature { time_ms: ts.time_ms, numerator: ts.signature.numerator, denominator: ts.signature.denominator })
             .collect()
     };
 
-    KeysoundDocument {
-        tracks: import_midi_tracks(timed),
-        ticks_per_quarter,
-        tempo_points,
-        time_signatures,
-        bookmarks: Vec::new(),
-    }
+    KeysoundDocument { tracks: import_midi_tracks(timed), ticks_per_quarter, tempo_points, time_signatures, bookmarks: Vec::new() }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_foundation::{
-        MidiEvent, MidiEventKind, MidiFile, MidiFormat, MidiTrack, TimeSignature,
-    };
+    use dawsu_foundation::{MidiEvent, MidiEventKind, MidiFile, MidiFormat, MidiTrack, TimeSignature};
 
     fn sample_multichannel_midi() -> TimedMidi {
         let track0 = MidiTrack {
@@ -188,12 +133,7 @@ mod tests {
                 MidiEvent { tick: 0, kind: MidiEventKind::SetTempo { us_per_quarter: 500_000 } },
                 MidiEvent {
                     tick: 0,
-                    kind: MidiEventKind::TimeSignature(TimeSignature {
-                        numerator: 4,
-                        denominator: 4,
-                        clocks_per_click: 24,
-                        thirty_seconds_per_quarter: 8,
-                    }),
+                    kind: MidiEventKind::TimeSignature(TimeSignature { numerator: 4, denominator: 4, clocks_per_click: 24, thirty_seconds_per_quarter: 8 }),
                 },
                 MidiEvent { tick: 0, kind: MidiEventKind::EndOfTrack },
             ],
@@ -211,11 +151,7 @@ mod tests {
             ],
         };
 
-        let midi = MidiFile {
-            format: MidiFormat::MultiTrack,
-            division: TimeDivision::TicksPerQuarter(480),
-            tracks: vec![track0, track1],
-        };
+        let midi = MidiFile { format: MidiFormat::MultiTrack, division: TimeDivision::TicksPerQuarter(480), tracks: vec![track0, track1] };
         TimedMidi::from_midi(&midi)
     }
 

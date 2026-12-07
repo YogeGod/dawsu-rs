@@ -77,15 +77,9 @@ pub fn load_lazer_classic_raw() -> Option<RawSkinTextures> {
 /// Lists built-in skins (Argon, osu!lazer Classic) and any osu! skin folders found in the
 /// osu! Skins directory beside `songs_folder` or the default osu! stable install.
 pub fn list_available_skin_entries(songs_folder: Option<&Path>) -> Vec<SkinEntry> {
-    let mut entries = vec![SkinEntry {
-        id: "argon".into(),
-        name: "Argon (osu!lazer)".into(),
-    }];
+    let mut entries = vec![SkinEntry { id: "argon".into(), name: "Argon (osu!lazer)".into() }];
     if find_lazer_resources().is_some() {
-        entries.push(SkinEntry {
-            id: "classic".into(),
-            name: "Classic (osu!lazer)".into(),
-        });
+        entries.push(SkinEntry { id: "classic".into(), name: "Classic (osu!lazer)".into() });
     }
     let mut roots: Vec<PathBuf> = Vec::new();
     if let Some(songs) = songs_folder
@@ -124,9 +118,7 @@ pub fn list_available_skin_entries(songs_folder: Option<&Path>) -> Vec<SkinEntry
             for entry in read.flatten() {
                 let path = entry.path();
                 if path.is_dir() {
-                    let has_skin = path.join("skin.ini").is_file()
-                        || path.join("hitcircle@2x.png").is_file()
-                        || path.join("hitcircle.png").is_file();
+                    let has_skin = path.join("skin.ini").is_file() || path.join("hitcircle@2x.png").is_file() || path.join("hitcircle.png").is_file();
                     if has_skin {
                         let name = entry.file_name().to_string_lossy().into_owned();
                         found.push((name, path));
@@ -137,10 +129,7 @@ pub fn list_available_skin_entries(songs_folder: Option<&Path>) -> Vec<SkinEntry
     }
     found.sort_by_key(|a| a.0.to_lowercase());
     for (name, path) in found {
-        entries.push(SkinEntry {
-            id: format!("dir:{}", path.display()),
-            name,
-        });
+        entries.push(SkinEntry { id: format!("dir:{}", path.display()), name });
     }
     entries
 }
@@ -171,9 +160,7 @@ pub fn load_skin_from_dir_raw(dir: &Path) -> Result<RawSkinTextures, String> {
                 if let Ok(n) = val.parse::<i32>() {
                     overlap = n;
                 }
-            } else if key.eq_ignore_ascii_case("HitCircleOverlayAboveNumber")
-                || key.eq_ignore_ascii_case("HitCircleOverlayAboveNumer")
-            {
+            } else if key.eq_ignore_ascii_case("HitCircleOverlayAboveNumber") || key.eq_ignore_ascii_case("HitCircleOverlayAboveNumer") {
                 overlay_above_number = val != "0";
             } else if key.len() == 6 && key[..5].eq_ignore_ascii_case("Combo") {
                 if let Some(hex) = parse_rgb_triplet(val) {
@@ -210,11 +197,7 @@ pub fn load_skin_from_dir_raw(dir: &Path) -> Result<RawSkinTextures, String> {
     for i in 0..10 {
         let stem = format!("{prefix}-{i}");
         let (bytes, hd) = read_sprite(&stem);
-        let (bytes, hd) = if bytes.is_some() {
-            (bytes, hd)
-        } else {
-            read_sprite(&format!("default-{i}"))
-        };
+        let (bytes, hd) = if bytes.is_some() { (bytes, hd) } else { read_sprite(&format!("default-{i}")) };
         if hd {
             digit_hd = true;
         }
@@ -257,16 +240,8 @@ pub fn load_skin_by_id_raw(skin_id: &str) -> Result<Option<RawSkinTextures>, Str
 }
 
 fn parse_rgb_triplet(val: &str) -> Option<String> {
-    let parts: Vec<u8> = val
-        .split(',')
-        .take(3)
-        .filter_map(|p| p.trim().parse::<u8>().ok())
-        .collect();
-    if parts.len() == 3 {
-        Some(format!("#{:02x}{:02x}{:02x}", parts[0], parts[1], parts[2]))
-    } else {
-        None
-    }
+    let parts: Vec<u8> = val.split(',').take(3).filter_map(|p| p.trim().parse::<u8>().ok()).collect();
+    if parts.len() == 3 { Some(format!("#{:02x}{:02x}{:02x}", parts[0], parts[1], parts[2])) } else { None }
 }
 
 pub fn find_lazer_resources() -> Option<PathBuf> {
@@ -280,10 +255,7 @@ pub fn find_lazer_resources() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let p = Path::new(&local)
-                .join("osulazer")
-                .join("current")
-                .join("osu.Game.Resources.dll");
+            let p = Path::new(&local).join("osulazer").join("current").join("osu.Game.Resources.dll");
             if p.is_file() {
                 return Some(p);
             }
@@ -297,8 +269,7 @@ pub fn find_lazer_resources() -> Option<PathBuf> {
             return Some(system);
         }
         if let Some(home) = std::env::var_os("HOME") {
-            let user = Path::new(&home)
-                .join("Applications/osu!.app/Contents/MacOS/osu.Game.Resources.dll");
+            let user = Path::new(&home).join("Applications/osu!.app/Contents/MacOS/osu.Game.Resources.dll");
             if user.is_file() {
                 return Some(user);
             }
@@ -330,9 +301,7 @@ fn read_u32(data: &[u8], off: usize) -> Option<u32> {
 
 fn read_u64(data: &[u8], off: usize) -> Option<u64> {
     let s = data.get(off..off + 8)?;
-    Some(u64::from_le_bytes([
-        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
-    ]))
+    Some(u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]))
 }
 
 fn read_index(data: &[u8], off: usize, size: usize) -> Option<usize> {
@@ -469,22 +438,13 @@ pub fn extract_legacy_pngs(bytes: &[u8]) -> Option<HashMap<String, Vec<u8>>> {
     let idx = |t: usize| -> usize { if row_counts[t] < 65536 { 2 } else { 4 } };
     let coded = |tag_bits: u32, tables: &[usize]| -> usize {
         let max_rows = tables.iter().map(|&t| row_counts[t]).max().unwrap_or(0);
-        if max_rows < (1u32 << (16 - tag_bits)) {
-            2
-        } else {
-            4
-        }
+        if max_rows < (1u32 << (16 - tag_bits)) { 2 } else { 4 }
     };
 
     let type_def_or_ref = coded(2, &[0x02, 0x01, 0x1B]);
     let has_constant = coded(2, &[0x04, 0x08, 0x17]);
-    let has_custom_attribute = coded(
-        5,
-        &[
-            0x06, 0x04, 0x01, 0x02, 0x08, 0x09, 0x0A, 0x00, 0x0E, 0x17, 0x14, 0x11, 0x1A, 0x1B,
-            0x20, 0x23, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2B,
-        ],
-    );
+    let has_custom_attribute =
+        coded(5, &[0x06, 0x04, 0x01, 0x02, 0x08, 0x09, 0x0A, 0x00, 0x0E, 0x17, 0x14, 0x11, 0x1A, 0x1B, 0x20, 0x23, 0x26, 0x27, 0x28, 0x2A, 0x2C, 0x2B]);
     let has_field_marshal = coded(1, &[0x04, 0x08]);
     let has_decl_security = coded(2, &[0x02, 0x06, 0x20]);
     let member_ref_parent = coded(3, &[0x02, 0x01, 0x1A, 0x06, 0x1B]);
@@ -558,11 +518,7 @@ pub fn extract_legacy_pngs(bytes: &[u8]) -> Option<HashMap<String, Vec<u8>>> {
             continue;
         }
         let s_start = str_off + name_idx;
-        let s_end = bytes
-            .get(s_start..str_off + str_size)?
-            .iter()
-            .position(|&b| b == 0)
-            .map(|p| s_start + p)?;
+        let s_end = bytes.get(s_start..str_off + str_size)?.iter().position(|&b| b == 0).map(|p| s_start + p)?;
         let Ok(full_name) = std::str::from_utf8(bytes.get(s_start..s_end)?) else {
             continue;
         };
@@ -636,19 +592,10 @@ mod tests {
         };
         let bytes = std::fs::read(&path).expect("read osu.Game.Resources.dll");
         let extracted = extract_legacy_pngs(&bytes).expect("parse .NET metadata and extract PNGs");
-        assert!(
-            extracted.len() >= 13,
-            "expected at least 13 classic skin PNGs, got {}",
-            extracted.len()
-        );
+        assert!(extracted.len() >= 13, "expected at least 13 classic skin PNGs, got {}", extracted.len());
         for &(_, key) in WANTED_CLASSIC_RESOURCES {
-            let png = extracted
-                .get(key)
-                .unwrap_or_else(|| panic!("missing {key}"));
-            assert!(
-                png.starts_with(PNG_MAGIC),
-                "{key} does not start with PNG magic bytes"
-            );
+            let png = extracted.get(key).unwrap_or_else(|| panic!("missing {key}"));
+            assert!(png.starts_with(PNG_MAGIC), "{key} does not start with PNG magic bytes");
         }
     }
 }

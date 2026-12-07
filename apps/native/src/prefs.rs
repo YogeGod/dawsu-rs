@@ -22,12 +22,7 @@ fn scale_file() -> std::path::PathBuf {
 
 /// Reads the persisted interface scale (0.9..=2.0), defaulting to 1.0.
 pub fn read_scale() -> f32 {
-    std::fs::read_to_string(scale_file())
-        .ok()
-        .and_then(|s| s.trim().parse::<f32>().ok())
-        .filter(|v| v.is_finite())
-        .map(|v| v.clamp(0.9, 2.0))
-        .unwrap_or(1.0)
+    std::fs::read_to_string(scale_file()).ok().and_then(|s| s.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).map(|v| v.clamp(0.9, 2.0)).unwrap_or(1.0)
 }
 
 /// Persists the interface scale so it survives restarts; a failed save shows one toast per failure streak.
@@ -156,7 +151,33 @@ pub struct Prefs {
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { open: false, map_scope: false, tab: "general", audio: None, backend: None, device: String::new(), buffer: String::new(), apply_error: String::new(), query: String::new(), capturing: None, scanning: false, scan: None, soundfont: None, midi_ports: None, midi_error: String::new(), colours: crate::schemes::ColorConfig::default(), colours_loaded: false, colour_row: None, confirm_reset: None, update_check_rx: None, update_check: None, update_check_silent: false, update_dl_rx: None, update_dl: None, update_armed: false }
+        Prefs {
+            open: false,
+            map_scope: false,
+            tab: "general",
+            audio: None,
+            backend: None,
+            device: String::new(),
+            buffer: String::new(),
+            apply_error: String::new(),
+            query: String::new(),
+            capturing: None,
+            scanning: false,
+            scan: None,
+            soundfont: None,
+            midi_ports: None,
+            midi_error: String::new(),
+            colours: crate::schemes::ColorConfig::default(),
+            colours_loaded: false,
+            colour_row: None,
+            confirm_reset: None,
+            update_check_rx: None,
+            update_check: None,
+            update_check_silent: false,
+            update_dl_rx: None,
+            update_dl: None,
+            update_armed: false,
+        }
     }
 }
 
@@ -218,11 +239,7 @@ impl Prefs {
             if silent {
                 if let Ok(info) = res {
                     if info.update_available {
-                        toast(
-                            "info",
-                            &format!("Update available: v{}", info.latest_version),
-                            "Open Preferences › Updates to download and install.".into(),
-                        );
+                        toast("info", &format!("Update available: v{}", info.latest_version), "Open Preferences › Updates to download and install.".into());
                     }
                     self.update_check = Some(Ok(info));
                 }
@@ -253,7 +270,12 @@ fn load_audio(app: &Application, state: &mut Prefs, backend: Option<OutputBacken
 }
 
 pub(crate) fn open_folder(app: &mut Application, folder: Folder) {
-    let resolved = folder.resolve(app.document().map(|d| d.path.as_path()), app.preferences().hitsound_library.as_deref(), &dawsu_application::data_folder(), app.last_hitsound_only_export());
+    let resolved = folder.resolve(
+        app.document().map(|d| d.path.as_path()),
+        app.preferences().hitsound_library.as_deref(),
+        &dawsu_application::data_folder(),
+        app.last_hitsound_only_export(),
+    );
     #[cfg(test)]
     if let Err(error) = resolved {
         app.set_error(Some(error));
@@ -369,7 +391,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
                             });
                         });
                     let nr = nav_resp.response.rect;
-                    ui.painter().line_segment([egui::pos2(nr.right() - 0.5, nr.top()), egui::pos2(nr.right() - 0.5, nr.bottom())], egui::Stroke::new(1.0, p.border));
+                    ui.painter()
+                        .line_segment([egui::pos2(nr.right() - 0.5, nr.top()), egui::pos2(nr.right() - 0.5, nr.bottom())], egui::Stroke::new(1.0, p.border));
                     egui::Frame::NONE.inner_margin(egui::Margin::symmetric(28, 22)).show(ui, |ui| {
                         ui.vertical(|ui| {
                             let pane_w = (ui.available_width()).max(300.0);
@@ -505,7 +528,12 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                 }
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    if ui.add_enabled(!downloading && !state.update_armed, egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" })).clicked()
+                    if ui
+                        .add_enabled(
+                            !downloading && !state.update_armed,
+                            egui::Button::new(if downloading { "Downloading & verifying…" } else { "Download & verify update" }),
+                        )
+                        .clicked()
                         && let Some(release) = update_state.last_release()
                     {
                         let (tx, rx) = std::sync::mpsc::channel();
@@ -540,17 +568,32 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
                         match update_state.arm_verified_download(&dawsu_application::data_folder()) {
                             Ok(_) => {
                                 state.update_armed = true;
-                                crate::toasts::show(crate::toasts::Input { tone: "success", title: "Update armed".into(), body: "The update will install when you close dawsu!.".into(), ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input {
+                                    tone: "success",
+                                    title: "Update armed".into(),
+                                    body: "The update will install when you close dawsu!.".into(),
+                                    ..Default::default()
+                                });
                             }
                             Err(err) => {
-                                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Could not arm update".into(), body: err, ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input {
+                                    tone: "error",
+                                    title: "Could not arm update".into(),
+                                    body: err,
+                                    ..Default::default()
+                                });
                             }
                         }
                     }
                     if ui.button("Install & quit now").clicked() {
                         if !state.update_armed {
                             if let Err(err) = update_state.arm_verified_download(&dawsu_application::data_folder()) {
-                                crate::toasts::show(crate::toasts::Input { tone: "error", title: "Could not arm update".into(), body: err, ..Default::default() });
+                                crate::toasts::show(crate::toasts::Input {
+                                    tone: "error",
+                                    title: "Could not arm update".into(),
+                                    body: err,
+                                    ..Default::default()
+                                });
                                 return;
                             }
                             state.update_armed = true;
@@ -611,7 +654,14 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     if crate::chrome::segmented_tabs(ui, &mut osu, &[(true, "osu! editor controls", true), (false, "DAW-like keys", true)]) {
         pick_preset(app, if osu { "osu!" } else { "DAW" });
     }
-    caption(ui, if osu { "Wheel scrolls time, Alt+wheel zooms, osu! editor shortcuts active." } else { "Wheel scrolls the lanes, Ctrl+wheel zooms in time, 1-4 pick tools." });
+    caption(
+        ui,
+        if osu {
+            "Wheel scrolls time, Alt+wheel zooms, osu! editor shortcuts active."
+        } else {
+            "Wheel scrolls the lanes, Ctrl+wheel zooms in time, 1-4 pick tools."
+        },
+    );
     ui.separator();
     ui.label(RichText::new("osu! Songs folder").strong());
     caption(ui, "Used to browse mapsets and resolve default hitsounds.");
@@ -633,14 +683,20 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.clean_redundant_greenlines = clean);
         app.save_preferences();
     }
-    caption(ui, "Removes extra green timing lines that don't change sample set, volume, slider velocity, or kiai. Off by default so untouched .osu lines stay identical.");
+    caption(
+        ui,
+        "Removes extra green timing lines that don't change sample set, volume, slider velocity, or kiai. Off by default so untouched .osu lines stay identical.",
+    );
     let mut reload = app.preferences().reload_osu_after_save;
     let was_reload = reload;
     crate::chrome::switch_row(ui, &mut reload, "Reload osu! editor after Save", true);
     if reload != was_reload {
         app.set_reload_osu_after_save(reload);
     }
-    caption(ui, "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.");
+    caption(
+        ui,
+        "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.",
+    );
     let mut top = app.preferences().vst3_always_on_top;
     if crate::chrome::switch_row(ui, &mut top, "Keep plugin windows always on top", true).changed() {
         app.set_vst3_always_on_top(top);
@@ -868,7 +924,12 @@ pub fn scan_summary(plugins: usize, instruments: usize, skipped: usize) -> Strin
         let unread = if skipped > 0 { format!(" {} could not be read.", plural(skipped, "file")) } else { String::new() };
         return format!("No VST3 plug-ins found. Install one in the system VST3 folder, then scan again.{unread}");
     }
-    format!("Found {} ({}){}", plural(plugins, "plug-in"), plural(instruments, "instrument"), if skipped > 0 { format!(", {skipped} skipped.") } else { ".".into() })
+    format!(
+        "Found {} ({}){}",
+        plural(plugins, "plug-in"),
+        plural(instruments, "instrument"),
+        if skipped > 0 { format!(", {skipped} skipped.") } else { ".".into() }
+    )
 }
 
 /// MIDI input port, VST3 plug-ins (scan, retry blocked, drum-map toggle) and SoundFont / SFZ test.
@@ -948,7 +1009,10 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
             state.scanning = true;
         }
     });
-    caption(ui, "Scans the system VST3 folder. Keysound tracks and the drum instrument can use the instruments found. A scan opens every plug-in, so it can take minutes.");
+    caption(
+        ui,
+        "Scans the system VST3 folder. Keysound tracks and the drum instrument can use the instruments found. A scan opens every plug-in, so it can take minutes.",
+    );
     match &state.scan {
         Some(Err(error)) => {
             ui.label(RichText::new(error).color(p.error));
@@ -970,7 +1034,13 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
             }
             egui::ScrollArea::vertical().id_salt("pref-plugins").max_height(180.0).show(ui, |ui| {
                 for plugin in &plugins {
-                    let kind = if plugin["is_instrument"].as_bool() == Some(true) { " · Instrument" } else if plugin["is_effect"].as_bool() == Some(true) { " · Effect" } else { "" };
+                    let kind = if plugin["is_instrument"].as_bool() == Some(true) {
+                        " · Instrument"
+                    } else if plugin["is_effect"].as_bool() == Some(true) {
+                        " · Effect"
+                    } else {
+                        ""
+                    };
                     ui.horizontal(|ui| {
                         ui.label(plugin["name"].as_str().unwrap_or(""));
                         caption(ui, &format!("{}{kind}", plugin["vendor"].as_str().unwrap_or("")));
@@ -997,13 +1067,16 @@ fn midi_and_vst3(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs) {
         Some(Ok(summary)) => {
             let regions = summary["regionCount"].as_u64().unwrap_or(0);
             let presets = summary["presets"].as_array().map_or(0, Vec::len);
-            caption(ui, &format!(
-                "{} ({}) · {regions} region{}{}",
-                summary["name"].as_str().unwrap_or(""),
-                summary["format"].as_str().unwrap_or("").to_uppercase(),
-                if regions == 1 { "" } else { "s" },
-                if presets > 1 { format!(" · {presets} presets") } else { String::new() }
-            ));
+            caption(
+                ui,
+                &format!(
+                    "{} ({}) · {regions} region{}{}",
+                    summary["name"].as_str().unwrap_or(""),
+                    summary["format"].as_str().unwrap_or("").to_uppercase(),
+                    if regions == 1 { "" } else { "s" },
+                    if presets > 1 { format!(" · {presets} presets") } else { String::new() }
+                ),
+            );
             if ui.button("Preview C4").clicked() {
                 let path = std::path::PathBuf::from(summary["path"].as_str().unwrap_or(""));
                 if let Err(error) = app.audition_soundfont_note(&path, 0, 60, 100, 300.0) {

@@ -31,12 +31,7 @@ pub fn rgb_to_hex(rgb: [u8; 3]) -> String {
 /// - Explicit event override -> direct RGB fill (`custom = true`)
 /// - Track/lane custom color -> direct RGB fill (`custom = true`)
 /// - Default -> classic `theme::volume_colour(volume)` (`custom = false`)
-pub fn resolve_hitsound_fill(
-    muted: bool,
-    volume: Option<i32>,
-    track_hex: Option<&str>,
-    event_rgb: Option<[u8; 3]>,
-) -> (Color32, bool) {
+pub fn resolve_hitsound_fill(muted: bool, volume: Option<i32>, track_hex: Option<&str>, event_rgb: Option<[u8; 3]>) -> (Color32, bool) {
     let Some(vol) = volume.filter(|_| !muted) else {
         return (crate::theme::MUTED_HIT, false);
     };
@@ -54,12 +49,7 @@ pub fn resolve_hitsound_fill(
 /// - Explicit note color override -> direct color (`custom = true`)
 /// - Track custom color -> direct color (`custom = true`)
 /// - Default -> classic `keysounds::velocity_colour(velocity)` (`custom = false`)
-pub fn resolve_keysound_fill(
-    state: u8,
-    velocity: u8,
-    track_hex: Option<&str>,
-    note_hex: Option<&str>,
-) -> (Color32, bool) {
+pub fn resolve_keysound_fill(state: u8, velocity: u8, track_hex: Option<&str>, note_hex: Option<&str>) -> (Color32, bool) {
     if state == 0 {
         return (crate::theme::palette().disabled, false);
     }
@@ -98,14 +88,7 @@ pub fn hit_volume_bar_rects(x: f32, mid: f32, row_top: f32, row_h: f32, volume: 
 
 /// Paints a subtle volume-legibility bottom bar under a custom-colored Hitsounds hit diamond,
 /// clipped strictly inside the lane row bounds.
-pub fn paint_hit_volume_bar(
-    painter: &egui::Painter,
-    x: f32,
-    mid: f32,
-    row_top: f32,
-    row_h: f32,
-    volume: i32,
-) {
+pub fn paint_hit_volume_bar(painter: &egui::Painter, x: f32, mid: f32, row_top: f32, row_h: f32, volume: i32) {
     let (track, fill) = hit_volume_bar_rects(x, mid, row_top, row_h, volume);
     painter.rect_filled(track, 1.0, Color32::from_black_alpha(150));
     if fill.width() > 0.0 {

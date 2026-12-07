@@ -30,22 +30,15 @@ impl MusicalTimingSnapshot {
     pub fn at(&self, position_ms: f64) -> MusicalSample {
         let time = SongTime::from_ms(position_ms);
         let section = self.tempo.section_at(time);
-        let bpm = if section.beat_length_ms > 0.0 && section.beat_length_ms.is_finite() {
-            (60_000.0 / section.beat_length_ms).clamp(0.0, 4_000_000.0)
-        } else {
-            0.0
-        };
+        let bpm =
+            if section.beat_length_ms > 0.0 && section.beat_length_ms.is_finite() { (60_000.0 / section.beat_length_ms).clamp(0.0, 4_000_000.0) } else { 0.0 };
         let bpm_centi = (bpm * 100.0).round() as u32;
         let index = self.editor_bars.partition_point(|bar| bar.start <= time.ms());
-        let (bar_beat, (num, den)) =
-            if let Some(bar_sec) = self.editor_bars.get(index.saturating_sub(1)) {
-                (
-                    bar_sec.position(time.ms()),
-                    (bar_sec.numerator, bar_sec.denominator),
-                )
-            } else {
-                (self.tempo.bar_beat_at(time), (section.beats_per_bar, 4))
-            };
+        let (bar_beat, (num, den)) = if let Some(bar_sec) = self.editor_bars.get(index.saturating_sub(1)) {
+            (bar_sec.position(time.ms()), (bar_sec.numerator, bar_sec.denominator))
+        } else {
+            (self.tempo.bar_beat_at(time), (section.beats_per_bar, 4))
+        };
         let tick = ((bar_beat.beat_fraction * 480.0 + 1e-9).floor() as u32).min(479) as u16;
         MusicalSample {
             bpm_centi,
@@ -71,11 +64,7 @@ impl Application {
             } else {
                 "Snap off".into()
             };
-            MusicalTimingSnapshot {
-                tempo: composer.tempo.clone(),
-                editor_bars: document.editor_bars.clone(),
-                snap_label,
-            }
+            MusicalTimingSnapshot { tempo: composer.tempo.clone(), editor_bars: document.editor_bars.clone(), snap_label }
         })
     }
 
@@ -92,21 +81,13 @@ impl Application {
                 // Match osu!lazer (Editor.cs:1329 + EditorClock.cs:116-136): unsnapped continuous
                 // seek while playing, scaled by BPM and running multiplier.
                 let section = composer.tempo.section_at(time);
-                let beat_len = if section.beat_length_ms > 0.0 {
-                    section.beat_length_ms
-                } else {
-                    500.0
-                };
+                let beat_len = if section.beat_length_ms > 0.0 { section.beat_length_ms } else { 500.0 };
                 let bpm = 60_000.0 / beat_len;
                 let running_mult = 1.0 + (250.0 / beat_len).floor();
                 let delta = beat_len * f64::from(count) * (bpm / 120.0) * running_mult;
                 time.ms() + delta * f64::from(direction.signum())
             } else {
-                (0..count)
-                    .fold(time, |at, _| {
-                        composer.tempo.grid_step(at, direction, composer.spacing)
-                    })
-                    .ms()
+                (0..count).fold(time, |at, _| composer.tempo.grid_step(at, direction, composer.spacing)).ms()
             };
             self.seek(target_ms);
         }
@@ -117,20 +98,14 @@ impl Application {
     /// (`Ctrl`/`Cmd`) is held or snapping is disabled.
     pub fn snap_playhead_ms(&self, raw_ms: f64, bypass_snap: bool) -> f64 {
         let duration = self.duration_ms();
-        let clamped = if raw_ms.is_finite() {
-            raw_ms.clamp(0.0, duration)
-        } else {
-            0.0
-        };
+        let clamped = if raw_ms.is_finite() { raw_ms.clamp(0.0, duration) } else { 0.0 };
         if bypass_snap {
             return clamped;
         }
         let Some(doc) = self.document.as_ref() else {
             return clamped;
         };
-        ToolTarget::snap(&doc.composer, SongTime::from_ms(clamped))
-            .ms()
-            .clamp(0.0, duration)
+        ToolTarget::snap(&doc.composer, SongTime::from_ms(clamped)).ms().clamp(0.0, duration)
     }
 
     /// Monotonic counter incremented only by deliberate user navigation jumps (`Go to Start`,
@@ -149,11 +124,7 @@ impl Application {
     /// Internal cursor positioning shared by audio-device switches, song-decode completion,
     /// map open/reload initialization, and timeline scrubbing.
     pub(crate) fn set_playback_position(&mut self, ms: f64) {
-        let clamped = if ms.is_finite() {
-            ms.clamp(0.0, self.duration_ms())
-        } else {
-            0.0
-        };
+        let clamped = if ms.is_finite() { ms.clamp(0.0, self.duration_ms()) } else { 0.0 };
         self.playback_start = clamped;
         if let Some(a) = &self.audio {
             a.seek(clamped);

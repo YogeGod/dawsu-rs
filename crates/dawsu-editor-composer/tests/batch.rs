@@ -2,9 +2,7 @@
 //! the classic fixture (`tests/fixtures/classic-3.1.4/create.json`).
 
 use dawsu_editor::tempo::{TempoMap, TimingSection};
-use dawsu_editor_composer::{
-    BatchHit, BatchOptions, BatchRefusal, Composer, Lands, Policy,
-};
+use dawsu_editor_composer::{BatchHit, BatchOptions, BatchRefusal, Composer, Lands, Policy};
 use dawsu_foundation::{SampleIdentity, SongTime};
 use dawsu_hitsounding::{Decompiled, Place, decompile};
 use dawsu_osu_format::OsuFile;
@@ -48,10 +46,13 @@ fn median_f64(mut values: Vec<f64>) -> f64 {
 /// 3.1.4's constant lag of hits behind the grid: the median delta, refined twice over deltas within
 /// 25 ms; 0 with fewer than 8 deltas or a lag beyond 50 ms.
 fn grid_shift(times: impl IntoIterator<Item = f64>, snap: GridSnap, divisor: u32) -> f64 {
-    let deltas: Vec<f64> = times.into_iter().filter_map(|t| {
-        let (snapped, step) = snap(t, divisor);
-        (step.is_finite() && step > 0.0).then_some(t - snapped)
-    }).collect();
+    let deltas: Vec<f64> = times
+        .into_iter()
+        .filter_map(|t| {
+            let (snapped, step) = snap(t, divisor);
+            (step.is_finite() && step > 0.0).then_some(t - snapped)
+        })
+        .collect();
     if deltas.len() < 8 {
         return 0.0;
     }
@@ -85,8 +86,7 @@ fn hit(name: &str, time: f64, strength: f64) -> BatchHit {
 }
 
 fn hits_on(c: &Composer, name: &str) -> Vec<(f64, bool)> {
-    let mut found: Vec<_> = c.hitsounds().moments().iter().filter(|m| m.has_hit(&lane(name)))
-        .map(|m| (m.time().ms(), m.place() != Place::NoObject)).collect();
+    let mut found: Vec<_> = c.hitsounds().moments().iter().filter(|m| m.has_hit(&lane(name))).map(|m| (m.time().ms(), m.place() != Place::NoObject)).collect();
     found.sort_by(|a, b| a.0.total_cmp(&b.0));
     found
 }
@@ -114,18 +114,22 @@ fn classic_options_reproduce_3_1_4_auto_fill() {
         let mut c = composer_for(fixture["maps"][case["map"].as_str().unwrap()].as_str().unwrap());
         for (index, step) in case["steps"].as_array().unwrap().iter().enumerate() {
             let label = format!("{name} step {index}");
-            let divisors: Option<Vec<u32>> = step["divisors"].as_array()
-                .map(|d| d.iter().map(|v| v.as_u64().unwrap() as u32).collect());
+            let divisors: Option<Vec<u32>> = step["divisors"].as_array().map(|d| d.iter().map(|v| v.as_u64().unwrap() as u32).collect());
             let divisors = divisors.filter(|d| !d.is_empty());
             let (from, to) = (number(&step["from"]), number(&step["to"]));
-            let candidates: Vec<(String, f64, f64)> = step["candidates"].as_array().unwrap().iter()
+            let candidates: Vec<(String, f64, f64)> = step["candidates"]
+                .as_array()
+                .unwrap()
+                .iter()
                 .map(|c| (c["drum"].as_str().unwrap().to_owned(), number(&c["time_ms"]), c["score"].as_f64().unwrap()))
                 .collect();
             // 3.1.4 measured the lag over every finite candidate in the range, any drum.
-            let shift = divisors.as_ref().map_or(0.0, |d| grid_shift(
-                candidates.iter().map(|c| c.1).filter(|t| t.is_finite() && *t >= from && *t < to), &grid, d[0]));
+            let shift =
+                divisors.as_ref().map_or(0.0, |d| grid_shift(candidates.iter().map(|c| c.1).filter(|t| t.is_finite() && *t >= from && *t < to), &grid, d[0]));
             let snare = step["snare_lane"].as_str().unwrap();
-            let hits: Vec<BatchHit> = candidates.iter().filter(|c| c.1.is_finite() && c.2.is_finite() && c.1 >= 0.0)
+            let hits: Vec<BatchHit> = candidates
+                .iter()
+                .filter(|c| c.1.is_finite() && c.2.is_finite() && c.1 >= 0.0)
                 .filter_map(|(drum, time, score)| {
                     let lane = match drum.as_str() {
                         "kick" => lane("kick"),
@@ -135,36 +139,43 @@ fn classic_options_reproduce_3_1_4_auto_fill() {
                     };
                     let grid = divisors.as_ref().and_then(|d| on_grid(*time, &grid, d, shift));
                     Some(BatchHit { time: *time, lane, strength: *score, grid })
-                }).collect();
+                })
+                .collect();
             let options = BatchOptions {
                 object_ms: fixture["object_tolerance_ms"].as_f64().unwrap(),
                 dedupe_ms: fixture["anchor_tolerance_ms"].as_f64().unwrap(),
                 shift_ms: shift,
                 range: Some((from, to)),
-                policy: Policy::Classic {
-                    filter_grid: divisors.is_some(),
-                    include_unmatched: step["include_unmatched"].as_bool().unwrap(),
-                },
+                policy: Policy::Classic { filter_grid: divisors.is_some(), include_unmatched: step["include_unmatched"].as_bool().unwrap() },
             };
             let plan = c.plan_batch(&hits, &options);
             assert_eq!(plan.counts.unmatched, step["unmatched"].as_u64().unwrap() as usize, "{label} unmatched");
             assert_eq!(plan.counts.duplicates, step["duplicates"].as_u64().unwrap() as usize, "{label} duplicates");
             assert_eq!(plan.counts.off_grid, step["off_grid"].as_u64().unwrap() as usize, "{label} off grid");
             assert_eq!(format!("{shift:.4}"), format!("{:.4}", step["grid_shift_ms"].as_f64().unwrap()), "{label} lag");
-            let mut ours: Vec<(String, String, bool)> = plan.rows.iter().filter_map(|row| {
-                let anchored = match row.lands { Lands::Object(_) => true, Lands::Loose => false, _ => return None };
-                let lane = if hits[row.hit].lane == lane("kick") { "kick" } else { "snare" };
-                Some((lane.to_owned(), format!("{:.4}", row.time), anchored))
-            }).collect();
+            let mut ours: Vec<(String, String, bool)> = plan
+                .rows
+                .iter()
+                .filter_map(|row| {
+                    let anchored = match row.lands {
+                        Lands::Object(_) => true,
+                        Lands::Loose => false,
+                        _ => return None,
+                    };
+                    let lane = if hits[row.hit].lane == lane("kick") { "kick" } else { "snare" };
+                    Some((lane.to_owned(), format!("{:.4}", row.time), anchored))
+                })
+                .collect();
             // In HS mode 3.1.4 gave an unmatched hit a key for the hitsounding circle Save would write
             // (`HsHit`, a negative object index), so it reads as anchored. Here the hit sits on a
             // no-object moment that Save turns into that circle, so only lane and time are compared.
             let hs = case["hs_mode"].as_bool().unwrap();
-            let mut theirs: Vec<(String, String, bool)> = step["hits"].as_array().unwrap().iter().map(|h| (
-                h["lane"].as_str().unwrap().to_owned(),
-                format!("{:.4}", h["time_ms"].as_f64().unwrap()),
-                h["anchored"].as_bool().unwrap() && !hs,
-            )).collect();
+            let mut theirs: Vec<(String, String, bool)> = step["hits"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|h| (h["lane"].as_str().unwrap().to_owned(), format!("{:.4}", h["time_ms"].as_f64().unwrap()), h["anchored"].as_bool().unwrap() && !hs))
+                .collect();
             ours.sort();
             theirs.sort();
             assert_eq!(ours, theirs, "{label} hits");
@@ -195,8 +206,7 @@ fn undo_steps(c: &mut Composer) -> usize {
 fn applying_is_one_undo_step_and_selects_the_added_hits() {
     let mut c = composer();
     let before = c.hitsounds().clone();
-    let report = c.add_batch("Batch hits", &[hit("kick", 1010.0, 0.9), hit("snare", 1490.0, 0.8),
-        hit("kick", 1260.0, 0.7)], &BatchOptions::default()).unwrap();
+    let report = c.add_batch("Batch hits", &[hit("kick", 1010.0, 0.9), hit("snare", 1490.0, 0.8), hit("kick", 1260.0, 0.7)], &BatchOptions::default()).unwrap();
     assert_eq!((report.counts.added, report.counts.on_objects, report.counts.loose), (3, 2, 1));
     assert_eq!(hits_on(&c, "kick"), vec![(1000.0, true), (1250.0, false)]);
     assert_eq!(hits_on(&c, "snare"), vec![(1500.0, true)]);
@@ -225,8 +235,7 @@ fn refused_while_an_undo_step_is_open() {
     let mut c = composer();
     c.history.begin("Drag");
     let version = c.history.version();
-    assert_eq!(c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).err(),
-        Some(BatchRefusal::StepOpen));
+    assert_eq!(c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).err(), Some(BatchRefusal::StepOpen));
     assert_eq!(c.history.version(), version);
     assert!(hits_on(&c, "kick").is_empty());
 }
@@ -235,8 +244,10 @@ fn refused_while_an_undo_step_is_open() {
 fn refused_when_a_target_lane_no_longer_exists() {
     let mut c = composer();
     let gone = BatchHit { lane: SampleIdentity::File("gone.wav".into()), ..hit("kick", 1000.0, 1.0) };
-    assert_eq!(c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default()).err(),
-        Some(BatchRefusal::MissingLane(gone.lane.clone())));
+    assert_eq!(
+        c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0), gone.clone()], &BatchOptions::default()).err(),
+        Some(BatchRefusal::MissingLane(gone.lane.clone()))
+    );
     assert!(c.hitsounds().lane(&gone.lane).is_none());
     assert!(hits_on(&c, "kick").is_empty());
     assert!(!c.history.can_undo());
@@ -256,8 +267,7 @@ fn hits_attach_only_to_object_moments() {
 #[test]
 fn loose_hits_share_no_object_moments() {
     let mut c = composer();
-    c.add_batch("Batch hits", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default())
-        .unwrap();
+    c.add_batch("Batch hits", &[hit("kick", 1252.0, 0.9), hit("snare", 1248.0, 0.8)], &BatchOptions::default()).unwrap();
     let loose: Vec<_> = c.hitsounds().moments().iter().filter(|m| m.place() == Place::NoObject).collect();
     assert_eq!(loose.len(), 1);
     assert_eq!(loose[0].time().ms(), 1250.0);
@@ -320,8 +330,7 @@ fn a_constant_lag_moves_hits_onto_their_lines_and_objects() {
 fn stronger_hits_win_and_existing_hits_count_as_duplicates() {
     let mut c = composer();
     c.add(1000.0, lane("kick"), 80, 5.0);
-    let plan = c.plan_batch(&[hit("kick", 1005.0, 0.5), hit("snare", 1255.0, 0.4), hit("snare", 1247.0, 0.9)],
-        &BatchOptions::default());
+    let plan = c.plan_batch(&[hit("kick", 1005.0, 0.5), hit("snare", 1255.0, 0.4), hit("snare", 1247.0, 0.9)], &BatchOptions::default());
     assert_eq!(plan.counts.duplicates, 2);
     assert!(matches!(plan.rows[2].lands, Lands::Loose));
     assert!(matches!(plan.rows[1].lands, Lands::Duplicate));
@@ -331,8 +340,7 @@ fn stronger_hits_win_and_existing_hits_count_as_duplicates() {
 fn the_range_includes_its_start_and_excludes_its_end() {
     let mut c = composer();
     let options = BatchOptions { range: Some((1010.0, 1510.0)), ..BatchOptions::default() };
-    let plan = c.plan_batch(&[hit("kick", 1001.0, 1.0), hit("snare", 1490.0, 1.0), hit("kick", 1510.0, 1.0),
-        hit("kick", 1010.0, 0.5)], &options);
+    let plan = c.plan_batch(&[hit("kick", 1001.0, 1.0), hit("snare", 1490.0, 1.0), hit("kick", 1510.0, 1.0), hit("kick", 1010.0, 0.5)], &options);
     assert!(matches!(plan.rows[0].lands, Lands::Skipped));
     assert!(matches!(plan.rows[1].lands, Lands::Object(_)));
     assert!(matches!(plan.rows[2].lands, Lands::Skipped));
@@ -343,8 +351,9 @@ fn the_range_includes_its_start_and_excludes_its_end() {
     c.add_batch("Batch hits", &[hit("kick", 1010.0, 0.5), hit("snare", 1260.0, 1.0)], &options).unwrap();
     let added: Vec<f64> = c.hitsounds().moments()[before..].iter().map(|m| m.time().ms()).collect();
     assert_eq!(added, vec![1250.0]);
-    assert!(c.hitsounds().moments().iter().filter(|m| m.has_hit(&lane("kick")) || m.has_hit(&lane("snare")))
-        .all(|m| (1010.0..1510.0).contains(&m.time().ms())));
+    assert!(
+        c.hitsounds().moments().iter().filter(|m| m.has_hit(&lane("kick")) || m.has_hit(&lane("snare"))).all(|m| (1010.0..1510.0).contains(&m.time().ms()))
+    );
 }
 
 #[test]
@@ -360,7 +369,12 @@ fn a_loose_hit_reuses_the_nearest_no_object_moment() {
 #[test]
 fn applying_shows_a_hidden_target_lane() {
     let mut c = composer();
-    c.history.apply("Hide", false, |h| { h.set_lane_hidden(&lane("kick"), true); Ok::<_, ()>(()) }).unwrap();
+    c.history
+        .apply("Hide", false, |h| {
+            h.set_lane_hidden(&lane("kick"), true);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
     c.add_batch("Batch hits", &[hit("kick", 1000.0, 1.0)], &BatchOptions::default()).unwrap();
     assert!(!c.hitsounds().is_lane_hidden(&lane("kick")));
 }

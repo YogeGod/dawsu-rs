@@ -86,13 +86,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
         .id(egui::Id::unique("quick-start"))
         .title_bar(false)
         .resizable(false)
-        .frame(
-            egui::Frame::new()
-                .fill(card_bg)
-                .stroke(egui::Stroke::new(1.0, gold))
-                .corner_radius(8)
-                .inner_margin(egui::Margin::same(16)),
-        )
+        .frame(egui::Frame::new().fill(card_bg).stroke(egui::Stroke::new(1.0, gold)).corner_radius(8).inner_margin(egui::Margin::same(16)))
         .fixed_size([380.0, 0.0])
         .anchor(egui::Align2::CENTER_TOP, [0.0, 112.0])
         .show(ctx, |ui| {
@@ -117,8 +111,15 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                 let back_enabled = step > 1;
                 let bg_ink = if back_enabled { p.text } else { p.disabled };
                 let bg_g = ui.painter().layout_no_wrap("Back".into(), crate::theme::medium(12.0), bg_ink);
-                let (br, back) = ui.allocate_exact_size(egui::vec2(bg_g.size().x + 24.0, 30.0), if back_enabled { egui::Sense::click() } else { egui::Sense::hover() });
-                let bfill = if !back_enabled { egui::Color32::from_rgb(0x32, 0x32, 0x32) } else if back.hovered() { egui::Color32::from_rgb(0x4a, 0x4a, 0x4a) } else { back_bg };
+                let (br, back) =
+                    ui.allocate_exact_size(egui::vec2(bg_g.size().x + 24.0, 30.0), if back_enabled { egui::Sense::click() } else { egui::Sense::hover() });
+                let bfill = if !back_enabled {
+                    egui::Color32::from_rgb(0x32, 0x32, 0x32)
+                } else if back.hovered() {
+                    egui::Color32::from_rgb(0x4a, 0x4a, 0x4a)
+                } else {
+                    back_bg
+                };
                 ui.painter().rect_filled(br, egui::CornerRadius::same(6), bfill);
                 ui.painter().galley(egui::pos2(br.center().x - bg_g.size().x * 0.5, br.center().y - bg_g.size().y * 0.5), bg_g, bg_ink);
                 if back_enabled && back.clicked() {

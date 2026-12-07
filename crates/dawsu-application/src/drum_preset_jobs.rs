@@ -70,17 +70,13 @@ impl DrumPresetJobs {
 /// a file name compared case-insensitively.
 pub(crate) fn slot_identity(key: &str) -> SampleIdentity {
     let tail = key.split_once('|').map_or(key, |(_, tail)| tail);
-    read_sample_file_name(tail)
-        .or_else(|| read_sample_file_name(&format!("{tail}.wav")))
-        .unwrap_or_else(|| SampleIdentity::File(tail.to_lowercase()))
+    read_sample_file_name(tail).or_else(|| read_sample_file_name(&format!("{tail}.wav"))).unwrap_or_else(|| SampleIdentity::File(tail.to_lowercase()))
 }
 
 /// A lane as a comparable sample: a skin lane (index 0) is the same slot as its index-1 file.
 pub(crate) fn lane_slot_identity(lane: &SampleIdentity) -> SampleIdentity {
     match lane {
-        SampleIdentity::Standard { set, sound, index } if index.get() == 0 => {
-            SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(1) }
-        }
+        SampleIdentity::Standard { set, sound, index } if index.get() == 0 => SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(1) },
         SampleIdentity::Standard { .. } => lane.clone(),
         SampleIdentity::File(name) => SampleIdentity::File(name.to_lowercase()),
     }
@@ -93,10 +89,8 @@ fn stage_preset(data_root: &Path, id: &str, targets: Vec<ApplyTarget>) -> Result
     let mut staged = Vec::with_capacity(preset.audio.len());
     for audio in preset.audio {
         let slot = audio.slot.rsplit('|').next().unwrap_or(&audio.slot).to_owned();
-        let ext = sniff_audio_ext(&audio.bytes)
-            .ok_or_else(|| format!("The sample for {slot} is not a WAV, OGG, FLAC or MP3 file."))?;
-        let sample = stage_sample_bytes(ext, audio.bytes)
-            .map_err(|e| format!("The sample for {slot} could not be read: {e}"))?;
+        let ext = sniff_audio_ext(&audio.bytes).ok_or_else(|| format!("The sample for {slot} is not a WAV, OGG, FLAC or MP3 file."))?;
+        let sample = stage_sample_bytes(ext, audio.bytes).map_err(|e| format!("The sample for {slot} could not be read: {e}"))?;
         if sample.clip.samples.is_empty() {
             return Err(format!("The sample for {slot} holds no audio."));
         }
@@ -148,11 +142,7 @@ impl Application {
 
     fn map_token(&self) -> Option<MapToken> {
         let document = self.document.as_ref()?;
-        Some(MapToken {
-            map: document.path.clone(),
-            generation: self.document_generation,
-            history_version: document.composer.history.version(),
-        })
+        Some(MapToken { map: document.path.clone(), generation: self.document_generation, history_version: document.composer.history.version() })
     }
 
     fn spawn_preset_job(&mut self, job: impl FnOnce() -> Done + Send + 'static) -> Result<(), String> {
@@ -198,12 +188,7 @@ impl Application {
 
     /// Reads and decodes preset `id` on the worker for the drum rows in `targets`; the result is
     /// applied in [`Self::poll_drum_preset_jobs`] when the map is still as it is now.
-    pub(crate) fn request_apply_sample_preset(
-        &mut self,
-        expected_map: &Path,
-        id: &str,
-        targets: Vec<ApplyTarget>,
-    ) -> Result<(), String> {
+    pub(crate) fn request_apply_sample_preset(&mut self, expected_map: &Path, id: &str, targets: Vec<ApplyTarget>) -> Result<(), String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before applying a sample preset.".into());
         }
@@ -220,14 +205,8 @@ impl Application {
 
     /// Reads drum file `path` on the worker, keeping its samples as a preset; `DrumView` takes
     /// the map with [`Self::take_finished_drum_import`].
-    pub(crate) fn request_drum_import(
-        &mut self,
-        expected_map: &Path,
-        path: &Path,
-        into_library: bool,
-    ) -> Result<(), String> {
-        let (data_root, expected_map, path) =
-            (self.data_root.clone(), expected_map.to_path_buf(), path.to_path_buf());
+    pub(crate) fn request_drum_import(&mut self, expected_map: &Path, path: &Path, into_library: bool) -> Result<(), String> {
+        let (data_root, expected_map, path) = (self.data_root.clone(), expected_map.to_path_buf(), path.to_path_buf());
         self.spawn_preset_job(move || {
             let result = drum_sample_presets::import_drum_file(&data_root, &path);
             let presets = drum_sample_presets::list(&data_root);
@@ -237,10 +216,7 @@ impl Application {
 
     /// Runs a preset write (`job`: Save as, Delete) on the worker, then lists the presets again;
     /// its status line is [`Self::take_sample_preset_result`].
-    pub(crate) fn request_preset_write(
-        &mut self,
-        job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static,
-    ) -> Result<(), String> {
+    pub(crate) fn request_preset_write(&mut self, job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static) -> Result<(), String> {
         let data_root = self.data_root.clone();
         self.spawn_preset_job(move || {
             let result = job(&data_root);
@@ -291,12 +267,7 @@ impl Application {
     /// Replaces each staged row's lanes in one undo step: every lane merged into its drum row, by
     /// the app's drum row groups, else by `apply_groups` (the Drums view is off). A row that fails
     /// is named and skipped.
-    fn finish_apply(
-        &mut self,
-        token: &MapToken,
-        rows: StagedRows,
-        apply_groups: Option<DrumRowGroups>,
-    ) -> Result<String, String> {
+    fn finish_apply(&mut self, token: &MapToken, rows: StagedRows, apply_groups: Option<DrumRowGroups>) -> Result<String, String> {
         if self.map_token().as_ref() != Some(token) || self.busy || self.is_stroke_open() {
             return Err(STALE.into());
         }

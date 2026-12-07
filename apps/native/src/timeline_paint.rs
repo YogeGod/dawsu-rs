@@ -131,36 +131,18 @@ pub fn paint_waveform_lod(
         if a >= bins.len() {
             break;
         }
-        let b = (((t0 + ms_per_px) * bins_per_ms).ceil() as usize)
-            .max(a + 1)
-            .min(bins.len());
+        let b = (((t0 + ms_per_px) * bins_per_ms).ceil() as usize).max(a + 1).min(bins.len());
         let Some(c) = mipmap.column_range(bins, a, b, height) else {
             continue;
         };
         let x = time_left + column as f32;
-        push_quad(
-            &mut mesh,
-            Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))),
-            c.colour,
-        );
+        push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), c.colour);
         if c.rms_l + c.rms_r >= 1.5 {
-            push_quad(
-                &mut mesh,
-                Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)),
-                rms_color,
-            );
+            push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)), rms_color);
         }
         if c.clipped {
-            push_quad(
-                &mut mesh,
-                Rect::from_min_size(Pos2::new(x, (mid - c.peak_l).max(song_row.top())), egui::vec2(1.0, 2.0)),
-                clip_red,
-            );
-            push_quad(
-                &mut mesh,
-                Rect::from_min_size(Pos2::new(x, (mid + c.peak_r - 2.0).min(song_row.bottom() - 2.0)), egui::vec2(1.0, 2.0)),
-                clip_red,
-            );
+            push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, (mid - c.peak_l).max(song_row.top())), egui::vec2(1.0, 2.0)), clip_red);
+            push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, (mid + c.peak_r - 2.0).min(song_row.bottom() - 2.0)), egui::vec2(1.0, 2.0)), clip_red);
         }
     }
     if !mesh.vertices.is_empty() {

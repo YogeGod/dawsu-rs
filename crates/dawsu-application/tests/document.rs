@@ -4,11 +4,7 @@ use dawsu_test_support::Scratch;
 
 const MAP: &[u8] = b"osu file format v14\r\n// untouched comment\r\n[General]\r\nMode:0\r\n[Metadata]\r\nTitle:Test\r\nVersion:Hard\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
 fn clap() -> SampleIdentity {
-    SampleIdentity::Standard {
-        set: SampleSet::Normal,
-        sound: Sound::Hit(Hitsound::Clap),
-        index: CustomIndex::new(0),
-    }
+    SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
 }
 #[test]
 fn copied_map_edit_save_reopen_keeps_untouched_bytes_and_history() {
@@ -77,30 +73,14 @@ fn mixes_different_sets_and_indexes_when_saving_a_circle() {
     sample(&normal, &[8192, 0, 4096]);
     sample(&clap, &[0, 8192]);
     // The circle already uses the numbered hitnormal. At 50%, both layers should be audible.
-    let original = String::from_utf8(MAP.to_vec())
-        .unwrap()
-        .replace("0:0:0:0:", "1:0:2:50:");
+    let original = String::from_utf8(MAP.to_vec()).unwrap().replace("0:0:0:0:", "1:0:2:50:");
     std::fs::write(&path, &original).unwrap();
     let mut d = Document::read(&path).unwrap();
-    d.composer.add(
-        1000.0,
-        SampleIdentity::Standard {
-            set: SampleSet::Soft,
-            sound: Sound::Hit(Hitsound::Clap),
-            index: CustomIndex::new(3),
-        },
-        50,
-        5.0,
-    );
+    d.composer.add(1000.0, SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(3) }, 50, 5.0);
     let initial_files = || std::fs::read_dir(&root).unwrap().count();
     assert_eq!(initial_files(), 3);
     std::fs::write(&path, "external edit").unwrap();
-    assert!(
-        save_document(&d, backups.clone())
-            .err()
-            .unwrap()
-            .contains("changed on disk")
-    );
+    assert!(save_document(&d, backups.clone()).err().unwrap().contains("changed on disk"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "external edit");
     assert_eq!(initial_files(), 3);
 
@@ -133,23 +113,10 @@ fn mixes_different_sets_and_indexes_when_saving_a_circle() {
     assert_frames(&root.join("normal-hitnormal4.wav"), &[0.25, 0.0, 0.125]);
     assert_frames(&root.join("soft-hitclap4.wav"), &[0.0, 0.25]);
     let bytes = std::fs::read(&path).unwrap();
-    let expected = original.replace(
-        "256,192,1000,1,0,1:0:2:50:",
-        "256,192,1000,1,8,1:2:4:50:",
-    );
+    let expected = original.replace("256,192,1000,1,0,1:0:2:50:", "256,192,1000,1,8,1:2:4:50:");
     assert_eq!(bytes, expected.as_bytes());
-    let backup_dir = std::fs::read_dir(&backups)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
-    let backup = std::fs::read_dir(backup_dir)
-        .unwrap()
-        .next()
-        .unwrap()
-        .unwrap()
-        .path();
+    let backup_dir = std::fs::read_dir(&backups).unwrap().next().unwrap().unwrap().path();
+    let backup = std::fs::read_dir(backup_dir).unwrap().next().unwrap().unwrap().path();
     assert_eq!(std::fs::read_to_string(backup).unwrap(), original);
     d.file = saved.file;
     d.composer.mark_saved();
@@ -171,9 +138,7 @@ fn mixes_slider_tail_with_reserved_indexes_and_checked_green_lines() {
     let backups = scratch.path("backups");
     let slider = "256,192,1000,2,0,L|396:192,1,140,0|0,1:0|1:0,1:0:0:0:";
     let neighbor = "256,192,2000,1,0,1:0:2:70:";
-    let header = String::from_utf8(MAP.to_vec()).unwrap()
-        .replace("0,500,4,1,0,100,1,0", "0,500,4,1,2,50,1,0")
-        .replace("256,192,1000,1,0,0:0:0:0:\r\n", "");
+    let header = String::from_utf8(MAP.to_vec()).unwrap().replace("0,500,4,1,0,100,1,0", "0,500,4,1,2,50,1,0").replace("256,192,1000,1,0,0:0:0:0:\r\n", "");
     let old = format!("{header}{slider}\r\n{neighbor}\r\n");
     let sibling_bytes = format!("{header}256,192,3000,1,0,1:0:4:100:\r\n");
     std::fs::write(&path, &old).unwrap();
@@ -186,11 +151,7 @@ fn mixes_slider_tail_with_reserved_indexes_and_checked_green_lines() {
     let clap_bytes = std::fs::read(&original_clap).unwrap();
     let generated = root.join("normal-hitnormal5.wav");
     let mut d = Document::read(&path).unwrap();
-    let add = SampleIdentity::Standard {
-        set: SampleSet::Soft,
-        sound: Sound::Hit(Hitsound::Clap),
-        index: CustomIndex::new(3),
-    };
+    let add = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(3) };
     d.composer.add(1500.0, add, 50, 1.0);
     std::fs::write(&backups, "cannot use this as a directory").unwrap();
     assert!(save_document(&d, backups.clone()).is_err());
@@ -248,9 +209,7 @@ fn mapset(scratch: &Scratch, objects: &str, timing: &str, samples: &[(&str, &[i1
     let root = scratch.path("mapset");
     std::fs::create_dir(&root).unwrap();
     let path = root.join("test.osu");
-    let text = String::from_utf8(MAP.to_vec()).unwrap()
-        .replace("0,500,4,1,0,100,1,0", timing)
-        .replace("256,192,1000,1,0,0:0:0:0:\r\n", objects);
+    let text = String::from_utf8(MAP.to_vec()).unwrap().replace("0,500,4,1,0,100,1,0", timing).replace("256,192,1000,1,0,0:0:0:0:\r\n", objects);
     std::fs::write(&path, text).unwrap();
     for (name, data) in samples {
         sample(&root.join(name), data);
@@ -283,18 +242,24 @@ fn resave_unchanged(path: &std::path::Path, backups: std::path::PathBuf) {
 #[test]
 fn save_keeps_the_hitnormal_and_merges_the_finishes_into_one_file() {
     let scratch = Scratch::new("application-save-roles");
-    let (root, path) = mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[
-        ("normal-hitnormal2.wav", &[8192, 0, 4096]),
-        ("drum-hitfinish3.wav", &[0, 8192]),
-        ("soft-hitfinish4.wav", &[4096]),
-    ]);
+    let (root, path) = mapset(
+        &scratch,
+        "256,192,1000,1,0,1:0:2:80:\r\n",
+        "0,500,4,1,0,100,1,0",
+        &[("normal-hitnormal2.wav", &[8192, 0, 4096]), ("drum-hitfinish3.wav", &[0, 8192]), ("soft-hitfinish4.wav", &[4096])],
+    );
     let before = file_names(&root);
     let mut d = Document::read(&path).unwrap();
-    set_hits(&mut d, 1000.0, 80, vec![
-        (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-        (std_lane(SampleSet::Drum, Hitsound::Finish, 3), 80),
-        (std_lane(SampleSet::Soft, Hitsound::Finish, 4), 80),
-    ]);
+    set_hits(
+        &mut d,
+        1000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Finish, 3), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Finish, 4), 80),
+        ],
+    );
     let saved = save_document(&d, scratch.path("backups")).unwrap();
     assert!(saved.problems.is_empty());
     let after = file_names(&root);
@@ -314,11 +279,16 @@ fn save_keeps_the_hitnormal_and_merges_the_finishes_into_one_file() {
     // Drawing the same sounds again and saving reuses index 5: same line, no new files.
     let bytes = std::fs::read(&path).unwrap();
     let mut again = Document::read(&path).unwrap();
-    set_hits(&mut again, 1000.0, 80, vec![
-        (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-        (std_lane(SampleSet::Drum, Hitsound::Finish, 3), 80),
-        (std_lane(SampleSet::Soft, Hitsound::Finish, 4), 80),
-    ]);
+    set_hits(
+        &mut again,
+        1000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Finish, 3), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Finish, 4), 80),
+        ],
+    );
     save_document(&again, scratch.path("backups")).unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     assert_eq!(file_names(&root), after);
@@ -327,15 +297,14 @@ fn save_keeps_the_hitnormal_and_merges_the_finishes_into_one_file() {
 #[test]
 fn save_mixes_two_hitnormals_into_one_hitnormal_file() {
     let scratch = Scratch::new("application-save-two-normals");
-    let (root, path) = mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[
-        ("normal-hitnormal2.wav", &[8192, 0]),
-        ("soft-hitnormal3.wav", &[0, 8192]),
-    ]);
+    let (root, path) = mapset(
+        &scratch,
+        "256,192,1000,1,0,1:0:2:80:\r\n",
+        "0,500,4,1,0,100,1,0",
+        &[("normal-hitnormal2.wav", &[8192, 0]), ("soft-hitnormal3.wav", &[0, 8192])],
+    );
     let mut d = Document::read(&path).unwrap();
-    set_hits(&mut d, 1000.0, 80, vec![
-        (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-        (std_lane(SampleSet::Soft, Hitsound::Normal, 3), 80),
-    ]);
+    set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80), (std_lane(SampleSet::Soft, Hitsound::Normal, 3), 80)]);
     save_document(&d, scratch.path("backups")).unwrap();
     assert_eq!(file_names(&root), ["normal-hitnormal2.wav", "soft-hitnormal3.wav", "soft-hitnormal4.wav", "test.osu"]);
     assert_frames(&root.join("soft-hitnormal4.wav"), &[0.25, 0.25]);
@@ -350,11 +319,12 @@ fn save_mixes_two_hitnormals_into_one_hitnormal_file() {
 fn moments_with_the_same_files_share_one_index() {
     let scratch = Scratch::new("application-save-role-reuse");
     let objects = "256,192,1000,1,0,1:0:2:80:\r\n256,192,2000,1,0,1:0:2:100:\r\n256,192,3000,1,0,1:0:2:80:\r\n256,192,4000,1,0,1:0:2:80:\r\n";
-    let (root, path) = mapset(&scratch, objects, "0,500,4,1,0,100,1,0", &[
-        ("normal-hitnormal2.wav", &[8192]),
-        ("drum-hitfinish3.wav", &[16384]),
-        ("drum-hitwhistle3.wav", &[4096]),
-    ]);
+    let (root, path) = mapset(
+        &scratch,
+        objects,
+        "0,500,4,1,0,100,1,0",
+        &[("normal-hitnormal2.wav", &[8192]), ("drum-hitfinish3.wav", &[16384]), ("drum-hitwhistle3.wav", &[4096])],
+    );
     let mut d = Document::read(&path).unwrap();
     let normal = std_lane(SampleSet::Normal, Hitsound::Normal, 2);
     let finish = std_lane(SampleSet::Drum, Hitsound::Finish, 3);
@@ -365,10 +335,19 @@ fn moments_with_the_same_files_share_one_index() {
     // A moment osu! can hold is written on its object, with no file.
     set_hits(&mut d, 4000.0, 80, vec![(normal.clone(), 80), (std_lane(SampleSet::Drum, Hitsound::Finish, 2), 80)]);
     save_document(&d, scratch.path("backups")).unwrap();
-    assert_eq!(file_names(&root), [
-        "drum-hitfinish3.wav", "drum-hitfinish4.wav", "drum-hitwhistle3.wav", "drum-hitwhistle5.wav",
-        "normal-hitnormal2.wav", "normal-hitnormal4.wav", "normal-hitnormal5.wav", "test.osu",
-    ]);
+    assert_eq!(
+        file_names(&root),
+        [
+            "drum-hitfinish3.wav",
+            "drum-hitfinish4.wav",
+            "drum-hitwhistle3.wav",
+            "drum-hitwhistle5.wav",
+            "normal-hitnormal2.wav",
+            "normal-hitnormal4.wav",
+            "normal-hitnormal5.wav",
+            "test.osu",
+        ]
+    );
     let text = std::fs::read_to_string(&path).unwrap();
     for line in ["256,192,1000,1,4,1:3:4:80:", "256,192,2000,1,4,1:3:4:100:", "256,192,3000,1,2,1:3:5:80:", "256,192,4000,1,4,1:3:2:80:"] {
         assert!(text.contains(&format!("{line}\r\n")), "{line} in {text}");
@@ -388,15 +367,9 @@ fn moments_with_the_same_files_share_one_index() {
 fn a_slider_head_merges_per_role_through_a_green_line() {
     let scratch = Scratch::new("application-save-role-slider");
     let slider = "256,192,1000,2,0,L|396:192,1,140,0|0,1:0|1:0,1:0:0:0:\r\n";
-    let (root, path) = mapset(&scratch, slider, "0,500,4,1,2,50,1,0", &[
-        ("normal-hitnormal2.wav", &[8192]),
-        ("soft-hitclap3.wav", &[4096]),
-    ]);
+    let (root, path) = mapset(&scratch, slider, "0,500,4,1,2,50,1,0", &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[4096])]);
     let mut d = Document::read(&path).unwrap();
-    set_hits(&mut d, 1000.0, 50, vec![
-        (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 50),
-        (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 50),
-    ]);
+    set_hits(&mut d, 1000.0, 50, vec![(std_lane(SampleSet::Normal, Hitsound::Normal, 2), 50), (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 50)]);
     let saved = save_document(&d, scratch.path("backups")).unwrap();
     assert!(saved.problems.is_empty());
     assert_eq!(file_names(&root), ["normal-hitnormal2.wav", "normal-hitnormal4.wav", "soft-hitclap3.wav", "soft-hitclap4.wav", "test.osu"]);
@@ -414,10 +387,7 @@ fn a_slider_head_merges_per_role_through_a_green_line() {
 fn a_clap_only_merge_writes_no_hitnormal_and_avoids_an_index_with_one() {
     let scratch = Scratch::new("application-save-no-hitnormal");
     let objects = "256,192,1000,1,0,1:0:0:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n";
-    let (root, path) = mapset(&scratch, objects, "0,500,4,1,0,100,1,0", &[
-        ("drum-hitclap3.wav", &[8192]),
-        ("soft-hitclap4.wav", &[4096]),
-    ]);
+    let (root, path) = mapset(&scratch, objects, "0,500,4,1,0,100,1,0", &[("drum-hitclap3.wav", &[8192]), ("soft-hitclap4.wav", &[4096])]);
     let claps = || vec![(std_lane(SampleSet::Drum, Hitsound::Clap, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 4), 80)];
     let mut d = Document::read(&path).unwrap();
     set_hits(&mut d, 1000.0, 80, claps());
@@ -456,18 +426,24 @@ fn sample_at(path: &std::path::Path, rate: u32, data: &[i16]) -> Vec<u8> {
 #[test]
 fn a_merged_file_that_would_clip_raises_the_object_volume_instead() {
     let scratch = Scratch::new("application-save-role-headroom");
-    let (root, path) = mapset(&scratch, "256,192,1000,1,0,1:0:2:50:\r\n", "0,500,4,1,0,100,1,0", &[
-        ("normal-hitnormal2.wav", &[8192]),
-        ("soft-hitclap3.wav", &[24576]),
-        ("drum-hitclap4.wav", &[24576]),
-    ]);
+    let (root, path) = mapset(
+        &scratch,
+        "256,192,1000,1,0,1:0:2:50:\r\n",
+        "0,500,4,1,0,100,1,0",
+        &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[24576]), ("drum-hitclap4.wav", &[24576])],
+    );
     let mut d = Document::read(&path).unwrap();
     // Two claps at 0.75 and 50% each: 0.75 in the editor, 1.5 in one file at 50%.
-    set_hits(&mut d, 1000.0, 50, vec![
-        (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 50),
-        (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 50),
-        (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 50),
-    ]);
+    set_hits(
+        &mut d,
+        1000.0,
+        50,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 50),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 50),
+            (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 50),
+        ],
+    );
     save_document(&d, scratch.path("backups")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("256,192,1000,1,8,1:2:5:75:\r\n"), "{text}");
@@ -479,17 +455,23 @@ fn a_merged_file_that_would_clip_raises_the_object_volume_instead() {
 #[test]
 fn a_merge_that_clips_even_at_full_volume_clips_in_its_file() {
     let scratch = Scratch::new("application-save-role-clip");
-    let (root, path) = mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[
-        ("normal-hitnormal2.wav", &[8192]),
-        ("soft-hitclap3.wav", &[24576]),
-        ("drum-hitclap4.wav", &[24576]),
-    ]);
+    let (root, path) = mapset(
+        &scratch,
+        "256,192,1000,1,0,1:0:2:80:\r\n",
+        "0,500,4,1,0,100,1,0",
+        &[("normal-hitnormal2.wav", &[8192]), ("soft-hitclap3.wav", &[24576]), ("drum-hitclap4.wav", &[24576])],
+    );
     let mut d = Document::read(&path).unwrap();
-    set_hits(&mut d, 1000.0, 80, vec![
-        (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-        (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 80),
-        (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 80),
-    ]);
+    set_hits(
+        &mut d,
+        1000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 80),
+        ],
+    );
     save_document(&d, scratch.path("backups")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("256,192,1000,1,8,1:2:5:100:\r\n"), "{text}");
@@ -500,17 +482,20 @@ fn a_merge_that_clips_even_at_full_volume_clips_in_its_file() {
 #[test]
 fn a_role_file_with_one_sound_at_full_gain_is_its_source_unchanged() {
     let scratch = Scratch::new("application-save-role-copy");
-    let (root, path) = mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[
-        ("soft-hitclap3.wav", &[4096]),
-        ("drum-hitclap4.wav", &[4096]),
-    ]);
+    let (root, path) =
+        mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[("soft-hitclap3.wav", &[4096]), ("drum-hitclap4.wav", &[4096])]);
     let source = sample_at(&root.join("normal-hitnormal2.wav"), 44_100, &[8192, -8192, 4096]);
     let mut d = Document::read(&path).unwrap();
-    set_hits(&mut d, 1000.0, 80, vec![
-        (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
-        (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 80),
-        (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 80),
-    ]);
+    set_hits(
+        &mut d,
+        1000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 2), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 3), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Clap, 4), 80),
+        ],
+    );
     save_document(&d, scratch.path("backups")).unwrap();
     assert_eq!(std::fs::read(root.join("normal-hitnormal5.wav")).unwrap(), source);
     assert_eq!(dawsu_audio::decode(&root.join("soft-hitclap5.wav")).unwrap().sample_rate, 48000);
@@ -519,16 +504,14 @@ fn a_role_file_with_one_sound_at_full_gain_is_its_source_unchanged() {
 #[test]
 fn a_moment_whose_hitnormal_was_a_sample_file_keeps_the_timing_line_s_set() {
     let scratch = Scratch::new("application-save-role-file-normal");
-    let (root, path) = mapset(&scratch, "256,192,1000,1,0,0:0:0:80:kick.wav\r\n", "0,500,4,2,0,100,1,0", &[
-        ("kick.wav", &[100]),
-        ("drum-hitclap3.wav", &[4096]),
-        ("soft-hitclap4.wav", &[4096]),
-    ]);
+    let (root, path) = mapset(
+        &scratch,
+        "256,192,1000,1,0,0:0:0:80:kick.wav\r\n",
+        "0,500,4,2,0,100,1,0",
+        &[("kick.wav", &[100]), ("drum-hitclap3.wav", &[4096]), ("soft-hitclap4.wav", &[4096])],
+    );
     let mut d = Document::read(&path).unwrap();
-    set_hits(&mut d, 1000.0, 80, vec![
-        (std_lane(SampleSet::Drum, Hitsound::Clap, 3), 80),
-        (std_lane(SampleSet::Soft, Hitsound::Clap, 4), 80),
-    ]);
+    set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Drum, Hitsound::Clap, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 4), 80)]);
     save_document(&d, scratch.path("backups")).unwrap();
     // The soft section's hitnormal plays from the skin; no set is invented.
     let text = std::fs::read_to_string(&path).unwrap();
@@ -542,9 +525,7 @@ fn a_moment_whose_hitnormal_was_a_sample_file_keeps_the_timing_line_s_set() {
 fn an_old_fused_mix_is_kept_as_it_is_when_saving_again() {
     let scratch = Scratch::new("application-save-old-mix");
     let old = "256,192,1000,1,0,1:0:2:100:dawsu-mix-0123-1.wav";
-    let (root, path) = mapset(&scratch, &format!("{old}\r\n256,192,2000,1,0,1:0:0:80:\r\n"), "0,500,4,1,0,100,1,0", &[
-        ("dawsu-mix-0123-1.wav", &[8192]),
-    ]);
+    let (root, path) = mapset(&scratch, &format!("{old}\r\n256,192,2000,1,0,1:0:0:80:\r\n"), "0,500,4,1,0,100,1,0", &[("dawsu-mix-0123-1.wav", &[8192])]);
     let mut d = Document::read(&path).unwrap();
     d.composer.add(2000.0, clap(), 80, 5.0);
     save_document(&d, scratch.path("backups")).unwrap();
@@ -560,10 +541,8 @@ fn an_old_fused_mix_is_kept_as_it_is_when_saving_again() {
 /// Without an editor project nothing can keep the left-out moment, so Save stops and names it.
 fn without_a_project_a_slider_sound_on_a_hit_stops_save() {
     let scratch = Scratch::new("application-save-role-slider-sound");
-    let (root, path) = mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[
-        ("normal-hitnormal2.wav", &[8192]),
-        ("soft-sliderslide3.wav", &[4096]),
-    ]);
+    let (root, path) =
+        mapset(&scratch, "256,192,1000,1,0,1:0:2:80:\r\n", "0,500,4,1,0,100,1,0", &[("normal-hitnormal2.wav", &[8192]), ("soft-sliderslide3.wav", &[4096])]);
     let before = std::fs::read(&path).unwrap();
     let mut d = Document::read(&path).unwrap();
     let slide = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(dawsu_foundation::SliderSound::Slide), index: CustomIndex::new(3) };

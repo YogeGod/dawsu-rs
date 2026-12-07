@@ -11,11 +11,25 @@ use std::time::Instant;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MidiInputEvent {
-    NoteOn { channel: u8, pitch: u8, velocity: u8 },
-    NoteOff { channel: u8, pitch: u8 },
-    ControlChange { channel: u8, controller: u8, value: u8 },
+    NoteOn {
+        channel: u8,
+        pitch: u8,
+        velocity: u8,
+    },
+    NoteOff {
+        channel: u8,
+        pitch: u8,
+    },
+    ControlChange {
+        channel: u8,
+        controller: u8,
+        value: u8,
+    },
     /// Signed 14-bit pitch bend value in `-8192..=8191` (`0` is center).
-    PitchBend { channel: u8, value: i16 },
+    PitchBend {
+        channel: u8,
+        value: i16,
+    },
 }
 
 /// A decoded MIDI event paired with its monotonic capture timestamp (`Instant::now()`).
@@ -41,10 +55,7 @@ pub fn decode_midi_bytes(msg: &[u8]) -> Option<MidiInputEvent> {
             if msg.len() < 3 {
                 return None;
             }
-            Some(MidiInputEvent::NoteOff {
-                channel,
-                pitch: msg[1] & 0x7F,
-            })
+            Some(MidiInputEvent::NoteOff { channel, pitch: msg[1] & 0x7F })
         }
         0x90 => {
             if msg.len() < 3 {
@@ -52,25 +63,13 @@ pub fn decode_midi_bytes(msg: &[u8]) -> Option<MidiInputEvent> {
             }
             let pitch = msg[1] & 0x7F;
             let velocity = msg[2] & 0x7F;
-            if velocity == 0 {
-                Some(MidiInputEvent::NoteOff { channel, pitch })
-            } else {
-                Some(MidiInputEvent::NoteOn {
-                    channel,
-                    pitch,
-                    velocity,
-                })
-            }
+            if velocity == 0 { Some(MidiInputEvent::NoteOff { channel, pitch }) } else { Some(MidiInputEvent::NoteOn { channel, pitch, velocity }) }
         }
         0xB0 => {
             if msg.len() < 3 {
                 return None;
             }
-            Some(MidiInputEvent::ControlChange {
-                channel,
-                controller: msg[1] & 0x7F,
-                value: msg[2] & 0x7F,
-            })
+            Some(MidiInputEvent::ControlChange { channel, controller: msg[1] & 0x7F, value: msg[2] & 0x7F })
         }
         0xE0 => {
             if msg.len() < 3 {
@@ -79,10 +78,7 @@ pub fn decode_midi_bytes(msg: &[u8]) -> Option<MidiInputEvent> {
             let lsb = (msg[1] & 0x7F) as i16;
             let msb = (msg[2] & 0x7F) as i16;
             let raw = lsb | (msb << 7);
-            Some(MidiInputEvent::PitchBend {
-                channel,
-                value: raw - 8192,
-            })
+            Some(MidiInputEvent::PitchBend { channel, value: raw - 8192 })
         }
         _ => None,
     }
@@ -95,11 +91,7 @@ pub fn list_midi_input_ports() -> Vec<String> {
     let Ok(midi_in) = midir::MidiInput::new("dawsu-scan") else {
         return Vec::new();
     };
-    midi_in
-        .ports()
-        .iter()
-        .filter_map(|port| midi_in.port_name(port).ok())
-        .collect()
+    midi_in.ports().iter().filter_map(|port| midi_in.port_name(port).ok()).collect()
 }
 
 /// Manages one or more live MIDI input connections and forwards decoded events.
@@ -113,9 +105,7 @@ pub struct MidiInputRouter {
 impl MidiInputRouter {
     /// Creates an empty router with no active connections.
     pub fn new() -> Self {
-        Self {
-            connections: Vec::new(),
-        }
+        Self { connections: Vec::new() }
     }
 
     /// Number of currently open MIDI input connections.
@@ -134,8 +124,7 @@ impl MidiInputRouter {
     where
         F: Fn(TimestampedMidiEvent) + Send + 'static,
     {
-        let midi_in = midir::MidiInput::new("dawsu-in")
-            .map_err(|e| format!("Could not initialize MIDI input: {e}"))?;
+        let midi_in = midir::MidiInput::new("dawsu-in").map_err(|e| format!("Could not initialize MIDI input: {e}"))?;
         let ports = midi_in.ports();
         let port = ports
             .iter()
@@ -186,32 +175,21 @@ impl MidiInputRouter {
     }
 
     /// Connects to a specific MIDI input port and sends decoded timestamped events to `tx`.
-    pub fn connect_port_timestamped_channel(
-        &mut self,
-        port_name: &str,
-        tx: mpsc::Sender<TimestampedMidiEvent>,
-    ) -> Result<(), String> {
+    pub fn connect_port_timestamped_channel(&mut self, port_name: &str, tx: mpsc::Sender<TimestampedMidiEvent>) -> Result<(), String> {
         self.connect_port_timestamped(port_name, move |ev| {
             let _ = tx.send(ev);
         })
     }
 
     /// Connects to a specific MIDI input port and sends decoded events to `tx`.
-    pub fn connect_port_channel(
-        &mut self,
-        port_name: &str,
-        tx: mpsc::Sender<MidiInputEvent>,
-    ) -> Result<(), String> {
+    pub fn connect_port_channel(&mut self, port_name: &str, tx: mpsc::Sender<MidiInputEvent>) -> Result<(), String> {
         self.connect_port(port_name, move |ev| {
             let _ = tx.send(ev);
         })
     }
 
     /// Connects to all available MIDI input ports and sends decoded events to `tx`.
-    pub fn connect_all_channel(
-        &mut self,
-        tx: mpsc::Sender<MidiInputEvent>,
-    ) -> Result<usize, String> {
+    pub fn connect_all_channel(&mut self, tx: mpsc::Sender<MidiInputEvent>) -> Result<usize, String> {
         let names = list_midi_input_ports();
         let mut connected = 0;
         for name in names {
@@ -241,76 +219,32 @@ mod tests {
 
     #[test]
     fn decodes_note_on() {
-        assert_eq!(
-            decode_midi_bytes(&[0x99, 36, 110]),
-            Some(MidiInputEvent::NoteOn {
-                channel: 9,
-                pitch: 36,
-                velocity: 110,
-            })
-        );
+        assert_eq!(decode_midi_bytes(&[0x99, 36, 110]), Some(MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 110 }));
     }
 
     #[test]
     fn normalizes_note_on_velocity_zero_to_note_off() {
-        assert_eq!(
-            decode_midi_bytes(&[0x90, 60, 0]),
-            Some(MidiInputEvent::NoteOff {
-                channel: 0,
-                pitch: 60,
-            })
-        );
+        assert_eq!(decode_midi_bytes(&[0x90, 60, 0]), Some(MidiInputEvent::NoteOff { channel: 0, pitch: 60 }));
     }
 
     #[test]
     fn decodes_note_off() {
-        assert_eq!(
-            decode_midi_bytes(&[0x82, 48, 64]),
-            Some(MidiInputEvent::NoteOff {
-                channel: 2,
-                pitch: 48,
-            })
-        );
+        assert_eq!(decode_midi_bytes(&[0x82, 48, 64]), Some(MidiInputEvent::NoteOff { channel: 2, pitch: 48 }));
     }
 
     #[test]
     fn decodes_control_change() {
-        assert_eq!(
-            decode_midi_bytes(&[0xB0, 64, 127]),
-            Some(MidiInputEvent::ControlChange {
-                channel: 0,
-                controller: 64,
-                value: 127,
-            })
-        );
+        assert_eq!(decode_midi_bytes(&[0xB0, 64, 127]), Some(MidiInputEvent::ControlChange { channel: 0, controller: 64, value: 127 }));
     }
 
     #[test]
     fn decodes_pitch_bend() {
         // Center (0x2000 = 8192 -> 0)
-        assert_eq!(
-            decode_midi_bytes(&[0xE0, 0x00, 0x40]),
-            Some(MidiInputEvent::PitchBend {
-                channel: 0,
-                value: 0,
-            })
-        );
+        assert_eq!(decode_midi_bytes(&[0xE0, 0x00, 0x40]), Some(MidiInputEvent::PitchBend { channel: 0, value: 0 }));
         // Minimum (0x0000 -> -8192)
-        assert_eq!(
-            decode_midi_bytes(&[0xE3, 0x00, 0x00]),
-            Some(MidiInputEvent::PitchBend {
-                channel: 3,
-                value: -8192,
-            })
-        );
+        assert_eq!(decode_midi_bytes(&[0xE3, 0x00, 0x00]), Some(MidiInputEvent::PitchBend { channel: 3, value: -8192 }));
         // Maximum (0x3FFF = 16383 -> +8191)
-        assert_eq!(
-            decode_midi_bytes(&[0xE1, 0x7F, 0x7F]),
-            Some(MidiInputEvent::PitchBend {
-                channel: 1,
-                value: 8191,
-            })
-        );
+        assert_eq!(decode_midi_bytes(&[0xE1, 0x7F, 0x7F]), Some(MidiInputEvent::PitchBend { channel: 1, value: 8191 }));
     }
 
     #[test]

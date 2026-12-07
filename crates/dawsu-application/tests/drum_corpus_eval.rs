@@ -61,13 +61,6 @@ fn drum_corpus_read_only_parse_and_validate() {
         }
     }
 
-    eprintln!(
-        "drum_corpus_read_only_parse_and_validate: dawsudrum={dawsudrum_ok}, drm={drm_ok}, nka={nka_ok}, failures={}",
-        failures.len()
-    );
-    assert!(
-        failures.is_empty(),
-        "Drum corpus failures:\n{}",
-        failures.join("\n")
-    );
+    eprintln!("drum_corpus_read_only_parse_and_validate: dawsudrum={dawsudrum_ok}, drm={drm_ok}, nka={nka_ok}, failures={}", failures.len());
+    assert!(failures.is_empty(), "Drum corpus failures:\n{}", failures.join("\n"));
 }

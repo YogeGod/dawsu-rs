@@ -11,9 +11,9 @@
 //! `partition_point` and merges marks that land on the same pixel column of a lane.
 
 use super::view::{self, Mapping};
+use crate::theme::Palette;
 use dawsu_application::Application;
 use dawsu_application::mapset_overview::{DiffSummary, MapsetOverview, OverviewHit, RowStatus, Tier};
-use crate::theme::Palette;
 use eframe::egui::{self, Color32, Mesh, Rect, pos2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -342,8 +342,8 @@ pub(crate) fn mark_rows(hit: &OverviewHit, lanes: usize) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::view::View;
+    use super::*;
     use dawsu_application::mapset_overview::RowSource;
 
     fn hit(ms: f64, volume: u8, mask: u64) -> OverviewHit {
@@ -391,7 +391,10 @@ mod tests {
         at.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let x = |ms: f64| m.x_of(ms).round();
         let colour = |v: i32| crate::timeline::overview_colour(v);
-        assert_eq!(at, vec![(x(1000.0), 0, colour(30)), (x(3000.0), 1, colour(60)), (x(5000.0), 2, colour(90)), (x(7000.0), 0, colour(60)), (x(7000.0), 2, colour(60))]);
+        assert_eq!(
+            at,
+            vec![(x(1000.0), 0, colour(30)), (x(3000.0), 1, colour(60)), (x(5000.0), 2, colour(90)), (x(7000.0), 0, colour(60)), (x(7000.0), 2, colour(60))]
+        );
         // A 1x mark is a 1 px tick, 3 px tall.
         assert!(bars(&mesh).iter().all(|(r, _)| r.width() == 1.0 && r.height() == 3.0));
         // No lanes, no duration: nothing.
@@ -418,13 +421,12 @@ mod tests {
         let duration = 20_000.0;
         let columns = 300;
         // 14 lanes, so the 10-row cap spreads them; each lane first sounds at its own time.
-        let hits: Vec<OverviewHit> = (0..14u64)
-            .map(|lane| hit(500.0 + lane as f64 * 1000.0, 40 + lane as u8, 1 << lane))
-            .chain([hit(15_000.0, 80, 0b11_0000_0000_0101)])
-            .collect();
+        let hits: Vec<OverviewHit> =
+            (0..14u64).map(|lane| hit(500.0 + lane as f64 * 1000.0, 40 + lane as u8, 1 << lane)).chain([hit(15_000.0, 80, 0b11_0000_0000_0101)]).collect();
         let marks = row_marks(&hits);
         let col = |ms: f64| ((ms / duration * columns as f64) as usize).min(columns - 1);
-        let mut ours: Vec<(usize, usize)> = marks.lanes.iter().zip(&marks.rows).flat_map(|(lane, &row)| lane.iter().map(move |&(ms, _)| (col(ms), row))).collect();
+        let mut ours: Vec<(usize, usize)> =
+            marks.lanes.iter().zip(&marks.rows).flat_map(|(lane, &row)| lane.iter().map(move |&(ms, _)| (col(ms), row))).collect();
         let moments: Vec<(f64, i32, Vec<usize>)> = hits.iter().map(|h| (h.0, i32::from(h.1), h.lanes().collect())).collect();
         let dots = crate::timeline::overview_dots(&moments, duration, columns);
         let mut editor: Vec<(usize, usize)> = dots.iter().map(|&(c, r, _, _)| (c, r)).collect();
@@ -483,7 +485,11 @@ mod tests {
             let started = std::time::Instant::now();
             let meshes: Vec<(Mesh, usize)> = rows.iter().map(|marks| row_mesh(marks, INSIDE, &m, 1.0, zoom, GUIDE)).collect();
             let took = started.elapsed();
-            println!("6 rows x 2000 hits at {zoom}x: {:.3} ms, {} vertices", took.as_secs_f64() * 1000.0, meshes.iter().map(|(m, _)| m.vertices.len()).sum::<usize>());
+            println!(
+                "6 rows x 2000 hits at {zoom}x: {:.3} ms, {} vertices",
+                took.as_secs_f64() * 1000.0,
+                meshes.iter().map(|(m, _)| m.vertices.len()).sum::<usize>()
+            );
             for ((mesh, drawn), marks) in meshes.iter().zip(&rows) {
                 let visible: usize = marks.lanes.iter().map(|lane| lane.iter().filter(|h| h.0 >= start - 200.0 && h.0 <= end).count()).sum();
                 assert!(*drawn <= visible, "culled to the view: {drawn} of {visible}");
@@ -510,7 +516,10 @@ mod tests {
 
     /// Every built-in color scheme (`schemes.rs` presets), by id.
     fn presets() -> Vec<(&'static str, Palette)> {
-        crate::schemes::SCHEMES.iter().map(|(id, _, _)| (*id, crate::schemes::native_palette(&crate::schemes::ColorConfig { scheme: (*id).into(), rows: Default::default() }))).collect()
+        crate::schemes::SCHEMES
+            .iter()
+            .map(|(id, _, _)| (*id, crate::schemes::native_palette(&crate::schemes::ColorConfig { scheme: (*id).into(), rows: Default::default() })))
+            .collect()
     }
 
     /// Every volume mark color keeps 3:1 on every region fill it can sit on (WCAG 1.4.11), on every
@@ -518,7 +527,8 @@ mod tests {
     #[test]
     fn volume_marks_keep_3_to_1_on_every_region_fill() {
         for (id, p) in presets() {
-            let fills: Vec<(String, Color32)> = TIERS.iter().map(|&t| (format!("{t:?}"), region_colors(t, &p).0)).chain([("Master".to_string(), master_region_colors(&p).0)]).collect();
+            let fills: Vec<(String, Color32)> =
+                TIERS.iter().map(|&t| (format!("{t:?}"), region_colors(t, &p).0)).chain([("Master".to_string(), master_region_colors(&p).0)]).collect();
             for (name, fill) in &fills {
                 let worst = mark_colors().iter().map(|&mark| contrast(mark, *fill)).fold(f64::INFINITY, f64::min);
                 println!("{id:>9} {name:>10} fill {fill:?} worst mark {worst:.2}:1");

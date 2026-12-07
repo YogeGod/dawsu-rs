@@ -6,11 +6,9 @@ use crate::install::is_installed_copy;
 use crate::transport::curl_https_bytes;
 use crate::{CURRENT_VERSION, MAX_SHA256SUMS_BYTES};
 
-const LATEST_RELEASE_API_URL: &str =
-    "https://api.github.com/repos/YogeGod/dawsu-rs/releases/latest";
+const LATEST_RELEASE_API_URL: &str = "https://api.github.com/repos/YogeGod/dawsu-rs/releases/latest";
 /// Release list queried by pre-release builds (`/releases/latest` never returns pre-releases).
-const RELEASE_LIST_API_URL: &str =
-    "https://api.github.com/repos/YogeGod/dawsu-rs/releases?per_page=10";
+const RELEASE_LIST_API_URL: &str = "https://api.github.com/repos/YogeGod/dawsu-rs/releases?per_page=10";
 /// Maximum allowed release list response size (2 MiB).
 pub(super) const MAX_RELEASE_LIST_BYTES: u64 = 2 * 1024 * 1024;
 const RELEASE_ASSET_URL_PREFIX: &str = "https://github.com/YogeGod/dawsu-rs/releases/download/";
@@ -51,15 +49,13 @@ impl PartialOrd for PreId {
 
 impl Ord for SemVer {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.major, self.minor, self.patch)
-            .cmp(&(other.major, other.minor, other.patch))
-            .then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
-                (true, true) => Ordering::Equal,
-                // Stable release has higher precedence than a pre-release of the same core version.
-                (true, false) => Ordering::Greater,
-                (false, true) => Ordering::Less,
-                (false, false) => self.pre.cmp(&other.pre),
-            })
+        (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch)).then_with(|| match (self.pre.is_empty(), other.pre.is_empty()) {
+            (true, true) => Ordering::Equal,
+            // Stable release has higher precedence than a pre-release of the same core version.
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => self.pre.cmp(&other.pre),
+        })
     }
 }
 
@@ -72,10 +68,7 @@ impl PartialOrd for SemVer {
 /// Parses a semantic version string with optional leading `v`/`V`, pre-release, and build metadata.
 pub(super) fn parse_semver(raw: &str) -> Option<SemVer> {
     let trimmed = raw.trim();
-    let stripped = trimmed
-        .strip_prefix('v')
-        .or_else(|| trimmed.strip_prefix('V'))
-        .unwrap_or(trimmed);
+    let stripped = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
 
     // Strip `+build` metadata (ignored for version precedence).
     let without_build = stripped.split('+').next()?;
@@ -109,22 +102,13 @@ pub(super) fn parse_semver(raw: &str) -> Option<SemVer> {
         }
     }
 
-    Some(SemVer {
-        major,
-        minor,
-        patch,
-        pre,
-    })
+    Some(SemVer { major, minor, patch, pre })
 }
 
 /// Picks the GitHub Releases endpoint for the running build: a build whose own version has a
 /// pre-release part asks for the release list, a stable build keeps `/releases/latest`.
 pub(super) fn release_api_url(current: &str) -> &'static str {
-    if parse_semver(current).is_some_and(|v| !v.pre.is_empty()) {
-        RELEASE_LIST_API_URL
-    } else {
-        LATEST_RELEASE_API_URL
-    }
+    if parse_semver(current).is_some_and(|v| !v.pre.is_empty()) { RELEASE_LIST_API_URL } else { LATEST_RELEASE_API_URL }
 }
 
 /// Returns `true` when `candidate` is strictly newer than `current`.
@@ -193,25 +177,19 @@ struct GitHubAssetPayload {
 
 pub(super) fn require_https(url: &str, field: &str) -> Result<String, String> {
     let trimmed = url.trim();
-    if trimmed.starts_with("https://") {
-        Ok(trimmed.to_string())
-    } else {
-        Err(format!("Refusing non-HTTPS URL for {field}."))
-    }
+    if trimmed.starts_with("https://") { Ok(trimmed.to_string()) } else { Err(format!("Refusing non-HTTPS URL for {field}.")) }
 }
 
 /// Parses a GitHub Releases API JSON payload and matches installer, portable ZIP, and `SHA256SUMS.txt`.
 pub(super) fn parse_github_release(json_str: &str) -> Result<ParsedRelease, String> {
-    let payload: GitHubReleasePayload =
-        serde_json::from_str(json_str).map_err(|e| format!("Invalid release JSON: {e}"))?;
+    let payload: GitHubReleasePayload = serde_json::from_str(json_str).map_err(|e| format!("Invalid release JSON: {e}"))?;
     release_from_payload(payload)
 }
 
 /// Parses a GitHub `/releases` list and returns the highest-semver release that is not a draft
 /// and has a valid tag.
 pub(super) fn pick_newest_release(json_str: &str) -> Result<ParsedRelease, String> {
-    let payloads: Vec<GitHubReleasePayload> =
-        serde_json::from_str(json_str).map_err(|e| format!("Invalid release list JSON: {e}"))?;
+    let payloads: Vec<GitHubReleasePayload> = serde_json::from_str(json_str).map_err(|e| format!("Invalid release list JSON: {e}"))?;
     let newest = payloads
         .into_iter()
         .filter(|p| !p.draft)
@@ -227,11 +205,7 @@ fn release_from_payload(payload: GitHubReleasePayload) -> Result<ParsedRelease, 
     if parse_semver(&tag_name).is_none() {
         return Err(format!("Release tag '{tag_name}' is not a valid semver."));
     }
-    let version = tag_name
-        .strip_prefix('v')
-        .or_else(|| tag_name.strip_prefix('V'))
-        .unwrap_or(&tag_name)
-        .to_string();
+    let version = tag_name.strip_prefix('v').or_else(|| tag_name.strip_prefix('V')).unwrap_or(&tag_name).to_string();
     let release_url = require_https(&payload.html_url, "html_url")?;
     let notes = payload.body.unwrap_or_default().trim().to_string();
 
@@ -240,11 +214,7 @@ fn release_from_payload(payload: GitHubReleasePayload) -> Result<ParsedRelease, 
         let Ok(download_url) = require_https(&raw.browser_download_url, &raw.name) else {
             continue;
         };
-        assets.push(ReleaseAsset {
-            name: raw.name,
-            download_url,
-            size: raw.size,
-        });
+        assets.push(ReleaseAsset { name: raw.name, download_url, size: raw.size });
     }
 
     let sha256sums_url = assets
@@ -255,21 +225,9 @@ fn release_from_payload(payload: GitHubReleasePayload) -> Result<ParsedRelease, 
         })
         .map(|a| a.download_url.clone());
 
-    let (installer_url, portable_url) = select_platform_assets(
-        &assets,
-        platform_token(std::env::consts::OS, std::env::consts::ARCH),
-    );
+    let (installer_url, portable_url) = select_platform_assets(&assets, platform_token(std::env::consts::OS, std::env::consts::ARCH));
 
-    Ok(ParsedRelease {
-        tag_name,
-        version,
-        release_url,
-        notes,
-        installer_url,
-        portable_url,
-        sha256sums_url,
-        assets,
-    })
+    Ok(ParsedRelease { tag_name, version, release_url, notes, installer_url, portable_url, sha256sums_url, assets })
 }
 
 /// Release asset name token for a platform (`tools/package-release.ps1` names assets
@@ -284,10 +242,7 @@ pub(super) fn platform_token(os: &str, arch: &str) -> Option<&'static str> {
 
 /// Returns `(installer_url, portable_url)` for the assets that carry `token`. With no token,
 /// nothing matches, so the UI only offers the release page.
-pub(super) fn select_platform_assets(
-    assets: &[ReleaseAsset],
-    token: Option<&str>,
-) -> (Option<String>, Option<String>) {
+pub(super) fn select_platform_assets(assets: &[ReleaseAsset], token: Option<&str>) -> (Option<String>, Option<String>) {
     let Some(token) = token.filter(|t| !t.is_empty()) else {
         return (None, None);
     };
@@ -301,8 +256,7 @@ pub(super) fn select_platform_assets(
             })
             .map(|a| a.download_url.clone())
     };
-    let installer =
-        find(&|n| n.ends_with(".exe") && (n.contains("setup") || n.contains("installer")));
+    let installer = find(&|n| n.ends_with(".exe") && (n.contains("setup") || n.contains("installer")));
     let portable = find(&|n| n.ends_with(".zip") && n.contains("portable"));
     (installer, portable)
 }
@@ -310,20 +264,14 @@ pub(super) fn select_platform_assets(
 pub(super) fn require_release_asset_url(url: &str, field: &str) -> Result<String, String> {
     let trimmed = require_https(url, field)?;
     if !trimmed.starts_with(RELEASE_ASSET_URL_PREFIX) {
-        return Err(format!(
-            "Refusing {field} URL outside {RELEASE_ASSET_URL_PREFIX}."
-        ));
+        return Err(format!("Refusing {field} URL outside {RELEASE_ASSET_URL_PREFIX}."));
     }
     Ok(trimmed)
 }
 
 pub(super) fn validate_safe_filename(name: &str) -> Result<String, String> {
     let clean = name.trim();
-    if clean.is_empty()
-        || clean.contains(['/', '\\', ':', '\0'])
-        || clean.contains("..")
-        || clean.bytes().any(|b| b.is_ascii_control())
-    {
+    if clean.is_empty() || clean.contains(['/', '\\', ':', '\0']) || clean.contains("..") || clean.bytes().any(|b| b.is_ascii_control()) {
         return Err("Invalid installer filename.".into());
     }
     let mut comps = Path::new(clean).components();
@@ -334,8 +282,7 @@ pub(super) fn validate_safe_filename(name: &str) -> Result<String, String> {
 }
 
 pub(super) fn sanitize_semver_dir(version: &str) -> Result<String, String> {
-    let parsed =
-        parse_semver(version).ok_or_else(|| format!("Invalid update version '{version}'."))?;
+    let parsed = parse_semver(version).ok_or_else(|| format!("Invalid update version '{version}'."))?;
     let mut out = format!("{}.{}.{}", parsed.major, parsed.minor, parsed.patch);
     if !parsed.pre.is_empty() {
         out.push('-');
@@ -347,9 +294,7 @@ pub(super) fn sanitize_semver_dir(version: &str) -> Result<String, String> {
                 PreId::Numeric(n) => out.push_str(&n.to_string()),
                 PreId::Alpha(s) => {
                     if !s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-                        return Err(format!(
-                            "Invalid pre-release identifier in version '{version}'."
-                        ));
+                        return Err(format!("Invalid pre-release identifier in version '{version}'."));
                     }
                     out.push_str(s);
                 }
@@ -366,15 +311,9 @@ pub(super) fn asset_filename_from_url(url: &str) -> Option<String> {
 }
 
 /// Builds the UI-facing update check result from the current version and parsed release.
-pub(super) fn build_update_result(
-    current_version: &str,
-    release: ParsedRelease,
-) -> UpdateCheckResult {
+pub(super) fn build_update_result(current_version: &str, release: ParsedRelease) -> UpdateCheckResult {
     let update_available = is_newer_version(current_version, &release.version);
-    let installer_name = release
-        .installer_url
-        .as_deref()
-        .and_then(asset_filename_from_url);
+    let installer_name = release.installer_url.as_deref().and_then(asset_filename_from_url);
     UpdateCheckResult {
         current_version: current_version.to_string(),
         latest_version: release.version,
@@ -394,26 +333,10 @@ pub(super) fn build_update_result(
 pub fn check_latest_release_parsed() -> Result<(UpdateCheckResult, ParsedRelease), String> {
     let url = release_api_url(CURRENT_VERSION);
     let is_list = url == RELEASE_LIST_API_URL;
-    let max_bytes = if is_list {
-        MAX_RELEASE_LIST_BYTES
-    } else {
-        MAX_SHA256SUMS_BYTES
-    };
-    let stdout = curl_https_bytes(
-        url,
-        "GitHub Releases check",
-        true,
-        8,
-        max_bytes,
-        Some("application/vnd.github+json"),
-    )?;
-    let body = String::from_utf8(stdout)
-        .map_err(|e| format!("GitHub Releases returned non-UTF-8 response: {e}"))?;
-    let parsed = if is_list {
-        pick_newest_release(&body)?
-    } else {
-        parse_github_release(&body)?
-    };
+    let max_bytes = if is_list { MAX_RELEASE_LIST_BYTES } else { MAX_SHA256SUMS_BYTES };
+    let stdout = curl_https_bytes(url, "GitHub Releases check", true, 8, max_bytes, Some("application/vnd.github+json"))?;
+    let body = String::from_utf8(stdout).map_err(|e| format!("GitHub Releases returned non-UTF-8 response: {e}"))?;
+    let parsed = if is_list { pick_newest_release(&body)? } else { parse_github_release(&body)? };
     let result = build_update_result(CURRENT_VERSION, parsed.clone());
     Ok((result, parsed))
 }

@@ -4,8 +4,7 @@
 //! expected by `native/vst3-host/host.cpp` (Protocol v4).
 
 use crate::host::{
-    HostError, MAX_EVENTS, MAX_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION, SHM_FLAG_BYPASSED,
-    SHM_FLAG_HAS_AUDIO_IN, ShmBlock, ShmEvent, ShmProcessContext,
+    HostError, MAX_EVENTS, MAX_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION, SHM_FLAG_BYPASSED, SHM_FLAG_HAS_AUDIO_IN, ShmBlock, ShmEvent, ShmProcessContext,
 };
 
 #[cfg(windows)]
@@ -41,12 +40,7 @@ mod imp {
             dw_number_of_bytes_to_map: usize,
         ) -> *mut c_void;
         pub(super) fn UnmapViewOfFile(lp_base_address: *const c_void) -> i32;
-        fn CreateEventW(
-            lp_event_attributes: *mut c_void,
-            b_manual_reset: i32,
-            b_initial_state: i32,
-            lp_name: *const u16,
-        ) -> Handle;
+        fn CreateEventW(lp_event_attributes: *mut c_void, b_manual_reset: i32, b_initial_state: i32, lp_name: *const u16) -> Handle;
         pub(super) fn SetEvent(h_event: Handle) -> i32;
         pub(super) fn WaitForSingleObject(h_handle: Handle, dw_milliseconds: u32) -> u32;
         pub(super) fn CloseHandle(h_object: Handle) -> i32;
@@ -79,34 +73,19 @@ mod imp {
             let req_name = wide(&format!("Local\\{name}-req"));
             let done_name = wide(&format!("Local\\{name}-done"));
 
-            let mapping = unsafe {
-                CreateFileMappingW(
-                    INVALID_HANDLE_VALUE,
-                    null_mut(),
-                    PAGE_READWRITE,
-                    size_high,
-                    size_low,
-                    map_name.as_ptr(),
-                )
-            };
+            let mapping = unsafe { CreateFileMappingW(INVALID_HANDLE_VALUE, null_mut(), PAGE_READWRITE, size_high, size_low, map_name.as_ptr()) };
             if mapping.is_null() {
-                return Err(HostError::SpawnFailed(format!(
-                    "CreateFileMappingW failed for {name}"
-                )));
+                return Err(HostError::SpawnFailed(format!("CreateFileMappingW failed for {name}")));
             }
             if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
                 unsafe { CloseHandle(mapping) };
-                return Err(HostError::SpawnFailed(format!(
-                    "Shared memory mapping already exists for {name}"
-                )));
+                return Err(HostError::SpawnFailed(format!("Shared memory mapping already exists for {name}")));
             }
 
             let view = unsafe { MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size) };
             if view.is_null() {
                 unsafe { CloseHandle(mapping) };
-                return Err(HostError::SpawnFailed(format!(
-                    "MapViewOfFile failed for {name}"
-                )));
+                return Err(HostError::SpawnFailed(format!("MapViewOfFile failed for {name}")));
             }
 
             let req_event = unsafe { CreateEventW(null_mut(), 0, 0, req_name.as_ptr()) };
@@ -122,41 +101,20 @@ mod imp {
                     UnmapViewOfFile(view);
                     CloseHandle(mapping);
                 }
-                return Err(HostError::SpawnFailed(format!(
-                    "CreateEventW failed for {name}"
-                )));
+                return Err(HostError::SpawnFailed(format!("CreateEventW failed for {name}")));
             }
 
             let block = view.cast::<ShmBlock>();
-            let effective_sr = if sample_rate > 0.0 && sample_rate.is_finite() {
-                sample_rate
-            } else {
-                44_100.0
-            };
+            let effective_sr = if sample_rate > 0.0 && sample_rate.is_finite() { sample_rate } else { 44_100.0 };
             unsafe {
                 std::ptr::write_bytes(block, 0, 1);
                 std::ptr::write(&raw mut (*block).magic, PROTOCOL_MAGIC);
                 std::ptr::write(&raw mut (*block).version, PROTOCOL_VERSION);
-                std::ptr::write(
-                    &raw mut (*block).context,
-                    ShmProcessContext {
-                        sample_rate: effective_sr,
-                        ..ShmProcessContext::default()
-                    },
-                );
+                std::ptr::write(&raw mut (*block).context, ShmProcessContext { sample_rate: effective_sr, ..ShmProcessContext::default() });
             }
             std::sync::atomic::fence(Ordering::Release);
 
-            Ok(Self {
-                mapping,
-                req_event,
-                done_event,
-                block,
-                in_flight_seq: 0,
-                late_blocks: 0,
-                max_spin_us: DEFAULT_SPIN_US,
-                timeout_override_ms: None,
-            })
+            Ok(Self { mapping, req_event, done_event, block, in_flight_seq: 0, late_blocks: 0, max_spin_us: DEFAULT_SPIN_US, timeout_override_ms: None })
         }
 
         pub fn set_timeout_override_ms(&mut self, timeout_ms: Option<u32>) {
@@ -184,13 +142,7 @@ mod imp {
         }
 
         /// Processes one stereo instrument block through the live VST3 sidecar.
-        pub fn process_block(
-            &mut self,
-            sample_rate: f64,
-            events: &[ShmEvent],
-            left: &mut [f32],
-            right: &mut [f32],
-        ) -> bool {
+        pub fn process_block(&mut self, sample_rate: f64, events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
             self.process_audio_block(sample_rate, None, events, None, None, left, right, false)
         }
 
@@ -226,11 +178,7 @@ mod imp {
                 return false;
             }
 
-            let effective_sr = if sample_rate > 0.0 && sample_rate.is_finite() {
-                sample_rate
-            } else {
-                44_100.0
-            };
+            let effective_sr = if sample_rate > 0.0 && sample_rate.is_finite() { sample_rate } else { 44_100.0 };
             let event_count = events.len().min(MAX_EVENTS);
             let target_seq = self.in_flight_seq.wrapping_add(1).max(1);
             self.in_flight_seq = target_seq;
@@ -252,10 +200,7 @@ mod imp {
                         c.sample_rate = effective_sr;
                         c
                     }
-                    None => ShmProcessContext {
-                        sample_rate: effective_sr,
-                        ..ShmProcessContext::default()
-                    },
+                    None => ShmProcessContext { sample_rate: effective_sr, ..ShmProcessContext::default() },
                 };
                 std::ptr::write(&raw mut (*p).context, ctx_val);
                 let events_dst = (&raw mut (*p).events).cast::<ShmEvent>();
@@ -310,15 +255,10 @@ mod imp {
             if !completed {
                 // Keep wait strictly below buffer duration (or test override) to avoid stalling audio.
                 let buffer_ms = (frames as f64 / effective_sr) * 1000.0;
-                let max_wait_ms = self
-                    .timeout_override_ms
-                    .unwrap_or_else(|| (buffer_ms * 0.85).floor().clamp(1.0, 12.0) as u32);
+                let max_wait_ms = self.timeout_override_ms.unwrap_or_else(|| (buffer_ms * 0.85).floor().clamp(1.0, 12.0) as u32);
                 let deadline = Instant::now() + Duration::from_millis(u64::from(max_wait_ms));
                 loop {
-                    let remaining_ms = deadline
-                        .saturating_duration_since(Instant::now())
-                        .as_millis()
-                        .min(u128::from(u32::MAX)) as u32;
+                    let remaining_ms = deadline.saturating_duration_since(Instant::now()).as_millis().min(u128::from(u32::MAX)) as u32;
                     if remaining_ms == 0 {
                         completed = load_done_seq() == target_seq;
                         break;
@@ -382,9 +322,7 @@ mod imp {
 
     impl ShmChannel {
         pub fn create(_name: &str, _sample_rate: f64) -> Result<Self, HostError> {
-            Err(HostError::SpawnFailed(
-                "VST3 shared-memory host is not yet supported on this platform".to_string(),
-            ))
+            Err(HostError::SpawnFailed("VST3 shared-memory host is not yet supported on this platform".to_string()))
         }
 
         pub fn set_timeout_override_ms(&mut self, _timeout_ms: Option<u32>) {}
@@ -402,13 +340,7 @@ mod imp {
             0
         }
 
-        pub fn process_block(
-            &mut self,
-            _sample_rate: f64,
-            _events: &[ShmEvent],
-            left: &mut [f32],
-            right: &mut [f32],
-        ) -> bool {
+        pub fn process_block(&mut self, _sample_rate: f64, _events: &[ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
             left.fill(0.0);
             right.fill(0.0);
             false
@@ -477,13 +409,7 @@ mod tests {
             unsafe {
                 let mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, map_name.as_ptr());
                 assert!(!mapping.is_null());
-                let view = MapViewOfFile(
-                    mapping,
-                    FILE_MAP_ALL_ACCESS,
-                    0,
-                    0,
-                    std::mem::size_of::<ShmBlock>(),
-                );
+                let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<ShmBlock>());
                 assert!(!view.is_null());
                 let shm = &mut *view.cast::<ShmBlock>();
                 let req = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, req_name.as_ptr());
@@ -518,29 +444,14 @@ mod tests {
             }
         });
 
-        let ctx = ShmProcessContext {
-            state_flags: CTX_FLAG_PLAYING,
-            time_sig_num: 3,
-            time_sig_den: 4,
-            tempo: 175.0,
-            ..ShmProcessContext::default()
-        };
+        let ctx = ShmProcessContext { state_flags: CTX_FLAG_PLAYING, time_sig_num: 3, time_sig_den: 4, tempo: 175.0, ..ShmProcessContext::default() };
         let in_l = [0.8_f32; 64];
         let in_r = [0.4_f32; 64];
         let mut out_l = [0.0_f32; 64];
         let mut out_r = [0.0_f32; 64];
 
         ready_rx.recv().unwrap();
-        let ok = channel.process_audio_block(
-            48_000.0,
-            Some(&ctx),
-            &[],
-            Some(&in_l),
-            Some(&in_r),
-            &mut out_l,
-            &mut out_r,
-            false,
-        );
+        let ok = channel.process_audio_block(48_000.0, Some(&ctx), &[], Some(&in_l), Some(&in_r), &mut out_l, &mut out_r, false);
         stop.store(true, Ordering::Relaxed);
         worker.join().unwrap();
 
@@ -573,13 +484,7 @@ mod tests {
             let done_name = wide(&format!("Local\\{name_bg}-done"));
             unsafe {
                 let mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, 0, map_name.as_ptr());
-                let view = MapViewOfFile(
-                    mapping,
-                    FILE_MAP_ALL_ACCESS,
-                    0,
-                    0,
-                    std::mem::size_of::<ShmBlock>(),
-                );
+                let view = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, std::mem::size_of::<ShmBlock>());
                 let shm = &mut *view.cast::<ShmBlock>();
                 let req = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, req_name.as_ptr());
                 let done = OpenEventW(SYNCHRONIZE | EVENT_MODIFY_STATE, 0, done_name.as_ptr());
@@ -595,9 +500,7 @@ mod tests {
                         // Simulate slow block longer than caller timeout; verify caller never clobbers SHM!
                         std::thread::sleep(std::time::Duration::from_millis(35));
                     }
-                    if shm.request_seq.load(Ordering::Acquire) != req_seq
-                        || (shm.in_left[0] - in0).abs() > 1e-6
-                    {
+                    if shm.request_seq.load(Ordering::Acquire) != req_seq || (shm.in_left[0] - in0).abs() > 1e-6 {
                         clobbered_bg.store(true, Ordering::Relaxed);
                     }
                     let n = shm.frames as usize;
@@ -623,31 +526,13 @@ mod tests {
 
         ready_rx.recv().unwrap();
         // Block 1 times out -> false + silence + late_blocks = 1.
-        let r1 = channel.process_audio_block(
-            48_000.0,
-            None,
-            &[],
-            Some(&in_slow),
-            Some(&in_slow),
-            &mut out_l,
-            &mut out_r,
-            false,
-        );
+        let r1 = channel.process_audio_block(48_000.0, None, &[], Some(&in_slow), Some(&in_slow), &mut out_l, &mut out_r, false);
         assert!(!r1);
         assert_eq!(out_l[0], 0.0);
         assert_eq!(channel.late_blocks(), 1);
 
         // Immediate second call while seq 1 is still in flight: MUST NOT clobber SHM!
-        let r2 = channel.process_audio_block(
-            48_000.0,
-            None,
-            &[],
-            Some(&in_attempt_2),
-            Some(&in_attempt_2),
-            &mut out_l,
-            &mut out_r,
-            false,
-        );
+        let r2 = channel.process_audio_block(48_000.0, None, &[], Some(&in_attempt_2), Some(&in_attempt_2), &mut out_l, &mut out_r, false);
         assert!(!r2);
         assert_eq!(channel.late_blocks(), 2);
 
@@ -655,16 +540,7 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(80));
         channel.set_timeout_override_ms(Some(500));
         let in_ok = [0.3_f32; 64];
-        let r3 = channel.process_audio_block(
-            48_000.0,
-            None,
-            &[],
-            Some(&in_ok),
-            Some(&in_ok),
-            &mut out_l,
-            &mut out_r,
-            false,
-        );
+        let r3 = channel.process_audio_block(48_000.0, None, &[], Some(&in_ok), Some(&in_ok), &mut out_l, &mut out_r, false);
         stop.store(true, Ordering::Relaxed);
         worker.join().unwrap();
 

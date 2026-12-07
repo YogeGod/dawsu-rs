@@ -67,15 +67,7 @@ pub struct KeysoundNote {
 
 impl KeysoundNote {
     pub fn new(start_ms: f64, end_ms: f64, pitch: u8, velocity: u8) -> Self {
-        Self {
-            start_ms,
-            end_ms: end_ms.max(start_ms),
-            pitch: pitch.min(127),
-            velocity: velocity.clamp(1, 127),
-            muted: false,
-            split_group: None,
-            color: None,
-        }
+        Self { start_ms, end_ms: end_ms.max(start_ms), pitch: pitch.min(127), velocity: velocity.clamp(1, 127), muted: false, split_group: None, color: None }
     }
 
     /// Note length in milliseconds (clamped at 0.0).
@@ -194,12 +186,7 @@ impl KeysoundTrack {
 
     /// Sorts notes deterministically by `(start_ms, pitch, end_ms)`.
     pub fn sort_notes(&mut self) {
-        self.notes.sort_by(|a, b| {
-            a.start_ms
-                .total_cmp(&b.start_ms)
-                .then_with(|| a.pitch.cmp(&b.pitch))
-                .then_with(|| a.end_ms.total_cmp(&b.end_ms))
-        });
+        self.notes.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms).then_with(|| a.pitch.cmp(&b.pitch)).then_with(|| a.end_ms.total_cmp(&b.end_ms)));
     }
 
     /// When each note stops sounding, indexed like `notes`: a note released while the sustain
@@ -233,12 +220,7 @@ impl KeysoundTrack {
                 }
                 // Spans that started before the release; the held ones end after it.
                 let started = spans.partition_point(|s| s.start_ms < end);
-                let Some(pedal_up) = spans[..started]
-                    .iter()
-                    .filter(|s| end < s.end_ms)
-                    .map(|s| s.end_ms)
-                    .reduce(f64::max)
-                else {
+                let Some(pedal_up) = spans[..started].iter().filter(|s| end < s.end_ms).map(|s| s.end_ms).reduce(f64::max) else {
                     return end;
                 };
                 let next_strike = onsets.get(&note.pitch).and_then(|starts| {
@@ -268,22 +250,12 @@ impl KeysoundTrack {
             for (ms, value) in [(span.start_ms, 127), (span.end_ms, 0)] {
                 events.push(MidiEvent {
                     tick: to_tick(ms),
-                    kind: MidiEventKind::ControlChange {
-                        channel: self.channel & 0x0F,
-                        controller: SUSTAIN_CONTROLLER,
-                        value,
-                    },
+                    kind: MidiEventKind::ControlChange { channel: self.channel & 0x0F, controller: SUSTAIN_CONTROLLER, value },
                 });
             }
         }
         if let Some(program) = self.instrument.program {
-            events.push(MidiEvent {
-                tick: 0,
-                kind: MidiEventKind::ProgramChange {
-                    channel: self.channel & 0x0F,
-                    program: program.min(127),
-                },
-            });
+            events.push(MidiEvent { tick: 0, kind: MidiEventKind::ProgramChange { channel: self.channel & 0x0F, program: program.min(127) } });
         }
         for note in &self.notes {
             if note.muted {
@@ -293,20 +265,9 @@ impl KeysoundTrack {
             let end_tick = (tempo_map.ms_to_tick(note.end_ms).round().max(0.0) as u64).max(start_tick);
             events.push(MidiEvent {
                 tick: start_tick,
-                kind: MidiEventKind::NoteOn {
-                    channel: self.channel & 0x0F,
-                    pitch: note.pitch.min(127),
-                    velocity: note.velocity.clamp(1, 127),
-                },
+                kind: MidiEventKind::NoteOn { channel: self.channel & 0x0F, pitch: note.pitch.min(127), velocity: note.velocity.clamp(1, 127) },
             });
-            events.push(MidiEvent {
-                tick: end_tick,
-                kind: MidiEventKind::NoteOff {
-                    channel: self.channel & 0x0F,
-                    pitch: note.pitch.min(127),
-                    velocity: 0,
-                },
-            });
+            events.push(MidiEvent { tick: end_tick, kind: MidiEventKind::NoteOff { channel: self.channel & 0x0F, pitch: note.pitch.min(127), velocity: 0 } });
         }
         // Sort by tick, placing NoteOff before NoteOn at identical ticks so retriggers are clean.
         // A NoteOff at the pedal-down tick comes first (the note is not held, as in
@@ -374,16 +335,8 @@ impl Default for KeysoundDocument {
         Self {
             tracks: Vec::new(),
             ticks_per_quarter: DEFAULT_TICKS_PER_QUARTER,
-            tempo_points: vec![TempoPoint {
-                tick: 0,
-                time_ms: 0.0,
-                us_per_quarter: dawsu_foundation::midi::DEFAULT_US_PER_QUARTER,
-            }],
-            time_signatures: vec![EditorTimeSignature {
-                time_ms: 0.0,
-                numerator: 4,
-                denominator: 4,
-            }],
+            tempo_points: vec![TempoPoint { tick: 0, time_ms: 0.0, us_per_quarter: dawsu_foundation::midi::DEFAULT_US_PER_QUARTER }],
+            time_signatures: vec![EditorTimeSignature { time_ms: 0.0, numerator: 4, denominator: 4 }],
             bookmarks: Vec::new(),
         }
     }
@@ -393,10 +346,7 @@ impl KeysoundDocument {
     /// Returns a [`TempoMap`] built from this document's tempo points and PPQN.
     pub fn tempo_map(&self) -> TempoMap {
         let tpq = self.ticks_per_quarter.max(1);
-        TempoMap::from_changes(
-            TimeDivision::TicksPerQuarter(tpq),
-            self.tempo_points.iter().map(|p| (p.tick, p.us_per_quarter)),
-        )
+        TempoMap::from_changes(TimeDivision::TicksPerQuarter(tpq), self.tempo_points.iter().map(|p| (p.tick, p.us_per_quarter)))
     }
 
     /// Adds a new track with the next available id and returns its id.
@@ -518,10 +468,7 @@ impl KeysoundProject {
     pub fn from_json(json: &str) -> Result<Self, ProjectError> {
         let project: Self = serde_json::from_str(json)?;
         if project.version != PROJECT_VERSION {
-            return Err(ProjectError::UnsupportedVersion {
-                found: project.version,
-                supported: PROJECT_VERSION,
-            });
+            return Err(ProjectError::UnsupportedVersion { found: project.version, supported: PROJECT_VERSION });
         }
         Ok(project)
     }
@@ -545,10 +492,7 @@ mod tests {
             split_group: Some(7),
             color: Some("#e04545".into()),
         });
-        project.document.bookmarks.push(Bookmark {
-            time_ms: 1000.0,
-            label: "Chorus".into(),
-        });
+        project.document.bookmarks.push(Bookmark { time_ms: 1000.0, label: "Chorus".into() });
 
         assert!(project.document.rename_track(track_id, "Grand Piano"));
         let json = project.to_json().expect("serialize .dawsuks");
@@ -595,10 +539,7 @@ mod tests {
         let track = &mut doc.tracks[0];
         // At 120 BPM, 480 ticks per quarter: 1 ms = 0.96 ticks.
         track.notes.push(KeysoundNote::new(0.0, 500.0, 60, 100));
-        track.sustain_spans = vec![
-            SustainSpan { start_ms: 500.0, end_ms: 1000.0 },
-            SustainSpan { start_ms: 1000.0, end_ms: 1500.0 },
-        ];
+        track.sustain_spans = vec![SustainSpan { start_ms: 500.0, end_ms: 1000.0 }, SustainSpan { start_ms: 1000.0, end_ms: 1500.0 }];
         let events = doc.tracks[0].to_midi_events(&doc.tempo_map());
         let pedal = |value| MidiEventKind::ControlChange { channel: 2, controller: 64, value };
         let kinds: Vec<(u64, MidiEventKind)> = events.iter().map(|e| (e.tick, e.kind.clone())).collect();
@@ -621,12 +562,12 @@ mod tests {
     fn a_note_released_under_the_pedal_rings_until_pedal_up_or_its_next_strike() {
         let mut track = KeysoundTrack::new(1, "Piano", 0, false);
         track.notes = vec![
-            KeysoundNote::new(0.0, 200.0, 60, 100),    // held to pedal up
-            KeysoundNote::new(100.0, 300.0, 62, 100),  // held, but struck again at 600
-            KeysoundNote::new(600.0, 700.0, 62, 100),  // held to pedal up
-            KeysoundNote::new(800.0, 1000.0, 64, 100), // ends at pedal up: unchanged
+            KeysoundNote::new(0.0, 200.0, 60, 100),     // held to pedal up
+            KeysoundNote::new(100.0, 300.0, 62, 100),   // held, but struck again at 600
+            KeysoundNote::new(600.0, 700.0, 62, 100),   // held to pedal up
+            KeysoundNote::new(800.0, 1000.0, 64, 100),  // ends at pedal up: unchanged
             KeysoundNote::new(1100.0, 1200.0, 65, 100), // after the pedal: unchanged
-            KeysoundNote::new(0.0, 50.0, 67, 100),     // released as the pedal goes down: unchanged
+            KeysoundNote::new(0.0, 50.0, 67, 100),      // released as the pedal goes down: unchanged
         ];
         track.sustain_spans = vec![SustainSpan { start_ms: 50.0, end_ms: 1000.0 }];
         assert_eq!(track.sounding_ends_ms(), vec![1000.0, 600.0, 1000.0, 1000.0, 1200.0, 50.0]);

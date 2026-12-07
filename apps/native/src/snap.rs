@@ -88,11 +88,7 @@ pub fn next_group(group: Option<Group>, beats: u32, divisor: u32) -> Group {
 pub fn step_in_group(group: Group, beats: u32, divisor: u32, finer: bool) -> Option<u32> {
     let length = f64::from(beats) / f64::from(divisor);
     let presets = group.presets();
-    if finer {
-        presets.into_iter().find(|p| 1.0 / f64::from(*p) < length)
-    } else {
-        presets.into_iter().rev().find(|p| 1.0 / f64::from(*p) > length)
-    }
+    if finer { presets.into_iter().find(|p| 1.0 / f64::from(*p) < length) } else { presets.into_iter().rev().find(|p| 1.0 / f64::from(*p) > length) }
 }
 
 /// `divisorColour` (lazer's BindableBeatDivisor colours).
@@ -149,7 +145,14 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
         // Like the Tauri slider after a mouse pick: the arrows seek again.
         response.surrender_focus();
     } else if response.has_focus() {
-        let keys = [(egui::Key::ArrowRight, Step::Finer), (egui::Key::ArrowUp, Step::Finer), (egui::Key::ArrowLeft, Step::Coarser), (egui::Key::ArrowDown, Step::Coarser), (egui::Key::Home, Step::First), (egui::Key::End, Step::Last)];
+        let keys = [
+            (egui::Key::ArrowRight, Step::Finer),
+            (egui::Key::ArrowUp, Step::Finer),
+            (egui::Key::ArrowLeft, Step::Coarser),
+            (egui::Key::ArrowDown, Step::Coarser),
+            (egui::Key::Home, Step::First),
+            (egui::Key::End, Step::Last),
+        ];
         picked = ui.input_mut(|i| keys.iter().find(|(key, _)| i.consume_key(egui::Modifiers::NONE, *key)).map(|&(_, step)| step_stop(beats, divisor, step)));
     }
     let index = nearest_stop(beats, divisor);
@@ -158,7 +161,10 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     let x = |k: usize| rect.left() + pad + track_w * k as f32 / (STOPS.len() - 1) as f32;
     let y = rect.center().y;
     let accent = ui.visuals().selection.bg_fill;
-    painter.line_segment([egui::pos2(x(0), y), egui::pos2(x(STOPS.len() - 1), y)], egui::Stroke::new(2.0, fade(ui.visuals().widgets.noninteractive.bg_stroke.color)));
+    painter.line_segment(
+        [egui::pos2(x(0), y), egui::pos2(x(STOPS.len() - 1), y)],
+        egui::Stroke::new(2.0, fade(ui.visuals().widgets.noninteractive.bg_stroke.color)),
+    );
     painter.line_segment([egui::pos2(x(0), y), egui::pos2(x(index), y)], egui::Stroke::new(2.0, fade(accent)));
     let presets = group.presets();
     for (k, stop) in STOPS.iter().enumerate() {

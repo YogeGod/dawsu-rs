@@ -28,7 +28,11 @@ fn fixture(name: &str) -> Fx {
     let normal = hits.moments()[1].hits().next().unwrap().clone();
     let lanes = app.document().unwrap().composer.lanes.clone();
     let has_hits = |lane: &SampleIdentity| hits.moments().iter().any(|m| m.has_hit(lane));
-    let empty = lanes.iter().find(|l| !has_hits(l) && **l != clap && !matches!(l, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Slider(_), .. })).unwrap().clone();
+    let empty = lanes
+        .iter()
+        .find(|l| !has_hits(l) && **l != clap && !matches!(l, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Slider(_), .. }))
+        .unwrap()
+        .clone();
     let path = path.canonicalize().unwrap();
     Fx { scratch, app, path, clap, normal, empty }
 }

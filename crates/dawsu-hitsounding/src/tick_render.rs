@@ -60,13 +60,7 @@ impl SliderEditHistory {
         if self.tick_indices.is_empty() {
             return (file.clone(), 0);
         }
-        let known_times: BTreeSet<i64> = self
-            .tick_times_by_diff
-            .get(diff_file)
-            .into_iter()
-            .flatten()
-            .copied()
-            .collect();
+        let known_times: BTreeSet<i64> = self.tick_times_by_diff.get(diff_file).into_iter().flatten().copied().collect();
         let mut out = file.clone();
         let offset = offset_for(file.format_version());
         let tps: Vec<TimingPoint> = out.timing_points();
@@ -77,9 +71,7 @@ impl SliderEditHistory {
             }
             let idx = tp.sample_index().unwrap_or(0).max(0) as u32;
             let t_ms = (tp.time() + offset).round() as i64;
-            if self.tick_indices.contains(&idx)
-                && (known_times.is_empty() || known_times.contains(&t_ms))
-            {
+            if self.tick_indices.contains(&idx) && (known_times.is_empty() || known_times.contains(&t_ms)) {
                 to_remove.push(tp.line());
                 // Also remove the matching revert green line placed within +5..+6 ms if it
                 // carries the same slider velocity and kiai flag as the previous timing point.
@@ -143,45 +135,27 @@ pub fn apply_tick_greenlines(file: &OsuFile, writes: &[TickWrite]) -> (OsuFile, 
         }
         let raw_time = (tick.time_ms - offset).round();
         let dp = cp.difficulty_point_at(tick.time_ms);
-        let beat_length = if dp.slider_velocity > 0.0 {
-            -100.0 / dp.slider_velocity
-        } else {
-            -100.0
-        };
-        let effects = existing_tps
-            .iter()
-            .rev()
-            .find(|tp| tp.time() <= raw_time)
-            .and_then(TimingPoint::effects)
-            .unwrap_or(0);
+        let beat_length = if dp.slider_velocity > 0.0 { -100.0 / dp.slider_velocity } else { -100.0 };
+        let effects = existing_tps.iter().rev().find(|tp| tp.time() <= raw_time).and_then(TimingPoint::effects).unwrap_or(0);
         let set_code = sample_set_to_osu(tick.sample_set);
         let vol = tick.volume.clamp(5, 100);
 
-        let tick_line = format!(
-            "{raw_time:.0},{beat_length:.6},4,{set_code},{},{vol},0,{effects}",
-            tick.custom_index
-        );
+        let tick_line = format!("{raw_time:.0},{beat_length:.6},4,{set_code},{},{vol},0,{effects}", tick.custom_index);
         out.insert_green_line(&tick_line);
         applied += 1;
 
         // Only emit a revert line at +5 ms if neither an existing timing point nor the next tick
         // already resets state before then.
         let revert_song_ms = tick.time_ms + TICK_REVERT_MS;
-        let blocked_by_existing = existing_times
-            .iter()
-            .any(|&t| t > tick.time_ms + 0.5 && t <= revert_song_ms + 0.5);
-        let blocked_by_next_tick = ordered
-            .get(idx + 1)
-            .is_some_and(|next| next.time_ms <= revert_song_ms + 0.5);
+        let blocked_by_existing = existing_times.iter().any(|&t| t > tick.time_ms + 0.5 && t <= revert_song_ms + 0.5);
+        let blocked_by_next_tick = ordered.get(idx + 1).is_some_and(|next| next.time_ms <= revert_song_ms + 0.5);
         if !blocked_by_existing && !blocked_by_next_tick {
             let prior = cp.sample_point_at(tick.time_ms);
             let prior_set = prior.map_or(0, |sp| bank_str_to_osu(&sp.bank));
             let prior_idx = prior.map_or(0, |sp| sp.custom_sample_bank.max(0));
             let prior_vol = prior.map_or(100, |sp| sp.volume.clamp(5, 100));
             let revert_raw = (revert_song_ms - offset).round();
-            let revert_line = format!(
-                "{revert_raw:.0},{beat_length:.6},4,{prior_set},{prior_idx},{prior_vol},0,{effects}"
-            );
+            let revert_line = format!("{revert_raw:.0},{beat_length:.6},4,{prior_set},{prior_idx},{prior_vol},0,{effects}");
             out.insert_green_line(&revert_line);
         }
     }
@@ -220,12 +194,7 @@ mod tests {
             "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
         );
         let file = OsuFile::read(raw.as_bytes().to_vec()).file;
-        let writes = vec![TickWrite {
-            time_ms: 1250.0,
-            sample_set: SampleSet::Drum,
-            custom_index: 100,
-            volume: 90,
-        }];
+        let writes = vec![TickWrite { time_ms: 1250.0, sample_set: SampleSet::Drum, custom_index: 100, volume: 90 }];
         let (patched, count) = apply_tick_greenlines(&file, &writes);
         assert_eq!(count, 1);
         let tps = patched.timing_points();

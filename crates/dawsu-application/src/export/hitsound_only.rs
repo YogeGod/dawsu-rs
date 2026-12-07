@@ -20,8 +20,7 @@ impl Application {
         self.bump_view_revision();
 
         std::thread::spawn(move || {
-            let result = write(&preview, &data_root, &|| cancel.load(Ordering::Relaxed))
-                .map_err(|error| (Box::new(preview), error));
+            let result = write(&preview, &data_root, &|| cancel.load(Ordering::Relaxed)).map_err(|error| (Box::new(preview), error));
             let _ = send.send(result);
         });
         id
@@ -34,10 +33,7 @@ impl Application {
         let (result, retry) = match receive.try_recv() {
             Ok(Ok(files)) => (Ok(files), None),
             Ok(Err((preview, error))) => (Err(error), Some(preview)),
-            Err(mpsc::TryRecvError::Disconnected) => (
-                Err("The Hitsound-only export worker stopped unexpectedly. Preview again.".into()),
-                None,
-            ),
+            Err(mpsc::TryRecvError::Disconnected) => (Err("The Hitsound-only export worker stopped unexpectedly. Preview again.".into()), None),
             Err(mpsc::TryRecvError::Empty) => return,
         };
         self.export.hitsound_write = None;
@@ -46,10 +42,7 @@ impl Application {
             Ok(files) => {
                 let count = files.osu_files.len();
                 self.export.take_write(&Ok(count));
-                self.status = format!(
-                    "Exported {count} hitsound-only file(s) to {} (mapset untouched).",
-                    dawsu_foundation::display_path(&files.output_dir),
-                );
+                self.status = format!("Exported {count} hitsound-only file(s) to {} (mapset untouched).", dawsu_foundation::display_path(&files.output_dir),);
                 self.export.last_hitsound_only_dir = Some(files.output_dir);
             }
             Err(error) => {
@@ -70,30 +63,13 @@ impl Application {
     }
 }
 
-fn write(
-    preview: &ExportPreview,
-    data_root: &Path,
-    cancelled: &dyn Fn() -> bool,
-) -> Result<HitsoundOnlyExportResult, String> {
+fn write(preview: &ExportPreview, data_root: &Path, cancelled: &dyn Fn() -> bool) -> Result<HitsoundOnlyExportResult, String> {
     preview.plan.verify_planned_files_for_export(true)?;
-    let mapset = preview
-        .plan
-        .source
-        .parent()
-        .ok_or("Missing mapset folder.")?;
-    let output_dir = preview
-        .options
-        .hitsound_only_dir
-        .clone()
-        .unwrap_or_else(|| {
-            let label = mapset
-                .file_name()
-                .unwrap_or_else(|| "mapset".as_ref())
-                .to_string_lossy();
-            data_root
-                .join("exports")
-                .join(format!("{label}-hitsound-only"))
-        });
+    let mapset = preview.plan.source.parent().ok_or("Missing mapset folder.")?;
+    let output_dir = preview.options.hitsound_only_dir.clone().unwrap_or_else(|| {
+        let label = mapset.file_name().unwrap_or_else(|| "mapset".as_ref()).to_string_lossy();
+        data_root.join("exports").join(format!("{label}-hitsound-only"))
+    });
     let osu_files: Vec<_> = preview
         .plan
         .files

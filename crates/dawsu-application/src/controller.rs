@@ -24,16 +24,10 @@ pub(super) enum ControllerStroke {
     Transform(crate::controller_transform::VolumeTransformStroke),
 }
 
-fn moment_in_scope(
-    hits: &Hitsounds,
-    moment: &Moment,
-    scope: Option<&BTreeSet<SampleIdentity>>,
-) -> bool {
+fn moment_in_scope(hits: &Hitsounds, moment: &Moment, scope: Option<&BTreeSet<SampleIdentity>>) -> bool {
     match scope {
         None => moment.hits().next().is_some(),
-        Some(lanes) => moment
-            .hits()
-            .any(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane))),
+        Some(lanes) => moment.hits().any(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane))),
     }
 }
 
@@ -46,47 +40,25 @@ pub(super) struct VolumeBar {
 }
 
 impl VolumeBar {
-    fn new(
-        id: MomentId,
-        moment: &Moment,
-        scope: Option<&BTreeSet<SampleIdentity>>,
-        active_lane: Option<&SampleIdentity>,
-        hits: &Hitsounds,
-    ) -> Option<Self> {
+    fn new(id: MomentId, moment: &Moment, scope: Option<&BTreeSet<SampleIdentity>>, active_lane: Option<&SampleIdentity>, hits: &Hitsounds) -> Option<Self> {
         if let Some(lanes) = scope {
-            let gains: Vec<_> = moment
-                .hits()
-                .filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)))
-                .map(|lane| (lane.clone(), moment.hit_volume(lane)))
-                .collect();
+            let gains: Vec<_> =
+                moment.hits().filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane))).map(|lane| (lane.clone(), moment.hit_volume(lane))).collect();
             if gains.is_empty() {
                 return None;
             }
             // Mirror canvas.js primary bar height: active lane first if present, else first scoped hit.
             let (primary_lane, shared) = active_lane
-                .and_then(|active| {
-                    gains
-                        .iter()
-                        .find(|(lane, _)| lane == active || hits.lane_slot(lane).unwrap_or(lane) == active)
-                })
+                .and_then(|active| gains.iter().find(|(lane, _)| lane == active || hits.lane_slot(lane).unwrap_or(lane) == active))
                 .or_else(|| gains.first())
                 .map(|(lane, gain)| (Some(lane.clone()), *gain))
                 .unwrap_or_else(|| (None, moment.reference_volume()));
-            Some(Self {
-                moment: id,
-                shared,
-                gains,
-                scoped_only: true,
-                primary_lane,
-            })
+            Some(Self { moment: id, shared, gains, scoped_only: true, primary_lane })
         } else {
             Some(Self {
                 moment: id,
                 shared: moment.volume(),
-                gains: moment
-                    .hits()
-                    .map(|lane| (lane.clone(), moment.hit_volume(lane)))
-                    .collect(),
+                gains: moment.hits().map(|lane| (lane.clone(), moment.hit_volume(lane))).collect(),
                 scoped_only: false,
                 primary_lane: None,
             })
@@ -101,12 +73,7 @@ impl VolumeBar {
             .as_ref()
             .filter(|lane| moment.has_hit(lane))
             .map(|lane| moment.hit_volume(lane))
-            .or_else(|| {
-                self.gains
-                    .iter()
-                    .find(|(lane, _)| moment.has_hit(lane))
-                    .map(|(lane, _)| moment.hit_volume(lane))
-            })
+            .or_else(|| self.gains.iter().find(|(lane, _)| moment.has_hit(lane)).map(|(lane, _)| moment.hit_volume(lane)))
             .unwrap_or(self.shared)
     }
 
@@ -164,8 +131,7 @@ impl VolumeSpread {
     fn matches(&self, composer: &Composer, scale: impl Fn(i32) -> i32) -> bool {
         self.bars.iter().all(|bar| {
             let current = &composer.hitsounds().moments()[bar.moment.0];
-            (bar.scoped_only || current.volume() == scale(bar.shared))
-                && bar.gains.iter().all(|(lane, gain)| current.hit_volume(lane) == scale(*gain))
+            (bar.scoped_only || current.volume() == scale(bar.shared)) && bar.gains.iter().all(|(lane, gain)| current.hit_volume(lane) == scale(*gain))
         })
     }
 
@@ -174,8 +140,7 @@ impl VolumeSpread {
         // A spread never takes a sound under 5% (R15); one that was already quieter is not pushed lower.
         let scale = |gain: i32| {
             let floor = f64::from(gain.min(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR));
-            (self.mean + (f64::from(gain) - self.mean) * factor)
-                .round_ties_even().clamp(floor, 100.0) as i32
+            (self.mean + (f64::from(gain) - self.mean) * factor).round_ties_even().clamp(floor, 100.0) as i32
         };
         if self.matches(composer, scale) {
             return;
@@ -220,17 +185,7 @@ impl ControllerStroke {
                 .filter(|(_, _, dist)| *dist <= click_reach_ms)
                 .min_by(|(_, _, a), (_, _, b)| a.total_cmp(b))
                 .map(|(id, t, _)| (id, t));
-            (
-                "Paint volumes",
-                Self::Paint {
-                    last: point,
-                    originals: HashMap::new(),
-                    scope: scope.cloned(),
-                    active_lane: active_lane.cloned(),
-                    zoom,
-                    anchor,
-                },
-            )
+            ("Paint volumes", Self::Paint { last: point, originals: HashMap::new(), scope: scope.cloned(), active_lane: active_lane.cloned(), zoom, anchor })
         } else if let Some(nearest) = moments
             .iter()
             .enumerate()
@@ -247,10 +202,7 @@ impl ControllerStroke {
                 targets = vec![nearest];
             }
             if input.mods.ctrl() && targets.len() > 1 {
-                (
-                    "Spread volumes",
-                    Self::Spread(VolumeSpread::new(composer, targets, input.y, scope, active_lane)?),
-                )
+                ("Spread volumes", Self::Spread(VolumeSpread::new(composer, targets, input.y, scope, active_lane)?))
             } else {
                 let originals: Vec<_> = targets
                     .into_iter()
@@ -270,11 +222,7 @@ impl ControllerStroke {
             // Direct volume segment-grab: clicking on or near the segment connecting two adjacent
             // visible bars grabs both endpoints together preserving their slope.
             const SEGMENT_HIT_TOLERANCE_VOL: f64 = 12.0;
-            let visible: Vec<_> = moments
-                .iter()
-                .enumerate()
-                .filter(|(_, moment)| moment_in_scope(hits, moment, scope))
-                .collect();
+            let visible: Vec<_> = moments.iter().enumerate().filter(|(_, moment)| moment_in_scope(hits, moment, scope)).collect();
             let pos = visible.partition_point(|(_, moment)| moment.time().ms() < point.0);
             let left = pos.checked_sub(1).and_then(|idx| visible.get(idx)).copied();
             let right = visible.get(pos).copied();
@@ -294,13 +242,7 @@ impl ControllerStroke {
             if (f64::from(point.1) - line_v).abs() > SEGMENT_HIT_TOLERANCE_VOL {
                 return None;
             }
-            (
-                "Volume",
-                Self::Drag {
-                    start: point.1,
-                    originals: vec![(left_bar, left_v), (right_bar, right_v)],
-                },
-            )
+            ("Volume", Self::Drag { start: point.1, originals: vec![(left_bar, left_v), (right_bar, right_v)] })
         } else {
             return None;
         };
@@ -322,22 +264,14 @@ impl ControllerStroke {
                 originals.is_empty()
                     || originals.values().all(|bar| {
                         let current = &moments[bar.moment.0];
-                        (bar.scoped_only || current.volume() == bar.shared)
-                            && bar
-                                .gains
-                                .iter()
-                                .all(|(lane, gain)| current.hit_volume(lane) == *gain)
+                        (bar.scoped_only || current.volume() == bar.shared) && bar.gains.iter().all(|(lane, gain)| current.hit_volume(lane) == *gain)
                     })
             }
             Self::Drag { originals, .. } => {
                 let moments = composer.hitsounds().moments();
                 originals.iter().all(|(bar, _)| {
                     let current = &moments[bar.moment.0];
-                    (bar.scoped_only || current.volume() == bar.shared)
-                        && bar
-                            .gains
-                            .iter()
-                            .all(|(lane, gain)| current.hit_volume(lane) == *gain)
+                    (bar.scoped_only || current.volume() == bar.shared) && bar.gains.iter().all(|(lane, gain)| current.hit_volume(lane) == *gain)
                 })
             }
             Self::Transform(_) => false,
@@ -358,11 +292,7 @@ impl ControllerStroke {
             Self::Drag { start, originals } => originals
                 .iter()
                 .map(|(bar, reference)| {
-                    let value = if originals.len() > 1 {
-                        (reference + current.1 - *start).clamp(floor, 100)
-                    } else {
-                        current.1
-                    };
+                    let value = if originals.len() > 1 { (reference + current.1 - *start).clamp(floor, 100) } else { current.1 };
                     (bar, value)
                 })
                 .collect(),
@@ -381,8 +311,7 @@ impl ControllerStroke {
                     .filter(|(time, _)| (from..=to).contains(time))
                     .collect();
                 if let Some((anchor_id, anchor_t)) = *anchor
-                    && ((current.0 - anchor_t).abs() > click_reach_ms
-                        || moments.iter().any(|(_, id)| *id != anchor_id))
+                    && ((current.0 - anchor_t).abs() > click_reach_ms || moments.iter().any(|(_, id)| *id != anchor_id))
                 {
                     *anchor = None;
                 }
@@ -408,29 +337,17 @@ impl ControllerStroke {
                 *last = current;
                 for (id, _) in &values {
                     if !originals.contains_key(&id.0)
-                        && let Some(bar) = VolumeBar::new(
-                            *id,
-                            &hits.moments()[id.0],
-                            scope.as_ref(),
-                            active_lane.as_ref(),
-                            hits,
-                        )
+                        && let Some(bar) = VolumeBar::new(*id, &hits.moments()[id.0], scope.as_ref(), active_lane.as_ref(), hits)
                     {
                         originals.insert(id.0, bar);
                     }
                 }
                 let originals = &*originals;
-                values
-                    .into_iter()
-                    .filter_map(|(id, value)| originals.get(&id.0).map(|bar| (bar, value)))
-                    .collect()
+                values.into_iter().filter_map(|(id, value)| originals.get(&id.0).map(|bar| (bar, value))).collect()
             }
         };
         let moments = composer.hitsounds().moments();
-        if values
-            .iter()
-            .any(|(bar, value)| bar.current_reference(&moments[bar.moment.0]) != *value)
-        {
+        if values.iter().any(|(bar, value)| bar.current_reference(&moments[bar.moment.0]) != *value) {
             let _ = composer.history.edit(true, |hits| {
                 for (bar, value) in values {
                     bar.move_to(hits, value);
@@ -616,8 +533,7 @@ mod tests {
     fn scoped_alt_paint_only_changes_lanes_in_scope() {
         let (mut c, normal) = normal_80_clap_50();
         let scope = BTreeSet::from([normal.clone()]);
-        let mut stroke =
-            ControllerStroke::start(&mut c, bar(900.0, 25.0, Mods::ALT), 1.0, Some(&scope), Some(&normal), ToolKind::Select).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(900.0, 25.0, Mods::ALT), 1.0, Some(&scope), Some(&normal), ToolKind::Select).unwrap();
         stroke.finish(&mut c, bar(1100.0, 25.0, Mods::ALT));
         assert_eq!(normal_and_clap(&c, &normal), (25, 50), "unscoped clap stays at 50");
         c.undo();
@@ -630,15 +546,13 @@ mod tests {
         let scope = BTreeSet::from([normal.clone()]);
         // Empty-space sweep with Draw tool leaves history clean (cancels rather than committing).
         let before_undo = c.history.can_undo();
-        let mut empty =
-            ControllerStroke::start(&mut c, bar(200.0, 30.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        let mut empty = ControllerStroke::start(&mut c, bar(200.0, 30.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
         empty.finish(&mut c, bar(400.0, 60.0, Mods::NONE));
         assert_eq!(c.history.can_undo(), before_undo);
         assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
 
         // Vertical drag at exact bar timestamp updates live on every frame (no 1-frame ramp lag).
-        let mut exact =
-            ControllerStroke::start(&mut c, bar(1000.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        let mut exact = ControllerStroke::start(&mut c, bar(1000.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 40);
         exact.apply(&mut c, bar(1000.0, 90.0, Mods::NONE));
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 90);
@@ -649,8 +563,7 @@ mod tests {
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 80);
 
         // Click 6 px off-center (30 ms at zoom 0.2) + 1 px wobble stays smoothly anchored until unanchored.
-        let mut tap =
-            ControllerStroke::start(&mut c, bar(1030.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        let mut tap = ControllerStroke::start(&mut c, bar(1030.0, 40.0, Mods::NONE), 0.2, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 40);
         tap.apply(&mut c, bar(1035.0, 55.0, Mods::NONE));
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 55);
@@ -659,8 +572,7 @@ mod tests {
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 80);
 
         // Fast horizontal Draw sweep interpolates both moments in one undo step.
-        let mut sweep =
-            ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
+        let mut sweep = ControllerStroke::start(&mut c, bar(900.0, 20.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Draw).unwrap();
         sweep.finish(&mut c, bar(1600.0, 90.0, Mods::NONE));
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&normal), 30);
         assert_eq!(c.hitsounds().moments()[1].hit_volume(&normal), 80);
@@ -675,8 +587,7 @@ mod tests {
         // Moment 0 is at 1000 ms (80%), moment 1 is at 1500 ms (100%). Midpoint 1250 ms expects ~90%.
         // Clicking far outside the +/-12 tolerance does not grab the segment.
         assert!(ControllerStroke::start(&mut c, bar(1250.0, 40.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Select).is_none());
-        let mut stroke =
-            ControllerStroke::start(&mut c, bar(1250.0, 88.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Select).unwrap();
+        let mut stroke = ControllerStroke::start(&mut c, bar(1250.0, 88.0, Mods::NONE), 1.0, Some(&scope), Some(&normal), ToolKind::Select).unwrap();
         assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
         stroke.finish(&mut c, bar(1250.0, 68.0, Mods::NONE));
         assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (60, 80));

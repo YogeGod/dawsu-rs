@@ -4,11 +4,7 @@
 
 /// The cycle at `position_ms`: where to jump first (always L), then how many frames remain until
 /// the next boundary, measured from the position after that jump. `None` means no boundary.
-pub(crate) fn cycle_step(
-    position_ms: f64,
-    cycle: Option<(f64, f64)>,
-    ms_per_frame: f64,
-) -> (Option<f64>, Option<usize>) {
+pub(crate) fn cycle_step(position_ms: f64, cycle: Option<(f64, f64)>, ms_per_frame: f64) -> (Option<f64>, Option<usize>) {
     let Some((left, right)) = cycle else {
         return (None, None);
     };
@@ -69,10 +65,7 @@ mod tests {
 
     #[test]
     fn loop_boundary_measured_from_left_after_wrap() {
-        assert_eq!(
-            cycle_step(500.0, Some((100.0, 500.0)), MPF),
-            (Some(100.0), Some(frames(400.0)))
-        );
+        assert_eq!(cycle_step(500.0, Some((100.0, 500.0)), MPF), (Some(100.0), Some(frames(400.0))));
     }
 
     #[test]
@@ -120,15 +113,7 @@ mod tests {
             left.fill(0.0);
             right.fill(0.0);
         }
-        fn process_timeline_block(
-            &mut self,
-            left: &mut [f32],
-            right: &mut [f32],
-            _: u32,
-            _: bool,
-            _: f64,
-            _: f64,
-        ) {
+        fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _: u32, _: bool, _: f64, _: f64) {
             let v = if std::mem::take(&mut self.was_reset) { 0.5 } else { 0.1 };
             left.fill(v);
             right.fill(v);
@@ -160,11 +145,7 @@ mod tests {
         assert!((out[64 * 2] - 0.5).abs() < 1e-6, "the reset source sounds right after the jump");
         assert!((out[255 * 2] - 0.5).abs() < 1e-6, "no second split after L");
         let expected = 500.0 + 192.0 * MPF;
-        assert!(
-            (mixer.position_ms - expected).abs() < 1e-6,
-            "expected {expected}, got {}",
-            mixer.position_ms
-        );
+        assert!((mixer.position_ms - expected).abs() < 1e-6, "expected {expected}, got {}", mixer.position_ms);
     }
 
     #[test]

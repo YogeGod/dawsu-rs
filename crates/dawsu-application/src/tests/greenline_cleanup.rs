@@ -75,14 +75,7 @@ mod greenline_cleanup_tests {
         );
         std::fs::write(&path, original).unwrap();
 
-        let mut app = Application::create(
-            Preferences::default(),
-            false,
-            None,
-            None,
-            false,
-            scratch.path("data"),
-        );
+        let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
         assert!(!app.preferences.clean_redundant_greenlines);
         app.open_now(OpenSource::Map(path.clone()));
         wait_busy(&mut app);
@@ -126,12 +119,7 @@ mod greenline_cleanup_tests {
         std::fs::write(&target_path, map_text).unwrap();
         let doc = Document::read(&source_path).unwrap();
         let source = output::Source::from_document(&doc);
-        let mut plan = output::copy(
-            &source,
-            &[target_path],
-            &dawsu_hitsounding::copy::CopyOptions::default(),
-            &|| false,
-        ).unwrap();
+        let mut plan = output::copy(&source, &[target_path], &dawsu_hitsounding::copy::CopyOptions::default(), &|| false).unwrap();
         let before = String::from_utf8(plan.files[0].file.to_bytes()).unwrap();
         assert!(before.contains("250,-100,4,1,0,100,0,0\n"));
         assert_eq!(plan.clean_redundant_greenlines(), 1);
@@ -176,14 +164,7 @@ mod greenline_cleanup_tests {
         std::fs::write(&mania_path, mania_map).unwrap();
         std::fs::write(&non_mania_path, std_map).unwrap();
 
-        let mut app = Application::create(
-            Preferences::default(),
-            false,
-            None,
-            None,
-            false,
-            scratch.path("data"),
-        );
+        let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
         app.open_now(OpenSource::Map(std_path));
         wait_busy(&mut app);
 

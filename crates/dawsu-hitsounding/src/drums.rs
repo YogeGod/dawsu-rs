@@ -5,13 +5,12 @@
 //! a file's text and gives text back. A file that cannot be read is a refusal, an expected outcome
 //! (ADR 0034 point 2), never a half-read map.
 
-use crate::model::{Hitsounds, Lane, LaneSource, MomentId};
-use crate::rules::{played_volume, read_sample_file_name, set_word, sound_word};
 pub use crate::drums_io::{base64_decode, base64_encode, read_dawsudrum, read_drm, write_dawsudrum};
 pub use crate::drums_kits::{
-    GGD_HEADER, INSTRUMENT_KIT_PRESETS, general_midi_kit, ggd_invasion, ggd_kit, ggd_matt_garstka,
-    ggd_p5, instrument_kit_by_name, match_instrument_kit,
+    GGD_HEADER, INSTRUMENT_KIT_PRESETS, general_midi_kit, ggd_invasion, ggd_kit, ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
 };
+use crate::model::{Hitsounds, Lane, LaneSource, MomentId};
+use crate::rules::{played_volume, read_sample_file_name, set_word, sound_word};
 use dawsu_foundation::{Hitsound, SampleIdentity, SongTime, Sound};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
@@ -362,25 +361,70 @@ pub fn default_note(name: &str) -> Option<u8> {
 /// The old app's two starter kits, every lane unassigned; the first is active and the view is off.
 pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
     const EXPANDED: [&str; 25] = [
-        "Kick", "Snare", "Ghost Notes", "T1", "T2", "T3", "T4", "Tight Tip", "Tight Edge", "Closed Tip", "Closed Edge", "Hi-Hat Open 1", "Hi-Hat Open 2", "Hi-Hat Open 3", "Ride Bell", "Bow Ride (Low)", "Bow Ride (High)", "Right Crash",
-        "Left Crash", "Ride Crash", "China", "Stack", "Mini Stack Left", "Mini Stack Right", "Splash",
+        "Kick",
+        "Snare",
+        "Ghost Notes",
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "Tight Tip",
+        "Tight Edge",
+        "Closed Tip",
+        "Closed Edge",
+        "Hi-Hat Open 1",
+        "Hi-Hat Open 2",
+        "Hi-Hat Open 3",
+        "Ride Bell",
+        "Bow Ride (Low)",
+        "Bow Ride (High)",
+        "Right Crash",
+        "Left Crash",
+        "Ride Crash",
+        "China",
+        "Stack",
+        "Mini Stack Left",
+        "Mini Stack Right",
+        "Splash",
     ];
-    const SIMPLE: [&str; 18] = ["Kick", "Snare", "T1", "T2", "T3", "T4", "Tight Tip", "Tight Edge", "Closed Tip", "Closed Edge", "Hi-Hat Open 1", "Hi-Hat Open 2", "Hi-Hat Open 3", "Ride Bell", "Right Crash", "Left Crash", "Ride Crash", "China"];
+    const SIMPLE: [&str; 18] = [
+        "Kick",
+        "Snare",
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "Tight Tip",
+        "Tight Edge",
+        "Closed Tip",
+        "Closed Edge",
+        "Hi-Hat Open 1",
+        "Hi-Hat Open 2",
+        "Hi-Hat Open 3",
+        "Ride Bell",
+        "Right Crash",
+        "Left Crash",
+        "Ride Crash",
+        "China",
+    ];
     let mut make = |name: &str, names: &[&str]| DrumMap {
         id: new_id(),
         name: name.into(),
-        rows: names.iter().map(|n| DrumRow {
-            id: new_id(),
-            name: (*n).into(),
-            lane: None,
-            slot: None,
-            midi_note: default_note(n),
-            choke_group: None,
-            input_note: None,
-            midi_channel: None,
-            snap_divisor: None,
-            muted: false,
-        }).collect(),
+        rows: names
+            .iter()
+            .map(|n| DrumRow {
+                id: new_id(),
+                name: (*n).into(),
+                lane: None,
+                slot: None,
+                midi_note: default_note(n),
+                choke_group: None,
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
+            })
+            .collect(),
         audio: Vec::new(),
     };
     let maps = vec![make("Yoge Expanded Kit", &EXPANDED), make("Yoge Simple Kit", &SIMPLE)];
@@ -523,7 +567,13 @@ pub fn match_row<'a>(row_name: &str, kit: &'a [KitRow]) -> Option<&'a KitRow> {
 }
 
 fn words(name: &str) -> HashSet<String> {
-    name.to_lowercase().replace("hi-hat", " ").replace("hihat", " ").split([' ', '-', '(', ')']).filter(|w| !w.is_empty() && *w != "hat" && *w != "hats").map(String::from).collect()
+    name.to_lowercase()
+        .replace("hi-hat", " ")
+        .replace("hihat", " ")
+        .split([' ', '-', '(', ')'])
+        .filter(|w| !w.is_empty() && *w != "hat" && *w != "hats")
+        .map(String::from)
+        .collect()
 }
 
 fn title(group: &str) -> String {
@@ -557,20 +607,13 @@ fn is_hihat_row(name: &str) -> bool {
 
 fn is_tom_row(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tom" || w == "toms")
-        && !lower.contains("choke")
-        && !lower.contains("rim")
+    lower.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w == "tom" || w == "toms") && !lower.contains("choke") && !lower.contains("rim")
 }
 
 /// Builds a validated `DrumMap` from a kit's articulations (from VST3 note names, `.nka`, or a
 /// bundled instrument preset), numbering toms sequentially (`Tom 1`..`Tom N`) and assigning
 /// Hi-Hat Choke Group A (`Some(1)`) automatically.
-pub fn drum_map_from_kit(
-    name: &str,
-    kit: &[Articulation],
-    include_chokes: bool,
-    new_id: &mut dyn FnMut() -> String,
-) -> DrumMap {
+pub fn drum_map_from_kit(name: &str, kit: &[Articulation], include_chokes: bool, new_id: &mut dyn FnMut() -> String) -> DrumMap {
     let map_name = {
         let trimmed = name.trim();
         if trimmed.is_empty() {
@@ -614,12 +657,7 @@ pub fn drum_map_from_kit(
             }
         })
         .collect();
-    DrumMap {
-        id: new_id(),
-        name: map_name,
-        rows,
-        audio: Vec::new(),
-    }
+    DrumMap { id: new_id(), name: map_name, rows, audio: Vec::new() }
 }
 // ---------------------------------------------------------------- the view rows (invariant 9)
 

@@ -53,18 +53,8 @@ pub(super) fn validate_flat_portable_zip(bytes: &[u8]) -> Result<Vec<String>, St
         .find(|&i| &bytes[i..i + 4] == b"PK\x05\x06")
         .ok_or("Portable ZIP is missing End of Central Directory record.")?;
     let raw_entries = u16::from_le_bytes([bytes[eocd_pos + 10], bytes[eocd_pos + 11]]);
-    let raw_cd_size = u32::from_le_bytes([
-        bytes[eocd_pos + 12],
-        bytes[eocd_pos + 13],
-        bytes[eocd_pos + 14],
-        bytes[eocd_pos + 15],
-    ]);
-    let raw_cd_offset = u32::from_le_bytes([
-        bytes[eocd_pos + 16],
-        bytes[eocd_pos + 17],
-        bytes[eocd_pos + 18],
-        bytes[eocd_pos + 19],
-    ]);
+    let raw_cd_size = u32::from_le_bytes([bytes[eocd_pos + 12], bytes[eocd_pos + 13], bytes[eocd_pos + 14], bytes[eocd_pos + 15]]);
+    let raw_cd_offset = u32::from_le_bytes([bytes[eocd_pos + 16], bytes[eocd_pos + 17], bytes[eocd_pos + 18], bytes[eocd_pos + 19]]);
     if raw_entries == u16::MAX || raw_cd_size == u32::MAX || raw_cd_offset == u32::MAX {
         return Err("ZIP64 portable update archives are not supported.".into());
     }
@@ -83,12 +73,7 @@ pub(super) fn validate_flat_portable_zip(bytes: &[u8]) -> Result<Vec<String>, St
             return Err("Corrupt entry in portable ZIP Central Directory.".into());
         }
         let version_made_by_os = bytes[pos + 5];
-        let ext_attr = u32::from_le_bytes([
-            bytes[pos + 38],
-            bytes[pos + 39],
-            bytes[pos + 40],
-            bytes[pos + 41],
-        ]);
+        let ext_attr = u32::from_le_bytes([bytes[pos + 38], bytes[pos + 39], bytes[pos + 40], bytes[pos + 41]]);
         if version_made_by_os == 3 && ((ext_attr >> 16) & 0o170000) == 0o120000 {
             return Err("Unsafe symlink entry inside portable ZIP.".into());
         }
@@ -100,8 +85,7 @@ pub(super) fn validate_flat_portable_zip(bytes: &[u8]) -> Result<Vec<String>, St
         if name_end > end {
             return Err("Truncated filename in portable ZIP.".into());
         }
-        let name = std::str::from_utf8(&bytes[name_start..name_end])
-            .map_err(|_| "Non-UTF-8 filename in portable ZIP.")?;
+        let name = std::str::from_utf8(&bytes[name_start..name_end]).map_err(|_| "Non-UTF-8 filename in portable ZIP.")?;
         if name.is_empty()
             || name.starts_with('/')
             || name.starts_with('\\')
@@ -213,31 +197,20 @@ pub(super) fn is_installed_copy_at(exe_path: &Path) -> bool {
         return false;
     };
     if cfg!(target_os = "windows") {
-        fs::read_dir(dir)
-            .ok()
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|entry| {
-                let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                name.starts_with("unins") && name.ends_with(".exe") && entry.path().is_file()
-            })
+        fs::read_dir(dir).ok().into_iter().flatten().flatten().any(|entry| {
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            name.starts_with("unins") && name.ends_with(".exe") && entry.path().is_file()
+        })
     } else if cfg!(target_os = "macos") {
         let s = exe_path.to_string_lossy();
-        !s.starts_with("/Volumes/")
-            && !s.contains("/target/")
-            && exe_path
-                .components()
-                .any(|c| c.as_os_str().to_string_lossy().ends_with(".app"))
+        !s.starts_with("/Volumes/") && !s.contains("/target/") && exe_path.components().any(|c| c.as_os_str().to_string_lossy().ends_with(".app"))
     } else {
         false
     }
 }
 
 pub fn is_installed_copy() -> bool {
-    std::env::current_exe()
-        .ok()
-        .is_some_and(|p| is_installed_copy_at(&p))
+    std::env::current_exe().ok().is_some_and(|p| is_installed_copy_at(&p))
 }
 
 /// Folder under app data where verified update installers are staged.
@@ -246,19 +219,12 @@ pub(super) fn updates_dir(data_root: &Path) -> PathBuf {
 }
 
 /// Validates that a staged installer path is a real file inside `<data_root>/updates/`.
-pub(super) fn validate_staged_installer_path(
-    data_root: &Path,
-    candidate: &Path,
-) -> Result<PathBuf, String> {
+pub(super) fn validate_staged_installer_path(data_root: &Path, candidate: &Path) -> Result<PathBuf, String> {
     if !candidate.is_file() {
         return Err("Downloaded installer file not found.".into());
     }
-    let canon_root = updates_dir(data_root)
-        .canonicalize()
-        .map_err(|_| "Updates folder does not exist.".to_string())?;
-    let canon_file = candidate
-        .canonicalize()
-        .map_err(|e| format!("Could not resolve installer path: {e}"))?;
+    let canon_root = updates_dir(data_root).canonicalize().map_err(|_| "Updates folder does not exist.".to_string())?;
+    let canon_file = candidate.canonicalize().map_err(|e| format!("Could not resolve installer path: {e}"))?;
     if !canon_file.starts_with(&canon_root) {
         return Err("Refusing to run an installer outside dawsu!'s updates folder.".into());
     }
@@ -280,10 +246,7 @@ pub(super) fn installer_launch_args() -> &'static [&'static str] {
 #[cfg(target_os = "windows")]
 fn to_wide_null(s: &str) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
-    std::ffi::OsStr::new(s)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect()
+    std::ffi::OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
 
 /// Formats a staged installer path for Win32 `ShellExecuteW`, stripping any extended-length
@@ -313,16 +276,7 @@ fn spawn_installer(installer_path: &Path) -> Result<(), String> {
         let verb = to_wide_null("open");
         let file = to_wide_null(&installer_shell_execute_path(installer_path));
         let params = to_wide_null(&installer_launch_args().join(" "));
-        let result = unsafe {
-            ShellExecuteW(
-                core::ptr::null_mut(),
-                verb.as_ptr(),
-                file.as_ptr(),
-                params.as_ptr(),
-                core::ptr::null(),
-                SW_SHOWNORMAL,
-            )
-        };
+        let result = unsafe { ShellExecuteW(core::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), params.as_ptr(), core::ptr::null(), SW_SHOWNORMAL) };
         if result <= 32 {
             return Err(format!("ShellExecuteW failed with code {result}."));
         }
@@ -330,18 +284,12 @@ fn spawn_installer(installer_path: &Path) -> Result<(), String> {
     }
     #[cfg(target_os = "macos")]
     {
-        Command::new("open")
-            .arg(installer_path)
-            .spawn()
-            .map_err(|e| format!("Could not open update package: {e}"))?;
+        Command::new("open").arg(installer_path).spawn().map_err(|e| format!("Could not open update package: {e}"))?;
         Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        Command::new("xdg-open")
-            .arg(installer_path)
-            .spawn()
-            .map_err(|e| format!("Could not open update package: {e}"))?;
+        Command::new("xdg-open").arg(installer_path).spawn().map_err(|e| format!("Could not open update package: {e}"))?;
         Ok(())
     }
 }
@@ -378,11 +326,8 @@ pub(super) fn portable_swap_script() -> String {
 /// Spawns a detached helper that waits for this portable process to exit, extracts the verified
 /// flat portable ZIP over the portable install directory, and relaunches `dawsu!`.
 fn spawn_portable_swap(zip_path: &Path) -> Result<(), String> {
-    let exe =
-        std::env::current_exe().map_err(|e| format!("Could not resolve running exe path: {e}"))?;
-    let install_dir = exe
-        .parent()
-        .ok_or("Could not resolve portable install directory.")?;
+    let exe = std::env::current_exe().map_err(|e| format!("Could not resolve running exe path: {e}"))?;
+    let install_dir = exe.parent().ok_or("Could not resolve portable install directory.")?;
     let pid = std::process::id();
     #[cfg(target_os = "windows")]
     {
@@ -390,14 +335,7 @@ fn spawn_portable_swap(zip_path: &Path) -> Result<(), String> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let script = portable_swap_script();
         Command::new("powershell")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-WindowStyle",
-                "Hidden",
-                "-Command",
-                &script,
-            ])
+            .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
             .env("DAWSU_PID", pid.to_string())
             .env("DAWSU_ZIP", strip_unc_prefix(zip_path))
             .env("DAWSU_DIR", strip_unc_prefix(install_dir))
@@ -409,9 +347,7 @@ fn spawn_portable_swap(zip_path: &Path) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let script = format!(
-            "while kill -0 {pid} 2>/dev/null; do sleep 0.2; done; unzip -o \"$1\" -d \"$2\" && \"$3\" &"
-        );
+        let script = format!("while kill -0 {pid} 2>/dev/null; do sleep 0.2; done; unzip -o \"$1\" -d \"$2\" && \"$3\" &");
         Command::new("sh")
             .arg("-c")
             .arg(script)

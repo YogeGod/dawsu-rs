@@ -98,11 +98,7 @@ impl MidiStateTracker {
     }
 
     pub fn active_note_count(&self) -> usize {
-        self.active_notes
-            .iter()
-            .flat_map(|ch| ch.iter())
-            .filter(|&&c| c > 0)
-            .count()
+        self.active_notes.iter().flat_map(|ch| ch.iter()).filter(|&&c| c > 0).count()
     }
 
     pub fn is_note_active(&self, channel: u8, pitch: u8) -> bool {
@@ -115,24 +111,12 @@ impl MidiStateTracker {
 
     /// Emits pedal-off CCs, explicit `Note Off` for every active pitch on `channel`, and
     /// `CC 123` / `CC 120` safety reset messages at sample `offset`.
-    pub fn flush_channel(
-        &mut self,
-        channel: u8,
-        offset: i32,
-        out: &mut Vec<ShmEvent>,
-        max_events: usize,
-    ) {
+    pub fn flush_channel(&mut self, channel: u8, offset: i32, out: &mut Vec<ShmEvent>, max_events: usize) {
         let ch_u8 = channel & 0x0F;
         let ch = usize::from(ch_u8);
         let push = |out: &mut Vec<ShmEvent>, status: u8, d1: u8, d2: u8| {
             if out.len() < max_events {
-                out.push(ShmEvent {
-                    offset,
-                    status,
-                    data1: d1,
-                    data2: d2,
-                    pad: 0,
-                });
+                out.push(ShmEvent { offset, status, data1: d1, data2: d2, pad: 0 });
             }
         };
 
@@ -175,10 +159,7 @@ impl MidiStateTracker {
     pub fn flush_all_notes(&mut self, offset: i32, out: &mut Vec<ShmEvent>, max_events: usize) {
         for ch in 0..16u8 {
             let idx = usize::from(ch);
-            let any_active = self.active_notes[idx].iter().any(|&c| c > 0)
-                || self.sustain_pedal[idx]
-                || self.sostenuto_pedal[idx]
-                || self.soft_pedal[idx];
+            let any_active = self.active_notes[idx].iter().any(|&c| c > 0) || self.sustain_pedal[idx] || self.sostenuto_pedal[idx] || self.soft_pedal[idx];
             if any_active {
                 self.flush_channel(ch, offset, out, max_events);
             }
@@ -186,21 +167,10 @@ impl MidiStateTracker {
     }
 
     /// Emits Bank Select MSB/LSB -> Program Change -> CCs (`0..=119`) -> Pitch Bend at `offset`.
-    pub fn emit_chase_at_offset(
-        &self,
-        offset: i32,
-        out: &mut Vec<ShmEvent>,
-        max_events: usize,
-    ) {
+    pub fn emit_chase_at_offset(&self, offset: i32, out: &mut Vec<ShmEvent>, max_events: usize) {
         let push = |out: &mut Vec<ShmEvent>, status: u8, d1: u8, d2: u8| {
             if out.len() < max_events {
-                out.push(ShmEvent {
-                    offset,
-                    status,
-                    data1: d1,
-                    data2: d2,
-                    pad: 0,
-                });
+                out.push(ShmEvent { offset, status, data1: d1, data2: d2, pad: 0 });
             }
         };
 
@@ -231,12 +201,7 @@ impl MidiStateTracker {
 
     /// Reconstructs controller, bank, program, and pitch-bend state up to `target_ms` and
     /// emits chase events at offset `0`.
-    pub fn chase_from_timeline(
-        events: &[(f64, u8, u8, u8)],
-        target_ms: f64,
-        out: &mut Vec<ShmEvent>,
-        max_events: usize,
-    ) {
+    pub fn chase_from_timeline(events: &[(f64, u8, u8, u8)], target_ms: f64, out: &mut Vec<ShmEvent>, max_events: usize) {
         let mut tracker = Self::new();
         for &(at_ms, status, d1, d2) in events {
             if at_ms <= target_ms {
@@ -296,13 +261,7 @@ fn stable_insertion_sort_shm(events: &mut [ShmEvent]) {
 /// Defers `events[i]` (`NoteOn`) by 1 sample only if any subsequent same-pitch events that
 /// would otherwise collide or invert (`NoteOff` at equal offset sorts before `NoteOn`) can
 /// cascade forward within `max_offset`. Zero heap allocations.
-fn try_bump_same_pitch_note_on_shm(
-    events: &mut [ShmEvent],
-    i: usize,
-    ch: u8,
-    pitch: u8,
-    max_offset: i32,
-) {
+fn try_bump_same_pitch_note_on_shm(events: &mut [ShmEvent], i: usize, ch: u8, pitch: u8, max_offset: i32) {
     let Some(first_offset) = events[i].offset.checked_add(1).filter(|&o| o <= max_offset) else {
         return;
     };
@@ -344,11 +303,7 @@ fn try_bump_same_pitch_note_on_shm(
         if !cur_is_off && !cur_is_on {
             continue;
         }
-        let min_cur = if prev_is_on && cur_is_off {
-            prev_offset + 1
-        } else {
-            prev_offset
-        };
+        let min_cur = if prev_is_on && cur_is_off { prev_offset + 1 } else { prev_offset };
         if ev.offset >= min_cur {
             break;
         }
@@ -400,11 +355,7 @@ fn try_bump_same_pitch_note_on_frames(events: &mut [crate::MidiEvent], i: usize,
         if !cur_is_off && !cur_is_on {
             continue;
         }
-        let min_cur = if prev_is_on && cur_is_off {
-            prev_frame + 1
-        } else {
-            prev_frame
-        };
+        let min_cur = if prev_is_on && cur_is_off { prev_frame + 1 } else { prev_frame };
         if ev.frame >= min_cur {
             break;
         }
@@ -417,11 +368,7 @@ fn try_bump_same_pitch_note_on_frames(events: &mut [crate::MidiEvent], i: usize,
 /// Zero-allocation in-place pass ensuring consecutive same-pitch `NoteOff -> NoteOn`
 /// pairs in a real-time VST3 block maintain a 1.5 ms separation (clamped to block bounds)
 /// and remain stably sorted by sample offset with Note-Off before Note-On.
-pub fn enforce_same_pitch_note_off_gap(
-    events: &mut [ShmEvent],
-    sample_rate: u32,
-    block_frames: usize,
-) {
+pub fn enforce_same_pitch_note_off_gap(events: &mut [ShmEvent], sample_rate: u32, block_frames: usize) {
     if events.len() < 2 {
         return;
     }
@@ -569,11 +516,7 @@ mod tests {
         assert_eq!(tracker.active_note_count(), 0);
         assert_eq!(out[0].status, 0xB0);
         assert_eq!((out[0].data1, out[0].data2), (64, 0));
-        let note_offs: Vec<u8> = out
-            .iter()
-            .filter(|e| e.status == 0x80)
-            .map(|e| e.data1)
-            .collect();
+        let note_offs: Vec<u8> = out.iter().filter(|e| e.status == 0x80).map(|e| e.data1).collect();
         assert_eq!(note_offs, vec![60, 64, 67]);
         assert_eq!(out.iter().filter(|e| e.status == 0xB0 && e.data1 == 123).count(), 1);
         assert_eq!(out.iter().filter(|e| e.status == 0xB0 && e.data1 == 120).count(), 1);

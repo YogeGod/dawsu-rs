@@ -86,19 +86,13 @@ unsafe impl<T: Send, const N: usize> Send for SpscConsumer<T, N> {}
 
 impl<T, const N: usize> fmt::Debug for SpscProducer<T, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SpscProducer")
-            .field("capacity", &N)
-            .field("len", &self.len())
-            .finish_non_exhaustive()
+        f.debug_struct("SpscProducer").field("capacity", &N).field("len", &self.len()).finish_non_exhaustive()
     }
 }
 
 impl<T, const N: usize> fmt::Debug for SpscConsumer<T, N> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SpscConsumer")
-            .field("capacity", &N)
-            .field("len", &self.len())
-            .finish_non_exhaustive()
+        f.debug_struct("SpscConsumer").field("capacity", &N).field("len", &self.len()).finish_non_exhaustive()
     }
 }
 
@@ -113,10 +107,7 @@ pub fn spsc_ring<T, const N: usize>() -> (SpscProducer<T, N>, SpscConsumer<T, N>
         tail: CachePadded::new(AtomicUsize::new(0)),
         slots: [const { UnsafeCell::new(MaybeUninit::uninit()) }; N],
     });
-    (
-        SpscProducer { buf: Arc::clone(&buf) },
-        SpscConsumer { buf },
-    )
+    (SpscProducer { buf: Arc::clone(&buf) }, SpscConsumer { buf })
 }
 
 impl<T, const N: usize> SpscProducer<T, N> {

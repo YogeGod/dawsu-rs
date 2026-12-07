@@ -120,33 +120,19 @@ struct Decisions {
 pub use dawsu_export::HitsoundOnlyExportResult;
 
 pub fn manifest_path(data_root: &Path, mapset_root: &Path) -> PathBuf {
-    let canonical = mapset_root
-        .canonicalize()
-        .unwrap_or_else(|_| mapset_root.to_path_buf());
-    data_root
-        .join("export-manifests")
-        .join(format!("manifest-{}.json", path_digest(&canonical)))
+    let canonical = mapset_root.canonicalize().unwrap_or_else(|_| mapset_root.to_path_buf());
+    data_root.join("export-manifests").join(format!("manifest-{}.json", path_digest(&canonical)))
 }
 
 pub fn load_manifest(data_root: &Path, mapset_root: &Path) -> ExportOwnershipManifest {
     let path = manifest_path(data_root, mapset_root);
     let Ok(bytes) = fs::read(&path) else {
-        return ExportOwnershipManifest {
-            version: MANIFEST_VERSION,
-            ..Default::default()
-        };
+        return ExportOwnershipManifest { version: MANIFEST_VERSION, ..Default::default() };
     };
-    serde_json::from_slice(&bytes).unwrap_or_else(|_| ExportOwnershipManifest {
-        version: MANIFEST_VERSION,
-        ..Default::default()
-    })
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| ExportOwnershipManifest { version: MANIFEST_VERSION, ..Default::default() })
 }
 
-pub fn save_manifest(
-    data_root: &Path,
-    mapset_root: &Path,
-    manifest: &ExportOwnershipManifest,
-) -> Result<(), String> {
+pub fn save_manifest(data_root: &Path, mapset_root: &Path, manifest: &ExportOwnershipManifest) -> Result<(), String> {
     let path = manifest_path(data_root, mapset_root);
     let Some(parent) = path.parent() else {
         return Err("Invalid export manifest path.".into());
@@ -154,10 +140,8 @@ pub fn save_manifest(
     fs::create_dir_all(parent).map_err(|e| format!("Could not create export manifest folder: {e}"))?;
     let mut stamped = manifest.clone();
     stamped.version = MANIFEST_VERSION;
-    let bytes = serde_json::to_vec_pretty(&stamped)
-        .map_err(|e| format!("Could not encode export manifest: {e}"))?;
-    dawsu_foundation::safe_write::write_new(&path, &bytes)
-        .map_err(|e| format!("Could not replace export manifest: {e}"))
+    let bytes = serde_json::to_vec_pretty(&stamped).map_err(|e| format!("Could not encode export manifest: {e}"))?;
+    dawsu_foundation::safe_write::write_new(&path, &bytes).map_err(|e| format!("Could not replace export manifest: {e}"))
 }
 
 /// Automatically moves stale dawsu!-owned custom sample files out of `mapset_root` into
@@ -179,8 +163,7 @@ pub struct CleanupRoots<'a> {
 
 /// The clean-up's error when a difficulty changed or another session opened the mapset after
 /// the keep rules were read.
-pub(crate) const MAP_CHANGED: &str =
-    "A difficulty changed or another dawsu! session opened the mapset, so the rest was not archived.";
+pub(crate) const MAP_CHANGED: &str = "A difficulty changed or another dawsu! session opened the mapset, so the rest was not archived.";
 
 /// The clean-up's result when the mapset's files could not be checked after the write.
 pub(crate) const CLEANUP_UNCHECKED: &str = "Could not check which samples the mapset plays, so nothing was archived.";
@@ -257,25 +240,12 @@ pub fn cleanup_stale_samples(
     still_current: &dyn Fn() -> bool,
 ) -> StaleCleanupReport {
     let CleanupRoots { mapset_root, data_root, backups_root } = *roots;
-    let decisions = decide(
-        mapset_root,
-        manifest,
-        active_samples,
-        retained_names,
-        take_over_samples,
-        takeover_candidates,
-    );
-    let mut report = StaleCleanupReport {
-        skipped_modified: decisions.skipped_modified,
-        skipped_retained: decisions.skipped_retained,
-        ..Default::default()
-    };
+    let decisions = decide(mapset_root, manifest, active_samples, retained_names, take_over_samples, takeover_candidates);
+    let mut report = StaleCleanupReport { skipped_modified: decisions.skipped_modified, skipped_retained: decisions.skipped_retained, ..Default::default() };
     for name in &decisions.forget {
         manifest.owned_samples.remove(name);
     }
-    let canonical = mapset_root
-        .canonicalize()
-        .unwrap_or_else(|_| mapset_root.to_path_buf());
+    let canonical = mapset_root.canonicalize().unwrap_or_else(|_| mapset_root.to_path_buf());
     let digest = path_digest(&canonical);
     let removed_dir = data_root.join("removed-samples").join(&digest);
     if decisions.moves.is_empty() {
@@ -324,19 +294,8 @@ pub fn plan_stale_cleanup(
     take_over_samples: bool,
     takeover_candidates: &BTreeSet<String>,
 ) -> StaleCleanupPlan {
-    let decisions = decide(
-        mapset_root,
-        manifest,
-        active_samples,
-        retained_names,
-        take_over_samples,
-        takeover_candidates,
-    );
-    let mut plan = StaleCleanupPlan {
-        skipped_modified: decisions.skipped_modified,
-        skipped_retained: decisions.skipped_retained,
-        ..Default::default()
-    };
+    let decisions = decide(mapset_root, manifest, active_samples, retained_names, take_over_samples, takeover_candidates);
+    let mut plan = StaleCleanupPlan { skipped_modified: decisions.skipped_modified, skipped_retained: decisions.skipped_retained, ..Default::default() };
     for step in decisions.moves {
         if step.owned {
             plan.stale_mixes.push(step.name);
@@ -357,14 +316,8 @@ fn decide(
     takeover_candidates: &BTreeSet<String>,
 ) -> Decisions {
     let mut decisions = Decisions::default();
-    let active_lower: BTreeSet<String> = active_samples
-        .iter()
-        .map(|s| s.to_ascii_lowercase())
-        .collect();
-    let retained_lower: BTreeSet<String> = retained_names
-        .iter()
-        .map(|s| s.to_ascii_lowercase())
-        .collect();
+    let active_lower: BTreeSet<String> = active_samples.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let retained_lower: BTreeSet<String> = retained_names.iter().map(|s| s.to_ascii_lowercase()).collect();
 
     for (name_lower, recorded_digest) in &manifest.owned_samples {
         if active_lower.contains(name_lower) {
@@ -386,30 +339,17 @@ fn decide(
             decisions.skipped_modified.push(name_lower.clone());
             continue;
         }
-        decisions.moves.push(Move {
-            name: name_lower.clone(),
-            path: disk_path,
-            backup: modified,
-            owned: true,
-        });
+        decisions.moves.push(Move { name: name_lower.clone(), path: disk_path, backup: modified, owned: true });
     }
 
     if take_over_samples {
         for candidate in takeover_candidates {
             let lower = candidate.to_ascii_lowercase();
-            if active_lower.contains(&lower)
-                || retained_lower.contains(&lower)
-                || manifest.owned_samples.contains_key(&lower)
-            {
+            if active_lower.contains(&lower) || retained_lower.contains(&lower) || manifest.owned_samples.contains_key(&lower) {
                 continue;
             }
             if let Some(disk_path) = find_case_insensitive_file(mapset_root, &lower) {
-                decisions.moves.push(Move {
-                    name: lower,
-                    path: disk_path,
-                    backup: true,
-                    owned: false,
-                });
+                decisions.moves.push(Move { name: lower, path: disk_path, backup: true, owned: false });
             }
         }
     }
@@ -424,12 +364,7 @@ pub(crate) fn takeover_candidates(files: &[String]) -> BTreeSet<String> {
     files
         .iter()
         .filter(|name| !name.contains(['/', '\\']))
-        .filter(|name| {
-            matches!(
-                dawsu_hitsounding::rules::read_sample_file_name(name),
-                Some(dawsu_foundation::SampleIdentity::Standard { .. })
-            )
-        })
+        .filter(|name| matches!(dawsu_hitsounding::rules::read_sample_file_name(name), Some(dawsu_foundation::SampleIdentity::Standard { .. })))
         .map(|name| name.to_ascii_lowercase())
         .collect()
 }
@@ -453,23 +388,12 @@ pub(crate) fn folder_keeps(
             files.push(name.clone());
         }
     }
-    let on_disk: Vec<String> = files
-        .iter()
-        .filter(|f| !planned.iter().any(|(name, _)| f.eq_ignore_ascii_case(name)))
-        .cloned()
-        .collect();
+    let on_disk: Vec<String> = files.iter().filter(|f| !planned.iter().any(|(name, _)| f.eq_ignore_ascii_case(name))).cloned().collect();
     let mut read = crate::layers::read_beatmap_files(mapset_root, &on_disk).ok()?;
     for (name, file) in planned {
-        read.push((
-            name.clone(),
-            dawsu_osu_format::Read {
-                file: (*file).clone(),
-                warnings: Vec::new(),
-            },
-        ));
+        read.push((name.clone(), dawsu_osu_format::Read { file: (*file).clone(), warnings: Vec::new() }));
     }
-    let (used_indexes, used_names) =
-        crate::layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read))).ok()?;
+    let (used_indexes, used_names) = crate::layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read))).ok()?;
     let copies = crate::recovery::copies_play(data_root, mapset_root).ok()?;
     for sample in &copies {
         if let dawsu_foundation::SampleIdentity::File(name) = sample {
@@ -512,19 +436,8 @@ pub(crate) fn preview_cleanup(
         return StaleCleanupPlan::default();
     };
     let name = |path: &Path| path.file_name().map(|n| n.to_string_lossy().into_owned());
-    let active: BTreeSet<String> = plan
-        .mixes
-        .iter()
-        .chain(&plan.pending)
-        .chain(held)
-        .filter_map(|m| name(&m.path))
-        .map(|n| n.to_ascii_lowercase())
-        .collect();
-    let planned: Vec<(String, &dawsu_osu_format::OsuFile)> = plan
-        .files
-        .iter()
-        .filter_map(|f| Some((name(&f.path)?, &f.file)))
-        .collect();
+    let active: BTreeSet<String> = plan.mixes.iter().chain(&plan.pending).chain(held).filter_map(|m| name(&m.path)).map(|n| n.to_ascii_lowercase()).collect();
+    let planned: Vec<(String, &dawsu_osu_format::OsuFile)> = plan.files.iter().filter_map(|f| Some((name(&f.path)?, &f.file))).collect();
     if keep.others_live() {
         return StaleCleanupPlan::default();
     }
@@ -562,31 +475,14 @@ impl KeepContext {
 
 /// Adds to `retained` the dawsu! mixes `manifest` owns that another difficulty's dawsu! project
 /// names, as the sweep keeps them. While the difficulty is open its own project does not count.
-pub(crate) fn keep_project_named(
-    root: &Path,
-    manifest: &ExportOwnershipManifest,
-    keep: &KeepContext,
-    retained: &mut BTreeSet<String>,
-) {
+pub(crate) fn keep_project_named(root: &Path, manifest: &ExportOwnershipManifest, keep: &KeepContext, retained: &mut BTreeSet<String>) {
     if manifest.owned_samples.is_empty() {
         return;
     }
     let projects = crate::sweep::project_texts(keep.project_root.as_deref(), root, Some(&keep.open));
     let (used, other_mode_indexes) = (BTreeSet::new(), BTreeSet::new());
-    let rules = crate::sweep::KeepRules {
-        used: &used,
-        other_mode_indexes: &other_mode_indexes,
-        projects: &projects,
-        own_project: None,
-        copies: &[],
-    };
-    retained.extend(
-        manifest
-            .owned_samples
-            .keys()
-            .filter(|name| crate::sweep::is_kept_by_rules(name, name, &rules, false, false))
-            .cloned(),
-    );
+    let rules = crate::sweep::KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &[] };
+    retained.extend(manifest.owned_samples.keys().filter(|name| crate::sweep::is_kept_by_rules(name, name, &rules, false, false)).cloned());
 }
 
 /// The takeover candidates the sweep's keep rules (`sweep::is_kept_by_rules`) let go: not named
@@ -594,31 +490,15 @@ pub(crate) fn keep_project_named(
 /// use, and, with `after_write`, not a name the mapset's standard difficulties play. While the
 /// difficulty is open its own project does not count, as in the sweep. None: a difficulty could
 /// not be read, and then no mapper sample moves.
-pub(crate) fn released_by_sweep_rules(
-    root: &Path,
-    candidates: BTreeSet<String>,
-    after_write: bool,
-    keep: &KeepContext,
-) -> Option<BTreeSet<String>> {
+pub(crate) fn released_by_sweep_rules(root: &Path, candidates: BTreeSet<String>, after_write: bool, keep: &KeepContext) -> Option<BTreeSet<String>> {
     if candidates.is_empty() {
         return Some(candidates);
     }
     let (disk_used, other_mode_indexes) = crate::sweep::folder_uses(root).ok()?;
     let used = if after_write { disk_used } else { BTreeSet::new() };
     let projects = crate::sweep::project_texts(keep.project_root.as_deref(), root, Some(&keep.open));
-    let rules = crate::sweep::KeepRules {
-        used: &used,
-        other_mode_indexes: &other_mode_indexes,
-        projects: &projects,
-        own_project: None,
-        copies: &[],
-    };
-    Some(
-        candidates
-            .into_iter()
-            .filter(|name| !crate::sweep::is_kept_by_rules(name, name, &rules, false, false))
-            .collect(),
-    )
+    let rules = crate::sweep::KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &[] };
+    Some(candidates.into_iter().filter(|name| !crate::sweep::is_kept_by_rules(name, name, &rules, false, false)).collect())
 }
 
 /// Copies an unchanged single sample file straight through when `SingleSampleFormat::Source` is
@@ -680,16 +560,12 @@ fn backup_sample_file(src: &Path, dest_dir: &Path) -> Result<(), String> {
 /// Moves `src` into `removed_dir` under a free name (`free_path`) and dates it today, so the
 /// removed-samples 30-day cap counts from this archive, not from when the file was made.
 fn move_to_removed(src: &Path, removed_dir: &Path) -> Result<(), String> {
-    fs::create_dir_all(removed_dir)
-        .map_err(|e| format!("Could not create removed-samples folder: {e}"))?;
+    fs::create_dir_all(removed_dir).map_err(|e| format!("Could not create removed-samples folder: {e}"))?;
     let dest = free_path(removed_dir, src)?;
     if let Err(err) = dawsu_foundation::safe_write::rename_waiting(src, &dest) {
         // Cross-device move (e.g. mapset on D: -> %LOCALAPPDATA% on C:): write atomically, then remove source.
-        let bytes = fs::read(src).map_err(|e| {
-            format!("Could not move stale sample ({err}) or read it for copy: {e}")
-        })?;
-        dawsu_foundation::safe_write::create(&dest, &bytes)
-            .map_err(|e| format!("Could not archive stale sample: {e}"))?;
+        let bytes = fs::read(src).map_err(|e| format!("Could not move stale sample ({err}) or read it for copy: {e}"))?;
+        dawsu_foundation::safe_write::create(&dest, &bytes).map_err(|e| format!("Could not archive stale sample: {e}"))?;
         fs::remove_file(src).map_err(|e| format!("Could not remove stale sample: {e}"))?;
     }
     if let Err(error) = date_today(&dest) {
@@ -710,11 +586,7 @@ fn date_today(path: &Path) -> Result<(), String> {
         owner_writable(&mut permissions);
         fs::set_permissions(path, permissions).map_err(|e| fail(&e))?;
     }
-    fs::File::options()
-        .write(true)
-        .open(path)
-        .and_then(|file| file.set_modified(std::time::SystemTime::now()))
-        .map_err(|e| fail(&e))
+    fs::File::options().write(true).open(path).and_then(|file| file.set_modified(std::time::SystemTime::now())).map_err(|e| fail(&e))
 }
 
 #[cfg(unix)]
@@ -769,11 +641,7 @@ mod tests {
         assert_eq!(plan.skipped_modified, vec!["dawsu-mix-edited.wav"], "the review counts what it keeps");
         assert_eq!(plan.skipped_retained, vec!["dawsu-mix-undo.wav"]);
         let report = cleanup_stale_samples(
-            &CleanupRoots {
-                mapset_root: &mapset,
-                data_root: &data,
-                backups_root: &backups,
-            },
+            &CleanupRoots { mapset_root: &mapset, data_root: &data, backups_root: &backups },
             &mut manifest,
             &active,
             &retained,
@@ -841,7 +709,9 @@ mod tests {
         let data = scratch.path("data");
         fs::create_dir_all(&mapset).unwrap();
         let map = |events: &str| {
-            format!("osu file format v14\n\n[General]\nMode:0\n\n[Events]\n{events}\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n")
+            format!(
+                "osu file format v14\n\n[General]\nMode:0\n\n[Events]\n{events}\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"
+            )
         };
         fs::write(mapset.join("Target.osu"), map("Sample,1000,0,\"dawsu-mix-old.wav\",80")).unwrap();
         fs::write(mapset.join("dawsu-mix-old.wav"), b"RIFFold").unwrap();
@@ -883,8 +753,7 @@ mod tests {
         let sample = mapset.join("soft-hitclap9.wav");
         fs::write(&sample, b"RIFFfirst").unwrap();
         let sixty_days = std::time::Duration::from_secs(60 * 24 * 3600);
-        fs::File::options().write(true).open(&sample).unwrap()
-            .set_modified(std::time::SystemTime::now() - sixty_days).unwrap();
+        fs::File::options().write(true).open(&sample).unwrap().set_modified(std::time::SystemTime::now() - sixty_days).unwrap();
 
         let report = cleanup_one(&mapset, &data, &backups, "soft-hitclap9.wav");
         assert_eq!((report.moved_to_removed.len(), report.error), (1, None));
@@ -913,8 +782,12 @@ mod tests {
         fs::create_dir_all(&mapset).unwrap();
         let sample = mapset.join("soft-hitclap9.wav");
         fs::write(&sample, b"RIFFold").unwrap();
-        fs::File::options().write(true).open(&sample).unwrap()
-            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 24 * 3600)).unwrap();
+        fs::File::options()
+            .write(true)
+            .open(&sample)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60 * 24 * 3600))
+            .unwrap();
         let set_read_only = |path: &Path, on: bool| {
             let mut permissions = fs::metadata(path).unwrap().permissions();
             #[allow(clippy::permissions_set_readonly_false)]
@@ -955,7 +828,8 @@ mod tests {
         assert!(mapset.join("soft-hitclap9.wav").is_file());
     }
 
-    const SWEEP_MAP: &str = "osu file format v14\n\n[General]\nMode:MODE\n\n[TimingPoints]\n0,500,4,1,INDEX,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+    const SWEEP_MAP: &str =
+        "osu file format v14\n\n[General]\nMode:MODE\n\n[TimingPoints]\n0,500,4,1,INDEX,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 
     /// The sweep's keep rules hold a mapper sample: one a sibling difficulty's dawsu! project
     /// names, one whose index a mania difficulty may use. The open difficulty's own project
@@ -978,8 +852,7 @@ mod tests {
             project.save(settings).unwrap();
         }
         let keep = KeepContext { project_root: Some(projects), open, presence: None };
-        let candidates: BTreeSet<String> =
-            ["soft-hitclap9.wav", "soft-hitclap7.wav", "soft-hitclap6.wav", "soft-hitclap5.wav"].map(String::from).into();
+        let candidates: BTreeSet<String> = ["soft-hitclap9.wav", "soft-hitclap7.wav", "soft-hitclap6.wav", "soft-hitclap5.wav"].map(String::from).into();
 
         let released = released_by_sweep_rules(&mapset, candidates, true, &keep).unwrap();
         assert_eq!(released, BTreeSet::from(["soft-hitclap5.wav".to_string(), "soft-hitclap6.wav".to_string()]));
@@ -1041,10 +914,7 @@ mod tests {
             "map.osu",
         ]
         .map(String::from);
-        assert_eq!(
-            takeover_candidates(&files),
-            BTreeSet::from(["normal-hitnormal.wav".to_string(), "soft-hitclap3.wav".to_string()])
-        );
+        assert_eq!(takeover_candidates(&files), BTreeSet::from(["normal-hitnormal.wav".to_string(), "soft-hitclap3.wav".to_string()]));
     }
 
     #[test]
@@ -1052,32 +922,19 @@ mod tests {
         let scratch = Scratch::new("passthrough");
         let ogg = scratch.path("clap.ogg");
         fs::write(&ogg, b"OggS1234").unwrap();
-        assert_eq!(
-            passthrough_single_sample(&ogg, SingleSampleFormat::Source),
-            Some(("ogg".into(), b"OggS1234".to_vec()))
-        );
-        assert_eq!(
-            passthrough_single_sample(&ogg, SingleSampleFormat::MatchMixFormat),
-            None
-        );
+        assert_eq!(passthrough_single_sample(&ogg, SingleSampleFormat::Source), Some(("ogg".into(), b"OggS1234".to_vec())));
+        assert_eq!(passthrough_single_sample(&ogg, SingleSampleFormat::MatchMixFormat), None);
     }
 
     fn temporaries(dir: &Path) -> Vec<String> {
-        let mut names: Vec<String> = fs::read_dir(dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
-            .filter(|n| n.ends_with(".tmp"))
-            .collect();
+        let mut names: Vec<String> =
+            fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".tmp")).collect();
         names.sort();
         names
     }
 
     fn manifest_owning(name: &str) -> ExportOwnershipManifest {
-        ExportOwnershipManifest {
-            version: MANIFEST_VERSION,
-            owned_samples: BTreeMap::from([(name.to_string(), "00".to_string())]),
-            ..Default::default()
-        }
+        ExportOwnershipManifest { version: MANIFEST_VERSION, owned_samples: BTreeMap::from([(name.to_string(), "00".to_string())]), ..Default::default() }
     }
 
     #[test]

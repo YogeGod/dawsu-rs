@@ -1,9 +1,7 @@
 //! Live MIDI input recording into hitsound lanes and keysound tracks.
 
 use dawsu_audio::ClockSnapshot;
-use dawsu_audio_instruments::midi_in::{
-    MidiInputEvent, MidiInputRouter, TimestampedMidiEvent, list_midi_input_ports,
-};
+use dawsu_audio_instruments::midi_in::{MidiInputEvent, MidiInputRouter, TimestampedMidiEvent, list_midi_input_ports};
 use dawsu_editor::tempo::{SnapSpacing, TempoMap};
 use dawsu_editor::tools::ToolTarget;
 use dawsu_editor_composer::{BatchHit, BatchOptions, Composer, Policy};
@@ -147,12 +145,7 @@ impl RetrospectiveRing {
     }
 
     pub fn close_midi_note(&mut self, channel: u8, pitch: u8, end_ms: f64) {
-        if let Some(open) = self
-            .midi
-            .iter_mut()
-            .rev()
-            .find(|n| n.channel == channel && n.pitch == pitch && n.duration_ms.is_none())
-        {
+        if let Some(open) = self.midi.iter_mut().rev().find(|n| n.channel == channel && n.pitch == pitch && n.duration_ms.is_none()) {
             open.duration_ms = Some((end_ms - open.time_ms).max(1.0));
         }
     }
@@ -247,11 +240,7 @@ impl MidiRecorder {
     pub fn arm(&mut self, port_index: Option<usize>) -> Result<Option<String>, String> {
         self.recorded.clear();
         self.last_clock = None;
-        let name = if port_index.is_some() || !self.listener.is_connected() {
-            self.listener.select_port(port_index)?
-        } else {
-            self.listener.port_name.clone()
-        };
+        let name = if port_index.is_some() || !self.listener.is_connected() { self.listener.select_port(port_index)? } else { self.listener.port_name.clone() };
         self.port_index = self.listener.port_index;
         self.port_name = self.listener.port_name.clone();
         self.armed = true;
@@ -262,11 +251,7 @@ impl MidiRecorder {
     pub fn disarm(&mut self) -> Vec<RecordedMidiNote> {
         if let Some((last_now, last_pos, last_playing, last_speed)) = self.last_clock {
             let now = Instant::now();
-            let elapsed_ms = if last_playing {
-                now.saturating_duration_since(last_now).as_secs_f64() * 1000.0 * last_speed
-            } else {
-                0.0
-            };
+            let elapsed_ms = if last_playing { now.saturating_duration_since(last_now).as_secs_f64() * 1000.0 * last_speed } else { 0.0 };
             let _ = self.poll_with_clock(last_pos + elapsed_ms, last_playing, last_speed, now);
         }
         self.armed = false;
@@ -275,23 +260,12 @@ impl MidiRecorder {
     }
 
     /// Disarms MIDI recording after draining queued events against the exact current playback clock.
-    pub fn disarm_with_clock(
-        &mut self,
-        position_ms: f64,
-        playing: bool,
-        speed: f64,
-    ) -> Vec<RecordedMidiNote> {
+    pub fn disarm_with_clock(&mut self, position_ms: f64, playing: bool, speed: f64) -> Vec<RecordedMidiNote> {
         self.disarm_with_snapshot(None, position_ms, playing, speed)
     }
 
     /// Disarms MIDI recording using an optional audio-callback DLL [`ClockSnapshot`].
-    pub fn disarm_with_snapshot(
-        &mut self,
-        snapshot: Option<ClockSnapshot>,
-        position_ms: f64,
-        playing: bool,
-        speed: f64,
-    ) -> Vec<RecordedMidiNote> {
+    pub fn disarm_with_snapshot(&mut self, snapshot: Option<ClockSnapshot>, position_ms: f64, playing: bool, speed: f64) -> Vec<RecordedMidiNote> {
         let _ = self.poll_with_snapshot(snapshot, position_ms, playing, speed, Instant::now());
         self.armed = false;
         self.last_clock = None;
@@ -308,31 +282,14 @@ impl MidiRecorder {
     }
 
     /// Drains live MIDI input events using linear fallback timing (`poll_with_snapshot(None, ...)`).
-    pub fn poll_with_clock(
-        &mut self,
-        position_ms: f64,
-        playing: bool,
-        speed: f64,
-        now: Instant,
-    ) -> Vec<MidiInputEvent> {
+    pub fn poll_with_clock(&mut self, position_ms: f64, playing: bool, speed: f64, now: Instant) -> Vec<MidiInputEvent> {
         self.poll_with_snapshot(None, position_ms, playing, speed, now)
     }
 
     /// Drains live MIDI input events using the audio callback's DLL [`ClockSnapshot`] when
     /// available, updating both the continuous [`RetrospectiveRing`] and armed buffer.
-    pub fn poll_with_snapshot(
-        &mut self,
-        snapshot: Option<ClockSnapshot>,
-        position_ms: f64,
-        playing: bool,
-        speed: f64,
-        now: Instant,
-    ) -> Vec<MidiInputEvent> {
-        let eff_speed = if speed.is_finite() && speed > 0.0 {
-            speed
-        } else {
-            1.0
-        };
+    pub fn poll_with_snapshot(&mut self, snapshot: Option<ClockSnapshot>, position_ms: f64, playing: bool, speed: f64, now: Instant) -> Vec<MidiInputEvent> {
+        let eff_speed = if speed.is_finite() && speed > 0.0 { speed } else { 1.0 };
         let prev_clock = self.last_clock;
         self.last_clock = Some((now, position_ms.max(0.0), playing, eff_speed));
 
@@ -346,11 +303,7 @@ impl MidiRecorder {
             let mut event_ms = if let Some(snap) = snapshot.filter(|s| s.playing) {
                 snap.instant_to_song_ms(stamped.received_at)
             } else if playing {
-                let age_ms = now
-                    .saturating_duration_since(stamped.received_at)
-                    .as_secs_f64()
-                    * 1000.0
-                    * eff_speed;
+                let age_ms = now.saturating_duration_since(stamped.received_at).as_secs_f64() * 1000.0 * eff_speed;
                 (position_ms - age_ms).max(0.0)
             } else {
                 position_ms.max(0.0)
@@ -364,29 +317,14 @@ impl MidiRecorder {
             }
 
             match stamped.event {
-                MidiInputEvent::NoteOn {
-                    channel,
-                    pitch,
-                    velocity,
-                } if velocity > 0 => {
-                    let note = RecordedMidiNote {
-                        time_ms: event_ms,
-                        pitch,
-                        velocity,
-                        channel,
-                        duration_ms: None,
-                    };
+                MidiInputEvent::NoteOn { channel, pitch, velocity } if velocity > 0 => {
+                    let note = RecordedMidiNote { time_ms: event_ms, pitch, velocity, channel, duration_ms: None };
                     self.retrospective.push_midi_note_on(note);
                     if self.armed && playing {
                         self.recorded.push(note);
                     }
                 }
-                MidiInputEvent::NoteOn {
-                    channel,
-                    pitch,
-                    velocity: 0,
-                }
-                | MidiInputEvent::NoteOff { channel, pitch } => {
+                MidiInputEvent::NoteOn { channel, pitch, velocity: 0 } | MidiInputEvent::NoteOff { channel, pitch } => {
                     self.retrospective.close_midi_note(channel, pitch, event_ms);
                     if self.armed && playing {
                         Self::close_open_note(&mut self.recorded, channel, pitch, event_ms);
@@ -399,11 +337,7 @@ impl MidiRecorder {
     }
 
     fn close_open_note(notes: &mut [RecordedMidiNote], channel: u8, pitch: u8, end_ms: f64) {
-        if let Some(open) = notes
-            .iter_mut()
-            .rev()
-            .find(|n| n.channel == channel && n.pitch == pitch && n.duration_ms.is_none())
-        {
+        if let Some(open) = notes.iter_mut().rev().find(|n| n.channel == channel && n.pitch == pitch && n.duration_ms.is_none()) {
             open.duration_ms = Some((end_ms - open.time_ms).max(1.0));
         }
     }
@@ -417,25 +351,10 @@ impl MidiRecorder {
         }
         let clamped_ms = time_ms.max(0.0);
         match event {
-            MidiInputEvent::NoteOn {
-                channel,
-                pitch,
-                velocity,
-            } if velocity > 0 => {
-                self.recorded.push(RecordedMidiNote {
-                    time_ms: clamped_ms,
-                    pitch,
-                    velocity,
-                    channel,
-                    duration_ms: None,
-                });
+            MidiInputEvent::NoteOn { channel, pitch, velocity } if velocity > 0 => {
+                self.recorded.push(RecordedMidiNote { time_ms: clamped_ms, pitch, velocity, channel, duration_ms: None });
             }
-            MidiInputEvent::NoteOn {
-                channel,
-                pitch,
-                velocity: 0,
-            }
-            | MidiInputEvent::NoteOff { channel, pitch } => {
+            MidiInputEvent::NoteOn { channel, pitch, velocity: 0 } | MidiInputEvent::NoteOff { channel, pitch } => {
                 Self::close_open_note(&mut self.recorded, channel, pitch, clamped_ms);
             }
             _ => {}
@@ -446,25 +365,10 @@ impl MidiRecorder {
     pub fn record_retrospective_event(&mut self, time_ms: f64, event: MidiInputEvent) {
         let clamped_ms = time_ms.max(0.0);
         match event {
-            MidiInputEvent::NoteOn {
-                channel,
-                pitch,
-                velocity,
-            } if velocity > 0 => {
-                self.retrospective.push_midi_note_on(RecordedMidiNote {
-                    time_ms: clamped_ms,
-                    pitch,
-                    velocity,
-                    channel,
-                    duration_ms: None,
-                });
+            MidiInputEvent::NoteOn { channel, pitch, velocity } if velocity > 0 => {
+                self.retrospective.push_midi_note_on(RecordedMidiNote { time_ms: clamped_ms, pitch, velocity, channel, duration_ms: None });
             }
-            MidiInputEvent::NoteOn {
-                channel,
-                pitch,
-                velocity: 0,
-            }
-            | MidiInputEvent::NoteOff { channel, pitch } => {
+            MidiInputEvent::NoteOn { channel, pitch, velocity: 0 } | MidiInputEvent::NoteOff { channel, pitch } => {
                 self.retrospective.close_midi_note(channel, pitch, clamped_ms);
             }
             _ => {}
@@ -482,15 +386,10 @@ impl MidiRecorder {
     }
 }
 
-pub(crate) fn build_pitch_to_lane_map(
-    composer: &Composer,
-    drum_map: Option<&DrumMap>,
-) -> HashMap<u8, SampleIdentity> {
+pub(crate) fn build_pitch_to_lane_map(composer: &Composer, drum_map: Option<&DrumMap>) -> HashMap<u8, SampleIdentity> {
     let real_lanes = composer.hitsounds().lanes();
-    let mut note_to_lane: HashMap<u8, SampleIdentity> = render_notes(drum_map, real_lanes)
-        .into_iter()
-        .map(|(identity, midi_note)| (midi_note, identity))
-        .collect();
+    let mut note_to_lane: HashMap<u8, SampleIdentity> =
+        render_notes(drum_map, real_lanes).into_iter().map(|(identity, midi_note)| (midi_note, identity)).collect();
     // Map remaining visible lanes sequentially from middle C (60) upward (tdd-application.md Resp 35).
     let mut next_note: u8 = 60;
     for lane in &composer.lanes {
@@ -518,20 +417,12 @@ fn quantize_ms(tempo: &TempoMap, time_ms: f64, snap_divisor: Option<u32>) -> f64
     tempo.snap(SongTime::from_ms(time_ms), spacing).ms().max(0.0)
 }
 
-fn map_pitch_to_lane(
-    pitch: u8,
-    note_to_lane: &HashMap<u8, SampleIdentity>,
-) -> Option<SampleIdentity> {
+fn map_pitch_to_lane(pitch: u8, note_to_lane: &HashMap<u8, SampleIdentity>) -> Option<SampleIdentity> {
     note_to_lane.get(&pitch).cloned()
 }
 
 /// Commits recorded MIDI notes into `composer` as a single `"Record MIDI"` undo step.
-pub fn commit_to_composer(
-    notes: &[RecordedMidiNote],
-    composer: &mut Composer,
-    drum_map: Option<&DrumMap>,
-    snap_divisor: Option<u32>,
-) -> Result<usize, String> {
+pub fn commit_to_composer(notes: &[RecordedMidiNote], composer: &mut Composer, drum_map: Option<&DrumMap>, snap_divisor: Option<u32>) -> Result<usize, String> {
     if notes.is_empty() {
         return Ok(0);
     }
@@ -544,63 +435,30 @@ pub fn commit_to_composer(
         };
         let time_ms = quantize_ms(&composer.tempo, note.time_ms, snap_divisor);
         let strength = (f64::from(note.velocity) / 127.0).clamp(0.05, 1.0);
-        let grid = snap_divisor
-            .filter(|d| *d > 0)
-            .map(|d| composer.grid_line(time_ms, d).0);
-        hits.push(BatchHit {
-            time: time_ms,
-            lane,
-            strength,
-            grid,
-        });
+        let grid = snap_divisor.filter(|d| *d > 0).map(|d| composer.grid_line(time_ms, d).0);
+        hits.push(BatchHit { time: time_ms, lane, strength, grid });
     }
     if hits.is_empty() {
         return Ok(0);
     }
-    let options = BatchOptions {
-        object_ms: 0.0,
-        dedupe_ms: 2.0,
-        shift_ms: 0.0,
-        range: None,
-        policy: Policy::Classic {
-            filter_grid: false,
-            include_unmatched: true,
-        },
-    };
-    let report = composer
-        .add_batch("Record MIDI", &hits, &options)
-        .map_err(|refusal| format!("Record MIDI failed: {refusal:?}"))?;
+    let options =
+        BatchOptions { object_ms: 0.0, dedupe_ms: 2.0, shift_ms: 0.0, range: None, policy: Policy::Classic { filter_grid: false, include_unmatched: true } };
+    let report = composer.add_batch("Record MIDI", &hits, &options).map_err(|refusal| format!("Record MIDI failed: {refusal:?}"))?;
     Ok(report.counts.added)
 }
 
-fn push_dedup_planned(
-    planned: &mut Vec<(f64, SampleIdentity, i32)>,
-    composer: &Composer,
-    time_ms: f64,
-    lane: &SampleIdentity,
-    volume: i32,
-) {
+fn push_dedup_planned(planned: &mut Vec<(f64, SampleIdentity, i32)>, composer: &Composer, time_ms: f64, lane: &SampleIdentity, volume: i32) {
     if composer.hitsounds().lane(lane).is_none() {
         return;
     }
-    let duplicate = planned
-        .iter()
-        .any(|(t, l, _)| l == lane && (*t - time_ms).abs() <= 2.0)
-        || composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .any(|m| (m.time().ms() - time_ms).abs() <= 0.5 && m.has_hit(lane));
+    let duplicate = planned.iter().any(|(t, l, _)| l == lane && (*t - time_ms).abs() <= 2.0)
+        || composer.hitsounds().moments().iter().any(|m| (m.time().ms() - time_ms).abs() <= 0.5 && m.has_hit(lane));
     if !duplicate {
         planned.push((time_ms, lane.clone(), volume));
     }
 }
 
-fn insert_planned_hits(
-    action_label: &'static str,
-    composer: &mut Composer,
-    planned: &[(f64, SampleIdentity, i32)],
-) -> Result<usize, String> {
+fn insert_planned_hits(action_label: &'static str, composer: &mut Composer, planned: &[(f64, SampleIdentity, i32)]) -> Result<usize, String> {
     if planned.is_empty() {
         return Ok(0);
     }
@@ -615,11 +473,7 @@ fn insert_planned_hits(
                 .iter()
                 .enumerate()
                 .filter(|(_, m)| (m.time().ms() - *time_ms).abs() <= 0.5)
-                .min_by(|(_, a), (_, b)| {
-                    (a.time().ms() - *time_ms)
-                        .abs()
-                        .total_cmp(&(b.time().ms() - *time_ms).abs())
-                })
+                .min_by(|(_, a), (_, b)| (a.time().ms() - *time_ms).abs().total_cmp(&(b.time().ms() - *time_ms).abs()))
                 .map(|(i, _)| dawsu_hitsounding::MomentId(i));
             let id = match existing {
                 Some(id) => id,
@@ -627,10 +481,7 @@ fn insert_planned_hits(
             };
             if !h.moment(id).has_hit(lane) {
                 h.add_hit_with_volume(id, lane.clone(), *vol);
-                added_keys.push(dawsu_editor_composer::HitKey {
-                    moment: id.0,
-                    lane: lane.clone(),
-                });
+                added_keys.push(dawsu_editor_composer::HitKey { moment: id.0, lane: lane.clone() });
             }
         }
         Ok::<_, std::convert::Infallible>(())
@@ -644,21 +495,14 @@ fn insert_planned_hits(
 /// Commits live keyboard lane taps into `composer` as a single `"Record taps"` undo step,
 /// respecting the composer's active snap mode (Grid, Grid relative, Objects, or Snap off)
 /// and preserving each tap's recorded volume.
-pub fn commit_taps_to_composer(
-    taps: &[RecordedTap],
-    composer: &mut Composer,
-) -> Result<usize, String> {
+pub fn commit_taps_to_composer(taps: &[RecordedTap], composer: &mut Composer) -> Result<usize, String> {
     if taps.is_empty() {
         return Ok(0);
     }
     let mut planned = Vec::with_capacity(taps.len());
     for tap in taps {
         let raw_time = tap.time_ms.max(0.0);
-        let time_ms = if composer.snap_enabled {
-            composer.snap(SongTime::from_ms(raw_time)).ms().max(0.0)
-        } else {
-            raw_time
-        };
+        let time_ms = if composer.snap_enabled { composer.snap(SongTime::from_ms(raw_time)).ms().max(0.0) } else { raw_time };
         push_dedup_planned(&mut planned, composer, time_ms, &tap.lane, tap.volume.clamp(1, 100));
     }
     insert_planned_hits("Record taps", composer, &planned)
@@ -690,9 +534,7 @@ pub fn commit_retrospective_to_composer(
         } else {
             raw_ms
         };
-        let vol = ((f64::from(note.velocity) / 127.0) * 100.0)
-            .round()
-            .clamp(5.0, 100.0) as i32;
+        let vol = ((f64::from(note.velocity) / 127.0) * 100.0).round().clamp(5.0, 100.0) as i32;
         push_dedup_planned(&mut planned, composer, time_ms, &lane, vol);
     }
     for tap in taps {
@@ -710,24 +552,14 @@ pub fn commit_retrospective_to_composer(
 }
 
 /// Commits recorded pitched MIDI notes into a [`KeysoundProject`] track.
-pub fn commit_to_keysounds(
-    notes: &[RecordedMidiNote],
-    project: &mut KeysoundProject,
-    track_id: u64,
-    default_duration_ms: f64,
-) -> usize {
+pub fn commit_to_keysounds(notes: &[RecordedMidiNote], project: &mut KeysoundProject, track_id: u64, default_duration_ms: f64) -> usize {
     let Some(track) = project.document.tracks.iter_mut().find(|t| t.id == track_id) else {
         return 0;
     };
     let mut added = 0usize;
     for note in notes {
         let dur = note.duration_ms.unwrap_or(default_duration_ms).max(20.0);
-        track.notes.push(KeysoundNote::new(
-            note.time_ms,
-            note.time_ms + dur,
-            note.pitch,
-            note.velocity.clamp(1, 127),
-        ));
+        track.notes.push(KeysoundNote::new(note.time_ms, note.time_ms + dur, note.pitch, note.velocity.clamp(1, 127)));
         added += 1;
     }
     track.sort_notes();
@@ -749,41 +581,16 @@ mod tests {
             _ => panic!("minimal osu file must decompile"),
         };
         let mut composer = Composer::new(hitsounds);
-        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection {
-            start: SongTime::from_ms(0.0),
-            beat_length_ms: 500.0,
-            beats_per_bar: 4,
-        }]);
+        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
 
         let mut rec = MidiRecorder::new();
         rec.arm(None).unwrap();
         assert!(rec.armed);
         // 120 BPM = 500 ms/beat; 1/4 snap = 125 ms. 1120 ms snaps to 1125 ms.
-        rec.record_event(
-            1120.0,
-            MidiInputEvent::NoteOn {
-                channel: 9,
-                pitch: 36,
-                velocity: 100,
-            },
-        );
-        rec.record_event(
-            1490.0,
-            MidiInputEvent::NoteOn {
-                channel: 9,
-                pitch: 38,
-                velocity: 80,
-            },
-        );
+        rec.record_event(1120.0, MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 100 });
+        rec.record_event(1490.0, MidiInputEvent::NoteOn { channel: 9, pitch: 38, velocity: 80 });
         // Velocity 0 NoteOn is ignored as NoteOff.
-        rec.record_event(
-            1600.0,
-            MidiInputEvent::NoteOn {
-                channel: 9,
-                pitch: 36,
-                velocity: 0,
-            },
-        );
+        rec.record_event(1600.0, MidiInputEvent::NoteOn { channel: 9, pitch: 36, velocity: 0 });
 
         let captured = rec.disarm();
         assert!(!rec.armed);
@@ -793,12 +600,7 @@ mod tests {
         let added = commit_to_composer(&captured, &mut composer, None, Some(4)).unwrap();
         assert_eq!(added, 2);
         assert_eq!(composer.hitsounds().moments().len(), before + 2);
-        let times: Vec<f64> = composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .map(|m| m.time().ms())
-            .collect();
+        let times: Vec<f64> = composer.hitsounds().moments().iter().map(|m| m.time().ms()).collect();
         assert!(times.iter().any(|t| (*t - 1125.0).abs() < 1e-6));
         assert!(times.iter().any(|t| (*t - 1500.0).abs() < 1e-6));
 
@@ -825,20 +627,12 @@ mod tests {
         // Two hits arrived 80 ms and 20 ms BEFORE this poll at song time 1000 ms (1.0x speed).
         tx.send(TimestampedMidiEvent {
             received_at: poll_now - Duration::from_millis(80),
-            event: MidiInputEvent::NoteOn {
-                channel: 0,
-                pitch: 60,
-                velocity: 100,
-            },
+            event: MidiInputEvent::NoteOn { channel: 0, pitch: 60, velocity: 100 },
         })
         .unwrap();
         tx.send(TimestampedMidiEvent {
             received_at: poll_now - Duration::from_millis(20),
-            event: MidiInputEvent::NoteOn {
-                channel: 0,
-                pitch: 64,
-                velocity: 95,
-            },
+            event: MidiInputEvent::NoteOn { channel: 0, pitch: 64, velocity: 95 },
         })
         .unwrap();
 
@@ -846,15 +640,7 @@ mod tests {
         assert_eq!(drained.len(), 2);
 
         // A final hit arrives right before disarming with no intermediate poll.
-        tx.send(TimestampedMidiEvent {
-            received_at: Instant::now(),
-            event: MidiInputEvent::NoteOn {
-                channel: 0,
-                pitch: 67,
-                velocity: 110,
-            },
-        })
-        .unwrap();
+        tx.send(TimestampedMidiEvent { received_at: Instant::now(), event: MidiInputEvent::NoteOn { channel: 0, pitch: 67, velocity: 110 } }).unwrap();
 
         let notes = rec.disarm_with_clock(1050.0, true, 1.0);
         assert_eq!(notes.len(), 3, "final queued hit must be drained before closing port");
@@ -873,11 +659,7 @@ mod tests {
             _ => panic!("minimal osu file must decompile"),
         };
         let mut composer = Composer::new(hitsounds);
-        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection {
-            start: SongTime::from_ms(0.0),
-            beat_length_ms: 500.0,
-            beats_per_bar: 4,
-        }]);
+        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
         composer.snap_enabled = true;
         composer.spacing = SnapSpacing::fraction(4).unwrap();
 
@@ -925,21 +707,10 @@ mod tests {
 
         tx.send(TimestampedMidiEvent {
             received_at: base_now + Duration::from_millis(20),
-            event: MidiInputEvent::NoteOn {
-                channel: 0,
-                pitch: 36,
-                velocity: 110,
-            },
+            event: MidiInputEvent::NoteOn { channel: 0, pitch: 36, velocity: 110 },
         })
         .unwrap();
-        tx.send(TimestampedMidiEvent {
-            received_at: base_now + Duration::from_millis(160),
-            event: MidiInputEvent::NoteOff {
-                channel: 0,
-                pitch: 36,
-            },
-        })
-        .unwrap();
+        tx.send(TimestampedMidiEvent { received_at: base_now + Duration::from_millis(160), event: MidiInputEvent::NoteOff { channel: 0, pitch: 36 } }).unwrap();
 
         let drained = rec.poll_with_snapshot(Some(snap), 1000.0, true, 1.0, base_now + Duration::from_millis(180));
         assert_eq!(drained.len(), 2);
@@ -974,27 +745,13 @@ mod tests {
             _ => panic!("minimal osu file must decompile"),
         };
         let mut composer = Composer::new(hitsounds);
-        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection {
-            start: SongTime::from_ms(0.0),
-            beat_length_ms: 500.0,
-            beats_per_bar: 4,
-        }]);
+        composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
         composer.snap_enabled = true;
         composer.spacing = SnapSpacing::fraction(4).unwrap();
 
         let before = composer.hitsounds().moments().len();
-        let notes = vec![RecordedMidiNote {
-            time_ms: 1122.0,
-            pitch: 36,
-            velocity: 100,
-            channel: 9,
-            duration_ms: Some(150.0),
-        }];
-        let taps = vec![RecordedTap {
-            time_ms: 1498.0,
-            lane: composer.lanes[1].clone(),
-            volume: 75,
-        }];
+        let notes = vec![RecordedMidiNote { time_ms: 1122.0, pitch: 36, velocity: 100, channel: 9, duration_ms: Some(150.0) }];
+        let taps = vec![RecordedTap { time_ms: 1498.0, lane: composer.lanes[1].clone(), volume: 75 }];
         let committed = commit_retrospective_to_composer(&notes, &taps, &mut composer, None, None).unwrap();
         assert_eq!(committed, 2);
         assert_eq!(composer.hitsounds().moments().len(), before + 2);

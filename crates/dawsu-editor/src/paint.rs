@@ -32,12 +32,7 @@ pub(crate) struct PaintState<I> {
 }
 
 /// Begins a paint transaction, clears selection, and inserts the initial hit at `at` on `e.row`.
-pub(crate) fn begin<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(
-    target: &mut T,
-    e: PointerInput,
-    at: SongTime,
-    started_with_alt: bool,
-) -> PaintState<I> {
+pub(crate) fn begin<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(target: &mut T, e: PointerInput, at: SongTime, started_with_alt: bool) -> PaintState<I> {
     target.selection().clear();
     target.begin("Draw");
     let base_volume = target.insert_value().clamp(5, 100);
@@ -60,11 +55,7 @@ pub(crate) fn begin<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(
 }
 
 /// Advances an open paint stroke on pointer movement.
-pub(crate) fn moved<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(
-    state: &mut PaintState<I>,
-    target: &mut T,
-    e: PointerInput,
-) {
+pub(crate) fn moved<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(state: &mut PaintState<I>, target: &mut T, e: PointerInput) {
     if !e.mods.alt() {
         state.started_with_alt = false;
         if state.lane_shift.take().is_some() {
@@ -122,19 +113,13 @@ pub(crate) fn moved<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(
                         .created
                         .iter()
                         .map(|it| target.item_time(it))
-                        .min_by(|a, b| {
-                            (a.ms() - state.last_time.ms())
-                                .abs()
-                                .total_cmp(&(b.ms() - state.last_time.ms()).abs())
-                        })
+                        .min_by(|a, b| (a.ms() - state.last_time.ms()).abs().total_cmp(&(b.ms() - state.last_time.ms()).abs()))
                         .unwrap_or(state.last_time);
                     (anchor, 0.0)
                 }
             };
             let raw_ms = e.time.ms() - anchor_time.ms();
-            let delta_ms = target
-                .snap_offset(anchor_time, raw_ms)
-                .max(-anchor_time.ms());
+            let delta_ms = target.snap_offset(anchor_time, raw_ms).max(-anchor_time.ms());
             let step_ms = delta_ms - applied_ms;
             if step_ms.abs() > 1e-6 {
                 state.created = target.move_items(&state.created, step_ms, 0);
@@ -156,14 +141,7 @@ pub(crate) fn moved<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(
         if (at.ms() - state.last_time.ms()).abs() < 1.0 {
             continue;
         }
-        if target
-            .in_range(
-                SongTime::from_ms(at.ms() - 5.0),
-                SongTime::from_ms(at.ms() + 5.0),
-                state.row,
-                state.row,
-            )
-            .is_empty()
+        if target.in_range(SongTime::from_ms(at.ms() - 5.0), SongTime::from_ms(at.ms() + 5.0), state.row, state.row).is_empty()
             && let Some(item) = target.insert(at, state.row)
         {
             newly_added.push(item.clone());
@@ -173,10 +151,7 @@ pub(crate) fn moved<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(
     }
     let added_any = !newly_added.is_empty();
     if added_any && state.current_volume != target.insert_value().clamp(5, 100) {
-        let updates: Vec<(I, i32)> = newly_added
-            .into_iter()
-            .map(|item| (item, state.current_volume))
-            .collect();
+        let updates: Vec<(I, i32)> = newly_added.into_iter().map(|item| (item, state.current_volume)).collect();
         target.set_hit_values(&updates);
     }
     const DEADZONE_PX: f64 = 18.0;
@@ -188,21 +163,11 @@ pub(crate) fn moved<I: Clone + Eq + Hash, T: ToolTarget<Item = I>>(
         let dy = state.start_y - e.y;
         if state.volume_adjusted || dy.abs() >= DEADZONE_PX {
             state.volume_adjusted = true;
-            let effective_dy = if dy > 0.0 {
-                (dy - DEADZONE_PX).max(0.0)
-            } else {
-                (dy + DEADZONE_PX).min(0.0)
-            };
-            let next_volume =
-                (state.base_volume + (effective_dy * VOLUME_PER_PX).round() as i32).clamp(5, 100);
+            let effective_dy = if dy > 0.0 { (dy - DEADZONE_PX).max(0.0) } else { (dy + DEADZONE_PX).min(0.0) };
+            let next_volume = (state.base_volume + (effective_dy * VOLUME_PER_PX).round() as i32).clamp(5, 100);
             if (next_volume != state.current_volume || added_any) && !state.created.is_empty() {
                 state.current_volume = next_volume;
-                let updates: Vec<(I, i32)> = state
-                    .created
-                    .iter()
-                    .cloned()
-                    .map(|item| (item, state.current_volume))
-                    .collect();
+                let updates: Vec<(I, i32)> = state.created.iter().cloned().map(|item| (item, state.current_volume)).collect();
                 target.set_hit_values(&updates);
             }
         }

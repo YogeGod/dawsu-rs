@@ -25,20 +25,11 @@ impl Location {
         if self.root != configured {
             return Err("The hitsound library folder changed. Choose the sample again.".into());
         }
-        if self
-            .path
-            .components()
-            .any(|part| !matches!(part, Component::Normal(_)))
-        {
+        if self.path.components().any(|part| !matches!(part, Component::Normal(_))) {
             return Err("Choose a path inside the hitsound library.".into());
         }
-        let root = configured
-            .canonicalize()
-            .map_err(|e| format!("Opening hitsound library: {e}"))?;
-        let path = root
-            .join(&self.path)
-            .canonicalize()
-            .map_err(|e| format!("Opening library entry: {e}"))?;
+        let root = configured.canonicalize().map_err(|e| format!("Opening hitsound library: {e}"))?;
+        let path = root.join(&self.path).canonicalize().map_err(|e| format!("Opening library entry: {e}"))?;
         if !path.starts_with(&root) {
             return Err("The entry leaves the hitsound library folder.".into());
         }
@@ -47,16 +38,13 @@ impl Location {
 
     pub fn entries(&self, configured: Option<&Path>) -> Result<Vec<(String, bool)>, String> {
         let path = self.resolve(configured)?;
-        let entries =
-            std::fs::read_dir(path).map_err(|e| format!("Reading hitsound library: {e}"))?;
+        let entries = std::fs::read_dir(path).map_err(|e| format!("Reading hitsound library: {e}"))?;
         Ok(entries
             .filter_map(|entry| {
                 let entry = entry.ok()?;
                 let kind = entry.file_type().ok()?;
                 let name = entry.file_name().into_string().ok()?;
-                if name.contains('\\')
-                    || (!kind.is_dir() && !(kind.is_file() && is_sample(Path::new(&name))))
-                {
+                if name.contains('\\') || (!kind.is_dir() && !(kind.is_file() && is_sample(Path::new(&name)))) {
                     return None;
                 }
                 Some((name, kind.is_dir()))
@@ -74,9 +62,5 @@ impl Location {
 }
 
 fn is_sample(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| {
-        ["wav", "ogg", "mp3"]
-            .iter()
-            .any(|sample| ext.eq_ignore_ascii_case(sample))
-    })
+    path.extension().is_some_and(|ext| ["wav", "ogg", "mp3"].iter().any(|sample| ext.eq_ignore_ascii_case(sample)))
 }

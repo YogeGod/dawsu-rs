@@ -84,7 +84,36 @@ impl Ramp {
 
 impl Default for Roll {
     fn default() -> Self {
-        Roll { summary: None, selected: None, selected_notes: Default::default(), clipboard: Vec::new(), ghosts: true, object_lines: true, scale_root: 0, scale: "chromatic", fold: false, scroll_y: None, row_height: 14.0, drag: None, velocity: None, vel_paint: None, ramp: None, vel_handles: Default::default(), last_track_id: None, scanning: false, loading_vst3: false, generating: false, typing: ks::Typing::default(), held: Vec::new(), chords_open: false, policy: "flatten_polyphonic", bounce: false, sustain: Vec::new(), sustain_off: false, checks: Default::default() }
+        Roll {
+            summary: None,
+            selected: None,
+            selected_notes: Default::default(),
+            clipboard: Vec::new(),
+            ghosts: true,
+            object_lines: true,
+            scale_root: 0,
+            scale: "chromatic",
+            fold: false,
+            scroll_y: None,
+            row_height: 14.0,
+            drag: None,
+            velocity: None,
+            vel_paint: None,
+            ramp: None,
+            vel_handles: Default::default(),
+            last_track_id: None,
+            scanning: false,
+            loading_vst3: false,
+            generating: false,
+            typing: ks::Typing::default(),
+            held: Vec::new(),
+            chords_open: false,
+            policy: "flatten_polyphonic",
+            bounce: false,
+            sustain: Vec::new(),
+            sustain_off: false,
+            checks: Default::default(),
+        }
     }
 }
 
@@ -125,7 +154,9 @@ impl Roll {
                         crate::bounce::tell_generated(app, &answer["generated"]);
                         self.take_answer(answer);
                     }
-                    Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
+                    Err(error) => {
+                        crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() })
+                    }
                 }
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(50));
@@ -148,14 +179,20 @@ impl Roll {
 
     pub fn selected_note_indices(&self) -> Vec<usize> {
         let mut out: Vec<usize> = self.selected_notes.iter().copied().collect();
-        if let Some(i) = self.selected && !out.contains(&i) { out.push(i); }
+        if let Some(i) = self.selected
+            && !out.contains(&i)
+        {
+            out.push(i);
+        }
         out.sort_unstable();
         out
     }
 
     pub fn selected_note_color(&self) -> Option<Option<String>> {
         let indices = self.selected_note_indices();
-        if indices.is_empty() { return None; }
+        if indices.is_empty() {
+            return None;
+        }
         let notes = self.notes();
         let mut iter = indices.iter().filter_map(|&i| notes.iter().find(|n| n.index == i)).map(|n| n.color.clone());
         let first = iter.next()?;
@@ -222,7 +259,9 @@ impl Roll {
                     let told = match payload["kind"].as_str() {
                         Some("load_soundfont") => Some(("SoundFont loaded", path())),
                         Some("load_dawsuks") => Some(("Opened Keysound project", path())),
-                        Some("sync_to_objects") => self.summary.as_ref().and_then(|s| s.sync_result.as_ref()).map(|r| ("Synced to beatmap objects", sync_text(r))),
+                        Some("sync_to_objects") => {
+                            self.summary.as_ref().and_then(|s| s.sync_result.as_ref()).map(|r| ("Synced to beatmap objects", sync_text(r)))
+                        }
                         _ => None,
                     };
                     if let Some((title, body)) = told {
@@ -321,7 +360,13 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
         let middle = pitches.iter().position(|p| *p <= 66).unwrap_or(0) as f32;
         (middle * roll.row_height - area.height() / 2.0).max(0.0)
     });
-    let mut axis = RollAxis { top: f64::from(area.top()), height: f64::from(area.height()), row_height: f64::from(roll.row_height), scroll_y: f64::from(scroll), pitches: pitches.clone() };
+    let mut axis = RollAxis {
+        top: f64::from(area.top()),
+        height: f64::from(area.height()),
+        row_height: f64::from(roll.row_height),
+        scroll_y: f64::from(scroll),
+        pitches: pitches.clone(),
+    };
     let max = ks::max_scroll_y(&axis) as f32;
     roll.scroll_y = Some(scroll.min(max));
     axis.scroll_y = f64::from(scroll.min(max));
@@ -330,10 +375,12 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     // timeline's (zoom, pan).
     let pointer = ui.input(|i| i.pointer.hover_pos());
     if hovered && pointer.is_some_and(|q| area.contains(q) || frame.side.contains(q)) {
-        let wheel = ui.input(|i| i.events.iter().find_map(|e| match e {
-            egui::Event::MouseWheel { delta, modifiers, .. } => Some((delta.y, *modifiers)),
-            _ => None,
-        }));
+        let wheel = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::MouseWheel { delta, modifiers, .. } => Some((delta.y, *modifiers)),
+                _ => None,
+            })
+        });
         if let Some((dy, m)) = wheel {
             match ks::roll_wheel_action(f64::from(-dy), m.ctrl, m.shift, m.alt, m.mac_cmd) {
                 Some("rows") => roll.row_height = (roll.row_height + if dy > 0.0 { 2.0 } else { -2.0 }).clamp(ks::ROLL_ROW_MIN, ks::ROLL_ROW_MAX),
@@ -347,13 +394,21 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     let notes = roll.notes().to_vec();
     let track = roll.summary.as_ref().and_then(Summary::active).cloned();
     let x_of = |ms: f64| area.left() + ((ms - frame.start_ms) / frame.ms_per_px) as f32;
-    let rect_of = |note: &Note| ks::note_rect(note, view, &axis).map(|b| Rect::from_min_size(Pos2::new(area.left() + b.x as f32, b.y as f32), egui::vec2(b.w as f32, b.h as f32)));
+    let rect_of = |note: &Note| {
+        ks::note_rect(note, view, &axis).map(|b| Rect::from_min_size(Pos2::new(area.left() + b.x as f32, b.y as f32), egui::vec2(b.w as f32, b.h as f32)))
+    };
 
     // Pointer: presses, drags and releases on the roll (Tauri `onDown`, `onMove`, `onUp`).
-    let (pos, pressed, released, right, double, alt) = ui.input(|i| (
-        i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.any_released(), i.pointer.secondary_clicked(),
-        i.pointer.button_double_clicked(egui::PointerButton::Primary), i.modifiers.alt,
-    ));
+    let (pos, pressed, released, right, double, alt) = ui.input(|i| {
+        (
+            i.pointer.interact_pos(),
+            i.pointer.primary_pressed(),
+            i.pointer.any_released(),
+            i.pointer.secondary_clicked(),
+            i.pointer.button_double_clicked(egui::PointerButton::Primary),
+            i.modifiers.alt,
+        )
+    });
     let local = |q: Pos2| (f64::from(q.x - area.left()), f64::from(q.y));
     let tool = match frame.tool {
         dawsu_editor::tools::ToolKind::Draw => "draw",
@@ -389,7 +444,10 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
         } else if on_roll && double && tool == "select" && !alt && hit.is_none() {
             let (start, length, pitch) = placed();
             asks.push(Ask::Add { start, length, pitch });
-        } else if on_roll && right && let Some((index, _)) = hit {
+        } else if on_roll
+            && right
+            && let Some((index, _)) = hit
+        {
             asks.push(Ask::Delete(vec![index]));
         }
         match roll.drag.as_mut() {
@@ -410,7 +468,9 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
                 *payload = if dx.abs() < 2.0 && dy.abs() < 2.0 {
                     None
                 } else {
-                    notes.iter().find(|n| n.index == *index).and_then(|n| ks::note_drag_payload(track_id, n, *resize, f64::from(dx), f64::from(dy), Some(&pitches), view.zoom, axis.row_height, Some(frame.snap)))
+                    notes.iter().find(|n| n.index == *index).and_then(|n| {
+                        ks::note_drag_payload(track_id, n, *resize, f64::from(dx), f64::from(dy), Some(&pitches), view.zoom, axis.row_height, Some(frame.snap))
+                    })
                 };
             }
             None => {
@@ -465,7 +525,11 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
         let y = area.top() + row as f32 * roll.row_height - axis.scroll_y as f32;
         let outside = !roll.fold && ks::scale_pitch_mask(f64::from(roll.scale_root), roll.scale) >> (pitch % 12) & 1 == 0;
         if outside || ks::is_black_key(pitch) {
-            painter.rect_filled(Rect::from_min_size(Pos2::new(area.left(), y), egui::vec2(area.width(), roll.row_height)), 0.0, if outside { p.grid_bg } else { p.panel });
+            painter.rect_filled(
+                Rect::from_min_size(Pos2::new(area.left(), y), egui::vec2(area.width(), roll.row_height)),
+                0.0,
+                if outside { p.grid_bg } else { p.panel },
+            );
         }
         let edge = if pitch % 12 == 0 { Color32::from_white_alpha(26) } else { Color32::from_white_alpha(8) };
         painter.line_segment([Pos2::new(area.left(), y + roll.row_height - 0.5), Pos2::new(area.right(), y + roll.row_height - 0.5)], Stroke::new(1.0, edge));
@@ -485,7 +549,9 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
             }
         }
     }
-    if roll.ghosts && let Some(summary) = &roll.summary {
+    if roll.ghosts
+        && let Some(summary) = &roll.summary
+    {
         for other in summary.tracks.iter().filter(|t| Some(t.id) != summary.active_track_id) {
             for note in &other.notes {
                 if let Some(b) = rect_of(note) {
@@ -498,7 +564,11 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     for (x0, x1) in sustain_band(&roll.sustain, frame.start_ms, frame.ms_per_px, area.left(), area.right()) {
         let band = Rect::from_min_max(Pos2::new(x0, area.bottom() - SUSTAIN_BAND_PX), Pos2::new(x1, area.bottom()));
         painter.rect_filled(band, 0.0, p.accent.gamma_multiply(if roll.sustain_off { 0.15 } else { 0.5 }));
-        ui.interact(band, ui.scope_id().with(("sustain-band", x0 as i32)), egui::Sense::hover()).on_hover_text(if roll.sustain_off { "Sustain pedal held (off for this track)" } else { "Sustain pedal held" });
+        ui.interact(band, ui.scope_id().with(("sustain-band", x0 as i32)), egui::Sense::hover()).on_hover_text(if roll.sustain_off {
+            "Sustain pedal held (off for this track)"
+        } else {
+            "Sustain pedal held"
+        });
     }
     // This track's notes, the selected (or dragged) one last; Erase tints what it would delete.
     let shown = |note: &Note| -> Note {
@@ -544,10 +614,22 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
                 crate::event_color::paint_note_volume_bar(&painter, b, drawn.velocity);
             }
         }
-        let edge = if roll.is_selected(note.index) { Color32::WHITE } else if state == 1 { tone } else { Color32::from_black_alpha(115) };
+        let edge = if roll.is_selected(note.index) {
+            Color32::WHITE
+        } else if state == 1 {
+            tone
+        } else {
+            Color32::from_black_alpha(115)
+        };
         painter.rect_stroke(b, 0.0, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
         if roll.row_height >= 11.0 && b.width() >= 22.0 {
-            painter.text(Pos2::new(b.left() + 3.0, b.center().y), Align2::LEFT_CENTER, ks::pitch_name(drawn.pitch), FontId::proportional(9.0), if state == 1 { tone } else { p.accent_ink });
+            painter.text(
+                Pos2::new(b.left() + 3.0, b.center().y),
+                Align2::LEFT_CENTER,
+                ks::pitch_name(drawn.pitch),
+                FontId::proportional(9.0),
+                if state == 1 { tone } else { p.accent_ink },
+            );
         }
         if erasing.contains(&note.index) {
             painter.rect_filled(b, 0.0, p.error.gamma_multiply(0.55));
@@ -559,7 +641,13 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
         if let Some(b) = rect_of(&ghost) {
             painter.rect_stroke(b, 0.0, Stroke::new(1.0, Color32::from_white_alpha(217)), egui::StrokeKind::Inside);
             if roll.row_height >= 11.0 && b.width() >= 22.0 {
-                painter.text(Pos2::new(b.left() + 3.0, b.center().y), Align2::LEFT_CENTER, ks::pitch_name(pitch), FontId::proportional(9.0), Color32::from_white_alpha(217));
+                painter.text(
+                    Pos2::new(b.left() + 3.0, b.center().y),
+                    Align2::LEFT_CENTER,
+                    ks::pitch_name(pitch),
+                    FontId::proportional(9.0),
+                    Color32::from_white_alpha(217),
+                );
             }
         }
     }
@@ -605,13 +693,17 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
     let x_of = |ms: f64| lane.left() + ((ms - frame.start_ms) / frame.ms_per_px) as f32;
     let y_of = |v: f32| lane.top() + (lane.height() - 2.0) * (1.0 - v.clamp(0.0, 127.0) / 127.0) + 1.0;
     let mut vbars = crate::volume_handles::from_keysound_notes(notes, roll);
-    let (pos, pressed, released, right_down, any_down, m) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.secondary_pressed(), i.pointer.any_down(), i.modifiers));
+    let (pos, pressed, released, right_down, any_down, m) = ui.input(|i| {
+        (i.pointer.interact_pos(), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.secondary_pressed(), i.pointer.any_down(), i.modifiers)
+    });
     // The wheel bends a ramp while it is drawn (Shift may turn it sideways).
     if let Some(ramp) = roll.ramp.as_mut() {
-        let turn = ui.input(|i| i.events.iter().find_map(|e| match e {
-            egui::Event::MouseWheel { delta, .. } => Some(if delta.y != 0.0 { -delta.y } else { -delta.x }),
-            _ => None,
-        }));
+        let turn = ui.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::MouseWheel { delta, .. } => Some(if delta.y != 0.0 { -delta.y } else { -delta.x }),
+                _ => None,
+            })
+        });
         if let Some(turn) = turn {
             ramp.curve = ks::ramp_bend(ramp.curve, f64::from(turn));
         }
@@ -624,8 +716,13 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         let velocity = ks::velocity_at_y(f64::from(q.y - lane.top()), f64::from(lane.height()));
         let ms = (frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px).max(0.0);
         let ctrl = m.ctrl || m.command;
-        let vh_owned = roll.ramp.is_none() && roll.velocity.is_none() && roll.vel_paint.is_none() && roll.vel_handles.owns_pointer(lane, &vbars, x_of, q, m, vh_suppressed, pressed, BAR_REACH_PX);
-        let over_handle = !egui::Popup::is_any_open(ui.ctx()) && ui.ctx().layer_id_at(q).is_none_or(|l| l.order == egui::Order::Background) && roll.vel_handles.contains_handle(q);
+        let vh_owned = roll.ramp.is_none()
+            && roll.velocity.is_none()
+            && roll.vel_paint.is_none()
+            && roll.vel_handles.owns_pointer(lane, &vbars, x_of, q, m, vh_suppressed, pressed, BAR_REACH_PX);
+        let over_handle = !egui::Popup::is_any_open(ui.ctx())
+            && ui.ctx().layer_id_at(q).is_none_or(|l| l.order == egui::Order::Background)
+            && roll.vel_handles.contains_handle(q);
         let (ramp_hover, bar_hover) = (hovered || (vh_suppressed && over_handle), hovered || (ctrl && over_handle));
         if ramp_hover && pressed && lane.contains(q) && m.shift && roll.ramp.is_none() && !roll.vel_handles.is_active() {
             let curve = ks::ramp_curve(m.alt, m.ctrl, 0.0);
@@ -633,28 +730,47 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         } else if let Some(ramp) = roll.ramp.as_mut() {
             (ramp.curve, ramp.keys) = ks::ramp_move(ramp.curve, ramp.keys, m.alt, m.ctrl);
             (ramp.end_ms, ramp.end_vel) = (ms, velocity);
-        } else if ramp_hover && !vh_owned && pressed && lane.contains(q) && (draw_tool || m.alt) && !ctrl && roll.velocity.is_none() && roll.vel_paint.is_none() {
+        } else if ramp_hover && !vh_owned && pressed && lane.contains(q) && (draw_tool || m.alt) && !ctrl && roll.velocity.is_none() && roll.vel_paint.is_none()
+        {
             roll.vel_paint = Some(crate::keysound_keys::VelPaint::start(notes, ms, velocity, f64::from(BAR_REACH_PX) * frame.ms_per_px));
         } else if let Some(paint) = roll.vel_paint.as_mut() {
             paint.apply(notes, ms, velocity, (3.5 * frame.ms_per_px).max(5.0));
         } else if bar_hover && !vh_owned && pressed && lane.contains(q) && roll.velocity.is_none() {
             let (reach, at) = (f64::from(BAR_REACH_PX) * frame.ms_per_px, frame.start_ms + f64::from(q.x - lane.left()) * frame.ms_per_px);
-            if let Some(note) = notes.iter().filter(|n| (n.start_ms - at).abs() <= reach).min_by(|a, b| (a.start_ms - at).abs().total_cmp(&(b.start_ms - at).abs())) {
-                if ctrl { roll.toggle_selection(note.index); } else { roll.set_single_selection(Some(note.index)); roll.velocity = Some((note.index, velocity)); }
+            if let Some(note) =
+                notes.iter().filter(|n| (n.start_ms - at).abs() <= reach).min_by(|a, b| (a.start_ms - at).abs().total_cmp(&(b.start_ms - at).abs()))
+            {
+                if ctrl {
+                    roll.toggle_selection(note.index);
+                } else {
+                    roll.set_single_selection(Some(note.index));
+                    roll.velocity = Some((note.index, velocity));
+                }
             }
         } else if let Some((index, _)) = roll.velocity {
             roll.velocity = Some((index, velocity));
         }
-        if (released || !any_down) && let Some(ramp) = roll.ramp.take() && ramp.end_ms != ramp.start_ms && let Some(track) = roll.track_id() {
+        if (released || !any_down)
+            && let Some(ramp) = roll.ramp.take()
+            && ramp.end_ms != ramp.start_ms
+            && let Some(track) = roll.track_id()
+        {
             asks.push(Ask::Send(json!({ "kind": "velocity_ramp", "trackId": track, "startMs": ramp.start_ms.round(), "endMs": ramp.end_ms.round(), "startVelocity": ramp.start_vel, "endVelocity": ramp.end_vel, "curve": ramp.curve.clamp(-4.0, 4.0) })));
         }
-        if (released || !any_down) && let Some(paint) = roll.vel_paint.take() && let Some(track) = roll.track_id() {
+        if (released || !any_down)
+            && let Some(paint) = roll.vel_paint.take()
+            && let Some(track) = roll.track_id()
+        {
             let pairs = paint.finish_pairs(notes);
             if !pairs.is_empty() {
                 asks.push(Ask::Send(json!({ "kind": "set_velocities", "trackId": track, "updates": pairs })));
             }
         }
-        if (released || !any_down) && let Some((index, velocity)) = roll.velocity.take() && let Some(track) = roll.track_id() && notes.iter().any(|n| n.index == index && n.velocity != velocity) {
+        if (released || !any_down)
+            && let Some((index, velocity)) = roll.velocity.take()
+            && let Some(track) = roll.track_id()
+            && notes.iter().any(|n| n.index == index && n.velocity != velocity)
+        {
             asks.push(Ask::Send(json!({ "kind": "set_velocity", "trackId": track, "noteIndex": index, "velocity": velocity })));
         }
     } else if !any_down {
@@ -665,8 +781,12 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
     let track_color = roll.summary.as_ref().and_then(Summary::active).and_then(|t| t.color.as_deref());
     for note in notes {
         let x = x_of(note.start_ms).round();
-        if x < lane.left() || x > lane.right() { continue; }
-        let velocity = roll.ramp.and_then(|r| r.velocity_at(note.start_ms))
+        if x < lane.left() || x > lane.right() {
+            continue;
+        }
+        let velocity = roll
+            .ramp
+            .and_then(|r| r.velocity_at(note.start_ms))
             .or_else(|| roll.vel_paint.as_ref().and_then(|p| p.preview(note.index)))
             .or_else(|| roll.vel_handles.preview_value(note.index, dawsu_editor::volume_transform::ValueBounds::KEYSOUNDS).map(|v| v.clamp(1, 127) as u8))
             .unwrap_or_else(|| roll.velocity.filter(|v| v.0 == note.index).map_or(note.velocity, |v| v.1));
@@ -674,14 +794,27 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         let (state, selected) = (if !track_audible { 0 } else { note_state(note) }, roll.is_selected(note.index));
         let (tone, _) = crate::event_color::resolve_keysound_fill(state, velocity, track_color, note.color.as_deref());
         let b = Rect::from_min_size(Pos2::new(x, lane.bottom() - bar), egui::vec2(if state == 1 || selected { 5.0 } else { 3.0 }, bar));
-        if state == 1 { painter.rect_stroke(b, 0.0, Stroke::new(1.0, tone), egui::StrokeKind::Inside); } else { painter.rect_filled(b, 0.0, tone); }
-        if selected { painter.rect_stroke(b.expand(0.5), 0.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside); }
+        if state == 1 {
+            painter.rect_stroke(b, 0.0, Stroke::new(1.0, tone), egui::StrokeKind::Inside);
+        } else {
+            painter.rect_filled(b, 0.0, tone);
+        }
+        if selected {
+            painter.rect_stroke(b.expand(0.5), 0.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Outside);
+        }
     }
     if let Some(ramp) = roll.ramp {
-        let points: Vec<Pos2> = (0..=24).map(|i| { let ms = ramp.start_ms + (ramp.end_ms - ramp.start_ms) * f64::from(i) / 24.0; Pos2::new(x_of(ms), y_of(f32::from(ramp.velocity_at(ms).unwrap_or(ramp.start_vel)))) }).collect();
+        let points: Vec<Pos2> = (0..=24)
+            .map(|i| {
+                let ms = ramp.start_ms + (ramp.end_ms - ramp.start_ms) * f64::from(i) / 24.0;
+                Pos2::new(x_of(ms), y_of(f32::from(ramp.velocity_at(ms).unwrap_or(ramp.start_vel))))
+            })
+            .collect();
         painter.add(egui::Shape::line(points, Stroke::new(1.5, Color32::from_rgb(0xef, 0xc1, 0x6a))));
     }
-    for b in &mut vbars { b.selected = roll.is_selected(b.id); }
+    for b in &mut vbars {
+        b.selected = roll.is_selected(b.id);
+    }
     crate::volume_handles::show_keysounds_velocity_overlay(ui, &painter, lane, notes, &vbars, BAR_REACH_PX, vh_suppressed, roll, x_of, y_of, asks);
 }
 
@@ -720,7 +853,11 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 }
                 ui.label(RichText::new("No tracks").size(12.0).color(p.muted));
             } else {
-                let shown = summary.tracks.iter().position(|t| Some(t.id) == summary.active_track_id).map_or_else(String::new, |i| format!("{} · {}", i + 1, summary.tracks[i].name));
+                let shown = summary
+                    .tracks
+                    .iter()
+                    .position(|t| Some(t.id) == summary.active_track_id)
+                    .map_or_else(String::new, |i| format!("{} · {}", i + 1, summary.tracks[i].name));
                 egui::ComboBox::from_id_salt("ks-track").selected_text(shown).width(128.0).truncate().show_ui(ui, |ui| {
                     for (i, t) in summary.tracks.iter().enumerate() {
                         if ui.selectable_label(Some(t.id) == summary.active_track_id, format!("{} · {}", i + 1, t.name)).clicked() {
@@ -740,15 +877,29 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         crate::inspector::field_row(ui, "Instrument", 32.0, |ui| {
             let loaded = track.as_ref().is_some_and(|t| t.has_vst3);
             // Right-to-left layout inside `field_row`: Edit icon button sits at right edge, piano picker to its left.
-            let edit_resp = ui.add_enabled_ui(loaded, |ui| {
-                let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
-                let fill = if !loaded { p.control.gamma_multiply(0.55) } else if resp.hovered() { p.hover } else { p.control };
-                ui.painter().rect(er, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
-                    ui.painter().image(t.id(), Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), if loaded { p.text } else { p.disabled });
-                }
-                resp
-            }).inner.on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
+            let edit_resp = ui
+                .add_enabled_ui(loaded, |ui| {
+                    let (er, resp) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+                    let fill = if !loaded {
+                        p.control.gamma_multiply(0.55)
+                    } else if resp.hovered() {
+                        p.hover
+                    } else {
+                        p.control
+                    };
+                    ui.painter().rect(er, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                    if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
+                        ui.painter().image(
+                            t.id(),
+                            Rect::from_center_size(er.center(), egui::vec2(15.0, 15.0)),
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            if loaded { p.text } else { p.disabled },
+                        );
+                    }
+                    resp
+                })
+                .inner
+                .on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
             if edit_resp.clicked()
                 && let Some(t) = &track
             {
@@ -760,21 +911,35 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 _ => t.instrument.clone(),
             });
             let pick_w = (ui.available_width() - 4.0).clamp(84.0, 130.0);
-            let menu = ui.add_enabled_ui(track.is_some(), |ui| {
-                let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
-                let fill = if track.is_none() { p.control.gamma_multiply(0.55) } else if resp.hovered() { p.hover } else { p.control };
-                ui.painter().rect(pr, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                let ink = if track.is_some() { p.text } else { p.disabled };
-                if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
-                    ui.painter().image(icon.id(), Rect::from_center_size(Pos2::new(pr.left() + 13.0, pr.center().y), egui::vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
-                }
-                let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), ink);
-                job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 36.0).max(20.0));
-                let g = ui.fonts_mut(|f| f.layout_job(job));
-                ui.painter().galley(Pos2::new(pr.left() + 24.0, pr.center().y - g.size().y / 2.0), g, ink);
-                ui.painter().text(Pos2::new(pr.right() - 8.0, pr.center().y), Align2::RIGHT_CENTER, "▾", FontId::proportional(10.0), p.muted);
-                resp
-            }).inner.on_hover_text(format!("Track instrument: {name}"));
+            let menu = ui
+                .add_enabled_ui(track.is_some(), |ui| {
+                    let (pr, resp) = ui.allocate_exact_size(egui::vec2(pick_w, 26.0), egui::Sense::click());
+                    let fill = if track.is_none() {
+                        p.control.gamma_multiply(0.55)
+                    } else if resp.hovered() {
+                        p.hover
+                    } else {
+                        p.control
+                    };
+                    ui.painter().rect(pr, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                    let ink = if track.is_some() { p.text } else { p.disabled };
+                    if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
+                        ui.painter().image(
+                            icon.id(),
+                            Rect::from_center_size(Pos2::new(pr.left() + 13.0, pr.center().y), egui::vec2(15.0, 15.0)),
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            ink,
+                        );
+                    }
+                    let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), FontId::proportional(11.5), ink);
+                    job.wrap = egui::text::TextWrapping::truncate_at_width((pr.width() - 36.0).max(20.0));
+                    let g = ui.fonts_mut(|f| f.layout_job(job));
+                    ui.painter().galley(Pos2::new(pr.left() + 24.0, pr.center().y - g.size().y / 2.0), g, ink);
+                    ui.painter().text(Pos2::new(pr.right() - 8.0, pr.center().y), Align2::RIGHT_CENTER, "▾", FontId::proportional(10.0), p.muted);
+                    resp
+                })
+                .inner
+                .on_hover_text(format!("Track instrument: {name}"));
             egui::Popup::menu(&menu).show(|ui| {
                 ui.label(RichText::new("VST3 instruments").strong().small());
                 if choices.is_empty() {
@@ -789,7 +954,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                         {
                             // Re-picking the track's already-loaded VST3 keeps its live instance and patch state (PR #172).
                             if !active && !roll.loading_vst3 {
-                                match app.spawn_keysounds_load_vst3(t.id, std::path::PathBuf::from(&plugin.path), Some(plugin.id.clone()), plugin.name.clone()) {
+                                match app.spawn_keysounds_load_vst3(t.id, std::path::PathBuf::from(&plugin.path), Some(plugin.id.clone()), plugin.name.clone())
+                                {
                                     Ok(()) => roll.loading_vst3 = true,
                                     Err(error) => app.set_error(Some(format!("Load VST3: {error}"))),
                                 }
@@ -800,7 +966,10 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 });
                 ui.separator();
                 if ui.button("Load SFZ / SF2…").clicked() {
-                    if let (Some(t), Some(path)) = (&track, rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file()) {
+                    if let (Some(t), Some(path)) = (
+                        &track,
+                        rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file(),
+                    ) {
                         asks.push(Ask::Send(json!({ "kind": "load_soundfont", "trackId": t.id, "path": path.to_string_lossy(), "presetIndex": 0 })));
                     }
                     ui.close();
@@ -836,17 +1005,24 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             }
         }
         if let Some(t) = &track
-            && ui.add(egui::Button::new(RichText::new("Delete track").size(12.0).color(p.error)).fill(p.control).corner_radius(4).min_size(egui::vec2(0.0, 26.0))).clicked()
+            && ui
+                .add(
+                    egui::Button::new(RichText::new("Delete track").size(12.0).color(p.error)).fill(p.control).corner_radius(4).min_size(egui::vec2(0.0, 26.0)),
+                )
+                .clicked()
         {
             asks.push(Ask::Send(json!({ "kind": "delete_track", "trackId": t.id })));
         }
         let (status, tone) = ks::keysounds_status(&summary, track.as_ref(), choices.len());
         if !status.is_empty() {
-            crate::inspector::summary(ui, RichText::new(status).size(11.5).color(match tone {
-                "ready" => p.accent_text(),
-                "warning" => p.warning,
-                _ => p.secondary,
-            }));
+            crate::inspector::summary(
+                ui,
+                RichText::new(status).size(11.5).color(match tone {
+                    "ready" => p.accent_text(),
+                    "warning" => p.warning,
+                    _ => p.secondary,
+                }),
+            );
         }
 
         ui.add_space(4.0);
@@ -859,16 +1035,46 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     asks.push(Ask::Send(payload));
                 }
             };
-            tool(ui, notes > 0 && snap_on, "Snap to grid", if snap_on { "Snap every note start to the editor's snap" } else { "Turn Snap on to snap notes to the grid" }, json!({ "kind": "snap_notes_to_grid", "trackId": id }));
+            tool(
+                ui,
+                notes > 0 && snap_on,
+                "Snap to grid",
+                if snap_on { "Snap every note start to the editor's snap" } else { "Turn Snap on to snap notes to the grid" },
+                json!({ "kind": "snap_notes_to_grid", "trackId": id }),
+            );
             tool(ui, notes > 0, "Trim overlaps", "Trim each note where the next one starts", json!({ "kind": "trim_overlaps", "trackId": id }));
-            tool(ui, notes >= 2, "Strum", "Strum simultaneous chord notes (+20 ms per voice)", json!({ "kind": "strum_notes", "trackId": id, "spreadMs": 20, "direction": "up", "chordToleranceMs": 15 }));
-            tool(ui, notes > 0, "Humanise", "Subtly humanise timing (±10 ms) and velocity (±12)", json!({ "kind": "humanise_notes", "trackId": id, "timingMs": 10, "velocityRange": 12 }));
-            tool(ui, notes > 0, "Sync to objects", "Move each note onto the nearest hit object (50 ms at most)", json!({ "kind": "sync_to_objects", "trackId": id, "maxShiftMs": 50 }));
+            tool(
+                ui,
+                notes >= 2,
+                "Strum",
+                "Strum simultaneous chord notes (+20 ms per voice)",
+                json!({ "kind": "strum_notes", "trackId": id, "spreadMs": 20, "direction": "up", "chordToleranceMs": 15 }),
+            );
+            tool(
+                ui,
+                notes > 0,
+                "Humanise",
+                "Subtly humanise timing (±10 ms) and velocity (±12)",
+                json!({ "kind": "humanise_notes", "trackId": id, "timingMs": 10, "velocityRange": 12 }),
+            );
+            tool(
+                ui,
+                notes > 0,
+                "Sync to objects",
+                "Move each note onto the nearest hit object (50 ms at most)",
+                json!({ "kind": "sync_to_objects", "trackId": id, "maxShiftMs": 50 }),
+            );
         });
         crate::inspector::field_row(ui, "Transpose", 30.0, |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (label, semitones) in [("+12", 12), ("+1", 1), ("−1", -1), ("−12", -12)] {
-                if ui.add_enabled(notes > 0, egui::Button::new(RichText::new(label).size(10.5)).fill(p.control).corner_radius(3).min_size(egui::vec2(22.0, 22.0))).clicked() {
+                if ui
+                    .add_enabled(
+                        notes > 0,
+                        egui::Button::new(RichText::new(label).size(10.5)).fill(p.control).corner_radius(3).min_size(egui::vec2(22.0, 22.0)),
+                    )
+                    .clicked()
+                {
                     asks.push(Ask::Send(json!({ "kind": "transpose_notes", "trackId": id, "semitones": semitones })));
                 }
             }
@@ -877,7 +1083,12 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             let synced = sync["syncedCount"].as_u64().unwrap_or(0);
             let unsynced = sync["unsyncedCount"].as_u64().unwrap_or(0);
             let tail = if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() };
-            crate::inspector::summary(ui, RichText::new(format!("Synced to beatmap objects: {synced} {}{tail}", if synced == 1 { "note" } else { "notes" })).size(11.5).color(p.accent_text()));
+            crate::inspector::summary(
+                ui,
+                RichText::new(format!("Synced to beatmap objects: {synced} {}{tail}", if synced == 1 { "note" } else { "notes" }))
+                    .size(11.5)
+                    .color(p.accent_text()),
+            );
         }
 
         ui.add_space(4.0);
@@ -942,67 +1153,76 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
 
     let top_rect = ui.available_rect_before_wrap();
     ui.painter().hline(top_rect.left()..=top_rect.right(), top_rect.top() + 0.5, Stroke::new(1.0, p.border));
-    egui::Frame::new()
-        .fill(p.panel)
-        .inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 10 })
-        .show(ui, |ui| {
-            let full_w = ui.available_width().max(120.0);
-            if !chords.is_empty() {
-                let (cr, cresp) = ui.allocate_exact_size(egui::vec2(full_w, 30.0), egui::Sense::click());
-                let fill = Color32::from_rgba_unmultiplied(255, 214, 10, if cresp.hovered() { 28 } else { 15 });
-                let border = Color32::from_rgba_unmultiplied(255, 214, 10, 115);
-                ui.painter().rect(cr, 4.0, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-                ui.painter().text(Pos2::new(cr.left() + 10.0, cr.center().y), Align2::LEFT_CENTER, format!("⚠ {chords}"), crate::theme::semibold(12.0), p.warning);
-                ui.painter().text(Pos2::new(cr.right() - 10.0, cr.center().y), Align2::RIGHT_CENTER, "›", crate::theme::semibold(14.0), p.warning);
-                if cresp.on_hover_text("Open Chord resolver").clicked() {
-                    roll.chords_open = !roll.chords_open;
+    egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 10 }).show(ui, |ui| {
+        let full_w = ui.available_width().max(120.0);
+        if !chords.is_empty() {
+            let (cr, cresp) = ui.allocate_exact_size(egui::vec2(full_w, 30.0), egui::Sense::click());
+            let fill = Color32::from_rgba_unmultiplied(255, 214, 10, if cresp.hovered() { 28 } else { 15 });
+            let border = Color32::from_rgba_unmultiplied(255, 214, 10, 115);
+            ui.painter().rect(cr, 4.0, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+            ui.painter().text(Pos2::new(cr.left() + 10.0, cr.center().y), Align2::LEFT_CENTER, format!("⚠ {chords}"), crate::theme::semibold(12.0), p.warning);
+            ui.painter().text(Pos2::new(cr.right() - 10.0, cr.center().y), Align2::RIGHT_CENTER, "›", crate::theme::semibold(14.0), p.warning);
+            if cresp.on_hover_text("Open Chord resolver").clicked() {
+                roll.chords_open = !roll.chords_open;
+            }
+            ui.add_space(6.0);
+        }
+        // 32 px split CTA: left flex `#efc16a` (`radius: 5 0 0 5`), right 30 px `#d7ae5f` (`radius: 0 5 5 0`).
+        let (cta_r, _) = ui.allocate_exact_size(egui::vec2(full_w, 32.0), egui::Sense::hover());
+        let more_w = 30.0;
+        let go_r = Rect::from_min_max(cta_r.min, Pos2::new((cta_r.right() - more_w).max(cta_r.left() + 40.0), cta_r.bottom()));
+        let more_r = Rect::from_min_max(Pos2::new(go_r.right(), cta_r.top()), cta_r.max);
+        let go_sense = if disabled { egui::Sense::hover() } else { egui::Sense::click() };
+        let go_resp = ui.interact(go_r, ui.scope_id().with("ks-gen-go"), go_sense);
+        go_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "Generate [Keysounds]"));
+        let more_resp = ui.interact(more_r, ui.scope_id().with("ks-gen-more"), go_sense);
+        more_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "More Generate options"));
+        let more_resp = more_resp.on_hover_text("More Generate options");
+
+        let gold = Color32::from_rgb(0xef, 0xc1, 0x6a);
+        let gold_hover = Color32::from_rgb(0xf5, 0xce, 0x82);
+        let gold_more = Color32::from_rgb(0xd7, 0xae, 0x5f);
+        let gold_more_hover = Color32::from_rgb(0xe3, 0xbc, 0x70);
+
+        let go_fill = if disabled {
+            p.selected
+        } else if go_resp.hovered() {
+            gold_hover
+        } else {
+            gold
+        };
+        let more_fill = if disabled {
+            p.selected
+        } else if more_resp.hovered() {
+            gold_more_hover
+        } else {
+            gold_more
+        };
+        let ink = if disabled { p.disabled } else { Color32::BLACK };
+
+        ui.painter().rect_filled(go_r, egui::CornerRadius { nw: 5, ne: 0, sw: 5, se: 0 }, go_fill);
+        ui.painter().text(go_r.center(), Align2::CENTER_CENTER, "Generate [Keysounds]", crate::theme::semibold(12.0), ink);
+        ui.painter().rect_filled(more_r, egui::CornerRadius { nw: 0, ne: 5, sw: 0, se: 5 }, more_fill);
+        ui.painter().vline(more_r.left() + 0.5, more_r.top()..=more_r.bottom(), Stroke::new(1.0, Color32::from_black_alpha(89)));
+        ui.painter().text(more_r.center(), Align2::CENTER_CENTER, "▾", crate::theme::semibold(12.0), ink);
+
+        if !disabled && go_resp.clicked() {
+            generate = true;
+        }
+        if !disabled {
+            egui::Popup::menu(&more_resp).show(|ui| {
+                ui.set_min_width(180.0);
+                if ui.button("Generate [Keysounds]").clicked() {
+                    generate = true;
+                    ui.close();
                 }
-                ui.add_space(6.0);
-            }
-            // 32 px split CTA: left flex `#efc16a` (`radius: 5 0 0 5`), right 30 px `#d7ae5f` (`radius: 0 5 5 0`).
-            let (cta_r, _) = ui.allocate_exact_size(egui::vec2(full_w, 32.0), egui::Sense::hover());
-            let more_w = 30.0;
-            let go_r = Rect::from_min_max(cta_r.min, Pos2::new((cta_r.right() - more_w).max(cta_r.left() + 40.0), cta_r.bottom()));
-            let more_r = Rect::from_min_max(Pos2::new(go_r.right(), cta_r.top()), cta_r.max);
-            let go_sense = if disabled { egui::Sense::hover() } else { egui::Sense::click() };
-            let go_resp = ui.interact(go_r, ui.scope_id().with("ks-gen-go"), go_sense);
-            go_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "Generate [Keysounds]"));
-            let more_resp = ui.interact(more_r, ui.scope_id().with("ks-gen-more"), go_sense);
-            more_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "More Generate options"));
-            let more_resp = more_resp.on_hover_text("More Generate options");
-
-            let gold = Color32::from_rgb(0xef, 0xc1, 0x6a);
-            let gold_hover = Color32::from_rgb(0xf5, 0xce, 0x82);
-            let gold_more = Color32::from_rgb(0xd7, 0xae, 0x5f);
-            let gold_more_hover = Color32::from_rgb(0xe3, 0xbc, 0x70);
-
-            let go_fill = if disabled { p.selected } else if go_resp.hovered() { gold_hover } else { gold };
-            let more_fill = if disabled { p.selected } else if more_resp.hovered() { gold_more_hover } else { gold_more };
-            let ink = if disabled { p.disabled } else { Color32::BLACK };
-
-            ui.painter().rect_filled(go_r, egui::CornerRadius { nw: 5, ne: 0, sw: 5, se: 0 }, go_fill);
-            ui.painter().text(go_r.center(), Align2::CENTER_CENTER, "Generate [Keysounds]", crate::theme::semibold(12.0), ink);
-            ui.painter().rect_filled(more_r, egui::CornerRadius { nw: 0, ne: 5, sw: 0, se: 5 }, more_fill);
-            ui.painter().vline(more_r.left() + 0.5, more_r.top()..=more_r.bottom(), Stroke::new(1.0, Color32::from_black_alpha(89)));
-            ui.painter().text(more_r.center(), Align2::CENTER_CENTER, "▾", crate::theme::semibold(12.0), ink);
-
-            if !disabled && go_resp.clicked() {
-                generate = true;
-            }
-            if !disabled {
-                egui::Popup::menu(&more_resp).show(|ui| {
-                    ui.set_min_width(180.0);
-                    if ui.button("Generate [Keysounds]").clicked() {
-                        generate = true;
-                        ui.close();
-                    }
-                    if ui.button("Bounce & Deduplicate…").clicked() {
-                        roll.bounce = true;
-                        ui.close();
-                    }
-                });
-            }
-        });
+                if ui.button("Bounce & Deduplicate…").clicked() {
+                    roll.bounce = true;
+                    ui.close();
+                }
+            });
+        }
+    });
 
     if generate && !roll.generating {
         match app.spawn_keysounds_bounce(json!({ "kind": "generate_keysounds" }), false) {
@@ -1019,7 +1239,11 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
 pub fn sync_text(result: &Value) -> String {
     let synced = result["syncedCount"].as_u64().unwrap_or(0);
     let unsynced = result["unsyncedCount"].as_u64().unwrap_or(0);
-    format!("{synced} {} synced{}", if synced == 1 { "note" } else { "notes" }, if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() })
+    format!(
+        "{synced} {} synced{}",
+        if synced == 1 { "note" } else { "notes" },
+        if unsynced > 0 { format!(" ({unsynced} not near an object).") } else { ".".into() }
+    )
 }
 
 /// The chord resolver (Tauri `ChordResolverPopover`): 340 px popover, `#151517` + `1 px #2b2b30`,
@@ -1038,12 +1262,12 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
     let total = summary.chord_conflicts.len();
     let mut open = true;
     let mut asks = Vec::new();
-    let frame = egui::Frame::new()
-        .fill(p.panel)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(10)
-        .inner_margin(14)
-        .shadow(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(150) });
+    let frame = egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(10).inner_margin(14).shadow(egui::Shadow {
+        offset: [0, 10],
+        blur: 28,
+        spread: 0,
+        color: Color32::from_black_alpha(150),
+    });
     egui::Window::new("Chord resolver")
         .id(egui::Id::unique("ks-chord-resolver"))
         .title_bar(false)
@@ -1054,7 +1278,8 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.horizontal(|ui| {
-                let title = chord.as_ref().map_or_else(|| format!("Chord check ({})", rows.len()), |c| format!("Chord: {}", ks::format_chord_pitches(&c.pitches)));
+                let title =
+                    chord.as_ref().map_or_else(|| format!("Chord check ({})", rows.len()), |c| format!("Chord: {}", ks::format_chord_pitches(&c.pitches)));
                 ui.label(RichText::new(title).size(13.5).family(crate::theme::semi_family()).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::chrome::close_button(ui).clicked() {
@@ -1066,22 +1291,27 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
                 chord_check::list(ui, app, &rows);
                 return;
             };
-            ui.label(RichText::new("osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).").size(11.5).color(p.secondary));
+            ui.label(
+                RichText::new(
+                    "osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).",
+                )
+                .size(11.5)
+                .color(p.secondary),
+            );
             for (id, label, about) in ks::CHORD_STRATEGIES {
                 let picked = roll.policy == id;
                 let mut radio_clicked = false;
-                let card = egui::Frame::new()
-                    .fill(p.chrome)
-                    .stroke(Stroke::new(1.0, if picked { p.accent } else { p.border }))
-                    .corner_radius(8)
-                    .inner_margin(8)
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            radio_clicked |= ui.radio(picked, RichText::new(label).size(12.0).family(crate::theme::semi_family()).color(p.text)).clicked();
-                        });
-                        ui.label(RichText::new(about).size(11.0).color(p.muted));
-                    });
+                let card =
+                    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, if picked { p.accent } else { p.border })).corner_radius(8).inner_margin(8).show(
+                        ui,
+                        |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal(|ui| {
+                                radio_clicked |= ui.radio(picked, RichText::new(label).size(12.0).family(crate::theme::semi_family()).color(p.text)).clicked();
+                            });
+                            ui.label(RichText::new(about).size(11.0).color(p.muted));
+                        },
+                    );
                 if radio_clicked || card.response.interact(egui::Sense::click()).clicked() {
                     roll.policy = id;
                 }
@@ -1126,11 +1356,7 @@ fn sustain_band(spans: &[(f64, f64)], start_ms: f64, ms_per_px: f64, left: f32, 
         return Vec::new();
     }
     let x_of = |ms: f64| left + ((ms - start_ms) / ms_per_px) as f32;
-    spans
-        .iter()
-        .map(|&(start, end)| (x_of(start).max(left), x_of(end).min(right)))
-        .filter(|(x0, x1)| x1 > x0)
-        .collect()
+    spans.iter().map(|&(start, end)| (x_of(start).max(left), x_of(end).min(right))).filter(|(x0, x1)| x1 > x0).collect()
 }
 
 #[cfg(test)]

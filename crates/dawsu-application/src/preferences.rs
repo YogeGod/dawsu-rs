@@ -172,8 +172,7 @@ impl Preferences {
         self.master_gain = self.master_gain.clamp(0.2, 1.0);
         self.autosave_interval_secs = normalize_autosave_interval_secs(self.autosave_interval_secs);
         self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
-        self.custom_media_folders =
-            crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
+        self.custom_media_folders = crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
     }
 }
 
@@ -235,17 +234,11 @@ impl Default for Preferences {
 
 pub(super) fn load(native: &Path, legacy: Option<&Path>) -> (Preferences, bool) {
     let (mut preferences, first_launch) = match std::fs::read(native) {
-        Ok(bytes) => (
-            serde_json::from_slice(without_bom(&bytes)).unwrap_or_default(),
-            false,
-        ),
+        Ok(bytes) => (serde_json::from_slice(without_bom(&bytes)).unwrap_or_default(), false),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => legacy
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice::<LegacyPreferences>(without_bom(&bytes)).ok())
-            .map_or_else(
-                || (Preferences::default(), true),
-                LegacyPreferences::convert,
-            ),
+            .map_or_else(|| (Preferences::default(), true), LegacyPreferences::convert),
         Err(_) => (Preferences::default(), false),
     };
     preferences.normalize();
@@ -347,9 +340,7 @@ impl LegacyPreferences {
     fn convert(self) -> (Preferences, bool) {
         let mut preferences = Preferences {
             songs_folder: self.songs_folder.unwrap_or_default(),
-            hitsound_library: self
-                .hitsound_folder
-                .filter(|path| !path.as_os_str().is_empty()),
+            hitsound_library: self.hitsound_folder.filter(|path| !path.as_os_str().is_empty()),
             ..Preferences::default()
         };
         let mut seen = HashSet::new();
@@ -357,11 +348,7 @@ impl LegacyPreferences {
             .recent_maps
             .unwrap_or_default()
             .into_iter()
-            .filter(|path| {
-                path.extension().is_some_and(|ext| {
-                    ext.eq_ignore_ascii_case("osu") || ext.eq_ignore_ascii_case("osz")
-                })
-            })
+            .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu") || ext.eq_ignore_ascii_case("osz")))
             .filter(|path| seen.insert(recent_key(path)))
             .take(20)
             .collect();
@@ -452,13 +439,7 @@ mod tests {
         assert!(pref.key_overrides["osu!"]["undo"].is_empty());
         assert_eq!(pref.key_overrides["osu!"]["nudgeLeft"], ["Alt+OemComma"]);
         let app = crate::Application::create(pref.clone(), false, None, None, false, crate::data_folder());
-        assert_eq!(
-            app.keymap
-                .command_for(dawsu_editor::keys::KeyCombination::plain(
-                    dawsu_editor::keys::Key::F5
-                )),
-            Some("play")
-        );
+        assert_eq!(app.keymap.command_for(dawsu_editor::keys::KeyCombination::plain(dawsu_editor::keys::Key::F5)), Some("play"));
         assert!(pref.classic_browser && pref.protect_hitnormals);
         assert!(!pref.show_browser && !pref.show_inspector && !pref.audition && !pref.lane_names);
         assert!((pref.master_gain - 0.47).abs() < 0.0001);
@@ -528,10 +509,7 @@ mod tests {
         std::fs::write(root.join("preferences.json"), json).unwrap();
         let app = crate::Application::with_data_root(root);
         assert!(app.preferences().media_auto_play, "missing media_auto_play must default true");
-        assert_eq!(
-            app.preferences().custom_media_folders.len(),
-            crate::media_pool::MAX_CUSTOM_MEDIA_FOLDERS
-        );
+        assert_eq!(app.preferences().custom_media_folders.len(), crate::media_pool::MAX_CUSTOM_MEDIA_FOLDERS);
     }
 
     #[test]

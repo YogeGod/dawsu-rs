@@ -7,12 +7,10 @@
 
 use dawsu_editor::tempo::{TempoMap, TimingSection};
 use dawsu_editor_composer::{BatchHit, BatchOptions, BatchRefusal, Composer, Policy};
-use dawsu_foundation::midi::{
-    MidiFile, MidiFormat, MidiNote, TempoMap as MidiTempoMap, TimeDivision, TimedMidi, TimedTrack,
-};
+use dawsu_foundation::midi::{MidiFile, MidiFormat, MidiNote, TempoMap as MidiTempoMap, TimeDivision, TimedMidi, TimedTrack};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
-use dawsu_hitsounding::drums::{DrumMap, render_notes};
 use dawsu_hitsounding::Lane;
+use dawsu_hitsounding::drums::{DrumMap, render_notes};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -67,28 +65,14 @@ pub struct MidiImportOutcome {
 }
 
 /// Reads and inspects a MIDI file against the active document's lanes and optional drum map.
-pub fn inspect_midi_file(
-    path: &Path,
-    lanes: &[Lane],
-    drum_map: Option<&DrumMap>,
-) -> Result<MidiInspectResult, String> {
+pub fn inspect_midi_file(path: &Path, lanes: &[Lane], drum_map: Option<&DrumMap>) -> Result<MidiInspectResult, String> {
     let bytes = read_midi_bytes(path)?;
-    let name = path
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("midi.mid")
-        .to_string();
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("midi.mid").to_string();
     inspect_midi_bytes(&path.to_string_lossy(), &name, &bytes, lanes, drum_map)
 }
 
 /// Inspects raw SMF bytes against `lanes` and an optional `drum_map`.
-pub fn inspect_midi_bytes(
-    path: &str,
-    name: &str,
-    bytes: &[u8],
-    lanes: &[Lane],
-    drum_map: Option<&DrumMap>,
-) -> Result<MidiInspectResult, String> {
+pub fn inspect_midi_bytes(path: &str, name: &str, bytes: &[u8], lanes: &[Lane], drum_map: Option<&DrumMap>) -> Result<MidiInspectResult, String> {
     let midi = MidiFile::parse(bytes).map_err(|e| format!("Could not parse MIDI file: {e}"))?;
     let timed = TimedMidi::from_midi(&midi);
     let bpm = timed.tempo_map.bpm_at_tick(0);
@@ -104,45 +88,19 @@ pub fn inspect_midi_bytes(
         }
         let channel = track.notes[0].channel;
         let is_drum = channel == 9 || track.notes.iter().any(|n| n.channel == 9);
-        let track_name = track
-            .name
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("Track {}", track.index + 1));
+        let track_name =
+            track.name.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).unwrap_or_else(|| format!("Track {}", track.index + 1));
         note_count += track.notes.len();
-        mapped_count += track
-            .notes
-            .iter()
-            .filter(|n| note_map.contains_key(&n.pitch))
-            .count();
-        tracks.push(MidiTrackSummary {
-            index: track.index,
-            channel,
-            name: track_name,
-            is_drum,
-            note_count: track.notes.len(),
-        });
+        mapped_count += track.notes.iter().filter(|n| note_map.contains_key(&n.pitch)).count();
+        tracks.push(MidiTrackSummary { index: track.index, channel, name: track_name, is_drum, note_count: track.notes.len() });
     }
 
-    Ok(MidiInspectResult {
-        path: path.to_owned(),
-        name: name.to_owned(),
-        bpm,
-        tracks,
-        note_count,
-        mapped_count,
-    })
+    Ok(MidiInspectResult { path: path.to_owned(), name: name.to_owned(), bpm, tracks, note_count, mapped_count })
 }
 
 /// Reads the MIDI file in `options.path` and imports selected tracks into `composer`
 /// as a single undo step (`"Import MIDI"`).
-pub fn apply_midi_import(
-    composer: &mut Composer,
-    options: &MidiImportOptions,
-    drum_map: Option<&DrumMap>,
-) -> Result<MidiImportOutcome, String> {
+pub fn apply_midi_import(composer: &mut Composer, options: &MidiImportOptions, drum_map: Option<&DrumMap>) -> Result<MidiImportOutcome, String> {
     let bytes = read_midi_bytes(Path::new(&options.path))?;
     apply_midi_import_bytes(composer, &bytes, options, drum_map)
 }
@@ -166,11 +124,7 @@ pub fn apply_midi_import_bytes(
     let fallback_lane = ordered_lanes.first().cloned();
 
     let selected: HashSet<usize> = options.tracks.iter().copied().collect();
-    let offset_ms = if options.offset_ms.is_finite() {
-        options.offset_ms
-    } else {
-        0.0
-    };
+    let offset_ms = if options.offset_ms.is_finite() { options.offset_ms } else { 0.0 };
     let divisor = composer.spacing.divisions().max(1);
 
     let mut batch_hits = Vec::new();
@@ -182,19 +136,13 @@ pub fn apply_midi_import_bytes(
             continue;
         }
         for note in &track.notes {
-            let Some(lane) = resolve_note_lane(
-                note.pitch,
-                &note_map,
-                &ordered_lanes,
-                fallback_lane.as_ref(),
-            ) else {
+            let Some(lane) = resolve_note_lane(note.pitch, &note_map, &ordered_lanes, fallback_lane.as_ref()) else {
                 skipped += 1;
                 continue;
             };
 
             let raw_time = if options.use_beatmap_tempo {
-                note_time_on_beatmap(note.start_tick, note.start_ms, timed.division, &composer.tempo)
-                    + offset_ms
+                note_time_on_beatmap(note.start_tick, note.start_ms, timed.division, &composer.tempo) + offset_ms
             } else {
                 note.start_ms + offset_ms
             };
@@ -211,18 +159,9 @@ pub fn apply_midi_import_bytes(
                 None
             };
 
-            let strength = if options.velocity_as_volume {
-                1.0
-            } else {
-                (f64::from(note.velocity) / 127.0).clamp(0.01, 1.0)
-            };
+            let strength = if options.velocity_as_volume { 1.0 } else { (f64::from(note.velocity) / 127.0).clamp(0.01, 1.0) };
 
-            batch_hits.push(BatchHit {
-                time: raw_time,
-                lane,
-                strength,
-                grid,
-            });
+            batch_hits.push(BatchHit { time: raw_time, lane, strength, grid });
             volumes.push(options.velocity_as_volume.then(|| Composer::velocity_volume(note.velocity)));
         }
     }
@@ -232,45 +171,22 @@ pub fn apply_midi_import_bytes(
     }
 
     let batch_options = if options.snap {
-        BatchOptions {
-            object_ms: 30.0,
-            dedupe_ms: 2.0,
-            shift_ms: 0.0,
-            range: None,
-            policy: Policy::Snap,
-        }
+        BatchOptions { object_ms: 30.0, dedupe_ms: 2.0, shift_ms: 0.0, range: None, policy: Policy::Snap }
     } else {
-        BatchOptions {
-            object_ms: 0.0,
-            dedupe_ms: 2.0,
-            shift_ms: 0.0,
-            range: None,
-            policy: Policy::Classic {
-                filter_grid: false,
-                include_unmatched: true,
-            },
-        }
+        BatchOptions { object_ms: 0.0, dedupe_ms: 2.0, shift_ms: 0.0, range: None, policy: Policy::Classic { filter_grid: false, include_unmatched: true } }
     };
 
-    let report = composer
-        .add_batch_with_volumes(IMPORT_UNDO_LABEL, &batch_hits, &batch_options, &volumes)
-        .map_err(|refusal| match refusal {
-            BatchRefusal::StepOpen => "Finish the current edit before importing MIDI.".to_owned(),
-            BatchRefusal::MissingLane(_) => {
-                "A target lane is no longer available in this difficulty.".to_owned()
-            }
-        })?;
+    let report = composer.add_batch_with_volumes(IMPORT_UNDO_LABEL, &batch_hits, &batch_options, &volumes).map_err(|refusal| match refusal {
+        BatchRefusal::StepOpen => "Finish the current edit before importing MIDI.".to_owned(),
+        BatchRefusal::MissingLane(_) => "A target lane is no longer available in this difficulty.".to_owned(),
+    })?;
 
     let unplaced = batch_hits.len().saturating_sub(report.counts.added);
-    Ok(MidiImportOutcome {
-        added: report.counts.added,
-        skipped: skipped + unplaced,
-    })
+    Ok(MidiImportOutcome { added: report.counts.added, skipped: skipped + unplaced })
 }
 
 pub(crate) fn read_midi_bytes(path: &Path) -> Result<Vec<u8>, String> {
-    let meta = std::fs::metadata(path)
-        .map_err(|e| format!("Could not read MIDI file {}: {e}", path.display()))?;
+    let meta = std::fs::metadata(path).map_err(|e| format!("Could not read MIDI file {}: {e}", path.display()))?;
     if meta.len() > MAX_MIDI_FILE_BYTES {
         return Err("MIDI file is larger than 32 MB.".into());
     }
@@ -280,10 +196,7 @@ pub(crate) fn read_midi_bytes(path: &Path) -> Result<Vec<u8>, String> {
 /// Builds a MIDI pitch -> lane identity lookup table from [`render_notes`] (which combines
 /// skin GM defaults with any active drum map), plus GM drum fallbacks for custom-file
 /// standard hitsound lanes.
-fn build_note_to_lane_map(
-    lanes: &[Lane],
-    drum_map: Option<&DrumMap>,
-) -> HashMap<u8, SampleIdentity> {
+fn build_note_to_lane_map(lanes: &[Lane], drum_map: Option<&DrumMap>) -> HashMap<u8, SampleIdentity> {
     let lane_notes = render_notes(drum_map, lanes);
     let mut by_note: HashMap<u8, SampleIdentity> = HashMap::new();
 
@@ -297,10 +210,7 @@ fn build_note_to_lane_map(
     // Secondary GM drum fallback for standard hitsound lanes backed by mapset files.
     let first_hit_lane = |wanted: Hitsound| {
         lanes.iter().find_map(|lane| match &lane.identity {
-            SampleIdentity::Standard {
-                sound: Sound::Hit(h),
-                ..
-            } if *h == wanted => Some(lane.identity.clone()),
+            SampleIdentity::Standard { sound: Sound::Hit(h), .. } if *h == wanted => Some(lane.identity.clone()),
             _ => None,
         })
     };
@@ -331,12 +241,7 @@ fn build_note_to_lane_map(
 
 fn ordered_lane_identities(composer: &Composer) -> Vec<SampleIdentity> {
     let model = composer.hitsounds();
-    let mut out: Vec<SampleIdentity> = composer
-        .lanes
-        .iter()
-        .filter(|id| model.lane(id).is_some())
-        .cloned()
-        .collect();
+    let mut out: Vec<SampleIdentity> = composer.lanes.iter().filter(|id| model.lane(id).is_some()).cloned().collect();
     if out.is_empty() {
         out = model.lanes().iter().map(|l| l.identity.clone()).collect();
     }
@@ -361,12 +266,7 @@ fn resolve_note_lane(
     fallback_lane.cloned()
 }
 
-fn note_time_on_beatmap(
-    start_tick: u64,
-    start_ms: f64,
-    division: TimeDivision,
-    tempo: &TempoMap,
-) -> f64 {
+fn note_time_on_beatmap(start_tick: u64, start_ms: f64, division: TimeDivision, tempo: &TempoMap) -> f64 {
     match division {
         TimeDivision::TicksPerQuarter(tpq) => {
             let beats = (start_tick as f64) / f64::from(tpq);
@@ -399,10 +299,10 @@ fn beats_to_beatmap_ms(tempo: &TempoMap, beats: f64) -> f64 {
 fn lane_to_gm_pitch(identity: &SampleIdentity, fallback_index: usize) -> u8 {
     match identity {
         SampleIdentity::Standard { sound, .. } => match sound {
-            Sound::Hit(Hitsound::Normal) => 36, // Acoustic Bass Drum
+            Sound::Hit(Hitsound::Normal) => 36,  // Acoustic Bass Drum
             Sound::Hit(Hitsound::Whistle) => 42, // Closed Hi-Hat
-            Sound::Hit(Hitsound::Finish) => 49, // Crash Cymbal 1
-            Sound::Hit(Hitsound::Clap) => 39, // Hand Clap
+            Sound::Hit(Hitsound::Finish) => 49,  // Crash Cymbal 1
+            Sound::Hit(Hitsound::Clap) => 39,    // Hand Clap
             _ => (60 + (fallback_index % 24)) as u8,
         },
         SampleIdentity::File(name) => {
@@ -423,11 +323,7 @@ fn lane_to_gm_pitch(identity: &SampleIdentity, fallback_index: usize) -> u8 {
 }
 
 /// Exports the active hitsound composer (and optional keysound project) to Standard MIDI File bytes.
-pub fn export_hitsounds_to_midi_bytes(
-    composer: &Composer,
-    bpm: f64,
-    keysounds: Option<&dawsu_keysounding::KeysoundProject>,
-) -> Vec<u8> {
+pub fn export_hitsounds_to_midi_bytes(composer: &Composer, bpm: f64, keysounds: Option<&dawsu_keysounding::KeysoundProject>) -> Vec<u8> {
     let ppq = 480u16;
     let safe_bpm = if bpm.is_finite() && bpm > 1.0 { bpm } else { 120.0 };
     let us_per_quarter = (60_000_000.0 / safe_bpm).round().clamp(1.0, 16_777_215.0) as u32;
@@ -435,12 +331,7 @@ pub fn export_hitsounds_to_midi_bytes(
     let tempo_map = MidiTempoMap::from_changes(division, [(0, us_per_quarter)]);
 
     let mut tracks = Vec::new();
-    let lane_index_map: HashMap<&SampleIdentity, usize> = composer
-        .lanes
-        .iter()
-        .enumerate()
-        .map(|(i, id)| (id, i))
-        .collect();
+    let lane_index_map: HashMap<&SampleIdentity, usize> = composer.lanes.iter().enumerate().map(|(i, id)| (id, i)).collect();
 
     let mut hs_notes = Vec::new();
     for moment in composer.hitsounds().moments() {
@@ -453,25 +344,11 @@ pub fn export_hitsounds_to_midi_bytes(
             let pitch = lane_to_gm_pitch(id, idx);
             let vol = moment.hit_volume(id).clamp(1, 100);
             let velocity = ((vol as f64 / 100.0) * 127.0).round().clamp(1.0, 127.0) as u8;
-            hs_notes.push(MidiNote {
-                channel: 9,
-                pitch,
-                velocity,
-                start_tick,
-                end_tick,
-                start_ms,
-                end_ms,
-            });
+            hs_notes.push(MidiNote { channel: 9, pitch, velocity, start_tick, end_tick, start_ms, end_ms });
         }
     }
     if !hs_notes.is_empty() {
-        tracks.push(TimedTrack {
-            index: 0,
-            name: Some("Hitsounds".into()),
-            notes: hs_notes,
-            program_changes: Vec::new(),
-            sustain_events: Vec::new(),
-        });
+        tracks.push(TimedTrack { index: 0, name: Some("Hitsounds".into()), notes: hs_notes, program_changes: Vec::new(), sustain_events: Vec::new() });
     }
 
     if let Some(project) = keysounds {
@@ -481,10 +358,7 @@ pub fn export_hitsounds_to_midi_bytes(
                 let start_ms = note.start_ms.max(0.0);
                 let end_ms = (start_ms + note.duration_ms().max(10.0)).max(start_ms + 1.0);
                 let start_tick = tempo_map.ms_to_tick(start_ms).round().max(0.0) as u64;
-                let end_tick = tempo_map
-                    .ms_to_tick(end_ms)
-                    .round()
-                    .max(start_tick as f64 + 1.0) as u64;
+                let end_tick = tempo_map.ms_to_tick(end_ms).round().max(start_tick as f64 + 1.0) as u64;
                 ks_notes.push(MidiNote {
                     channel: (idx % 15) as u8,
                     pitch: note.pitch.clamp(0, 127),
@@ -507,23 +381,11 @@ pub fn export_hitsounds_to_midi_bytes(
         }
     }
 
-    TimedMidi {
-        format: MidiFormat::MultiTrack,
-        division,
-        tempo_map,
-        time_signatures: Vec::new(),
-        tracks,
-    }
-    .to_bytes()
+    TimedMidi { format: MidiFormat::MultiTrack, division, tempo_map, time_signatures: Vec::new(), tracks }.to_bytes()
 }
 
 /// Writes the exported Standard MIDI File to `path`, returning the number of exported notes.
-pub fn export_midi_file(
-    path: &Path,
-    composer: &Composer,
-    bpm: f64,
-    keysounds: Option<&dawsu_keysounding::KeysoundProject>,
-) -> Result<usize, String> {
+pub fn export_midi_file(path: &Path, composer: &Composer, bpm: f64, keysounds: Option<&dawsu_keysounding::KeysoundProject>) -> Result<usize, String> {
     let bytes = export_hitsounds_to_midi_bytes(composer, bpm, keysounds);
     let parsed = TimedMidi::parse(&bytes).map_err(|e| format!("MIDI encode error: {e}"))?;
     let note_count: usize = parsed.tracks.iter().map(|t| t.notes.len()).sum();
@@ -638,8 +500,7 @@ mod tests {
     fn inspects_synthesized_format_1_midi() {
         let bytes = synthesized_format1_midi();
         let hs = test_hitsounds();
-        let result =
-            inspect_midi_bytes("song.mid", "song.mid", &bytes, hs.lanes(), None).expect("inspect");
+        let result = inspect_midi_bytes("song.mid", "song.mid", &bytes, hs.lanes(), None).expect("inspect");
 
         assert_eq!(result.name, "song.mid");
         assert!((result.bpm - 120.0).abs() < 1e-6);
@@ -667,35 +528,19 @@ mod tests {
         let hs = test_hitsounds();
         let mut composer = Composer::new(hs);
         // Beatmap at 150 BPM (400 ms per beat) starting at 1000 ms.
-        composer.tempo = TempoMap::new(vec![TimingSection {
-            start: SongTime::from_ms(1000.0),
-            beat_length_ms: 400.0,
-            beats_per_bar: 4,
-        }]);
+        composer.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(1000.0), beat_length_ms: 400.0, beats_per_bar: 4 }]);
 
-        let options = MidiImportOptions {
-            path: "song.mid".into(),
-            tracks: vec![1],
-            use_beatmap_tempo: true,
-            offset_ms: 0.0,
-            snap: true,
-            velocity_as_volume: false,
-        };
+        let options =
+            MidiImportOptions { path: "song.mid".into(), tracks: vec![1], use_beatmap_tempo: true, offset_ms: 0.0, snap: true, velocity_as_volume: false };
 
         let before_moments = composer.hitsounds().moments().len();
-        let outcome =
-            apply_midi_import_bytes(&mut composer, &bytes, &options, None).expect("import");
+        let outcome = apply_midi_import_bytes(&mut composer, &bytes, &options, None).expect("import");
 
         assert_eq!(outcome.added, 3);
         assert_eq!(outcome.skipped, 0);
         assert_eq!(composer.history.steps(), vec!["Import MIDI"]);
 
-        let placed_times: Vec<f64> = composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .map(|m| m.time().ms())
-            .collect();
+        let placed_times: Vec<f64> = composer.hitsounds().moments().iter().map(|m| m.time().ms()).collect();
         // Beats 0, 1, 2 on 150 BPM starting at 1000 ms -> 1000, 1400, 1800 ms.
         assert_eq!(placed_times.len(), 3);
         assert!((placed_times[0] - 1000.0).abs() < 1e-6);

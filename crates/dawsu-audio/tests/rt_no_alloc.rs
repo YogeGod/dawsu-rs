@@ -7,9 +7,8 @@
 //! capped at `2.0x` playback speed (verified separately by source audit).
 
 use dawsu_audio::{
-    AudioClip, AudioEffectProcessor, FxInsertSpec, FxStripSpec, LiveAudioSource, MixerFxGraph,
-    RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS, STRIP_LANE_BASE, STRIP_MASTER, STRIP_SONG,
-    ScheduledSound,
+    AudioClip, AudioEffectProcessor, FxInsertSpec, FxStripSpec, LiveAudioSource, MixerFxGraph, RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS, STRIP_LANE_BASE,
+    STRIP_MASTER, STRIP_SONG, ScheduledSound,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::Arc;
@@ -60,13 +59,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 struct SilentLiveSource;
 
 impl LiveAudioSource for SilentLiveSource {
-    fn process_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        _sample_rate: u32,
-        _is_playing: bool,
-    ) {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool) {
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             *l = 0.05;
             *r = -0.05;
@@ -82,11 +75,7 @@ fn sine_clip(sample_rate: u32, frames: usize, channels: usize, freq_hz: f32) -> 
             samples.push(s);
         }
     }
-    Arc::new(AudioClip {
-        samples,
-        channels,
-        sample_rate,
-    })
+    Arc::new(AudioClip { samples, channels, sample_rate })
 }
 
 #[test]
@@ -96,15 +85,8 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
     let song = sine_clip(sample_rate, sample_rate as usize * 8, channels, 440.0);
     let cue_clip = sine_clip(sample_rate, 1024, 1, 880.0);
     let listen_clip = sine_clip(sample_rate, 2048, 2, 220.0);
-    let cues: Vec<ScheduledSound> = (0..64)
-        .map(|i| ScheduledSound {
-            at_ms: i as f64 * 100.0,
-            end_ms: None,
-            clip: cue_clip.clone(),
-            gain: 0.7,
-            strip_id: 0,
-        })
-        .collect();
+    let cues: Vec<ScheduledSound> =
+        (0..64).map(|i| ScheduledSound { at_ms: i as f64 * 100.0, end_ms: None, clip: cue_clip.clone(), gain: 0.7, strip_id: 0 }).collect();
 
     // Off-thread setup: build schedule + live source outside the RT callback measurement.
     let mut harness = RtBenchHarness::new(sample_rate, channels);
@@ -214,16 +196,7 @@ struct RtFxDelayPlugin {
 }
 
 impl AudioEffectProcessor for RtFxDelayPlugin {
-    fn process_block(
-        &mut self,
-        left: &mut [f32],
-        right: &mut [f32],
-        _sample_rate: u32,
-        _is_playing: bool,
-        _position_ms: f64,
-        _speed: f64,
-        bypassed: bool,
-    ) {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool, _position_ms: f64, _speed: f64, bypassed: bool) {
         if !bypassed {
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                 *l *= 0.9;
@@ -266,34 +239,15 @@ fn audio_callback_with_fx_graph_and_dynamic_pdc_performs_zero_rust_allocations()
     let graph = MixerFxGraph::new(
         sample_rate,
         vec![
-            FxStripSpec {
-                id: STRIP_DRY,
-                inserts: vec![],
-                outputs: vec![(STRIP_HITSOUNDS, 1.0)],
-            },
+            FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
             FxStripSpec {
                 id: STRIP_LANE_BASE,
-                inserts: vec![FxInsertSpec::new(Box::new(RtFxDelayPlugin {
-                    latency: 512,
-                    latency_dirty: Arc::clone(&latency_dirty),
-                }))],
+                inserts: vec![FxInsertSpec::new(Box::new(RtFxDelayPlugin { latency: 512, latency_dirty: Arc::clone(&latency_dirty) }))],
                 outputs: vec![(STRIP_HITSOUNDS, 1.0)],
             },
-            FxStripSpec {
-                id: STRIP_HITSOUNDS,
-                inserts: vec![],
-                outputs: vec![(STRIP_MASTER, 1.0)],
-            },
-            FxStripSpec {
-                id: STRIP_SONG,
-                inserts: vec![],
-                outputs: vec![(STRIP_MASTER, 1.0)],
-            },
-            FxStripSpec {
-                id: STRIP_MASTER,
-                inserts: vec![],
-                outputs: vec![],
-            },
+            FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+            FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+            FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
         ],
     )
     .unwrap();

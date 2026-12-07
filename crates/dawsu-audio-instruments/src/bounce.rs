@@ -45,12 +45,7 @@ pub fn trim_silence_tail(interleaved_stereo: &[f32], threshold: f32) -> &[f32] {
 
 /// Trims trailing silence below `threshold` and applies a `fade_out_ms` raised-cosine micro-fade
 /// (`0.0` ms bypasses the fade bit-identically).
-pub fn trim_and_fade_tail(
-    interleaved_stereo: &[f32],
-    threshold: f32,
-    sample_rate: u32,
-    fade_out_ms: f32,
-) -> Vec<f32> {
+pub fn trim_and_fade_tail(interleaved_stereo: &[f32], threshold: f32, sample_rate: u32, fade_out_ms: f32) -> Vec<f32> {
     let trimmed = trim_silence_tail(interleaved_stereo, threshold);
     let mut out: Vec<f32> = trimmed.iter().copied().map(sanitize_f32).collect();
     // A silent render keeps one silent frame: a WAV with no frames does not decode.
@@ -61,8 +56,7 @@ pub fn trim_and_fade_tail(
         return out;
     }
     let total_frames = out.len() / 2;
-    let fade_frames = ((f64::from(fade_out_ms) * f64::from(sample_rate) / 1000.0).round() as usize)
-        .min(total_frames);
+    let fade_frames = ((f64::from(fade_out_ms) * f64::from(sample_rate) / 1000.0).round() as usize).min(total_frames);
     if fade_frames < 2 {
         if fade_frames == 1 {
             let last = (total_frames - 1) * 2;
@@ -89,8 +83,7 @@ pub fn apply_head_fade(interleaved_stereo: &mut [f32], sample_rate: u32, fade_in
     if fade_in_ms <= 0.0 || !fade_in_ms.is_finite() || sample_rate == 0 || total_frames == 0 {
         return;
     }
-    let fade_frames = ((f64::from(fade_in_ms) * f64::from(sample_rate) / 1000.0).round() as usize)
-        .min(total_frames);
+    let fade_frames = ((f64::from(fade_in_ms) * f64::from(sample_rate) / 1000.0).round() as usize).min(total_frames);
     if fade_frames < 2 {
         if fade_frames == 1 {
             interleaved_stereo[0] = 0.0;
@@ -120,10 +113,7 @@ pub fn crossfade_stereo(a_tail: &[f32], b_head: &[f32], curve: CrossfadeCurve) -
         let t = if frames == 1 { 0.5 } else { i as f64 / denom };
         let (ga, gb) = match curve {
             CrossfadeCurve::EqualGain => ((1.0 - t) as f32, t as f32),
-            CrossfadeCurve::EqualPower => (
-                (t * std::f64::consts::FRAC_PI_2).cos() as f32,
-                (t * std::f64::consts::FRAC_PI_2).sin() as f32,
-            ),
+            CrossfadeCurve::EqualPower => ((t * std::f64::consts::FRAC_PI_2).cos() as f32, (t * std::f64::consts::FRAC_PI_2).sin() as f32),
         };
         let idx = i * 2;
         out[idx] = sanitize_f32(a_tail[idx]) * ga + sanitize_f32(b_head[idx]) * gb;
@@ -133,21 +123,12 @@ pub fn crossfade_stereo(a_tail: &[f32], b_head: &[f32], curve: CrossfadeCurve) -
 }
 
 /// Encodes interleaved stereo `f32` audio as a 32-bit IEEE float WAV byte buffer.
-pub fn encode_wav_f32(
-    interleaved_stereo: &[f32],
-    sample_rate: u32,
-    silence_threshold: Option<f32>,
-) -> Vec<u8> {
+pub fn encode_wav_f32(interleaved_stereo: &[f32], sample_rate: u32, silence_threshold: Option<f32>) -> Vec<u8> {
     encode_wav_f32_with_fade(interleaved_stereo, sample_rate, silence_threshold, 0.0)
 }
 
 /// Encodes interleaved stereo `f32` audio as a 32-bit IEEE float WAV buffer with tail fade.
-pub fn encode_wav_f32_with_fade(
-    interleaved_stereo: &[f32],
-    sample_rate: u32,
-    silence_threshold: Option<f32>,
-    fade_out_ms: f32,
-) -> Vec<u8> {
+pub fn encode_wav_f32_with_fade(interleaved_stereo: &[f32], sample_rate: u32, silence_threshold: Option<f32>, fade_out_ms: f32) -> Vec<u8> {
     let samples = match silence_threshold {
         Some(threshold) => trim_and_fade_tail(interleaved_stereo, threshold, sample_rate, fade_out_ms),
         None => trim_and_fade_tail(interleaved_stereo, 0.0, sample_rate, fade_out_ms),
@@ -162,21 +143,12 @@ pub fn encode_wav_f32_with_fade(
 }
 
 /// Encodes interleaved stereo `f32` audio as a 16-bit signed PCM WAV byte buffer.
-pub fn encode_wav_i16(
-    interleaved_stereo: &[f32],
-    sample_rate: u32,
-    silence_threshold: Option<f32>,
-) -> Vec<u8> {
+pub fn encode_wav_i16(interleaved_stereo: &[f32], sample_rate: u32, silence_threshold: Option<f32>) -> Vec<u8> {
     encode_wav_i16_with_fade(interleaved_stereo, sample_rate, silence_threshold, 0.0)
 }
 
 /// Encodes interleaved stereo `f32` audio as a 16-bit signed PCM WAV buffer with tail fade.
-pub fn encode_wav_i16_with_fade(
-    interleaved_stereo: &[f32],
-    sample_rate: u32,
-    silence_threshold: Option<f32>,
-    fade_out_ms: f32,
-) -> Vec<u8> {
+pub fn encode_wav_i16_with_fade(interleaved_stereo: &[f32], sample_rate: u32, silence_threshold: Option<f32>, fade_out_ms: f32) -> Vec<u8> {
     let samples = match silence_threshold {
         Some(threshold) => trim_and_fade_tail(interleaved_stereo, threshold, sample_rate, fade_out_ms),
         None => trim_and_fade_tail(interleaved_stereo, 0.0, sample_rate, fade_out_ms),
@@ -195,12 +167,7 @@ pub fn encode_wav_i16_with_fade(
 /// Writes interleaved stereo `f32` audio as a 32-bit float `.wav` file atomically.
 ///
 /// Returns the number of stereo frames written after optional silence-tail trimming.
-pub fn write_wav_f32(
-    path: &Path,
-    interleaved_stereo: &[f32],
-    sample_rate: u32,
-    silence_threshold: Option<f32>,
-) -> Result<usize, Error> {
+pub fn write_wav_f32(path: &Path, interleaved_stereo: &[f32], sample_rate: u32, silence_threshold: Option<f32>) -> Result<usize, Error> {
     write_wav_f32_with_fade(path, interleaved_stereo, sample_rate, silence_threshold, 0.0)
 }
 
@@ -221,12 +188,7 @@ pub fn write_wav_f32_with_fade(
 /// Writes interleaved stereo `f32` audio as a 16-bit PCM `.wav` file atomically.
 ///
 /// Returns the number of stereo frames written after optional silence-tail trimming.
-pub fn write_wav_i16(
-    path: &Path,
-    interleaved_stereo: &[f32],
-    sample_rate: u32,
-    silence_threshold: Option<f32>,
-) -> Result<usize, Error> {
+pub fn write_wav_i16(path: &Path, interleaved_stereo: &[f32], sample_rate: u32, silence_threshold: Option<f32>) -> Result<usize, Error> {
     write_wav_i16_with_fade(path, interleaved_stereo, sample_rate, silence_threshold, 0.0)
 }
 
@@ -248,13 +210,7 @@ fn sanitize_f32(sample: f32) -> f32 {
     if sample.is_finite() { sample } else { 0.0 }
 }
 
-fn write_wav_header(
-    out: &mut Vec<u8>,
-    audio_format: u16,
-    bits_per_sample: u16,
-    sample_rate: u32,
-    data_bytes: u32,
-) {
+fn write_wav_header(out: &mut Vec<u8>, audio_format: u16, bits_per_sample: u16, sample_rate: u32, data_bytes: u32) {
     let block_align = CHANNELS * (bits_per_sample / 8);
     let byte_rate = sample_rate * u32::from(block_align);
     let riff_size = 36u32.saturating_add(data_bytes);
@@ -282,10 +238,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp_wav_path(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         std::env::temp_dir().join(format!("dawsu-bounce-{label}-{nanos}.wav"))
     }
 
@@ -315,16 +268,10 @@ mod tests {
         assert_eq!(&bytes[12..16], b"fmt ");
         assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), FORMAT_IEEE_FLOAT);
         assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 2);
-        assert_eq!(
-            u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]),
-            44_100
-        );
+        assert_eq!(u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]), 44_100);
         assert_eq!(u16::from_le_bytes([bytes[34], bytes[35]]), 32);
         assert_eq!(&bytes[36..40], b"data");
-        assert_eq!(
-            u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]),
-            16
-        );
+        assert_eq!(u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]), 16);
 
         let path = temp_wav_path("f32");
         let frames = write_wav_f32(&path, &samples, 44_100, Some(0.001)).unwrap();
@@ -347,15 +294,9 @@ mod tests {
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(u16::from_le_bytes([bytes[20], bytes[21]]), FORMAT_PCM);
         assert_eq!(u16::from_le_bytes([bytes[22], bytes[23]]), 2);
-        assert_eq!(
-            u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]),
-            48_000
-        );
+        assert_eq!(u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]), 48_000);
         assert_eq!(u16::from_le_bytes([bytes[34], bytes[35]]), 16);
-        assert_eq!(
-            u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]),
-            8
-        );
+        assert_eq!(u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]), 8);
 
         let path = temp_wav_path("i16");
         let frames = write_wav_i16(&path, &samples, 48_000, Some(0.001)).unwrap();

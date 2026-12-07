@@ -44,11 +44,7 @@ pub const OFF_SNAP_MAX_MS: i64 = 2;
 /// nearest object within `tolerance_ms`, as [`super::detect_chords`] does), sorted by time.
 pub fn check_chords(doc: &KeysoundDocument, osu: &OsuFile, tolerance_ms: f64) -> Vec<ChordCheck> {
     let tol = if tolerance_ms.is_finite() { tolerance_ms.max(0.0) } else { 0.0 };
-    let mut slot_times: Vec<f64> = crate::generate::extract_map_slots(osu)
-        .iter()
-        .map(|slot| slot.time_ms)
-        .filter(|t| t.is_finite())
-        .collect();
+    let mut slot_times: Vec<f64> = crate::generate::extract_map_slots(osu).iter().map(|slot| slot.time_ms).filter(|t| t.is_finite()).collect();
     slot_times.sort_by(f64::total_cmp);
     slot_times.dedup();
     if slot_times.is_empty() {
@@ -98,12 +94,7 @@ pub fn check_chords(doc: &KeysoundDocument, osu: &OsuFile, tolerance_ms: f64) ->
             }
         }
     }
-    checks.sort_by(|a, b| {
-        a.time_ms
-            .total_cmp(&b.time_ms)
-            .then_with(|| a.track_id.cmp(&b.track_id))
-            .then_with(|| a.pitch.cmp(&b.pitch))
-    });
+    checks.sort_by(|a, b| a.time_ms.total_cmp(&b.time_ms).then_with(|| a.track_id.cmp(&b.track_id)).then_with(|| a.pitch.cmp(&b.pitch)));
     checks
 }
 

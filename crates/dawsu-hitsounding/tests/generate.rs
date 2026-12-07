@@ -2,12 +2,12 @@
 //! doc "Generate and Copy hitsounds").
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::generate::{file_name_for, generate, new_hitsound_diff, skin_index_timing, GenerateOutcome, NewDiff, HITSOUNDS_VERSION};
+use dawsu_hitsounding::generate::{GenerateOutcome, HITSOUNDS_VERSION, NewDiff, file_name_for, generate, new_hitsound_diff, skin_index_timing};
 use dawsu_hitsounding::lazer::control_points::offset_for;
-use dawsu_hitsounding::rules::{answer, Answer};
-use dawsu_hitsounding::{decompile, Decompiled, Hitsounds, MomentId, ProblemKind, SaveProblem};
+use dawsu_hitsounding::rules::{Answer, answer};
+use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, ProblemKind, SaveProblem, decompile};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
-use dawsu_test_support::{save_pack_bytes, save_pack_files, Scratch};
+use dawsu_test_support::{Scratch, save_pack_bytes, save_pack_files};
 use std::collections::{BTreeMap, BTreeSet};
 
 fn read(bytes: &[u8]) -> OsuFile {
@@ -76,7 +76,8 @@ fn invariant_2_a_new_diff_differs_only_in_hit_objects_version_and_beatmap_id() {
 #[test]
 fn object_lines_lazer_cannot_read_are_removed_too() {
     // A decimal in the type field: lazer skips the line (format Responsibility 8).
-    let source = read(b"osu file format v14\r\n\r\n[Metadata]\r\nVersion:x\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1.5,0,0:0:0:0:\r\n");
+    let source =
+        read(b"osu file format v14\r\n\r\n[Metadata]\r\nVersion:x\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1.5,0,0:0:0:0:\r\n");
     assert_eq!((hit_object_records(&source), source.hit_objects().len()), (2, 1), "one object line lazer skips");
     let (file, _) = planned(new_hitsound_diff(&source, "invalid.osu", "Timing", &[]));
     assert_eq!(hit_object_records(&file), 0);
@@ -292,9 +293,16 @@ fn a_hitsounds_diff_s_timing_lines_name_the_skin_sample_so_its_skin_lanes_can_be
     let source = read(b"osu file format v14\r\n\r\n[Metadata]\r\nVersion:Hard\r\n\r\n[TimingPoints]\r\n500,500,4,2,1,70,1,0\r\n1000,-50,4,2,2,85,0,1 // kiai\r\n1500,-100\r\n2000,-100,4,1,0,60,0,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n");
     let (mut file, _) = planned(new_hitsound_diff(&source, "a.osu", "Hitsounds", &[]));
     skin_index_timing(&mut file);
-    let lines: Vec<String> = file.lines().filter(|l| file.section_of(l.id()).as_deref() == Some("TimingPoints"))
-        .map(|l| String::from_utf8_lossy(l.content()).to_string()).filter(|t| t.starts_with(char::is_numeric)).collect();
-    assert_eq!(lines, ["500,500,4,2,0,70,1,0", "1000,-50,4,2,0,85,0,1 // kiai", "1500,-100", "2000,-100,4,1,0,60,0,0"],
-        "only the index field changes; a short line and an index already 0 stay as they were");
+    let lines: Vec<String> = file
+        .lines()
+        .filter(|l| file.section_of(l.id()).as_deref() == Some("TimingPoints"))
+        .map(|l| String::from_utf8_lossy(l.content()).to_string())
+        .filter(|t| t.starts_with(char::is_numeric))
+        .collect();
+    assert_eq!(
+        lines,
+        ["500,500,4,2,0,70,1,0", "1000,-50,4,2,0,85,0,1 // kiai", "1500,-100", "2000,-100,4,1,0,60,0,0"],
+        "only the index field changes; a short line and an index already 0 stay as they were"
+    );
     assert!(file.timing_points().iter().all(|p| p.sample_index().unwrap_or(0) == 0));
 }

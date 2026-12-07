@@ -1,9 +1,6 @@
 //! `.dawsudrum` JSON, Cubase `.drm` XML, and base64 codecs for [`crate::drums`].
 
-use crate::drums::{
-    DrumAudio, DrumFileRefusal, DrumMap, DrumRow, MAX_DAWSUDRUM_BYTES, VALID_SNAP_DIVISORS,
-    default_note,
-};
+use crate::drums::{DrumAudio, DrumFileRefusal, DrumMap, DrumRow, MAX_DAWSUDRUM_BYTES, VALID_SNAP_DIVISORS, default_note};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
@@ -72,13 +69,8 @@ pub fn read_dawsudrum(text: &str) -> Result<DrumMap, DrumFileRefusal> {
         return Err(DrumFileRefusal::TooLarge { limit_bytes: MAX_DAWSUDRUM_BYTES });
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let json: MapJson = serde_json::from_str(text).map_err(|e| {
-        DrumFileRefusal::NotThisFormat(format!(
-            "this is not a drum map file (line {}, column {})",
-            e.line(),
-            e.column()
-        ))
-    })?;
+    let json: MapJson = serde_json::from_str(text)
+        .map_err(|e| DrumFileRefusal::NotThisFormat(format!("this is not a drum map file (line {}, column {})", e.line(), e.column())))?;
     let missing = |what: &str| invalid(format!("the drum map has no {what}"));
     let rows = json
         .rows
@@ -90,29 +82,20 @@ pub fn read_dawsudrum(text: &str) -> Result<DrumMap, DrumFileRefusal> {
             let midi_note = match r.midi_note {
                 None => default_note(&name),
                 Some(None) => None,
-                Some(Some(n)) => Some(
-                    u8::try_from(n)
-                        .ok()
-                        .filter(|n| *n <= 127)
-                        .ok_or_else(|| invalid(format!("row \"{name}\" has a MIDI note outside 0-127")))?,
-                ),
+                Some(Some(n)) => {
+                    Some(u8::try_from(n).ok().filter(|n| *n <= 127).ok_or_else(|| invalid(format!("row \"{name}\" has a MIDI note outside 0-127")))?)
+                }
             };
             let input_note = match r.input_note {
                 None => None,
-                Some(n) => Some(
-                    u8::try_from(n)
-                        .ok()
-                        .filter(|n| *n <= 127)
-                        .ok_or_else(|| invalid(format!("row \"{name}\" has an input MIDI note outside 0-127")))?,
-                ),
+                Some(n) => {
+                    Some(u8::try_from(n).ok().filter(|n| *n <= 127).ok_or_else(|| invalid(format!("row \"{name}\" has an input MIDI note outside 0-127")))?)
+                }
             };
             let midi_channel = match r.midi_channel {
                 None => None,
                 Some(ch) => Some(
-                    u8::try_from(ch)
-                        .ok()
-                        .filter(|c| (1..=16).contains(c))
-                        .ok_or_else(|| invalid(format!("row \"{name}\" has a MIDI channel outside 1-16")))?,
+                    u8::try_from(ch).ok().filter(|c| (1..=16).contains(c)).ok_or_else(|| invalid(format!("row \"{name}\" has a MIDI channel outside 1-16")))?,
                 ),
             };
             let snap_divisor = match r.snap_divisor {
@@ -144,24 +127,12 @@ pub fn read_dawsudrum(text: &str) -> Result<DrumMap, DrumFileRefusal> {
         .into_iter()
         .map(|a| {
             let a = a.ok_or_else(|| missing("audio entry"))?;
-            let (lane, slot) = (
-                a.lane_key.ok_or_else(|| missing("audio lane"))?,
-                a.slot_key.ok_or_else(|| missing("audio slot"))?,
-            );
-            let bytes = a
-                .bytes
-                .as_deref()
-                .and_then(base64_decode)
-                .ok_or_else(|| invalid(format!("the audio for {lane} is not base64")))?;
+            let (lane, slot) = (a.lane_key.ok_or_else(|| missing("audio lane"))?, a.slot_key.ok_or_else(|| missing("audio slot"))?);
+            let bytes = a.bytes.as_deref().and_then(base64_decode).ok_or_else(|| invalid(format!("the audio for {lane} is not base64")))?;
             Ok(DrumAudio { lane, slot, bytes })
         })
         .collect::<Result<Vec<_>, DrumFileRefusal>>()?;
-    let map = DrumMap {
-        id: json.id.ok_or_else(|| missing("id"))?,
-        name: json.name.ok_or_else(|| missing("name"))?,
-        rows,
-        audio,
-    };
+    let map = DrumMap { id: json.id.ok_or_else(|| missing("id"))?, name: json.name.ok_or_else(|| missing("name"))?, rows, audio };
     map.validate()?;
     Ok(map)
 }
@@ -195,13 +166,7 @@ pub fn write_dawsudrum(map: &DrumMap) -> Result<String, DrumFileRefusal> {
         audio: Some(
             map.audio
                 .iter()
-                .map(|a| {
-                    Some(AudioJson {
-                        lane_key: Some(a.lane.clone()),
-                        slot_key: Some(a.slot.clone()),
-                        bytes: Some(base64_encode(&a.bytes)),
-                    })
-                })
+                .map(|a| Some(AudioJson { lane_key: Some(a.lane.clone()), slot_key: Some(a.slot.clone()), bytes: Some(base64_encode(&a.bytes)) }))
                 .collect(),
         ),
     };
@@ -217,37 +182,25 @@ pub fn write_dawsudrum(map: &DrumMap) -> Result<String, DrumFileRefusal> {
 const DRM_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 /// A child element such as `<int name="ONote" value="40"/>`.
-fn named<'a, 'i>(
-    node: roxmltree::Node<'a, 'i>,
-    tag: &str,
-    name: &str,
-) -> Option<roxmltree::Node<'a, 'i>> {
-    node.children()
-        .find(|c| c.is_element() && c.tag_name().name() == tag && c.attribute("name") == Some(name))
+fn named<'a, 'i>(node: roxmltree::Node<'a, 'i>, tag: &str, name: &str) -> Option<roxmltree::Node<'a, 'i>> {
+    node.children().find(|c| c.is_element() && c.tag_name().name() == tag && c.attribute("name") == Some(name))
 }
 
 fn items<'a, 'i>(node: roxmltree::Node<'a, 'i>) -> Vec<roxmltree::Node<'a, 'i>> {
-    node.children()
-        .filter(|c| c.is_element() && c.tag_name().name() == "item")
-        .collect()
+    node.children().filter(|c| c.is_element() && c.tag_name().name() == "item").collect()
 }
 
 /// Builds a drum map from a Cubase `.drm` file's XML (ADR 0046):
 /// rows in the `Order` list's order (or `Map` order when absent), keeping only named rows
 /// (neither blank nor Cubase placeholder `Sound <position + 1>`), reading `ONote` (`midi_note`),
 /// optional `INote` (`0..=127`), and optional 0-based `Channel` (`0..=15` -> `1..=16`; `-1` -> `None`).
-pub fn read_drm(
-    text: &str,
-    fallback_name: &str,
-    new_id: &mut dyn FnMut() -> String,
-) -> Result<DrumMap, DrumFileRefusal> {
+pub fn read_drm(text: &str, fallback_name: &str, new_id: &mut dyn FnMut() -> String) -> Result<DrumMap, DrumFileRefusal> {
     if text.len() > DRM_MAX_BYTES {
         return Err(DrumFileRefusal::TooLarge { limit_bytes: DRM_MAX_BYTES });
     }
     let not_drm = |why: String| DrumFileRefusal::NotThisFormat(format!("this isn't a Cubase drum map: {why}"));
     // DTDs are refused (roxmltree's default), so no entity expands.
-    let doc = roxmltree::Document::parse(text.strip_prefix('\u{feff}').unwrap_or(text))
-        .map_err(|e| not_drm(e.to_string()))?;
+    let doc = roxmltree::Document::parse(text.strip_prefix('\u{feff}').unwrap_or(text)).map_err(|e| not_drm(e.to_string()))?;
     let root = doc.root_element();
     if root.tag_name().name() != "DrumMap" {
         return Err(not_drm("its root is not DrumMap".into()));
@@ -261,13 +214,8 @@ pub fn read_drm(
             items(o)
                 .iter()
                 .map(|item| {
-                    let pos = item
-                        .attribute("value")
-                        .and_then(|v| v.trim().parse::<usize>().ok())
-                        .filter(|p| *p <= 127 && *p < map.len());
-                    pos.filter(|p| seen.insert(*p)).ok_or_else(|| {
-                        invalid("the Order list names a row that is not in the map, or one row twice")
-                    })
+                    let pos = item.attribute("value").and_then(|v| v.trim().parse::<usize>().ok()).filter(|p| *p <= 127 && *p < map.len());
+                    pos.filter(|p| seen.insert(*p)).ok_or_else(|| invalid("the Order list names a row that is not in the map, or one row twice"))
                 })
                 .collect::<Result<_, _>>()?
         }
@@ -275,10 +223,7 @@ pub fn read_drm(
     let mut rows = Vec::new();
     for pos in order {
         let item = map[pos];
-        let name = named(item, "string", "Name")
-            .and_then(|n| n.attribute("value"))
-            .unwrap_or("")
-            .trim();
+        let name = named(item, "string", "Name").and_then(|n| n.attribute("value")).unwrap_or("").trim();
         if name.is_empty() || name == format!("Sound {}", pos + 1) {
             continue;
         }
@@ -312,20 +257,8 @@ pub fn read_drm(
             muted: false,
         });
     }
-    let title = named(root, "string", "Name")
-        .and_then(|n| n.attribute("value"))
-        .unwrap_or("")
-        .trim();
-    let m = DrumMap {
-        id: new_id(),
-        name: if title.is_empty() {
-            fallback_name.trim().to_string()
-        } else {
-            title.to_string()
-        },
-        rows,
-        audio: Vec::new(),
-    };
+    let title = named(root, "string", "Name").and_then(|n| n.attribute("value")).unwrap_or("").trim();
+    let m = DrumMap { id: new_id(), name: if title.is_empty() { fallback_name.trim().to_string() } else { title.to_string() }, rows, audio: Vec::new() };
     m.validate()?;
     Ok(m)
 }
@@ -341,11 +274,7 @@ pub fn base64_encode(bytes: &[u8]) -> String {
         let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
         let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            out.push(if i <= chunk.len() {
-                BASE64[(n >> shift) as usize & 63] as char
-            } else {
-                '='
-            });
+            out.push(if i <= chunk.len() { BASE64[(n >> shift) as usize & 63] as char } else { '=' });
         }
     }
     out

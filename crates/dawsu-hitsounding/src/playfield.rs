@@ -11,10 +11,10 @@
 
 use std::collections::HashMap;
 
-use crate::lazer::slider_path::{self, SliderGeometry, FIRST_LAZER_VERSION};
+use crate::lazer::slider_path::{self, FIRST_LAZER_VERSION, SliderGeometry};
 use crate::lazer::vector::Vector2;
 use crate::rules::{self, Answer, Kind};
-use dawsu_osu_format::number::{parse_float, MAX_PARSE_VALUE};
+use dawsu_osu_format::number::{MAX_PARSE_VALUE, parse_float};
 use dawsu_osu_format::{LineId, ObjectKind, OsuFile};
 
 /// `OsuHitObject.OBJECT_RADIUS`.
@@ -124,9 +124,10 @@ pub fn playfield(file: &OsuFile) -> Option<Playfield> {
                 position,
                 stack_height: 0,
                 span_count,
-                ticks: answer.slider.as_ref().map_or_else(Vec::new, |slider| {
-                    slider.parts.iter().filter(|part| part.kind == rules::PartKind::Tick).map(|part| part.time).collect()
-                }),
+                ticks: answer
+                    .slider
+                    .as_ref()
+                    .map_or_else(Vec::new, |slider| slider.parts.iter().filter(|part| part.kind == rules::PartKind::Tick).map(|part| part.time).collect()),
                 path,
             })
         })

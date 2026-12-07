@@ -208,20 +208,14 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     harness.run_steps(2);
     replace_focused_text(&mut harness, "Kick and clap");
     click_last(&mut harness, "Save");
-    assert!(
-        !harness.state().sound_sets.modal(),
-        "save closes the window (error: {:?})",
-        harness.state().app.error()
-    );
+    assert!(!harness.state().sound_sets.modal(), "save closes the window (error: {:?})", harness.state().app.error());
 
     // Place: the saved set is listed, the filter hides it, and Place puts it at the playhead.
     {
         let native = harness.state_mut();
         native.sound_sets.open_place(&native.app);
     }
-    step_until(&mut harness, Duration::from_secs(5), |n| {
-        n.app.sound_set_library().is_ok_and(|l| !l.reading && !l.sets.is_empty())
-    });
+    step_until(&mut harness, Duration::from_secs(5), |n| n.app.sound_set_library().is_ok_and(|l| !l.reading && !l.sets.is_empty()));
     click_last(&mut harness, "Refresh");
     assert!(has(&harness, "Kick and clap"), "the saved set is listed");
     let filter = harness.query_all_by_role(egui::accesskit::Role::TextInput).last().expect("filter field");

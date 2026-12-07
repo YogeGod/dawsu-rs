@@ -25,8 +25,8 @@
 pub(crate) mod review;
 
 use crate::mixes::StagedMix;
-use crate::{Application, OutputProblem};
 use crate::output::WritePlan;
+use crate::{Application, OutputProblem};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::compile::{MixReason, mix_reason};
 use dawsu_hitsounding::{Decompiled, Hitsounds, LaneSource, decompile};
@@ -47,11 +47,15 @@ impl Application {
     /// preview, by file name, or for all of them (`None`). Export writes only the chosen ones.
     pub fn choose_default_copy(&mut self, file_name: Option<&str>, write: bool) {
         let Some(preview) = self.export.preview.as_mut() else { return };
-        let names: Vec<String> = preview.default_copies.iter().map(|copy| copy.file_name.clone())
-            .filter(|name| file_name.is_none_or(|chosen| chosen == name)).collect();
+        let names: Vec<String> =
+            preview.default_copies.iter().map(|copy| copy.file_name.clone()).filter(|name| file_name.is_none_or(|chosen| chosen == name)).collect();
         for name in names {
             for set in [&mut preview.write_copies, &mut self.export.copies.write] {
-                if write { set.insert(name.clone()) } else { set.remove(&name) };
+                if write {
+                    set.insert(name.clone())
+                } else {
+                    set.remove(&name)
+                };
             }
         }
         self.bump_view_revision();
@@ -148,9 +152,8 @@ pub(crate) fn mark_tick(mixes: &mut Vec<StagedMix>, layers: &[(SampleIdentity, i
 /// custom sample, a file-name sample in the mapset or a sound at another volume is a new sound.
 /// Such a file may be missing on disk when its index is reused (left out before).
 fn copied_sounds(layers: &[(SampleIdentity, i32)], volume: i32, lanes: [&Hitsounds; 2]) -> Option<Vec<SampleIdentity>> {
-    let skin = |id: &SampleIdentity| {
-        lanes.iter().find_map(|hits| hits.lane(id)).filter(|lane| matches!(lane.source, LaneSource::Skin)).map(|lane| lane.plays_as())
-    };
+    let skin =
+        |id: &SampleIdentity| lanes.iter().find_map(|hits| hits.lane(id)).filter(|lane| matches!(lane.source, LaneSource::Skin)).map(|lane| lane.plays_as());
     if layers.is_empty() || layers.iter().any(|(_, v)| *v != volume) {
         return None;
     }
@@ -190,8 +193,7 @@ pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Ve
     }
     let (held, kept): (Vec<StagedMix>, _) = std::mem::take(&mut plan.mixes).into_iter().partition(is_held);
     plan.mixes = kept;
-    let marked: Vec<(String, Mark)> =
-        held.iter().filter_map(|mix| Some((file_name(mix), mix.default_copy.clone()?))).collect();
+    let marked: Vec<(String, Mark)> = held.iter().filter_map(|mix| Some((file_name(mix), mix.default_copy.clone()?))).collect();
     let listing = plan.folder_listing_after_writes();
     let hits: Vec<(String, &Path, Hitsounds)> = plan
         .files
@@ -213,10 +215,7 @@ pub(crate) fn hold_back(plan: &mut WritePlan, timeline: &Path, problems: &mut Ve
                 Kind::Hit => hits
                     .iter()
                     .flat_map(|(difficulty, path, hits)| {
-                        hits.moments()
-                            .iter()
-                            .filter(|m| m.hits().any(|h| *h == played))
-                            .map(move |m| (difficulty.clone(), *path, m.time().ms()))
+                        hits.moments().iter().filter(|m| m.hits().any(|h| *h == played)).map(move |m| (difficulty.clone(), *path, m.time().ms()))
                     })
                     .collect(),
                 Kind::Tick => plan
@@ -307,9 +306,7 @@ pub fn reason_words(reason: Option<MixReason>) -> &'static str {
             "This hit's additions use different sample sets or custom indexes, and one hit has only one addition set and one index."
         }
         Some(MixReason::NoHitnormal) => "This hit has additions but no hitnormal to carry them.",
-        Some(MixReason::IndexesDiffer) => {
-            "This hit's hitnormal and its additions use different custom indexes, and one hit has only one index."
-        }
+        Some(MixReason::IndexesDiffer) => "This hit's hitnormal and its additions use different custom indexes, and one hit has only one index.",
         Some(MixReason::OtherSound) => "This hit has a sound that one hit cannot play next to the others.",
         None => "osu! cannot play this combination of sounds on one hit.",
     }
@@ -334,23 +331,19 @@ fn left_out_words(name: &str, mark: &Mark, slot: Option<&SampleIdentity>) -> Str
         (SampleIdentity::Standard { set: s1, sound: r1, .. }, SampleIdentity::Standard { set: s2, sound: r2, .. }) => s1 == s2 && r1 == r2,
         _ => false,
     };
-    let file_name_slot =
-        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
+    let file_name_slot = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
     let (kept, slot) = match (mark.kind, slot) {
         (Kind::Tick, Some(slot)) => ("These slider ticks keep their index", slot),
         (Kind::Hit, Some(slot)) => ("These hits keep their index", slot),
         (_, None) => ("These hits keep the file name", &file_name_slot),
     };
     match sounds {
-        [sound] if same(slot, sound) => format!(
-            "Left out: {name} is not written. {kept}, so players hear their skin's {} instead: the same default sound.",
-            sound_words(sound)
-        ),
-        [sound] => format!(
-            "Left out: {name} is not written. {kept}, so players hear their skin's {} instead of the {}.",
-            sound_words(slot),
-            sound_words(sound)
-        ),
+        [sound] if same(slot, sound) => {
+            format!("Left out: {name} is not written. {kept}, so players hear their skin's {} instead: the same default sound.", sound_words(sound))
+        }
+        [sound] => {
+            format!("Left out: {name} is not written. {kept}, so players hear their skin's {} instead of the {}.", sound_words(slot), sound_words(sound))
+        }
         _ => format!(
             "Left out: {name} is not written. {kept}, so players hear only their skin's {} instead of the {} together.",
             sound_words(slot),
@@ -459,7 +452,9 @@ mod tests {
         app.run_export_in(id, scratch.path("backups")).unwrap();
         wait_main(app);
         assert!(app.export_status().write_error.is_none(), "{:?}", app.export_status().write_error);
-        std::fs::read_dir(scratch.path("")).unwrap().flatten()
+        std::fs::read_dir(scratch.path(""))
+            .unwrap()
+            .flatten()
             .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
             .map(|entry| (entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).unwrap()))
             .collect()
@@ -497,9 +492,16 @@ mod tests {
             &[],
         );
         let target = scratch.path("target.osu");
-        std::fs::write(&target, format!("{}100,100,1000,1,0,0:0:0:0:
+        std::fs::write(
+            &target,
+            format!(
+                "{}100,100,1000,1,0,0:0:0:0:
 100,100,2000,1,0,0:0:0:0:
-", MAP.replace("DIFF", "Target"))).unwrap();
+",
+                MAP.replace("DIFF", "Target")
+            ),
+        )
+        .unwrap();
         let target = target.canonicalize().unwrap();
         let composer = &mut app.document.as_mut().unwrap().composer;
         for time in [2000.0, 1000.0] {
@@ -519,8 +521,7 @@ mod tests {
     #[test]
     fn a_mix_of_default_sounds_with_one_layer_at_another_volume_is_not_a_default_copy() {
         // Soft clap at the hit's 100 plus drum clap at 60: a new sound, written without asking.
-        let (_scratch, mut app, target) =
-            mapset_with("default-copy-mixed-volume", "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[]);
+        let (_scratch, mut app, target) = mapset_with("default-copy-mixed-volume", "256,192,1000,1,0,1:0:3:100:", &["normal-hitnormal3.wav"], &[]);
         let (soft, drum) = (standard(SampleSet::Soft, Hitsound::Clap, 1), standard(SampleSet::Drum, Hitsound::Clap, 1));
         let composer = &mut app.document.as_mut().unwrap().composer;
         composer.add(1000.0, soft, 100, 1.0);
@@ -798,7 +799,11 @@ mod tests {
         assert!(rules_name(&copy.file_name).is_none(), "a file name, not an indexed slot: {copy:?}");
         assert_eq!(copy.sound, "soft slider tick");
         assert_eq!(copy.reason, reason_words(Some(MixReason::OtherSound)));
-        assert!(copy.left_out.contains("keep the file name") && copy.left_out.contains("normal hitnormal instead of the soft slider tick"), "{}", copy.left_out);
+        assert!(
+            copy.left_out.contains("keep the file name") && copy.left_out.contains("normal hitnormal instead of the soft slider tick"),
+            "{}",
+            copy.left_out
+        );
         assert_eq!(copy.moments, [("Target".to_string(), 1000.0)]);
     }
 
@@ -827,7 +832,11 @@ mod tests {
         assert!(copy.file_name.starts_with("normal-slidertick"), "{copy:?}");
         assert_eq!(copy.sound, "soft clap");
         assert!(copy.reason.starts_with("Slider ticks play only"), "{}", copy.reason);
-        assert!(copy.left_out.contains("These slider ticks keep their index, so players hear their skin's normal slider tick instead of the soft clap"), "{}", copy.left_out);
+        assert!(
+            copy.left_out.contains("These slider ticks keep their index, so players hear their skin's normal slider tick instead of the soft clap"),
+            "{}",
+            copy.left_out
+        );
         assert_eq!(copy.moments, [("Target".to_string(), 1500.0)]);
     }
 
@@ -843,12 +852,8 @@ mod tests {
         let (scratch, mut app, target) = mapset_with("default-copy-timed", &hits, &[], &[]);
         let drum = MAP.replace("DIFF", "Target").replace("0,500,4,1,0,100,1,0", "0,500,4,3,0,100,1,0");
         std::fs::write(&target, format!("{drum}{slider}")).unwrap();
-        let copy = CopyOptions {
-            mode: dawsu_hitsounding::copy::CopyMode::OverwriteOnlyDefined,
-            copy_to_slider_ticks: true,
-            leniency: 5.0,
-            ..CopyOptions::default()
-        };
+        let copy =
+            CopyOptions { mode: dawsu_hitsounding::copy::CopyMode::OverwriteOnlyDefined, copy_to_slider_ticks: true, leniency: 5.0, ..CopyOptions::default() };
         let id = preview_with(&mut app, crate::ExportOptions { copy, ..options(&target) });
         let copies = app.export_status().preview.unwrap().default_copies.clone();
         assert!(copies.is_empty(), "{copies:?}");
@@ -923,12 +928,8 @@ mod tests {
         // The source hit at 1000 ms plays a soft and a drum hitnormal (default sounds); the
         // target's slider head there gets them in one indexed file.
         let case = |run: &str| {
-            let (scratch, app, target) = mapset_with(
-                &format!("default-copy-slider-node-{run}"),
-                "256,192,1000,1,0,2:0:0:100:",
-                &[],
-                &[standard(SampleSet::Drum, Hitsound::Normal, 1)],
-            );
+            let (scratch, app, target) =
+                mapset_with(&format!("default-copy-slider-node-{run}"), "256,192,1000,1,0,2:0:0:100:", &[], &[standard(SampleSet::Drum, Hitsound::Normal, 1)]);
             let slider = "100,192,1000,2,0,L|380:192,1,280,0|0,0:0|0:0,0:0:0:0:\n";
             let target_map = MAP.replace("DIFF", "Target").replace("[TimingPoints]", "[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]");
             std::fs::write(&target, format!("{target_map}{slider}")).unwrap();
@@ -945,7 +946,10 @@ mod tests {
         assert_eq!(copy.moments, [("Target".to_string(), 1000.0)]);
         assert_eq!(
             copy.left_out,
-            format!("Left out: {} is not written. These hits keep their index, so players hear only their skin's normal hitnormal instead of the soft hitnormal and drum hitnormal together.", copy.file_name)
+            format!(
+                "Left out: {} is not written. These hits keep their index, so players hear only their skin's normal hitnormal instead of the soft hitnormal and drum hitnormal together.",
+                copy.file_name
+            )
         );
         // Listed with its problem line, at its hit.
         let named: Vec<_> = status.problems.iter().filter(|problem| problem.message == problem_words(copy)).collect();

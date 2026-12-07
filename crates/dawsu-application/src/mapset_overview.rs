@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
 pub mod lanes;
-pub mod sections;
 mod playback_target;
+pub mod sections;
 pub mod volume_curves;
 pub mod volume_write;
 pub use lanes::{OverviewHit, lane_count};
@@ -33,8 +33,12 @@ const OPEN_ROW_DEBOUNCE: Duration = Duration::from_millis(300);
 pub enum RowStatus {
     Ready,
     /// A taiko, catch or mania difficulty (`dawsu-hitsounding` reads osu!standard only).
-    UnsupportedMode { mode: i32 },
-    Unreadable { msg: String },
+    UnsupportedMode {
+        mode: i32,
+    },
+    Unreadable {
+        msg: String,
+    },
 }
 
 /// Where a row's hits came from: the file on disk, or the open document in memory.
@@ -231,8 +235,14 @@ pub fn kiai_intervals(points: &[TimingPoint], song_end_ms: f64) -> Vec<(f64, f64
 /// A message from the overview worker: rows first, then the star ratings (phase 2).
 enum JobMsg {
     /// `(row, reused)`: a reused row keeps its revision.
-    Rows { generation: u64, rows: Vec<(DiffSummary, bool)> },
-    Stars { generation: u64, stars: HashMap<PathBuf, Option<f64>> },
+    Rows {
+        generation: u64,
+        rows: Vec<(DiffSummary, bool)>,
+    },
+    Stars {
+        generation: u64,
+        stars: HashMap<PathBuf, Option<f64>>,
+    },
 }
 
 /// The overview's state and its background job (one field of `AsyncJobsState`).
@@ -426,10 +436,8 @@ impl Application {
         let points = d.file.timing_points();
         let st = &mut self.async_jobs.mapset_overview;
         st.song_end = song_end;
-        st.overview.song = SongLane {
-            red_lines: points.iter().filter(|p| p.uninherited()).map(|p| p.time()).collect(),
-            kiai: kiai_intervals(&points, song_end),
-        };
+        st.overview.song =
+            SongLane { red_lines: points.iter().filter(|p| p.uninherited()).map(|p| p.time()).collect(), kiai: kiai_intervals(&points, song_end) };
     }
 
     /// The open row, from the in-memory document only (`source = Memory`).
@@ -511,8 +519,7 @@ impl Application {
         if generation != st.overview.overview_generation {
             return;
         }
-        let mut old: HashMap<PathBuf, DiffSummary> =
-            std::mem::take(&mut st.overview.rows).into_iter().map(|r| (r.path.clone(), r)).collect();
+        let mut old: HashMap<PathBuf, DiffSummary> = std::mem::take(&mut st.overview.rows).into_iter().map(|r| (r.path.clone(), r)).collect();
         let mut next = Vec::with_capacity(rows.len() + 1);
         for (mut row, reused) in rows {
             if Some(&row.path) == open.as_ref() {
@@ -564,11 +571,7 @@ fn run_job(input: JobInput, send: &mpsc::Sender<JobMsg>) {
     #[cfg(test)]
     input.held.fetch_add(1, AtomicOrdering::SeqCst);
     #[cfg(test)]
-    while input
-        .permits
-        .try_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |n| n.checked_sub(1))
-        .is_err()
-    {
+    while input.permits.try_update(AtomicOrdering::SeqCst, AtomicOrdering::SeqCst, |n| n.checked_sub(1)).is_err() {
         if input.cancel.load(AtomicOrdering::Relaxed) {
             return;
         }
@@ -577,12 +580,7 @@ fn run_job(input: JobInput, send: &mpsc::Sender<JobMsg>) {
     if input.cancel.load(AtomicOrdering::Relaxed) {
         return;
     }
-    let unseen: Vec<PathBuf> = rows
-        .iter()
-        .map(|(r, _)| r.path.clone())
-        .chain(input.skip.clone())
-        .filter(|p| !input.known_stars.contains(p))
-        .collect();
+    let unseen: Vec<PathBuf> = rows.iter().map(|(r, _)| r.path.clone()).chain(input.skip.clone()).filter(|p| !input.known_stars.contains(p)).collect();
     if send.send(JobMsg::Rows { generation: input.generation, rows }).is_err() || unseen.is_empty() {
         return;
     }
@@ -594,12 +592,7 @@ fn run_job(input: JobInput, send: &mpsc::Sender<JobMsg>) {
 
 /// Phase 2: star ratings from osu!.db, only when osu!.db exists and the mapset folder sits
 /// directly inside the Songs folder (both canonical, `\\?\` stripped, ASCII case-insensitive).
-fn lookup_stars(
-    cache: &SongsIndexCache,
-    songs_dir: &Path,
-    folder: &Path,
-    paths: &[PathBuf],
-) -> Option<HashMap<PathBuf, Option<f64>>> {
+fn lookup_stars(cache: &SongsIndexCache, songs_dir: &Path, folder: &Path, paths: &[PathBuf]) -> Option<HashMap<PathBuf, Option<f64>>> {
     let norm = |p: &Path| {
         let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         dawsu_foundation::display_path(&p).trim_end_matches(['/', '\\']).to_ascii_lowercase()
@@ -652,10 +645,7 @@ fn read_rows(input: &JobInput) -> Option<Vec<(DiffSummary, bool)>> {
             // Keep the previous good read (with its old stamp, so the next refresh retries).
             Err(msg) => match previous {
                 Some(prev) => DiffSummary { stale: true, ..prev.clone() },
-                None => DiffSummary {
-                    status: RowStatus::Unreadable { msg },
-                    ..summary(&path, &OsuFile::read(Vec::new()).file, RowStatus::Ready, Vec::new())
-                },
+                None => DiffSummary { status: RowStatus::Unreadable { msg }, ..summary(&path, &OsuFile::read(Vec::new()).file, RowStatus::Ready, Vec::new()) },
             },
         };
         out.push((row, false));
@@ -713,12 +703,7 @@ mod tests {
 
     #[test]
     fn kiai_intervals_open_and_close_across_green_lines() {
-        let tps = points(&[
-            "0,500,4,2,0,60,1,0",
-            "1000,500,4,2,0,60,1,1",
-            "3000,-100,4,2,0,60,0,0",
-            "5000,-100,4,2,0,60,0,1",
-        ]);
+        let tps = points(&["0,500,4,2,0,60,1,0", "1000,500,4,2,0,60,1,1", "3000,-100,4,2,0,60,0,0", "5000,-100,4,2,0,60,0,1"]);
         assert_eq!(kiai_intervals(&tps, 8000.0), vec![(1000.0, 3000.0), (5000.0, 8000.0)]);
     }
 
@@ -787,22 +772,14 @@ mod tests {
             row("Insane", RowStatus::Ready, 200),
             row("Another Insane", RowStatus::Ready, 100),
         ];
-        let stars: HashMap<PathBuf, Option<f64>> = [
-            ("Insane.osu", Some(5.0)),
-            ("Another Insane.osu", Some(5.001)),
-            ("Hard.osu", Some(3.2)),
-            ("Easy.osu", None),
-            ("Hitsounds.osu", Some(9.0)),
-        ]
-        .into_iter()
-        .map(|(p, s)| (PathBuf::from(p), s))
-        .collect();
+        let stars: HashMap<PathBuf, Option<f64>> =
+            [("Insane.osu", Some(5.0)), ("Another Insane.osu", Some(5.001)), ("Hard.osu", Some(3.2)), ("Easy.osu", None), ("Hitsounds.osu", Some(9.0))]
+                .into_iter()
+                .map(|(p, s)| (PathBuf::from(p), s))
+                .collect();
         order_rows(&mut rows, &stars);
         let order: Vec<&str> = rows.iter().map(|r| r.version.as_str()).collect();
-        assert_eq!(
-            order,
-            ["Hitsounds", "Another Insane", "Insane", "Hard", "Normal", "Easy", "Broken", "Taiko"]
-        );
+        assert_eq!(order, ["Hitsounds", "Another Insane", "Insane", "Hard", "Normal", "Easy", "Broken", "Taiko"]);
     }
 
     #[test]
@@ -930,8 +907,15 @@ mod job_tests {
     #[test]
     fn hits_carry_lane_slots_and_the_lane_count_matches_the_editor() {
         // Normal, whistle, finish, clap: four lanes, each first heard at its own time.
-        let objects: String = [(1000, 0), (1500, 2), (2000, 4), (2500, 8), (3000, 2)].iter().map(|(t, h)| format!("256,192,{t},1,{h},0:0:0:0:
-")).collect();
+        let objects: String = [(1000, 0), (1500, 2), (2000, 4), (2500, 8), (3000, 2)]
+            .iter()
+            .map(|(t, h)| {
+                format!(
+                    "256,192,{t},1,{h},0:0:0:0:
+"
+                )
+            })
+            .collect();
         let text = map("Hard", &[]) + &objects;
         let scratch = Scratch::new("overview-lanes");
         let folder = scratch.path("Songs/Set");
@@ -1166,10 +1150,7 @@ mod job_tests {
     fn refresh_keeps_star_order() {
         let mut s = set("overview-stars", &[("Hard", &[1000]), ("Easy", &[1000, 2000, 3000]), ("Normal", &[1000, 2000])]);
         assert_eq!(order(&s.app), ["Easy", "Normal", "Hard"], "unrated rows go by hit count");
-        let stars: HashMap<PathBuf, f64> = [("Hard", 5.0), ("Normal", 3.0), ("Easy", 1.5)]
-            .into_iter()
-            .map(|(v, sr)| (row(&s.app, v).path, sr))
-            .collect();
+        let stars: HashMap<PathBuf, f64> = [("Hard", 5.0), ("Normal", 3.0), ("Easy", 1.5)].into_iter().map(|(v, sr)| (row(&s.app, v).path, sr)).collect();
         s.app.set_mapset_overview_stars(stars);
         assert_eq!(order(&s.app), ["Hard", "Normal", "Easy"]);
         trigger(&mut s.app);

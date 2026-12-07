@@ -66,9 +66,7 @@ pub fn report_start_failure(err: &eframe::Error) {
         .set_level(rfd::MessageLevel::Error)
         .set_title("dawsu! could not start")
         .set_description(match err {
-            eframe::Error::Wgpu(_) => format!(
-                "The GPU could not start: {err}\n\nTry starting dawsu! with the environment variable WGPU_BACKEND=gl."
-            ),
+            eframe::Error::Wgpu(_) => format!("The GPU could not start: {err}\n\nTry starting dawsu! with the environment variable WGPU_BACKEND=gl."),
             _ => format!("dawsu! could not open its window: {err}"),
         })
         .set_buttons(rfd::MessageButtons::Ok)

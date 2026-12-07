@@ -3,9 +3,9 @@
 
 use dawsu_foundation::SongTime;
 use dawsu_hitsounding::copy::{
-    copy_hitsounds, CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome, TargetPlan,
+    CopyCollisionPolicy, CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome, TargetPlan, copy_hitsounds,
 };
-use dawsu_hitsounding::{decompile, Decompiled, Hitsounds};
+use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_osu_format::OsuFile;
 
 fn map(objects: &str) -> OsuFile {
@@ -61,10 +61,13 @@ fn under_later_wins_the_earlier_moment_is_displaced() {
     let source = map("256,192,998,1,8,0:0:0:0:\r\n256,192,1002,1,2,0:0:0:0:");
     let options = CopyOptions { collision_policy: CopyCollisionPolicy::LaterWins, ..CopyOptions::default() };
     let result = plan(&source, &map("100,100,1000,1,0,0:0:0:0:"), &options);
-    assert_eq!(result.moments, [
-        report(998.0, MomentOutcome::DisplacedByLaterMoment { target_time: t(1000.0) }),
-        report(1002.0, MomentOutcome::Matched { target_time: t(1000.0), distance_ms: 2.0 }),
-    ]);
+    assert_eq!(
+        result.moments,
+        [
+            report(998.0, MomentOutcome::DisplacedByLaterMoment { target_time: t(1000.0) }),
+            report(1002.0, MomentOutcome::Matched { target_time: t(1000.0), distance_ms: 2.0 }),
+        ]
+    );
     assert_eq!((result.matched, result.collisions.len()), (2, 1), "the existing counts are unchanged");
 }
 
@@ -76,10 +79,10 @@ fn a_moment_rescued_onto_a_slider_tick_is_on_the_slider_body_at_its_placement_ti
     let result = plan(&source, &target, &options);
     let placement = result.slider_placements[0].time;
     assert_eq!(placement, t(1500.0));
-    assert_eq!(result.moments, [
-        report(1500.0, MomentOutcome::OnSliderBody { target_time: placement }),
-        report(1500.0, MomentOutcome::OnSliderBody { target_time: placement }),
-    ]);
+    assert_eq!(
+        result.moments,
+        [report(1500.0, MomentOutcome::OnSliderBody { target_time: placement }), report(1500.0, MomentOutcome::OnSliderBody { target_time: placement }),]
+    );
     assert!(result.dropped.is_empty());
 }
 

@@ -35,11 +35,7 @@ fn export_copy_and_shared_base_use_the_shared_labels() {
     assert!(harness.state().copy.open);
     harness.get_by_label("Advanced options").click();
     harness.run_steps(8);
-    assert_labels(
-        &harness,
-        "Copy hitsounds",
-        &[MATCH_WITHIN, LATER_WINS, COPY_VOLUMES, COPY_MUTE_BY_DIVISOR, COPY_TICK_SAMPLES, COPY_SLIDE_SAMPLES],
-    );
+    assert_labels(&harness, "Copy hitsounds", &[MATCH_WITHIN, LATER_WINS, COPY_VOLUMES, COPY_MUTE_BY_DIVISOR, COPY_TICK_SAMPLES, COPY_SLIDE_SAMPLES]);
     harness.key_press(eframe::egui::Key::Escape);
     harness.run_steps(3);
     assert!(!harness.state().copy.open);

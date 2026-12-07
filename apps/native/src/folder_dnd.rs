@@ -52,12 +52,27 @@ pub fn moved_order(shown: &[String], group: &str, at: usize) -> Vec<String> {
 }
 
 /// Starts, updates, paints and commits a folder-header drag. Returns true while it owns the pointer.
-pub fn handle_folder_reorder(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lanes, state: &mut Option<FolderDrag>, enabled: bool, actions: &mut Vec<Action>) -> bool {
+pub fn handle_folder_reorder(
+    ui: &egui::Ui,
+    geom: &LaneDropGeometry,
+    lanes: &Lanes,
+    state: &mut Option<FolderDrag>,
+    enabled: bool,
+    actions: &mut Vec<Action>,
+) -> bool {
     if !enabled {
         *state = None;
         return false;
     }
-    let (pos, pressed, released, down, esc) = ui.input(|i| (i.pointer.interact_pos().or(i.pointer.hover_pos()), i.pointer.primary_pressed(), i.pointer.primary_released(), i.pointer.any_down(), i.key_pressed(egui::Key::Escape)));
+    let (pos, pressed, released, down, esc) = ui.input(|i| {
+        (
+            i.pointer.interact_pos().or(i.pointer.hover_pos()),
+            i.pointer.primary_pressed(),
+            i.pointer.primary_released(),
+            i.pointer.any_down(),
+            i.key_pressed(egui::Key::Escape),
+        )
+    });
     if state.is_some() && esc {
         *state = None;
         return false;

@@ -6,9 +6,9 @@
 
 use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, Sound};
-use dawsu_hitsounding::{compile, cue_list, decompile, Compiled, Decompiled, Hitsounds, MomentId, Place, Placement};
-use dawsu_osu_format::{list_folder, LineEnding, OsuFile, SaveOutcome};
-use dawsu_test_support::{save_pack_bytes, sha256_hex, workspace_root, Scratch};
+use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, MomentId, Place, Placement, compile, cue_list, decompile};
+use dawsu_osu_format::{LineEnding, OsuFile, SaveOutcome, list_folder};
+use dawsu_test_support::{Scratch, save_pack_bytes, sha256_hex, workspace_root};
 use std::path::{Path, PathBuf};
 
 const MAP: &str = "owner/catalyst-impetus-std.osu";
@@ -77,24 +77,33 @@ fn prepare(name: &str) -> (Scratch, PathBuf, OsuFile, Hitsounds, MomentId) {
     let m = &h.moments()[at];
     assert!(m.volume() >= 5, "volume {}", m.volume());
     assert!(!m.hits().any(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })), "no clap yet");
-    let indexes: Vec<u32> = m.hits().filter_map(|l| match l {
-        SampleIdentity::Standard { index, .. } => Some(index.get()),
-        _ => None,
-    }).collect();
+    let indexes: Vec<u32> = m
+        .hits()
+        .filter_map(|l| match l {
+            SampleIdentity::Standard { index, .. } => Some(index.get()),
+            _ => None,
+        })
+        .collect();
     assert!(indexes.windows(2).all(|w| w[0] == w[1]), "a single custom index: {indexes:?}");
-    let (set, index) = m.hits().find_map(|l| match l {
-        SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Whistle), index } => Some((*set, *index)),
-        _ => None,
-    }).expect("the whistle gives the addition set");
+    let (set, index) = m
+        .hits()
+        .find_map(|l| match l {
+            SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Whistle), index } => Some((*set, *index)),
+            _ => None,
+        })
+        .expect("the whistle gives the addition set");
     h.add_hit(MomentId(at), SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(index.get()) });
     (scratch, path, file, h, MomentId(at))
 }
 
 fn object_id(h: &Hitsounds, time: f64) -> dawsu_hitsounding::ObjectId {
-    h.moments().iter().find_map(|m| match m.place() {
-        Place::Circle(id) if m.time().ms() == time => Some(id),
-        _ => None,
-    }).unwrap()
+    h.moments()
+        .iter()
+        .find_map(|m| match m.place() {
+            Place::Circle(id) if m.time().ms() == time => Some(id),
+            _ => None,
+        })
+        .unwrap()
 }
 
 #[test]

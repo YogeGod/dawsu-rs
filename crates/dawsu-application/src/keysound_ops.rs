@@ -127,12 +127,7 @@ impl CueClipCache {
         if self.bytes <= self.cap_bytes {
             return;
         }
-        let mut unused: Vec<((u8, u32), u64)> = self
-            .clips
-            .iter()
-            .filter(|(_, (_, used))| *used < self.build)
-            .map(|(key, (_, used))| (*key, *used))
-            .collect();
+        let mut unused: Vec<((u8, u32), u64)> = self.clips.iter().filter(|(_, (_, used))| *used < self.build).map(|(key, (_, used))| (*key, *used)).collect();
         unused.sort_by_key(|&(_, used)| used);
         for (key, _) in unused {
             if self.bytes <= self.cap_bytes {
@@ -173,13 +168,7 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let dur_bucket = cue_bucket_ms(dur_ms);
             let clip = cache.get(note.pitch, dur_bucket);
             let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
-            cues.push(ScheduledSound {
-                at_ms: start_ms,
-                end_ms: None,
-                clip,
-                gain,
-                strip_id: STRIP_HITSOUNDS,
-            });
+            cues.push(ScheduledSound { at_ms: start_ms, end_ms: None, clip, gain, strip_id: STRIP_HITSOUNDS });
         }
     }
     cache.finish_build();
@@ -234,41 +223,15 @@ impl Application {
 /// Paste (`Ctrl+V`) and Duplicate (`Ctrl+D`).
 pub(crate) fn add_notes(app: &mut Application, track_id: Option<u64>, payload: &Value) -> Result<(), String> {
     let id = track_id.ok_or("Missing trackId")?;
-    let items = payload
-        .get("notes")
-        .and_then(|v| v.as_array())
-        .ok_or("Missing notes")?;
-    let track = app
-        .keysounds
-        .document
-        .tracks
-        .iter_mut()
-        .find(|t| t.id == id)
-        .ok_or("Keysound track not found")?;
+    let items = payload.get("notes").and_then(|v| v.as_array()).ok_or("Missing notes")?;
+    let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
     for item in items {
-        let start_ms = item
-            .get("startMs")
-            .and_then(|v| v.as_f64())
-            .filter(|v| v.is_finite())
-            .unwrap_or(0.0)
-            .max(0.0);
-        let end_ms = item
-            .get("endMs")
-            .and_then(|v| v.as_f64())
-            .filter(|v| v.is_finite())
-            .unwrap_or(start_ms + 200.0)
-            .max(start_ms + 20.0);
+        let start_ms = item.get("startMs").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(0.0).max(0.0);
+        let end_ms = item.get("endMs").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).unwrap_or(start_ms + 200.0).max(start_ms + 20.0);
         let pitch = item.get("pitch").and_then(|v| v.as_u64()).unwrap_or(60).min(127) as u8;
-        let velocity = item
-            .get("velocity")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(100)
-            .clamp(1, 127) as u8;
+        let velocity = item.get("velocity").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 127) as u8;
         let mut note = KeysoundNote::new(start_ms, end_ms, pitch, velocity);
-        note.color = item
-            .get("color")
-            .and_then(|v| v.as_str())
-            .and_then(dawsu_hitsounding::colors::normalize_hex_color);
+        note.color = item.get("color").and_then(|v| v.as_str()).and_then(dawsu_hitsounding::colors::normalize_hex_color);
         track.notes.push(note);
     }
     track.sort_notes();
@@ -353,11 +316,7 @@ mod tests {
         let peak_soft = cues[0].clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs())) * cues[0].gain;
         let peak_loud = cues[1].clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs())) * cues[1].gain;
         let ratio = peak_soft / peak_loud;
-        assert!(
-            (ratio - (64.0 / 127.0)).abs() < 0.02,
-            "velocity scaling must be linear (expected ~{:.3}, got {ratio:.3})",
-            64.0 / 127.0
-        );
+        assert!((ratio - (64.0 / 127.0)).abs() < 0.02, "velocity scaling must be linear (expected ~{:.3}, got {ratio:.3})", 64.0 / 127.0);
     }
 
     #[test]
@@ -510,43 +469,26 @@ mod tests {
 
         // Insert dummy hitsound clips for every lane in the beatmap and a constant song clip so
         // `scheduled_sounds(doc)` and `Mixer::render` exercise real cues and song audio.
-        let hs_clip = Arc::new(AudioClip {
-            samples: vec![0.4; 480],
-            channels: 1,
-            sample_rate: 48_000,
-        });
-        let lanes: Vec<_> = app
-            .document()
-            .unwrap()
-            .composer
-            .hitsounds()
-            .lanes()
-            .iter()
-            .map(|l| (l.identity.clone(), l.plays_as()))
-            .collect();
+        let hs_clip = Arc::new(AudioClip { samples: vec![0.4; 480], channels: 1, sample_rate: 48_000 });
+        let lanes: Vec<_> = app.document().unwrap().composer.hitsounds().lanes().iter().map(|l| (l.identity.clone(), l.plays_as())).collect();
         assert!(lanes.len() >= 2, "expected hitnormal + clap lanes");
         for (_, played) in &lanes {
             app.samples.insert(played.clone(), hs_clip.clone());
         }
         let clap_lane = lanes
             .iter()
-            .find(|(id, _)| matches!(id, dawsu_foundation::SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap), .. }))
+            .find(|(id, _)| {
+                matches!(id, dawsu_foundation::SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap), .. })
+            })
             .expect("clap lane")
             .0
             .clone();
-        app.song = Some(Arc::new(AudioClip {
-            samples: vec![0.25; 48_000 * 3],
-            channels: 1,
-            sample_rate: 48_000,
-        }));
+        app.song = Some(Arc::new(AudioClip { samples: vec![0.25; 48_000 * 3], channels: 1, sample_rate: 48_000 }));
         app.preferences.song_gain = 1.0;
         app.preferences.hitsound_gain = 1.0;
 
         let count_at = |app: &Application, target_ms: f64| {
-            app.scheduled_sounds(app.document().unwrap())
-                .into_iter()
-                .filter(|c| (c.at_ms - target_ms).abs() < 1e-6)
-                .count()
+            app.scheduled_sounds(app.document().unwrap()).into_iter().filter(|c| (c.at_ms - target_ms).abs() < 1e-6).count()
         };
         let render_at = |app: &Application, pos_ms: f64| {
             let mut mixer = dawsu_audio::Mixer::new(48_000);

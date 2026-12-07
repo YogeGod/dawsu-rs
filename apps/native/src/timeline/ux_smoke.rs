@@ -72,7 +72,12 @@ fn the_vst_tag_stays_clickable_at_900_px_and_pads_say_why_they_hide() {
     assert!(h.query_by_label_contains("Step pads need a wider lane header").is_some(), "the Pads toggle says the pads need a wider lane header");
     let idx = {
         let s = h.state();
-        s.view.header_rects.iter().map(|&(idx, _)| idx).find(|&idx| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer && r.remove.is_some() && r.can_add_layer)).expect("a lane with − and +")
+        s.view
+            .header_rects
+            .iter()
+            .map(|&(idx, _)| idx)
+            .find(|&idx| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer && r.remove.is_some() && r.can_add_layer))
+            .expect("a lane with − and +")
     };
     // As a lane routed through a loaded drum VST3 shows it.
     h.state_mut().lanes.rows[idx].vst = Some(true);
@@ -93,7 +98,13 @@ fn bulk_remove_lanes_dialog_names_the_lanes_and_closes_on_escape() {
     let (_s, mut h) = setup("kittest-ux-bulk-remove", crate::smoke_tests::DEFAULT_WITH_OVERVIEW);
     let picked: Vec<(Vec<usize>, String)> = {
         let s = h.state();
-        s.lanes.rows.iter().filter(|r| r.members.len() == 1 && !r.layer && r.remove == Some(true)).take(2).map(|r| (r.members.clone(), r.name.clone())).collect()
+        s.lanes
+            .rows
+            .iter()
+            .filter(|r| r.members.len() == 1 && !r.layer && r.remove == Some(true))
+            .take(2)
+            .map(|r| (r.members.clone(), r.name.clone()))
+            .collect()
     };
     assert_eq!(picked.len(), 2, "two removable lanes");
     let shown = crate::lane_select::shown_rows(&h.state().lanes);

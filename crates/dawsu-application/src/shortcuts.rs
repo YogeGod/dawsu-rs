@@ -1,9 +1,9 @@
 use crate::{Application, Preferences, commands};
-use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
 use dawsu_editor::{
     commands::{CommandDefinition, KeyMap, KeyPreset},
     keys::{Key, KeyCombination, Mods},
 };
+use dawsu_foundation::safe_write::{self, BackupPolicy, WriteOutcome};
 use serde::{
     Deserialize, Deserializer, Serialize,
     de::{MapAccess, Visitor},
@@ -42,11 +42,7 @@ impl<'de, V: Deserialize<'de>> Deserialize<'de> for Ordered<V> {
 }
 
 fn preset(name: &str) -> KeyPreset {
-    if name == "osu!" {
-        KeyPreset::Osu
-    } else {
-        KeyPreset::DawLike
-    }
+    if name == "osu!" { KeyPreset::Osu } else { KeyPreset::DawLike }
 }
 
 fn stored(key: KeyCombination) -> String {
@@ -224,14 +220,8 @@ pub(super) fn keymap(definitions: &[CommandDefinition], preferences: &Preference
     let mut map = KeyMap::from_preset(definitions, preset(&preferences.key_preset));
     if let Some(overrides) = preferences.key_overrides.get(&preferences.key_preset) {
         for (id, keys) in overrides {
-            if let Some(definition) = definitions
-                .iter()
-                .find(|definition| definition.answers_to(id))
-            {
-                map.change(
-                    &definition.id,
-                    &keys.iter().filter_map(|key| parse(key)).collect::<Vec<_>>(),
-                );
+            if let Some(definition) = definitions.iter().find(|definition| definition.answers_to(id)) {
+                map.change(&definition.id, &keys.iter().filter_map(|key| parse(key)).collect::<Vec<_>>());
             }
         }
     }
@@ -268,18 +258,10 @@ pub(super) fn migrate(legacy: LegacyOverrides) -> Presets {
             let base = KeyMap::from_preset(definitions, preset(name));
             let mut map = base.clone();
             for (id, keys) in entries.0 {
-                if let Some(definition) = definitions
-                    .iter()
-                    .find(|definition| definition.answers_to(&id))
-                {
+                if let Some(definition) = definitions.iter().find(|definition| definition.answers_to(&id)) {
                     let mut seen = HashSet::new();
-                    let keys = keys
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|item| parse(item.as_str()?))
-                        .filter(|key| seen.insert(*key))
-                        .collect::<Vec<_>>();
+                    let keys =
+                        keys.as_array().into_iter().flatten().filter_map(|item| parse(item.as_str()?)).filter(|key| seen.insert(*key)).collect::<Vec<_>>();
                     map.change(&definition.id, &keys);
                 }
             }
@@ -305,28 +287,13 @@ struct ImportSummary {
 impl ImportSummary {
     fn message(&self) -> String {
         let mut skipped = Vec::new();
-        for (count, label) in [
-            (self.unknown, "unknown command"),
-            (self.duplicate, "duplicate key"),
-            (self.unreadable, "unreadable key"),
-        ] {
+        for (count, label) in [(self.unknown, "unknown command"), (self.duplicate, "duplicate key"), (self.unreadable, "unreadable key")] {
             if count > 0 {
-                skipped.push(format!(
-                    "{count} {label}{}",
-                    if count == 1 { "" } else { "s" }
-                ));
+                skipped.push(format!("{count} {label}{}", if count == 1 { "" } else { "s" }));
             }
         }
-        let imported = format!(
-            "Imported {} command{}",
-            self.imported,
-            if self.imported == 1 { "" } else { "s" }
-        );
-        if skipped.is_empty() {
-            format!("{imported}.")
-        } else {
-            format!("{imported}; {} skipped.", skipped.join(", "))
-        }
+        let imported = format!("Imported {} command{}", self.imported, if self.imported == 1 { "" } else { "s" });
+        if skipped.is_empty() { format!("{imported}.") } else { format!("{imported}; {} skipped.", skipped.join(", ")) }
     }
 }
 
@@ -336,30 +303,14 @@ impl Application {
             .definitions()
             .iter()
             .map(|definition| {
-                let keys = self
-                    .keymap
-                    .keys_of(&definition.id)
-                    .iter()
-                    .map(ToString::to_string)
-                    .collect();
-                (
-                    definition.id.as_str(),
-                    definition.description.as_str(),
-                    keys,
-                )
+                let keys = self.keymap.keys_of(&definition.id).iter().map(ToString::to_string).collect();
+                (definition.id.as_str(), definition.description.as_str(), keys)
             })
             .collect()
     }
 
     pub fn change_shortcut(&mut self, id: &str, key: Option<KeyCombination>) -> Result<(), String> {
-        let id = self
-            .catalogue
-            .definitions()
-            .iter()
-            .find(|definition| definition.answers_to(id))
-            .ok_or("This command is unavailable.")?
-            .id
-            .clone();
+        let id = self.catalogue.definitions().iter().find(|definition| definition.answers_to(id)).ok_or("This command is unavailable.")?.id.clone();
         let mut keys = Vec::new();
         let mut status = format!("Cleared the shortcuts for {id}.");
         if let Some(key) = key {
@@ -390,13 +341,9 @@ impl Application {
 
     pub fn import_shortcuts(&mut self, path: &Path) -> Result<(), String> {
         let bytes = std::fs::read(path).map_err(|error| format!("Opening key file: {error}"))?;
-        let file: KeyFile = serde_json::from_slice(crate::preferences::without_bom(&bytes))
-            .map_err(|_| "This isn't a readable .dawsukeys file.")?;
+        let file: KeyFile = serde_json::from_slice(crate::preferences::without_bom(&bytes)).map_err(|_| "This isn't a readable .dawsukeys file.")?;
         if file.version != 1 {
-            return Err(format!(
-                "This editor reads .dawsukeys version 1. The file is version {}.",
-                file.version
-            ));
+            return Err(format!("This editor reads .dawsukeys version 1. The file is version {}.", file.version));
         }
 
         let definitions = self.catalogue.definitions();
@@ -405,10 +352,7 @@ impl Application {
         let mut commands = HashSet::new();
         let mut used = HashSet::new();
         for (id, stored) in file.keys.0 {
-            let Some(definition) = definitions
-                .iter()
-                .find(|definition| definition.answers_to(&id))
-            else {
+            let Some(definition) = definitions.iter().find(|definition| definition.answers_to(&id)) else {
                 summary.unknown += 1;
                 continue;
             };
@@ -446,27 +390,9 @@ impl Application {
             .catalogue
             .definitions()
             .iter()
-            .map(|definition| {
-                (
-                    definition.id.as_str(),
-                    self.keymap
-                        .keys_of(&definition.id)
-                        .iter()
-                        .copied()
-                        .map(stored)
-                        .collect(),
-                )
-            })
+            .map(|definition| (definition.id.as_str(), self.keymap.keys_of(&definition.id).iter().copied().map(stored).collect()))
             .collect();
-        let output = Export {
-            version: 1,
-            preset: if self.preferences.key_preset == "osu!" {
-                "Osu"
-            } else {
-                "Cubase"
-            },
-            keys,
-        };
+        let output = Export { version: 1, preset: if self.preferences.key_preset == "osu!" { "Osu" } else { "Cubase" }, keys };
         let bytes = serde_json::to_vec_pretty(&output).map_err(|error| error.to_string())?;
         let exporting = |error: dawsu_foundation::Error| format!("Exporting shortcuts: {error}");
         // The save dialog already asked before replacing a file; keep the old one as a
@@ -474,9 +400,7 @@ impl Application {
         self.status = match std::fs::read(path) {
             Ok(old) => {
                 let backups = BackupPolicy::new(self.data_root.join("backups"), 20);
-                if safe_write::replace(path, &old, &bytes, &backups).map_err(exporting)?
-                    == WriteOutcome::ChangedOnDisk
-                {
+                if safe_write::replace(path, &old, &bytes, &backups).map_err(exporting)? == WriteOutcome::ChangedOnDisk {
                     return Err("The shortcut file changed while exporting. Nothing was written.".into());
                 }
                 format!("Exported shortcuts to {} and kept a backup of the old file", dawsu_foundation::display_path(path))
@@ -499,9 +423,7 @@ impl Application {
         if overrides.is_empty() {
             self.preferences.key_overrides.remove(name);
         } else {
-            self.preferences
-                .key_overrides
-                .insert(name.clone(), overrides);
+            self.preferences.key_overrides.insert(name.clone(), overrides);
         }
         self.keymap = map;
         self.status = status;
@@ -529,28 +451,14 @@ mod tests {
         app.import_shortcuts(&input).unwrap();
         let chord = KeyCombination::new(Key::D1, Mods::CTRL | Mods::SHIFT);
         assert_eq!(app.keymap.command_for(chord), Some("undo"));
-        assert_eq!(
-            app.keymap
-                .command_for(KeyCombination::new(Key::Comma, Mods::ALT)),
-            Some("nudgeLeft")
-        );
-        assert_eq!(
-            app.keymap
-                .command_for(KeyCombination::new(Key::Y, Mods::CTRL)),
-            Some("redo")
-        );
+        assert_eq!(app.keymap.command_for(KeyCombination::new(Key::Comma, Mods::ALT)), Some("nudgeLeft"));
+        assert_eq!(app.keymap.command_for(KeyCombination::new(Key::Y, Mods::CTRL)), Some("redo"));
         assert!(app.keymap.keys_of("play").is_empty());
-        assert!(
-            app.status
-                .contains("1 unknown command, 1 duplicate key, 2 unreadable keys")
-        );
+        assert!(app.status.contains("1 unknown command, 1 duplicate key, 2 unreadable keys"));
         assert_eq!(std::fs::read(&input).unwrap(), bytes);
         app.change_shortcut("play", Some(chord)).unwrap();
         assert_eq!(app.keymap.command_for(chord), Some("play"));
-        assert_eq!(
-            app.keymap.keys_of("undo"),
-            &[KeyCombination::plain(Key::F5)]
-        );
+        assert_eq!(app.keymap.keys_of("undo"), &[KeyCombination::plain(Key::F5)]);
 
         app.choose_key_preset("osu!");
         assert_ne!(app.keymap.command_for(chord), Some("play"));

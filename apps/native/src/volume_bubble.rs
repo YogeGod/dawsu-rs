@@ -59,7 +59,16 @@ struct Editing {
 /// the pointer while it is over the lane and nothing covers it; `x_of` puts a time on the screen,
 /// `ms_of` a screen x on the time axis.
 #[expect(clippy::too_many_arguments, reason = "the lane's geometry and pointer, each the timeline's")]
-pub fn show(ui: &mut egui::Ui, bars: &[(f64, i32)], lane: Rect, ms_per_px: f64, x_of: impl Fn(f64) -> f32, ms_of: impl Fn(f32) -> f64, hover: Option<Pos2>, double: bool) -> Option<(f64, i32)> {
+pub fn show(
+    ui: &mut egui::Ui,
+    bars: &[(f64, i32)],
+    lane: Rect,
+    ms_per_px: f64,
+    x_of: impl Fn(f64) -> f32,
+    ms_of: impl Fn(f32) -> f64,
+    hover: Option<Pos2>,
+    double: bool,
+) -> Option<(f64, i32)> {
     let id = ui.scope_id().with("volume-bubble");
     let mut editing: Editing = ui.data(|d| d.get_temp(id)).unwrap_or_default();
     let near = |p: Pos2| nearest(bars, ms_of(p.x), HIT_HALF_WIDTH * ms_per_px);
@@ -73,32 +82,38 @@ pub fn show(ui: &mut egui::Ui, bars: &[(f64, i32)], lane: Rect, ms_per_px: f64, 
         let (x, y, below) = place_volume_bubble(x_of(ms), bar_top, ui.ctx().content_rect().width());
         let p = crate::theme::palette();
         let pivot = if below { Align2::CENTER_TOP } else { Align2::CENTER_BOTTOM };
-        egui::Area::new(id.with("area")).order(egui::Order::Tooltip).pivot(pivot).fixed_pos(Pos2::new(x, y)).interactable(editing.bar.is_some()).show(ui.ctx(), |ui| {
-            egui::Frame::new().fill(p.chrome).stroke(egui::Stroke::new(1.0, p.accent)).corner_radius(5).inner_margin(egui::Margin::symmetric(8, 3)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    if editing.bar.is_some() {
-                        let edit = ui.add(egui::TextEdit::singleline(&mut editing.draft).desired_width(36.0)).on_hover_text("Hit volume percent");
-                        if !editing.focused {
-                            edit.request_focus();
-                            editing.focused = true;
-                        }
-                        ui.label("%");
-                        if edit.lost_focus() {
-                            // Escape leaves the volume; Enter or a click away sets it (Tauri's blur commits).
-                            if !ui.input(|i| i.key_pressed(egui::Key::Escape))
-                                && let Some(value) = parse_volume_input(&editing.draft).filter(|v| *v != volume)
-                            {
-                                set = Some((ms, value));
+        egui::Area::new(id.with("area")).order(egui::Order::Tooltip).pivot(pivot).fixed_pos(Pos2::new(x, y)).interactable(editing.bar.is_some()).show(
+            ui.ctx(),
+            |ui| {
+                egui::Frame::new().fill(p.chrome).stroke(egui::Stroke::new(1.0, p.accent)).corner_radius(5).inner_margin(egui::Margin::symmetric(8, 3)).show(
+                    ui,
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            if editing.bar.is_some() {
+                                let edit = ui.add(egui::TextEdit::singleline(&mut editing.draft).desired_width(36.0)).on_hover_text("Hit volume percent");
+                                if !editing.focused {
+                                    edit.request_focus();
+                                    editing.focused = true;
+                                }
+                                ui.label("%");
+                                if edit.lost_focus() {
+                                    // Escape leaves the volume; Enter or a click away sets it (Tauri's blur commits).
+                                    if !ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                        && let Some(value) = parse_volume_input(&editing.draft).filter(|v| *v != volume)
+                                    {
+                                        set = Some((ms, value));
+                                    }
+                                    editing = Editing::default();
+                                }
+                            } else {
+                                ui.label(RichText::new(format!("{volume}%")).monospace());
+                                ui.label(RichText::new(format_volume_time(ms)).monospace().color(p.secondary));
                             }
-                            editing = Editing::default();
-                        }
-                    } else {
-                        ui.label(RichText::new(format!("{volume}%")).monospace());
-                        ui.label(RichText::new(format_volume_time(ms)).monospace().color(p.secondary));
-                    }
-                });
-            });
-        });
+                        });
+                    },
+                );
+            },
+        );
     }
     ui.data_mut(|d| d.insert_temp(id, editing));
     set

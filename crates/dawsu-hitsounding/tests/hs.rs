@@ -3,8 +3,8 @@
 //! `HsSaveTests.cs` at c81774e.
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
-use dawsu_hitsounding::hs::{compile_hs, CompiledHs};
-use dawsu_hitsounding::{compile, decompile, Compiled, Decompiled, Hitsounds, MomentId, Placement, ProblemKind};
+use dawsu_hitsounding::hs::{CompiledHs, compile_hs};
+use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, MomentId, Placement, ProblemKind, compile, decompile};
 use dawsu_osu_format::OsuFile;
 
 fn read(bytes: &[u8]) -> OsuFile {
@@ -62,7 +62,11 @@ fn moments_without_an_object_get_centred_circles_and_other_edits_still_land() {
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(created, 2);
     let texts: Vec<String> = out.hit_objects().iter().map(|o| out.line_text(o.line()).unwrap()).collect();
-    assert_eq!(texts[2..].iter().map(|t| t.split(',').take(4).collect::<Vec<_>>().join(",")).collect::<Vec<_>>(), ["256,192,3000,1", "256,192,4000,1"], "centred circles in time order");
+    assert_eq!(
+        texts[2..].iter().map(|t| t.split(',').take(4).collect::<Vec<_>>().join(",")).collect::<Vec<_>>(),
+        ["256,192,3000,1", "256,192,4000,1"],
+        "centred circles in time order"
+    );
 
     let back = dec(&read(&out.to_bytes()));
     let got = moments(&back);
@@ -136,11 +140,14 @@ fn with_no_moment_to_place_it_is_plain_compile_and_a_stop_stops() {
 
 #[test]
 fn materialising_a_loose_hit_preserves_whistle_set_and_independent_head_volume() {
-    let file = read(concat!(
-        "osu file format v14\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
-        "[TimingPoints]\r\n0,500,4,1,0,50,1,0\r\n[HitObjects]\r\n",
-        "100,100,2000,2,2,L|300:100,1,200,0|0,2:0:0:77:|2:0,2:0:0:0:\r\n",
-    ).as_bytes());
+    let file = read(
+        concat!(
+            "osu file format v14\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+            "[TimingPoints]\r\n0,500,4,1,0,50,1,0\r\n[HitObjects]\r\n",
+            "100,100,2000,2,2,L|300:100,1,200,0|0,2:0:0:77:|2:0,2:0:0:0:\r\n",
+        )
+        .as_bytes(),
+    );
     let mut hits = dec(&file);
     assert_eq!(hits.moments()[0].volume(), 77);
     hits.set_body_whistle_set(0, Some(SampleSet::Drum));

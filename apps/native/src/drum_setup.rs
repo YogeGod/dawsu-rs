@@ -17,9 +17,7 @@ use std::path::Path;
 #[path = "drum_setup_presets.rs"]
 pub(crate) mod drum_setup_presets;
 
-const PITCH_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
+const PITCH_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
 /// Short Yamaha/Cubase pitch label matching `drums::format_midi_note_label` (`C1` = 36, `C-2` = 0, `G8` = 127).
 pub fn format_pitch_short(note: Option<u8>) -> String {
@@ -212,85 +210,55 @@ pub fn show_setup_window(
     state.setup = open;
 }
 
-fn left_maps_pane(
-    ui: &mut egui::Ui,
-    app: &mut Application,
-    drums: &mut DrumView,
-    view: &DrumViewSnapshot,
-    state: &mut DrumUi,
-    height: f32,
-) {
+fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, state: &mut DrumUi, height: f32) {
     let p = crate::theme::palette();
     let pane_w = 194.0;
-    egui::Frame::new()
-        .fill(p.panel)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(6)
-        .inner_margin(8)
-        .show(ui, |ui| {
-            ui.set_width(pane_w - 16.0);
-            ui.set_min_height((height - 16.0).max(220.0));
-            // The whole pane scrolls, so the Sample presets name field and status line never fall
-            // under the footer on a short window.
-            egui::ScrollArea::vertical()
-                .id_salt("drum-setup-left-pane")
-                .max_height((height - 16.0).max(220.0))
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
+    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(8).show(ui, |ui| {
+        ui.set_width(pane_w - 16.0);
+        ui.set_min_height((height - 16.0).max(220.0));
+        // The whole pane scrolls, so the Sample presets name field and status line never fall
+        // under the footer on a short window.
+        egui::ScrollArea::vertical().id_salt("drum-setup-left-pane").max_height((height - 16.0).max(220.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.label(RichText::new("Drum maps").size(12.5).color(p.secondary).strong());
                 ui.add_space(6.0);
 
                 // Room below for the buttons, the samples picker, Output and the Sample presets section.
                 let list_h = (height - 344.0).max(110.0);
-                egui::ScrollArea::vertical()
-                    .id_salt("drum-setup-maps-list")
-                    .max_height(list_h)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        let mut showed_builtin_divider = false;
-                        for item in &view.maps {
-                            if item.builtin && !showed_builtin_divider && view.maps.iter().any(|m| !m.builtin) {
-                                ui.add_space(4.0);
-                                ui.label(RichText::new("Built-in presets").size(10.5).color(p.muted));
-                                showed_builtin_divider = true;
-                            }
-                            let row_w = ui.available_width();
-                            let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 26.0), Sense::click());
-                            resp.widget_info(|| {
-                                egui::WidgetInfo::selected(egui::Role::Button, true, item.active, &item.name)
-                            });
-                            let fill = if item.active {
-                                Color32::from_rgba_unmultiplied(90, 200, 250, 26)
-                            } else if resp.hovered() {
-                                p.hover
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            let stroke = if item.active {
-                                Stroke::new(1.0, p.accent)
-                            } else {
-                                Stroke::NONE
-                            };
-                            ui.painter().rect(rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
-                            let ink = if item.active { p.text } else { p.secondary };
-                            let mut job = egui::text::LayoutJob::simple_singleline(
-                                item.name.clone(),
-                                if item.active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) },
-                                ink,
-                            );
-                            job.wrap = egui::text::TextWrapping::truncate_at_width((row_w - 14.0).max(20.0));
-                            let galley = ui.fonts_mut(|f| f.layout_job(job));
-                            ui.painter().galley(
-                                Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5),
-                                galley,
-                                ink,
-                            );
-                            if resp.clicked() && !item.active {
-                                act(app, drums, DrumMapAction::SelectMap { id: item.id.clone() });
-                            }
+                egui::ScrollArea::vertical().id_salt("drum-setup-maps-list").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
+                    let mut showed_builtin_divider = false;
+                    for item in &view.maps {
+                        if item.builtin && !showed_builtin_divider && view.maps.iter().any(|m| !m.builtin) {
+                            ui.add_space(4.0);
+                            ui.label(RichText::new("Built-in presets").size(10.5).color(p.muted));
+                            showed_builtin_divider = true;
                         }
-                    });
+                        let row_w = ui.available_width();
+                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(row_w, 26.0), Sense::click());
+                        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, item.active, &item.name));
+                        let fill = if item.active {
+                            Color32::from_rgba_unmultiplied(90, 200, 250, 26)
+                        } else if resp.hovered() {
+                            p.hover
+                        } else {
+                            Color32::TRANSPARENT
+                        };
+                        let stroke = if item.active { Stroke::new(1.0, p.accent) } else { Stroke::NONE };
+                        ui.painter().rect(rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+                        let ink = if item.active { p.text } else { p.secondary };
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            item.name.clone(),
+                            if item.active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) },
+                            ink,
+                        );
+                        job.wrap = egui::text::TextWrapping::truncate_at_width((row_w - 14.0).max(20.0));
+                        let galley = ui.fonts_mut(|f| f.layout_job(job));
+                        ui.painter().galley(Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5), galley, ink);
+                        if resp.clicked() && !item.active {
+                            act(app, drums, DrumMapAction::SelectMap { id: item.id.clone() });
+                        }
+                    }
+                });
 
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
@@ -307,10 +275,7 @@ fn left_maps_pane(
                     ui.spacing_mut().item_spacing.x = 6.0;
                     if sidebar_btn(ui, "Load", 68.0, true, false).clicked()
                         && let Some(map) = app.document().map(|d| d.path.clone())
-                        && let Some(file) = rfd::FileDialog::new()
-                            .set_title("Load drum map")
-                            .add_filter("Drum maps", &["dawsudrum", "drm", "nka"])
-                            .pick_file()
+                        && let Some(file) = rfd::FileDialog::new().set_title("Load drum map").add_filter("Drum maps", &["dawsudrum", "drm", "nka"]).pick_file()
                     {
                         // Read on the worker; `drum_setup_presets::poll_import` takes it in.
                         let result = drums.request_import(app, &map, &file, true);
@@ -322,17 +287,8 @@ fn left_maps_pane(
                     }
                     let active_is_custom = view.maps.iter().any(|m| m.active && !m.builtin);
                     let rm = sidebar_btn(ui, "🗑", 26.0, active_is_custom, true);
-                    rm.widget_info(|| {
-                        egui::WidgetInfo::labeled(egui::Role::Button, active_is_custom, "Remove drum map")
-                    });
-                    if rm
-                        .on_hover_text(if active_is_custom {
-                            "Remove selected custom drum map"
-                        } else {
-                            "Built-in presets cannot be removed"
-                        })
-                        .clicked()
-                    {
+                    rm.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, active_is_custom, "Remove drum map"));
+                    if rm.on_hover_text(if active_is_custom { "Remove selected custom drum map" } else { "Built-in presets cannot be removed" }).clicked() {
                         // Removing deletes the map's file from disk: ask first (UX review H1).
                         let name = view.maps.iter().find(|m| m.active).map_or_else(|| view.name.clone(), |m| m.name.clone());
                         state.setup_ui.confirm_remove = Some((view.active_id.clone(), name));
@@ -352,8 +308,8 @@ fn left_maps_pane(
                 ui.add_space(4.0);
                 drum_setup_presets::presets_section(ui, app, drums, &mut state.setup_ui.presets);
             });
-                });
         });
+    });
 }
 
 /// "Remove \"name\"?" with Yes, remove and Cancel, while the trash button's question is open.
@@ -375,13 +331,7 @@ fn confirm_remove(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
     });
 }
 
-pub(crate) fn sidebar_btn(
-    ui: &mut egui::Ui,
-    label: &str,
-    width: f32,
-    enabled: bool,
-    danger: bool,
-) -> egui::Response {
+pub(crate) fn sidebar_btn(ui: &mut egui::Ui, label: &str, width: f32, enabled: bool, danger: bool) -> egui::Response {
     let p = crate::theme::palette();
     let ink = if !enabled {
         p.disabled
@@ -390,37 +340,18 @@ pub(crate) fn sidebar_btn(
     } else {
         p.text
     };
-    let fill = if danger && enabled {
-        Color32::from_rgba_unmultiplied(255, 69, 58, 28)
-    } else {
-        p.control
-    };
-    let stroke = if danger && enabled {
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 120))
-    } else {
-        Stroke::new(1.0, p.border)
-    };
+    let fill = if danger && enabled { Color32::from_rgba_unmultiplied(255, 69, 58, 28) } else { p.control };
+    let stroke = if danger && enabled { Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 120)) } else { Stroke::new(1.0, p.border) };
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).size(11.5).color(ink))
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(4)
-            .min_size(egui::vec2(width, 25.0)),
+        egui::Button::new(RichText::new(label).size(11.5).color(ink)).fill(fill).stroke(stroke).corner_radius(4).min_size(egui::vec2(width, 25.0)),
     )
 }
 
 fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi) {
     let p = crate::theme::palette();
     let loading = app.is_drum_vst_loading();
-    let live = app.drum_vst().map(|v| {
-        (
-            v.plugin_name.clone(),
-            v.plugin_uid.clone().unwrap_or_default(),
-            v.plugin_path.clone(),
-            v.is_enabled(),
-        )
-    });
+    let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled()));
     let active_label = if loading {
         "Loading VST3…".to_string()
     } else if let Some((name, _, _, true)) = &live {
@@ -430,53 +361,39 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
     };
     ui.horizontal(|ui| {
         ui.label(RichText::new("Output").size(11.5).color(p.muted));
-        egui::ComboBox::from_id_salt("drum-setup-output")
-            .selected_text(active_label)
-            .width(118.0)
-            .truncate()
-            .show_ui(ui, |ui| {
-                if !state.scanning {
-                    poll_scan(app, state);
-                }
-                let bank_on = !loading && !live.as_ref().is_some_and(|l| l.3);
-                if ui.selectable_label(bank_on, crate::drums::LANE_SAMPLES).clicked() && live.is_some() {
-                    app.set_drum_vst_enabled(false);
-                }
-                let plugins = state.scanned_plugins().to_vec();
-                if !plugins.is_empty() {
-                    ui.separator();
-                    ui.label(RichText::new("VST3 instruments").weak().small());
-                    for choice in plugins {
-                        let choice_path = choice.path.to_string_lossy();
-                        let on = live
-                            .as_ref()
-                            .is_some_and(|l| l.3 && is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
-                        if ui.selectable_label(on, &choice.name).clicked() {
-                            let same = live
-                                .as_ref()
-                                .is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
-                            if same {
-                                app.set_drum_vst_enabled(true);
-                            } else {
-                                // Non-blocking async load (M1: never block 60 Hz UI thread), the
-                                // same load path as the instrument slot's; `drums::windows` reports it.
-                                state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), None);
-                            }
+        egui::ComboBox::from_id_salt("drum-setup-output").selected_text(active_label).width(118.0).truncate().show_ui(ui, |ui| {
+            if !state.scanning {
+                poll_scan(app, state);
+            }
+            let bank_on = !loading && !live.as_ref().is_some_and(|l| l.3);
+            if ui.selectable_label(bank_on, crate::drums::LANE_SAMPLES).clicked() && live.is_some() {
+                app.set_drum_vst_enabled(false);
+            }
+            let plugins = state.scanned_plugins().to_vec();
+            if !plugins.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("VST3 instruments").weak().small());
+                for choice in plugins {
+                    let choice_path = choice.path.to_string_lossy();
+                    let on = live.as_ref().is_some_and(|l| l.3 && is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                    if ui.selectable_label(on, &choice.name).clicked() {
+                        let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                        if same {
+                            app.set_drum_vst_enabled(true);
+                        } else {
+                            // Non-blocking async load (M1: never block 60 Hz UI thread), the
+                            // same load path as the instrument slot's; `drums::windows` reports it.
+                            state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), None);
                         }
                     }
                 }
-                ui.separator();
-                if ui
-                    .add_enabled(
-                        !state.scanning,
-                        egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" }),
-                    )
-                    .clicked()
-                {
-                    app.spawn_vst3_scan(false);
-                    state.scanning = true;
-                }
-            });
+            }
+            ui.separator();
+            if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" })).clicked() {
+                app.spawn_vst3_scan(false);
+                state.scanning = true;
+            }
+        });
     });
 }
 
@@ -487,19 +404,10 @@ fn pick_save_path(setup: &mut SetupState, title: &str, suggested_name: &str) -> 
     if let Some(path) = setup.save_path_for_test.take() {
         return Some(path);
     }
-    rfd::FileDialog::new()
-        .set_title(title)
-        .set_file_name(format!("{suggested_name}.dawsudrum"))
-        .add_filter("dawsu! drum map", &["dawsudrum"])
-        .save_file()
+    rfd::FileDialog::new().set_title(title).set_file_name(format!("{suggested_name}.dawsudrum")).add_filter("dawsu! drum map", &["dawsudrum"]).save_file()
 }
 
-fn export_active(
-    app: &mut Application,
-    drums: &mut DrumView,
-    suggested_name: &str,
-    setup: &mut SetupState,
-) -> Result<(), String> {
+fn export_active(app: &mut Application, drums: &mut DrumView, suggested_name: &str, setup: &mut SetupState) -> Result<(), String> {
     let samples = setup.presets.export_samples.clone();
     if samples.is_some() && app.sample_preset_job_running() {
         return Err("Wait for the current sample preset job to finish.".into());
@@ -548,9 +456,7 @@ mod tests {
 
     #[test]
     fn drop_gap_and_move_destination_handle_up_down_and_boundaries() {
-        let rects: Vec<Rect> = (0..4)
-            .map(|i| Rect::from_min_size(Pos2::new(0.0, i as f32 * 30.0), egui::vec2(400.0, 28.0)))
-            .collect();
+        let rects: Vec<Rect> = (0..4).map(|i| Rect::from_min_size(Pos2::new(0.0, i as f32 * 30.0), egui::vec2(400.0, 28.0))).collect();
         assert_eq!(drop_gap_index(5.0, &rects), 0);
         assert_eq!(drop_gap_index(20.0, &rects), 1);
         assert_eq!(drop_gap_index(70.0, &rects), 2);
@@ -601,11 +507,7 @@ mod tests {
         use egui_kittest::kittest::Queryable;
 
         let scratch = Scratch::new("kittest-drum-map-save-with-samples");
-        let map_path = copy_fixture_map(
-            &scratch,
-            "synthetic/custom-samples-and-edges.osu",
-            "dawsu! - Save With Samples (Tests) [Test].osu",
-        );
+        let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save With Samples (Tests) [Test].osu");
         // One sample for each hit sound of each set, so the preset fits whatever rows the kit has.
         let mut rows = Vec::new();
         let mut audio = Vec::new();
@@ -683,10 +585,7 @@ mod tests {
         assert_eq!(note_input_error(" 36 "), None);
         assert_eq!(note_input_error(""), None);
         assert_eq!(note_input_error("—"), None);
-        assert_eq!(
-            note_input_error("H3").as_deref(),
-            Some("\"H3\" is not a MIDI note. Type 0 to 127, or a note name such as C1 or F#1.")
-        );
+        assert_eq!(note_input_error("H3").as_deref(), Some("\"H3\" is not a MIDI note. Type 0 to 127, or a note name such as C1 or F#1."));
         assert!(note_input_error("128").is_some());
     }
 

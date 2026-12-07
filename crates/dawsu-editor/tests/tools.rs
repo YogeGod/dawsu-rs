@@ -2,10 +2,7 @@
 
 use dawsu_editor::keys::Mods;
 use dawsu_editor::tempo::{Snap, SnapMode, SnapSpacing, TempoMap, TimingSection};
-use dawsu_editor::tools::{
-    PointerButton, PointerInput, PointerSurface, TimeRange, ToolBox, ToolKind, ToolPreview,
-    ToolTarget,
-};
+use dawsu_editor::tools::{PointerButton, PointerInput, PointerSurface, TimeRange, ToolBox, ToolKind, ToolPreview, ToolTarget};
 use dawsu_editor::{EditHistory, Selection};
 use dawsu_foundation::SongTime;
 use std::collections::HashSet;
@@ -40,31 +37,13 @@ struct Fake {
 
 impl Fake {
     fn new(hits: &[(f64, i32)]) -> Fake {
-        let doc = Doc {
-            hits: hits
-                .iter()
-                .enumerate()
-                .map(|(i, (t, r))| Hit {
-                    id: i as u32,
-                    time: *t,
-                    row: *r,
-                    value: 50,
-                })
-                .collect(),
-            next_id: hits.len() as u32,
-        };
+        let doc =
+            Doc { hits: hits.iter().enumerate().map(|(i, (t, r))| Hit { id: i as u32, time: *t, row: *r, value: 50 }).collect(), next_id: hits.len() as u32 };
         Fake {
             history: EditHistory::new(doc),
             selection: Selection::new(),
-            tempo: TempoMap::new(vec![TimingSection {
-                start: SongTime::from_ms(0.0),
-                beat_length_ms: 500.0,
-                beats_per_bar: 4,
-            }]),
-            snap: Snap {
-                spacing: SnapSpacing::fraction(4).unwrap(),
-                ..Snap::default()
-            },
+            tempo: TempoMap::new(vec![TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]),
+            snap: Snap { spacing: SnapSpacing::fraction(4).unwrap(), ..Snap::default() },
             muted: HashSet::new(),
             auditioned: Vec::new(),
             pan: (0.0, 0.0),
@@ -75,13 +54,7 @@ impl Fake {
     }
 
     fn hits(&self) -> Vec<(f64, i32)> {
-        let mut v: Vec<(f64, i32)> = self
-            .history
-            .document()
-            .hits
-            .iter()
-            .map(|h| (h.time, h.row))
-            .collect();
+        let mut v: Vec<(f64, i32)> = self.history.document().hits.iter().map(|h| (h.time, h.row)).collect();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v
     }
@@ -100,36 +73,15 @@ impl ToolTarget for Fake {
     type Item = u32;
 
     fn hit_test(&self, at: &PointerInput) -> Option<u32> {
-        self.history
-            .document()
-            .hits
-            .iter()
-            .find(|h| h.row == at.row && (h.time - at.time.ms()).abs() <= 10.0)
-            .map(|h| h.id)
+        self.history.document().hits.iter().find(|h| h.row == at.row && (h.time - at.time.ms()).abs() <= 10.0).map(|h| h.id)
     }
 
     fn in_range(&self, from: SongTime, to: SongTime, from_row: i32, to_row: i32) -> Vec<u32> {
-        self.history
-            .document()
-            .hits
-            .iter()
-            .filter(|h| {
-                h.time >= from.ms() && h.time <= to.ms() && h.row >= from_row && h.row <= to_row
-            })
-            .map(|h| h.id)
-            .collect()
+        self.history.document().hits.iter().filter(|h| h.time >= from.ms() && h.time <= to.ms() && h.row >= from_row && h.row <= to_row).map(|h| h.id).collect()
     }
 
     fn item_time(&self, item: &u32) -> SongTime {
-        SongTime::from_ms(
-            self.history
-                .document()
-                .hits
-                .iter()
-                .find(|h| h.id == *item)
-                .unwrap()
-                .time,
-        )
+        SongTime::from_ms(self.history.document().hits.iter().find(|h| h.id == *item).unwrap().time)
     }
 
     fn selection(&mut self) -> &mut Selection<u32> {
@@ -145,8 +97,7 @@ impl ToolTarget for Fake {
     }
 
     fn snap_offset_relative(&self, from: SongTime, raw_ms: f64) -> f64 {
-        self.snap
-            .offset_with_relative_flip(&self.tempo, &[], from, raw_ms, true)
+        self.snap.offset_with_relative_flip(&self.tempo, &[], from, raw_ms, true)
     }
 
     fn begin(&mut self, label: &str) {
@@ -164,12 +115,7 @@ impl ToolTarget for Fake {
     fn insert(&mut self, at: SongTime, row: i32) -> Option<u32> {
         let id = self.history.document().next_id;
         self.change(|d| {
-            d.hits.push(Hit {
-                id,
-                time: at.ms(),
-                row,
-                value: 50,
-            });
+            d.hits.push(Hit { id, time: at.ms(), row, value: 50 });
             d.next_id += 1;
         });
         Some(id)
@@ -284,17 +230,9 @@ fn select_drag_moves_the_selection_snapped_as_one_undo_step() {
     f.selection.replace([0, 1]);
     tb.down(&mut f, p(500.0, 0));
     tb.moved(&mut f, p(540.0, 0));
-    assert_eq!(
-        f.hits(),
-        vec![(500.0, 0), (750.0, 0)],
-        "less than half a step: no move yet"
-    );
+    assert_eq!(f.hits(), vec![(500.0, 0), (750.0, 0)], "less than half a step: no move yet");
     tb.moved(&mut f, p(570.0, 0));
-    assert_eq!(
-        f.hits(),
-        vec![(625.0, 0), (875.0, 0)],
-        "visible while dragging, snapped to 1/4"
-    );
+    assert_eq!(f.hits(), vec![(625.0, 0), (875.0, 0)], "visible while dragging, snapped to 1/4");
     tb.moved(&mut f, p(760.0, 1));
     tb.up(&mut f, p(760.0, 1));
     assert_eq!(f.hits(), vec![(750.0, 1), (1000.0, 1)]);
@@ -335,10 +273,7 @@ fn select_double_click_and_drag_inserts_on_empty_and_wipes_on_existing_hit() {
     tb.down(&mut f, double(1010.0, 3));
     tb.moved(&mut f, p(1250.0, 3));
     tb.up(&mut f, p(1250.0, 3));
-    assert_eq!(
-        f.hits(),
-        vec![(1000.0, 3), (1125.0, 3), (1250.0, 3), (2000.0, 0)]
-    );
+    assert_eq!(f.hits(), vec![(1000.0, 3), (1125.0, 3), (1250.0, 3), (2000.0, 0)]);
     assert_eq!(f.history.steps(), vec!["Erase", "Draw"]);
 }
 
@@ -356,15 +291,8 @@ fn draw_on_the_fly_alt_moves_lane_and_shift_shifts_time_respecting_snap() {
     assert_eq!(f.hits(), vec![(500.0, 1)], "Alt+drag moves newly inserted hit to row 1");
 
     // Release Alt, hold Shift to shift time right respecting 1/4 snap (125 ms) — Ctrl does NOT disable snap.
-    tb.moved(
-        &mut f,
-        with(p(635.0, 1), |e| e.mods = Mods::SHIFT | Mods::CTRL),
-    );
-    assert_eq!(
-        f.hits(),
-        vec![(625.0, 1)],
-        "Shift+drag shifts time snapped to 1/4 grid even with Ctrl held"
-    );
+    tb.moved(&mut f, with(p(635.0, 1), |e| e.mods = Mods::SHIFT | Mods::CTRL));
+    assert_eq!(f.hits(), vec![(625.0, 1)], "Shift+drag shifts time snapped to 1/4 grid even with Ctrl held");
     // Shift left back by two steps (-250 ms -> 375 ms).
     tb.moved(&mut f, with(p(370.0, 1), |e| e.mods = Mods::SHIFT));
     assert_eq!(f.hits(), vec![(375.0, 1)]);
@@ -398,13 +326,7 @@ fn draw_volume_tweak_survives_alt_shift_and_select_double_click_ignores_invalid_
     tb.moved(&mut f, at_y(625.0, 0, 100.0, Mods::NONE));
     tb.moved(&mut f, at_y(625.0, 0, 22.0, Mods::NONE)); // dy = +78 -> +21 -> 71
     let vols = |f: &Fake| -> Vec<(f64, i32, i32)> {
-        let mut v: Vec<_> = f
-            .history
-            .document()
-            .hits
-            .iter()
-            .map(|h| (h.time, h.row, h.value))
-            .collect();
+        let mut v: Vec<_> = f.history.document().hits.iter().map(|h| (h.time, h.row, h.value)).collect();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v
     };
@@ -413,19 +335,11 @@ fn draw_volume_tweak_survives_alt_shift_and_select_double_click_ignores_invalid_
     // Hold Alt to move both hits to row 2, then release Alt at same Y -> volume must stay 71%.
     tb.moved(&mut f, at_y(625.0, 2, 60.0, Mods::ALT));
     tb.moved(&mut f, at_y(625.0, 2, 60.0, Mods::NONE));
-    assert_eq!(
-        vols(&f),
-        vec![(500.0, 2, 71), (625.0, 2, 71)],
-        "releasing Alt must not snap tweaked volume back to initial base_volume"
-    );
+    assert_eq!(vols(&f), vec![(500.0, 2, 71), (625.0, 2, 71)], "releasing Alt must not snap tweaked volume back to initial base_volume");
 
     // Hold Shift right at 630 ms -> anchor must be 625 ms (closest to last_time), not 500 ms (no jump!).
     tb.moved(&mut f, at_y(630.0, 2, 60.0, Mods::SHIFT));
-    assert_eq!(
-        vols(&f),
-        vec![(500.0, 2, 71), (625.0, 2, 71)],
-        "Shift time anchor must stay on last_time (625 ms) with zero jump"
-    );
+    assert_eq!(vols(&f), vec![(500.0, 2, 71), (625.0, 2, 71)], "Shift time anchor must stay on last_time (625 ms) with zero jump");
     tb.up(&mut f, at_y(630.0, 2, 60.0, Mods::NONE));
 
     // Select double-click at invalid row (-1, e.g. folder header) must not open a Draw stroke.
@@ -455,15 +369,7 @@ fn range_drag_marks_a_range_and_a_click_clears_it() {
     tb.down(&mut f, p(2000.0, 3));
     tb.moved(&mut f, p(1000.0, 1));
     tb.up(&mut f, p(1000.0, 1));
-    assert_eq!(
-        f.range,
-        Some(TimeRange {
-            from: SongTime::from_ms(1000.0),
-            to: SongTime::from_ms(2000.0),
-            from_row: 1,
-            to_row: 3
-        })
-    );
+    assert_eq!(f.range, Some(TimeRange { from: SongTime::from_ms(1000.0), to: SongTime::from_ms(2000.0), from_row: 1, to_row: 3 }));
     tb.down(&mut f, p(1500.0, 2));
     tb.up(&mut f, p(1500.0, 2));
     assert_eq!(f.range, None);
@@ -491,31 +397,14 @@ fn fast_draw_drag_fills_every_intermediate_snap_line_without_skipping() {
     tb.down(&mut f, p(10.0, 1));
     tb.moved(&mut f, p(505.0, 1));
     tb.up(&mut f, p(505.0, 1));
-    assert_eq!(
-        f.hits(),
-        vec![(0.0, 1), (125.0, 1), (250.0, 1), (375.0, 1), (500.0, 1)],
-        "every intermediate 1/4 snap line must be filled"
-    );
+    assert_eq!(f.hits(), vec![(0.0, 1), (125.0, 1), (250.0, 1), (375.0, 1), (500.0, 1)], "every intermediate 1/4 snap line must be filled");
     assert_eq!(f.history.steps(), vec!["Draw"]);
 
     // Backward fast drag across 3 snap lines on another row (1000 -> 625 ms).
     tb.down(&mut f, p(1000.0, 2));
     tb.moved(&mut f, p(620.0, 2));
     tb.up(&mut f, p(620.0, 2));
-    assert_eq!(
-        f.hits(),
-        vec![
-            (0.0, 1),
-            (125.0, 1),
-            (250.0, 1),
-            (375.0, 1),
-            (500.0, 1),
-            (625.0, 2),
-            (750.0, 2),
-            (875.0, 2),
-            (1000.0, 2),
-        ]
-    );
+    assert_eq!(f.hits(), vec![(0.0, 1), (125.0, 1), (250.0, 1), (375.0, 1), (500.0, 1), (625.0, 2), (750.0, 2), (875.0, 2), (1000.0, 2),]);
     assert_eq!(f.history.steps(), vec!["Draw", "Draw"]);
 }
 
@@ -594,23 +483,14 @@ fn ramp_sets_values_along_the_ramp_as_one_step_and_acts_as_select_in_the_grid() 
 
 #[test]
 fn right_click_opens_the_tool_picker_on_other_tools_and_empty_select() {
-    for kind in [
-        ToolKind::Grab,
-        ToolKind::Range,
-        ToolKind::Erase,
-        ToolKind::Mute,
-    ] {
+    for kind in [ToolKind::Grab, ToolKind::Range, ToolKind::Erase, ToolKind::Mute] {
         let mut f = Fake::new(&[(500.0, 0)]);
         let mut tb = tool(kind, &mut f);
         let right = with(p(500.0, 0), |e| e.button = PointerButton::Right);
         tb.down(&mut f, right);
         tb.up(&mut f, right);
         assert_eq!(f.pickers, 1, "{kind:?}");
-        assert_eq!(
-            f.hits(),
-            vec![(500.0, 0)],
-            "{kind:?} must not delete on right-click"
-        );
+        assert_eq!(f.hits(), vec![(500.0, 0)], "{kind:?} must not delete on right-click");
         assert!(f.history.steps().is_empty());
     }
     // Select (and Ramp in the grid, which acts as Select) opens the tool picker on empty space.
@@ -629,14 +509,7 @@ fn right_click_opens_the_tool_picker_on_other_tools_and_empty_select() {
 #[test]
 fn draw_delete_drag_erases_zoomed_out_and_fast_crossed_hits_in_own_row_as_one_step() {
     // Hits at 500, 625, 750, 875 on row 0, plus a hit at 750 on row 1 and 2000 on row 0.
-    let mut f = Fake::new(&[
-        (500.0, 0),
-        (625.0, 0),
-        (750.0, 0),
-        (875.0, 0),
-        (750.0, 1),
-        (2000.0, 0),
-    ]);
+    let mut f = Fake::new(&[(500.0, 0), (625.0, 0), (750.0, 0), (875.0, 0), (750.0, 1), (2000.0, 0)]);
     f.selection.replace([0, 1, 4]);
     let mut tb = tool(ToolKind::Draw, &mut f);
     // Click 35 ms away from 500 ms (beyond 10 ms hit_test, but snaps to 500 ms on 1/4 grid).
@@ -644,11 +517,7 @@ fn draw_delete_drag_erases_zoomed_out_and_fast_crossed_hits_in_own_row_as_one_st
     // Fast drag straight to 870 ms (snaps to 875 ms) while drifting to row 1.
     tb.moved(&mut f, p(870.0, 1));
     tb.up(&mut f, p(870.0, 1));
-    assert_eq!(
-        f.hits(),
-        vec![(750.0, 1), (2000.0, 0)],
-        "erases every crossed hit on the starting row, leaves other rows untouched"
-    );
+    assert_eq!(f.hits(), vec![(750.0, 1), (2000.0, 0)], "erases every crossed hit on the starting row, leaves other rows untouched");
     assert_eq!(f.history.steps(), vec!["Erase"]);
     assert_eq!(f.selection.items(), &HashSet::from([4]));
     assert_eq!(f.preview, ToolPreview::None);
@@ -671,14 +540,7 @@ fn draw_vertical_drag_adjusts_volume_for_stroke_notes_and_stops_on_release() {
     // Drag across 250 ms while drifting vertically -> re-anchors without changing volume while drawing.
     tb.moved(&mut f, at_y(250.0, 0, 80.0));
     let drawn_values = |f: &Fake| -> Vec<(f64, i32)> {
-        let mut v: Vec<(f64, i32)> = f
-            .history
-            .document()
-            .hits
-            .iter()
-            .filter(|h| h.time < 1000.0)
-            .map(|h| (h.time, h.value))
-            .collect();
+        let mut v: Vec<(f64, i32)> = f.history.document().hits.iter().filter(|h| h.time < 1000.0).map(|h| (h.time, h.value)).collect();
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v
     };
@@ -716,13 +578,7 @@ fn alt_draw_from_select_adjusts_volume_and_never_selects_drawn_notes() {
     // After finishing horizontal stroke, drag DOWN by 78 px (60 px past 18 px deadzone -> 50 - 21 = 29).
     tb.moved(&mut f, alt_y(250.0, 1, 178.0));
     tb.up(&mut f, alt_y(250.0, 1, 178.0));
-    let mut values: Vec<(f64, i32)> = f
-        .history
-        .document()
-        .hits
-        .iter()
-        .map(|h| (h.time, h.value))
-        .collect();
+    let mut values: Vec<(f64, i32)> = f.history.document().hits.iter().map(|h| (h.time, h.value)).collect();
     values.sort_by(|a, b| a.partial_cmp(b).unwrap());
     assert_eq!(values, vec![(0.0, 29), (125.0, 29), (250.0, 29)]);
     assert!(f.selection.is_empty());
@@ -771,11 +627,7 @@ fn select_right_click_on_hit_deletes_immediately_and_drag_erases_in_one_step() {
     let mut tb = tool(ToolKind::Select, &mut f);
     let right = |ms, row| with(p(ms, row), |e| e.button = PointerButton::Right);
     tb.down(&mut f, right(500.0, 0));
-    assert_eq!(
-        f.hits(),
-        vec![(750.0, 0), (1000.0, 1), (2000.0, 0)],
-        "right-clicking a hit in Select deletes it immediately"
-    );
+    assert_eq!(f.hits(), vec![(750.0, 0), (1000.0, 1), (2000.0, 0)], "right-clicking a hit in Select deletes it immediately");
     tb.moved(&mut f, right(1000.0, 1));
     tb.up(&mut f, right(1000.0, 1));
     assert_eq!(f.hits(), vec![(2000.0, 0)]);
@@ -813,47 +665,21 @@ fn switching_tool_mid_stroke_rolls_the_stroke_back() {
 #[test]
 fn every_tool_has_its_3_1_x_command_and_mouse_actions() {
     let ids: Vec<String> = ToolKind::ALL.iter().map(|k| k.command().id).collect();
-    assert_eq!(
-        ids,
-        [
-            "toolSelect",
-            "toolGrab",
-            "toolRange",
-            "toolDraw",
-            "toolErase",
-            "toolMute",
-            "toolRamp"
-        ]
-    );
+    assert_eq!(ids, ["toolSelect", "toolGrab", "toolRange", "toolDraw", "toolErase", "toolMute", "toolRamp"]);
     assert!(ToolKind::ALL.iter().all(|k| !k.mouse_actions().is_empty()));
 }
 
 #[test]
 fn shift_click_selects_the_range_from_the_primary_on_the_clicked_row_only() {
-    let mut f = Fake::new(&[
-        (1000.0, 0),
-        (1500.0, 1),
-        (2000.0, 2),
-        (2500.0, 0),
-        (3000.0, 0),
-        (4000.0, 0),
-    ]);
+    let mut f = Fake::new(&[(1000.0, 0), (1500.0, 1), (2000.0, 2), (2500.0, 0), (3000.0, 0), (4000.0, 0)]);
     let mut tb = tool(ToolKind::Select, &mut f);
     tb.down(&mut f, p(1000.0, 0));
     tb.up(&mut f, p(1000.0, 0));
     let shift = with(p(3000.0, 0), |e| e.mods = Mods::SHIFT);
     tb.down(&mut f, shift);
     tb.up(&mut f, shift);
-    assert_eq!(
-        f.selection.items(),
-        &HashSet::from([0, 3, 4]),
-        "hits on other rows in between stay unselected"
-    );
-    assert_eq!(
-        f.selection.primary(),
-        Some(&0),
-        "the anchor stays for the next Shift+click"
-    );
+    assert_eq!(f.selection.items(), &HashSet::from([0, 3, 4]), "hits on other rows in between stay unselected");
+    assert_eq!(f.selection.primary(), Some(&0), "the anchor stays for the next Shift+click");
 }
 
 #[test]
@@ -881,19 +707,11 @@ fn shift_click_keeps_hits_selected_on_other_rows_and_ctrl_shift_click_toggles_on
     let shift = with(p(2000.0, 0), |e| e.mods = Mods::SHIFT);
     tb.down(&mut f, shift);
     tb.up(&mut f, shift);
-    assert_eq!(
-        f.selection.items(),
-        &HashSet::from([4, 0, 3]),
-        "Shift adds the row's range and keeps what was selected"
-    );
+    assert_eq!(f.selection.items(), &HashSet::from([4, 0, 3]), "Shift adds the row's range and keeps what was selected");
     let ctrl_shift = with(p(2000.0, 1), |e| e.mods = Mods::CTRL | Mods::SHIFT);
     tb.down(&mut f, ctrl_shift);
     tb.up(&mut f, ctrl_shift);
-    assert_eq!(
-        f.selection.items(),
-        &HashSet::from([4, 0, 3, 2]),
-        "Ctrl+Shift toggles the clicked hit only, as before"
-    );
+    assert_eq!(f.selection.items(), &HashSet::from([4, 0, 3, 2]), "Ctrl+Shift toggles the clicked hit only, as before");
 }
 
 #[test]
@@ -925,11 +743,7 @@ fn esc_on_an_erase_stroke_or_a_marquee_puts_the_selection_back() {
 fn holding_shift_mid_drag_temporarily_engages_relative_grid() {
     // Fake default: 120 BPM, divisor 1/4 -> 125 ms grid steps. Hit starts off-grid at 140 ms (+15 ms).
     let mut f = Fake::new(&[(140.0, 0)]);
-    f.snap = Snap {
-        on: true,
-        mode: SnapMode::Grid,
-        spacing: SnapSpacing::fraction(4).unwrap(),
-    };
+    f.snap = Snap { on: true, mode: SnapMode::Grid, spacing: SnapSpacing::fraction(4).unwrap() };
     let mut tb = ToolBox::new();
     tb.select_tool(ToolKind::Select, &mut f);
     tb.down(&mut f, PointerInput::at(140.0, 0));

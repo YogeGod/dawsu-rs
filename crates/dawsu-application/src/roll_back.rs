@@ -64,18 +64,24 @@ pub(crate) struct LeftOut {
 /// refresh.
 pub(crate) fn still_held<'a>(left_out: &'a [LeftOut], hits: &Hitsounds, base: &OsuFile, hs: bool) -> impl Iterator<Item = &'a LeftOut> {
     let groups: BTreeMap<i64, Held> = if left_out.iter().any(|entry| matches!(entry.part, Part::Group(_))) {
-        dawsu_hitsounding::hs::hs_groups(base, hits).into_iter().map(|(time, members)| {
-            let mut states: Vec<_> = members.into_iter().map(|id| MomentState::of(hits.moment(id))).collect();
-            states.sort();
-            (time, Held::Group(states))
-        }).collect()
+        dawsu_hitsounding::hs::hs_groups(base, hits)
+            .into_iter()
+            .map(|(time, members)| {
+                let mut states: Vec<_> = members.into_iter().map(|id| MomentState::of(hits.moment(id))).collect();
+                states.sort();
+                (time, Held::Group(states))
+            })
+            .collect()
     } else {
         BTreeMap::new()
     };
     let empty = Held::Group(Vec::new());
-    left_out.iter().filter(move |entry| entry.hs == hs && match entry.part {
-        Part::Group(time) => groups.get(&time).unwrap_or(&empty) == &entry.held,
-        part => held(hits, base, part).as_ref() == Some(&entry.held),
+    left_out.iter().filter(move |entry| {
+        entry.hs == hs
+            && match entry.part {
+                Part::Group(time) => groups.get(&time).unwrap_or(&empty) == &entry.held,
+                part => held(hits, base, part).as_ref() == Some(&entry.held),
+            }
     })
 }
 
@@ -94,7 +100,9 @@ pub(crate) fn held(hits: &Hitsounds, base: &OsuFile, part: Part) -> Option<Held>
 
 /// The loose moments with hits that HS mode gives the circle at `time`.
 pub(crate) fn group<'a>(hits: &'a Hitsounds, base: &'a OsuFile, time: i64) -> impl Iterator<Item = MomentId> + 'a {
-    hits.moments().iter().enumerate()
+    hits.moments()
+        .iter()
+        .enumerate()
         .filter(move |(_, m)| m.place() == Place::NoObject && m.hits().next().is_some() && hs_group_time(base, m.time()) == time)
         .map(|(index, _)| MomentId(index))
 }
@@ -158,8 +166,7 @@ impl Unit {
 /// Compiles the drawn hits, rolling back each part that comes back as a problem. `mixable`
 /// decides which problems a sample mix will write instead; `finish` gets each clean pass and its
 /// mixable problems and returns the final file, or the problems that still stop it.
-type FinishRollBack<'a> =
-    &'a mut dyn FnMut(&Pass, &Hitsounds, Vec<SaveProblem>) -> Result<Result<OsuFile, Vec<SaveProblem>>, String>;
+type FinishRollBack<'a> = &'a mut dyn FnMut(&Pass, &Hitsounds, Vec<SaveProblem>) -> Result<Result<OsuFile, Vec<SaveProblem>>, String>;
 
 pub(crate) fn compile_with_roll_back(
     inputs: &Inputs,
@@ -275,7 +282,9 @@ fn steps(problem: &SaveProblem, failing: &[SaveProblem], effective: &Hitsounds, 
         Place::Circle(_) | Place::SpinnerEnd(_) => simple(Unit::Moment(problem.place)),
         Place::SliderNode { object, node } => {
             let body = effective.bodies().iter().find(|b| b.object() == object);
-            let moments: Vec<Unit> = effective.moments().iter()
+            let moments: Vec<Unit> = effective
+                .moments()
+                .iter()
                 .filter(|m| m.is_changed() && matches!(m.place(), Place::SliderNode { object: o, .. } if o == object))
                 .map(|m| Unit::Moment(m.place()))
                 .collect();
@@ -296,18 +305,11 @@ fn steps(problem: &SaveProblem, failing: &[SaveProblem], effective: &Hitsounds, 
                 steps.push((moments, Level::Written));
                 steps.push((all, Level::Base));
                 steps
-            } else if node == 0
-                && !matches!(problem.kind, ProblemKind::NeedsSampleMix(_))
-                && body.is_some_and(|b| b.volume() != b.decompiled_state().volume)
-            {
+            } else if node == 0 && !matches!(problem.kind, ProblemKind::NeedsSampleMix(_)) && body.is_some_and(|b| b.volume() != b.decompiled_state().volume) {
                 // A body's volume goes with its head's (one green line both read): the body's volume
                 // first, then the head moment.
                 let head = Unit::Moment(problem.place);
-                vec![
-                    (vec![Unit::BodyVolume(object)], Level::Written),
-                    (vec![head], Level::Written),
-                    (vec![Unit::BodyVolume(object), head], Level::Base),
-                ]
+                vec![(vec![Unit::BodyVolume(object)], Level::Written), (vec![head], Level::Written), (vec![Unit::BodyVolume(object), head], Level::Base)]
             } else {
                 simple(Unit::Moment(problem.place))
             }
@@ -397,9 +399,7 @@ mod tests {
 
     fn roll(base: &OsuFile, drawn: &Hitsounds, written: &Hitsounds, hs: bool) -> Rolled {
         let inputs = Inputs { base, drawn, written, hs, owned: &BTreeSet::new(), loose_in_project: true, roll_back: true };
-        let rolled = compile_with_roll_back(
-            &inputs, &|_| false, &mut |pass, _, _| Ok(Ok(pass.out.clone())), &|| false, &mut |_, _| {},
-        ).unwrap();
+        let rolled = compile_with_roll_back(&inputs, &|_| false, &mut |pass, _, _| Ok(Ok(pass.out.clone())), &|| false, &mut |_, _| {}).unwrap();
         // C3: the final compile input reproduces the written bytes on its own.
         let (again, problems, _) = compile_for_save(base, &rolled.effective, hs, &BTreeSet::new(), true, &|| false, &mut |_, _| {}).unwrap();
         assert!(problems.is_empty(), "{problems:?}");

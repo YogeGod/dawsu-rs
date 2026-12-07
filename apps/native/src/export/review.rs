@@ -26,10 +26,7 @@ pub enum CountTone {
 
 /// `targetCounts`: the non-zero per-target counts in Tauri order.
 pub fn target_count_items(counts: &TargetCounts) -> Vec<(CountTone, String)> {
-    let mut items = vec![
-        (CountTone::Matched, format!("{} matched", counts.matched)),
-        (CountTone::Unmatched, format!("{} unmatched", counts.unmatched)),
-    ];
+    let mut items = vec![(CountTone::Matched, format!("{} matched", counts.matched)), (CountTone::Unmatched, format!("{} unmatched", counts.unmatched))];
     if counts.collisions > 0 {
         items.push((CountTone::Replaced, format!("{} replaced", counts.collisions)));
     }
@@ -66,18 +63,10 @@ pub fn target_coverage_bins(counts: &TargetCounts, bin_count: usize) -> Vec<Cove
         return Vec::new();
     }
     let warn = counts.collisions + counts.muted;
-    let miss_bins = if counts.unmatched > 0 {
-        (((counts.unmatched as f64 / total as f64) * bin_count as f64).round() as usize).clamp(1, bin_count)
-    } else {
-        0
-    };
+    let miss_bins = if counts.unmatched > 0 { (((counts.unmatched as f64 / total as f64) * bin_count as f64).round() as usize).clamp(1, bin_count) } else { 0 };
     let warn_bins = if warn > 0 {
         let cap = bin_count.saturating_sub(miss_bins);
-        if cap == 0 {
-            0
-        } else {
-            (((warn as f64 / total as f64) * bin_count as f64).round() as usize).clamp(1, cap)
-        }
+        if cap == 0 { 0 } else { (((warn as f64 / total as f64) * bin_count as f64).round() as usize).clamp(1, cap) }
     } else {
         0
     };
@@ -261,10 +250,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
         ui.set_width(card_inner);
         ui.set_max_width(card_inner);
         let (title, text) = if c.write_mode == ExportWriteMode::HitsoundOnly {
-            (
-                "Hitsound-only folder",
-                "Writes a separate folder with the song, samples, and hitsound .osu files. Your mapset folder stays untouched.",
-            )
+            ("Hitsound-only folder", "Writes a separate folder with the song, samples, and hitsound .osu files. Your mapset folder stays untouched.")
         } else {
             ("Into the mapset", "Updates every included difficulty in place. Each changed file is backed up first.")
         };
@@ -352,12 +338,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                     "Some difficulties got no hitsounds",
                 )
             } else if v.passed {
-                (
-                    p.chrome,
-                    Color32::from_rgba_unmultiplied(52, 199, 89, 97),
-                    p.play,
-                    "Read-back check passed",
-                )
+                (p.chrome, Color32::from_rgba_unmultiplied(52, 199, 89, 97), p.play, "Read-back check passed")
             } else {
                 (
                     Color32::from_rgba_unmultiplied(255, 69, 58, 20),
@@ -371,7 +352,10 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                 ui.set_max_width(card_inner);
                 ui.spacing_mut().item_spacing.y = 5.0;
 
-                ui.add(egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(title_ink)).wrap_mode(egui::TextWrapMode::Wrap));
+                ui.add(
+                    egui::Label::new(RichText::new(title_text).size(12.0).family(crate::theme::semi_family()).color(title_ink))
+                        .wrap_mode(egui::TextWrapMode::Wrap),
+                );
                 for warning in &warnings {
                     ui.add(egui::Label::new(RichText::new(warning).size(11.5).color(p.warning)).wrap_mode(egui::TextWrapMode::Wrap));
                 }
@@ -384,12 +368,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                         v.bodies_checked
                     )
                 } else {
-                    format!(
-                        "{} of {} {} failed",
-                        v.failed_files,
-                        v.checked_files,
-                        if v.checked_files == 1 { "difficulty" } else { "difficulties" }
-                    )
+                    format!("{} of {} {} failed", v.failed_files, v.checked_files, if v.checked_files == 1 { "difficulty" } else { "difficulties" })
                 };
                 ui.add(egui::Label::new(RichText::new(meta).size(11.0).color(p.muted)).wrap_mode(egui::TextWrapMode::Wrap));
 
@@ -400,39 +379,31 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 6.0;
                             for file in &v.files {
-                                egui::Frame::new()
-                                    .fill(p.panel)
-                                    .stroke(Stroke::new(1.0, p.border))
-                                    .corner_radius(6)
-                                    .inner_margin(8)
-                                    .show(ui, |ui| {
-                                        let file_w = ui.available_width().max(120.0);
-                                        ui.set_width(file_w);
-                                        ui.set_max_width(file_w);
-                                        let shown_name = if file.file_name.is_empty() { name_of(Path::new(&file.path)) } else { file.file_name.clone() };
-                                        let mut job = egui::text::LayoutJob::simple_singleline(shown_name, crate::theme::semibold(11.0), p.text);
-                                        job.wrap = egui::text::TextWrapping::truncate_at_width((file_w - 4.0).max(80.0));
-                                        let g = ui.fonts_mut(|f| f.layout_job(job));
-                                        ui.label(g).on_hover_text(crate::prompts::display_path(&file.path));
-                                        for check in &file.checks {
-                                            let (icon, icon_ink, label_ink, detail_ink) = if check.passed {
-                                                ("✓", p.play, p.secondary, p.muted)
-                                            } else {
-                                                ("✕", p.error, p.error, p.error)
-                                            };
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 5.0;
-                                                ui.label(RichText::new(icon).size(11.0).color(icon_ink));
-                                                let mut cj = egui::text::LayoutJob::default();
-                                                cj.append(&check.label, 0.0, egui::TextFormat::simple(crate::theme::semibold(11.0), label_ink));
-                                                if !check.detail.is_empty() {
-                                                    cj.append("  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
-                                                    cj.append(&check.detail, 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
-                                                }
-                                                ui.add(egui::Label::new(cj).wrap_mode(egui::TextWrapMode::Wrap));
-                                            });
-                                        }
-                                    });
+                                egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(8).show(ui, |ui| {
+                                    let file_w = ui.available_width().max(120.0);
+                                    ui.set_width(file_w);
+                                    ui.set_max_width(file_w);
+                                    let shown_name = if file.file_name.is_empty() { name_of(Path::new(&file.path)) } else { file.file_name.clone() };
+                                    let mut job = egui::text::LayoutJob::simple_singleline(shown_name, crate::theme::semibold(11.0), p.text);
+                                    job.wrap = egui::text::TextWrapping::truncate_at_width((file_w - 4.0).max(80.0));
+                                    let g = ui.fonts_mut(|f| f.layout_job(job));
+                                    ui.label(g).on_hover_text(crate::prompts::display_path(&file.path));
+                                    for check in &file.checks {
+                                        let (icon, icon_ink, label_ink, detail_ink) =
+                                            if check.passed { ("✓", p.play, p.secondary, p.muted) } else { ("✕", p.error, p.error, p.error) };
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            ui.label(RichText::new(icon).size(11.0).color(icon_ink));
+                                            let mut cj = egui::text::LayoutJob::default();
+                                            cj.append(&check.label, 0.0, egui::TextFormat::simple(crate::theme::semibold(11.0), label_ink));
+                                            if !check.detail.is_empty() {
+                                                cj.append("  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
+                                                cj.append(&check.detail, 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
+                                            }
+                                            ui.add(egui::Label::new(cj).wrap_mode(egui::TextWrapMode::Wrap));
+                                        });
+                                    }
+                                });
                             }
                         });
                 } else if !v.passed
@@ -455,19 +426,19 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
         let volumes = pr.plan.volume_clarity_lines();
         let warnings = pr.plan.sample_warning_lines();
 
-        for (heading, paths) in [
-            ("New sample files dawsu! creates", created.as_slice()),
-            ("Existing sample files reused", reused.as_slice()),
-        ] {
+        for (heading, paths) in [("New sample files dawsu! creates", created.as_slice()), ("Existing sample files reused", reused.as_slice())] {
             if !paths.is_empty() {
                 ui.label(RichText::new(heading).size(12.0).family(crate::theme::semi_family()).color(p.secondary));
                 for path in paths {
                     let fname = name_of(path);
                     let full = crate::prompts::display_path(&path.to_string_lossy());
-                    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 5)).show(ui, |ui| {
-                        ui.set_width((pane_w - 16.0).max(120.0));
-                        ui.add(egui::Label::new(RichText::new(&fname).size(11.5)).wrap_mode(egui::TextWrapMode::Wrap)).on_hover_text(full);
-                    });
+                    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 5)).show(
+                        ui,
+                        |ui| {
+                            ui.set_width((pane_w - 16.0).max(120.0));
+                            ui.add(egui::Label::new(RichText::new(&fname).size(11.5)).wrap_mode(egui::TextWrapMode::Wrap)).on_hover_text(full);
+                        },
+                    );
                 }
             }
         }
@@ -542,17 +513,10 @@ pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSumma
                     ui.label(RichText::new(&entry.text).monospace().size(11.0).color(sign_colour));
                 });
             }
-            let truncated = if active.is_empty() {
-                diff.truncated
-            } else {
-                diff.sections.iter().find(|s| s.section == *active).map_or(0, |s| s.truncated)
-            };
+            let truncated = if active.is_empty() { diff.truncated } else { diff.sections.iter().find(|s| s.section == *active).map_or(0, |s| s.truncated) };
             if truncated > 0 {
                 ui.label(
-                    RichText::new(format!("… {truncated} more changed {}", if truncated == 1 { "line" } else { "lines" }))
-                        .size(11.0)
-                        .italics()
-                        .color(p.muted),
+                    RichText::new(format!("… {truncated} more changed {}", if truncated == 1 { "line" } else { "lines" })).size(11.0).italics().color(p.muted),
                 );
             }
         });
@@ -669,7 +633,8 @@ mod tests {
             assert!(harness.query_by_label(label).is_some(), "{label}");
         }
         assert!(harness.query_by_label_contains("still played").is_none(), "no line for a zero count");
-        let mut empty = Harness::builder().with_size(egui::vec2(600.0, 400.0)).allow_missing_glyphs().build_ui(|ui| cleanup_section(ui, &StaleCleanupPlan::default()));
+        let mut empty =
+            Harness::builder().with_size(egui::vec2(600.0, 400.0)).allow_missing_glyphs().build_ui(|ui| cleanup_section(ui, &StaleCleanupPlan::default()));
         empty.run();
         assert!(empty.query_by_label(CLEANUP_TITLE).is_none(), "nothing to move: no section");
         let kept = StaleCleanupPlan { skipped_retained: vec!["a.wav".into(), "b.wav".into()], ..Default::default() };
@@ -678,10 +643,8 @@ mod tests {
         let report = StaleCleanupReport { moved_to_removed: vec!["dawsu-mix-old.wav".into()], ..Default::default() };
         let (text, stopped) = cleanup_result_text(Some(&report)).unwrap();
         assert_eq!((text.as_str(), stopped), ("Archived: dawsu-mix-old.wav", false));
-        let mut result = Harness::builder()
-            .with_size(egui::vec2(600.0, 100.0))
-            .allow_missing_glyphs()
-            .build_ui(move |ui| cleanup_result_row(ui, &text, stopped));
+        let mut result =
+            Harness::builder().with_size(egui::vec2(600.0, 100.0)).allow_missing_glyphs().build_ui(move |ui| cleanup_result_row(ui, &text, stopped));
         result.run();
         assert!(result.query_by_label_contains("dawsu-mix-old.wav").is_some(), "the result line names the moved file");
 
@@ -701,8 +664,8 @@ mod tests {
         // While the clean-up runs the row says so, and its result replaces it.
         assert_eq!(cleanup_row_text(true, None), Some((CLEANUP_RUNNING.to_string(), false)));
         assert_eq!(cleanup_row_text(false, Some(&many)), cleanup_result_text(Some(&many)));
-        let mut running = Harness::builder().with_size(egui::vec2(600.0, 100.0)).allow_missing_glyphs()
-            .build_ui(|ui| cleanup_result_row(ui, CLEANUP_RUNNING, false));
+        let mut running =
+            Harness::builder().with_size(egui::vec2(600.0, 100.0)).allow_missing_glyphs().build_ui(|ui| cleanup_result_row(ui, CLEANUP_RUNNING, false));
         running.run();
         assert!(running.query_by_label_contains("Archiving the listed files").is_some());
     }
@@ -718,10 +681,7 @@ mod tests {
             verdict_reason(&TargetVerdict::NothingLanded(NothingLandedReason::TargetEmpty)).as_deref(),
             Some("nothing landed — target has no hit objects")
         );
-        assert_eq!(
-            verdict_reason(&outside(12.4)).as_deref(),
-            Some("nothing landed — nearest moment is 12 ms away, outside Match within")
-        );
+        assert_eq!(verdict_reason(&outside(12.4)).as_deref(), Some("nothing landed — nearest moment is 12 ms away, outside Match within"));
         assert!(verdict_reason(&TargetVerdict::ReadBackFailed).is_some());
         assert!(verdict_reason(&TargetVerdict::Refused).is_some());
         assert!(verdict_reason(&TargetVerdict::NotCopied).is_some());

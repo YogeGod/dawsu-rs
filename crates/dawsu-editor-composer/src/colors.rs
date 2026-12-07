@@ -35,18 +35,12 @@ impl Composer {
         };
         let would_change = {
             let h = self.hitsounds();
-            lanes
-                .iter()
-                .any(|lane| h.lane_color(lane) != normalized.as_deref())
+            lanes.iter().any(|lane| h.lane_color(lane) != normalized.as_deref())
         };
         if !would_change {
             return false;
         }
-        let label = if normalized.is_some() {
-            "Set track color"
-        } else {
-            "Reset track color"
-        };
+        let label = if normalized.is_some() { "Set track color" } else { "Reset track color" };
         self.apply_view(label, |h| {
             for lane in lanes {
                 h.set_lane_color(lane, normalized.as_deref());
@@ -72,21 +66,13 @@ impl Composer {
         let targets: Vec<_> = {
             let h = self.hitsounds();
             keys.into_iter()
-                .filter(|k| {
-                    h.moments().get(k.moment).is_some_and(|m| {
-                        m.has_hit(&k.lane) && m.hit_color(&k.lane) != normalized.as_deref()
-                    })
-                })
+                .filter(|k| h.moments().get(k.moment).is_some_and(|m| m.has_hit(&k.lane) && m.hit_color(&k.lane) != normalized.as_deref()))
                 .collect()
         };
         if targets.is_empty() {
             return false;
         }
-        let label = if normalized.is_some() {
-            "Color selected events"
-        } else {
-            "Reset event color"
-        };
+        let label = if normalized.is_some() { "Color selected events" } else { "Reset event color" };
         self.apply_view(label, |h| {
             for k in &targets {
                 h.set_hit_color(MomentId(k.moment), &k.lane, normalized.as_deref());

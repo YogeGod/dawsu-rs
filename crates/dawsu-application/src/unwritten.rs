@@ -54,7 +54,8 @@ struct BodyRecord {
 
 impl Unwritten {
     fn for_digest(&self, digest: &str) -> Option<&Record> {
-        self.pending.as_ref()
+        self.pending
+            .as_ref()
             .filter(|record| record.map_digest == digest && self.before.as_deref() != Some(digest))
             .or_else(|| self.current.as_ref().filter(|record| record.map_digest == digest))
     }
@@ -93,9 +94,7 @@ impl Unwritten {
     /// The times of the moments this record holds, and how many slider bodies, for a warning.
     fn times(&self) -> (Vec<f64>, usize) {
         let records: Vec<_> = self.current.iter().chain(self.pending.iter()).collect();
-        let mut times: Vec<f64> = records.iter()
-            .flat_map(|record| record.moments.iter().map(|m| f64::from_bits(m.time_bits)))
-            .collect();
+        let mut times: Vec<f64> = records.iter().flat_map(|record| record.moments.iter().map(|m| f64::from_bits(m.time_bits))).collect();
         times.sort_by(f64::total_cmp);
         times.dedup();
         let bodies = records.iter().map(|record| record.bodies.len()).max().unwrap_or(0);
@@ -118,11 +117,14 @@ fn location(place: Place) -> Option<(LineId, Option<usize>)> {
 }
 
 fn set_name(set: Option<SampleSet>) -> Option<String> {
-    set.map(|set| match set {
-        SampleSet::Normal => "normal",
-        SampleSet::Soft => "soft",
-        SampleSet::Drum => "drum",
-    }.to_string())
+    set.map(|set| {
+        match set {
+            SampleSet::Normal => "normal",
+            SampleSet::Soft => "soft",
+            SampleSet::Drum => "drum",
+        }
+        .to_string()
+    })
 }
 
 fn set_of(name: &Option<String>) -> Result<Option<SampleSet>, String> {
@@ -148,9 +150,7 @@ pub(crate) struct Built {
 
 /// Builds the record of `left_out` for `out`, the file this Save writes. `circles` names the
 /// circle each HS group became, if any.
-pub(crate) fn build(
-    left_out: &[LeftOut], out: &OsuFile, files: &[String], circles: &BTreeMap<i64, LineId>,
-) -> Result<Built, String> {
+pub(crate) fn build(left_out: &[LeftOut], out: &OsuFile, files: &[String], circles: &BTreeMap<i64, LineId>) -> Result<Built, String> {
     let bytes = out.to_bytes();
     let ordinals: HashMap<LineId, usize> = out.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
     let ordinal = |line: LineId| ordinals.get(&line).copied().ok_or("A left-out part has no object in the written file.");
@@ -162,13 +162,21 @@ pub(crate) fn build(
             (Part::Moment(place), Held::Moment(state)) => {
                 let (line, node) = location(place).ok_or("A left-out moment has no object.")?;
                 record.moments.push(MomentRecord {
-                    object: ordinal(line)?, node, time_bits: state.time_bits, default_volume: state.volume, hits: hit_records(&state.hits),
+                    object: ordinal(line)?,
+                    node,
+                    time_bits: state.time_bits,
+                    default_volume: state.volume,
+                    hits: hit_records(&state.hits),
                 });
             }
             (Part::Body(object), Held::Body(state)) => {
                 record.bodies.push(BodyRecord {
-                    object: ordinal(object.line())?, volume: state.volume, whistle: state.whistle,
-                    set: set_name(state.set), whistle_set: set_name(state.whistle_set), whistle_lane: lane_key(&state.whistle_lane),
+                    object: ordinal(object.line())?,
+                    volume: state.volume,
+                    whistle: state.whistle,
+                    set: set_name(state.set),
+                    whistle_set: set_name(state.whistle_set),
+                    whistle_lane: lane_key(&state.whistle_lane),
                 });
             }
             (Part::Group(time), Held::Group(states)) => match circles.get(&time) {
@@ -204,10 +212,14 @@ fn circle_moment_times(out: &OsuFile, files: &[String]) -> Result<HashMap<LineId
     let Decompiled::Done(decoded) = decompile(out, files, &|| false, &mut |_, _| {}) else {
         return Err("Could not read back the written difficulty.".into());
     };
-    Ok(decoded.moments().iter().filter_map(|m| match m.place() {
-        Place::Circle(id) => Some((id.line(), m.time().ms().to_bits())),
-        _ => None,
-    }).collect())
+    Ok(decoded
+        .moments()
+        .iter()
+        .filter_map(|m| match m.place() {
+            Place::Circle(id) => Some((id.line(), m.time().ms().to_bits())),
+            _ => None,
+        })
+        .collect())
 }
 
 fn clock(ms: f64) -> String {
@@ -239,9 +251,8 @@ pub(crate) fn restore(document: &mut Document, unwritten: &Unwritten) -> Result<
     if record.is_empty() {
         return Ok(false);
     }
-    let checked = check(document, record).map_err(|error| format!(
-        "The moments the last Save left out could not be put back: {error}. The project keeps them until the next Save."
-    ))?;
+    let checked = check(document, record)
+        .map_err(|error| format!("The moments the last Save left out could not be put back: {error}. The project keeps them until the next Save."))?;
     let (moments, bodies) = checked;
     let composer = &mut document.composer;
     composer.history.update_external(|hits| {
@@ -270,14 +281,15 @@ fn check(document: &Document, record: &Record) -> Result<Checked, String> {
     let mut moments = Vec::new();
     for saved in &record.moments {
         let object = objects.get(saved.object).ok_or("an object is missing")?;
-        let id = hits.moments().iter().position(|m| location(m.place()) == Some((object.line(), saved.node)))
-            .ok_or("a moment is missing")?;
+        let id = hits.moments().iter().position(|m| location(m.place()) == Some((object.line(), saved.node))).ok_or("a moment is missing")?;
         if hits.moment(MomentId(id)).time().ms().to_bits() != saved.time_bits {
             return Err("a moment moved".into());
         }
-        let lanes = saved.hits.iter().map(|hit| {
-            Ok((lane_identity(&hit.lane).ok_or_else(|| format!("unknown lane {}", hit.lane))?, volume(hit.volume)?))
-        }).collect::<Result<Vec<_>, String>>()?;
+        let lanes = saved
+            .hits
+            .iter()
+            .map(|hit| Ok((lane_identity(&hit.lane).ok_or_else(|| format!("unknown lane {}", hit.lane))?, volume(hit.volume)?)))
+            .collect::<Result<Vec<_>, String>>()?;
         moments.push((MomentId(id), volume(saved.default_volume)?, lanes));
     }
     let mut bodies = Vec::new();
@@ -285,10 +297,16 @@ fn check(document: &Document, record: &Record) -> Result<Checked, String> {
         let object = objects.get(saved.object).ok_or("a slider is missing")?;
         let index = hits.bodies().iter().position(|b| b.object().line() == object.line()).ok_or("a slider body is missing")?;
         let whistle_lane = lane_identity(&saved.whistle_lane).ok_or_else(|| format!("unknown lane {}", saved.whistle_lane))?;
-        bodies.push((index, BodyState {
-            set: set_of(&saved.set)?, volume: volume(saved.volume)?, whistle: saved.whistle,
-            whistle_set: set_of(&saved.whistle_set)?, whistle_lane,
-        }));
+        bodies.push((
+            index,
+            BodyState {
+                set: set_of(&saved.set)?,
+                volume: volume(saved.volume)?,
+                whistle: saved.whistle,
+                whistle_set: set_of(&saved.whistle_set)?,
+                whistle_lane,
+            },
+        ));
     }
     Ok((moments, bodies))
 }
@@ -300,9 +318,13 @@ mod tests {
     fn record(digest: &[u8], object: usize) -> Record {
         Record {
             map_digest: sha256_hex(digest),
-            moments: vec![MomentRecord { object, node: Some(1), time_bits: 2500f64.to_bits(), default_volume: 80, hits: vec![
-                HitRecord { lane: "Skin|soft-hitclap".into(), volume: 80 }, HitRecord { lane: "Skin|drum-hitclap".into(), volume: 60 },
-            ] }],
+            moments: vec![MomentRecord {
+                object,
+                node: Some(1),
+                time_bits: 2500f64.to_bits(),
+                default_volume: 80,
+                hits: vec![HitRecord { lane: "Skin|soft-hitclap".into(), volume: 80 }, HitRecord { lane: "Skin|drum-hitclap".into(), volume: 60 }],
+            }],
             bodies: Vec::new(),
         }
     }

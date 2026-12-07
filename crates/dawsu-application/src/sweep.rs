@@ -69,13 +69,17 @@ pub(crate) fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32
 /// carries the checksum the cleanup checks the bytes against.
 #[allow(clippy::disallowed_methods)]
 fn old_mixes(root: &Path) -> Vec<pending::PendingSample> {
-    list_folder(root).unwrap_or_default().into_iter().filter_map(|name| {
-        let lower = name.to_ascii_lowercase();
-        let rest = lower.strip_prefix(mixes::PREFIX)?.strip_suffix(".wav")?;
-        let (sha256, n) = rest.split_once('-')?;
-        (sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| pending::PendingSample { sha256: sha256.to_string(), name })
-    }).collect()
+    list_folder(root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|name| {
+            let lower = name.to_ascii_lowercase();
+            let rest = lower.strip_prefix(mixes::PREFIX)?.strip_suffix(".wav")?;
+            let (sha256, n) = rest.split_once('-')?;
+            (sha256.len() == 64 && sha256.bytes().all(|b| b.is_ascii_hexdigit()) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                .then(|| pending::PendingSample { sha256: sha256.to_string(), name })
+        })
+        .collect()
 }
 
 /// The mapset's difficulties and storyboards with their sizes and change times, subfolder
@@ -85,7 +89,9 @@ fn old_mixes(root: &Path) -> Vec<pending::PendingSample> {
 // The whole folder, as `folder_keeps` reads it.
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn map_stamps(root: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
-    let mut stamps: Vec<_> = list_folder(root).unwrap_or_default().into_iter()
+    let mut stamps: Vec<_> = list_folder(root)
+        .unwrap_or_default()
+        .into_iter()
         .filter(|name| Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu") || e.eq_ignore_ascii_case("osb")))
         .map(|name| {
             let path = root.join(name);
@@ -108,7 +114,9 @@ fn project_text(project_root: &Path, path: &Path) -> Option<String> {
 pub(crate) fn project_texts(project_root: Option<&Path>, root: &Path, except: Option<&Path>) -> Vec<String> {
     let Some(project_root) = project_root else { return Vec::new() };
     let Ok(entries) = std::fs::read_dir(root) else { return Vec::new() };
-    entries.filter_map(Result::ok).map(|entry| entry.path())
+    entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) && Some(path.as_path()) != except)
         .filter_map(|path| project_text(project_root, &path))
         .collect()
@@ -179,9 +187,7 @@ fn put_back(temp: &Path, path: &Path) -> bool {
     match std::fs::hard_link(temp, path) {
         Ok(()) => std::fs::remove_file(temp).is_ok(),
         // A drive with no hard links (FAT32, exFAT): renamed back while the name is free.
-        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists && std::fs::symlink_metadata(path).is_err() => {
-            std::fs::rename(temp, path).is_ok()
-        }
+        Err(error) if error.kind() != std::io::ErrorKind::AlreadyExists && std::fs::symlink_metadata(path).is_err() => std::fs::rename(temp, path).is_ok(),
         Err(_) => false,
     }
 }
@@ -212,8 +218,14 @@ fn keep_removed(data_root: &Path, name: &str, sha256: &str, bytes: &[u8]) -> boo
 pub(crate) fn run(mut request: Request) -> Outcome {
     let _turn = moves_turn();
     let mut outcome = Outcome {
-        closing: request.closing, root: request.root.clone(), to_pending: Vec::new(), pending: pending::Pending::default(),
-        removed: Vec::new(), problem: None, keep: None, opens: request.opens,
+        closing: request.closing,
+        root: request.root.clone(),
+        to_pending: Vec::new(),
+        pending: pending::Pending::default(),
+        removed: Vec::new(),
+        problem: None,
+        keep: None,
+        opens: request.opens,
     };
     let root = request.root.clone();
     put_back_stopped_moves(&root);
@@ -293,13 +305,7 @@ pub(crate) struct KeepRules<'a> {
 }
 
 /// Shared retention decision used by both `clean_up()` and read-only `plan_sweep()`.
-pub(crate) fn is_kept_by_rules(
-    name: &str,
-    lower: &str,
-    rules: &KeepRules<'_>,
-    undo_only: bool,
-    closing: bool,
-) -> bool {
+pub(crate) fn is_kept_by_rules(name: &str, lower: &str, rules: &KeepRules<'_>, undo_only: bool, closing: bool) -> bool {
     let KeepRules { used, other_mode_indexes, projects, own_project, copies } = *rules;
     let index = match read_sample_file_name(name) {
         Some(SampleIdentity::Standard { index, .. }) => Some(index.get()),
@@ -415,33 +421,18 @@ pub struct SweepDryRunSnapshot {
 
 /// Runs the read-only dry-run SHA-256 scan off the editor thread using `snapshot`.
 pub fn run_plan_sweep(snapshot: SweepDryRunSnapshot) -> Result<Vec<UnusedSampleCandidate>, String> {
-    if snapshot
-        .presence
-        .as_deref()
-        .is_some_and(pending::Presence::others_live)
-    {
+    if snapshot.presence.as_deref().is_some_and(pending::Presence::others_live) {
         return Ok(Vec::new());
     }
     let mut entries = snapshot.ledger.entries().map_err(|e| e.to_string())?;
-    let listed: BTreeSet<String> = entries
-        .iter()
-        .map(|e| e.name.to_ascii_lowercase())
-        .collect();
-    entries.extend(
-        old_mixes(&snapshot.root)
-            .into_iter()
-            .filter(|m| !listed.contains(&m.name.to_ascii_lowercase())),
-    );
+    let listed: BTreeSet<String> = entries.iter().map(|e| e.name.to_ascii_lowercase()).collect();
+    entries.extend(old_mixes(&snapshot.root).into_iter().filter(|m| !listed.contains(&m.name.to_ascii_lowercase())));
     if entries.is_empty() {
         return Ok(Vec::new());
     }
     let (used, other_mode_indexes) = folder_uses(&snapshot.root)?;
     let copies = recovery::copies_play(&snapshot.data_root, &snapshot.root)?;
-    let projects = project_texts(
-        snapshot.project_root.as_deref(),
-        &snapshot.root,
-        Some(&snapshot.open_path),
-    );
+    let projects = project_texts(snapshot.project_root.as_deref(), &snapshot.root, Some(&snapshot.open_path));
     let mut candidates = Vec::new();
     for entry in entries {
         let lower = entry.name.to_ascii_lowercase();
@@ -459,30 +450,15 @@ pub fn run_plan_sweep(snapshot: SweepDryRunSnapshot) -> Result<Vec<UnusedSampleC
             || is_kept_by_rules(
                 &entry.name,
                 &lower,
-                &KeepRules {
-                    used: &used,
-                    other_mode_indexes: &other_mode_indexes,
-                    projects: &projects,
-                    own_project: None,
-                    copies: &copies,
-                },
+                &KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &copies },
                 undo_only,
                 false,
             )
         {
             continue;
         }
-        let reason = if lower.starts_with(mixes::PREFIX) {
-            "Unused dawsu! mix file".to_string()
-        } else {
-            "Unused dawsu!-generated sample".to_string()
-        };
-        candidates.push(UnusedSampleCandidate {
-            name: entry.name,
-            size_bytes: bytes.len() as u64,
-            sha256: entry.sha256,
-            reason,
-        });
+        let reason = if lower.starts_with(mixes::PREFIX) { "Unused dawsu! mix file".to_string() } else { "Unused dawsu!-generated sample".to_string() };
+        candidates.push(UnusedSampleCandidate { name: entry.name, size_bytes: bytes.len() as u64, sha256: entry.sha256, reason });
     }
     candidates.sort_by_key(|a| a.name.to_ascii_lowercase());
     Ok(candidates)
@@ -495,13 +471,7 @@ impl Application {
         let ledger = document.pending.ledger()?;
         let root = document.path.parent()?.to_path_buf();
         let hit_files = pending::hit_files(document.composer.hitsounds());
-        let undo_files: BTreeSet<String> = document
-            .composer
-            .history
-            .states()
-            .flat_map(pending::hit_files)
-            .filter(|name| !hit_files.contains(name))
-            .collect();
+        let undo_files: BTreeSet<String> = document.composer.history.states().flat_map(pending::hit_files).filter(|name| !hit_files.contains(name)).collect();
         Some(SweepDryRunSnapshot {
             root,
             open_path: document.path.clone(),
@@ -559,12 +529,19 @@ impl Application {
         let presence = document.presence.clone().filter(|presence| !presence.others_live())?;
         let hit_files = pending::hit_files(document.composer.hitsounds());
         // Each state names its own lanes: an older state may play a replaced lane sample.
-        let undo_files = document.composer.history.states().flat_map(pending::hit_files)
-            .filter(|name| !hit_files.contains(name)).collect();
+        let undo_files = document.composer.history.states().flat_map(pending::hit_files).filter(|name| !hit_files.contains(name)).collect();
         Some(Request {
-            closing, root, data_root: self.data_root.clone(), project_root: self.project_root.clone(),
-            open: document.path.clone(), ledger, pending: document.pending.clone(),
-            hit_files: if closing { BTreeSet::new() } else { hit_files }, undo_files, can_list: self.project.is_some(), presence,
+            closing,
+            root,
+            data_root: self.data_root.clone(),
+            project_root: self.project_root.clone(),
+            open: document.path.clone(),
+            ledger,
+            pending: document.pending.clone(),
+            hit_files: if closing { BTreeSet::new() } else { hit_files },
+            undo_files,
+            can_list: self.project.is_some(),
+            presence,
             opens: self.opens,
         })
     }
@@ -612,7 +589,9 @@ impl Application {
             {
                 put_back_stopped_moves(root);
             }
-            self.error = Some("The unused sample cleanup stopped unexpectedly. A file it removed is kept in removed-samples; one it was moving stays in the mapset.".into());
+            self.error = Some(
+                "The unused sample cleanup stopped unexpectedly. A file it removed is kept in removed-samples; one it was moving stays in the mapset.".into(),
+            );
             self.bump_view_revision();
             return Some(None);
         };
@@ -651,9 +630,7 @@ impl Application {
         // A pending file a kept hit plays is listed in the project, so reopening plays it. A file
         // waiting to leave the mapset leaves only once it is listed.
         let mut listed = true;
-        if !closing
-            && let Some(project) = self.project.as_mut()
-        {
+        if !closing && let Some(project) = self.project.as_mut() {
             let document = self.document.as_ref().expect("open document");
             let needed = pending::needed(document.composer.hitsounds(), &document.pending, &[]);
             let already = project.settings.pending_samples.clone().unwrap_or_default();
@@ -730,10 +707,16 @@ mod tests {
         app.status = format!("Closed.{STILL_RUNNING}");
         let (send, receive) = std::sync::mpsc::channel();
         send.send(Outcome {
-            closing: true, root: PathBuf::from("mapset"), to_pending: Vec::new(), pending: pending::Pending::default(),
-            removed: Vec::new(), problem: Some("No unused sample files were removed. The recovery copy x.json could not be read.".into()),
-            keep: None, opens: 0,
-        }).unwrap();
+            closing: true,
+            root: PathBuf::from("mapset"),
+            to_pending: Vec::new(),
+            pending: pending::Pending::default(),
+            removed: Vec::new(),
+            problem: Some("No unused sample files were removed. The recovery copy x.json could not be read.".into()),
+            keep: None,
+            opens: 0,
+        })
+        .unwrap();
         app.sweep = Some(receive);
         app.poll_sweep(false);
         assert!(app.status.contains("x.json could not be read"), "{}", app.status);
@@ -747,15 +730,27 @@ mod tests {
         let scratch = dawsu_test_support::Scratch::new("sweep-stamps-subfolder");
         let root = scratch.path("mapset");
         std::fs::create_dir_all(root.join("sb")).unwrap();
-        std::fs::write(root.join("Map.osu"), b"osu file format v14
-").unwrap();
-        std::fs::write(root.join("sb").join("Story.osb"), b"[Events]
-").unwrap();
+        std::fs::write(
+            root.join("Map.osu"),
+            b"osu file format v14
+",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("sb").join("Story.osb"),
+            b"[Events]
+",
+        )
+        .unwrap();
         let before = map_stamps(&root);
         assert_eq!(before.len(), 2, "{before:?}");
-        std::fs::write(root.join("sb").join("Story.osb"), b"[Events]
+        std::fs::write(
+            root.join("sb").join("Story.osb"),
+            b"[Events]
 Sprite,Foreground
-").unwrap();
+",
+        )
+        .unwrap();
         assert_ne!(map_stamps(&root), before);
     }
 }

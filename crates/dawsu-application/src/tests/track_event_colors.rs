@@ -29,11 +29,7 @@ fn open_color_fixture(name: &str) -> (Scratch, Application, PathBuf) {
 fn track_color_projects_uppercase_custom_sample_undoes_and_persists_without_dirtying_osu() {
     let (_scratch, mut app, map) = open_color_fixture("track-color-roundtrip");
     let snap = snapshot_view(&app, true).scene.unwrap();
-    let custom_lane = snap
-        .lanes
-        .iter()
-        .find(|l| l.colour_key.contains("Custom_Kick.wav"))
-        .expect("uppercase custom sample lane present");
+    let custom_lane = snap.lanes.iter().find(|l| l.colour_key.contains("Custom_Kick.wav")).expect("uppercase custom sample lane present");
     let key = custom_lane.colour_key.clone();
 
     assert!(!app.is_dirty());
@@ -55,18 +51,12 @@ fn track_color_projects_uppercase_custom_sample_undoes_and_persists_without_dirt
 
     app.command("redo");
     let snap_redo = snapshot_view(&app, true).scene.unwrap();
-    assert_eq!(
-        snap_redo.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)),
-        Some("#e04545")
-    );
+    assert_eq!(snap_redo.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)), Some("#e04545"));
 
     // Reopen without Ctrl+S -> persisted SessionSettings restores exact-cased track color.
     let reopened = reopen(&app, &map);
     let snap_reopen = snapshot_view(&reopened, true).scene.unwrap();
-    assert_eq!(
-        snap_reopen.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)),
-        Some("#e04545")
-    );
+    assert_eq!(snap_reopen.lane_layout.as_ref().and_then(|l| l.lane_colour(&key)), Some("#e04545"));
 
     // Invalid hex rejected cleanly.
     assert!(app.set_lanes_color(std::slice::from_ref(&key), Some("not-hex")).is_err());
@@ -80,17 +70,9 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
     // Select the hit at 2000 ms on normal-hitclap.
     let moment_idx = {
         let doc = app.document.as_mut().unwrap();
-        let idx = doc
-            .composer
-            .hitsounds()
-            .moments()
-            .iter()
-            .position(|m| (m.time().ms() - 2000.0).abs() < 1.0 && m.has_hit(&clap))
-            .expect("clap hit at 2000 ms");
-        doc.composer.selected.replace([HitKey {
-            moment: idx,
-            lane: clap.clone(),
-        }]);
+        let idx =
+            doc.composer.hitsounds().moments().iter().position(|m| (m.time().ms() - 2000.0).abs() < 1.0 && m.has_hit(&clap)).expect("clap hit at 2000 ms");
+        doc.composer.selected.replace([HitKey { moment: idx, lane: clap.clone() }]);
         idx
     };
 
@@ -114,72 +96,35 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
     assert!(saw_colored && saw_uncolored);
     let json = serde_json::to_value(&snap.moments).unwrap();
     let arr = json.as_array().unwrap();
-    let has_5_elem = arr.iter().any(|m| {
-        m[3].as_array()
-            .unwrap()
-            .iter()
-            .any(|h| h.as_array().unwrap().len() == 5 && h[4] == "#38c2b4")
-    });
-    let has_plain = arr.iter().any(|m| {
-        m[3].as_array()
-            .unwrap()
-            .iter()
-            .any(|h| h.as_array().unwrap().len() <= 4)
-    });
+    let has_5_elem = arr.iter().any(|m| m[3].as_array().unwrap().iter().any(|h| h.as_array().unwrap().len() == 5 && h[4] == "#38c2b4"));
+    let has_plain = arr.iter().any(|m| m[3].as_array().unwrap().iter().any(|h| h.as_array().unwrap().len() <= 4));
     assert!(has_5_elem && has_plain);
 
     // Changing track color does NOT overwrite explicit event color override.
     let clap_key = crate::lane_layout_key(&clap);
     assert!(app.set_lanes_color(std::slice::from_ref(&clap_key), Some("#E04545")).unwrap());
-    assert_eq!(
-        app.document().unwrap().composer.hitsounds().hit_color(dawsu_hitsounding::MomentId(moment_idx), &clap),
-        Some("#38c2b4")
-    );
+    assert_eq!(app.document().unwrap().composer.hitsounds().hit_color(dawsu_hitsounding::MomentId(moment_idx), &clap), Some("#38c2b4"));
 
     // Reopen without Ctrl+S -> both track color and event color persist.
     let reopened = reopen(&app, &map);
     let snap_reopen = snapshot_view(&reopened, true).scene.unwrap();
-    assert_eq!(
-        snap_reopen.lane_layout.as_ref().and_then(|l| l.lane_colour(&clap_key)),
-        Some("#e04545")
-    );
-    let persisted_color = reopened
-        .document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .find(|m| (m.time().ms() - 2000.0).abs() < 1.0)
-        .and_then(|m| m.hit_color(&clap));
+    assert_eq!(snap_reopen.lane_layout.as_ref().and_then(|l| l.lane_colour(&clap_key)), Some("#e04545"));
+    let persisted_color =
+        reopened.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 2000.0).abs() < 1.0).and_then(|m| m.hit_color(&clap));
     assert_eq!(persisted_color, Some("#38c2b4"));
 
     // Hit transforms (Copy/Paste + SampleSet change) preserve explicit event color.
     app.command("copy");
     app.seek(3000.0);
     app.command("paste");
-    let pasted_color = app
-        .document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .find(|m| (m.time().ms() - 3000.0).abs() < 1.0)
-        .and_then(|m| m.hit_color(&clap));
+    let pasted_color =
+        app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 3000.0).abs() < 1.0).and_then(|m| m.hit_color(&clap));
     assert_eq!(pasted_color, Some("#38c2b4"), "paste must preserve event color override");
 
     assert!(app.document.as_mut().unwrap().composer.set_selection_sample_set(SampleSet::Soft));
     let soft_clap = skin(SampleSet::Soft, Hitsound::Clap);
-    let moved_color = app
-        .document()
-        .unwrap()
-        .composer
-        .hitsounds()
-        .moments()
-        .iter()
-        .find(|m| (m.time().ms() - 3000.0).abs() < 1.0)
-        .and_then(|m| m.hit_color(&soft_clap));
+    let moved_color =
+        app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 3000.0).abs() < 1.0).and_then(|m| m.hit_color(&soft_clap));
     assert_eq!(moved_color, Some("#38c2b4"), "set_selection_sample_set must preserve event color");
 
     // Resetting event color clears override back to track color; Undo restores it.
@@ -192,9 +137,7 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
 #[test]
 fn keysound_track_and_note_colors_validate_undo_and_round_trip_dawsuks() {
     let (_scratch, mut app, map) = open_color_fixture("keysound-color-roundtrip");
-    let added = app
-        .keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" }))
-        .unwrap();
+    let added = app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
     let track_id = added["activeTrackId"].as_u64().unwrap();
     app.keysounds_action(&serde_json::json!({
         "kind": "add_note",
@@ -281,10 +224,7 @@ fn alternate_lane_hits_preserves_event_color_override() {
             hits.set_hit_color(m0, &clap, Some("#10b981"));
             hits.set_hit_color(m2, &clap, Some("#f59e0b"));
         });
-        doc.composer.selected.replace([
-            HitKey { moment: m0.0, lane: clap.clone() },
-            HitKey { moment: m2.0, lane: clap.clone() },
-        ]);
+        doc.composer.selected.replace([HitKey { moment: m0.0, lane: clap.clone() }, HitKey { moment: m2.0, lane: clap.clone() }]);
         let moved = doc.composer.alternate_lane_hits(&clap, &whistle);
         assert_eq!(moved, 1);
         assert_eq!(doc.composer.hitsounds().hit_color(m0, &clap), Some("#10b981"));

@@ -76,12 +76,7 @@ fn true_peak_fir_phases() -> &'static [[f32; FIR_TAPS]; 3] {
 
 /// Computes the 4x oversampled BS.1770 true-peak linear magnitude across `start_frame..end_frame`
 /// in interleaved `samples`, gating polyphase FIR evaluation on segments whose sample peak >= 0.65.
-pub(crate) fn true_peak_4x_interleaved(
-    samples: &[f32],
-    channels: usize,
-    start_frame: usize,
-    end_frame: usize,
-) -> f32 {
+pub(crate) fn true_peak_4x_interleaved(samples: &[f32], channels: usize, start_frame: usize, end_frame: usize) -> f32 {
     if channels == 0 || start_frame >= end_frame {
         return 0.0;
     }
@@ -205,9 +200,7 @@ fn resample_peak_preserving(points: &[RawPoint], target_count: usize) -> Vec<Raw
     let mut out = Vec::with_capacity(target_count);
     for generated_idx in 0..target_count {
         let lo = (generated_idx * len) / target_count;
-        let hi = (((generated_idx + 1) * len) / target_count)
-            .max(lo + 1)
-            .min(len);
+        let hi = (((generated_idx + 1) * len) / target_count).max(lo + 1).min(len);
         let mut amp_l = 0.0_f32;
         let mut amp_r = 0.0_f32;
         let mut true_peak = 0.0_f32;
@@ -239,14 +232,7 @@ fn resample_peak_preserving(points: &[RawPoint], target_count: usize) -> Vec<Raw
         } else {
             (s_low * inv_n, s_mid * inv_n, s_high * inv_n)
         };
-        out.push(RawPoint {
-            amp_l,
-            amp_r,
-            true_peak,
-            low,
-            mid,
-            high,
-        });
+        out.push(RawPoint { amp_l, amp_r, true_peak, low, mid, high });
     }
     out
 }
@@ -292,15 +278,7 @@ pub fn pool_wave_bins_r4(level: &[WaveBin]) -> Vec<WaveBin> {
         } else {
             (s_low * inv_n, s_mid * inv_n, s_high * inv_n)
         };
-        out.push(WaveBin {
-            peak,
-            low,
-            mid,
-            high,
-            amp_l,
-            amp_r,
-            true_peak,
-        });
+        out.push(WaveBin { peak, low, mid, high, amp_l, amp_r, true_peak });
     }
     out
 }
@@ -336,11 +314,7 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
     let point_count = frames.div_ceil(frames_per_point);
     let mut points = vec![RawPoint::default(); point_count];
 
-    let window: Vec<f32> = (0..FFT_SIZE)
-        .map(|n| {
-            0.5 * (1.0 - (2.0 * std::f32::consts::PI * n as f32 / (FFT_SIZE - 1) as f32).cos())
-        })
-        .collect();
+    let window: Vec<f32> = (0..FFT_SIZE).map(|n| 0.5 * (1.0 - (2.0 * std::f32::consts::PI * n as f32 / (FFT_SIZE - 1) as f32).cos())).collect();
     // Precompute radix-2 stage twiddle factors once for FFT_SIZE (eliminates sin_cos per chunk).
     let twiddles: Vec<Vec<(f32, f32)>> = {
         let mut stages = Vec::new();
@@ -381,10 +355,7 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
     let high_end = ((FFT_BINS as f32 * 2.0 * HIGH_MAX_HZ / sample_rate) as usize).min(FFT_BINS);
 
     let fft_blocks = frames.div_ceil(FFT_SIZE);
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(2)
-        .clamp(1, 8);
+    let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(2).clamp(1, 8);
 
     // Pass 1: 1 ms stereo peaks and gated 4x BS.1770 true-peak (parallelized in point chunks).
     if point_count >= 2048 && threads > 1 {
@@ -407,11 +378,7 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
                         let raw_peak = amp_l.max(amp_r);
                         pt.amp_l = amp_l.min(1.0);
                         pt.amp_r = amp_r.min(1.0);
-                        pt.true_peak = if raw_peak >= TRUE_PEAK_GATE {
-                            true_peak_4x_interleaved(samples, channels, start_frame, end_frame)
-                        } else {
-                            raw_peak
-                        };
+                        pt.true_peak = if raw_peak >= TRUE_PEAK_GATE { true_peak_4x_interleaved(samples, channels, start_frame, end_frame) } else { raw_peak };
                     }
                 });
             }
@@ -430,11 +397,7 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
             let raw_peak = amp_l.max(amp_r);
             pt.amp_l = amp_l.min(1.0);
             pt.amp_r = amp_r.min(1.0);
-            pt.true_peak = if raw_peak >= TRUE_PEAK_GATE {
-                true_peak_4x_interleaved(&audio.samples, channels, start_frame, end_frame)
-            } else {
-                raw_peak
-            };
+            pt.true_peak = if raw_peak >= TRUE_PEAK_GATE { true_peak_4x_interleaved(&audio.samples, channels, start_frame, end_frame) } else { raw_peak };
         }
     }
 
@@ -507,11 +470,7 @@ pub fn analyse(audio: &AudioClip) -> Vec<WaveBin> {
     }
 
     // Pass 3: Peak-preserving max-pooling when track exceeds MAX_BINS.
-    let resampled = if points.len() > MAX_BINS {
-        resample_peak_preserving(&points, MAX_BINS)
-    } else {
-        points
-    };
+    let resampled = if points.len() > MAX_BINS { resample_peak_preserving(&points, MAX_BINS) } else { points };
 
     // Pass 4: Track-wide normalization by low_max, mid_max, high_max (with a -26 dB floor
     // relative to the dominant band so single-tone signals don't amplify window sidelobes).
@@ -552,23 +511,14 @@ mod tests {
     use super::*;
 
     fn wave(f: f32) -> AudioClip {
-        AudioClip {
-            sample_rate: 48000,
-            channels: 1,
-            samples: (0..48000)
-                .map(|n| (2.0 * std::f32::consts::PI * f * n as f32 / 48000.0).sin())
-                .collect(),
-        }
+        AudioClip { sample_rate: 48000, channels: 1, samples: (0..48000).map(|n| (2.0 * std::f32::consts::PI * f * n as f32 / 48000.0).sin()).collect() }
     }
 
     #[test]
     fn frequency_colours_come_from_the_audio() {
         let bass = analyse(&wave(70.0));
         let treble = analyse(&wave(8000.0));
-        let energy = |bins: &[WaveBin]| {
-            bins.iter()
-                .fold((0.0, 0.0), |(l, h), b| (l + b.low, h + b.high))
-        };
+        let energy = |bins: &[WaveBin]| bins.iter().fold((0.0, 0.0), |(l, h), b| (l + b.low, h + b.high));
         let (l, h) = energy(&bass);
         assert!(l > h * 3.0, "bass low={l}, high={h}");
         let (l, h) = energy(&treble);
@@ -584,22 +534,14 @@ mod tests {
             samples.push(0.8);
             samples.push(0.25);
         }
-        let bins = analyse(&AudioClip {
-            sample_rate: 48_000,
-            channels: 2,
-            samples,
-        });
+        let bins = analyse(&AudioClip { sample_rate: 48_000, channels: 2, samples });
         assert_eq!(bins.len(), 100);
         assert!((bins[50].amp_l - 0.8).abs() < 1e-4);
         assert!((bins[50].amp_r - 0.25).abs() < 1e-4);
         assert!((bins[50].peak - 0.8).abs() < 1e-4);
 
         // 60-second mono track (60,000 ms) resamples down to MAX_BINS (45,000).
-        let long = AudioClip {
-            sample_rate: 8_000,
-            channels: 1,
-            samples: vec![0.5; 8_000 * 60],
-        };
+        let long = AudioClip { sample_rate: 8_000, channels: 1, samples: vec![0.5; 8_000 * 60] };
         let long_bins = analyse(&long);
         assert_eq!(long_bins.len(), MAX_BINS);
         assert!((long_bins[MAX_BINS / 2].peak - 0.5).abs() < 0.02);
@@ -629,21 +571,13 @@ mod tests {
         let frames = sample_rate as usize * 300;
         let mut samples = vec![0.0_f32; frames];
         samples[frames / 2 + 7] = 1.0;
-        let bins = analyse(&AudioClip {
-            sample_rate,
-            channels: 1,
-            samples,
-        });
+        let bins = analyse(&AudioClip { sample_rate, channels: 1, samples });
         assert_eq!(bins.len(), MAX_BINS);
         let levels = build_pyramid_levels(&bins);
         assert!(levels.len() >= 4, "expected multi-level pyramid, got {}", levels.len());
         for (lvl_idx, lvl) in levels.iter().enumerate() {
             let max_peak = lvl.iter().map(|b| b.peak).fold(0.0_f32, f32::max);
-            assert!(
-                max_peak >= 0.99,
-                "pyramid level {lvl_idx} (len={}) attenuated impulse to {max_peak}",
-                lvl.len()
-            );
+            assert!(max_peak >= 0.99, "pyramid level {lvl_idx} (len={}) attenuated impulse to {max_peak}", lvl.len());
         }
     }
 
@@ -653,20 +587,10 @@ mod tests {
         // continuous true peak ~1.059 (> 1.0).
         let frames = 480usize;
         let amp = 10.0_f32.powf(0.5 / 20.0);
-        let samples: Vec<f32> = (0..frames)
-            .map(|n| amp * (std::f32::consts::FRAC_PI_2 * n as f32 - std::f32::consts::FRAC_PI_4).cos())
-            .collect();
-        let bins = analyse(&AudioClip {
-            sample_rate: 48_000,
-            channels: 1,
-            samples,
-        });
+        let samples: Vec<f32> = (0..frames).map(|n| amp * (std::f32::consts::FRAC_PI_2 * n as f32 - std::f32::consts::FRAC_PI_4).cos()).collect();
+        let bins = analyse(&AudioClip { sample_rate: 48_000, channels: 1, samples });
         let mid_bin = &bins[bins.len() / 2];
         assert!(mid_bin.peak < 0.80, "discrete peak expected ~0.749, got {}", mid_bin.peak);
-        assert!(
-            mid_bin.true_peak >= 1.04 && (mid_bin.true_peak - amp).abs() < 0.02,
-            "true_peak expected near +0.5 dBTP ({amp:.4}), got {}",
-            mid_bin.true_peak
-        );
+        assert!(mid_bin.true_peak >= 1.04 && (mid_bin.true_peak - amp).abs() < 0.02, "true_peak expected near +0.5 dBTP ({amp:.4}), got {}", mid_bin.true_peak);
     }
 }

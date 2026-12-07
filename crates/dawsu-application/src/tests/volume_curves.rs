@@ -69,10 +69,7 @@ fn add(time_ms: i64, volume: u32) -> CurveEdit {
 }
 
 fn points(app: &Application, version: &str) -> Vec<(i64, u32)> {
-    app.volume_curves()
-        .curve(Path::new(&diff_name(version)))
-        .map(|e| e.points.iter().map(|p| (p.time_ms, p.volume)).collect())
-        .unwrap_or_default()
+    app.volume_curves().curve(Path::new(&diff_name(version))).map(|e| e.points.iter().map(|p| (p.time_ms, p.volume)).collect()).unwrap_or_default()
 }
 
 fn file_curves(path: &Path) -> Curves {
@@ -392,22 +389,13 @@ fn missing_file_gives_empty_curves() {
 fn corrupt_file_is_kept_aside_before_first_write() {
     let corrupt = b"{ \"version\": 1, \"curves\": { not json".to_vec();
     let bytes = corrupt.clone();
-    let mut s = set_with(
-        "vc-corrupt",
-        THREE,
-        move |projects, folder| write_file(&storage_path(projects, folder), &bytes),
-        true,
-    );
+    let mut s = set_with("vc-corrupt", THREE, move |projects, folder| write_file(&storage_path(projects, folder), &bytes), true);
     assert_eq!(s.app.volume_curves().load_state(), CurveLoad::Ready);
     assert!(s.app.volume_curves().curves().is_empty());
     let status = s.app.volume_curves().status().unwrap().to_string();
     assert!(status.starts_with("Volume curves file was unreadable; kept as volume-curves-"), "{status}");
     let projects = s.scratch.path("data").join("projects");
-    let aside: Vec<PathBuf> = std::fs::read_dir(&projects)
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| p.to_string_lossy().contains(".corrupt-"))
-        .collect();
+    let aside: Vec<PathBuf> = std::fs::read_dir(&projects).unwrap().map(|e| e.unwrap().path()).filter(|p| p.to_string_lossy().contains(".corrupt-")).collect();
     assert_eq!(aside.len(), 1);
     let name = aside[0].file_name().unwrap().to_string_lossy().into_owned();
     assert!(status.ends_with(&name) && name.ends_with(".json"), "{name}");
@@ -423,12 +411,7 @@ fn corrupt_file_is_kept_aside_before_first_write() {
 fn newer_version_file_is_read_only_and_never_overwritten() {
     let newer = br#"{"version":2,"curves":{"artist - song (m) [hard].osu":{"points":[{"timeMs":0,"volume":50,"curve":"bezier"}]}},"extra":true}"#.to_vec();
     let bytes = newer.clone();
-    let mut s = set_with(
-        "vc-newer",
-        THREE,
-        move |projects, folder| write_file(&storage_path(projects, folder), &bytes),
-        true,
-    );
+    let mut s = set_with("vc-newer", THREE, move |projects, folder| write_file(&storage_path(projects, folder), &bytes), true);
     assert_eq!(s.app.volume_curves().load_state(), CurveLoad::ReadOnly);
     assert_eq!(s.app.volume_curves().status(), Some("Volume curves were saved by a newer dawsu!; editing is off"));
     let hard = s.path("Hard");
@@ -477,11 +460,7 @@ fn curve_edit_never_writes_an_osu_file() {
     // The open's own background work (the original-file snapshots) finishes first. Its
     // `snapshot-meta.json` is written last, so wait for it, then for a stable tree.
     let snapshots = root.join("data/original-snapshots");
-    let snapshot_done = || {
-        std::fs::read_dir(&snapshots)
-            .map(|dirs| dirs.flatten().any(|d| d.path().join("snapshot-meta.json").is_file()))
-            .unwrap_or(false)
-    };
+    let snapshot_done = || std::fs::read_dir(&snapshots).map(|dirs| dirs.flatten().any(|d| d.path().join("snapshot-meta.json").is_file())).unwrap_or(false);
     let mut ready = false;
     for _ in 0..200 {
         s.app.poll();

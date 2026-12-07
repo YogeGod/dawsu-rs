@@ -125,7 +125,15 @@ enum Ask {
 
 /// The footer both bounce dialogs share: while a render runs, its progress and Cancel; else
 /// Render preview, Commit (off unless `can_commit`) and Close.
-fn footer(ui: &mut egui::Ui, app: &Application, busy: bool, cancelling: &mut bool, commit_label: &str, can_commit: bool, commit_hover: Option<&str>) -> Option<Ask> {
+fn footer(
+    ui: &mut egui::Ui,
+    app: &Application,
+    busy: bool,
+    cancelling: &mut bool,
+    commit_label: &str,
+    can_commit: bool,
+    commit_hover: Option<&str>,
+) -> Option<Ask> {
     let mut ask = None;
     if busy {
         ui.spinner();
@@ -194,7 +202,19 @@ pub struct KitBounce {
 
 impl Default for KitBounce {
     fn default() -> Self {
-        KitBounce { open: false, exact: false, format: "ogg_vorbis", auto_trim: true, normalize: true, samples: Vec::new(), base: 0.0, bounced: 0.0, job: None, previewed: None, cancelling: false }
+        KitBounce {
+            open: false,
+            exact: false,
+            format: "ogg_vorbis",
+            auto_trim: true,
+            normalize: true,
+            samples: Vec::new(),
+            base: 0.0,
+            bounced: 0.0,
+            job: None,
+            previewed: None,
+            cancelling: false,
+        }
     }
 }
 
@@ -257,7 +277,11 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     }
                     Ok(dawsu_application::DrumVstBounceOutcome::Rendered { plan, outputs }) => {
                         drums.sync_app(app);
-                        app.set_status_after_plugin_render(format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len()));
+                        app.set_status_after_plugin_render(format!(
+                            "Bounced VST3 drums: staged {} samples across {} hits.",
+                            outputs.len(),
+                            plan.assignments.len()
+                        ));
                         state.open = false;
                         return;
                     }
@@ -291,10 +315,12 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                 cols[0].add_enabled_ui(!busy, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Velocity mode");
-                        egui::ComboBox::from_id_salt("bounce-kit-mode").selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" }).show_ui(ui, |ui| {
-                            ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
-                            ui.selectable_value(&mut state.exact, true, "Exact per volume");
-                        });
+                        egui::ComboBox::from_id_salt("bounce-kit-mode")
+                            .selected_text(if state.exact { "Exact per volume" } else { "Smart 3-Tier (Ghost / Mid / Hard)" })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut state.exact, false, "Smart 3-Tier (Ghost / Mid / Hard)");
+                                ui.selectable_value(&mut state.exact, true, "Exact per volume");
+                            });
                     });
                 });
                 format_choice(&mut cols[1], "bounce-kit-format", &mut state.format, !busy);
@@ -365,7 +391,17 @@ type KeySettings = (u32, u32, bool, &'static str);
 
 impl Default for KeyBounce {
     fn default() -> Self {
-        KeyBounce { open: false, velocity_buckets: 4, duration_ms: 50, flatten: true, format: "ogg_vorbis", preview: None, job: None, previewed: None, cancelling: false }
+        KeyBounce {
+            open: false,
+            velocity_buckets: 4,
+            duration_ms: 50,
+            flatten: true,
+            format: "ogg_vorbis",
+            preview: None,
+            job: None,
+            previewed: None,
+            cancelling: false,
+        }
     }
 }
 
@@ -495,7 +531,12 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.label(format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64)));
+            ui.label(format!(
+                "{} MIDI notes → {} unique samples ({}% deduplicated)",
+                source as i64,
+                samples.len(),
+                dedup_percent(source, samples.len() as f64)
+            ));
             ui.columns(2, |cols| {
                 cols[0].add_enabled_ui(!busy, |ui| {
                     ui.horizontal(|ui| {
@@ -527,7 +568,8 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
             }
             gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0));
             if let Some(sample) = sample_bank(ui, samples) {
-                let pitches: Vec<u8> = sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);
+                let pitches: Vec<u8> =
+                    sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);
                 audition = pitches;
             }
         });
@@ -591,10 +633,7 @@ mod tests {
     use egui_kittest::kittest::{NodeT, Queryable};
 
     fn two_samples() -> Vec<Value> {
-        vec![
-            json!({ "filename": "ks-a.wav", "durationMs": 100, "usageCount": 3 }),
-            json!({ "filename": "ks-b.wav", "durationMs": 120, "usageCount": 1 }),
-        ]
+        vec![json!({ "filename": "ks-a.wav", "durationMs": 100, "usageCount": 3 }), json!({ "filename": "ks-b.wav", "durationMs": 120, "usageCount": 1 })]
     }
 
     /// A map open with a `[Keysounds]` difficulty already in its folder.

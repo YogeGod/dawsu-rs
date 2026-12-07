@@ -100,18 +100,7 @@ pub enum Key {
 impl Key {
     /// The digit key 0-9 above the letters.
     pub fn digit(n: u32) -> Option<Key> {
-        const DIGITS: [Key; 10] = [
-            Key::D0,
-            Key::D1,
-            Key::D2,
-            Key::D3,
-            Key::D4,
-            Key::D5,
-            Key::D6,
-            Key::D7,
-            Key::D8,
-            Key::D9,
-        ];
+        const DIGITS: [Key; 10] = [Key::D0, Key::D1, Key::D2, Key::D3, Key::D4, Key::D5, Key::D6, Key::D7, Key::D8, Key::D9];
         DIGITS.get(n as usize).copied()
     }
 
@@ -205,10 +194,7 @@ impl KeyCombination {
     }
 
     pub const fn plain(key: Key) -> KeyCombination {
-        KeyCombination {
-            key,
-            mods: Mods::NONE,
-        }
+        KeyCombination { key, mods: Mods::NONE }
     }
 }
 
@@ -240,18 +226,11 @@ pub struct KeyChord {
 impl KeyChord {
     /// A press where the key and its physical position agree (a US layout).
     pub const fn new(key: Key, mods: Mods) -> KeyChord {
-        KeyChord {
-            key,
-            physical: key,
-            mods,
-        }
+        KeyChord { key, physical: key, mods }
     }
 
     /// What commands are matched by: the key and modifiers, not the physical position.
     pub const fn combination(self) -> KeyCombination {
-        KeyCombination {
-            key: self.key,
-            mods: self.mods,
-        }
+        KeyCombination { key: self.key, mods: self.mods }
     }
 }

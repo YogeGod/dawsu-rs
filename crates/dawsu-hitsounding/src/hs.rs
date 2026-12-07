@@ -4,9 +4,9 @@
 //! place the module creates objects; plain `compile` never does (invariant 6). Removing the circles
 //! the editor made, once they lose their last hit, is the editor's (M3).
 
-use crate::compile::{compile, mix_problem, Compiled, Placement, SaveProblem};
+use crate::compile::{Compiled, Placement, SaveProblem, compile, mix_problem};
 use crate::copy::set_moment;
-use crate::decompile::{decompile, Decompiled};
+use crate::decompile::{Decompiled, decompile};
 use crate::lazer::control_points::offset_for;
 use crate::model::{Hitsounds, MomentId, ObjectId, Place};
 use crate::rules::saved_volume;
@@ -19,7 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum CompiledHs {
     /// The patched difficulty, the moments it could not encode, and the circles it made, so the
     /// editor can keep them as its own.
-    Done { file: OsuFile, problems: Vec<SaveProblem>, created: Vec<ObjectId> },
+    Done {
+        file: OsuFile,
+        problems: Vec<SaveProblem>,
+        created: Vec<ObjectId>,
+    },
     Cancelled,
 }
 
@@ -45,7 +49,13 @@ pub fn hs_groups(file: &OsuFile, hitsounds: &Hitsounds) -> BTreeMap<i64, Vec<Mom
 /// time. A group with more than one volume, or a lane twice, keeps a bare circle and is a
 /// sample-mix save problem, as in Generate. Every other edit is carried onto the copy by object and
 /// node, then compile writes it with `placement`.
-pub fn compile_hs(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, cancel: &dyn Fn() -> bool, progress: &mut dyn FnMut(usize, usize)) -> CompiledHs {
+pub fn compile_hs(
+    file: &OsuFile,
+    hitsounds: &Hitsounds,
+    placement: Placement,
+    cancel: &dyn Fn() -> bool,
+    progress: &mut dyn FnMut(usize, usize),
+) -> CompiledHs {
     let groups: BTreeMap<i64, Vec<(SampleIdentity, i32)>> = hs_groups(file, hitsounds)
         .into_iter()
         .map(|(time, members)| {
@@ -81,7 +91,9 @@ pub fn compile_hs(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, c
             if b.whistle_changed() {
                 target.set_body_whistle(i, b.whistle());
             }
-            if b.set_changed() && let Some(set) = b.set() {
+            if b.set_changed()
+                && let Some(set) = b.set()
+            {
                 target.set_body_set(i, set);
             }
             if b.whistle_set_changed() {

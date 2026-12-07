@@ -56,31 +56,23 @@ impl SampleHealthIssue {
     /// Plain-English warning for osu! mappers.
     pub fn plain_english(&self, name: &str) -> String {
         match *self {
-            Self::TooShort { duration_ms } => format!(
-                "{name} is only {duration_ms:.1} ms long (under 25 ms) — may fail osu! Ranking Criteria or sound cut off."
-            ),
-            Self::LateImpact { impact_ms } => format!(
-                "{name} starts {impact_ms:.1} ms late (leading silence) — may feel off-beat in osu!"
-            ),
-            Self::TooSmallForStable { bytes } => format!(
-                "{name} is only {bytes} bytes (under 1024 bytes) — osu!stable may silently drop it."
-            ),
-            Self::NonStandardSilence { bytes } => format!(
-                "{name} is silent audio ({bytes} bytes) — replace with a standard 44-byte blank WAV."
-            ),
-            Self::TruePeakHot { true_peak_dbtp } => format!(
-                "{name} reaches {true_peak_dbtp:+.1} dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback."
-            ),
-            Self::Mp3ActiveHitsound => format!(
-                "{name} is an MP3 — osu! plays it, but the Ranking Criteria allow only WAV or OGG hitsounds. Convert it to WAV or OGG."
-            ),
+            Self::TooShort { duration_ms } => {
+                format!("{name} is only {duration_ms:.1} ms long (under 25 ms) — may fail osu! Ranking Criteria or sound cut off.")
+            }
+            Self::LateImpact { impact_ms } => format!("{name} starts {impact_ms:.1} ms late (leading silence) — may feel off-beat in osu!"),
+            Self::TooSmallForStable { bytes } => format!("{name} is only {bytes} bytes (under 1024 bytes) — osu!stable may silently drop it."),
+            Self::NonStandardSilence { bytes } => format!("{name} is silent audio ({bytes} bytes) — replace with a standard 44-byte blank WAV."),
+            Self::TruePeakHot { true_peak_dbtp } => {
+                format!("{name} reaches {true_peak_dbtp:+.1} dBTP (above -0.3 dBTP) — inter-sample clipping risk in lossy decode or playback.")
+            }
+            Self::Mp3ActiveHitsound => {
+                format!("{name} is an MP3 — osu! plays it, but the Ranking Criteria allow only WAV or OGG hitsounds. Convert it to WAV or OGG.")
+            }
             Self::SampleRateTooHigh { hz } => format!(
                 "{name} uses a {} kHz sample rate (above 48 kHz) — osu! plays it, but it may fail osu! Ranking Criteria. Resample it to 44.1 or 48 kHz.",
                 f64::from(hz) / 1000.0
             ),
-            Self::Unreadable => format!(
-                "{name} could not be read — its length, timing and loudness were not checked."
-            ),
+            Self::Unreadable => format!("{name} could not be read — its length, timing and loudness were not checked."),
         }
     }
 }
@@ -104,10 +96,7 @@ impl SampleHealthReport {
     }
 
     pub fn warnings(&self) -> Vec<String> {
-        self.issues
-            .iter()
-            .map(|issue| issue.plain_english(&self.name))
-            .collect()
+        self.issues.iter().map(|issue| issue.plain_english(&self.name)).collect()
     }
 }
 
@@ -123,14 +112,7 @@ pub struct FixedWav {
 }
 
 /// Inspects interleaved floating-point PCM samples against osu! RC and playback rules.
-pub fn inspect_pcm(
-    name: impl Into<String>,
-    samples: &[f32],
-    sample_rate: u32,
-    channels: usize,
-    file_bytes: usize,
-    is_wav: bool,
-) -> SampleHealthReport {
+pub fn inspect_pcm(name: impl Into<String>, samples: &[f32], sample_rate: u32, channels: usize, file_bytes: usize, is_wav: bool) -> SampleHealthReport {
     let name = name.into();
     let channels = channels.max(1);
     let mut issues: Vec<SampleHealthIssue> = format_rules::sample_rate_issue(sample_rate).into_iter().collect();
@@ -138,32 +120,21 @@ pub fn inspect_pcm(
     let frames = samples.len() / channels;
     let duration_ms = frames as f64 * 1000.0 / f64::from(sample_rate);
     let usable = &samples[..frames * channels];
-    let peak = usable.iter().fold(0.0_f32, |acc, &s| {
-        if s.is_finite() { acc.max(s.abs()) } else { acc }
-    });
+    let peak = usable.iter().fold(0.0_f32, |acc, &s| if s.is_finite() { acc.max(s.abs()) } else { acc });
 
     let is_silent = frames == 0 || peak < SILENCE_PEAK_THRESHOLD;
     if is_silent {
         if !(is_wav && file_bytes == STANDARD_SILENT_WAV_BYTES) {
             issues.push(SampleHealthIssue::NonStandardSilence { bytes: file_bytes });
         }
-        return SampleHealthReport {
-            name,
-            bytes: file_bytes,
-            duration_ms: Some(duration_ms),
-            peak: Some(peak),
-            impact_ms: None,
-            issues,
-        };
+        return SampleHealthReport { name, bytes: file_bytes, duration_ms: Some(duration_ms), peak: Some(peak), impact_ms: None, issues };
     }
 
     let half_peak = peak * 0.5;
     let impact_frame = (0..frames)
         .find(|&frame| {
             let start = frame * channels;
-            usable[start..start + channels]
-                .iter()
-                .any(|&s| s.is_finite() && s.abs() >= half_peak)
+            usable[start..start + channels].iter().any(|&s| s.is_finite() && s.abs() >= half_peak)
         })
         .unwrap_or(0);
     let impact_ms = impact_frame as f64 * 1000.0 / f64::from(sample_rate);
@@ -180,56 +151,34 @@ pub fn inspect_pcm(
     if peak >= 0.65 {
         let true_peak = crate::waveform::true_peak_4x_interleaved(usable, channels, 0, frames);
         if true_peak > MAX_TRUE_PEAK_LINEAR {
-            issues.push(SampleHealthIssue::TruePeakHot {
-                true_peak_dbtp: 20.0 * true_peak.log10(),
-            });
+            issues.push(SampleHealthIssue::TruePeakHot { true_peak_dbtp: 20.0 * true_peak.log10() });
         }
     }
 
-    SampleHealthReport {
-        name,
-        bytes: file_bytes,
-        duration_ms: Some(duration_ms),
-        peak: Some(peak),
-        impact_ms: Some(impact_ms),
-        issues,
-    }
+    SampleHealthReport { name, bytes: file_bytes, duration_ms: Some(duration_ms), peak: Some(peak), impact_ms: Some(impact_ms), issues }
 }
 
 /// Inspects an in-memory PCM WAV buffer (such as a newly staged mix).
 /// Returns `None` if `wav` is not a recognized PCM WAV container.
 pub fn inspect_wav_bytes(name: impl Into<String>, wav: &[u8]) -> Option<SampleHealthReport> {
     let parsed = parse_pcm_wav(wav)?;
-    Some(inspect_pcm(
-        name,
-        &parsed.samples,
-        parsed.sample_rate,
-        parsed.channels,
-        wav.len(),
-        true,
-    ))
+    Some(inspect_pcm(name, &parsed.samples, parsed.sample_rate, parsed.channels, wav.len(), true))
 }
 
 /// Inspects a WAV, OGG, or MP3 sample file on disk.
 pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string());
-    let file_bytes = fs::metadata(path)
-        .map_err(|error| format!("Could not read metadata for {name}: {error}"))?
-        .len() as usize;
-    let is_wav = path
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("wav"));
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+    let file_bytes = fs::metadata(path).map_err(|error| format!("Could not read metadata for {name}: {error}"))?.len() as usize;
+    let is_wav = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav"));
 
     // Symphonia may reject 0-frame 44-byte blank WAVs; check them directly first.
-    if is_wav && file_bytes == STANDARD_SILENT_WAV_BYTES
+    if is_wav
+        && file_bytes == STANDARD_SILENT_WAV_BYTES
         && let Ok(bytes) = fs::read(path)
-            && let Some(report) = inspect_wav_bytes(&name, &bytes)
-        {
-            return Ok(report);
-        }
+        && let Some(report) = inspect_wav_bytes(&name, &bytes)
+    {
+        return Ok(report);
+    }
 
     let container_issue = format_rules::container_issue(path);
     let clip = match dawsu_audio::decode(path) {
@@ -247,14 +196,7 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
         }
         Err(error) => return Err(format!("Could not decode {name}: {error}")),
     };
-    let mut report = inspect_pcm(
-        name,
-        &clip.samples,
-        clip.sample_rate,
-        clip.channels,
-        file_bytes,
-        is_wav,
-    );
+    let mut report = inspect_pcm(name, &clip.samples, clip.sample_rate, clip.channels, file_bytes, is_wav);
     report.issues.extend(container_issue);
     Ok(report)
 }
@@ -262,11 +204,7 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
 /// Audits all hitsound audio files (`.wav`, `.ogg`, `.mp3`) in `root`, skipping song audio
 /// (case-insensitive): `ignore_song_audio` when provided, plus the `AudioFilename` of every `.osu`
 /// difficulty in `files`. Returns only samples that have at least one RC health issue.
-pub fn audit_folder(
-    root: &Path,
-    files: &[String],
-    ignore_song_audio: Option<&str>,
-) -> Vec<SampleHealthReport> {
+pub fn audit_folder(root: &Path, files: &[String], ignore_song_audio: Option<&str>) -> Vec<SampleHealthReport> {
     let mut songs = format_rules::song_audio_files(root, files);
     songs.extend(ignore_song_audio.map(format_rules::normalize_relative));
     let mut reports = Vec::new();
@@ -295,18 +233,12 @@ pub fn audit_folder(
 /// - Completely silent (`peak < -90 dBFS`) -> standard 44-byte silent PCM WAV.
 /// - `LateImpact` (> 5 ms) -> trims leading silence below -60 dBFS, preserving a 0.5 ms anti-click margin.
 /// - `TooShort` (< 25 ms) or `< 1024` bytes -> pads trailing zeros so duration >= 25 ms and size >= 1024 bytes.
-pub fn auto_fix_wav_pcm(
-    samples: &[f32],
-    sample_rate: u32,
-    channels: usize,
-) -> Result<FixedWav, String> {
+pub fn auto_fix_wav_pcm(samples: &[f32], sample_rate: u32, channels: usize) -> Result<FixedWav, String> {
     let channels = channels.max(1);
     let sample_rate = sample_rate.max(1);
     let frames = samples.len() / channels;
     let usable = &samples[..frames * channels];
-    let peak = usable.iter().fold(0.0_f32, |acc, &s| {
-        if s.is_finite() { acc.max(s.abs()) } else { acc }
-    });
+    let peak = usable.iter().fold(0.0_f32, |acc, &s| if s.is_finite() { acc.max(s.abs()) } else { acc });
 
     if frames == 0 || peak < SILENCE_PEAK_THRESHOLD {
         return Ok(FixedWav {
@@ -323,9 +255,7 @@ pub fn auto_fix_wav_pcm(
     let impact_frame = (0..frames)
         .find(|&frame| {
             let start = frame * channels;
-            usable[start..start + channels]
-                .iter()
-                .any(|&s| s.is_finite() && s.abs() >= half_peak)
+            usable[start..start + channels].iter().any(|&s| s.is_finite() && s.abs() >= half_peak)
         })
         .unwrap_or(0);
     let impact_ms = impact_frame as f64 * 1000.0 / f64::from(sample_rate);
@@ -335,21 +265,17 @@ pub fn auto_fix_wav_pcm(
         let first_audible = (0..=impact_frame)
             .find(|&frame| {
                 let start = frame * channels;
-                usable[start..start + channels]
-                    .iter()
-                    .any(|&s| s.is_finite() && s.abs() >= TRIM_SILENCE_THRESHOLD)
+                usable[start..start + channels].iter().any(|&s| s.is_finite() && s.abs() >= TRIM_SILENCE_THRESHOLD)
             })
             .unwrap_or(impact_frame);
-        let margin_frames =
-            (ANTI_CLICK_MARGIN_MS * f64::from(sample_rate) / 1000.0).round() as usize;
+        let margin_frames = (ANTI_CLICK_MARGIN_MS * f64::from(sample_rate) / 1000.0).round() as usize;
         start_frame = first_audible.saturating_sub(margin_frames);
     }
 
     let trimmed_ms = start_frame as f64 * 1000.0 / f64::from(sample_rate);
     let mut out_samples = usable[start_frame * channels..].to_vec();
 
-    let min_duration_frames =
-        (MIN_DURATION_MS * f64::from(sample_rate) / 1000.0).ceil() as usize;
+    let min_duration_frames = (MIN_DURATION_MS * f64::from(sample_rate) / 1000.0).ceil() as usize;
     let min_data_bytes = MIN_STABLE_BYTES.saturating_sub(STANDARD_SILENT_WAV_BYTES);
     let bytes_per_frame = channels.saturating_mul(2).max(2);
     let min_size_frames = min_data_bytes.div_ceil(bytes_per_frame);
@@ -363,14 +289,7 @@ pub fn auto_fix_wav_pcm(
     let padded_ms = padded_frames as f64 * 1000.0 / f64::from(sample_rate);
 
     let wav = encode_pcm16_wav(&out_samples, sample_rate, channels)?;
-    Ok(FixedWav {
-        wav,
-        sample_rate,
-        channels,
-        trimmed_ms,
-        padded_ms,
-        replaced_with_silent_wav: false,
-    })
+    Ok(FixedWav { wav, sample_rate, channels, trimmed_ms, padded_ms, replaced_with_silent_wav: false })
 }
 
 /// Auto-fixes an in-memory PCM WAV buffer if it has any RC health issue.
@@ -379,14 +298,7 @@ pub fn auto_fix_wav_bytes(wav: &[u8]) -> Result<Option<FixedWav>, String> {
     let Some(parsed) = parse_pcm_wav(wav) else {
         return Ok(None);
     };
-    let report = inspect_pcm(
-        "",
-        &parsed.samples,
-        parsed.sample_rate,
-        parsed.channels,
-        wav.len(),
-        true,
-    );
+    let report = inspect_pcm("", &parsed.samples, parsed.sample_rate, parsed.channels, wav.len(), true);
     if report.is_healthy() {
         return Ok(None);
     }
@@ -414,20 +326,12 @@ pub fn silent_wav_44(sample_rate: u32, channels: usize) -> Vec<u8> {
 }
 
 /// Encodes interleaved f32 samples into a standard 16-bit PCM WAV buffer.
-pub fn encode_pcm16_wav(
-    samples: &[f32],
-    sample_rate: u32,
-    channels: usize,
-) -> Result<Vec<u8>, String> {
+pub fn encode_pcm16_wav(samples: &[f32], sample_rate: u32, channels: usize) -> Result<Vec<u8>, String> {
     let channels_u16 = u16::try_from(channels.max(1)).map_err(|_| "Invalid channel count")?;
     let rate = sample_rate.max(1);
-    let data_size = u32::try_from(samples.len().saturating_mul(2))
-        .ok()
-        .filter(|size| *size <= u32::MAX - 36)
-        .ok_or("Sample mix is too long for a WAV file")?;
+    let data_size = u32::try_from(samples.len().saturating_mul(2)).ok().filter(|size| *size <= u32::MAX - 36).ok_or("Sample mix is too long for a WAV file")?;
     let mut wav = Vec::new();
-    wav.try_reserve_exact(44 + data_size as usize)
-        .map_err(|error| error.to_string())?;
+    wav.try_reserve_exact(44 + data_size as usize).map_err(|error| error.to_string())?;
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&(36 + data_size).to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt ");
@@ -441,11 +345,7 @@ pub fn encode_pcm16_wav(
     wav.extend_from_slice(b"data");
     wav.extend_from_slice(&data_size.to_le_bytes());
     for &value in samples {
-        let clamped = if value.is_finite() {
-            value.clamp(-1.0, 1.0)
-        } else {
-            0.0
-        };
+        let clamped = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
         wav.extend_from_slice(&((clamped * 32768.0).round() as i16).to_le_bytes());
     }
     Ok(wav)
@@ -493,33 +393,22 @@ fn parse_pcm_wav(wav: &[u8]) -> Option<ParsedWav> {
     }
     let data = data_slice?;
     let samples = match (audio_format, bits_per_sample) {
-        (1, 16) => data
-            .as_chunks::<2>().0.iter()
-            .map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0)
-            .collect(),
-        (1, 8) => data
-            .iter()
-            .map(|&b| (f32::from(b) - 128.0) / 128.0)
-            .collect(),
+        (1, 16) => data.as_chunks::<2>().0.iter().map(|b| f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0).collect(),
+        (1, 8) => data.iter().map(|&b| (f32::from(b) - 128.0) / 128.0).collect(),
         (1, 24) => data
-            .as_chunks::<3>().0.iter()
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|b| {
                 let raw = i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8;
                 raw as f32 / 8_388_608.0
             })
             .collect(),
-        (3, 32) => data
-            .as_chunks::<4>().0.iter()
-            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-            .collect(),
+        (3, 32) => data.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(),
         _ => return None,
     };
 
-    Some(ParsedWav {
-        samples,
-        sample_rate,
-        channels,
-    })
+    Some(ParsedWav { samples, sample_rate, channels })
 }
 
 #[cfg(test)]
@@ -568,22 +457,8 @@ mod tests {
         assert!(wav.len() < MIN_STABLE_BYTES);
 
         let report = inspect_wav_bytes("short-clap.wav", &wav).unwrap();
-        assert!(
-            report
-                .issues
-                .iter()
-                .any(|i| matches!(i, SampleHealthIssue::TooShort { .. })),
-            "expected TooShort, got {:?}",
-            report.issues
-        );
-        assert!(
-            report
-                .issues
-                .iter()
-                .any(|i| matches!(i, SampleHealthIssue::TooSmallForStable { .. })),
-            "expected TooSmallForStable, got {:?}",
-            report.issues
-        );
+        assert!(report.issues.iter().any(|i| matches!(i, SampleHealthIssue::TooShort { .. })), "expected TooShort, got {:?}", report.issues);
+        assert!(report.issues.iter().any(|i| matches!(i, SampleHealthIssue::TooSmallForStable { .. })), "expected TooSmallForStable, got {:?}", report.issues);
 
         let fixed = auto_fix_wav_pcm(&pcm, RATE, 1).unwrap();
         assert!(!fixed.replaced_with_silent_wav);
@@ -600,17 +475,12 @@ mod tests {
         let wav = encode_pcm16_wav(&pcm, RATE, 2).unwrap();
         let report = inspect_wav_bytes("soft-hitclap2.wav", &wav).unwrap();
         assert!(
-            report.issues.iter().any(
-                |i| matches!(i, SampleHealthIssue::LateImpact { impact_ms } if *impact_ms >= 14.5)
-            ),
+            report.issues.iter().any(|i| matches!(i, SampleHealthIssue::LateImpact { impact_ms } if *impact_ms >= 14.5)),
             "expected LateImpact >= 14.5 ms, got {:?}",
             report.issues
         );
         let warnings = report.warnings();
-        assert!(
-            warnings[0].contains("soft-hitclap2.wav") && warnings[0].contains("leading silence"),
-            "{warnings:?}"
-        );
+        assert!(warnings[0].contains("soft-hitclap2.wav") && warnings[0].contains("leading silence"), "{warnings:?}");
 
         let fixed = auto_fix_wav_pcm(&pcm, RATE, 2).unwrap();
         assert!(fixed.trimmed_ms >= 14.0 && fixed.trimmed_ms <= 15.0, "trimmed_ms={}", fixed.trimmed_ms);
@@ -629,10 +499,7 @@ mod tests {
         assert!(wav.len() > STANDARD_SILENT_WAV_BYTES);
 
         let report = inspect_wav_bytes("normal-hitnormal5.wav", &wav).unwrap();
-        assert_eq!(
-            report.issues,
-            vec![SampleHealthIssue::NonStandardSilence { bytes: wav.len() }]
-        );
+        assert_eq!(report.issues, vec![SampleHealthIssue::NonStandardSilence { bytes: wav.len() }]);
 
         let fixed = auto_fix_wav_pcm(&silent, RATE, 2).unwrap();
         assert!(fixed.replaced_with_silent_wav);
@@ -653,10 +520,7 @@ mod tests {
         assert!(wav.len() < MIN_STABLE_BYTES);
 
         let report = inspect_wav_bytes("tiny-hit.wav", &wav).unwrap();
-        assert_eq!(
-            report.issues,
-            vec![SampleHealthIssue::TooSmallForStable { bytes: wav.len() }]
-        );
+        assert_eq!(report.issues, vec![SampleHealthIssue::TooSmallForStable { bytes: wav.len() }]);
 
         let fixed = auto_fix_wav_pcm(&pcm, rate, 1).unwrap();
         assert!(fixed.wav.len() >= MIN_STABLE_BYTES);
@@ -702,12 +566,7 @@ mod tests {
         let reports = app.audit_mapset_samples().unwrap();
         assert_eq!(reports.len(), 1, "{reports:?}");
         assert_eq!(reports[0].name, "soft-hitclap2.wav");
-        assert!(
-            reports[0]
-                .issues
-                .iter()
-                .any(|i| matches!(i, SampleHealthIssue::LateImpact { .. }))
-        );
+        assert!(reports[0].issues.iter().any(|i| matches!(i, SampleHealthIssue::LateImpact { .. })));
         // Existing files on disk are never mutated by audit.
         assert_eq!(fs::read(&late_path).unwrap(), late_wav);
     }
@@ -729,50 +588,18 @@ mod tests {
         let source = crate::output::Source::from_document(&doc);
 
         // Default (auto_fix = false): surfaces non-blocking RC warning on staged mix.
-        let plan_default = crate::output::generate_report_with_options(
-            &source,
-            Path::new(""),
-            None,
-            None,
-            false,
-            false,
-            &|| false,
-            &mut Vec::new(),
-            &mut |_, _| {},
-        )
-        .unwrap();
+        let plan_default =
+            crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, false, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
         assert_eq!(plan_default.mixes.len(), 1);
-        assert!(
-            !plan_default.sample_warnings.is_empty(),
-            "expected RC warning for late-impact staged mix"
-        );
+        assert!(!plan_default.sample_warnings.is_empty(), "expected RC warning for late-impact staged mix");
         let warning_lines = plan_default.sample_warning_lines();
-        assert!(
-            warning_lines
-                .iter()
-                .any(|line| line.contains("leading silence")),
-            "{warning_lines:?}"
-        );
+        assert!(warning_lines.iter().any(|line| line.contains("leading silence")), "{warning_lines:?}");
 
         // Opt-in (auto_fix = true): trims leading silence so staged mix is healthy with 0 warnings.
-        let plan_fixed = crate::output::generate_report_with_options(
-            &source,
-            Path::new(""),
-            None,
-            None,
-            false,
-            true,
-            &|| false,
-            &mut Vec::new(),
-            &mut |_, _| {},
-        )
-        .unwrap();
+        let plan_fixed =
+            crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, true, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
         assert_eq!(plan_fixed.mixes.len(), 1);
-        assert!(
-            plan_fixed.sample_warnings.is_empty(),
-            "auto-fixed staged mix should be healthy, got {:?}",
-            plan_fixed.sample_warnings
-        );
+        assert!(plan_fixed.sample_warnings.is_empty(), "auto-fixed staged mix should be healthy, got {:?}", plan_fixed.sample_warnings);
     }
 
     #[test]
@@ -781,17 +608,12 @@ mod tests {
         // while 4x BS.1770 reconstruction peaks near 1.059 (+0.5 dBTP > -0.3 dBTP).
         let frames = (RATE as usize / 10).max(2048); // ~100 ms >= 25 ms
         let amp = 10.0_f32.powf(0.5 / 20.0);
-        let samples: Vec<f32> = (0..frames)
-            .map(|n| amp * (std::f32::consts::FRAC_PI_2 * n as f32 - std::f32::consts::FRAC_PI_4).cos())
-            .collect();
+        let samples: Vec<f32> = (0..frames).map(|n| amp * (std::f32::consts::FRAC_PI_2 * n as f32 - std::f32::consts::FRAC_PI_4).cos()).collect();
         let report = inspect_pcm("hot-cymbal.wav", &samples, RATE, 1, 64_000, true);
         let peak = report.peak.unwrap();
         assert!(peak < 0.80, "discrete sample peak should stay well below 0 dBFS, got {peak}");
         assert!(
-            report
-                .issues
-                .iter()
-                .any(|i| matches!(i, SampleHealthIssue::TruePeakHot { true_peak_dbtp } if *true_peak_dbtp > 0.0)),
+            report.issues.iter().any(|i| matches!(i, SampleHealthIssue::TruePeakHot { true_peak_dbtp } if *true_peak_dbtp > 0.0)),
             "expected TruePeakHot > 0 dBTP, got {:?}",
             report.issues
         );

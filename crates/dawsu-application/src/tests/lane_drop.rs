@@ -20,10 +20,14 @@ fn fixture(name: &str) -> (Scratch, Application, PathBuf) {
 
 fn file_lanes(app: &Application) -> Vec<String> {
     let hits = app.document().unwrap().composer.hitsounds();
-    hits.lanes().iter().filter(|l| !hits.is_lane_hidden(&l.identity)).filter_map(|l| match &l.identity {
-        SampleIdentity::File(name) => Some(name.clone()),
-        _ => None,
-    }).collect()
+    hits.lanes()
+        .iter()
+        .filter(|l| !hits.is_lane_hidden(&l.identity))
+        .filter_map(|l| match &l.identity {
+            SampleIdentity::File(name) => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
 }
 
 #[test]

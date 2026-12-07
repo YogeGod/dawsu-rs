@@ -108,11 +108,7 @@ fn a_new_preset_job_drops_the_last_jobs_unread_status() {
 
     // The window opens again: it lists the presets, then reads the status line.
     drums.apply_action_and_sync(&mut app, &map, DrumMapAction::Preset(PresetAction::Refresh)).unwrap();
-    assert_eq!(
-        app.take_sample_preset_result(),
-        None,
-        "the reopened window must not show the closed window's Delete status"
-    );
+    assert_eq!(app.take_sample_preset_result(), None, "the reopened window must not show the closed window's Delete status");
     wait(&mut app, |a| !a.sample_preset_job_running());
     assert_eq!(app.take_sample_preset_result(), None, "a Refresh reports no status line");
 }

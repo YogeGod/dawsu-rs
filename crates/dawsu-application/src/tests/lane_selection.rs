@@ -16,7 +16,8 @@ fn fixture(name: &str) -> Fx {
     let scratch = Scratch::new(name);
     let path = scratch.path("map.osu");
     std::fs::write(&path, MAP).unwrap();
-    std::fs::write(scratch.path("soft-hitclap.wav"), b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40").unwrap();
+    std::fs::write(scratch.path("soft-hitclap.wav"), b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40")
+        .unwrap();
     let mut app = Application::headless();
     app.project_root = Some(scratch.path("projects"));
     open(&mut app, path.clone());

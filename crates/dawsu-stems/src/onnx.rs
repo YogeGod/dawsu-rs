@@ -8,10 +8,7 @@ use std::sync::atomic::AtomicBool;
 
 static ORT_ENV: Mutex<Option<ort::environment::Environment>> = Mutex::new(None);
 
-fn get_or_try_init_env<T: Clone>(
-    slot: &Mutex<Option<T>>,
-    init: impl FnOnce() -> Result<T, String>,
-) -> Result<T, String> {
+fn get_or_try_init_env<T: Clone>(slot: &Mutex<Option<T>>, init: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(existing) = guard.as_ref() {
         return Ok(existing.clone());
@@ -41,9 +38,7 @@ pub fn run_htdemucs_onnx(
     mut on_chunk: impl FnMut(usize, usize),
 ) -> Result<(Vec<f32>, Vec<f32>), String> {
     let env = ort_environment(runtime_lib)?;
-    let num_threads = std::thread::available_parallelism()
-        .map(|n| n.get().clamp(1, 8))
-        .unwrap_or(4);
+    let num_threads = std::thread::available_parallelism().map(|n| n.get().clamp(1, 8)).unwrap_or(4);
 
     let mut session = ort::session::Session::builder(&env)
         .map_err(|e| format!("Could not create ONNX session builder: {e}"))?
@@ -52,58 +47,33 @@ pub fn run_htdemucs_onnx(
         .commit_from_file(model_path)
         .map_err(|e| format!("Could not load HT-Demucs ONNX model: {e}"))?;
 
-    let input_name = session
-        .inputs()
-        .first()
-        .map(|i| i.name().to_string())
-        .ok_or_else(|| "ONNX model has no inputs.".to_string())?;
-    let output_name = session
-        .outputs()
-        .first()
-        .map(|o| o.name().to_string())
-        .ok_or_else(|| "ONNX model has no outputs.".to_string())?;
+    let input_name = session.inputs().first().map(|i| i.name().to_string()).ok_or_else(|| "ONNX model has no inputs.".to_string())?;
+    let output_name = session.outputs().first().map(|o| o.name().to_string()).ok_or_else(|| "ONNX model has no outputs.".to_string())?;
 
-    separate_stereo_chunks(
-        left,
-        right,
-        CHUNK_SAMPLES,
-        HOP_SAMPLES,
-        cancel,
-        |chunk_l, chunk_r, chunk_num, total_chunks| {
-            on_chunk(chunk_num, total_chunks);
-            let mut input_buf = Vec::with_capacity(2 * CHUNK_SAMPLES);
-            input_buf.extend_from_slice(chunk_l);
-            input_buf.extend_from_slice(chunk_r);
+    separate_stereo_chunks(left, right, CHUNK_SAMPLES, HOP_SAMPLES, cancel, |chunk_l, chunk_r, chunk_num, total_chunks| {
+        on_chunk(chunk_num, total_chunks);
+        let mut input_buf = Vec::with_capacity(2 * CHUNK_SAMPLES);
+        input_buf.extend_from_slice(chunk_l);
+        input_buf.extend_from_slice(chunk_r);
 
-            let input_tensor =
-                ort::value::Tensor::<f32>::from_array(([1usize, 2usize, CHUNK_SAMPLES], input_buf))
-                    .map_err(|e| format!("Could not build ONNX input tensor: {e}"))?;
+        let input_tensor = ort::value::Tensor::<f32>::from_array(([1usize, 2usize, CHUNK_SAMPLES], input_buf))
+            .map_err(|e| format!("Could not build ONNX input tensor: {e}"))?;
 
-            let outputs = session
-                .run(vec![(input_name.as_str(), input_tensor)])
-                .map_err(|e| format!("ONNX inference failed on chunk {chunk_num}: {e}"))?;
+        let outputs = session.run(vec![(input_name.as_str(), input_tensor)]).map_err(|e| format!("ONNX inference failed on chunk {chunk_num}: {e}"))?;
 
-            let out_value = outputs
-                .get(output_name.as_str())
-                .ok_or_else(|| "ONNX model returned no output tensor.".to_string())?;
+        let out_value = outputs.get(output_name.as_str()).ok_or_else(|| "ONNX model returned no output tensor.".to_string())?;
 
-            let (shape, data) = out_value
-                .try_extract_tensor::<f32>()
-                .map_err(|e| format!("Could not read ONNX output tensor: {e}"))?;
+        let (shape, data) = out_value.try_extract_tensor::<f32>().map_err(|e| format!("Could not read ONNX output tensor: {e}"))?;
 
-            // Expected HT-Demucs output: [1, 4, 2, 343980] (or [4, 2, 343980]), stem 0 = drums.
-            let needed = 2 * CHUNK_SAMPLES;
-            if data.len() < needed {
-                return Err(format!(
-                    "Unexpected ONNX output tensor shape {shape:?} (len {} < {needed}).",
-                    data.len()
-                ));
-            }
-            let drums_l = data[0..CHUNK_SAMPLES].to_vec();
-            let drums_r = data[CHUNK_SAMPLES..2 * CHUNK_SAMPLES].to_vec();
-            Ok((drums_l, drums_r))
-        },
-    )
+        // Expected HT-Demucs output: [1, 4, 2, 343980] (or [4, 2, 343980]), stem 0 = drums.
+        let needed = 2 * CHUNK_SAMPLES;
+        if data.len() < needed {
+            return Err(format!("Unexpected ONNX output tensor shape {shape:?} (len {} < {needed}).", data.len()));
+        }
+        let drums_l = data[0..CHUNK_SAMPLES].to_vec();
+        let drums_r = data[CHUNK_SAMPLES..2 * CHUNK_SAMPLES].to_vec();
+        Ok((drums_l, drums_r))
+    })
 }
 
 #[cfg(test)]

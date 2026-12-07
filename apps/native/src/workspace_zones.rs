@@ -83,12 +83,7 @@ pub struct ZoneOutcome {
 }
 
 /// Maps pointer location to a status-bar hint zone (`"mixer"`, `"browser"`, `"inspector"`, `"timeline"`).
-pub fn hover_zone(
-    pointer: Option<Pos2>,
-    mixer_rect: Option<Rect>,
-    rects: ZoneRects,
-    right_tab: RightZoneTab,
-) -> &'static str {
+pub fn hover_zone(pointer: Option<Pos2>, mixer_rect: Option<Rect>, rects: ZoneRects, right_tab: RightZoneTab) -> &'static str {
     let inside = |r: Option<Rect>| pointer.zip(r).is_some_and(|(p, r)| r.contains(p));
     if inside(mixer_rect) {
         "mixer"
@@ -106,18 +101,7 @@ pub fn hover_zone(
 /// Renders the Left Inspector and tabbed Right Zone panels, committing any panel-fold clicks once
 /// after both `show_collapsible` closures return so local booleans never overwrite preference updates.
 pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
-    let ZoneContext {
-        app,
-        scene,
-        lanes,
-        inspector,
-        browser,
-        roll,
-        preview,
-        map_preview,
-        preview_window,
-        mode,
-    } = ctx;
+    let ZoneContext { app, scene, lanes, inspector, browser, roll, preview, map_preview, preview_window, mode } = ctx;
 
     inspector.mode = mode;
     let keys_mode = mode.is_keysounds();
@@ -129,128 +113,102 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
 
     let p = theme::palette();
     let grip_colour = p.canvas;
-    let side = |left: i8, right: i8| {
-        egui::Frame::new()
-            .fill(p.panel)
-            .inner_margin(egui::Margin { left, right, top: 0, bottom: 0 })
-    };
+    let side = |left: i8, right: i8| egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
 
-    let (mut show_inspector, mut show_browser) = (
-        app.preferences().show_inspector,
-        app.preferences().show_browser,
-    );
+    let (mut show_inspector, mut show_browser) = (app.preferences().show_inspector, app.preferences().show_browser);
     let mut active_tab = RightZoneTab::from_pref(&app.preferences().right_zone_tab);
     let (mut fold_left, mut fold_right) = (false, false);
     let mut inspector_ask = None;
     let mut track_ask = None;
 
-    let left_panel = egui::Panel::left("inspector")
-        .exact_size(LEFT_INSPECTOR_W)
-        .frame(side(8, 12))
-        .show_collapsible(ui, &mut show_inspector, |ui| {
-            let r = ui.max_rect();
-            ui.painter().rect_filled(
-                Rect::from_min_max(Pos2::new(r.right() + 6.0, r.top()), Pos2::new(r.right() + 12.0, r.bottom())),
-                0.0,
-                grip_colour,
-            );
-            fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
-            track_ask = inspector_track_header::show(ui, app, scene, lanes, roll, mode);
+    let left_panel = egui::Panel::left("inspector").exact_size(LEFT_INSPECTOR_W).frame(side(8, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
+        let r = ui.max_rect();
+        ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.right() + 6.0, r.top()), Pos2::new(r.right() + 12.0, r.bottom())), 0.0, grip_colour);
+        fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
+        track_ask = inspector_track_header::show(ui, app, scene, lanes, roll, mode);
 
-            if mode.is_keysounds() {
-                egui::Panel::bottom("inspector-ks-foot").frame(egui::Frame::NONE).show(ui, |ui| {
-                    roll::inspector_footer(ui, app, roll);
-                });
-            }
+        if mode.is_keysounds() {
+            egui::Panel::bottom("inspector-ks-foot").frame(egui::Frame::NONE).show(ui, |ui| {
+                roll::inspector_footer(ui, app, roll);
+            });
+        }
 
-            let inner_style = ui.style().clone();
-            let style = ui.style_mut();
-            style.spacing.scroll = egui::style::ScrollStyle {
-                bar_width: 6.0,
-                bar_inner_margin: 4.0,
-                bar_outer_margin: 1.0,
-                ..egui::style::ScrollStyle::solid()
-            };
-            style.visuals.extreme_bg_color = p.control;
-            style.visuals.widgets.inactive.bg_fill = p.muted;
+        let inner_style = ui.style().clone();
+        let style = ui.style_mut();
+        style.spacing.scroll = egui::style::ScrollStyle { bar_width: 6.0, bar_inner_margin: 4.0, bar_outer_margin: 1.0, ..egui::style::ScrollStyle::solid() };
+        style.visuals.extreme_bg_color = p.control;
+        style.visuals.widgets.inactive.bg_fill = p.muted;
 
-            egui::ScrollArea::vertical()
-                .id_salt("left-inspector-scroll")
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded)
-                .show(ui, |ui| {
-                    ui.set_style(inner_style);
-                    match mode {
-                        inspector::InspectorMode::Keysounds => {
-                            roll::inspector(ui, app, roll, scene.is_some_and(|s| s.snap));
-                        }
-                        inspector::InspectorMode::Hitsounds | inspector::InspectorMode::Drums => {
-                            inspector_ask = inspector_ask.take().or(inspector::show_left(ui, app, scene, lanes, inspector));
-                        }
+        egui::ScrollArea::vertical().id_salt("left-inspector-scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded).show(
+            ui,
+            |ui| {
+                ui.set_style(inner_style);
+                match mode {
+                    inspector::InspectorMode::Keysounds => {
+                        roll::inspector(ui, app, roll, scene.is_some_and(|s| s.snap));
                     }
-                    if map_preview {
-                        inspector_chrome::cubase_section(
-                            ui,
-                            inspector_chrome::SectionHeaderSpec {
-                                id: "map-preview",
-                                title: "Map Preview",
-                                a11y_label: None,
-                                icon: Some("ScanEye"),
-                                default_open: false,
-                                dock: None,
-                            },
-                            None,
-                            |ui| {
-                                if *preview_window {
-                                    ui.label(RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
-                                    if inspector::button(ui, true, "Show it here").clicked() {
-                                        *preview_window = false;
-                                    }
-                                } else {
-                                    preview::show(ui, app, preview, 176.0);
-                                    if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
-                                        *preview_window = true;
-                                    }
+                    inspector::InspectorMode::Hitsounds | inspector::InspectorMode::Drums => {
+                        inspector_ask = inspector_ask.take().or(inspector::show_left(ui, app, scene, lanes, inspector));
+                    }
+                }
+                if map_preview {
+                    inspector_chrome::cubase_section(
+                        ui,
+                        inspector_chrome::SectionHeaderSpec {
+                            id: "map-preview",
+                            title: "Map Preview",
+                            a11y_label: None,
+                            icon: Some("ScanEye"),
+                            default_open: false,
+                            dock: None,
+                        },
+                        None,
+                        |ui| {
+                            if *preview_window {
+                                ui.label(RichText::new("The map preview is in its own window.").color(theme::palette().secondary));
+                                if inspector::button(ui, true, "Show it here").clicked() {
+                                    *preview_window = false;
                                 }
-                            },
-                        );
-                    }
-                });
-        });
-
-    let right_panel = egui::Panel::right("right-zone")
-        .exact_size(RIGHT_ZONE_W)
-        .frame(side(12, 6))
-        .show_collapsible(ui, &mut show_browser, |ui| {
-            let r = ui.max_rect();
-            ui.painter().rect_filled(
-                Rect::from_min_max(Pos2::new(r.left() - 12.0, r.top()), Pos2::new(r.left() - 6.0, r.bottom())),
-                0.0,
-                grip_colour,
-            );
-            let (next_tab, fold) = right_zone_tab_bar(ui, active_tab);
-            if let Some(tab) = next_tab
-                && tab != active_tab
-            {
-                if active_tab == RightZoneTab::Media {
-                    app.cancel_media_preview();
-                    browser.row_focused = false;
+                            } else {
+                                preview::show(ui, app, preview, 176.0);
+                                if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
+                                    *preview_window = true;
+                                }
+                            }
+                        },
+                    );
                 }
-                active_tab = tab;
-                app.update_preferences(|pr| pr.right_zone_tab = tab.id().into());
-                app.save_preferences();
-            }
-            fold_right = fold;
+            },
+        );
+    });
 
-            ui.add_space(4.0);
-            match active_tab {
-                RightZoneTab::Media => browser::show(ui, app, scene, browser),
-                RightZoneTab::History => inspector::show_history_body(ui, app, scene, inspector, keys_mode),
-                RightZoneTab::Bookmarks => inspector::show_bookmarks_body(ui, app, inspector, keys_mode),
-                RightZoneTab::Difficulty => {
-                    inspector_ask = inspector_ask.take().or(inspector::show_difficulty_body(ui, app, scene, inspector, keys_mode));
-                }
+    let right_panel = egui::Panel::right("right-zone").exact_size(RIGHT_ZONE_W).frame(side(12, 6)).show_collapsible(ui, &mut show_browser, |ui| {
+        let r = ui.max_rect();
+        ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.left() - 12.0, r.top()), Pos2::new(r.left() - 6.0, r.bottom())), 0.0, grip_colour);
+        let (next_tab, fold) = right_zone_tab_bar(ui, active_tab);
+        if let Some(tab) = next_tab
+            && tab != active_tab
+        {
+            if active_tab == RightZoneTab::Media {
+                app.cancel_media_preview();
+                browser.row_focused = false;
             }
-        });
+            active_tab = tab;
+            app.update_preferences(|pr| pr.right_zone_tab = tab.id().into());
+            app.save_preferences();
+        }
+        fold_right = fold;
+
+        ui.add_space(4.0);
+        match active_tab {
+            RightZoneTab::Media => browser::show(ui, app, scene, browser),
+            RightZoneTab::History => inspector::show_history_body(ui, app, scene, inspector, keys_mode),
+            RightZoneTab::Bookmarks => inspector::show_bookmarks_body(ui, app, inspector, keys_mode),
+            RightZoneTab::Difficulty => {
+                inspector_ask = inspector_ask.take().or(inspector::show_difficulty_body(ui, app, scene, inspector, keys_mode));
+            }
+        }
+    });
 
     // Commit fold button clicks & collapsible edge flips in one single preference update.
     if fold_left {
@@ -270,10 +228,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     }
 
     ZoneOutcome {
-        rects: ZoneRects {
-            left_inspector: left_panel.map(|r| r.response.rect),
-            right_zone: right_panel.map(|r| r.response.rect),
-        },
+        rects: ZoneRects { left_inspector: left_panel.map(|r| r.response.rect), right_zone: right_panel.map(|r| r.response.rect) },
         inspector_ask,
         track_ask,
     }
@@ -315,10 +270,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
 
     // Right-pinned 24x24 fold button inside the tab strip.
     let fold_w = 24.0;
-    let fold_rect = Rect::from_center_size(
-        Pos2::new(bar_rect.right() - fold_w * 0.5, bar_rect.center().y),
-        vec2(fold_w, 24.0),
-    );
+    let fold_rect = Rect::from_center_size(Pos2::new(bar_rect.right() - fold_w * 0.5, bar_rect.center().y), vec2(fold_w, 24.0));
     let fold_resp = ui.interact(fold_rect, ui.scope_id().with("right-zone-fold"), Sense::click());
     if fold_resp.hovered() {
         ui.painter().rect_filled(fold_rect, CornerRadius::same(4), p.hover);
@@ -347,11 +299,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     let extra_each = (tabs_w - text_sum) / RightZoneTab::ALL.len() as f32;
     let mut x = bar_rect.left();
     for (tab, is_active, g) in galleys {
-        let ideal_w = if extra_each >= 0.0 {
-            g.size().x + extra_each
-        } else {
-            tabs_w * (g.size().x / text_sum.max(1.0))
-        };
+        let ideal_w = if extra_each >= 0.0 { g.size().x + extra_each } else { tabs_w * (g.size().x / text_sum.max(1.0)) };
         let w = ideal_w.min((tabs_right - x).max(0.0));
         let tab_rect = Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom()));
         let resp = ui.interact(tab_rect, ui.scope_id().with(("right-zone-tab", tab.id())), Sense::click());
@@ -363,10 +311,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
         let gy = tab_rect.center().y - g.size().y * 0.5;
         ui.painter().galley(Pos2::new(gx, gy), g, text_color);
         if is_active {
-            let line = Rect::from_min_max(
-                Pos2::new(tab_rect.left() + 3.0, bar_rect.bottom() - 2.0),
-                Pos2::new(tab_rect.right() - 3.0, bar_rect.bottom()),
-            );
+            let line = Rect::from_min_max(Pos2::new(tab_rect.left() + 3.0, bar_rect.bottom() - 2.0), Pos2::new(tab_rect.right() - 3.0, bar_rect.bottom()));
             ui.painter().rect_filled(line, CornerRadius::same(1), p.accent);
         }
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, is_active, tab.label()));

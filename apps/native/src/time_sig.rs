@@ -26,7 +26,9 @@ pub fn parse(text: &str) -> Result<Vec<EditorTimeSignature>, &'static str> {
         .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| match line(l) {
-            Some((bar, numerator, denominator)) if (1..=4_294_967_295).contains(&bar) && (1..=32).contains(&numerator) && [1, 2, 4, 8, 16].contains(&denominator) => {
+            Some((bar, numerator, denominator))
+                if (1..=4_294_967_295).contains(&bar) && (1..=32).contains(&numerator) && [1, 2, 4, 8, 16].contains(&denominator) =>
+            {
                 Ok(EditorTimeSignature { bar: bar as u32, numerator: numerator as u32, denominator: denominator as u32 })
             }
             _ => Err(RULE),
@@ -91,7 +93,11 @@ impl TimeSignatures {
                 Err(rule) => self.error = rule.into(),
                 Ok(value) => {
                     self.open = false;
-                    let result = if app.document().is_some_and(|d| d.path == self.map) { app.set_time_signatures(value) } else { Err("The open difficulty changed. Reopen Time signatures to try again.".into()) };
+                    let result = if app.document().is_some_and(|d| d.path == self.map) {
+                        app.set_time_signatures(value)
+                    } else {
+                        Err("The open difficulty changed. Reopen Time signatures to try again.".into())
+                    };
                     if let Err(error) = result {
                         app.set_error(Some(error));
                     }

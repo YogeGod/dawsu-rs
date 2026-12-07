@@ -1,6 +1,10 @@
 //! Restores editable gains after a Save that encoded them in native fields or a mix.
 use super::{Document, sample_path};
-use crate::{mixes::StagedMix, pending::{Pending, listing}, project::{lane_identity, lane_key}};
+use crate::{
+    mixes::StagedMix,
+    pending::{Pending, listing},
+    project::{lane_identity, lane_key},
+};
 use dawsu_foundation::{SampleIdentity, digest::sha256_hex};
 use dawsu_hitsounding::{Decompiled, Hitsounds, Moment, MomentId, Place, decompile};
 use dawsu_osu_format::{LineId, OsuFile};
@@ -39,7 +43,8 @@ pub(super) struct Recovery {
 
 impl Recovery {
     fn for_digest(&self, digest: &str) -> Option<&Revision> {
-        self.pending.as_ref()
+        self.pending
+            .as_ref()
             .filter(|revision| revision.map_digest == digest && self.before.as_deref() != Some(digest))
             .or_else(|| self.current.as_ref().filter(|revision| revision.map_digest == digest))
     }
@@ -90,8 +95,7 @@ struct Assets<'a> {
 
 impl<'a> Assets<'a> {
     fn new(root: &'a Path, pending: &'a Pending, defaults: &'a Path, staged: &'a [StagedMix]) -> Self {
-        Self { root, pending, defaults, default_files: crate::pending::sample_folder(defaults), staged,
-            digests: BTreeMap::new() }
+        Self { root, pending, defaults, default_files: crate::pending::sample_folder(defaults), staged, digests: BTreeMap::new() }
     }
 
     fn voice(&mut self, hits: &Hitsounds, sample: &SampleIdentity, volume: i32) -> Result<Voice, String> {
@@ -167,9 +171,7 @@ impl Captured {
     }
 
     fn hs_group_has_differing(hits: &Hitsounds, group_indices: &[usize]) -> bool {
-        group_indices
-            .iter()
-            .any(|&idx| Self::has_differing_hit_volumes(hits.moment(MomentId(idx))))
+        group_indices.iter().any(|&idx| Self::has_differing_hit_volumes(hits.moment(MomentId(idx))))
     }
 
     /// Checks before compile whether HS-mode `Place::NoObject` groups would require gain recovery
@@ -182,10 +184,7 @@ impl Captured {
                 groups.entry(time).or_default().push(i);
             }
         }
-        groups.into_values().any(|indices| {
-            Self::hs_group_has_differing(hits, &indices)
-                && Self::hs_group_gains(hits, &indices).is_some()
-        })
+        groups.into_values().any(|indices| Self::hs_group_has_differing(hits, &indices) && Self::hs_group_gains(hits, &indices).is_some())
     }
 
     pub(super) fn read_with_hs(
@@ -218,18 +217,11 @@ impl Captured {
                 continue;
             };
             let has_differing = Self::hs_group_has_differing(hits, &group_indices);
-            let has_mixed_placement =
-                group_indices.iter().any(|idx| placed.contains(idx)) && mixed.contains(&location);
+            let has_mixed_placement = group_indices.iter().any(|idx| placed.contains(idx)) && mixed.contains(&location);
             if has_differing || has_mixed_placement {
-                let default_volume = if group_indices.len() == 1 {
-                    hits.moment(MomentId(group_indices[0])).volume()
-                } else {
-                    grouped.values().copied().max().unwrap_or(100)
-                };
-                let group_voices = grouped
-                    .into_iter()
-                    .map(|(sample, volume)| assets.voice(hits, &sample, volume))
-                    .collect::<Result<Vec<_>, String>>()?;
+                let default_volume =
+                    if group_indices.len() == 1 { hits.moment(MomentId(group_indices[0])).volume() } else { grouped.values().copied().max().unwrap_or(100) };
+                let group_voices = grouped.into_iter().map(|(sample, volume)| assets.voice(hits, &sample, volume)).collect::<Result<Vec<_>, String>>()?;
                 voices.insert(location, (default_volume, group_voices));
             }
         }
@@ -240,9 +232,7 @@ impl Captured {
         !self.voices.is_empty()
     }
 
-    pub(super) fn revision(
-        self, input: &RevisionInput<'_>, cancel: &dyn Fn() -> bool,
-    ) -> Result<Revision, String> {
+    pub(super) fn revision(self, input: &RevisionInput<'_>, cancel: &dyn Fn() -> bool) -> Result<Revision, String> {
         let RevisionInput { hits, file, root, pending, defaults, staged, hs_circles } = *input;
         let map_digest = sha256_hex(&file.to_bytes());
         if self.voices.is_empty() {
@@ -268,8 +258,12 @@ impl Captured {
             }
             let object = *ordinal.get(&object).ok_or("Saved hit has no object ordinal")?;
             moments.push(AuthoredMoment {
-                object, node, time_bits: moment.time().ms().to_bits(), default_volume: *default_volume,
-                sources: sources.clone(), output: assets.voices(&decoded, moment)?,
+                object,
+                node,
+                time_bits: moment.time().ms().to_bits(),
+                default_volume: *default_volume,
+                sources: sources.clone(),
+                output: assets.voices(&decoded, moment)?,
             });
         }
         if moments.len() != self.voices.len() {
@@ -296,16 +290,16 @@ pub(super) fn mixed_locations(file: &OsuFile, root: &Path, pending: &Pending, st
         SampleIdentity::File(name) => names.contains(name),
         _ => decoded.lane(lane).is_some_and(|lane| matches!(&lane.source, dawsu_hitsounding::LaneSource::File(name) if names.contains(name))),
     };
-    Ok(decoded.moments().iter().filter(|moment| moment.hits().any(plays_staged))
-        .filter_map(|moment| location(moment.place())).collect())
+    Ok(decoded.moments().iter().filter(|moment| moment.hits().any(plays_staged)).filter_map(|moment| location(moment.place())).collect())
 }
 
 pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &Path) -> Result<(), String> {
     let digest = sha256_hex(document.file.original_bytes());
     let revision = match recovery.for_digest(&digest) {
         Some(revision) => revision,
-        None if recovery.current.iter().chain(recovery.pending.iter()).any(|r| !r.moments.is_empty()) =>
-            return Err("The difficulty changed outside dawsu!".into()),
+        None if recovery.current.iter().chain(recovery.pending.iter()).any(|r| !r.moments.is_empty()) => {
+            return Err("The difficulty changed outside dawsu!".into());
+        }
         None => return Ok(()),
     };
     if revision.moments.is_empty() {
@@ -314,8 +308,8 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
     let objects = document.file.hit_objects();
     let root = document.path.parent().ok_or("Missing mapset folder")?;
     let original = document.composer.hitsounds();
-    let by_location: BTreeMap<_, _> = original.moments().iter().enumerate()
-        .filter_map(|(index, moment)| Some((location(moment.place())?, MomentId(index)))).collect();
+    let by_location: BTreeMap<_, _> =
+        original.moments().iter().enumerate().filter_map(|(index, moment)| Some((location(moment.place())?, MomentId(index)))).collect();
     let mut restored = original.clone();
     let mut output_assets = Assets::new(root, &document.pending, defaults, &[]);
     let mut source_assets = Assets::new(root, &document.pending, defaults, &[]);
@@ -324,15 +318,17 @@ pub(super) fn restore(document: &mut Document, recovery: &Recovery, defaults: &P
         let object = objects.get(saved.object).ok_or("Saved hit object is missing")?;
         let id = *by_location.get(&(object.line(), saved.node)).ok_or("Saved hit point is missing")?;
         let moment = original.moment(id);
-        if moment.time().ms().to_bits() != saved.time_bits
-            || output_assets.voices(original, moment)? != saved.output
-        {
+        if moment.time().ms().to_bits() != saved.time_bits || output_assets.voices(original, moment)? != saved.output {
             return Err("A rendered sample or its hit point changed".into());
         }
-        let sources = saved.sources.iter().map(|voice| {
-            let lane = lane_identity(&voice.lane).ok_or("Invalid stored sample identity")?;
-            Ok((lane, voice.volume))
-        }).collect::<Result<Vec<_>, String>>()?;
+        let sources = saved
+            .sources
+            .iter()
+            .map(|voice| {
+                let lane = lane_identity(&voice.lane).ok_or("Invalid stored sample identity")?;
+                Ok((lane, voice.volume))
+            })
+            .collect::<Result<Vec<_>, String>>()?;
         restored.restore_moment_hits(id, saved.default_volume, sources);
         if source_assets.voices(&restored, restored.moment(id))? != saved.sources {
             return Err("An original sample changed".into());

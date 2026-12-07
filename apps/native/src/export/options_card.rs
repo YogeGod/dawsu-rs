@@ -58,13 +58,9 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
                 truncated_pill(ui, source_name, (inner - 180.0).max(120.0), p.selected, Stroke::NONE, p.text, source_name);
                 ui.label(RichText::new("Source").size(12.0).color(p.muted));
                 ui.label(
-                    RichText::new(format!(
-                        "{lanes} {} · {hits} {}",
-                        if lanes == 1 { "lane" } else { "lanes" },
-                        if hits == 1 { "hit" } else { "hits" }
-                    ))
-                    .size(11.5)
-                    .color(p.muted),
+                    RichText::new(format!("{lanes} {} · {hits} {}", if lanes == 1 { "lane" } else { "lanes" }, if hits == 1 { "hit" } else { "hits" }))
+                        .size(11.5)
+                        .color(p.muted),
                 );
             });
 
@@ -83,26 +79,17 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
             // Format & destination row.
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
-                egui::ComboBox::from_id_salt("export-mix-format")
-                    .width(120.0)
-                    .selected_text(mix_format_label(c.mix_format))
-                    .show_ui(ui, |ui| {
-                        for format in [MixFormat::Wav16, MixFormat::Wav32f, MixFormat::OggVorbis] {
-                            ui.selectable_value(&mut c.mix_format, format, mix_format_label(format));
-                        }
-                    });
-                egui::ComboBox::from_id_salt("export-write-mode")
-                    .width(142.0)
-                    .selected_text(write_mode_label(c.write_mode))
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut c.write_mode, ExportWriteMode::Direct, write_mode_label(ExportWriteMode::Direct));
-                        ui.selectable_value(&mut c.write_mode, ExportWriteMode::HitsoundOnly, write_mode_label(ExportWriteMode::HitsoundOnly));
-                    });
+                egui::ComboBox::from_id_salt("export-mix-format").width(120.0).selected_text(mix_format_label(c.mix_format)).show_ui(ui, |ui| {
+                    for format in [MixFormat::Wav16, MixFormat::Wav32f, MixFormat::OggVorbis] {
+                        ui.selectable_value(&mut c.mix_format, format, mix_format_label(format));
+                    }
+                });
+                egui::ComboBox::from_id_salt("export-write-mode").width(142.0).selected_text(write_mode_label(c.write_mode)).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut c.write_mode, ExportWriteMode::Direct, write_mode_label(ExportWriteMode::Direct));
+                    ui.selectable_value(&mut c.write_mode, ExportWriteMode::HitsoundOnly, write_mode_label(ExportWriteMode::HitsoundOnly));
+                });
                 if c.write_mode == ExportWriteMode::HitsoundOnly {
-                    let tip = c
-                        .hitsound_only_dir
-                        .as_ref()
-                        .map_or_else(|| format!("Default: {folder}"), |d| crate::prompts::display_path(&d.to_string_lossy()));
+                    let tip = c.hitsound_only_dir.as_ref().map_or_else(|| format!("Default: {folder}"), |d| crate::prompts::display_path(&d.to_string_lossy()));
                     let btn = if c.hitsound_only_dir.is_some() { "Change folder…" } else { "Choose folder…" };
                     if ui.small_button(btn).on_hover_text(tip).clicked()
                         && let Some(folder) = rfd::FileDialog::new().set_title("Hitsound-only folder").pick_folder()
@@ -140,12 +127,9 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
             });
 
             if c.slider_end_mute.enabled {
-                egui::Frame::new()
-                    .fill(p.panel)
-                    .stroke(Stroke::new(1.0, p.border))
-                    .corner_radius(6)
-                    .inner_margin(egui::Margin::symmetric(10, 8))
-                    .show(ui, |ui| {
+                egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 8)).show(
+                    ui,
+                    |ui| {
                         let sub_w = (inner - 20.0).max(140.0);
                         ui.set_width(sub_w);
                         ui.set_max_width(sub_w);
@@ -153,42 +137,43 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
                             ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
                             ui.label("Min length");
                             ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
-                            egui::ComboBox::from_id_salt("export-mute-snap")
-                                .width(136.0)
-                                .selected_text(divisor_preset(&c.slider_end_mute.divisors))
-                                .show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt("export-mute-snap").width(136.0).selected_text(divisor_preset(&c.slider_end_mute.divisors)).show_ui(
+                                ui,
+                                |ui| {
                                     for (name, divisors) in DIVISOR_PRESETS {
                                         if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
                                             c.slider_end_mute.divisors = divisors.to_vec();
                                         }
                                     }
-                                });
+                                },
+                            );
                             ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "Spinner ends");
                             ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only unmatched ends");
                             ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
                         });
-                    });
+                    },
+                );
             }
 
-            egui::CollapsingHeader::new(RichText::new("Advanced output options").size(12.0).color(p.secondary))
-                .id_salt("export-advanced-opts")
-                .show(ui, |ui| {
+            egui::CollapsingHeader::new(RichText::new("Advanced output options").size(12.0).color(p.secondary)).id_salt("export-advanced-opts").show(
+                ui,
+                |ui| {
                     ui.set_max_width((inner - 12.0).max(140.0));
                     egui::Grid::new("export-adv-grid").num_columns(2).spacing(vec2(10.0, 6.0)).show(ui, |ui| {
                         ui.label(RichText::new("Single samples").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-single-fmt")
-                            .width(164.0)
-                            .selected_text(single_format_label(c.single_format))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut c.single_format, SingleSampleFormat::Source, single_format_label(SingleSampleFormat::Source));
-                                ui.selectable_value(&mut c.single_format, SingleSampleFormat::MatchMixFormat, single_format_label(SingleSampleFormat::MatchMixFormat));
-                            });
+                        egui::ComboBox::from_id_salt("export-single-fmt").width(164.0).selected_text(single_format_label(c.single_format)).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut c.single_format, SingleSampleFormat::Source, single_format_label(SingleSampleFormat::Source));
+                            ui.selectable_value(
+                                &mut c.single_format,
+                                SingleSampleFormat::MatchMixFormat,
+                                single_format_label(SingleSampleFormat::MatchMixFormat),
+                            );
+                        });
                         ui.end_row();
                         ui.label(RichText::new("Addition-only normal").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-addition-only")
-                            .width(164.0)
-                            .selected_text(addition_only_label(c.addition_only_normal))
-                            .show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt("export-addition-only").width(164.0).selected_text(addition_only_label(c.addition_only_normal)).show_ui(
+                            ui,
+                            |ui| {
                                 for policy in [
                                     AdditionOnlyNormal::Difficulty,
                                     AdditionOnlyNormal::AdditionsSet,
@@ -199,16 +184,14 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
                                 ] {
                                     ui.selectable_value(&mut c.addition_only_normal, policy, addition_only_label(policy));
                                 }
-                            });
+                            },
+                        );
                         ui.end_row();
                         ui.label(RichText::new("Slider ticks").small().color(p.secondary));
-                        egui::ComboBox::from_id_salt("export-tick-policy")
-                            .width(164.0)
-                            .selected_text(tick_policy_label(c.tick_policy))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut c.tick_policy, TickPolicy::Ignore, tick_policy_label(TickPolicy::Ignore));
-                                ui.selectable_value(&mut c.tick_policy, TickPolicy::Render, tick_policy_label(TickPolicy::Render));
-                            });
+                        egui::ComboBox::from_id_salt("export-tick-policy").width(164.0).selected_text(tick_policy_label(c.tick_policy)).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut c.tick_policy, TickPolicy::Ignore, tick_policy_label(TickPolicy::Ignore));
+                            ui.selectable_value(&mut c.tick_policy, TickPolicy::Render, tick_policy_label(TickPolicy::Render));
+                        });
                         ui.end_row();
                     });
                     ui.horizontal_wrapped(|ui| {
@@ -218,6 +201,7 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
                         ui.checkbox(&mut c.take_over_samples, "Archive unused mapper samples (backed up)");
                         ui.checkbox(&mut c.apply_volume_envelope, "Apply volume envelope");
                     });
-                });
+                },
+            );
         });
 }

@@ -4,7 +4,7 @@
 
 use crate::lazer::samples::LegacySample;
 use crate::rules::{self, Plays};
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound, SongTime};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
 use dawsu_osu_format::LineId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,11 +41,15 @@ impl Lane {
     pub fn plays_as(&self) -> SampleIdentity {
         match (&self.source, &self.identity) {
             (LaneSource::File(name), _) => SampleIdentity::File(name.clone()),
-            (LaneSource::Skin, SampleIdentity::Standard { set, sound, .. }) => SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) },
+            (LaneSource::Skin, SampleIdentity::Standard { set, sound, .. }) => {
+                SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) }
+            }
             // A map's own sample file that is not in the folder: after the file's names, lazer's
             // lookup names go on to the normal hitnormal (ConvertHitObjectParser.cs:691 and
             // :696-700 at 131fe72), which the skin answers (hitsound rules R13).
-            (LaneSource::Skin, SampleIdentity::File(_)) => SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) },
+            (LaneSource::Skin, SampleIdentity::File(_)) => {
+                SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) }
+            }
         }
     }
 }
@@ -55,7 +59,10 @@ impl Lane {
 pub enum Place {
     Circle(ObjectId),
     /// A slider's head (node 0), a repeat, or its tail (the last node).
-    SliderNode { object: ObjectId, node: usize },
+    SliderNode {
+        object: ObjectId,
+        node: usize,
+    },
     SpinnerEnd(ObjectId),
     /// Hits that have no object in the map (Responsibility 5).
     NoObject,
@@ -114,15 +121,7 @@ struct MomentBaseline {
 
 impl Moment {
     fn new(time: SongTime, place: Place, volume: i32, hits: BTreeSet<SampleIdentity>) -> Self {
-        Self(std::sync::Arc::new(MomentData {
-            time,
-            place,
-            volume,
-            hits,
-            hit_volumes: BTreeMap::new(),
-            hit_colors: BTreeMap::new(),
-            baseline: None,
-        }))
+        Self(std::sync::Arc::new(MomentData { time, place, volume, hits, hit_volumes: BTreeMap::new(), hit_colors: BTreeMap::new(), baseline: None }))
     }
 
     #[cfg(test)]
@@ -137,11 +136,7 @@ impl Moment {
     }
 
     fn remember_baseline(&mut self) {
-        let baseline = MomentBaseline {
-            hits: self.0.hits.clone(),
-            volume: self.0.volume,
-            hit_volumes: self.0.hit_volumes.clone(),
-        };
+        let baseline = MomentBaseline { hits: self.0.hits.clone(), volume: self.0.volume, hit_volumes: self.0.hit_volumes.clone() };
         self.baseline = Some(baseline);
     }
 
@@ -195,9 +190,7 @@ impl Moment {
 
     fn move_volume_from(&mut self, from: i32, volume: i32) {
         let change = volume - from;
-        let gains: Vec<_> = self.hit_volumes.iter()
-            .map(|(lane, gain)| (lane.clone(), (gain + change).clamp(0, 100)))
-            .collect();
+        let gains: Vec<_> = self.hit_volumes.iter().map(|(lane, gain)| (lane.clone(), (gain + change).clamp(0, 100))).collect();
         self.set_volume(volume);
         for (lane, gain) in gains {
             self.set_hit_volume(&lane, gain);
@@ -213,9 +206,7 @@ impl Moment {
     /// True when an edit changed the hits or gains since loading this moment.
     pub fn is_changed(&self) -> bool {
         match &self.baseline {
-            Some(baseline) => {
-                baseline.hits != self.hits || baseline.volume != self.volume || baseline.hit_volumes != self.hit_volumes
-            }
+            Some(baseline) => baseline.hits != self.hits || baseline.volume != self.volume || baseline.hit_volumes != self.hit_volumes,
             None => !self.hits.is_empty(),
         }
     }
@@ -404,10 +395,8 @@ impl Hitsounds {
     /// A saved hide only applies to empty lanes. Hits in the map may have come back by discarding
     /// an edit or from another mapper's changes.
     pub fn restore_hidden_lanes(&mut self, lanes: impl IntoIterator<Item = SampleIdentity>) {
-        let occupied: BTreeSet<_> = self.moments.iter().flat_map(Moment::hits)
-            .map(|lane| self.visibility_key(lane)).collect();
-        self.hidden_lanes = lanes.into_iter().map(|lane| self.visibility_key(&lane))
-            .filter(|slot| !occupied.contains(slot)).collect();
+        let occupied: BTreeSet<_> = self.moments.iter().flat_map(Moment::hits).map(|lane| self.visibility_key(lane)).collect();
+        self.hidden_lanes = lanes.into_iter().map(|lane| self.visibility_key(&lane)).filter(|slot| !occupied.contains(slot)).collect();
     }
 
     /// Bindings from a sample's backing lane to its original logical slot.
@@ -471,7 +460,13 @@ impl Hitsounds {
         }
         let id = self.placements.iter().map(|p| p.id).max().map_or(1, |id| id + 1);
         self.placements.push(crate::sound_sets::SoundSetPlacement {
-            id, set_id: set_id.to_owned(), set_digest: set_digest.to_owned(), accepted_digest: None, moment, gain, applied,
+            id,
+            set_id: set_id.to_owned(),
+            set_digest: set_digest.to_owned(),
+            accepted_digest: None,
+            moment,
+            gain,
+            applied,
         });
         Some(id)
     }
@@ -485,8 +480,11 @@ impl Hitsounds {
 
     /// The lanes the live placements on a moment added; another set's placement leaves them alone.
     pub fn placed_lanes(&self, moment: MomentId) -> BTreeSet<SampleIdentity> {
-        self.placements.iter().filter(|p| p.moment == moment && self.is_placement_live(p))
-            .flat_map(|p| p.applied.iter().filter(|a| a.added).map(|a| a.lane.clone())).collect()
+        self.placements
+            .iter()
+            .filter(|p| p.moment == moment && self.is_placement_live(p))
+            .flat_map(|p| p.applied.iter().filter(|a| a.added).map(|a| a.lane.clone()))
+            .collect()
     }
 
     /// Removes a placement's link; its hits stay.
@@ -517,10 +515,14 @@ impl Hitsounds {
         let moment = placement.moment;
         let edited: Vec<bool> = placement.applied.iter().map(|a| self.is_member_edited(&placement, a)).collect();
         // This placement's own hitnormals that still play as placed: an update may replace them.
-        let replaceable: BTreeSet<SampleIdentity> = placement.applied.iter().zip(&edited)
-            .filter(|(a, edited)| a.added && !**edited && is_hitnormal(&a.lane)).map(|(a, _)| a.lane.clone()).collect();
-        let others: BTreeSet<SampleIdentity> = self.placements.iter().filter(|p| p.id != id && p.moment == moment && self.is_placement_live(p))
-            .flat_map(|p| p.applied.iter().filter(|a| a.added).map(|a| a.lane.clone())).collect();
+        let replaceable: BTreeSet<SampleIdentity> =
+            placement.applied.iter().zip(&edited).filter(|(a, edited)| a.added && !**edited && is_hitnormal(&a.lane)).map(|(a, _)| a.lane.clone()).collect();
+        let others: BTreeSet<SampleIdentity> = self
+            .placements
+            .iter()
+            .filter(|p| p.id != id && p.moment == moment && self.is_placement_live(p))
+            .flat_map(|p| p.applied.iter().filter(|a| a.added).map(|a| a.lane.clone()))
+            .collect();
         let kept_own = self.moments[moment.0].hits().any(|lane| is_hitnormal(lane) && !replaceable.contains(lane) && !others.contains(lane));
         let is_member = |member: &str| placement.applied.iter().any(|a| a.member_id == member && is_hitnormal(&a.lane));
         // A new hitnormal member is left out while the mapper's own hitnormal is there.
@@ -633,9 +635,8 @@ impl Hitsounds {
         self.folder_files.extend_from_slice(names);
         self.folder_files.sort();
         self.folder_files.dedup();
-        let identities: BTreeSet<_> = names.iter().map(|name| {
-            rules::read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.clone()))
-        }).collect();
+        let identities: BTreeSet<_> =
+            names.iter().map(|name| rules::read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.clone()))).collect();
         for lane in &mut self.lanes {
             let matched_filename = match &lane.identity {
                 SampleIdentity::File(file) => dawsu_osu_format::find_case_insensitive(names, file).is_some(),
@@ -705,12 +706,7 @@ impl Hitsounds {
     }
 
     /// Restores the editable hit state certified against the decoded object's saved representation.
-    pub fn restore_moment_hits(
-        &mut self,
-        id: MomentId,
-        default_volume: i32,
-        hits: impl IntoIterator<Item = (SampleIdentity, i32)>,
-    ) {
+    pub fn restore_moment_hits(&mut self, id: MomentId, default_volume: i32, hits: impl IntoIterator<Item = (SampleIdentity, i32)>) {
         let moment = &mut self.moments[id.0];
         moment.hits.clear();
         moment.set_volume(default_volume);
@@ -865,11 +861,7 @@ mod cow_tests {
     use dawsu_foundation::CustomIndex;
 
     fn lane(sound: Hitsound) -> SampleIdentity {
-        SampleIdentity::Standard {
-            set: SampleSet::Normal,
-            sound: Sound::Hit(sound),
-            index: CustomIndex::new(0),
-        }
+        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
     }
 
     fn make_dense_hitsounds(count: usize) -> Hitsounds {
@@ -899,16 +891,10 @@ mod cow_tests {
         let mut edited = original.clone();
         edited.add_hit(MomentId(42), clap.clone());
 
-        assert!(
-            !original.moments()[42].shares_allocation(&edited.moments()[42]),
-            "edited moment must detach via copy-on-write"
-        );
+        assert!(!original.moments()[42].shares_allocation(&edited.moments()[42]), "edited moment must detach via copy-on-write");
         for i in 0..256 {
             if i != 42 {
-                assert!(
-                    original.moments()[i].shares_allocation(&edited.moments()[i]),
-                    "untouched moment {i} must keep sharing Arc allocation"
-                );
+                assert!(original.moments()[i].shares_allocation(&edited.moments()[i]), "untouched moment {i} must keep sharing Arc allocation");
             }
         }
 

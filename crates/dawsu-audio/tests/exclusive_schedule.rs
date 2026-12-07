@@ -15,10 +15,7 @@
 //! is 8 kHz, so one frame is exactly 0.125 ms and the reloaded harness reaches the reload
 //! position with no floating-point drift against the oracle's seek.
 
-use dawsu_audio::{
-    AudioClip, FxStripSpec, MixerFxGraph, RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS,
-    STRIP_MASTER, STRIP_SONG, ScheduledSound,
-};
+use dawsu_audio::{AudioClip, FxStripSpec, MixerFxGraph, RtBenchHarness, STRIP_DRY, STRIP_HITSOUNDS, STRIP_MASTER, STRIP_SONG, ScheduledSound};
 use std::sync::Arc;
 
 /// Which mixer render path a harness uses.
@@ -33,11 +30,7 @@ enum RenderPath {
 fn new_harness(path: RenderPath) -> RtBenchHarness {
     let mut harness = RtBenchHarness::new(RATE, CHANNELS);
     if let RenderPath::FxGraph = path {
-        let strip = |id, outputs| FxStripSpec {
-            id,
-            inserts: vec![],
-            outputs,
-        };
+        let strip = |id, outputs| FxStripSpec { id, inserts: vec![], outputs };
         let graph = MixerFxGraph::new(
             RATE,
             vec![
@@ -59,11 +52,7 @@ const FRAMES_PER_MS: usize = RATE as usize / 1000;
 const TOLERANCE: f32 = 1e-6;
 
 fn mono_clip(frames: usize, value: impl Fn(usize) -> f32) -> Arc<AudioClip> {
-    Arc::new(AudioClip {
-        samples: (0..frames).map(value).collect(),
-        channels: 1,
-        sample_rate: RATE,
-    })
+    Arc::new(AudioClip { samples: (0..frames).map(value).collect(), channels: 1, sample_rate: RATE })
 }
 
 /// A long, steady cue clip for schedule A: easy to tell apart from B's ramps.
@@ -78,13 +67,7 @@ fn ramp_clip(ms: usize, scale: f32) -> Arc<AudioClip> {
 }
 
 fn cue(at_ms: f64, clip: Arc<AudioClip>) -> ScheduledSound {
-    ScheduledSound {
-        at_ms,
-        end_ms: None,
-        clip,
-        gain: 1.0,
-        strip_id: 0,
-    }
+    ScheduledSound { at_ms, end_ms: None, clip, gain: 1.0, strip_id: 0 }
 }
 
 fn fill_ms(harness: &mut RtBenchHarness, ms: usize) -> Vec<f32> {
@@ -116,13 +99,7 @@ fn play_a_then_load_b(
 }
 
 /// The oracle: a fresh harness that only ever had schedule B, at the same position.
-fn b_only(
-    path: RenderPath,
-    b_song: Option<Arc<AudioClip>>,
-    b_cues: Vec<ScheduledSound>,
-    position_ms: usize,
-    after_ms: usize,
-) -> Vec<f32> {
+fn b_only(path: RenderPath, b_song: Option<Arc<AudioClip>>, b_cues: Vec<ScheduledSound>, position_ms: usize, after_ms: usize) -> Vec<f32> {
     let mut harness = new_harness(path);
     let load_b = harness.prepare_load(b_song, b_cues, 1.0);
     harness.push_prepared_load(load_b);
@@ -134,11 +111,7 @@ fn b_only(
 fn assert_matches_oracle(path: RenderPath, actual: &[f32], oracle: &[f32]) {
     assert_eq!(actual.len(), oracle.len());
     for (i, (a, b)) in actual.iter().zip(oracle).enumerate() {
-        assert!(
-            (a - b).abs() <= TOLERANCE,
-            "{path:?} sample {i} (frame {}): reloaded {a} != B-only {b}",
-            i / CHANNELS
-        );
+        assert!((a - b).abs() <= TOLERANCE, "{path:?} sample {i} (frame {}): reloaded {a} != B-only {b}", i / CHANNELS);
     }
 }
 
@@ -188,11 +161,7 @@ fn reload_mid_cue_rebuilds_only_new_overlapping_cues_through_fx_graph() {
 fn check_reload_mid_cue_rebuilds(path: RenderPath) {
     // A's two short cues move its cue cursor past B's ringing cue index, so a stale cursor
     // would skip that cue: only a rebuild from B's own list brings it back.
-    let a_cues = vec![
-        cue(0.0, steady_clip(1_000, 0.4)),
-        cue(2.0, steady_clip(1, 0.1)),
-        cue(5.0, steady_clip(1, 0.1)),
-    ];
+    let a_cues = vec![cue(0.0, steady_clip(1_000, 0.4)), cue(2.0, steady_clip(1, 0.1)), cue(5.0, steady_clip(1, 0.1))];
     let b_ringing = ramp_clip(100, 0.5);
     let b_cues = vec![
         // Started and finished before the reload position: must not come back.
@@ -211,10 +180,7 @@ fn check_reload_mid_cue_rebuilds(path: RenderPath) {
     // not A's steady level, not the finished short cue, not a sum.
     let expected = b_ringing.samples[6 * FRAMES_PER_MS];
     for (channel, sample) in after[..CHANNELS].iter().enumerate() {
-        assert!(
-            (sample - expected).abs() <= TOLERANCE,
-            "{path:?} channel {channel}: {sample} != rebuilt B cue {expected}"
-        );
+        assert!((sample - expected).abs() <= TOLERANCE, "{path:?} channel {channel}: {sample} != rebuilt B cue {expected}");
     }
 }
 

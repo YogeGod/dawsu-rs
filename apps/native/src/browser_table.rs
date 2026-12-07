@@ -45,11 +45,7 @@ pub struct TableState<'a> {
 
 /// Formats milliseconds compactly for table cells and preview readouts (e.g. `0.42s`, `1.25s`).
 pub fn format_compact_duration(ms: f64) -> String {
-    let secs = if ms.is_finite() && ms > 0.0 {
-        ms / 1000.0
-    } else {
-        0.0
-    };
+    let secs = if ms.is_finite() && ms > 0.0 { ms / 1000.0 } else { 0.0 };
     if secs >= 100.0 {
         format!("{secs:.0}s")
     } else if secs >= 10.0 {
@@ -60,13 +56,7 @@ pub fn format_compact_duration(ms: f64) -> String {
 }
 
 /// Renders sticky `Name | Folder | Length` column headers + virtualized result rows.
-pub fn show(
-    ui: &mut egui::Ui,
-    rows: &[TableRow<'_>],
-    query: &mut MediaQuery,
-    max_height: f32,
-    state: TableState<'_>,
-) -> Option<TableEvent> {
+pub fn show(ui: &mut egui::Ui, rows: &[TableRow<'_>], query: &mut MediaQuery, max_height: f32, state: TableState<'_>) -> Option<TableEvent> {
     let p = crate::theme::palette();
     let table_id = ui.scope_id();
     let mut event = None;
@@ -77,47 +67,19 @@ pub fn show(
     ui.horizontal(|ui| {
         ui.set_height(22.0);
         ui.spacing_mut().item_spacing.x = 4.0;
-        header_cell(
-            ui,
-            "Name",
-            name_w,
-            egui::Align::LEFT,
-            SortColumn::Name,
-            query,
-        );
-        header_cell(
-            ui,
-            "Folder",
-            FOLDER_COL_W,
-            egui::Align::LEFT,
-            SortColumn::Folder,
-            query,
-        );
-        header_cell(
-            ui,
-            "Length",
-            LENGTH_COL_W,
-            egui::Align::RIGHT,
-            SortColumn::Length,
-            query,
-        );
+        header_cell(ui, "Name", name_w, egui::Align::LEFT, SortColumn::Name, query);
+        header_cell(ui, "Folder", FOLDER_COL_W, egui::Align::LEFT, SortColumn::Folder, query);
+        header_cell(ui, "Length", LENGTH_COL_W, egui::Align::RIGHT, SortColumn::Length, query);
     });
     let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 1.0), Sense::hover());
     ui.painter().rect_filled(sep_rect, 0.0, p.border);
     ui.add_space(2.0);
 
     let list_h = (max_height - 26.0).max(56.0);
-    let effective_vh = if *state.viewport_h > ROW_HEIGHT {
-        (*state.viewport_h).min(list_h)
-    } else {
-        list_h
-    };
+    let effective_vh = if *state.viewport_h > ROW_HEIGHT { (*state.viewport_h).min(list_h) } else { list_h };
     let (space_pressed, enter_pressed) = ui.input(|i| {
         let plain = !(i.modifiers.ctrl || i.modifiers.alt || i.modifiers.shift || i.modifiers.command);
-        (
-            plain && i.key_pressed(egui::Key::Space),
-            plain && i.key_pressed(egui::Key::Enter),
-        )
+        (plain && i.key_pressed(egui::Key::Space), plain && i.key_pressed(egui::Key::Enter))
     });
 
     // Clamp scroll offset upfront when keyboard navigation moves outside the current viewport so
@@ -133,10 +95,7 @@ pub fn show(
     }
 
     let mut focused: Option<usize> = None;
-    let mut scroll = egui::ScrollArea::vertical()
-        .id_salt("media-pool-table")
-        .max_height(list_h)
-        .auto_shrink([false, false]);
+    let mut scroll = egui::ScrollArea::vertical().id_salt("media-pool-table").max_height(list_h).auto_shrink([false, false]);
     if state.focus_next.is_some() {
         scroll = scroll.vertical_scroll_offset(*state.scroll_offset_y);
     }
@@ -157,44 +116,20 @@ pub fn show(
                         && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
                     {
                         let p = crate::theme::palette();
-                        let painter = ui.ctx().layer_painter(egui::LayerId::new(
-                            egui::Order::Tooltip,
-                            table_id.with("sample-drag-chip"),
-                        ));
-                        let galley = painter.layout_no_wrap(
-                            item.name.to_string(),
-                            egui::FontId::proportional(11.5),
-                            p.text,
-                        );
-                        let box_rect = egui::Rect::from_min_size(
-                            pos + egui::vec2(14.0, 10.0),
-                            galley.size() + egui::vec2(14.0, 8.0),
-                        );
-                        painter.rect(
-                            box_rect,
-                            4.0,
-                            p.chrome,
-                            egui::Stroke::new(1.0, p.accent),
-                            egui::StrokeKind::Inside,
-                        );
+                        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, table_id.with("sample-drag-chip")));
+                        let galley = painter.layout_no_wrap(item.name.to_string(), egui::FontId::proportional(11.5), p.text);
+                        let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
+                        painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
                         painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
                     }
 
-                    let primary_click = resp.clicked_by(egui::PointerButton::Primary)
-                        && !space_pressed
-                        && !enter_pressed;
+                    let primary_click = resp.clicked_by(egui::PointerButton::Primary) && !space_pressed && !enter_pressed;
                     if want_focus || primary_click {
                         resp.request_focus();
                     }
                     if resp.has_focus() || want_focus || primary_click {
                         ui.memory_mut(|m| {
-                            m.set_focus_lock_filter(
-                                resp.id,
-                                egui::EventFilter {
-                                    vertical_arrows: true,
-                                    ..Default::default()
-                                },
-                            );
+                            m.set_focus_lock_filter(resp.id, egui::EventFilter { vertical_arrows: true, ..Default::default() });
                         });
                         focused = Some(idx);
                     }
@@ -249,14 +184,7 @@ pub fn show(
     event
 }
 
-fn header_cell(
-    ui: &mut egui::Ui,
-    title: &str,
-    width: f32,
-    align: egui::Align,
-    col: SortColumn,
-    query: &mut MediaQuery,
-) {
+fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, col: SortColumn, query: &mut MediaQuery) {
     let p = crate::theme::palette();
     let active = query.sort_column == col;
     let arrow = if active {
@@ -271,18 +199,14 @@ fn header_cell(
     let color = if active { p.accent_text_on(p.hover) } else { p.muted };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::click());
     if resp.hovered() {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), p.hover);
+        ui.painter().rect_filled(rect, CornerRadius::same(3), p.hover);
     }
-    let galley = ui
-        .painter()
-        .layout_no_wrap(text, FontId::proportional(11.0), color);
+    let galley = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), color);
     let x = match align {
         egui::Align::RIGHT => (rect.right() - galley.size().x - 2.0).max(rect.left()),
         _ => rect.left() + 4.0,
     };
-    ui.painter()
-        .galley(egui::pos2(x, rect.center().y - galley.size().y * 0.5), galley, color);
+    ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y * 0.5), galley, color);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     if resp.on_hover_text(format!("Sort by {title}")).clicked() {
         query.toggle_sort(col);
@@ -293,84 +217,46 @@ fn row_id(table_id: egui::Id, key: &str) -> egui::Id {
     table_id.with(("media-pool-row", key))
 }
 
-fn sample_table_row(
-    ui: &mut egui::Ui,
-    table_id: egui::Id,
-    item: &TableRow<'_>,
-    name_w: f32,
-    selected: bool,
-) -> egui::Response {
+fn sample_table_row(ui: &mut egui::Ui, table_id: egui::Id, item: &TableRow<'_>, name_w: f32, selected: bool) -> egui::Response {
     let p = crate::theme::palette();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
     let resp = ui.interact(rect, row_id(table_id, item.key), Sense::click_and_drag());
 
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
     if selected {
-        let tint = egui::Color32::from_rgba_unmultiplied(
-            p.accent.r(),
-            p.accent.g(),
-            p.accent.b(),
-            36,
-        );
-        ui.painter().rect(
-            row_rect,
-            CornerRadius::same(4),
-            tint,
-            Stroke::new(1.0, p.accent),
-            egui::StrokeKind::Inside,
-        );
+        let tint = egui::Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 36);
+        ui.painter().rect(row_rect, CornerRadius::same(4), tint, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
     } else if resp.hovered() {
-        ui.painter()
-            .rect_filled(row_rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(row_rect, CornerRadius::same(4), p.hover);
     }
 
     // Left: filename (truncated with ellipsis)
     let name_left = rect.left() + 6.0;
-    let mut name_job = egui::text::LayoutJob::simple_singleline(
-        item.name.to_string(),
-        FontId::proportional(11.5),
-        if selected { p.text } else { p.secondary },
-    );
+    let mut name_job = egui::text::LayoutJob::simple_singleline(item.name.to_string(), FontId::proportional(11.5), if selected { p.text } else { p.secondary });
     name_job.wrap = egui::text::TextWrapping::truncate_at_width((name_w - 6.0).max(32.0));
     let name_galley = ui.fonts_mut(|f| f.layout_job(name_job));
-    ui.painter().galley(
-        egui::pos2(name_left, rect.center().y - name_galley.size().y * 0.5),
-        name_galley,
-        p.text,
-    );
+    ui.painter().galley(egui::pos2(name_left, rect.center().y - name_galley.size().y * 0.5), name_galley, p.text);
 
     // Right: Length (or similarity % when Similar search is active)
     let len_text = match item.similarity {
         Some(sim) => format!("{}%", (f64::from(sim) * 100.0 + 0.5).floor()),
         None => format_compact_duration(item.duration_ms),
     };
-    let len_galley = ui
-        .painter()
-        .layout_no_wrap(len_text, FontId::monospace(10.5), p.muted);
+    let len_galley = ui.painter().layout_no_wrap(len_text, FontId::monospace(10.5), p.muted);
     let len_right = rect.right() - 6.0;
     ui.painter().galley(
-        egui::pos2(
-            (len_right - len_galley.size().x).max(name_left + name_w + FOLDER_COL_W),
-            rect.center().y - len_galley.size().y * 0.5,
-        ),
+        egui::pos2((len_right - len_galley.size().x).max(name_left + name_w + FOLDER_COL_W), rect.center().y - len_galley.size().y * 0.5),
         len_galley,
         p.muted,
     );
 
     // Middle: the top folder under the library, or `—` for a file at its root.
     let folder = top_folder(item.key);
-    let mut folder_job = egui::text::LayoutJob::simple_singleline(
-        if folder.is_empty() { "—".to_string() } else { folder.to_string() },
-        FontId::proportional(11.0),
-        p.muted,
-    );
+    let mut folder_job =
+        egui::text::LayoutJob::simple_singleline(if folder.is_empty() { "—".to_string() } else { folder.to_string() }, FontId::proportional(11.0), p.muted);
     folder_job.wrap = egui::text::TextWrapping::truncate_at_width(FOLDER_COL_W - 6.0);
     let folder_galley = ui.fonts_mut(|f| f.layout_job(folder_job));
-    ui.painter().galley(
-        egui::pos2(name_left + name_w + 4.0, rect.center().y - folder_galley.size().y * 0.5),
-        folder_galley,
-        p.muted,
-    );
+    ui.painter().galley(egui::pos2(name_left + name_w + 4.0, rect.center().y - folder_galley.size().y * 0.5), folder_galley, p.muted);
 
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, item.name));
     let tip = if item.codec == AudioCodec::Flac {

@@ -6,17 +6,12 @@
 //! binary has not been built yet.
 
 pub(crate) mod plugin_warnings;
-use dawsu_audio_instruments::bounce::{
-    DEFAULT_TAIL_FADE_MS, trim_and_fade_tail, write_wav_f32, write_wav_i16,
-};
 use dawsu_audio_instruments::MidiStateTracker;
-use dawsu_audio_instruments::host::{
-    HostError, HostSession, MidiEvent, ProcessTransport, RenderRequest, Vst3HostConfig,
-};
+use dawsu_audio_instruments::bounce::{DEFAULT_TAIL_FADE_MS, trim_and_fade_tail, write_wav_f32, write_wav_i16};
+use dawsu_audio_instruments::host::{HostError, HostSession, MidiEvent, ProcessTransport, RenderRequest, Vst3HostConfig};
 pub use dawsu_audio_instruments::scanner::{
-    BlacklistEntry, InstalledVst3, ScanError, Vst3Blacklist, Vst3PluginInfo, default_vst3_dirs,
-    discover_vst3_paths_in, list_installed_vst3, list_installed_vst3_in, resolve_vst3_binary,
-    scan_plugin, try_scan_moduleinfo, uids_equivalent,
+    BlacklistEntry, InstalledVst3, ScanError, Vst3Blacklist, Vst3PluginInfo, default_vst3_dirs, discover_vst3_paths_in, list_installed_vst3,
+    list_installed_vst3_in, resolve_vst3_binary, scan_plugin, try_scan_moduleinfo, uids_equivalent,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,12 +38,7 @@ pub struct MidiPreviewNote {
 impl MidiPreviewNote {
     /// Clamps channel (`0..=15`), note (`0..=127`), and velocity (`0..=127`) to valid MIDI ranges.
     pub fn clamped(self) -> Self {
-        Self {
-            channel: self.channel.min(15),
-            note: self.note.min(127),
-            velocity: self.velocity.min(127),
-            duration_ms: self.duration_ms.max(1),
-        }
+        Self { channel: self.channel.min(15), note: self.note.min(127), velocity: self.velocity.min(127), duration_ms: self.duration_ms.max(1) }
     }
 }
 
@@ -203,11 +193,7 @@ fn sanitize_drum_slug(name: &str, pitch: u8) -> String {
         }
     }
     let slug = slug.trim_end_matches('-');
-    if slug.is_empty() {
-        format!("note-{pitch}")
-    } else {
-        slug.to_string()
-    }
+    if slug.is_empty() { format!("note-{pitch}") } else { slug.to_string() }
 }
 
 fn volume_to_midi_velocity(volume: u8) -> u8 {
@@ -221,24 +207,14 @@ fn volume_to_midi_velocity(volume: u8) -> u8 {
 /// In [`VelocityExportMode::Tiered`], adjacent sorted volumes on the same pitch whose span
 /// (`max - min`) stays within `max_interval` are clustered into one tier bounced at the
 /// hit-count-weighted average volume (rounded, clamped `5..=100`, mapped to MIDI velocity `1..=127`).
-pub fn plan_vst3_drum_export(
-    hits: &[Vst3DrumHit],
-    mode: VelocityExportMode,
-) -> Vst3DrumExportPlan {
+pub fn plan_vst3_drum_export(hits: &[Vst3DrumHit], mode: VelocityExportMode) -> Vst3DrumExportPlan {
     let mut by_pitch: BTreeMap<u8, BTreeMap<u8, Vec<usize>>> = BTreeMap::new();
     let mut pitch_slugs: BTreeMap<u8, String> = BTreeMap::new();
 
     for (idx, hit) in hits.iter().enumerate() {
         let vol = hit.volume.clamp(5, 100);
-        by_pitch
-            .entry(hit.pitch)
-            .or_default()
-            .entry(vol)
-            .or_default()
-            .push(idx);
-        pitch_slugs
-            .entry(hit.pitch)
-            .or_insert_with(|| sanitize_drum_slug(&hit.name, hit.pitch));
+        by_pitch.entry(hit.pitch).or_default().entry(vol).or_default().push(idx);
+        pitch_slugs.entry(hit.pitch).or_insert_with(|| sanitize_drum_slug(&hit.name, hit.pitch));
     }
 
     // Disambiguate filename slugs only if two distinct pitches share the exact same sanitized name.
@@ -253,24 +229,15 @@ pub fn plan_vst3_drum_export(
 
     for (pitch, volume_groups) in by_pitch {
         let base_slug = &pitch_slugs[&pitch];
-        let slug = if slug_counts.get(base_slug).copied().unwrap_or(0) > 1 {
-            format!("{base_slug}-p{pitch}")
-        } else {
-            base_slug.clone()
-        };
+        let slug = if slug_counts.get(base_slug).copied().unwrap_or(0) > 1 { format!("{base_slug}-p{pitch}") } else { base_slug.clone() };
 
         let clusters: Vec<Vec<(u8, Vec<usize>)>> = match mode {
-            VelocityExportMode::ExactPerVolume => volume_groups
-                .into_iter()
-                .map(|entry| vec![entry])
-                .collect(),
+            VelocityExportMode::ExactPerVolume => volume_groups.into_iter().map(|entry| vec![entry]).collect(),
             VelocityExportMode::Tiered { max_interval } => {
                 let mut grouped: Vec<Vec<(u8, Vec<usize>)>> = Vec::new();
                 for (vol, indices) in volume_groups {
                     if let Some(last) = grouped.last_mut()
-                        && last
-                            .first()
-                            .is_some_and(|(min_vol, _)| vol.saturating_sub(*min_vol) <= max_interval)
+                        && last.first().is_some_and(|(min_vol, _)| vol.saturating_sub(*min_vol) <= max_interval)
                     {
                         last.push((vol, indices));
                     } else {
@@ -290,20 +257,12 @@ pub fn plan_vst3_drum_export(
                 weighted_sum += u64::from(*vol) * (indices.len() as u64);
                 hit_count += indices.len();
             }
-            let tier_volume = ((weighted_sum as f64 / hit_count.max(1) as f64).round() as u8)
-                .clamp(5, 100);
+            let tier_volume = ((weighted_sum as f64 / hit_count.max(1) as f64).round() as u8).clamp(5, 100);
             let midi_velocity = volume_to_midi_velocity(tier_volume);
             let filename = format!("vst-{slug}-v{tier_volume}.wav");
             let job_index = jobs.len();
 
-            jobs.push(Vst3BounceJob {
-                filename: filename.clone(),
-                pitch,
-                midi_velocity,
-                hit_count,
-                min_volume,
-                max_volume,
-            });
+            jobs.push(Vst3BounceJob { filename: filename.clone(), pitch, midi_velocity, hit_count, min_volume, max_volume });
 
             for (_, indices) in cluster {
                 for hit_index in indices {
@@ -326,20 +285,12 @@ pub fn plan_vst3_drum_export(
     assignments.sort_by_key(|a| a.hit_index);
     let saved_files_vs_exact = exact_file_count.saturating_sub(jobs.len());
 
-    Vst3DrumExportPlan {
-        mode,
-        jobs,
-        assignments,
-        saved_files_vs_exact,
-    }
+    Vst3DrumExportPlan { mode, jobs, assignments, saved_files_vs_exact }
 }
 
 /// Ensures every job (and its hit assignments) in `plan` takes a filename that is free in
 /// `taken_names` (case-insensitively, including `.wav`/`.ogg`/`.mp3` stem collisions).
-pub(crate) fn assign_free_vst3_filenames(
-    plan: &mut Vst3DrumExportPlan,
-    taken_names: &mut BTreeSet<String>,
-) -> Result<(), String> {
+pub(crate) fn assign_free_vst3_filenames(plan: &mut Vst3DrumExportPlan, taken_names: &mut BTreeSet<String>) -> Result<(), String> {
     for (job_index, job) in plan.jobs.iter_mut().enumerate() {
         let chosen = if !crate::mixes::name_is_reserved(&job.filename, taken_names) {
             job.filename.clone()
@@ -384,18 +335,10 @@ impl fmt::Display for Vst3Error {
         match self {
             Self::SidecarNotBuilt { searched } => {
                 if searched.is_empty() {
-                    write!(
-                        f,
-                        "VST3 host sidecar is not built yet. Build dawsu-vst3-host to use VST3 plug-ins."
-                    )
+                    write!(f, "VST3 host sidecar is not built yet. Build dawsu-vst3-host to use VST3 plug-ins.")
                 } else {
-                    let paths: Vec<String> =
-                        searched.iter().map(|p| p.display().to_string()).collect();
-                    write!(
-                        f,
-                        "VST3 host sidecar is not built yet (looked in: {}).",
-                        paths.join(", ")
-                    )
+                    let paths: Vec<String> = searched.iter().map(|p| p.display().to_string()).collect();
+                    write!(f, "VST3 host sidecar is not built yet (looked in: {}).", paths.join(", "))
                 }
             }
             Self::PluginNotFound(id) => write!(f, "VST3 plug-in instance '{id}' is not loaded."),
@@ -514,8 +457,13 @@ impl Vst3Manager {
     }
 
     /// Initializes the always-on-top preference before any editor opens.
-    pub fn with_always_on_top(mut self, enabled: bool) -> Self { self.always_on_top = enabled; self }
-    pub fn always_on_top(&self) -> bool { self.always_on_top }
+    pub fn with_always_on_top(mut self, enabled: bool) -> Self {
+        self.always_on_top = enabled;
+        self
+    }
+    pub fn always_on_top(&self) -> bool {
+        self.always_on_top
+    }
 
     /// Updates the persistent blacklist path and reloads its entries.
     pub fn set_blacklist_path(&mut self, path: PathBuf) {
@@ -530,19 +478,10 @@ impl Vst3Manager {
     }
 
     pub(crate) fn blacklist_snapshot(&self, reset: bool) -> (Vst3Blacklist, bool) {
-        if reset {
-            (Vst3Blacklist::default(), true)
-        } else {
-            (self.blacklist.clone(), false)
-        }
+        if reset { (Vst3Blacklist::default(), true) } else { (self.blacklist.clone(), false) }
     }
 
-    pub(crate) fn apply_scan_result(
-        &mut self,
-        report: &Vst3ScanReport,
-        blacklist: Vst3Blacklist,
-        blacklist_dirty: bool,
-    ) {
+    pub(crate) fn apply_scan_result(&mut self, report: &Vst3ScanReport, blacklist: Vst3Blacklist, blacklist_dirty: bool) {
         self.blacklist = blacklist;
         if blacklist_dirty {
             self.save_blacklist();
@@ -609,8 +548,7 @@ impl Vst3Manager {
     /// querying unknown plug-ins via the sidecar.
     pub fn scan_in_dirs(&mut self, dirs: &[PathBuf]) -> Result<Vst3ScanReport, Vst3Error> {
         let host_exe_res = self.host_executable();
-        let (report, blacklist, blacklist_dirty) =
-            scan_dirs_with_blacklist(host_exe_res, dirs, self.blacklist.clone())?;
+        let (report, blacklist, blacklist_dirty) = scan_dirs_with_blacklist(host_exe_res, dirs, self.blacklist.clone())?;
         self.apply_scan_result(&report, blacklist, blacklist_dirty);
         Ok(report)
     }
@@ -628,11 +566,7 @@ impl Vst3Manager {
     }
 
     /// Loads a VST3 instrument in a dedicated sidecar process at 44.1 kHz.
-    pub fn load_instrument(
-        &mut self,
-        plugin_path: impl Into<PathBuf>,
-        plugin_uid: Option<String>,
-    ) -> Result<LoadedPluginSummary, Vst3Error> {
+    pub fn load_instrument(&mut self, plugin_path: impl Into<PathBuf>, plugin_uid: Option<String>) -> Result<LoadedPluginSummary, Vst3Error> {
         self.load_plugin_at_rate(plugin_path, plugin_uid, PluginRole::Instrument, false, 44_100)
     }
 
@@ -643,21 +577,11 @@ impl Vst3Manager {
         plugin_uid: Option<String>,
         sample_rate_hz: u32,
     ) -> Result<LoadedPluginSummary, Vst3Error> {
-        self.load_plugin_at_rate(
-            plugin_path,
-            plugin_uid,
-            PluginRole::Instrument,
-            false,
-            sample_rate_hz,
-        )
+        self.load_plugin_at_rate(plugin_path, plugin_uid, PluginRole::Instrument, false, sample_rate_hz)
     }
 
     /// Loads a VST3 audio effect in a dedicated sidecar process.
-    pub fn load_effect(
-        &mut self,
-        plugin_path: impl Into<PathBuf>,
-        plugin_uid: Option<String>,
-    ) -> Result<LoadedPluginSummary, Vst3Error> {
+    pub fn load_effect(&mut self, plugin_path: impl Into<PathBuf>, plugin_uid: Option<String>) -> Result<LoadedPluginSummary, Vst3Error> {
         self.load_effect_at_rate(plugin_path, plugin_uid, 44_100)
     }
 
@@ -668,13 +592,7 @@ impl Vst3Manager {
         plugin_uid: Option<String>,
         sample_rate_hz: u32,
     ) -> Result<LoadedPluginSummary, Vst3Error> {
-        self.load_plugin_at_rate(
-            plugin_path,
-            plugin_uid,
-            PluginRole::Effect,
-            false,
-            sample_rate_hz,
-        )
+        self.load_plugin_at_rate(plugin_path, plugin_uid, PluginRole::Effect, false, sample_rate_hz)
     }
 
     /// Allocates a unique shared-memory channel name for spawning a sidecar off-thread.
@@ -695,15 +613,8 @@ impl Vst3Manager {
         let id_num = self.next_instance_id;
         self.next_instance_id += 1;
         let id = format!("vst3-{id_num}");
-        let mut instance = LoadedInstance {
-            id: id.clone(),
-            role,
-            plugin_path: plugin_path.into(),
-            plugin_uid,
-            editor_open: false,
-            last_preview_note: None,
-            session,
-        };
+        let mut instance =
+            LoadedInstance { id: id.clone(), role, plugin_path: plugin_path.into(), plugin_uid, editor_open: false, last_preview_note: None, session };
         let summary = instance.summary();
         self.instances.insert(id, instance);
         summary
@@ -747,10 +658,7 @@ impl Vst3Manager {
 
     /// Shuts down and removes a loaded VST3 plug-in instance.
     pub fn unload_plugin(&mut self, instance_id: &str) -> Result<(), Vst3Error> {
-        let mut instance = self
-            .instances
-            .remove(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        let mut instance = self.instances.remove(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         if !instance.session.is_crashed() {
             let _ = instance.session.quit();
         }
@@ -761,7 +669,9 @@ impl Vst3Manager {
     pub fn open_editor(&mut self, instance_id: &str) -> Result<(), Vst3Error> {
         let (owner, top) = (self.owner_hwnd, self.always_on_top);
         let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
-        if let Some(hwnd) = owner { let _ = instance.session.set_owner(hwnd); }
+        if let Some(hwnd) = owner {
+            let _ = instance.session.set_owner(hwnd);
+        }
         let _ = instance.session.set_topmost(top);
         instance.session.show()?;
         instance.editor_open = true;
@@ -769,93 +679,74 @@ impl Vst3Manager {
     }
     pub fn set_owner_hwnd(&mut self, hwnd: u64) {
         self.owner_hwnd = (hwnd != 0).then_some(hwnd);
-        for inst in self.instances.values_mut() { if !inst.session.is_crashed() { let _ = inst.session.set_owner(hwnd); } }
+        for inst in self.instances.values_mut() {
+            if !inst.session.is_crashed() {
+                let _ = inst.session.set_owner(hwnd);
+            }
+        }
     }
     pub fn set_always_on_top(&mut self, enabled: bool) {
         self.always_on_top = enabled;
-        for inst in self.instances.values_mut() { if !inst.session.is_crashed() { let _ = inst.session.set_topmost(enabled); } }
+        for inst in self.instances.values_mut() {
+            if !inst.session.is_crashed() {
+                let _ = inst.session.set_topmost(enabled);
+            }
+        }
     }
     pub fn on_app_focus_changed(&mut self, focused: bool) {
         if !focused && !self.always_on_top {
-            for inst in self.instances.values_mut() { if inst.editor_open && !inst.session.is_crashed() { let _ = inst.session.lower_editor(); } }
+            for inst in self.instances.values_mut() {
+                if inst.editor_open && !inst.session.is_crashed() {
+                    let _ = inst.session.lower_editor();
+                }
+            }
         }
     }
 
     /// Hides the plug-in's native VST3 editor window via the sidecar.
     pub fn close_editor(&mut self, instance_id: &str) -> Result<(), Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         instance.session.hide()?;
         instance.editor_open = false;
         Ok(())
     }
 
     /// Sets soft bypass on a loaded VST3 plug-in instance.
-    pub fn set_plugin_bypass(
-        &mut self,
-        instance_id: &str,
-        bypassed: bool,
-    ) -> Result<(), Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+    pub fn set_plugin_bypass(&mut self, instance_id: &str, bypassed: bool) -> Result<(), Vst3Error> {
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         instance.session.set_bypass(bypassed)?;
         Ok(())
     }
 
     /// Reads the base64-encoded preset/component state from a loaded plug-in.
     pub fn get_plugin_state(&mut self, instance_id: &str) -> Result<String, Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         Ok(instance.session.get_state()?)
     }
 
     /// Restores a base64-encoded preset/component state on a loaded plug-in.
-    pub fn set_plugin_state(
-        &mut self,
-        instance_id: &str,
-        base64_state: &str,
-    ) -> Result<(), Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+    pub fn set_plugin_state(&mut self, instance_id: &str, base64_state: &str) -> Result<(), Vst3Error> {
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         instance.session.set_state(base64_state)?;
         Ok(())
     }
 
     /// Queries pitched note names (`NOTENAMES`) from a loaded VST3 instrument.
     pub fn note_names(&mut self, instance_id: &str) -> Result<Vec<(u8, String)>, Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         Ok(instance.session.note_names()?)
     }
 
     /// Takes the shared-memory audio channel from a loaded live VST3 instance so it can be
     /// attached to the audio output thread.
-    pub fn take_shm(
-        &mut self,
-        instance_id: &str,
-    ) -> Result<Option<dawsu_audio_instruments::ShmChannel>, Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+    pub fn take_shm(&mut self, instance_id: &str) -> Result<Option<dawsu_audio_instruments::ShmChannel>, Vst3Error> {
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         Ok(instance.session.take_shm())
     }
 
     /// Returns `(plugin_path, plugin_uid)` for a loaded instance.
     pub fn instance_info(&self, instance_id: &str) -> Option<(PathBuf, Option<String>)> {
-        self.instances
-            .get(instance_id)
-            .map(|inst| (inst.plugin_path.clone(), inst.plugin_uid.clone()))
+        self.instances.get(instance_id).map(|inst| (inst.plugin_path.clone(), inst.plugin_uid.clone()))
     }
 
     /// Returns `Some(editor_open)` when `instance_id` is currently loaded, or `None`.
@@ -864,19 +755,10 @@ impl Vst3Manager {
     }
 
     /// Records a MIDI preview note for a loaded VST3 instance after verifying it is alive.
-    pub fn send_preview_note(
-        &mut self,
-        instance_id: &str,
-        note: MidiPreviewNote,
-    ) -> Result<(), Vst3Error> {
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+    pub fn send_preview_note(&mut self, instance_id: &str, note: MidiPreviewNote) -> Result<(), Vst3Error> {
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         if instance.session.is_crashed() {
-            return Err(Vst3Error::Host(HostError::Crashed(
-                "VST3 plug-in host is no longer running".to_string(),
-            )));
+            return Err(Vst3Error::Host(HostError::Crashed("VST3 plug-in host is no longer running".to_string())));
         }
         instance.last_preview_note = Some(note.clamped());
         Ok(())
@@ -888,18 +770,8 @@ impl Vst3Manager {
         let rate = u64::from(sample_rate.max(1));
         let off_frame = (u64::from(clamped.duration_ms) * rate / 1000).max(1);
         [
-            MidiEvent {
-                frame: 0,
-                status: 0x90 | clamped.channel,
-                data1: clamped.note,
-                data2: clamped.velocity,
-            },
-            MidiEvent {
-                frame: off_frame,
-                status: 0x80 | clamped.channel,
-                data1: clamped.note,
-                data2: 0,
-            },
+            MidiEvent { frame: 0, status: 0x90 | clamped.channel, data1: clamped.note, data2: clamped.velocity },
+            MidiEvent { frame: off_frame, status: 0x80 | clamped.channel, data1: clamped.note, data2: 0 },
         ]
     }
 
@@ -926,12 +798,7 @@ impl Vst3Manager {
             if (ev.status & 0xF0) == 0xB0 && (ev.data1 == 120 || ev.data1 == 123) {
                 continue;
             }
-            events.push(MidiEvent {
-                frame: close_frame,
-                status: ev.status,
-                data1: ev.data1,
-                data2: ev.data2,
-            });
+            events.push(MidiEvent { frame: close_frame, status: ev.status, data1: ev.data1, data2: ev.data2 });
         }
     }
 
@@ -945,10 +812,7 @@ impl Vst3Manager {
     ) -> Result<BounceOutput, Vst3Error> {
         Self::ensure_closed_midi_events(&mut events);
         dawsu_audio_instruments::enforce_same_pitch_note_off_gap_frames(&mut events, options.sample_rate);
-        let instance = self
-            .instances
-            .get_mut(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         let path = out_path.as_ref().to_path_buf();
         let request = RenderRequest {
             out_path: path.clone(),
@@ -958,13 +822,7 @@ impl Vst3Manager {
             events,
         };
         let rendered = instance.session.render(&request)?;
-        Ok(BounceOutput {
-            path,
-            frames: rendered.frames as usize,
-            sample_rate: options.sample_rate,
-            peak: rendered.peak,
-            truncated: rendered.truncated,
-        })
+        Ok(BounceOutput { path, frames: rendered.frames as usize, sample_rate: options.sample_rate, peak: rendered.peak, truncated: rendered.truncated })
     }
 
     /// Executes a [`Vst3DrumExportPlan`] by bouncing every [`Vst3BounceJob`] through an isolated
@@ -991,23 +849,10 @@ impl Vst3Manager {
         cancel: Option<&crate::bounce_plan::BounceCancelToken>,
     ) -> Result<Vec<BounceOutput>, Vst3Error> {
         let host_executable = self.host_executable()?;
-        let (plugin_path, plugin_uid) = self
-            .instance_info(instance_id)
-            .ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
+        let (plugin_path, plugin_uid) = self.instance_info(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
         let state_b64 = plugin_warnings::state_or_warn(self.get_plugin_state(instance_id), &plugin_path);
         let shm_name = self.next_shm_name();
-        run_offline_drum_export(
-            host_executable,
-            shm_name,
-            plugin_path,
-            plugin_uid,
-            state_b64,
-            plan,
-            out_dir.as_ref(),
-            sample_rate,
-            auto_trim,
-            cancel,
-        )
+        run_offline_drum_export(host_executable, shm_name, plugin_path, plugin_uid, state_b64, plan, out_dir.as_ref(), sample_rate, auto_trim, cancel)
     }
 
     /// Renders a batch of MIDI event lists through an isolated `--offline` VST3 host and returns
@@ -1027,43 +872,16 @@ impl Vst3Manager {
             .filter(|s| !s.is_empty())
             .or_else(|| saved_state_b64.filter(|s| !s.is_empty()).map(str::to_owned));
         let shm_name = self.next_shm_name();
-        let tmp_dir = std::env::temp_dir().join(format!(
-            "dawsu-ks-vst3-{}-{}",
-            std::process::id(),
-            shm_name
-        ));
-        render_midi_batches_standalone(
-            host_executable,
-            shm_name,
-            tmp_dir,
-            plugin_path.to_path_buf(),
-            plugin_uid,
-            state_b64,
-            batches,
-            sample_rate,
-            cancel,
-        )
+        let tmp_dir = std::env::temp_dir().join(format!("dawsu-ks-vst3-{}-{}", std::process::id(), shm_name));
+        render_midi_batches_standalone(host_executable, shm_name, tmp_dir, plugin_path.to_path_buf(), plugin_uid, state_b64, batches, sample_rate, cancel)
     }
 
     /// Bounces interleaved stereo `f32` audio directly to a WAV file using `bounce.rs`.
-    pub fn bounce_audio_to_wav(
-        interleaved_stereo: &[f32],
-        out_path: impl AsRef<Path>,
-        options: &BounceOptions,
-    ) -> Result<BounceOutput, Vst3Error> {
+    pub fn bounce_audio_to_wav(interleaved_stereo: &[f32], out_path: impl AsRef<Path>, options: &BounceOptions) -> Result<BounceOutput, Vst3Error> {
         let path = out_path.as_ref().to_path_buf();
         let threshold = options.silence_threshold.max(0.0);
-        let trimmed = trim_and_fade_tail(
-            interleaved_stereo,
-            threshold,
-            options.sample_rate,
-            options.tail_fade_ms,
-        );
-        let peak = trimmed
-            .iter()
-            .copied()
-            .filter(|s| s.is_finite())
-            .fold(0.0_f32, |acc, s| acc.max(s.abs()));
+        let trimmed = trim_and_fade_tail(interleaved_stereo, threshold, options.sample_rate, options.tail_fade_ms);
+        let peak = trimmed.iter().copied().filter(|s| s.is_finite()).fold(0.0_f32, |acc, s| acc.max(s.abs()));
 
         let frames = match options.format {
             BounceFormat::Pcm16 => write_wav_i16(&path, &trimmed, options.sample_rate, None),
@@ -1071,21 +889,12 @@ impl Vst3Manager {
         }
         .map_err(|err| Vst3Error::Bounce(err.to_string()))?;
 
-        Ok(BounceOutput {
-            path,
-            frames,
-            sample_rate: options.sample_rate,
-            peak,
-            truncated: false,
-        })
+        Ok(BounceOutput { path, frames, sample_rate: options.sample_rate, peak, truncated: false })
     }
 
     /// Lists all currently loaded VST3 plug-in instances and their live status.
     pub fn list_loaded(&mut self) -> Vec<LoadedPluginSummary> {
-        self.instances
-            .values_mut()
-            .map(LoadedInstance::summary)
-            .collect()
+        self.instances.values_mut().map(LoadedInstance::summary).collect()
     }
 
     /// Number of currently loaded VST3 plug-in instances.
@@ -1122,14 +931,9 @@ pub(crate) fn execute_vst3_drum_export_with_options<F>(
 where
     F: FnMut(Vec<MidiEvent>, &Path, &BounceOptions) -> Result<bool, Vst3Error>,
 {
-    std::fs::create_dir_all(out_dir)
-        .map_err(|err| Vst3Error::Bounce(format!("create output dir failed: {err}")))?;
+    std::fs::create_dir_all(out_dir).map_err(|err| Vst3Error::Bounce(format!("create output dir failed: {err}")))?;
 
-    let options = BounceOptions {
-        sample_rate,
-        silence_threshold: if auto_trim { AUTO_TRIM_MINUS_60_DBFS } else { 0.0 },
-        ..BounceOptions::default()
-    };
+    let options = BounceOptions { sample_rate, silence_threshold: if auto_trim { AUTO_TRIM_MINUS_60_DBFS } else { 0.0 }, ..BounceOptions::default() };
     let mut outputs = Vec::with_capacity(plan.jobs.len());
     let mut created_files: Vec<PathBuf> = Vec::new();
     let result = (|| -> Result<(), Vst3Error> {
@@ -1138,12 +942,7 @@ where
                 return Err(Vst3Error::Bounce("Render cancelled.".into()));
             }
             let events = Vst3Manager::preview_note_to_midi_events(
-                MidiPreviewNote {
-                    channel: 9,
-                    note: job.pitch,
-                    velocity: job.midi_velocity,
-                    duration_ms: 100,
-                },
+                MidiPreviewNote { channel: 9, note: job.pitch, velocity: job.midi_velocity, duration_ms: 100 },
                 sample_rate,
             )
             .to_vec();
@@ -1151,9 +950,7 @@ where
             let wav_path = out_dir.join(&job.filename);
             created_files.push(raw_path.clone());
             let truncated = render_raw(events, &raw_path, &options)?;
-            let raw_bytes = std::fs::read(&raw_path).map_err(|err| {
-                Vst3Error::Bounce(format!("read raw VST3 render failed: {err}"))
-            })?;
+            let raw_bytes = std::fs::read(&raw_path).map_err(|err| Vst3Error::Bounce(format!("read raw VST3 render failed: {err}")))?;
             let _ = std::fs::remove_file(&raw_path);
             let mut interleaved = Vec::with_capacity(raw_bytes.len() / 4);
             for chunk in raw_bytes.as_chunks::<4>().0 {
@@ -1183,17 +980,7 @@ pub(crate) fn scan_dirs_with_blacklist(
     let sidecar_available = host_exe_result.is_ok();
     let discovered_paths = discover_vst3_paths_in(dirs);
     if discovered_paths.is_empty() {
-        return Ok((
-            Vst3ScanReport {
-                discovered_paths,
-                plugins: Vec::new(),
-                skipped: Vec::new(),
-                blocked: Vec::new(),
-                sidecar_available,
-            },
-            blacklist,
-            false,
-        ));
+        return Ok((Vst3ScanReport { discovered_paths, plugins: Vec::new(), skipped: Vec::new(), blocked: Vec::new(), sidecar_available }, blacklist, false));
     }
 
     let mut plugins = Vec::new();
@@ -1203,17 +990,11 @@ pub(crate) fn scan_dirs_with_blacklist(
 
     for path in &discovered_paths {
         if resolve_vst3_binary(path).is_none() {
-            skipped.push(ScanSkip {
-                path: path.clone(),
-                reason: "No compatible platform binary found in VST3 bundle.".to_string(),
-            });
+            skipped.push(ScanSkip { path: path.clone(), reason: "No compatible platform binary found in VST3 bundle.".to_string() });
             continue;
         }
         if let Some(entry) = blacklist.is_blocked(path) {
-            blocked.push(ScanSkip {
-                path: path.clone(),
-                reason: entry.reason.clone(),
-            });
+            blocked.push(ScanSkip { path: path.clone(), reason: entry.reason.clone() });
             continue;
         }
         if let Some(found) = try_scan_moduleinfo(path) {
@@ -1227,24 +1008,11 @@ pub(crate) fn scan_dirs_with_blacklist(
                 let reason = err.to_string();
                 blacklist.record_failure(path, reason.clone());
                 blacklist_dirty = true;
-                skipped.push(ScanSkip {
-                    path: path.clone(),
-                    reason,
-                });
+                skipped.push(ScanSkip { path: path.clone(), reason });
             }
         }
     }
-    Ok((
-        Vst3ScanReport {
-            discovered_paths,
-            plugins,
-            skipped,
-            blocked,
-            sidecar_available,
-        },
-        blacklist,
-        blacklist_dirty,
-    ))
+    Ok((Vst3ScanReport { discovered_paths, plugins, skipped, blocked, sidecar_available }, blacklist, blacklist_dirty))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1270,30 +1038,16 @@ pub(crate) fn run_offline_drum_export(
         sample_rate_hz: if sample_rate > 0 { sample_rate } else { 44_100 },
     };
     let (mut session, mut silence) = plugin_warnings::spawn_offline(&config, state_b64.as_deref())?;
-    let result = execute_vst3_drum_export_with_options(
-        plan,
-        out_dir,
-        sample_rate,
-        auto_trim,
-        cancel,
-        |events, raw_path, options| {
-            let request = RenderRequest {
-                out_path: raw_path.to_path_buf(),
-                max_frames: options.max_frames,
-                quiet_frames: options.quiet_frames,
-                threshold: f64::from(if options.silence_threshold > 0.0 {
-                    options.silence_threshold
-                } else {
-                    1e-5
-                }),
-                events,
-            };
-            session
-                .render(&request)
-                .map(|rendered| silence.note(rendered).truncated)
-                .map_err(Vst3Error::from)
-        },
-    );
+    let result = execute_vst3_drum_export_with_options(plan, out_dir, sample_rate, auto_trim, cancel, |events, raw_path, options| {
+        let request = RenderRequest {
+            out_path: raw_path.to_path_buf(),
+            max_frames: options.max_frames,
+            quiet_frames: options.quiet_frames,
+            threshold: f64::from(if options.silence_threshold > 0.0 { options.silence_threshold } else { 1e-5 }),
+            events,
+        };
+        session.render(&request).map(|rendered| silence.note(rendered).truncated).map_err(Vst3Error::from)
+    });
     let _ = session.quit();
     silence.finish(result, &config.plugin_path)
 }
@@ -1342,20 +1096,13 @@ pub(crate) fn render_midi_batches_standalone(
                 events: batch_events,
             };
             silence.note(session.render(&request)?);
-            let raw_bytes = std::fs::read(&raw_path).map_err(|err| {
-                Vst3Error::Bounce(format!("read raw VST3 render failed: {err}"))
-            })?;
+            let raw_bytes = std::fs::read(&raw_path).map_err(|err| Vst3Error::Bounce(format!("read raw VST3 render failed: {err}")))?;
             let _ = std::fs::remove_file(&raw_path);
             let mut interleaved = Vec::with_capacity(raw_bytes.len() / 4);
             for chunk in raw_bytes.as_chunks::<4>().0 {
                 interleaved.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
             }
-            let trimmed = trim_and_fade_tail(
-                &interleaved,
-                AUTO_TRIM_MINUS_60_DBFS,
-                sample_rate,
-                DEFAULT_TAIL_FADE_MS,
-            );
+            let trimmed = trim_and_fade_tail(&interleaved, AUTO_TRIM_MINUS_60_DBFS, sample_rate, DEFAULT_TAIL_FADE_MS);
             clips.push(trimmed);
         }
         Ok(clips)
@@ -1383,10 +1130,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn make_temp_dir(label: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let dir = std::env::temp_dir().join(format!("dawsu-app-vst3-{label}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
@@ -1398,8 +1142,7 @@ mod tests {
         let missing_dir = empty_dir.join("does-not-exist");
         let missing_sidecar = empty_dir.join("dawsu-vst3-host.exe");
 
-        let mut manager = Vst3Manager::with_search_dirs(vec![missing_dir, empty_dir.clone()])
-            .with_host_executable(&missing_sidecar);
+        let mut manager = Vst3Manager::with_search_dirs(vec![missing_dir, empty_dir.clone()]).with_host_executable(&missing_sidecar);
 
         assert!(!manager.is_sidecar_available());
         let report = manager.scan_plugins().unwrap();
@@ -1419,8 +1162,7 @@ mod tests {
         fs::write(&plugin_path, b"placeholder").unwrap();
         let missing_sidecar = root.join("dawsu-vst3-host.exe");
 
-        let mut manager = Vst3Manager::with_search_dirs(vec![root.clone()])
-            .with_host_executable(&missing_sidecar);
+        let mut manager = Vst3Manager::with_search_dirs(vec![root.clone()]).with_host_executable(&missing_sidecar);
 
         let scan_err = manager.scan_plugins().unwrap_err();
         assert!(
@@ -1440,8 +1182,7 @@ mod tests {
 
     #[test]
     fn state_listing_and_missing_instance_errors() {
-        let mut manager = Vst3Manager::with_search_dirs(Vec::new())
-            .with_host_executable(PathBuf::from("nonexistent-dawsu-vst3-host"));
+        let mut manager = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(PathBuf::from("nonexistent-dawsu-vst3-host"));
 
         assert_eq!(manager.loaded_count(), 0);
         assert!(manager.list_loaded().is_empty());
@@ -1451,37 +1192,15 @@ mod tests {
             manager.open_editor("vst3-99"),
             Err(Vst3Error::PluginNotFound(id)) if id == "vst3-99"
         ));
+        assert!(matches!(manager.close_editor("vst3-99"), Err(Vst3Error::PluginNotFound(_))));
+        assert!(matches!(manager.unload_plugin("vst3-99"), Err(Vst3Error::PluginNotFound(_))));
+        assert!(matches!(manager.get_plugin_state("vst3-99"), Err(Vst3Error::PluginNotFound(_))));
         assert!(matches!(
-            manager.close_editor("vst3-99"),
+            manager.send_preview_note("vst3-99", MidiPreviewNote { channel: 0, note: 60, velocity: 100, duration_ms: 250 }),
             Err(Vst3Error::PluginNotFound(_))
         ));
         assert!(matches!(
-            manager.unload_plugin("vst3-99"),
-            Err(Vst3Error::PluginNotFound(_))
-        ));
-        assert!(matches!(
-            manager.get_plugin_state("vst3-99"),
-            Err(Vst3Error::PluginNotFound(_))
-        ));
-        assert!(matches!(
-            manager.send_preview_note(
-                "vst3-99",
-                MidiPreviewNote {
-                    channel: 0,
-                    note: 60,
-                    velocity: 100,
-                    duration_ms: 250,
-                }
-            ),
-            Err(Vst3Error::PluginNotFound(_))
-        ));
-        assert!(matches!(
-            manager.bounce_midi_to_wav(
-                "vst3-99",
-                Vec::new(),
-                Path::new("out.wav"),
-                &BounceOptions::default()
-            ),
+            manager.bounce_midi_to_wav("vst3-99", Vec::new(), Path::new("out.wav"), &BounceOptions::default()),
             Err(Vst3Error::PluginNotFound(_))
         ));
     }
@@ -1497,24 +1216,8 @@ mod tests {
             },
             48_000,
         );
-        assert_eq!(
-            events[0],
-            MidiEvent {
-                frame: 0,
-                status: 0x9F,
-                data1: 127,
-                data2: 127,
-            }
-        );
-        assert_eq!(
-            events[1],
-            MidiEvent {
-                frame: 24_000,
-                status: 0x8F,
-                data1: 127,
-                data2: 0,
-            }
-        );
+        assert_eq!(events[0], MidiEvent { frame: 0, status: 0x9F, data1: 127, data2: 127 });
+        assert_eq!(events[1], MidiEvent { frame: 24_000, status: 0x8F, data1: 127, data2: 0 });
     }
 
     #[test]
@@ -1530,12 +1233,7 @@ mod tests {
         let pcm_out = Vst3Manager::bounce_audio_to_wav(
             &stereo,
             &pcm_path,
-            &BounceOptions {
-                sample_rate: 48_000,
-                format: BounceFormat::Pcm16,
-                silence_threshold: 0.001,
-                ..BounceOptions::default()
-            },
+            &BounceOptions { sample_rate: 48_000, format: BounceFormat::Pcm16, silence_threshold: 0.001, ..BounceOptions::default() },
         )
         .unwrap();
         assert_eq!(pcm_out.frames, 2);
@@ -1548,12 +1246,7 @@ mod tests {
         let f32_out = Vst3Manager::bounce_audio_to_wav(
             &stereo,
             &f32_path,
-            &BounceOptions {
-                sample_rate: 44_100,
-                format: BounceFormat::Float32,
-                silence_threshold: 0.001,
-                ..BounceOptions::default()
-            },
+            &BounceOptions { sample_rate: 44_100, format: BounceFormat::Float32, silence_threshold: 0.001, ..BounceOptions::default() },
         )
         .unwrap();
         assert_eq!(f32_out.frames, 2);
@@ -1566,16 +1259,8 @@ mod tests {
     #[test]
     fn tiered_drum_export_groups_nearby_volumes_with_weighted_average() {
         let volumes = [25_u8, 30, 35, 70, 75, 95, 100];
-        let hits: Vec<Vst3DrumHit> = volumes
-            .iter()
-            .enumerate()
-            .map(|(i, &volume)| Vst3DrumHit {
-                time_ms: (i as f64) * 250.0,
-                pitch: 36,
-                volume,
-                name: "Kick".to_string(),
-            })
-            .collect();
+        let hits: Vec<Vst3DrumHit> =
+            volumes.iter().enumerate().map(|(i, &volume)| Vst3DrumHit { time_ms: (i as f64) * 250.0, pitch: 36, volume, name: "Kick".to_string() }).collect();
 
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
         assert_eq!(plan.mode, VelocityExportMode::Tiered { max_interval: 20 });
@@ -1586,38 +1271,17 @@ mod tests {
         // Tier 1: [25, 30, 35] -> avg 30 -> MIDI vel round(30 * 127 / 100) = 38
         assert_eq!(
             plan.jobs[0],
-            Vst3BounceJob {
-                filename: "vst-kick-v30.wav".to_string(),
-                pitch: 36,
-                midi_velocity: 38,
-                hit_count: 3,
-                min_volume: 25,
-                max_volume: 35,
-            }
+            Vst3BounceJob { filename: "vst-kick-v30.wav".to_string(), pitch: 36, midi_velocity: 38, hit_count: 3, min_volume: 25, max_volume: 35 }
         );
         // Tier 2: [70, 75] -> avg 72.5 -> 73 -> MIDI vel round(73 * 127 / 100) = 93
         assert_eq!(
             plan.jobs[1],
-            Vst3BounceJob {
-                filename: "vst-kick-v73.wav".to_string(),
-                pitch: 36,
-                midi_velocity: 93,
-                hit_count: 2,
-                min_volume: 70,
-                max_volume: 75,
-            }
+            Vst3BounceJob { filename: "vst-kick-v73.wav".to_string(), pitch: 36, midi_velocity: 93, hit_count: 2, min_volume: 70, max_volume: 75 }
         );
         // Tier 3: [95, 100] -> avg 97.5 -> 98 -> MIDI vel round(98 * 127 / 100) = 124
         assert_eq!(
             plan.jobs[2],
-            Vst3BounceJob {
-                filename: "vst-kick-v98.wav".to_string(),
-                pitch: 36,
-                midi_velocity: 124,
-                hit_count: 2,
-                min_volume: 95,
-                max_volume: 100,
-            }
+            Vst3BounceJob { filename: "vst-kick-v98.wav".to_string(), pitch: 36, midi_velocity: 124, hit_count: 2, min_volume: 95, max_volume: 100 }
         );
 
         assert_eq!(plan.assignments[0].filename, "vst-kick-v30.wav");
@@ -1642,16 +1306,8 @@ mod tests {
     #[test]
     fn exact_per_volume_creates_one_job_per_distinct_volume() {
         let volumes = [25_u8, 30, 35, 70, 75, 95, 100, 75];
-        let hits: Vec<Vst3DrumHit> = volumes
-            .iter()
-            .enumerate()
-            .map(|(i, &volume)| Vst3DrumHit {
-                time_ms: (i as f64) * 125.0,
-                pitch: 38,
-                volume,
-                name: "Snare".to_string(),
-            })
-            .collect();
+        let hits: Vec<Vst3DrumHit> =
+            volumes.iter().enumerate().map(|(i, &volume)| Vst3DrumHit { time_ms: (i as f64) * 125.0, pitch: 38, volume, name: "Snare".to_string() }).collect();
 
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::ExactPerVolume);
         assert_eq!(plan.mode, VelocityExportMode::ExactPerVolume);
@@ -1660,10 +1316,7 @@ mod tests {
         assert_eq!(plan.assignments.len(), 8);
         assert_eq!(plan.assignments[4].filename, "vst-snare-v75.wav");
         assert_eq!(plan.assignments[7].filename, "vst-snare-v75.wav");
-        assert_eq!(
-            plan.jobs.iter().find(|j| j.filename == "vst-snare-v75.wav").unwrap().hit_count,
-            2
-        );
+        assert_eq!(plan.jobs.iter().find(|j| j.filename == "vst-snare-v75.wav").unwrap().hit_count, 2);
     }
 
     #[test]
@@ -1688,8 +1341,7 @@ mod tests {
             Vst3DrumHit { time_ms: 0.0, pitch: 45, volume: 80, name: "Tom".into() },
             Vst3DrumHit { time_ms: 100.0, pitch: 47, volume: 80, name: "Tom".into() },
         ];
-        let same_name_plan =
-            plan_vst3_drum_export(&same_name_hits, VelocityExportMode::Tiered { max_interval: 20 });
+        let same_name_plan = plan_vst3_drum_export(&same_name_hits, VelocityExportMode::Tiered { max_interval: 20 });
         assert_eq!(same_name_plan.jobs.len(), 2);
         assert_ne!(same_name_plan.jobs[0].filename, same_name_plan.jobs[1].filename);
         assert_eq!(same_name_plan.jobs[0].filename, "vst-tom-p45-v80.wav");
@@ -1700,19 +1352,11 @@ mod tests {
     fn execute_vst3_drum_export_reports_sidecar_not_built_gracefully() {
         let root = make_temp_dir("drum-export-no-sidecar");
         let missing_sidecar = root.join("dawsu-vst3-host.exe");
-        let mut manager = Vst3Manager::with_search_dirs(Vec::new())
-            .with_host_executable(&missing_sidecar);
+        let mut manager = Vst3Manager::with_search_dirs(Vec::new()).with_host_executable(&missing_sidecar);
 
-        let hits = vec![Vst3DrumHit {
-            time_ms: 0.0,
-            pitch: 36,
-            volume: 85,
-            name: "Kick".into(),
-        }];
+        let hits = vec![Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 85, name: "Kick".into() }];
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
-        let err = manager
-            .execute_vst3_drum_export("vst3-1", &plan, &root, 48_000)
-            .unwrap_err();
+        let err = manager.execute_vst3_drum_export("vst3-1", &plan, &root, 48_000).unwrap_err();
         assert!(matches!(err, Vst3Error::SidecarNotBuilt { .. }));
 
         let _ = fs::remove_dir_all(&root);
@@ -1725,18 +1369,8 @@ mod tests {
         fs::write(&unrelated, b"unrelated").unwrap();
 
         let hits = vec![
-            Vst3DrumHit {
-                time_ms: 0.0,
-                pitch: 36,
-                volume: 73,
-                name: "Kick".into(),
-            },
-            Vst3DrumHit {
-                time_ms: 250.0,
-                pitch: 38,
-                volume: 80,
-                name: "Snare".into(),
-            },
+            Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 73, name: "Kick".into() },
+            Vst3DrumHit { time_ms: 250.0, pitch: 38, volume: 80, name: "Snare".into() },
         ];
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
         assert_eq!(plan.jobs.len(), 2);
@@ -1760,16 +1394,8 @@ mod tests {
         .unwrap_err();
 
         assert!(err.to_string().contains("simulated second job failure"), "{err}");
-        let entries: Vec<String> = fs::read_dir(&root)
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|e| e.file_name().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(
-            entries,
-            vec!["keep-me.wav".to_string()],
-            "all .f32.tmp and partial WAV files from the failed render must be removed"
-        );
+        let entries: Vec<String> = fs::read_dir(&root).unwrap().filter_map(Result::ok).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(entries, vec!["keep-me.wav".to_string()], "all .f32.tmp and partial WAV files from the failed render must be removed");
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1777,24 +1403,11 @@ mod tests {
     #[test]
     fn assign_free_vst3_filenames_avoids_case_insensitive_and_extension_collisions() {
         let hits = vec![
-            Vst3DrumHit {
-                time_ms: 0.0,
-                pitch: 36,
-                volume: 73,
-                name: "Kick".into(),
-            },
-            Vst3DrumHit {
-                time_ms: 100.0,
-                pitch: 38,
-                volume: 80,
-                name: "Snare".into(),
-            },
+            Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 73, name: "Kick".into() },
+            Vst3DrumHit { time_ms: 100.0, pitch: 38, volume: 80, name: "Snare".into() },
         ];
         let mut plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
-        let mut taken = BTreeSet::from([
-            "vst-kick-v73.wav".to_string(),
-            "vst-snare-v80.ogg".to_string(),
-        ]);
+        let mut taken = BTreeSet::from(["vst-kick-v73.wav".to_string(), "vst-snare-v80.ogg".to_string()]);
         assign_free_vst3_filenames(&mut plan, &mut taken).unwrap();
         assert_eq!(plan.jobs[0].filename, "vst-kick-v73-2.wav");
         assert_eq!(plan.assignments[0].filename, "vst-kick-v73-2.wav");
@@ -1804,31 +1417,16 @@ mod tests {
 
     #[test]
     fn drum_export_auto_trim_and_cancel_work_as_configured() {
-        let root = std::env::temp_dir().join(format!(
-            "dawsu-vst3-autotrim-cancel-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("dawsu-vst3-autotrim-cancel-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let hits = vec![Vst3DrumHit {
-            time_ms: 0.0,
-            pitch: 36,
-            volume: 100,
-            name: "Kick".into(),
-        }];
+        let hits = vec![Vst3DrumHit { time_ms: 0.0, pitch: 36, volume: 100, name: "Kick".into() }];
         let plan = plan_vst3_drum_export(&hits, VelocityExportMode::default());
 
         // 0.25 s tone followed by 0.75 s silence at 48 kHz written as raw interleaved f32.
-        let render_one = |_events: Vec<MidiEvent>,
-                          raw_path: &Path,
-                          _opts: &BounceOptions|
-         -> Result<bool, Vst3Error> {
+        let render_one = |_events: Vec<MidiEvent>, raw_path: &Path, _opts: &BounceOptions| -> Result<bool, Vst3Error> {
             let mut bytes = Vec::with_capacity(48_000 * 2 * 4);
             for i in 0..48_000usize {
-                let s = if i < 12_000 {
-                    0.5 * (i as f32 * 0.05).sin()
-                } else {
-                    0.0
-                };
+                let s = if i < 12_000 { 0.5 * (i as f32 * 0.05).sin() } else { 0.0 };
                 bytes.extend_from_slice(&s.to_le_bytes());
                 bytes.extend_from_slice(&s.to_le_bytes());
             }
@@ -1839,24 +1437,8 @@ mod tests {
         let trimmed_dir = root.join("trimmed");
         let untrimmed_dir = root.join("untrimmed");
         let cancel = crate::bounce_plan::BounceCancelToken::new();
-        let trimmed = execute_vst3_drum_export_with_options(
-            &plan,
-            &trimmed_dir,
-            48_000,
-            true,
-            Some(&cancel),
-            render_one,
-        )
-        .unwrap();
-        let untrimmed = execute_vst3_drum_export_with_options(
-            &plan,
-            &untrimmed_dir,
-            48_000,
-            false,
-            Some(&cancel),
-            render_one,
-        )
-        .unwrap();
+        let trimmed = execute_vst3_drum_export_with_options(&plan, &trimmed_dir, 48_000, true, Some(&cancel), render_one).unwrap();
+        let untrimmed = execute_vst3_drum_export_with_options(&plan, &untrimmed_dir, 48_000, false, Some(&cancel), render_one).unwrap();
 
         let trimmed_clip = dawsu_audio::decode(&trimmed[0].path).unwrap();
         let untrimmed_clip = dawsu_audio::decode(&untrimmed[0].path).unwrap();
@@ -1869,14 +1451,7 @@ mod tests {
 
         // Cancelled token aborts before writing output.
         cancel.cancel();
-        let cancelled = execute_vst3_drum_export_with_options(
-            &plan,
-            &root.join("cancelled"),
-            48_000,
-            true,
-            Some(&cancel),
-            render_one,
-        );
+        let cancelled = execute_vst3_drum_export_with_options(&plan, &root.join("cancelled"), 48_000, true, Some(&cancel), render_one);
         assert!(cancelled.is_err(), "pre-cancelled bounce token must abort drum export");
 
         let _ = fs::remove_dir_all(&root);
@@ -1884,33 +1459,11 @@ mod tests {
 
     #[test]
     fn ensure_closed_midi_events_closes_dangling_notes_and_keeps_closed_pairs() {
-        let mut closed = Vst3Manager::preview_note_to_midi_events(
-            MidiPreviewNote {
-                channel: 0,
-                note: 60,
-                velocity: 100,
-                duration_ms: 100,
-            },
-            48_000,
-        )
-        .to_vec();
+        let mut closed = Vst3Manager::preview_note_to_midi_events(MidiPreviewNote { channel: 0, note: 60, velocity: 100, duration_ms: 100 }, 48_000).to_vec();
         Vst3Manager::ensure_closed_midi_events(&mut closed);
         assert_eq!(closed.len(), 2);
 
-        let mut dangling = vec![
-            MidiEvent {
-                frame: 10,
-                status: 0x92,
-                data1: 64,
-                data2: 110,
-            },
-            MidiEvent {
-                frame: 20,
-                status: 0xB2,
-                data1: 64,
-                data2: 127,
-            },
-        ];
+        let mut dangling = vec![MidiEvent { frame: 10, status: 0x92, data1: 64, data2: 110 }, MidiEvent { frame: 20, status: 0xB2, data1: 64, data2: 127 }];
         Vst3Manager::ensure_closed_midi_events(&mut dangling);
         assert!(dangling.iter().any(|e| e.frame == 21 && e.status == 0xB2 && e.data1 == 64 && e.data2 == 0));
         assert!(dangling.iter().any(|e| e.frame == 21 && e.status == 0x82 && e.data1 == 64));
@@ -1966,9 +1519,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut manager = Vst3Manager::with_search_dirs(vec![root.clone()])
-            .with_host_executable(&missing_sidecar)
-            .with_blacklist_path(&blacklist_file);
+        let mut manager = Vst3Manager::with_search_dirs(vec![root.clone()]).with_host_executable(&missing_sidecar).with_blacklist_path(&blacklist_file);
 
         let report = manager.scan_plugins().unwrap();
         assert_eq!(report.plugins.len(), 1);
@@ -1982,9 +1533,7 @@ mod tests {
         bl.record_failure(&good, "Previous crash".to_string());
         bl.save(&blacklist_file).unwrap();
 
-        let mut reloaded = Vst3Manager::with_search_dirs(vec![root.clone()])
-            .with_host_executable(&missing_sidecar)
-            .with_blacklist_path(&blacklist_file);
+        let mut reloaded = Vst3Manager::with_search_dirs(vec![root.clone()]).with_host_executable(&missing_sidecar).with_blacklist_path(&blacklist_file);
         let blocked_report = reloaded.scan_plugins().unwrap();
         assert!(blocked_report.plugins.is_empty());
         assert_eq!(blocked_report.blocked.len(), 1);

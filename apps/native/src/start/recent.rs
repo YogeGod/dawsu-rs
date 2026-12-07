@@ -58,11 +58,14 @@ impl Recent {
         }
         let ((tx, rx), ctx) = (mpsc::channel(), ctx.clone());
         std::thread::spawn(move || {
-            let rows: Vec<Row> = list.into_iter().map(|path| {
-                let missing = !path.is_file();
-                let hs = !missing && dawsu_application::desktop_services::is_osu_hs_diff(&path);
-                Row { path, hs, missing, checking: false }
-            }).collect();
+            let rows: Vec<Row> = list
+                .into_iter()
+                .map(|path| {
+                    let missing = !path.is_file();
+                    let hs = !missing && dawsu_application::desktop_services::is_osu_hs_diff(&path);
+                    Row { path, hs, missing, checking: false }
+                })
+                .collect();
             let _ = tx.send(rows);
             ctx.request_repaint();
         });

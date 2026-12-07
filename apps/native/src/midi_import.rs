@@ -64,7 +64,6 @@ impl MidiImport {
         self.open
     }
 
-
     pub fn show(&mut self, ctx: &egui::Context, app: &mut Application, drums: &DrumView) {
         if !self.open {
             return;
@@ -86,10 +85,13 @@ impl MidiImport {
                     ui.label(RichText::new(&self.error).color(p.warning));
                 }
                 let Some(info) = &self.info else { return };
-                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));
-                });
+                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(
+                    ui,
+                    |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));
+                    },
+                );
                 ui.label(RichText::new("Tracks").size(13.0).family(crate::theme::semi_family()));
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -106,14 +108,16 @@ impl MidiImport {
                                     if ui.checkbox(&mut on, name).changed() {
                                         if on { self.selected.push(track.index) } else { self.selected.retain(|&i| i != track.index) }
                                     }
-                                    if track.is_drum { let tint = egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41);
-                                        egui::Frame::new()
-                                            .fill(tint)
-                                            .corner_radius(4)
-                                            .inner_margin(egui::Margin::symmetric(6, 2))
-                                            .show(ui, |ui| {
-                                                ui.label(RichText::new("Drums (Ch 10)").size(11.0).family(crate::theme::semi_family()).color(p.accent_text_on(p.panel.blend(tint))));
-                                            });
+                                    if track.is_drum {
+                                        let tint = egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41);
+                                        egui::Frame::new().fill(tint).corner_radius(4).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
+                                            ui.label(
+                                                RichText::new("Drums (Ch 10)")
+                                                    .size(11.0)
+                                                    .family(crate::theme::semi_family())
+                                                    .color(p.accent_text_on(p.panel.blend(tint))),
+                                            );
+                                        });
                                     } else {
                                         ui.label(RichText::new(format!("Ch {}", track.channel + 1)).size(11.5).color(p.muted));
                                     }
@@ -156,7 +160,12 @@ impl MidiImport {
             match app.apply_midi_import(&options, drums.active_map(app).cloned().as_ref()) {
                 Ok(outcome) => {
                     let tone = if outcome.added == 0 { "warning" } else { "success" };
-                    crate::toasts::show(crate::toasts::Input { tone, title: "MIDI imported".into(), body: import_message(outcome.added, outcome.skipped), ..Default::default() });
+                    crate::toasts::show(crate::toasts::Input {
+                        tone,
+                        title: "MIDI imported".into(),
+                        body: import_message(outcome.added, outcome.skipped),
+                        ..Default::default()
+                    });
                     self.open = false;
                 }
                 Err(error) => self.error = error,
@@ -197,14 +206,8 @@ mod tests {
 
     /// A one-track type-0 MIDI file: two kicks (note 36, channel 10) one beat apart.
     fn two_kicks_midi(first: u8, second: u8) -> Vec<u8> {
-        let track: Vec<u8> = [
-            &[0x00, 0x99, 36, first][..],
-            &[0x60, 0x89, 36, 0],
-            &[0x83, 0x00, 0x99, 36, second],
-            &[0x60, 0x89, 36, 0],
-            &[0x00, 0xFF, 0x2F, 0],
-        ]
-        .concat();
+        let track: Vec<u8> =
+            [&[0x00, 0x99, 36, first][..], &[0x60, 0x89, 36, 0], &[0x83, 0x00, 0x99, 36, second], &[0x60, 0x89, 36, 0], &[0x00, 0xFF, 0x2F, 0]].concat();
         let mut out = b"MThd".to_vec();
         out.extend_from_slice(&[0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xE0]);
         out.extend_from_slice(b"MTrk");

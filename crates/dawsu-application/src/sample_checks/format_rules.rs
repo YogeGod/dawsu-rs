@@ -16,9 +16,7 @@ pub(super) fn sample_rate_issue(sample_rate: u32) -> Option<SampleHealthIssue> {
 /// `Mp3ActiveHitsound` when `path` has an `.mp3` extension (any case). Based on the file name only,
 /// so an MP3 is flagged even when it cannot be decoded.
 pub(super) fn container_issue(path: &Path) -> Option<SampleHealthIssue> {
-    path.extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("mp3"))
-        .then_some(SampleHealthIssue::Mp3ActiveHitsound)
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")).then_some(SampleHealthIssue::Mp3ActiveHitsound)
 }
 
 /// Lower-case, forward-slash form of a mapset-relative path, for case-insensitive comparison.
@@ -101,7 +99,9 @@ mod tests {
         assert_eq!(report.issues, vec![SampleHealthIssue::SampleRateTooHigh { hz: 96_000 }]);
         assert_eq!(
             report.warnings(),
-            ["soft-hitclap.wav uses a 96 kHz sample rate (above 48 kHz) — osu! plays it, but it may fail osu! Ranking Criteria. Resample it to 44.1 or 48 kHz."]
+            [
+                "soft-hitclap.wav uses a 96 kHz sample rate (above 48 kHz) — osu! plays it, but it may fail osu! Ranking Criteria. Resample it to 44.1 or 48 kHz."
+            ]
         );
     }
 
@@ -142,16 +142,10 @@ mod tests {
         let path = scratch.path("normal-hitfinish.mp3");
         fs::write(&path, vec![0x55_u8; 4_096]).unwrap();
         let report = inspect_file(&path).unwrap();
-        assert_eq!(
-            report.issues,
-            vec![SampleHealthIssue::Mp3ActiveHitsound, SampleHealthIssue::Unreadable]
-        );
+        assert_eq!(report.issues, vec![SampleHealthIssue::Mp3ActiveHitsound, SampleHealthIssue::Unreadable]);
         // Nothing was measured, so no length or peak is reported.
         assert_eq!((report.duration_ms, report.peak, report.impact_ms), (None, None, None));
-        assert_eq!(
-            report.warnings()[1],
-            "normal-hitfinish.mp3 could not be read — its length, timing and loudness were not checked."
-        );
+        assert_eq!(report.warnings()[1], "normal-hitfinish.mp3 could not be read — its length, timing and loudness were not checked.");
     }
 
     #[test]
@@ -168,11 +162,7 @@ mod tests {
         let song = encode_pcm16_wav(&hit_pcm(96_000), 96_000, 2).unwrap();
         fs::write(scratch.path("audio.mp3"), &song).unwrap();
         fs::write(scratch.path("audio-cut.mp3"), &song).unwrap();
-        fs::write(
-            scratch.path("soft-hitclap.mp3"),
-            encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap(),
-        )
-        .unwrap();
+        fs::write(scratch.path("soft-hitclap.mp3"), encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
 
         let mut app = crate::Application::headless();
         app.document = Some(crate::Document::read(&normal).unwrap());
@@ -193,21 +183,9 @@ mod tests {
         // Song audio is an MP3 with 96 kHz content (name differs only in case) and must stay silent.
         let song = encode_pcm16_wav(&hit_pcm(96_000), 96_000, 2).unwrap();
         fs::write(scratch.path("song.mp3"), &song).unwrap();
-        fs::write(
-            scratch.path("normal-hitnormal.wav"),
-            encode_pcm16_wav(&hit_pcm(48_000), 48_000, 1).unwrap(),
-        )
-        .unwrap();
-        fs::write(
-            scratch.path("soft-hitclap.mp3"),
-            encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap(),
-        )
-        .unwrap();
-        fs::write(
-            scratch.path("drum-hitwhistle.wav"),
-            encode_pcm16_wav(&hit_pcm(96_000), 96_000, 1).unwrap(),
-        )
-        .unwrap();
+        fs::write(scratch.path("normal-hitnormal.wav"), encode_pcm16_wav(&hit_pcm(48_000), 48_000, 1).unwrap()).unwrap();
+        fs::write(scratch.path("soft-hitclap.mp3"), encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
+        fs::write(scratch.path("drum-hitwhistle.wav"), encode_pcm16_wav(&hit_pcm(96_000), 96_000, 1).unwrap()).unwrap();
 
         let mut app = crate::Application::headless();
         app.document = Some(crate::Document::read(&map).unwrap());

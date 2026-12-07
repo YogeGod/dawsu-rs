@@ -76,7 +76,8 @@ pub fn paint_row_hits(
     let vis_max_ms = view.ms_of(right - time_left + radius);
     let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
     let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
-    let marks = column_marks(&row.hits_ms, &row.volumes, &row.selected, &row.hit_colors, lo..hi, view.ms_per_px, |ms| problem_times.contains(&(ms.round() as i64)));
+    let marks =
+        column_marks(&row.hits_ms, &row.volumes, &row.selected, &row.hit_colors, lo..hi, view.ms_per_px, |ms| problem_times.contains(&(ms.round() as i64)));
     for mark in marks {
         let x = time_left + view.x_of(mark.ms);
         let (colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);

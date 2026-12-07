@@ -2,12 +2,12 @@
 //! invariants 1-8; ADRs 0035 and 0037).
 
 use dawsu_foundation::safe_write::BackupPolicy;
-use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, SongTime};
-use dawsu_hitsounding::rules::{answer, saved_volume, Answer};
-use dawsu_hitsounding::{compile, cue_list, decompile, Compiled, Decompiled, Hitsounds, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
+use dawsu_hitsounding::rules::{Answer, answer, saved_volume};
+use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, cue_list, decompile};
 use dawsu_osu_format::{OsuFile, SaveOutcome};
 use dawsu_test_support::serde_json::Value;
-use dawsu_test_support::{oracle_result, oracle_results_dir, save_pack_bytes, save_pack_files, Scratch};
+use dawsu_test_support::{Scratch, oracle_result, oracle_results_dir, save_pack_bytes, save_pack_files};
 use std::cell::Cell;
 
 fn dec_with(file: &OsuFile, folder: &[String]) -> Hitsounds {
@@ -108,7 +108,8 @@ fn a_hit_whose_custom_index_file_is_missing_stays_on_its_numbered_lane() {
     // The save pack holds no sample files, so every numbered lane of the slice's map plays the skin.
     let file = read(&save_pack_bytes("owner/catalyst-impetus-std.osu"));
     let h = dec(&file);
-    let numbered: Vec<_> = h.moments().iter().flat_map(|m| m.hits()).filter(|l| matches!(l, SampleIdentity::Standard { index, .. } if index.get() >= 1)).collect();
+    let numbered: Vec<_> =
+        h.moments().iter().flat_map(|m| m.hits()).filter(|l| matches!(l, SampleIdentity::Standard { index, .. } if index.get() >= 1)).collect();
     assert!(!numbered.is_empty());
     for lane in numbered {
         assert_eq!(h.lane(lane).unwrap().source, LaneSource::Skin, "{lane:?}");
@@ -201,18 +202,21 @@ fn clap_round_trip(placement: Placement) {
 
 /// Adds a clap to, or removes the claps from, every fifth moment.
 fn clap_edit(m: &dawsu_hitsounding::Moment, h: &mut Hitsounds, i: usize) -> bool {
-        if !i.is_multiple_of(5) {
-            return false;
-        }
-        let claps: Vec<_> = m.hits().filter(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })).cloned().collect();
-        if !claps.is_empty() {
-            claps.iter().for_each(|c| h.remove_hit(MomentId(i), c));
-        } else {
-            let base = m.hits().find(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish), .. })).or_else(|| m.hits().find(|l| matches!(l, SampleIdentity::Standard { .. })));
-            let Some(SampleIdentity::Standard { set, index, .. }) = base else { return false };
-            h.add_hit(MomentId(i), SampleIdentity::Standard { set: *set, sound: Sound::Hit(Hitsound::Clap), index: *index });
-        }
-        true
+    if !i.is_multiple_of(5) {
+        return false;
+    }
+    let claps: Vec<_> = m.hits().filter(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })).cloned().collect();
+    if !claps.is_empty() {
+        claps.iter().for_each(|c| h.remove_hit(MomentId(i), c));
+    } else {
+        let base = m
+            .hits()
+            .find(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish), .. }))
+            .or_else(|| m.hits().find(|l| matches!(l, SampleIdentity::Standard { .. })));
+        let Some(SampleIdentity::Standard { set, index, .. }) = base else { return false };
+        h.add_hit(MomentId(i), SampleIdentity::Standard { set: *set, sound: Sound::Hit(Hitsound::Clap), index: *index });
+    }
+    true
 }
 
 /// Sets the volume of the slider nodes among every fourth moment to 77.
@@ -357,7 +361,11 @@ fn a_slider_node_s_volume_goes_on_a_green_line_with_a_restoring_line() {
     for (b, a) in h.moments().iter().zip(after.moments()) {
         assert_eq!((a.time(), a.volume()), (b.time(), b.volume()));
     }
-    assert_eq!(after.bodies().iter().map(body_key).collect::<Vec<_>>(), dec(&file).bodies().iter().map(body_key).collect::<Vec<_>>(), "the body keeps its volume and times");
+    assert_eq!(
+        after.bodies().iter().map(body_key).collect::<Vec<_>>(),
+        dec(&file).bodies().iter().map(body_key).collect::<Vec<_>>(),
+        "the body keeps its volume and times"
+    );
 }
 
 #[test]
@@ -375,7 +383,14 @@ fn a_green_line_goes_just_after_a_mapper_s_line_in_the_5_ms_before_the_lookup() 
     for (b, a) in h.moments().iter().zip(after.moments()) {
         assert_eq!((a.time(), a.volume()), (b.time(), b.volume()), "only the tail changes");
     }
-    let lines: Vec<String> = String::from_utf8(out.to_bytes()).unwrap().lines().skip_while(|l| *l != "[TimingPoints]").skip(1).take_while(|l| !l.is_empty()).map(String::from).collect();
+    let lines: Vec<String> = String::from_utf8(out.to_bytes())
+        .unwrap()
+        .lines()
+        .skip_while(|l| *l != "[TimingPoints]")
+        .skip(1)
+        .take_while(|l| !l.is_empty())
+        .map(String::from)
+        .collect();
     let times: Vec<f64> = lines.iter().map(|l| l.split(',').next().unwrap().parse().unwrap()).collect();
     assert_eq!(times[..3], [0.0, 2430.0, 2431.0], "{lines:?}");
     assert!((times[3] - 2434.571).abs() < 0.01, "the restoring line stays just after the lookup: {lines:?}");
@@ -417,7 +432,13 @@ fn a_green_line_never_changes_another_part_of_the_same_short_slider() {
 fn a_green_line_on_the_first_timing_line_never_changes_the_parts_before_it() {
     // Parts before the first timing line read the first one (SamplePointAt), so a green line at
     // that line's time would reach the circle at 500 ms. Found by the corpus run.
-    let file = read(CIRCLES.replace("0,500,4,2,1,60,1,0", "1000,500,4,2,1,60,1,0").replace("256,192,2000,1,0,0:0:0:3:\r\n", "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n").replace("256,192,1000,1,0,0:0:0:3:", "256,192,500,1,0,0:0:0:0:").as_bytes());
+    let file = read(
+        CIRCLES
+            .replace("0,500,4,2,1,60,1,0", "1000,500,4,2,1,60,1,0")
+            .replace("256,192,2000,1,0,0:0:0:3:\r\n", "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n")
+            .replace("256,192,1000,1,0,0:0:0:3:", "256,192,500,1,0,0:0:0:0:")
+            .as_bytes(),
+    );
     let mut h = dec(&file);
     let head = h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap();
     h.set_volume(MomentId(head), 77);
@@ -459,7 +480,8 @@ fn a_slider_body_whistle_compiles_back_and_leaves_the_nodes_alone() {
         assert!(!h.bodies()[0].whistle());
         h.set_body_whistle(0, true);
         let cues = cue_list(&h, &[], &[]);
-        assert!(cues.iter().any(|c| c.sample() == &h.bodies()[0].whistle_lane() || matches!(c.sample(), SampleIdentity::Standard { sound: Sound::Slider(dawsu_foundation::SliderSound::Whistle), .. })));
+        assert!(cues.iter().any(|c| c.sample() == &h.bodies()[0].whistle_lane()
+            || matches!(c.sample(), SampleIdentity::Standard { sound: Sound::Slider(dawsu_foundation::SliderSound::Whistle), .. })));
         let (out, problems) = comp(&file, &h, Placement::GreenLines);
         assert!(problems.is_empty());
         let after = dec(&reopen(&out));

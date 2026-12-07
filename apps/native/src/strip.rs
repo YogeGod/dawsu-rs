@@ -34,7 +34,13 @@ fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> boo
     let g = ui.painter().layout_no_wrap(text.to_string(), font, ink);
     let lead = if dot { 15.0 } else { 9.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(lead + g.size().x + 9.0, 28.0), Sense::click());
-    let fill = if active { Color32::from_rgba_unmultiplied(88, 166, 255, 36) } else if response.hovered() { p.hover } else { Color32::TRANSPARENT };
+    let fill = if active {
+        Color32::from_rgba_unmultiplied(88, 166, 255, 36)
+    } else if response.hovered() {
+        p.hover
+    } else {
+        Color32::TRANSPARENT
+    };
     ui.painter().rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, if active { p.accent } else { Color32::TRANSPARENT }), egui::StrokeKind::Inside);
     if dot {
         ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.0, p.secondary);
@@ -74,7 +80,13 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                     }
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let button = |text: &str| egui::Button::new(egui::RichText::new(text).size(11.0).color(p.text)).fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(4).min_size(vec2(0.0, 28.0));
+                    let button = |text: &str| {
+                        egui::Button::new(egui::RichText::new(text).size(11.0).color(p.text))
+                            .fill(p.panel)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(4)
+                            .min_size(vec2(0.0, 28.0))
+                    };
                     if ui.add(button("Base Studio…")).on_hover_text("Open Shared Base rules, overrides & volume curve").clicked() {
                         ask = Some(Ask::Studio);
                     }

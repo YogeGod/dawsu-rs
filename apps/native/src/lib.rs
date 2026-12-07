@@ -8,27 +8,19 @@ mod add_lane;
 mod announce;
 mod bookmark_pins;
 mod bounce;
-mod top_bar;
-mod chrome;
-mod crash;
-pub mod debug_drawer;
-mod gpu_memory;
-mod grid;
-mod wave;
-mod header;
-mod hit_paint;
-mod icon_data;
 mod browser;
 mod browser_filters;
 mod browser_preview;
 mod browser_table;
+mod chrome;
 mod closing;
 mod color_popover;
 mod colour;
 mod copy_dialog;
-mod folder_dnd;
-mod cycle_ruler;
 mod coverage;
+mod crash;
+mod cycle_ruler;
+pub mod debug_drawer;
 mod diagnostics;
 mod dock;
 mod drum_setup;
@@ -38,52 +30,59 @@ mod drums;
 mod edit_dialogs;
 mod editor_screen;
 mod event_color;
-mod follow_ui;
-mod hit_card;
-mod hs_labels;
 mod export;
+mod folder_dnd;
+mod follow_ui;
+mod gpu_memory;
+mod grid;
+mod header;
+mod hit_card;
+mod hit_paint;
+mod hs_labels;
+mod icon_data;
 mod input;
-mod keysound_keys;
-mod keysounds;
 mod inspector;
 mod inspector_chrome;
-mod inspector_selection;
 mod inspector_entry;
+mod inspector_selection;
 mod inspector_track_header;
+mod keysound_keys;
+mod keysounds;
 mod lane_menu;
 mod lane_select;
 mod lanes;
 mod menus;
+mod menus_data;
 mod midi_import;
 mod mixer;
 mod osu_link_ui;
 mod overview_screen;
-mod menus_data;
 mod palette;
 mod popovers;
 mod prefs;
-mod problems;
 mod preview;
+mod problems;
 mod prompts;
 mod quasimode;
-mod revert;
-mod ribbon;
 mod quick_start;
 mod repaint;
+mod revert;
+mod ribbon;
 mod roll;
 mod roll_tracks;
 pub mod schemes;
 mod shared_base;
 mod skin;
-mod song_cull;
+#[cfg(test)]
+mod smoke_tests;
 mod snap;
+mod song_cull;
 mod sound_sets;
-mod strip;
 mod spectrum;
-mod status;
 mod start;
+mod status;
 mod stems;
-mod tools;
+mod strip;
 pub mod theme;
 mod time_sig;
 mod timeline;
@@ -91,14 +90,15 @@ mod timeline_dnd;
 mod timeline_paint;
 mod timeline_ux;
 mod toasts;
+mod tools;
+mod top_bar;
 mod transport;
 mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
+mod wave;
 mod workspace_zones;
 mod zoom_sliders;
-#[cfg(test)]
-mod smoke_tests;
 
 use dawsu_application::Application;
 use dawsu_updater as updater;
@@ -120,18 +120,22 @@ pub fn run_app() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport, wgpu_options: gpu_memory::wgpu_options(), ..Default::default() };
     let update_state = std::sync::Arc::new(updater::StagedUpdate::default());
-    let result = eframe::run_native("dawsu!", options, Box::new(|cc| {
-        theme::apply(&cc.egui_ctx);
-        theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
-        let initial_zoom = prefs::read_scale();
-        cc.egui_ctx.set_zoom_factor(initial_zoom);
-        // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
-        // has no quit key.
-        cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
-        debug_drawer::bind_main_window_hwnd(cc, &mut app);
-        gpu_memory::bind(cc);
-        Ok(Box::new(Native::new(app, update_state, initial_zoom)))
-    }));
+    let result = eframe::run_native(
+        "dawsu!",
+        options,
+        Box::new(|cc| {
+            theme::apply(&cc.egui_ctx);
+            theme::set_palette(&cc.egui_ctx, schemes::native_palette(&schemes::read()));
+            let initial_zoom = prefs::read_scale();
+            cc.egui_ctx.set_zoom_factor(initial_zoom);
+            // egui quits on Ctrl+Q by default, with no question about unsaved edits; the Tauri app
+            // has no quit key.
+            cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
+            debug_drawer::bind_main_window_hwnd(cc, &mut app);
+            gpu_memory::bind(cc);
+            Ok(Box::new(Native::new(app, update_state, initial_zoom)))
+        }),
+    );
     if let Err(err) = &result {
         gpu_memory::report_start_failure(err);
     }
@@ -375,16 +379,9 @@ impl Native {
             self.open_keysound_dialog_requests += 1;
         }
         #[cfg(not(test))]
-        if let Some(path) = rfd::FileDialog::new()
-            .set_title("Open Keysound project")
-            .add_filter("dawsu! Keysound project", &["dawsuks"])
-            .pick_file()
-        {
+        if let Some(path) = rfd::FileDialog::new().set_title("Open Keysound project").add_filter("dawsu! Keysound project", &["dawsuks"]).pick_file() {
             self.keys_mode = true;
-            self.roll.run(
-                &mut self.app,
-                roll::Ask::Send(serde_json::json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })),
-            );
+            self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "load_dawsuks", "path": path.to_string_lossy() })));
         }
     }
 
@@ -426,7 +423,9 @@ impl Native {
             let lane = d.composer.hitsounds().lanes().iter().find(|l| dawsu_application::presentation::scene_lane_key(&l.identity) == key)?.identity.clone();
             Some((d.path.clone(), lane, d.composer.history.version()))
         });
-        let result = found.ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string()).and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
+        let result = found
+            .ok_or_else(|| "A chosen lane no longer exists. Pick the lanes again.".to_string())
+            .and_then(|(map, lane, revision)| self.app.delete_lane(&map, &lane, revision));
         if let Err(error) = result {
             self.app.set_error(Some(error));
         }
@@ -457,7 +456,9 @@ impl Native {
             }
             Item::MoveUp | Item::MoveDown => {
                 let dir = if item == Item::MoveUp { -1 } else { 1 };
-                if let Some(adjacent) = lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.mode.is_drums()).map(|a| self.lanes.rows[a].colour_key.clone()) {
+                if let Some(adjacent) =
+                    lane_menu::adjacent_for_move(&self.lanes, row, dir, self.inspector.mode.is_drums()).map(|a| self.lanes.rows[a].colour_key.clone())
+                {
                     timeline_dnd::commit_lane_reorder(&mut self.app, self.scene.as_ref(), &lane.colour_key, &adjacent, dir > 0);
                 }
                 Ok(())
@@ -535,7 +536,8 @@ impl Native {
             self.drum_rev = self.drums.revision();
             self.scene = dawsu_application::view::snapshot_view(&self.app, true).scene;
             // The drum rows decorate the scene as the Tauri `DrumView::decorate` does.
-            let keys: Vec<(String, String)> = self.scene.as_ref().map(|s| s.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect()).unwrap_or_default();
+            let keys: Vec<(String, String)> =
+                self.scene.as_ref().map(|s| s.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect()).unwrap_or_default();
             let decorated = self.scene.as_ref().and_then(|s| self.drums.build_decorated_view(&self.app, Some((s.lane_order.as_slice(), keys.as_slice()))));
             self.drum_view = decorated.as_ref().map(|d| d.drum_view.clone());
             if let (Some(scene), Some(rows)) = (self.scene.as_mut(), decorated.and_then(|d| d.drum_rows)) {
@@ -573,7 +575,13 @@ impl Native {
         }
         self.token = Some(token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
-        let saved_now = self.writes.frame(announce::View { status: self.app.status().to_string(), error: self.app.error().is_some(), dirty: self.app.is_dirty(), has_map: self.app.document().is_some(), lazer });
+        let saved_now = self.writes.frame(announce::View {
+            status: self.app.status().to_string(),
+            error: self.app.error().is_some(),
+            dirty: self.app.is_dirty(),
+            has_map: self.app.document().is_some(),
+            lazer,
+        });
         if saved_now && self.app.preferences().reload_osu_after_save {
             self.spawn_osu_reload();
         }
@@ -661,10 +669,26 @@ impl Native {
         }
         let mut overview_ask = None;
         // F2 goes between the screens (never in Keysounds mode or on Start).
-        if self.app.document().is_some() && !self.start.home && !self.keys_mode && !other_modal && !self.palette.is_open() && !ctx.egui_wants_keyboard_input() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, overview_screen::SHORTCUT)) {
+        if self.app.document().is_some()
+            && !self.start.home
+            && !self.keys_mode
+            && !other_modal
+            && !self.palette.is_open()
+            && !ctx.egui_wants_keyboard_input()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, overview_screen::SHORTCUT))
+        {
             self.overview.screen = if editor { overview_screen::Screen::Overview } else { overview_screen::Screen::Editor };
         }
-        let keys_free = self.app.document().is_some() && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !self.start.home && editor && self.lane_menu.open.is_none() && self.tool_picker.is_none() && !self.color_popover.is_open() && !ctx.egui_wants_keyboard_input();
+        let keys_free = self.app.document().is_some()
+            && !transport::typing(&self.transport)
+            && !self.palette.is_open()
+            && !other_modal
+            && !self.start.home
+            && editor
+            && self.lane_menu.open.is_none()
+            && self.tool_picker.is_none()
+            && !self.color_popover.is_open()
+            && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (Export, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -681,11 +705,23 @@ impl Native {
             // stays with Keysounds mode.
             let now = ctx.input(|i| i.time) * 1000.0;
             let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
-            let digits: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                egui::Event::Key { key: key @ (egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4), pressed, repeat, modifiers, .. }
-                    if !*pressed || !(modifiers.ctrl || modifiers.command || modifiers.shift || modifiers.alt) => Some((*key, *pressed, *repeat, *modifiers)),
-                _ => None,
-            }).collect());
+            let digits: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key {
+                            key: key @ (egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4),
+                            pressed,
+                            repeat,
+                            modifiers,
+                            ..
+                        } if !*pressed || !(modifiers.ctrl || modifiers.command || modifiers.shift || modifiers.alt) => {
+                            Some((*key, *pressed, *repeat, *modifiers))
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            });
             let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke || self.roll.has_active_stroke() };
             for (key, pressed, repeat, m) in digits {
                 let Some(c) = quasimode::key_char(key) else { continue };
@@ -707,11 +743,16 @@ impl Native {
             let stroke_active = self.view.vol_handles.is_active() || self.app.is_stroke_open();
             let now = ctx.input(|i| i.time) * 1000.0;
             let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
-            let key_events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                // Key-ups always end a held key, wherever the pointer is (Tauri listens on the window).
-                egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph || !*pressed => Some((*key, *pressed, *repeat, *modifiers)),
-                _ => None,
-            }).collect());
+            let key_events: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        // Key-ups always end a held key, wherever the pointer is (Tauri listens on the window).
+                        egui::Event::Key { key, pressed, repeat, modifiers, .. } if !over_graph || !*pressed => Some((*key, *pressed, *repeat, *modifiers)),
+                        _ => None,
+                    })
+                    .collect()
+            });
             let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke || stroke_active };
             let mut taken = Vec::new();
             for (key, pressed, repeat, m) in key_events {
@@ -735,66 +776,94 @@ impl Native {
                     self.stroke = false;
                 }
             } else {
-            // The Menu key or Shift+F10 opens the active lane's menu at its header (Tauri `openLaneMenu`).
-            if !over_graph && !self.app.is_busy() && !self.app.is_stroke_open() && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Menu) || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10)) {
-                let active = self.app.active_lane();
-                let at = self.view.header_rects.iter().find(|(row, _)| self.lanes.rows.get(*row).is_some_and(|r| r.members.contains(&active)));
-                if let (Some(&(row, rect)), Some(map)) = (at, path.clone()) {
-                    self.lane_menu.open = Some((lane_menu::Target { map, source_key: self.lanes.rows[row].source_key.clone() }, rect.left_bottom()));
+                // The Menu key or Shift+F10 opens the active lane's menu at its header (Tauri `openLaneMenu`).
+                if !over_graph
+                    && !self.app.is_busy()
+                    && !self.app.is_stroke_open()
+                    && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Menu) || i.consume_key(egui::Modifiers::SHIFT, egui::Key::F10))
+                {
+                    let active = self.app.active_lane();
+                    let at = self.view.header_rects.iter().find(|(row, _)| self.lanes.rows.get(*row).is_some_and(|r| r.members.contains(&active)));
+                    if let (Some(&(row, rect)), Some(map)) = (at, path.clone()) {
+                        self.lane_menu.open = Some((lane_menu::Target { map, source_key: self.lanes.rows[row].source_key.clone() }, rect.left_bottom()));
+                    }
+                }
+                // Set again by their parts this frame when they still have the keyboard.
+                let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
+                let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
+                // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
+                // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
+                if !over_graph && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::K)) {
+                    self.musical_typing = !self.musical_typing;
+                }
+                let armed = self.app.tap_recording_armed() || self.musical_typing;
+                let taps: Vec<usize> = ctx.input(|i| {
+                    i.events
+                        .iter()
+                        .filter_map(|e| match e {
+                            egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !over_graph => input::tap_slot(*key, *modifiers, armed),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                let visible: Vec<usize> = self
+                    .lanes
+                    .header
+                    .iter()
+                    .filter_map(|h| match h {
+                        lanes::HeaderRow::Lane(i) => Some(self.lanes.rows[*i].scene_row),
+                        _ => None,
+                    })
+                    .collect();
+                for slot in taps {
+                    if let Some(&row) = visible.get(slot) {
+                        self.app.tap_lane(row);
+                    }
+                }
+                let presses: Vec<_> = presses.into_iter().filter(|chord| !(armed && input::tap_slot_chord(chord))).collect();
+                // N and Shift+N step through the Coverage review's issues (Tauri handles them before the keymap).
+                let coverage_step = ctx.input(|i| {
+                    i.events.iter().find_map(|e| match e {
+                        egui::Event::Key { key: egui::Key::N, pressed: true, modifiers, .. }
+                            if !over_graph && !(modifiers.ctrl || modifiers.alt || modifiers.command) =>
+                        {
+                            Some(!modifiers.shift)
+                        }
+                        _ => None,
+                    })
+                });
+                if let (Some(forward), Some(scene)) = (coverage_step, self.scene.as_ref()) {
+                    coverage::step_playhead(&mut self.app, scene, self.inspector.coverage_filter, forward);
+                }
+                for chord in presses.into_iter().filter(|chord| coverage_step.is_none() || chord.key != dawsu_editor::keys::Key::N) {
+                    self.app.key(chord);
                 }
             }
-            // Set again by their parts this frame when they still have the keyboard.
-            let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
-            let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
-            // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
-            // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
-            if !over_graph && ctx.input_mut(|i| i.consume_key(egui::Modifiers::ALT, egui::Key::K)) {
-                self.musical_typing = !self.musical_typing;
-            }
-            let armed = self.app.tap_recording_armed() || self.musical_typing;
-            let taps: Vec<usize> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } if !over_graph => input::tap_slot(*key, *modifiers, armed),
-                _ => None,
-            }).collect());
-            let visible: Vec<usize> = self.lanes.header.iter().filter_map(|h| match h { lanes::HeaderRow::Lane(i) => Some(self.lanes.rows[*i].scene_row), _ => None }).collect();
-            for slot in taps {
-                if let Some(&row) = visible.get(slot) {
-                    self.app.tap_lane(row);
-                }
-            }
-            let presses: Vec<_> = presses.into_iter().filter(|chord| !(armed && input::tap_slot_chord(chord))).collect();
-            // N and Shift+N step through the Coverage review's issues (Tauri handles them before the keymap).
-            let coverage_step = ctx.input(|i| i.events.iter().find_map(|e| match e {
-                egui::Event::Key { key: egui::Key::N, pressed: true, modifiers, .. } if !over_graph && !(modifiers.ctrl || modifiers.alt || modifiers.command) => Some(!modifiers.shift),
-                _ => None,
-            }));
-            if let (Some(forward), Some(scene)) = (coverage_step, self.scene.as_ref()) {
-                coverage::step_playhead(&mut self.app, scene, self.inspector.coverage_filter, forward);
-            }
-            for chord in presses.into_iter().filter(|chord| coverage_step.is_none() || chord.key != dawsu_editor::keys::Key::N) {
-                self.app.key(chord);
-            }
-            }
-        } else if self.app.document().is_some() && !self.start.home && !editor && !transport::typing(&self.transport) && !self.palette.is_open() && !other_modal && !ctx.egui_wants_keyboard_input() {
-            // The Overview's own keys (plan § 8.1 C1): rows, open, play, Save, Open, Help.
-            overview_ask = self.overview_keys(&ctx);
-        } else if (self.app.document().is_none() || self.start.home)
+        } else if self.app.document().is_some()
+            && !self.start.home
+            && !editor
+            && !transport::typing(&self.transport)
             && !self.palette.is_open()
             && !other_modal
             && !ctx.egui_wants_keyboard_input()
         {
+            // The Overview's own keys (plan § 8.1 C1): rows, open, play, Save, Open, Help.
+            overview_ask = self.overview_keys(&ctx);
+        } else if (self.app.document().is_none() || self.start.home) && !self.palette.is_open() && !other_modal && !ctx.egui_wants_keyboard_input() {
             // Only global Start-screen shortcuts run here so pressing Delete/Ctrl+Z/Space on Start
             // never mutates or plays a hidden open beatmap (`start.home == true`).
-            let presses: Vec<_> = ctx.input(|i| i.events.iter().filter_map(|e| match e {
-                egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
-                _ => None,
-            }).collect());
+            let presses: Vec<_> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key { key, pressed: true, modifiers, .. } => input::chord(*key, *modifiers),
+                        _ => None,
+                    })
+                    .collect()
+            });
             for chord in presses {
-                let start_safe = self
-                    .app
-                    .keymap()
-                    .commands_for(chord.combination())
-                    .any(|id| matches!(id, "open" | "help" | "importOsz" | "openHitsoundFolder"));
+                let start_safe =
+                    self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "open" | "help" | "importOsz" | "openHitsoundFolder"));
                 if start_safe {
                     self.app.key(chord);
                 }
@@ -827,41 +896,57 @@ impl Native {
                 overview: !editor,
             }
         };
-        let menu_checks = menus::Checks { map_preview: self.map_preview, used_only: self.lane_options.used.is_some(), show_waveform: self.view.show_waveform, sound_first: self.view.sound_first, playback_start: self.playback_start, rules };
+        let menu_checks = menus::Checks {
+            map_preview: self.map_preview,
+            used_only: self.lane_options.used.is_some(),
+            show_waveform: self.view.show_waveform,
+            sound_first: self.view.sound_first,
+            playback_start: self.playback_start,
+            rules,
+        };
         let selection_time = self.scene.as_ref().and_then(|s| s.selection.as_ref()).filter(|s| s.count > 0).map(|s| transport::osu_timestamp(s.start));
         let mut header_right = header::Right::default();
-        let asked = egui::Panel::top("menu").exact_size(52.0).frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0))).show(ui, |ui| {
-            let bar_rect = ui.max_rect();
-            let asked = ui.horizontal_centered(|ui| {
-                header::brand(ui);
-                ui.add_space(12.0);
-                chrome::divider(ui);
-                ui.add_space(12.0);
-                let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
-                if !showing_start {
-                    ui.add_space(12.0);
-                    let chip_max = top_bar::chip_max(ui, bar_rect.center().x);
-                    header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode);
-                        ui.add_space(8.0);
-                        // Transport centred on the window, clipped to the gap between map_chip and Export….
-                        let transport_slot = ui.available_rect_before_wrap();
-                        if transport_slot.width() > 40.0 {
-                            top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
-                                transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
+        let asked = egui::Panel::top("menu")
+            .exact_size(52.0)
+            .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
+            .show(ui, |ui| {
+                let bar_rect = ui.max_rect();
+                let asked = ui
+                    .horizontal_centered(|ui| {
+                        header::brand(ui);
+                        ui.add_space(12.0);
+                        chrome::divider(ui);
+                        ui.add_space(12.0);
+                        let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
+                        if !showing_start {
+                            ui.add_space(12.0);
+                            let chip_max = top_bar::chip_max(ui, bar_rect.center().x);
+                            header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode);
+                                ui.add_space(8.0);
+                                // Transport centred on the window, clipped to the gap between map_chip and Export….
+                                let transport_slot = ui.available_rect_before_wrap();
+                                if transport_slot.width() > 40.0 {
+                                    top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
+                                        transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
+                                    });
+                                }
                             });
                         }
-                    });
+                        asked
+                    })
+                    .inner;
+                if showing_start {
+                    let y = bar_rect.bottom() - 0.5;
+                    ui.painter().line_segment(
+                        [egui::pos2(bar_rect.left() - 16.0, y), egui::pos2(bar_rect.right() + 16.0, y)],
+                        egui::Stroke::new(1.0, theme::palette().border),
+                    );
                 }
                 asked
-            }).inner;
-            if showing_start {
-                let y = bar_rect.bottom() - 0.5;
-                ui.painter().line_segment([egui::pos2(bar_rect.left() - 16.0, y), egui::pos2(bar_rect.right() + 16.0, y)], egui::Stroke::new(1.0, theme::palette().border));
-            }
-            asked
-        }).inner;
+            })
+            .inner;
         if header_right.export {
             self.export.open = true;
         }
@@ -869,121 +954,151 @@ impl Native {
             self.overview.screen = overview_screen::Screen::Overview;
         }
         // Defence in depth for the menu rows the Overview turns off (plan P3-02b § 8.1 C1).
-        let asked = asked.filter(|a| editor || match a {
-            menus::Ask::Window(id) => menus::overview_allows(id),
-            menus::Ask::KeysHistory(_) => false,
-            _ => true,
+        let asked = asked.filter(|a| {
+            editor
+                || match a {
+                    menus::Ask::Window(id) => menus::overview_allows(id),
+                    menus::Ask::KeysHistory(_) => false,
+                    _ => true,
+                }
         });
         {
-                match asked {
-                    Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
-                    Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
-                    Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
-                    Some(menus::Ask::Palette) if editor => self.palette.open(),
-                    Some(menus::Ask::Palette) => {}
-                    Some(menus::Ask::PlaybackStart(mode)) => self.playback_start = mode,
-                    Some(menus::Ask::KeysHistory(undo)) => {
-                        self.roll.send(&mut self.app, serde_json::json!({ "kind": if undo { "undo" } else { "redo" } }));
-                    }
-                    Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
-                    // View › Map preview: on or off for this window only, as Tauri keeps it.
-                    Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
-                    Some(menus::Ask::Window("preferences")) => self.prefs.show(),
-                    Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
-                    Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
-                    Some(menus::Ask::Window("startScreen")) => self.start.home = true,
-                    Some(menus::Ask::Window("export")) => self.export.open = true,
-                    Some(menus::Ask::Window("quickStart")) => self.quick.open(),
-                    Some(menus::Ask::Window("audioOutput")) => self.prefs.show_tab("audio"),
-                    Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
-                    Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
-                    Some(menus::Ask::Window("generate")) => self.generate.open(&self.app),
-                    Some(menus::Ask::Window("copyHitsounds")) => {
-                        if !self.app.is_busy()
-                            && let Some(scene) = self.scene.as_ref()
-                        {
-                            self.copy = copy_dialog::CopyDialog::start(scene);
-                        }
-                    }
-                    Some(menus::Ask::Window("openFromOsu")) => self.spawn_open_from_osu(),
-                    Some(menus::Ask::Window("openCrashLogs")) => {
-                        let folder = dawsu_application::folders::Folder::CrashLogs;
-                        if let Err(error) = folder.resolve(None, None, &dawsu_application::data_folder(), None).and_then(|path| folder.open(&path)) {
-                            toasts::show(toasts::Input { tone: "error", title: "Could not open crash log folder".into(), body: error.clone(), ..Default::default() });
-                            self.app.set_error(Some(format!("Could not open crash log folder: {error}")));
-                        }
-                    }
-                    Some(menus::Ask::Window(id @ ("helpWiki" | "helpFaq" | "helpBugReport"))) => {
-                        use dawsu_application::folders::HelpLink;
-                        let (link, label) = match id { "helpWiki" => (HelpLink::Wiki, "Wiki"), "helpFaq" => (HelpLink::Faq, "FAQ"), _ => (HelpLink::BugReport, "Bug Report") };
-                        if let Err(error) = dawsu_application::folders::open_external_url(link.url()) {
-                            // Tauri `openHelpLink`: the status says it and a toast too.
-                            toasts::show(toasts::Input { tone: "error", title: format!("Could not open {label}"), body: error.clone(), ..Default::default() });
-                            self.app.set_error(Some(error));
-                        }
-                    }
-                    Some(menus::Ask::Window("revertOriginal")) => self.revert.ask(&mut self.app),
-                    Some(menus::Ask::Window("importMidi")) => self.midi_import.open(&self.app, &self.drums),
-                    Some(menus::Ask::Window("sharedBase")) => self.shared_base.show_window(),
-                    Some(menus::Ask::Window("addLane")) => self.add_lane.open(&mut self.app),
-                    Some(menus::Ask::Window("timeSignatures")) => self.time_sig.open(&self.app),
-                    Some(menus::Ask::Window("usedOnly")) => {
-                        self.lane_options.used = if self.lane_options.used.is_some() { None } else { self.scene.as_ref().map(popovers::used_keys) };
-                        self.token = None;
-                    }
-                    Some(menus::Ask::Window("collapseLayers")) => popovers::collapse_layers(&mut self.app, &self.lanes),
-                    Some(menus::Ask::Window("undoRevert")) => {
-                        if let Err(error) = self.app.undo_mapset_revert() {
-                            self.app.set_error(Some(format!("Undo revert: {error}")));
-                        }
-                    }
-                    Some(menus::Ask::Window("attachDrumStem")) => {
-                        if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
-                            self.app.load_drum_stem(file);
-                        }
-                    }
-                    Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),
-                    Some(menus::Ask::Window("songWaveform")) => self.view.show_waveform = !self.view.show_waveform,
-                    Some(menus::Ask::Window("soundFirst")) => self.view.sound_first = !self.view.sound_first,
-                    Some(menus::Ask::Window("fit")) => self.fit_timeline(&ctx),
-                    Some(menus::Ask::Window("deleteActiveLane")) => {
-                        // As Tauri's `deleteActiveLane`: at once without hits, else after a question.
-                        // The scene's lane, so a lane the filter, Used only or a fold hides still goes.
-                        let active = self.app.active_lane();
-                        match self.scene.as_ref().and_then(|s| s.lanes.get(active)).map(|l| (l.source_key.clone(), l.name.clone(), l.hit_count, l.can_delete)) {
-                            Some((key, name, hits, true)) => self.ask_delete(key, name, hits),
-                            Some((key, ..)) => self.remove_lane(&key),
-                            None => self.app.set_error(Some("No active lane to delete.".to_string())),
-                        }
-                    }
-                    Some(menus::Ask::Window("openKeysoundProject")) => self.pick_and_open_keysound_project(),
-                    Some(menus::Ask::Window("saveKeysoundProject")) => {
-                        self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "save_dawsuks" })));
-                    }
-                    Some(menus::Ask::Window("exportMidi")) => {
-                        let suggested = self.app.document().and_then(|d| d.path.file_stem()).map(|s| format!("{}.mid", s.to_string_lossy())).unwrap_or_else(|| "hitsounds.mid".into());
-                        if let Some(path) = rfd::FileDialog::new().set_title("Export MIDI").set_file_name(&suggested).add_filter("MIDI file", &["mid"]).save_file() {
-                            match self.app.export_midi(&path) {
-                                Ok(count) => toasts::show(toasts::Input { tone: "success", title: "MIDI exported".into(), body: format!("{count} notes written to {}.", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()), ..Default::default() }),
-                                Err(error) => toasts::show(toasts::Input { tone: "error", title: "Export MIDI failed".into(), body: error, ..Default::default() }),
-                            }
-                        }
-                    }
-                    Some(menus::Ask::Window("importManiaHitsounds")) => {
-                        if let Some(path) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_file() {
-                            match self.app.import_mania_hitsound_diff(&path) {
-                                Ok(report) => toasts::show(toasts::Input { tone: "success", title: "Mania hitsounds imported".into(), body: format!("Imported {} hits across {} lanes. Press Ctrl+Z to undo.", report.hits_imported, report.lanes_touched), ..Default::default() }),
-                                Err(error) => toasts::show(toasts::Input { tone: "error", title: "Import mania hitsounds failed".into(), body: error, ..Default::default() }),
-                            }
-                        }
-                    }
-                    Some(menus::Ask::Window("reloadInOsu")) => self.spawn_osu_reload(),
-                    Some(menus::Ask::Window("placeSoundSet")) => self.sound_sets.open_place(&self.app),
-                    Some(menus::Ask::Window("saveSoundSet")) => self.sound_sets.open_save(),
-                    Some(menus::Ask::Window("soundSetPlacement")) => self.sound_sets.open_placement(&self.app, self.scene.as_ref()),
-                    Some(menus::Ask::Window(_)) => {}
-                    None => {}
+            match asked {
+                Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
+                Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
+                Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
+                Some(menus::Ask::Palette) if editor => self.palette.open(),
+                Some(menus::Ask::Palette) => {}
+                Some(menus::Ask::PlaybackStart(mode)) => self.playback_start = mode,
+                Some(menus::Ask::KeysHistory(undo)) => {
+                    self.roll.send(&mut self.app, serde_json::json!({ "kind": if undo { "undo" } else { "redo" } }));
                 }
+                Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
+                // View › Map preview: on or off for this window only, as Tauri keeps it.
+                Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
+                Some(menus::Ask::Window("preferences")) => self.prefs.show(),
+                Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
+                Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
+                Some(menus::Ask::Window("startScreen")) => self.start.home = true,
+                Some(menus::Ask::Window("export")) => self.export.open = true,
+                Some(menus::Ask::Window("quickStart")) => self.quick.open(),
+                Some(menus::Ask::Window("audioOutput")) => self.prefs.show_tab("audio"),
+                Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
+                Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
+                Some(menus::Ask::Window("generate")) => self.generate.open(&self.app),
+                Some(menus::Ask::Window("copyHitsounds")) => {
+                    if !self.app.is_busy()
+                        && let Some(scene) = self.scene.as_ref()
+                    {
+                        self.copy = copy_dialog::CopyDialog::start(scene);
+                    }
+                }
+                Some(menus::Ask::Window("openFromOsu")) => self.spawn_open_from_osu(),
+                Some(menus::Ask::Window("openCrashLogs")) => {
+                    let folder = dawsu_application::folders::Folder::CrashLogs;
+                    if let Err(error) = folder.resolve(None, None, &dawsu_application::data_folder(), None).and_then(|path| folder.open(&path)) {
+                        toasts::show(toasts::Input {
+                            tone: "error",
+                            title: "Could not open crash log folder".into(),
+                            body: error.clone(),
+                            ..Default::default()
+                        });
+                        self.app.set_error(Some(format!("Could not open crash log folder: {error}")));
+                    }
+                }
+                Some(menus::Ask::Window(id @ ("helpWiki" | "helpFaq" | "helpBugReport"))) => {
+                    use dawsu_application::folders::HelpLink;
+                    let (link, label) = match id {
+                        "helpWiki" => (HelpLink::Wiki, "Wiki"),
+                        "helpFaq" => (HelpLink::Faq, "FAQ"),
+                        _ => (HelpLink::BugReport, "Bug Report"),
+                    };
+                    if let Err(error) = dawsu_application::folders::open_external_url(link.url()) {
+                        // Tauri `openHelpLink`: the status says it and a toast too.
+                        toasts::show(toasts::Input { tone: "error", title: format!("Could not open {label}"), body: error.clone(), ..Default::default() });
+                        self.app.set_error(Some(error));
+                    }
+                }
+                Some(menus::Ask::Window("revertOriginal")) => self.revert.ask(&mut self.app),
+                Some(menus::Ask::Window("importMidi")) => self.midi_import.open(&self.app, &self.drums),
+                Some(menus::Ask::Window("sharedBase")) => self.shared_base.show_window(),
+                Some(menus::Ask::Window("addLane")) => self.add_lane.open(&mut self.app),
+                Some(menus::Ask::Window("timeSignatures")) => self.time_sig.open(&self.app),
+                Some(menus::Ask::Window("usedOnly")) => {
+                    self.lane_options.used = if self.lane_options.used.is_some() { None } else { self.scene.as_ref().map(popovers::used_keys) };
+                    self.token = None;
+                }
+                Some(menus::Ask::Window("collapseLayers")) => popovers::collapse_layers(&mut self.app, &self.lanes),
+                Some(menus::Ask::Window("undoRevert")) => {
+                    if let Err(error) = self.app.undo_mapset_revert() {
+                        self.app.set_error(Some(format!("Undo revert: {error}")));
+                    }
+                }
+                Some(menus::Ask::Window("attachDrumStem")) => {
+                    if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
+                        self.app.load_drum_stem(file);
+                    }
+                }
+                Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),
+                Some(menus::Ask::Window("songWaveform")) => self.view.show_waveform = !self.view.show_waveform,
+                Some(menus::Ask::Window("soundFirst")) => self.view.sound_first = !self.view.sound_first,
+                Some(menus::Ask::Window("fit")) => self.fit_timeline(&ctx),
+                Some(menus::Ask::Window("deleteActiveLane")) => {
+                    // As Tauri's `deleteActiveLane`: at once without hits, else after a question.
+                    // The scene's lane, so a lane the filter, Used only or a fold hides still goes.
+                    let active = self.app.active_lane();
+                    match self.scene.as_ref().and_then(|s| s.lanes.get(active)).map(|l| (l.source_key.clone(), l.name.clone(), l.hit_count, l.can_delete)) {
+                        Some((key, name, hits, true)) => self.ask_delete(key, name, hits),
+                        Some((key, ..)) => self.remove_lane(&key),
+                        None => self.app.set_error(Some("No active lane to delete.".to_string())),
+                    }
+                }
+                Some(menus::Ask::Window("openKeysoundProject")) => self.pick_and_open_keysound_project(),
+                Some(menus::Ask::Window("saveKeysoundProject")) => {
+                    self.roll.run(&mut self.app, roll::Ask::Send(serde_json::json!({ "kind": "save_dawsuks" })));
+                }
+                Some(menus::Ask::Window("exportMidi")) => {
+                    let suggested = self
+                        .app
+                        .document()
+                        .and_then(|d| d.path.file_stem())
+                        .map(|s| format!("{}.mid", s.to_string_lossy()))
+                        .unwrap_or_else(|| "hitsounds.mid".into());
+                    if let Some(path) = rfd::FileDialog::new().set_title("Export MIDI").set_file_name(&suggested).add_filter("MIDI file", &["mid"]).save_file()
+                    {
+                        match self.app.export_midi(&path) {
+                            Ok(count) => toasts::show(toasts::Input {
+                                tone: "success",
+                                title: "MIDI exported".into(),
+                                body: format!("{count} notes written to {}.", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
+                                ..Default::default()
+                            }),
+                            Err(error) => toasts::show(toasts::Input { tone: "error", title: "Export MIDI failed".into(), body: error, ..Default::default() }),
+                        }
+                    }
+                }
+                Some(menus::Ask::Window("importManiaHitsounds")) => {
+                    if let Some(path) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_file() {
+                        match self.app.import_mania_hitsound_diff(&path) {
+                            Ok(report) => toasts::show(toasts::Input {
+                                tone: "success",
+                                title: "Mania hitsounds imported".into(),
+                                body: format!("Imported {} hits across {} lanes. Press Ctrl+Z to undo.", report.hits_imported, report.lanes_touched),
+                                ..Default::default()
+                            }),
+                            Err(error) => {
+                                toasts::show(toasts::Input { tone: "error", title: "Import mania hitsounds failed".into(), body: error, ..Default::default() })
+                            }
+                        }
+                    }
+                }
+                Some(menus::Ask::Window("reloadInOsu")) => self.spawn_osu_reload(),
+                Some(menus::Ask::Window("placeSoundSet")) => self.sound_sets.open_place(&self.app),
+                Some(menus::Ask::Window("saveSoundSet")) => self.sound_sets.open_save(),
+                Some(menus::Ask::Window("soundSetPlacement")) => self.sound_sets.open_placement(&self.app, self.scene.as_ref()),
+                Some(menus::Ask::Window(_)) => {}
+                None => {}
+            }
         }
         let showing_start = self.app.document().is_none() || self.start.home;
         if !showing_start && self.start.has_thumbs() {
@@ -1011,7 +1126,7 @@ impl Native {
             self.zones = workspace_zones::ZoneRects::default();
             self.show_overview(ui, overview_ask);
         } else {
-        self.show_editor(ui, &ctx, &path, other_modal);
+            self.show_editor(ui, &ctx, &path, other_modal);
         }
 
         if self.keys_mode || other_modal || self.palette.is_open() || !self.overview.is_editor() {
@@ -1128,23 +1243,19 @@ impl Native {
         }
         if let Some(at) = self.tool_picker {
             let mut close = other_modal || showing_start || self.keys_mode || !self.overview.is_editor() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            let resp = egui::Area::new(egui::Id::unique("tool-picker"))
-                .order(egui::Order::Foreground)
-                .fixed_pos(at)
-                .constrain(true)
-                .show(&ctx, |ui| {
-                    let p = theme::palette();
-                    egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
-                        ui.set_min_width(120.0);
-                        let current = self.app.tool();
-                        for (tool, label) in tools::pills() {
-                            if ui.selectable_label(current == tool, label).clicked() {
-                                self.app.set_tool(tool);
-                                close = true;
-                            }
+            let resp = egui::Area::new(egui::Id::unique("tool-picker")).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(&ctx, |ui| {
+                let p = theme::palette();
+                egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
+                    ui.set_min_width(120.0);
+                    let current = self.app.tool();
+                    for (tool, label) in tools::pills() {
+                        if ui.selectable_label(current == tool, label).clicked() {
+                            self.app.set_tool(tool);
+                            close = true;
                         }
-                    });
+                    }
                 });
+            });
             if !close
                 && !just_opened_picker
                 && ctx.input(|i| i.pointer.any_pressed())
@@ -1160,7 +1271,14 @@ impl Native {
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
         }
-        color_popover::show_popover(&ctx, &mut self.color_popover, &mut self.app, &mut self.roll, showing_start || other_modal || self.palette.is_open(), self.keys_mode);
+        color_popover::show_popover(
+            &ctx,
+            &mut self.color_popover,
+            &mut self.app,
+            &mut self.roll,
+            showing_start || other_modal || self.palette.is_open(),
+            self.keys_mode,
+        );
         palette::show(&ctx, &mut self.app, &mut self.palette);
         self.debug_drawer.show(&ctx);
         self.finish_frame(&ctx, prev_mode);

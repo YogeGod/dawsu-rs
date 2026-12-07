@@ -14,18 +14,17 @@ mod binary;
 mod build;
 mod scan;
 
-pub use binary::{parse_collection_db, parse_osu_db, parse_osu_db_with_folders};
-pub use build::{
-    build_songs_index, build_songs_index_from_cache, build_songs_index_with_source,
-    collection_db_stamp, discover_osu_db, discover_osu_db_with_candidates, load_or_build_songs_index,
-    read_collection_db, read_file_with_share_retry, system_time_stamp,
-};
-pub use scan::scan_songs_folder_fallback;
 use binary::{cache_file_path, encode_cache_bytes};
-use build::{clean_path_for_compare, folder_mtime, is_safe_folder_name, is_safe_osu_filename, stat_osu_db};
-use scan::scan_single_folder;
+pub use binary::{parse_collection_db, parse_osu_db, parse_osu_db_with_folders};
 #[cfg(test)]
 use build::finalize_songs_index;
+pub use build::{
+    build_songs_index, build_songs_index_from_cache, build_songs_index_with_source, collection_db_stamp, discover_osu_db, discover_osu_db_with_candidates,
+    load_or_build_songs_index, read_collection_db, read_file_with_share_retry, system_time_stamp,
+};
+use build::{clean_path_for_compare, folder_mtime, is_safe_folder_name, is_safe_osu_filename, stat_osu_db};
+use scan::scan_single_folder;
+pub use scan::scan_songs_folder_fallback;
 
 const CACHE_MAGIC: &[u8; 8] = b"DWSIDX01";
 const CACHE_VERSION: u32 = 3;
@@ -124,15 +123,8 @@ fn ticks_to_unix_ms(ticks: i64) -> Option<i64> {
 /// the first line counts from 0, the last runs to `last_time`, beat lengths group at 1e-3 ms.
 pub fn most_common_bpm(points: &[(f64, f64)], last_time: f64) -> f64 {
     const DEFAULT_BEAT_LENGTH: f64 = 1000.0;
-    let points: Vec<(f64, f64)> = points
-        .iter()
-        .map(|&(len, t)| (len.clamp(6.0, 60_000.0), t))
-        .collect();
-    let last_time = if last_time > 0.0 {
-        last_time
-    } else {
-        points.last().map_or(0.0, |p| p.1)
-    };
+    let points: Vec<(f64, f64)> = points.iter().map(|&(len, t)| (len.clamp(6.0, 60_000.0), t)).collect();
+    let last_time = if last_time > 0.0 { last_time } else { points.last().map_or(0.0, |p| p.1) };
     let mut groups: Vec<(f64, f64)> = Vec::new();
     for (i, &(len, time)) in points.iter().enumerate() {
         let duration = if time > last_time {
@@ -269,19 +261,14 @@ impl IndexedMapset {
             .filter(|d| is_safe_osu_filename(&d.filename))
             .map(|d| {
                 let version = if d.version.is_empty() {
-                    Path::new(&d.filename)
-                        .file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_else(|| d.filename.clone())
+                    Path::new(&d.filename).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| d.filename.clone())
                 } else {
                     d.version
                 };
                 (version, d.filename, d.mode, d.stats)
             })
             .collect();
-        pairs.sort_by_cached_key(|(version, filename, _, _)| {
-            (version.to_lowercase(), filename.to_lowercase())
-        });
+        pairs.sort_by_cached_key(|(version, filename, _, _)| (version.to_lowercase(), filename.to_lowercase()));
 
         let mut diffs = Vec::with_capacity(pairs.len());
         let mut diff_filenames = Vec::with_capacity(pairs.len());
@@ -297,14 +284,8 @@ impl IndexedMapset {
             diff_filenames.push(filename);
             diff_stats.push(stats);
         }
-        let folder_ms = record.folder_mtime.0.saturating_mul(1000)
-            + i64::from(record.folder_mtime.1 / 1_000_000);
-        let added_ms = diff_stats
-            .iter()
-            .map(|s| s.added_ms)
-            .filter(|&ms| ms != 0)
-            .min()
-            .unwrap_or(folder_ms);
+        let folder_ms = record.folder_mtime.0.saturating_mul(1000) + i64::from(record.folder_mtime.1 / 1_000_000);
+        let added_ms = diff_stats.iter().map(|s| s.added_ms).filter(|&ms| ms != 0).min().unwrap_or(folder_ms);
 
         let entry = SongMapsetEntry {
             set_id: record.set_id,
@@ -348,12 +329,7 @@ impl IndexedMapset {
             .iter()
             .zip(self.diff_filenames.iter())
             .zip(self.diff_stats.iter())
-            .map(|((diff, filename), stats)| CachedDiff {
-                version: diff.version.clone(),
-                filename: filename.clone(),
-                mode: diff.mode,
-                stats: stats.clone(),
-            })
+            .map(|((diff, filename), stats)| CachedDiff { version: diff.version.clone(), filename: filename.clone(), mode: diff.mode, stats: stats.clone() })
             .collect();
         FolderRecord {
             folder: self.entry.folder.clone(),
@@ -392,10 +368,7 @@ impl SongsIndex {
     /// Default-filter search (no collections), as before the lazer filters: `online_only` drops
     /// sets with no online beatmap set id before `limit` is applied.
     pub fn search(&self, query: &str, limit: usize, online_only: bool) -> Vec<SongMapsetEntry> {
-        let opts = crate::songs_filter::SongsFilterOptions {
-            online_only,
-            ..Default::default()
-        };
+        let opts = crate::songs_filter::SongsFilterOptions { online_only, ..Default::default() };
         self.filter(query, &opts, &[], limit).matches
     }
 
@@ -424,10 +397,7 @@ impl SongsIndex {
         }
         match &self.fingerprint.osu_db {
             Some(prev) => stat_osu_db(&prev.path).as_ref() == Some(prev),
-            None => !self
-                .songs_dir
-                .parent()
-                .is_some_and(|p| p.join("osu!.db").is_file()),
+            None => !self.songs_dir.parent().is_some_and(|p| p.join("osu!.db").is_file()),
         }
     }
 
@@ -440,8 +410,7 @@ impl SongsIndex {
         if clean_path_for_compare(parent) != clean_path_for_compare(&self.songs_dir) {
             return false;
         }
-        let Some(folder_name) = mapset_folder.file_name().map(|n| n.to_string_lossy().into_owned())
-        else {
+        let Some(folder_name) = mapset_folder.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             return false;
         };
         if !is_safe_folder_name(&folder_name) {
@@ -449,10 +418,7 @@ impl SongsIndex {
         }
 
         let folder_key = folder_name.to_lowercase();
-        let existing_pos = self
-            .mapsets
-            .iter()
-            .position(|m| m.entry.folder.to_lowercase() == folder_key);
+        let existing_pos = self.mapsets.iter().position(|m| m.entry.folder.to_lowercase() == folder_key);
 
         if !mapset_folder.is_dir() {
             let mut changed = false;
@@ -470,11 +436,7 @@ impl SongsIndex {
             return changed;
         }
 
-        let info = SubfolderInfo {
-            path: self.songs_dir.join(&folder_name),
-            name: folder_name,
-            mtime: folder_mtime(mapset_folder),
-        };
+        let info = SubfolderInfo { path: self.songs_dir.join(&folder_name), name: folder_name, mtime: folder_mtime(mapset_folder) };
         let mut scanned = scan_single_folder(&info);
         // `.osu` headers carry no osu!.db data: keep the ranked flag and stats it gave this folder.
         if let Some(pos) = existing_pos {
@@ -486,8 +448,7 @@ impl SongsIndex {
                 let removed = self.mapsets.remove(pos);
                 self.total_diffs = self.total_diffs.saturating_sub(removed.entry.diffs.len());
             }
-            self.empty_folders
-                .insert(folder_key, (scanned.folder, scanned.folder_mtime));
+            self.empty_folders.insert(folder_key, (scanned.folder, scanned.folder_mtime));
         } else {
             self.empty_folders.remove(&folder_key);
             let indexed = IndexedMapset::from_record(scanned, &self.songs_dir);
@@ -499,13 +460,7 @@ impl SongsIndex {
                 self.total_diffs += indexed.entry.diffs.len();
                 self.mapsets.push(indexed);
             }
-            self.mapsets.sort_by_cached_key(|m| {
-                (
-                    m.entry.artist.to_lowercase(),
-                    m.entry.title.to_lowercase(),
-                    m.entry.folder.to_lowercase(),
-                )
-            });
+            self.mapsets.sort_by_cached_key(|m| (m.entry.artist.to_lowercase(), m.entry.title.to_lowercase(), m.entry.folder.to_lowercase()));
         }
 
         self.fingerprint.songs_dir_mtime = folder_mtime(&self.songs_dir);
@@ -548,38 +503,22 @@ impl SongsIndex {
 }
 
 /// Locates the best candidate `.osu` path across pre-indexed mapsets.
-pub fn find_relink_candidate(
-    entries: &[SongMapsetEntry],
-    missing_osu_path: &Path,
-) -> Option<PathBuf> {
+pub fn find_relink_candidate(entries: &[SongMapsetEntry], missing_osu_path: &Path) -> Option<PathBuf> {
     find_relink_candidate_iter(entries.iter(), missing_osu_path)
 }
 
-fn find_relink_candidate_iter<'a>(
-    entries: impl Iterator<Item = &'a SongMapsetEntry>,
-    missing_osu_path: &Path,
-) -> Option<PathBuf> {
+fn find_relink_candidate_iter<'a>(entries: impl Iterator<Item = &'a SongMapsetEntry>, missing_osu_path: &Path) -> Option<PathBuf> {
     let missing_file = missing_osu_path.file_name()?.to_str()?;
-    let old_folder_name = missing_osu_path
-        .parent()?
-        .file_name()
-        .map(|n| n.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_default();
+    let old_folder_name = missing_osu_path.parent()?.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
 
     let mut best: Option<(u32, PathBuf)> = None;
     for set in entries {
         let folder_matches = set.folder.to_ascii_lowercase() == old_folder_name;
         for diff in &set.diffs {
             let candidate = PathBuf::from(&diff.path);
-            let file_matches = candidate
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.eq_ignore_ascii_case(missing_file));
+            let file_matches = candidate.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(missing_file));
             let score = u32::from(folder_matches) * 2 + u32::from(file_matches) * 3;
-            if score > 0
-                && candidate.is_file()
-                && best.as_ref().is_none_or(|(s, _)| score > *s)
-            {
+            if score > 0 && candidate.is_file() && best.as_ref().is_none_or(|(s, _)| score > *s) {
                 best = Some((score, candidate));
             }
         }
@@ -624,10 +563,7 @@ fn list_subfolders(songs_dir: &Path) -> HashMap<String, SubfolderInfo> {
         if !meta.is_dir() {
             continue;
         }
-        let mtime = meta
-            .modified()
-            .map(system_time_stamp)
-            .unwrap_or((0, 0));
+        let mtime = meta.modified().map(system_time_stamp).unwrap_or((0, 0));
 
         let name = entry.file_name().to_string_lossy().into_owned();
         if !is_safe_folder_name(&name) {
@@ -674,11 +610,7 @@ fn carry_db_stats(from: &FolderRecord, into: &mut FolderRecord) {
     if into.source.is_empty() {
         into.source.clone_from(&from.source);
     }
-    let by_file: HashMap<String, &DiffStats> = from
-        .diffs
-        .iter()
-        .map(|d| (d.filename.to_lowercase(), &d.stats))
-        .collect();
+    let by_file: HashMap<String, &DiffStats> = from.diffs.iter().map(|d| (d.filename.to_lowercase(), &d.stats)).collect();
     for diff in &mut into.diffs {
         if let Some(stats) = by_file.get(&diff.filename.to_lowercase()) {
             diff.stats = (*stats).clone();
@@ -721,12 +653,7 @@ pub(crate) fn test_index(sets: Vec<TestSet>, player_name: &str) -> SongsIndex {
             diffs: t
                 .diffs
                 .into_iter()
-                .map(|(version, mode, stats)| CachedDiff {
-                    version: version.into(),
-                    filename: format!("{version}.osu"),
-                    mode,
-                    stats,
-                })
+                .map(|(version, mode, stats)| CachedDiff { version: version.into(), filename: format!("{version}.osu"), mode, stats })
                 .collect(),
             ..FolderRecord::default()
         })
