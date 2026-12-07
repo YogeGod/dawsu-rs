@@ -828,6 +828,39 @@ mod tests {
         assert!(mapset.join("soft-hitclap9.wav").is_file());
     }
 
+    /// R-UX-EXPORT-M6 review: a clean-up stopped part way reports the files it moved and why it
+    /// stopped, and the rest stay in the mapset.
+    #[test]
+    fn a_cleanup_stopped_part_way_reports_the_moved_files_and_keeps_the_rest() {
+        let scratch = Scratch::new("export-manifest-stopped-part-way");
+        let mapset = scratch.path("mapset");
+        let data = scratch.path("data");
+        let backups = scratch.path("backups");
+        fs::create_dir_all(&mapset).unwrap();
+        let names = ["soft-hitclap8.wav", "soft-hitclap9.wav"];
+        for name in names {
+            fs::write(mapset.join(name), b"RIFFmapper").unwrap();
+        }
+        let roots = CleanupRoots { mapset_root: &mapset, data_root: &data, backups_root: &backups };
+        let none = BTreeSet::new();
+        let mut manifest = ExportOwnershipManifest::default();
+        let candidates: BTreeSet<String> = names.iter().map(|n| n.to_string()).collect();
+        // The map changes after the first move.
+        let asked = std::cell::Cell::new(0);
+        let report = cleanup_stale_samples(&roots, &mut manifest, &none, &none, true, &candidates, &|| {
+            asked.set(asked.get() + 1);
+            asked.get() == 1
+        });
+        assert_eq!(report.moved_to_removed.len(), 1, "{report:?}");
+        assert_eq!(report.error.as_deref(), Some(MAP_CHANGED));
+        let moved = &report.moved_to_removed[0];
+        let kept: Vec<&str> = names.iter().copied().filter(|n| n != moved).collect();
+        assert!(!mapset.join(moved).exists(), "the first file moved");
+        assert!(mapset.join(kept[0]).is_file(), "the file after the stop stays in the mapset");
+        let removed = data.join("removed-samples").join(path_digest(&mapset.canonicalize().unwrap()));
+        assert!(removed.join(moved).is_file(), "the moved file is in removed-samples");
+    }
+
     const SWEEP_MAP: &str =
         "osu file format v14\n\n[General]\nMode:MODE\n\n[TimingPoints]\n0,500,4,1,INDEX,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
 

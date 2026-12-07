@@ -280,11 +280,10 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
                     }
                     Ok(dawsu_application::DrumVstBounceOutcome::Rendered { plan, outputs }) => {
                         drums.sync_app(app);
-                        app.set_status_after_plugin_render(format!(
-                            "Bounced VST3 drums: staged {} samples across {} hits.",
-                            outputs.len(),
-                            plan.assignments.len()
-                        ));
+                        let text = format!("Bounced VST3 drums: staged {} samples across {} hits.", outputs.len(), plan.assignments.len());
+                        // A toast as for the keysounds Commit (Q-REV-1), and the status line keeps it.
+                        crate::toasts::show(crate::toasts::Input { tone: "success", title: "Drum kit committed".into(), body: text.clone(), ..Default::default() });
+                        app.set_status_after_plugin_render(text);
                         state.open = false;
                         return;
                     }
@@ -541,12 +540,18 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.label(format!(
+            let counts = format!(
                 "{} MIDI notes → {} unique samples ({}% deduplicated)",
                 source as i64,
                 samples.len(),
                 dedup_percent(source, samples.len() as f64)
-            ));
+            );
+            // After a setting changes these numbers are the old preview's: say so and dim them.
+            if stale {
+                ui.label(RichText::new(format!("{counts} (last preview)")).color(crate::theme::palette().muted));
+            } else {
+                ui.label(counts);
+            }
             ui.columns(2, |cols| {
                 cols[0].add_enabled_ui(!busy, |ui| {
                     ui.horizontal(|ui| {
@@ -757,10 +762,12 @@ mod tests {
         harness.run_steps(2);
         assert!(disabled(&harness, label), "the preview was rendered with other settings");
         assert!(harness.query_by_label_contains("render the preview again").is_some(), "the dialog says why Commit is off");
+        assert!(harness.query_by_label_contains("(last preview)").is_some(), "the old counts say they are the last preview's");
         // Back to the rendered settings: the preview stands for them again.
         harness.state_mut().key_bounce.velocity_buckets = 4;
         harness.run_steps(2);
         assert!(!disabled(&harness, label));
+        assert!(harness.query_by_label_contains("(last preview)").is_none());
     }
 
     #[test]
