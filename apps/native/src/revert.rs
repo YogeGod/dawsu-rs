@@ -10,6 +10,10 @@ use eframe::egui::{self, RichText};
 const LOSS_LINE: &str = "This undoes all changes since then, saved and unsaved, in every difficulty of this mapset. \
      Edit › Undo can't bring them back. File › Undo revert brings back the saved files, not unsaved changes.";
 
+/// What the pre-revert backup keeps: the saved files (`revert_mapset_to_original` drops in-memory
+/// edits).
+const BACKUP_LINE: &str = "dawsu! saves a backup of the current files first; unsaved changes are lost.";
+
 #[derive(Default)]
 pub struct Revert {
     /// The snapshot being asked about: its date, its deleted difficulties and which to bring back.
@@ -40,7 +44,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
         m.body(|ui| {
             ui.label(format!("Snapshot saved on {date}. Every existing .osu file in this mapset folder goes back to how it was when dawsu! first opened it."));
             ui.label(LOSS_LINE);
-            ui.label(RichText::new("dawsu! saves a backup of the current files first, so nothing is lost for good.").color(p.secondary));
+            ui.label(RichText::new(BACKUP_LINE).color(p.secondary));
             if !deleted.is_empty() {
                 ui.label("Deleted difficulties stay deleted unless you choose to bring them back:");
                 for (name, on) in deleted.iter_mut() {
@@ -87,5 +91,8 @@ mod tests {
         assert!(LOSS_LINE.contains("File › Undo revert"), "{LOSS_LINE}");
         assert!(LOSS_LINE.contains("not unsaved changes"), "{LOSS_LINE}");
         assert!(LOSS_LINE.contains("Edit › Undo can't"), "{LOSS_LINE}");
+        // The backup holds the saved files only: the dialog must not say nothing is lost.
+        assert!(!BACKUP_LINE.contains("nothing is lost"), "{BACKUP_LINE}");
+        assert!(BACKUP_LINE.contains("unsaved changes are lost"), "{BACKUP_LINE}");
     }
 }
