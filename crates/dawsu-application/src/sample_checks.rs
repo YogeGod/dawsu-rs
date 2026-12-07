@@ -203,7 +203,7 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
 /// difficulty in `files`. Returns only samples that have at least one RC health issue.
 pub fn audit_folder(root: &Path, files: &[String], ignore_song_audio: Option<&str>) -> Vec<SampleHealthReport> {
     let mut songs = format_rules::song_audio_files(root, files);
-    songs.extend(ignore_song_audio.map(format_rules::normalize_relative));
+    songs.extend(ignore_song_audio.map(format_rules::normalize_relative).filter(|song| !format_rules::is_hitsound_name(song)));
     let mut reports = Vec::new();
     for relative in files {
         let normalized = relative.replace('\\', "/");

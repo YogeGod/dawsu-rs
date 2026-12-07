@@ -141,6 +141,10 @@ pub fn selection_timestamp(app: &Application) -> Option<String> {
     let mut picked: Vec<(f64, usize)> =
         objects.iter().enumerate().filter(|(_, object)| lines.contains(&object.line())).map(|(index, object)| (object.time(), index)).collect();
     picked.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    // osu! stamps the first object's start, so a selected slider tail or spinner end still finds it.
+    if let Some(&(first, _)) = picked.first() {
+        start = start.min(first);
+    }
     let numbers: Vec<u32> = picked.into_iter().map(|(_, index)| combos[index].0).collect();
     Some(modding_timestamp(start, &numbers))
 }
@@ -643,5 +647,7 @@ mod modding_timestamp_tests {
         assert!(tail > 3000.0, "the slider has a tail moment");
         select_at(&mut app, &[3000.0, tail]);
         assert_eq!(selection_timestamp(&app).as_deref(), Some("00:03:000 (2) -"));
+        select_at(&mut app, &[tail]);
+        assert_eq!(selection_timestamp(&app).as_deref(), Some("00:03:000 (2) -"), "a tail alone stamps the slider's start");
     }
 }

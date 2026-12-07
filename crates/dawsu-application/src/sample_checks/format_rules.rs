@@ -219,9 +219,11 @@ mod tests {
         let files: Vec<String> = ["a [Normal].osu", "b [Odd].osu", "audio.ogg", "soft-hitclap.mp3"].map(String::from).to_vec();
         assert_eq!(song_audio_files(&scratch.path(""), &files), ["audio.ogg"]);
         fs::write(scratch.path("soft-hitclap.mp3"), encode_pcm16_wav(&hit_pcm(44_100), 44_100, 1).unwrap()).unwrap();
-        let reports = super::super::audit_folder(&scratch.path(""), &files, None);
-        let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
-        assert!(names.contains(&"soft-hitclap.mp3"), "{reports:?}");
+        for open_song in [None, Some("Soft-HitClap.mp3")] {
+            let reports = super::super::audit_folder(&scratch.path(""), &files, open_song);
+            let names: Vec<&str> = reports.iter().map(|r| r.name.as_str()).collect();
+            assert!(names.contains(&"soft-hitclap.mp3"), "{open_song:?}: {reports:?}");
+        }
     }
 
     #[test]
