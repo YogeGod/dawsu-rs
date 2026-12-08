@@ -507,6 +507,12 @@ pub fn catalogue() -> CommandCatalog<Application> {
         Some(|app| !app.busy && !app.is_stroke_open()),
     );
     registry.bind(
+        &CommandDefinition::new("exportOsz", "Export .osz…"),
+        areas::HS_MAP_FILES,
+        |app| request_edit(app, "exportOsz"),
+        Some(|app| app.document.is_some() && !app.is_busy()),
+    );
+    registry.bind(
         &CommandDefinition::new("openHitsoundFolder", "Open the hitsound library folder"),
         areas::HS_MAP_FILES,
         |app| request_edit(app, "openHitsoundFolder"),

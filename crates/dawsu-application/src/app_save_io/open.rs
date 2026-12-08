@@ -281,7 +281,11 @@ impl Application {
     }
 
     pub(crate) fn track_progress(&mut self, label: &'static str) -> JobProgress {
-        let progress = JobProgress { label, current: Arc::new(Mutex::new(None)) };
+        self.track_progress_with_unit(label, "objects")
+    }
+
+    pub(crate) fn track_progress_with_unit(&mut self, label: &'static str, unit: &'static str) -> JobProgress {
+        let progress = JobProgress { label, unit, current: Arc::new(Mutex::new(None)) };
         self.status = label.into();
         self.job_progress = Some(progress.clone());
         self.bump_view_revision();

@@ -173,3 +173,41 @@ fn invariant_14_a_failed_or_stopped_export_leaves_the_target_as_it_was() {
     assert_eq!(export_osz(&folder, &folder.join("Set.osz"), &|| false, &mut |_, _| {}).unwrap(), OszExport::TargetInsideFolder);
     assert!(export_osz(&s.path("missing"), &s.path("m.osz"), &|| false, &mut |_, _| {}).is_err(), "a missing folder is an environment failure");
 }
+
+#[test]
+fn export_osz_skips_internal_dawsu_temp_and_staging_files_but_keeps_real_assets() {
+    let s = Scratch::new("osz-export-skip-temp");
+    let folder = s.path("Set");
+    std::fs::create_dir_all(folder.join("sb")).unwrap();
+    std::fs::create_dir_all(folder.join(".importing-123")).unwrap();
+    std::fs::create_dir_all(folder.join(".dawsu-staging")).unwrap();
+    std::fs::create_dir_all(folder.join("dawsu-backup-old")).unwrap();
+
+    // Legitimate beatmap assets (including dawsu-generated mix samples).
+    let mix_name = "dawsu-mix-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef-1.wav";
+    std::fs::write(folder.join("map.osu"), b"osu file format v14\r\n").unwrap();
+    std::fs::write(folder.join("audio.mp3"), b"mp3").unwrap();
+    std::fs::write(folder.join(mix_name), b"wav").unwrap();
+    std::fs::write(folder.join("sb/bg.png"), b"png").unwrap();
+
+    // Internal dawsu temp/staging files & dirs that must never be packed into an .osz.
+    std::fs::write(folder.join(".normal-hitnormal2.wav.dawsu-moving"), b"moving").unwrap();
+    std::fs::write(folder.join("sb/.sub.wav.dawsu-moving"), b"moving-sub").unwrap();
+    std::fs::write(folder.join(".Set.osz.partial-999-0"), b"partial").unwrap();
+    std::fs::write(folder.join(".map.osu.42.0.tmp"), b"atomic-tmp").unwrap();
+    std::fs::write(folder.join(".clip.f32.tmp"), b"vst-tmp").unwrap();
+    std::fs::write(folder.join(".dawsu-lock"), b"lock").unwrap();
+    std::fs::write(folder.join(".dawsu-staging/staged.wav"), b"staged").unwrap();
+    std::fs::write(folder.join("dawsu-backup.zip"), b"bak").unwrap();
+    std::fs::write(folder.join("dawsu-backup-old/map.osu"), b"old-bak").unwrap();
+    std::fs::write(folder.join(".importing-123/import.osu"), b"importing").unwrap();
+
+    let target = s.path("Set.osz");
+    assert_eq!(export_osz(&folder, &target, &|| false, &mut |_, _| {}).unwrap(), OszExport::Exported);
+
+    let songs = s.path("Songs");
+    std::fs::create_dir(&songs).unwrap();
+    let unpacked = imported(import(&target, &songs));
+    let names: Vec<String> = files(&unpacked).into_iter().map(|(name, _)| name).collect();
+    assert_eq!(names, vec!["audio.mp3".to_string(), mix_name.to_string(), "map.osu".to_string(), "sb/bg.png".to_string()]);
+}

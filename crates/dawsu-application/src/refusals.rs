@@ -6,7 +6,7 @@ use dawsu_editor::tempo::SnapSpacingError;
 use dawsu_hitsounding::Decompiled;
 use dawsu_hitsounding::copy::{CopyOutcome, TargetOutcome};
 use dawsu_hitsounding::generate::{GenerateOutcome, NewDiff};
-use dawsu_osu_format::{OszImport, PathRefusal, Refusal, SaveOutcome};
+use dawsu_osu_format::{OszExport, OszImport, PathRefusal, Refusal, SaveOutcome};
 
 fn mode_name(mode: i32) -> String {
     match mode {
@@ -71,6 +71,14 @@ pub(crate) fn import(outcome: &OszImport) -> String {
             format!("This .osz file holds a file name that could leave the mapset folder: {name}")
         }
         OszImport::Cancelled => "Import was cancelled.".into(),
+    }
+}
+
+pub(crate) fn export_osz(outcome: &OszExport) -> String {
+    match outcome {
+        OszExport::Exported => unreachable!("an exported .osz is not a refusal"),
+        OszExport::TargetInsideFolder => "Choose a folder outside the mapset folder.".into(),
+        OszExport::Cancelled => "Export .osz was cancelled.".into(),
     }
 }
 
@@ -148,6 +156,7 @@ mod tests {
             ],
             import,
         );
+        assert_plain(&[OszExport::TargetInsideFolder, OszExport::Cancelled], export_osz);
         assert_plain(&[SaveOutcome::ChangedOnDisk, SaveOutcome::AlreadyExists], write);
         assert_plain(&[Refusal::NotUtf8, Refusal::NotFound, Refusal::RedLine, Refusal::WrongKind, Refusal::CannotFill, Refusal::LineBreak], line);
         let path = PathRefusal { path: "C:/a.wav".into(), reason: "absolute and network paths are not allowed" };

@@ -310,10 +310,15 @@ enum JobResult {
     Review(Result<Box<(output::WritePlan, default_copies::review::Review)>, String>, Vec<OutputProblem>),
     /// The files written, a receipt warning, and the pending files the write put in the mapset.
     Output(Result<OutputJobResult, String>),
+    ExportOsz {
+        target: PathBuf,
+        result: Result<(dawsu_osu_format::OszExport, Option<u64>), String>,
+    },
 }
 #[derive(Clone)]
 struct JobProgress {
     label: &'static str,
+    unit: &'static str,
     current: Arc<Mutex<Option<(usize, usize)>>>,
 }
 

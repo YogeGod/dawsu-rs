@@ -93,10 +93,12 @@ impl Application {
             self.bump_view_revision();
         }
         if !self.cancel.load(Ordering::Relaxed)
-            && let Some((done, total, label)) =
-                self.job_progress.as_ref().and_then(|progress| progress.current.try_lock().ok().and_then(|mut c| c.take()).map(|(d, t)| (d, t, progress.label)))
+            && let Some((done, total, label, unit)) = self
+                .job_progress
+                .as_ref()
+                .and_then(|progress| progress.current.try_lock().ok().and_then(|mut c| c.take()).map(|(d, t)| (d, t, progress.label, progress.unit)))
         {
-            self.status = format!("{label} {done} / {total} objects");
+            self.status = format!("{label} {done} / {total} {unit}");
             self.bump_view_revision();
         }
         let result = match self.jobs.as_ref().map(|r| r.try_recv()) {
@@ -430,6 +432,9 @@ impl Application {
                         }
                     }
                 },
+                JobResult::ExportOsz { target, result } => {
+                    self.finish_export_osz(target, result);
+                }
                 JobResult::Save { version, path, hs_mode, settings, project, result, diagnostics } => {
                     let project = project.map(|p| *p);
                     let settings = settings.map(|s| *s);

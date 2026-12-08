@@ -99,6 +99,121 @@ impl GenerateDialog {
     }
 }
 
+/// Target `.osz` path chosen by the native Save File dialog, or the test's queued path.
+pub(crate) fn pick_export_osz_file(suggested: &str) -> Option<PathBuf> {
+    #[cfg(test)]
+    {
+        EXPORT_OSZ_LAST_SUGGESTED.with(|slot| *slot.borrow_mut() = Some(suggested.to_string()));
+        EXPORT_OSZ_PICK_FOR_TEST.with(|slot| slot.borrow_mut().take())
+    }
+    #[cfg(not(test))]
+    rfd::FileDialog::new().set_title("Export .osz").add_filter("osu! Beatmap Archive", &["osz"]).set_file_name(suggested).save_file()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The file `pick_export_osz_file` answers in a test.
+    pub(crate) static EXPORT_OSZ_PICK_FOR_TEST: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// The suggested filename last passed to `pick_export_osz_file` in a test.
+    pub(crate) static EXPORT_OSZ_LAST_SUGGESTED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// File › Export .osz…: opens the save dialog immediately when clean, or prompts about unsaved
+/// edits (`Save & Export…`, `Export saved files as-is…`, `Cancel`) when dirty.
+#[derive(Default)]
+pub struct ExportOszDialog {
+    pub open: bool,
+    source: PathBuf,
+    pending_after_save: Option<(PathBuf, PathBuf)>,
+}
+
+impl ExportOszDialog {
+    pub fn open(&mut self, app: &mut Application) {
+        if app.is_busy() {
+            return;
+        }
+        let Some(source) = app.document().map(|d| d.path.clone()) else {
+            return;
+        };
+        if !app.is_dirty() {
+            self.open = false;
+            self.pending_after_save = None;
+            Self::pick_and_export(app);
+        } else {
+            self.open = true;
+            self.source = source;
+        }
+    }
+
+    fn pick_and_export(app: &mut Application) {
+        let suggested = app.suggested_osz_filename().unwrap_or_else(|| "beatmap.osz".into());
+        if let Some(target) = pick_export_osz_file(&suggested) {
+            app.request_export_osz(target);
+        }
+    }
+
+    fn advance_pending(&mut self, ctx: &egui::Context, app: &mut Application) {
+        let Some((source, _)) = &self.pending_after_save else {
+            return;
+        };
+        if app.document().map(|d| d.path.as_path()) != Some(source.as_path()) {
+            self.pending_after_save = None;
+            return;
+        }
+        if app.is_busy() || app.has_disk_write_in_flight() || app.save_problem_review() || app.save_review_files().is_some() {
+            return;
+        }
+        let target = self.pending_after_save.take().expect("pending_after_save checked").1;
+        if !app.is_dirty() && app.error().is_none() {
+            app.request_export_osz(target);
+            ctx.request_repaint();
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, app: &mut Application) {
+        self.advance_pending(ctx, app);
+        if !self.open {
+            return;
+        }
+        if app.document().map(|d| d.path.as_path()) != Some(self.source.as_path()) {
+            self.open = false;
+            return;
+        }
+        let beatmap_dirty = app.has_dirty_beatmap();
+        let (picked, _) = modal_sized(
+            ctx,
+            "Unsaved changes before exporting .osz",
+            540.0,
+            260.0,
+            |ui| {
+                ui.label(if beatmap_dirty { "This difficulty has unsaved changes." } else { "Your Keysound project has unsaved changes." });
+                ui.add_space(4.0);
+                ui.label("Save your changes before exporting the .osz archive, or export the files currently saved on disk.");
+            },
+            &["Cancel", "Export saved files as-is…", "Save & Export…"],
+        );
+        match picked {
+            Some(2) if !app.is_busy() => {
+                self.open = false;
+                let suggested = app.suggested_osz_filename().unwrap_or_else(|| "beatmap.osz".into());
+                if let Some(target) = pick_export_osz_file(&suggested) {
+                    self.pending_after_save = Some((self.source.clone(), target));
+                    app.save();
+                    self.advance_pending(ctx, app);
+                }
+            }
+            Some(1) if !app.is_busy() => {
+                self.open = false;
+                Self::pick_and_export(app);
+            }
+            Some(_) => {
+                self.open = false;
+            }
+            None => {}
+        }
+    }
+}
+
 /// A modal window with `title`, explicit width/max_height, its body and its buttons (the last one is the default).
 fn modal_sized(
     ctx: &egui::Context,

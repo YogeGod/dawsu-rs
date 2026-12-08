@@ -29,6 +29,8 @@ pub fn announce(before: &View, after: &View, announced: &mut Option<String>) -> 
         "Files written"
     } else if exported_hitsound_only(status) {
         "Hitsound-only export written"
+    } else if exported_osz(status) {
+        "Exported .osz"
     } else {
         *announced = None;
         return None;
@@ -85,6 +87,11 @@ fn exported_hitsound_only(status: &str) -> bool {
     digits > 0 && rest[digits..].starts_with(" hitsound-only file(s)")
 }
 
+/// `/^Exported .+\.osz\b/i`.
+fn exported_osz(status: &str) -> bool {
+    status.strip_prefix("Exported ").is_some_and(|rest| rest.to_ascii_lowercase().contains(".osz"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +123,7 @@ mod tests {
         assert_eq!(announce(&before, &view("Wrote 3 reviewed files.", false), &mut told).map(|t| t.0), Some("Files written"));
         assert_eq!(announce(&before, &view("Wrote 1 reviewed file", false), &mut told).map(|t| t.0), Some("Files written"));
         assert_eq!(announce(&before, &view("Exported 2 hitsound-only file(s) to x", false), &mut told).map(|t| t.0), Some("Hitsound-only export written"));
+        assert_eq!(announce(&before, &view("Exported Artist - Song.osz (1.2 MB)", false), &mut told).map(|t| t.0), Some("Exported .osz"));
         assert_eq!(announce(&before, &view("Savedgame", false), &mut told), None);
         assert_eq!(announce(&before, &view("Wrote files", false), &mut told), None);
         let lazer = View { lazer: true, ..view("Saved x.", false) };

@@ -273,15 +273,29 @@ pub fn export_osz(folder: &Path, target: &Path, cancel: &dyn Fn() -> bool, progr
     outcome
 }
 
-/// Every plain file under `dir` as a relative `/` path; symlinks and `.importing-*` folders are
-/// skipped.
+/// Whether a mapset entry is an internal dawsu! temporary, staging or backup file/folder
+/// that must not be packed into an exported `.osz`.
+fn is_internal_staging(name: &str, is_dir: bool) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if is_dir {
+        lower.starts_with(".importing-") || lower.starts_with(".dawsu-") || lower.starts_with("dawsu-backup")
+    } else {
+        lower.ends_with(".dawsu-moving")
+            || lower.starts_with(".dawsu-")
+            || lower.starts_with("dawsu-backup")
+            || (lower.starts_with('.') && (lower.contains(".partial-") || lower.ends_with(".tmp") || lower.contains(".tmp.")))
+    }
+}
+
+/// Every plain file under `dir` as a relative `/` path; symlinks and internal temporary/staging
+/// entries are skipped.
 fn collect(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), Error> {
     for entry in fs::read_dir(dir).map_err(|e| Error::io("listing the folder", dir, e))? {
         let entry = entry.map_err(|e| Error::io("listing the folder", dir, e))?;
         let kind = entry.file_type().map_err(|e| Error::io("listing the folder", entry.path(), e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let rel = format!("{prefix}{name}");
-        if kind.is_symlink() || (kind.is_dir() && name.starts_with(".importing-")) {
+        if kind.is_symlink() || is_internal_staging(&name, kind.is_dir()) {
             continue;
         }
         if kind.is_dir() {

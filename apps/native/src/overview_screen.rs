@@ -277,7 +277,7 @@ impl Native {
                 .app
                 .keymap()
                 .commands_for(chord.combination())
-                .any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "toggleGroupEditing"));
+                .any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "exportOsz" | "toggleGroupEditing"));
             if safe {
                 self.app.key(chord);
             }

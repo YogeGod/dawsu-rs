@@ -13,6 +13,7 @@ mod hs_diff;
 mod load;
 mod midi_and_instruments;
 mod open;
+mod osz_export;
 mod poll;
 mod save;
 mod session;

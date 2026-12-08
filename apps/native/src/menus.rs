@@ -62,9 +62,10 @@ const WITHOUT_MAP: [&str; 11] =
     ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "audioOutput", "importOsz", "shortcuts"];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
-const DOCUMENT_ROWS: [&str; 12] = [
+const DOCUMENT_ROWS: [&str; 13] = [
     "importMidi",
     "importManiaHitsounds",
+    "exportOsz",
     "exportMidi",
     "openKeysoundProject",
     "saveKeysoundProject",
@@ -277,6 +278,7 @@ const OVERVIEW_ON: &[&str] = &[
     "openFolder",
     "save",
     "export",
+    "exportOsz",
     "startScreen",
     "folders",
     "preferences",
@@ -370,7 +372,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                             button = button.shortcut_text(shortcut);
                         }
                         if ui.add_enabled(enabled(id, has_map, &checks.rules), button).clicked() {
-                            if matches!(id, "importOsz" | "shortcuts" | "generate") {
+                            if matches!(id, "importOsz" | "exportOsz" | "shortcuts" | "generate") {
                                 ask = Some(Ask::Window(id));
                             } else if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
                                 ask = Some(Ask::KeysHistory(id == "undo"));
@@ -582,6 +584,10 @@ mod tests {
         assert!(enabled("sharedBase", true, &Rules { busy: true, busy_job: false, ..idle }), "document rule allows open stroke");
         assert!(!enabled("sharedBase", true, &Rules { busy_job: true, ..idle }));
         assert!(enabled("export", true, &Rules { keys_mode: true, ..idle }), "document rule stays on in Keysounds");
+        assert!(enabled("exportOsz", true, &idle), "exportOsz on when map is open");
+        assert!(!enabled("exportOsz", false, &idle), "exportOsz off without map");
+        assert!(enabled("exportOsz", true, &Rules { keys_mode: true, ..idle }), "exportOsz stays on in Keysounds");
+        assert!(!enabled("exportOsz", true, &Rules { busy_job: true, ..idle }), "exportOsz off while job runs");
         assert!(enabled("save", true, &Rules { keys_mode: true, ..idle }), "keysoundsSafe stays on");
         assert!(enabled("play", true, &Rules { keys_mode: true, ..idle }), "keysoundsSafe stays on");
         assert!(!enabled("paste", true, &Rules { keys_mode: true, ..idle }), "default edit off in Keysounds");
@@ -627,6 +633,7 @@ mod tests {
             "openFolder",
             "save",
             "export",
+            "exportOsz",
             "startScreen",
             "folders",
             "preferences",

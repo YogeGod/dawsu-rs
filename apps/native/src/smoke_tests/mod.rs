@@ -12,6 +12,7 @@ mod drums_copy_paste;
 mod drums_inspector_replace;
 mod export_cleanup;
 mod export_copy;
+mod export_osz;
 mod export_review_list;
 mod f8_problems;
 mod fix04_follow_and_snap;

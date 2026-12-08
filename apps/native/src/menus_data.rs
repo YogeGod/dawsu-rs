@@ -30,6 +30,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "revertOriginal", label: "Revert mapset to original…", command: None },
             Row::Item { id: "undoRevert", label: "Undo revert", command: None },
             Row::Item { id: "export", label: "Export…", command: None },
+            Row::Item { id: "exportOsz", label: "Export .osz…", command: Some("exportOsz") },
             Row::Item { id: "exportMidi", label: "Export MIDI…", command: None },
             Row::Separator,
             Row::Item { id: "startScreen", label: "Start screen", command: None },

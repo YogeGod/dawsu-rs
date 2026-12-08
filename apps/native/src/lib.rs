@@ -221,6 +221,8 @@ pub struct Native {
     copy: copy_dialog::CopyDialog,
     /// Map › Generate hitsound difficulty… (Tauri `openGenerate`).
     generate: prompts::GenerateDialog,
+    /// File › Export .osz… confirmation & post-save export handoff.
+    pub(crate) export_osz: prompts::ExportOszDialog,
     /// View › Time signatures….
     time_sig: time_sig::TimeSignatures,
     /// Quantize…, Repeat…, Edit range… and Scale by volume….
@@ -326,6 +328,7 @@ impl Native {
             bulk_delete: None,
             copy: copy_dialog::CopyDialog::default(),
             generate: prompts::GenerateDialog::default(),
+            export_osz: prompts::ExportOszDialog::default(),
             time_sig: time_sig::TimeSignatures::default(),
             edit_dialog: edit_dialogs::EditDialog::default(),
             quasimode: quasimode::Quasimode::default(),
@@ -641,6 +644,7 @@ impl Native {
             || self.inspector.modal()
             || self.copy.open
             || self.generate.open
+            || self.export_osz.open
             || self.time_sig.open
             || self.edit_dialog.is_open()
             || self.sound_sets.modal()
@@ -992,6 +996,7 @@ impl Native {
             match asked {
                 Some(menus::Ask::OpenMap) => self.pick_and_open_map(),
                 Some(menus::Ask::Window("importOsz")) => self.pick_and_import_osz(),
+                Some(menus::Ask::Window("exportOsz")) => self.export_osz.open(&mut self.app),
                 Some(menus::Ask::Window("shortcuts")) => self.prefs.show_tab("shortcuts"),
                 Some(menus::Ask::Palette) if editor => self.palette.open(),
                 Some(menus::Ask::Palette) => {}
@@ -1224,6 +1229,10 @@ impl Native {
                 self.app.take_requested_edit();
                 self.pick_and_import_osz();
             }
+            Some("exportOsz") => {
+                self.app.take_requested_edit();
+                self.export_osz.open(&mut self.app);
+            }
             Some("reviewOutput") => {
                 self.app.take_requested_edit();
                 self.export.open = true;
@@ -1293,6 +1302,7 @@ impl Native {
                 self.tool_picker = None;
             }
         }
+        self.export_osz.show(&ctx, &mut self.app);
         self.prompt_open = prompts::show(&ctx, &mut self.app, &mut self.prompt_cache);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
