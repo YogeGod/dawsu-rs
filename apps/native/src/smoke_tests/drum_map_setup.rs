@@ -548,3 +548,61 @@ fn reopened_drum_map_setup_does_not_show_a_closed_windows_preset_status() {
     assert!(status.is_none(), "the reopened window must not show the closed window's Delete status: {status:?}");
     assert!(harness.query_by_label_contains("Deleted sample preset").is_none(), "no stale Delete status line");
 }
+
+struct SilentDrumProcessor;
+impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
+    fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_application::drum_vst::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+        left.fill(0.0);
+        right.fill(0.0);
+        true
+    }
+}
+
+/// R-DRUM-OSU-SOUND: with a Drum VST3 kit live, the osu! lane picker still offers every osu!
+/// hitsound, and picking drum-hitnormal for the Kick row assigns it there.
+#[test]
+fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
+    let scratch = Scratch::new("kittest-drum-osu-target");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Target (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "before building the VST kit");
+    {
+        let native = harness.state_mut();
+        let (handle, _source) = dawsu_application::drum_vst::DrumVstLiveHandle::new(
+            "vst-smoke".into(),
+            "GGD P5".into(),
+            "GGD P5.vst3".into(),
+            None,
+            true,
+            Box::new(SilentDrumProcessor),
+        );
+        let doc_path = native.app.document().expect("a map is open").path.clone();
+        native.app.install_drum_vst_for_test(handle);
+        native
+            .drums
+            .build_from_instrument(&mut native.app, &doc_path, Some("GGD P5"), false, Some(true), false)
+            .unwrap_or_else(|e| panic!("build the GGD P5 kit: {e}"));
+    }
+    harness.run_steps(2);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup is open");
+    assert!(harness.state().app.drum_vst().is_some_and(|v| v.is_enabled()), "the Drum VST3 is live");
+
+    let kick = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.name.eq_ignore_ascii_case("kick")).expect("a Kick row").index;
+    settle_jobs(&mut harness, "before picking the osu! hitsound");
+    harness.get_by_value("vst-drum-024-kick.wav").click();
+    harness.run_steps(2);
+    // The osu! hitsound section comes first in the picker, above the lanes this map shows.
+    let target = harness.query_all_by_label("drum-hitnormal").next().expect("the picker offers drum-hitnormal");
+    assert!(!target.accesskit_node().is_disabled(), "the osu! hitsound picker is enabled with the VST3 live");
+    target.click();
+    harness.run_steps(3);
+    let view = harness.state().drum_view.as_ref().unwrap();
+    let row = &view.rows[kick];
+    assert!(row.assigned, "the Kick row is assigned: {:?}", row.lane_key);
+    assert_eq!(row.lane_key.as_deref(), Some("Skin|drum-hitnormal"));
+}

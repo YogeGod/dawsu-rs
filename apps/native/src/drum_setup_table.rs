@@ -505,6 +505,8 @@ fn lane_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
                 if ui.selectable_label(current.is_none(), "Unassigned").clicked() && current.is_some() {
                     act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: None });
                 }
+                osu_target_menu(ui, app, drums, row);
+                ui.separator();
                 for (key, label, _) in choices {
                     if ui.selectable_label(current == Some(key), label).clicked() && current != Some(key) {
                         act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: Some(key.clone()) });
@@ -512,6 +514,39 @@ fn lane_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
                 }
             });
     });
+}
+
+/// The osu! hitsound targets a drum row can write to (sampleset x sound, plus a custom index),
+/// offered whether or not the lane is shown yet: with a Drum VST3 kit only its own lanes are.
+fn osu_target_menu(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row: &DrumSetupRow) {
+    use dawsu_foundation::{Hitsound, SampleSet};
+    let p = crate::theme::palette();
+    let index_id = egui::Id::unique(("drum-osu-target-index", row.index));
+    let mut index: u32 = ui.data(|d| d.get_temp(index_id)).unwrap_or(0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("osu! hitsound").size(11.0).color(p.muted));
+        ui.add(egui::DragValue::new(&mut index).range(0..=99).prefix("index ")).on_hover_text("Custom index (0 = the skin's sound)");
+    });
+    ui.data_mut(|d| d.insert_temp(index_id, index));
+    let suffix = if index == 0 { String::new() } else { index.to_string() };
+    // `Skin|drum-hitnormal` or `BeatmapFile|drum-hitnormal.wav` (the lane's own file).
+    let lane_name = |k: &str| k.split_once('|').map(|(_, n)| n.rsplit_once('.').map_or(n, |(stem, _)| stem).to_ascii_lowercase());
+    for (set, set_word) in [(SampleSet::Normal, "normal"), (SampleSet::Soft, "soft"), (SampleSet::Drum, "drum")] {
+        ui.horizontal(|ui| {
+            for (sound, sound_word) in
+                [(Hitsound::Normal, "hitnormal"), (Hitsound::Whistle, "hitwhistle"), (Hitsound::Finish, "hitfinish"), (Hitsound::Clap, "hitclap")]
+            {
+                let name = format!("{set_word}-{sound_word}{suffix}");
+                let picked = row.assigned && row.lane_key.as_deref().and_then(lane_name).is_some_and(|n| n == name);
+                if ui.selectable_label(picked, &name).clicked() && !picked {
+                    let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
+                    if let Some(key) = app.ensure_drum_target_lane(&target) {
+                        act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: Some(key) });
+                    }
+                }
+            }
+        });
+    }
 }
 
 fn lane_pill_accent(set: Option<&str>, assigned: bool, p: &crate::theme::Palette) -> Color32 {
