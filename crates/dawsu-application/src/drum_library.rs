@@ -669,6 +669,8 @@ impl crate::Application {
                             hits.add_hit_with_volume_and_color(moment, new.clone(), volume, color.as_deref());
                         }
                     }
+                    // Hidden in the same Undo step, so Undo shows the lane with its notes again.
+                    hits.set_lane_hidden(old, true);
                 }
                 Ok::<_, std::convert::Infallible>(())
             });
@@ -887,5 +889,6 @@ mod osu_target_tests {
         assert!(app.document.as_mut().unwrap().composer.history.undo());
         let m0 = at(&app);
         assert!(m0.has_hit(&old) && !m0.has_hit(&drum_hitnormal()), "Undo puts the note back");
+        assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&old), "Undo shows the old lane again");
     }
 }
