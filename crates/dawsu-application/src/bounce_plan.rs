@@ -196,6 +196,117 @@ pub fn calculate_osz_budget(base_bytes: u64, bounced_bytes: u64) -> OszBudgetSum
     OszBudgetSummary { base_bytes, bounced_bytes, total_bytes, limit_bytes: OSZ_RANKING_LIMIT_BYTES, percent_used, status }
 }
 
+/// One Drum VST3 bounce file named after its drum row's osu! hitsound: the osu! lane
+/// (`drum-hitnormal`), the file (`drum-hitnormal2.wav`), the volumes of the velocity layer it
+/// holds, and the names it passed over because they were already used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrumBounceName {
+    pub lane: String,
+    pub filename: String,
+    pub min_volume: u8,
+    pub max_volume: u8,
+    /// Names already in the mapset, staged, or whose custom index already has other notes.
+    pub skipped: Vec<String>,
+}
+
+/// Plans a Drum VST3 bounce. Hits on an osu! hitsound lane (`drum-hitnormal`, `soft-hitclap`, …)
+/// are bounced per lane into files named after it: the first velocity layer on the lane's own
+/// custom index (index 0, the skin's sound, takes 1), each further layer on the next free index.
+/// A name in `taken` (mapset files, staged samples) or an index whose lane has notes in
+/// `occupied` (other than the row's own lane) is never used: the next free index is taken, so no
+/// mapset file is ever overwritten. Hits on other lanes keep `vst-<name>-v<volume>.wav` names.
+/// `lanes[i]` is the lane of `hits[i]`.
+pub(crate) fn plan_osu_named_drum_export(
+    hits: &[crate::vst3::Vst3DrumHit],
+    lanes: &[dawsu_foundation::SampleIdentity],
+    mode: crate::vst3::VelocityExportMode,
+    taken: &mut std::collections::BTreeSet<String>,
+    occupied: &std::collections::HashSet<dawsu_foundation::SampleIdentity>,
+) -> Result<(crate::vst3::Vst3DrumExportPlan, Vec<DrumBounceName>), String> {
+    use dawsu_foundation::{CustomIndex, SampleIdentity};
+    // One group for all non-osu lanes (`None`, planned as before), one per osu! lane, so two rows
+    // on one MIDI pitch never share a file.
+    let mut groups: Vec<(Option<SampleIdentity>, Vec<usize>)> = Vec::new();
+    for i in 0..hits.len() {
+        let key = lanes.get(i).filter(|lane| matches!(lane, SampleIdentity::Standard { .. })).cloned();
+        match groups.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, indices)) => indices.push(i),
+            None => groups.push((key, vec![i])),
+        }
+    }
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut plan = crate::vst3::Vst3DrumExportPlan { mode, jobs: Vec::new(), assignments: Vec::new(), saved_files_vs_exact: 0 };
+    let mut names = Vec::new();
+    for (lane, indices) in groups {
+        let group_hits: Vec<_> = indices.iter().map(|&i| hits[i].clone()).collect();
+        let mut part = crate::vst3::plan_vst3_drum_export(&group_hits, mode);
+        if let Some(own @ SampleIdentity::Standard { set, sound, index }) = &lane {
+            let label = crate::lane_name(&SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
+            let mut next = index.get().max(1);
+            for (job_index, job) in part.jobs.iter_mut().enumerate() {
+                let mut skipped = Vec::new();
+                let chosen = loop {
+                    let candidate = SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(next) };
+                    let name = dawsu_hitsounding::rules::sample_file_name(*set, *sound, CustomIndex::new(next))
+                        .ok_or("No free custom index is left for rendered drums.")?;
+                    next = next.checked_add(1).ok_or("No free custom index is left for rendered drums.")?;
+                    if !crate::mixes::name_is_reserved(&name, taken) && (candidate == *own || !occupied.contains(&candidate)) {
+                        break name;
+                    }
+                    skipped.push(name);
+                };
+                taken.insert(chosen.to_ascii_lowercase());
+                job.filename = chosen.clone();
+                for assignment in part.assignments.iter_mut().filter(|a| a.job_index == job_index) {
+                    assignment.filename = chosen.clone();
+                }
+                names.push(DrumBounceName { lane: label.clone(), filename: chosen, min_volume: job.min_volume, max_volume: job.max_volume, skipped });
+            }
+        } else {
+            crate::vst3::assign_free_vst3_filenames(&mut part, taken)?;
+        }
+        let offset = plan.jobs.len();
+        plan.jobs.extend(part.jobs);
+        plan.assignments.extend(part.assignments.into_iter().map(|mut a| {
+            a.hit_index = indices[a.hit_index];
+            a.job_index += offset;
+            a
+        }));
+        plan.saved_files_vs_exact += part.saved_files_vs_exact;
+    }
+    plan.assignments.sort_by_key(|a| a.hit_index);
+    Ok((plan, names))
+}
+
+/// The bounce summary's layer list: each file named after an osu! hitsound with the volumes of
+/// the velocity layer it holds, such as `drum-hitnormal.wav (volume 40-60), drum-hitnormal2.wav
+/// (volume 90)`. Empty when no file is named after an osu! hitsound.
+pub fn drum_bounce_layer_summary(plan: &crate::vst3::Vst3DrumExportPlan) -> String {
+    plan.jobs
+        .iter()
+        .filter(|job| dawsu_hitsounding::rules::read_sample_file_name(&job.filename).is_some())
+        .map(|job| {
+            if job.min_volume == job.max_volume {
+                format!("{} (volume {})", job.filename, job.min_volume)
+            } else {
+                format!("{} (volume {}-{})", job.filename, job.min_volume, job.max_volume)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl crate::Application {
+    /// The planned Drum VST3 bounce with the osu! hitsound file each velocity layer gets, for the
+    /// render dialog: which names were already used and moved to the next free custom index.
+    pub fn plan_drum_vst_render_with_osu_names(
+        &self,
+        mode: crate::vst3::VelocityExportMode,
+    ) -> Result<(crate::vst3::Vst3DrumExportPlan, Vec<DrumBounceName>), String> {
+        self.plan_drum_vst_render_named(mode).map(|(plan, _, names)| (plan, names))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,5 +361,56 @@ mod tests {
 
         assert!(encode_vorbis_ogg(&[], 48_000).is_err());
         assert!(encode_vorbis_ogg(&[0.1; 1000], 4_000).is_err());
+    }
+
+    fn osu_lane(set: dawsu_foundation::SampleSet, sound: dawsu_foundation::Hitsound, index: u32) -> dawsu_foundation::SampleIdentity {
+        dawsu_foundation::SampleIdentity::Standard {
+            set,
+            sound: dawsu_foundation::Sound::Hit(sound),
+            index: dawsu_foundation::CustomIndex::new(index),
+        }
+    }
+
+    fn hit(pitch: u8, volume: u8, name: &str) -> crate::vst3::Vst3DrumHit {
+        crate::vst3::Vst3DrumHit { time_ms: 0.0, pitch, volume, name: name.into() }
+    }
+
+    #[test]
+    fn osu_lane_rows_are_bounced_into_files_named_after_their_hitsound() {
+        use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
+        use std::collections::{BTreeSet, HashSet};
+        let kick = osu_lane(SampleSet::Drum, Hitsound::Normal, 0);
+        let snare = osu_lane(SampleSet::Soft, Hitsound::Clap, 0);
+        let tom = osu_lane(SampleSet::Normal, Hitsound::Whistle, 4);
+        let virtual_lane = SampleIdentity::File("vst-drum-042-hat.wav".into());
+        // Kick in two velocity layers; the snare and a second row share MIDI pitch 38.
+        let hits = [hit(36, 30, "Kick"), hit(36, 90, "Kick"), hit(38, 70, "Snare"), hit(38, 70, "Tom"), hit(42, 50, "Hat")];
+        let lanes = [kick.clone(), kick.clone(), snare.clone(), tom.clone(), virtual_lane.clone()];
+        let mut taken: BTreeSet<String> = ["drum-hitnormal2.wav".to_string()].into();
+        // Notes already on normal-hitwhistle5 (no file yet) keep that index for themselves.
+        let occupied: HashSet<SampleIdentity> = lanes.iter().cloned().chain([osu_lane(SampleSet::Normal, Hitsound::Whistle, 5)]).collect();
+        let mode = crate::vst3::VelocityExportMode::Tiered { max_interval: 20 };
+        let (plan, names) = plan_osu_named_drum_export(&hits, &lanes, mode, &mut taken, &occupied).unwrap();
+
+        let files: Vec<&str> = plan.assignments.iter().map(|a| a.filename.as_str()).collect();
+        assert_eq!(files, ["drum-hitnormal.wav", "drum-hitnormal3.wav", "soft-hitclap.wav", "normal-hitwhistle4.wav", "vst-hat-v50.wav"]);
+        assert_eq!(plan.assignments.iter().map(|a| a.hit_index).collect::<Vec<_>>(), [0, 1, 2, 3, 4]);
+        for a in &plan.assignments {
+            assert_eq!(plan.jobs[a.job_index].filename, a.filename);
+        }
+        assert_eq!(plan.jobs.len(), 5, "rows sharing a pitch still get one file each");
+        let second_layer = names.iter().find(|n| n.filename == "drum-hitnormal3.wav").unwrap();
+        assert_eq!(second_layer.lane, "drum-hitnormal");
+        assert_eq!(second_layer.skipped, ["drum-hitnormal2.wav"]);
+        assert_eq!((second_layer.min_volume, second_layer.max_volume), (90, 90));
+        assert!(taken.contains("drum-hitnormal.wav") && taken.contains("drum-hitnormal3.wav"));
+
+        // A second layer for the tom on index 4 skips the index 5 notes already use.
+        let hits = [hit(45, 20, "Tom"), hit(45, 90, "Tom")];
+        let lanes = [tom.clone(), tom.clone()];
+        let (plan, names) = plan_osu_named_drum_export(&hits, &lanes, mode, &mut BTreeSet::new(), &occupied).unwrap();
+        assert_eq!(plan.jobs.iter().map(|j| j.filename.as_str()).collect::<Vec<_>>(), ["normal-hitwhistle4.wav", "normal-hitwhistle6.wav"]);
+        assert_eq!(names[1].skipped, ["normal-hitwhistle5.wav"]);
+        assert_eq!(drum_bounce_layer_summary(&plan), "normal-hitwhistle4.wav (volume 20), normal-hitwhistle6.wav (volume 90)");
     }
 }

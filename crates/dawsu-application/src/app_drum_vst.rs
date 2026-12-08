@@ -30,6 +30,7 @@ use std::sync::{Arc, mpsc};
 
 /// Filename prefix for editable virtual VST3 drum kit lanes (not written to disk until Bounce).
 pub const VST_DRUM_LANE_PREFIX: &str = "vst-drum-";
+type DrumVstNamedPlan = (Vst3DrumExportPlan, Vec<DrumVstSource>, Vec<bounce_plan::DrumBounceName>);
 
 fn clean_vst_drum_hit_name(raw: &str) -> String {
     let stem = raw.strip_suffix(".wav").or_else(|| raw.strip_suffix(".ogg")).or_else(|| raw.strip_suffix(".mp3")).unwrap_or(raw);
@@ -561,7 +562,12 @@ impl Application {
     }
 
     pub(crate) fn plan_drum_vst_render_with_sources(&self, mode: VelocityExportMode) -> Result<(Vst3DrumExportPlan, Vec<DrumVstSource>), String> {
-        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        self.plan_drum_vst_render_named(mode).map(|(plan, sources, _)| (plan, sources))
+    }
+
+    /// Files on an osu! hitsound lane are named after it (`bounce_plan::plan_osu_named_drum_export`).
+    pub(crate) fn plan_drum_vst_render_named(&self, mode: VelocityExportMode) -> Result<DrumVstNamedPlan, String> {
+        let d =self.document.as_ref().ok_or("Open a difficulty first.")?;
         let vst = self.drum_vst.as_ref().ok_or("Load a Drum VST3 instrument first.")?;
         let routed = vst.routed_notes();
         let mut hits = Vec::new();
@@ -576,13 +582,15 @@ impl Application {
                 }
             }
         }
-        let mut plan = plan_vst3_drum_export(&hits, mode);
-        if !plan.jobs.is_empty() {
-            let root = d.path.parent().ok_or("Map folder unavailable.")?;
-            let mut taken = mixes::reserved_mix_names(root, &[], &d.pending)?;
-            vst3::assign_free_vst3_filenames(&mut plan, &mut taken)?;
+        if hits.is_empty() {
+            return Ok((plan_vst3_drum_export(&hits, mode), sources, Vec::new()));
         }
-        Ok((plan, sources))
+        let root = d.path.parent().ok_or("Map folder unavailable.")?;
+        let mut taken = mixes::reserved_mix_names(root, &[], &d.pending)?;
+        let lanes: Vec<SampleIdentity> = sources.iter().map(|s| s.1.clone()).collect();
+        let occupied: HashSet<SampleIdentity> = d.composer.hitsounds().moments().iter().flat_map(|m| m.hits().cloned()).collect();
+        let (plan, names) = bounce_plan::plan_osu_named_drum_export(&hits, &lanes, mode, &mut taken, &occupied)?;
+        Ok((plan, sources, names))
     }
 
     /// Executes "Render drums to WAVs…" into dawsu!'s render staging folder, registers the WAVs
@@ -860,7 +868,10 @@ impl Application {
                 for assignment in &plan.assignments {
                     let (moment_idx, source_lane, orig_vol) = &hit_sources[assignment.hit_index];
                     let moment_id = dawsu_hitsounding::MomentId(*moment_idx);
-                    let target_lane = SampleIdentity::File(assignment.filename.clone());
+                    // A file named after an osu! hitsound is played by its own custom index.
+                    let target_lane = dawsu_hitsounding::rules::read_sample_file_name(&assignment.filename)
+                        .filter(|_| matches!(source_lane, SampleIdentity::Standard { .. }))
+                        .unwrap_or_else(|| SampleIdentity::File(assignment.filename.clone()));
                     if source_lane != &target_lane {
                         let orig_color = hits.hit_color(moment_id, source_lane).map(str::to_owned);
                         hits.remove_hit(moment_id, source_lane);
@@ -896,6 +907,10 @@ impl Application {
             plan.assignments.len(),
             if plan.assignments.len() == 1 { "hit" } else { "hits" },
         );
+        let layers = bounce_plan::drum_bounce_layer_summary(&plan);
+        if !layers.is_empty() {
+            self.status.push_str(&format!(" Files: {layers}."));
+        }
         self.bump_view_revision();
         Ok((plan, outputs))
     }
@@ -1347,5 +1362,154 @@ mod tests {
         assert_eq!(s["usageCount"], 1);
         assert_eq!(s["pitch"], 36);
         assert_eq!(s["velocity"], 100);
+    }
+}
+
+#[cfg(test)]
+mod osu_name_tests {
+    use super::*;
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_hitsounding::MomentId;
+    use dawsu_test_support::Scratch;
+    use std::time::{Duration, Instant};
+
+    struct NullProcessor;
+    impl drum_vst::DrumBlockProcessor for NullProcessor {
+        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+            left.fill(0.0);
+            right.fill(0.0);
+            true
+        }
+    }
+
+    const MAP: &[u8] =
+        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
+
+    fn lane(set: SampleSet, sound: Hitsound, index: u32) -> SampleIdentity {
+        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) }
+    }
+
+    fn wait(app: &mut Application) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline, "job timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+    }
+
+    fn open(scratch: &Scratch, map: &Path) -> Application {
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.to_path_buf());
+        wait(&mut app);
+        app
+    }
+
+    /// Opens a copied map whose three notes are Kick (drum-hitnormal, volumes 40 and 90 when
+    /// `layered`, else 40 and 40) and Kick + Snare (soft-hitclap), with a mock Drum VST3 routed to both.
+    fn kick_and_snare(scratch: &Scratch, layered: bool, existing: &[(&str, &[u8])]) -> (Application, PathBuf) {
+        let mapset = scratch.path("mapset");
+        std::fs::create_dir_all(&mapset).unwrap();
+        std::fs::write(mapset.join("Map.osu"), MAP).unwrap();
+        for (name, bytes) in existing {
+            std::fs::write(mapset.join(name), bytes).unwrap();
+        }
+        let mut app = open(scratch, &mapset.join("Map.osu"));
+        let normal = lane(SampleSet::Normal, Hitsound::Normal, 0);
+        let kick = lane(SampleSet::Drum, Hitsound::Normal, 0);
+        let snare = lane(SampleSet::Soft, Hitsound::Clap, 0);
+        let doc = app.document.as_mut().unwrap();
+        doc.composer.apply("Drum rows", |hits| {
+            for (m, target, volume) in [(0, &kick, 40), (1, &kick, if layered { 90 } else { 40 }), (2, &kick, 40), (2, &snare, 40)] {
+                hits.remove_hit(MomentId(m), &normal);
+                hits.add_hit_with_volume(MomentId(m), target.clone(), volume);
+            }
+        });
+        let (mut handle, _source) =
+            drum_vst::DrumVstLiveHandle::new("vst-mock".into(), "Mock Kit".into(), "mock.vst3".into(), None, true, Box::new(NullProcessor));
+        handle.set_routed_notes(HashMap::from([(kick, 36), (snare, 38)]));
+        app.drum_vst = Some(handle);
+        (app, mapset)
+    }
+
+    fn bounce(app: &mut Application) -> Vst3DrumExportPlan {
+        let mode = VelocityExportMode::Tiered { max_interval: 20 };
+        let (plan, _) = app
+            .render_drum_vst_to_wavs_with(mode, |_, _, plan, dir| {
+                vst3::execute_vst3_drum_export_with(plan, dir, 44_100, |_events, raw_path, _opts| {
+                    let raw: Vec<u8> = [0.5_f32, -0.5, 0.25, -0.25].iter().flat_map(|s| s.to_le_bytes()).collect();
+                    std::fs::write(raw_path, raw).unwrap();
+                    Ok(false)
+                })
+                .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        plan
+    }
+
+    fn save(app: &mut Application, backups: PathBuf) {
+        app.save_with_backups(backups);
+        wait(app);
+        if app.save_problem_review() {
+            app.answer_save_review(true);
+            wait(app);
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+    }
+
+    fn assert_on(app: &Application, moment: usize, lane: &SampleIdentity) {
+        let hits = app.document().unwrap().composer.hitsounds();
+        assert!(hits.moment(MomentId(moment)).has_hit(lane), "moment {moment} is not on {lane:?}");
+    }
+
+    #[test]
+    fn kick_and_snare_bounce_into_drum_hitnormal_and_soft_hitclap() {
+        let scratch = Scratch::new("drum-bounce-osu-names");
+        let (mut app, mapset) = kick_and_snare(&scratch, false, &[]);
+        let plan = bounce(&mut app);
+        let mut files: Vec<&str> = plan.jobs.iter().map(|j| j.filename.as_str()).collect();
+        files.sort_unstable();
+        assert_eq!(files, ["drum-hitnormal.wav", "soft-hitclap.wav"]);
+        assert!(!mapset.join("drum-hitnormal.wav").exists(), "nothing is written before Save");
+
+        let kick_file = lane(SampleSet::Drum, Hitsound::Normal, 1);
+        let snare_file = lane(SampleSet::Soft, Hitsound::Clap, 1);
+        for (moment, lane) in [(0, &kick_file), (1, &kick_file), (2, &kick_file), (2, &snare_file)] {
+            assert_on(&app, moment, lane);
+        }
+        assert!(app.clip_for_lane(&kick_file).is_some(), "the note plays the bounced file");
+        assert!(app.status.contains("Files: soft-hitclap.wav (volume 40), drum-hitnormal.wav (volume 40)."), "{}", app.status);
+
+        save(&mut app, scratch.path("backups"));
+        assert!(mapset.join("drum-hitnormal.wav").is_file());
+        assert!(
+            mapset.join("soft-hitclap.wav").is_file(),
+            "{:?}",
+            std::fs::read_dir(&mapset).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>()
+        );
+        // The saved notes point at the files: opened again, they sit on custom index 1.
+        let reopened = open(&scratch, &mapset.join("Map.osu"));
+        for (moment, lane) in [(0, &kick_file), (1, &kick_file), (2, &kick_file), (2, &snare_file)] {
+            assert_on(&reopened, moment, lane);
+        }
+    }
+
+    #[test]
+    fn velocity_layers_take_their_own_index_and_existing_files_are_never_replaced() {
+        let scratch = Scratch::new("drum-bounce-osu-layers");
+        let existing: &[u8] = b"KNOWN_MAPSET_WAV_BYTES";
+        let (mut app, mapset) = kick_and_snare(&scratch, true, &[("drum-hitnormal.wav", existing)]);
+        let (_, names) = app.plan_drum_vst_render_with_osu_names(VelocityExportMode::Tiered { max_interval: 20 }).unwrap();
+        let first = names.iter().find(|n| n.lane == "drum-hitnormal").unwrap();
+        assert_eq!(first.skipped, ["drum-hitnormal.wav"], "the mapset file is passed over");
+
+        bounce(&mut app);
+        assert_on(&app, 0, &lane(SampleSet::Drum, Hitsound::Normal, 2));
+        assert_on(&app, 1, &lane(SampleSet::Drum, Hitsound::Normal, 3));
+        assert!(app.status.contains("drum-hitnormal2.wav (volume 40), drum-hitnormal3.wav (volume 90)"), "{}", app.status);
+        save(&mut app, scratch.path("backups"));
+        assert_eq!(std::fs::read(mapset.join("drum-hitnormal.wav")).unwrap(), existing);
+        assert!(mapset.join("drum-hitnormal2.wav").is_file() && mapset.join("drum-hitnormal3.wav").is_file());
     }
 }
