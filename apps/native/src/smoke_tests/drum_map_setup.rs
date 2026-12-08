@@ -790,3 +790,77 @@ fn vst3_pack_dialog_opens_above_drum_map_setup_and_accepts_clicks() {
     assert!(harness.state().drum_ui.setup_ui.presets.pack.is_none(), "Escape closes only the pack dialog");
     assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open on Escape");
 }
+
+/// Two-pane Sample Editor inside "Make hitsound pack from kit": selecting a row updates the right
+/// editor pane, editing Gain / Max length / Fade-out / Normalize mode updates state, and
+/// "Apply trim & fade to all" propagates settings across every output file.
+#[test]
+fn vst3_pack_dialog_sample_editor_edits_and_propagates_settings() {
+    use dawsu_application::bounce_plan::vst3_pack::PackNormalizeMode;
+    let scratch = Scratch::new("kittest-vst3-pack-sample-editor");
+    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack Editor (Tests) [Test].osu");
+    settle_jobs(&mut harness, "before opening pack dialog");
+
+    harness.get_by_label("Save samples as preset…").click_accesskit();
+    harness.run_steps(3);
+    let pack = harness.state().drum_ui.setup_ui.presets.pack.as_ref().expect("pack dialog opens");
+    assert!(pack.rows.len() >= 2, "kit should have at least two rows");
+    let second_idx = pack.rows.iter().enumerate().skip(1).find(|(_, r)| r.note.is_some() && r.target.is_some()).map(|(i, _)| i).expect("second active row");
+    let second_name = pack.rows[second_idx].name.clone();
+    let second_file = dawsu_application::bounce_plan::vst3_pack::target_file_name(pack.rows[second_idx].target.as_ref().unwrap()).unwrap();
+
+    // Selecting the second row's button updates selected_row and renders its target filename in the right pane.
+    harness
+        .query_all_by_role_and_label(egui::accesskit::Role::Button, &second_name)
+        .last()
+        .expect("second instrument row button")
+        .click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().drum_ui.setup_ui.presets.pack.as_ref().unwrap().selected_row, Some(second_idx));
+    assert!(harness.query_all_by_label(&second_file).next().is_some(), "right pane displays {second_file}");
+
+    // Switch Normalize mode via ComboBox.
+    harness
+        .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("Per-sample + Gain"))
+        .last()
+        .expect("Normalize ComboBox")
+        .click();
+    harness.run_steps(2);
+    harness.query_all_by_label("Off").last().expect("Off normalize option").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().drum_ui.setup_ui.presets.pack.as_ref().unwrap().export_settings.normalize_mode, PackNormalizeMode::Off);
+    assert!(harness.query_by_label("Ceiling (dBFS)").is_none(), "Ceiling input hides when Normalize is Off");
+
+    // Toggle Auto-trim via real checkbox click, edit Gain dB / Max length / Fade-out, and apply to all.
+    harness.query_all_by_label("Auto-trim leading silence").last().expect("Auto-trim checkbox").click();
+    harness.run_steps(2);
+    {
+        let pack = harness.state_mut().drum_ui.setup_ui.presets.pack.as_mut().unwrap();
+        pack.rows[second_idx].gain_db = -4.5;
+        let s = pack.sample_settings.entry(second_file.clone()).or_default();
+        s.start_offset_ms = 10;
+        s.max_length_ms = 1200;
+        s.fade_in_ms = 4;
+        s.fade_out_ms = 80;
+    }
+    harness.run_steps(2);
+    harness.query_all_by_label("Apply trim & fade to all").last().expect("Apply trim & fade to all button").click();
+    harness.run_steps(2);
+
+    let pack = harness.state().drum_ui.setup_ui.presets.pack.as_ref().unwrap();
+    assert!((pack.rows[second_idx].gain_db - (-4.5)).abs() < 1e-4);
+    let plan = pack.live_plan();
+    assert!(plan.len() >= 2, "at least two output files in kit plan");
+    for file in &plan {
+        assert!(file.settings.auto_trim_silence);
+        assert_eq!(file.settings.start_offset_ms, 10);
+        assert_eq!(file.settings.max_length_ms, 1200);
+        assert_eq!(file.settings.fade_in_ms, 4);
+        assert_eq!(file.settings.fade_out_ms, 80);
+    }
+
+    // Reset 0 dB resets the selected row's gain back to 0.0.
+    harness.query_all_by_label("Reset 0 dB").last().expect("Reset 0 dB button").click();
+    harness.run_steps(2);
+    assert!((harness.state().drum_ui.setup_ui.presets.pack.as_ref().unwrap().rows[second_idx].gain_db - 0.0).abs() < 1e-6);
+}

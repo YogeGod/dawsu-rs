@@ -94,6 +94,7 @@ pub(crate) struct AsyncJobsState {
     sound_set_save_result: Option<Result<(), SaveSetError>>,
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
+    pub(crate) vst3_pack_preview: crate::bounce_plan::vst3_pack::PackPreviewJobState,
     pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
     pub(crate) keysound_vst3_restore: vst3_remember::KeysoundVst3Restore,
 }
@@ -109,6 +110,7 @@ impl AsyncJobsState {
             || self.sound_set_save.is_some()
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
+            || self.vst3_pack_preview.is_active()
             || self.mapset_overview.is_active()
             || self.keysound_vst3_restore.is_active()
     }
@@ -472,6 +474,7 @@ impl Application {
 
     pub(crate) fn poll_async_jobs(&mut self) {
         self.poll_drum_preset_jobs();
+        self.poll_vst3_pack_preview_job();
         self.poll_mapset_overview();
         if let Some(Ok((track_id, clip, gain))) = try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
             && track_id.is_none_or(|tid| crate::keysound_ops::is_track_audible(&self.keysounds.document, tid))
