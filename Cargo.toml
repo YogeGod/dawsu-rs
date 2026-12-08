@@ -13,6 +13,7 @@ members = [
     "crates/dawsu-stems",
     "crates/dawsu-songs",
     "crates/dawsu-media-pool",
+    "crates/dawsu-sound-sets",
     "crates/dawsu-export",
     "crates/dawsu-updater",
     "crates/dawsu-application",
