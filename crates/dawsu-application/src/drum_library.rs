@@ -590,3 +590,153 @@ pub(crate) fn apply_persisted_mutes(app: &mut crate::Application, preset: &DrumM
         }
     }
 }
+
+/// The osu! hitsound a drum row can write to in Drum Map Setup: each sampleset's hitnormal,
+/// whistle, finish and clap (index 0 is the skin's sound; 1 and up a custom index).
+pub fn drum_osu_target(set: SampleSet, sound: dawsu_foundation::Hitsound, index: u32) -> SampleIdentity {
+    SampleIdentity::Standard { set, sound: dawsu_foundation::Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }
+}
+
+impl crate::Application {
+    /// Makes the osu! hitsound lane `target` a shown lane of this difficulty, so a drum row can
+    /// be assigned to it even when only Drum VST3 kit lanes are shown, and gives back the lane
+    /// key to assign (`DrumMapAction::AssignRow`). It adds no hit and writes no file.
+    pub fn ensure_drum_target_lane(&mut self, target: &SampleIdentity) -> Option<String> {
+        let doc = self.document.as_mut()?;
+        let shown = doc.composer.lanes.contains(target) && !doc.composer.hitsounds().is_lane_hidden(target);
+        if !shown {
+            doc.composer.history.update_external(|hits| hits.ensure_virtual_lane(target));
+            if !doc.composer.lanes.contains(target) {
+                doc.composer.lanes.push(target.clone());
+            }
+        }
+        let key = doc.composer.hitsounds().lane(target).map(dawsu_hitsounding::drums::lane_key);
+        if !shown {
+            self.bump_view_revision();
+        }
+        key
+    }
+}
+
+#[cfg(test)]
+mod osu_target_tests {
+    use crate::drum_view::{DrumMapAction, DrumView};
+    use crate::*;
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+    use dawsu_test_support::Scratch;
+
+    struct SilentDrumProcessor;
+    impl drum_vst::DrumBlockProcessor for SilentDrumProcessor {
+        fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+            left.fill(0.0);
+            right.fill(0.0);
+            true
+        }
+    }
+
+    const MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.mp3\r\nMode: 0\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle: Song\r\nArtist: Artist\r\nVersion: Insane\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
+
+    fn settle(app: &mut Application) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(std::time::Instant::now() < deadline, "job timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    fn drum_hitnormal() -> SampleIdentity {
+        SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) }
+    }
+
+    fn wave(frames: u16) -> Vec<u8> {
+        let data = frames as u32 * 2;
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend((36 + data).to_le_bytes());
+        bytes.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data");
+        bytes.extend(data.to_le_bytes());
+        bytes.extend((0..frames).flat_map(|i| ((i % 300) as i16 * 100).to_le_bytes()));
+        bytes
+    }
+
+    /// A Vst3Kit hitsound difficulty with the GGD P5 kit and a live Drum VST3, and the index of
+    /// its Kick row. The default sounds folder holds a 700-frame `drum-hitnormal.wav`.
+    fn vst_kit(scratch: &Scratch) -> (Application, DrumView, std::path::PathBuf, usize) {
+        let folder = scratch.path("mapset");
+        let defaults = scratch.path("defaults");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&defaults).unwrap();
+        std::fs::write(defaults.join("drum-hitnormal.wav"), wave(700)).unwrap();
+        let insane = folder.join("Song [Insane].osu");
+        std::fs::write(&insane, MAP).unwrap();
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        app.preferences.default_samples = defaults;
+        let hs = app.create_hitsound_diff(&insane, false, Some(crate::HsStarterMode::Vst3Kit)).unwrap();
+        app.request_open(hs.clone());
+        settle(&mut app);
+        let mut drums = DrumView::for_editor();
+        drums.sync_on_document_open(&mut app);
+        drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, None, false).unwrap();
+        let (handle, _source) =
+            drum_vst::DrumVstLiveHandle::new("vst-t".into(), "GGD P5".into(), "GGD P5.vst3".into(), None, true, Box::new(SilentDrumProcessor));
+        app.install_drum_vst_for_test(handle);
+        drums.sync_on_document_open(&mut app);
+        let view = drums.build_view(&app, true).unwrap();
+        let kick = view.drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case("kick")).expect("a Kick row").index;
+        (app, drums, hs, kick)
+    }
+
+    /// Picks drum-hitnormal for the Kick row the way Drum Map Setup's osu! lane picker does.
+    fn pick_drum_hitnormal(app: &mut Application, drums: &mut DrumView, hs: &std::path::Path, kick: usize) {
+        let key = app.ensure_drum_target_lane(&drum_hitnormal()).expect("the drum-hitnormal lane");
+        drums.apply_action_and_sync(app, hs, DrumMapAction::AssignRow { row_index: kick, lane_key: Some(key) }).unwrap();
+    }
+
+    fn drum_hitnormal_row(app: &Application) -> usize {
+        app.document().unwrap().composer.lanes.iter().position(|l| *l == drum_hitnormal()).expect("drum-hitnormal is a timeline row")
+    }
+
+    #[test]
+    fn a_kick_note_with_the_drum_vst_live_lands_on_drum_hitnormal() {
+        let scratch = Scratch::new("drum-osu-target-kick");
+        let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
+        let offered = drums.build_view(&app, true).unwrap().drum_view.lanes;
+        assert!(offered.iter().all(|l| l.key.contains("vst-drum-")), "before: only the VST kit lanes are shown");
+
+        pick_drum_hitnormal(&mut app, &mut drums, &hs, kick);
+        let view = drums.build_view(&app, true).unwrap();
+        let row = &view.drum_view.rows[kick];
+        assert!(row.assigned, "the Kick row is assigned to drum-hitnormal: {:?}", row.lane_key);
+        assert_eq!(row.lane_key.as_deref(), Some("Skin|drum-hitnormal"));
+        assert!(view.drum_view.lanes.iter().any(|l| l.key == "Skin|drum-hitnormal"), "the picker offers it");
+
+        let placed = app.paint_hits_on_lane(drum_hitnormal_row(&app), 1000.0, 1000.0);
+        assert_eq!(placed, 1);
+        let hits = app.document().unwrap().composer.hitsounds();
+        let moment = hits.moments().iter().find(|m| (m.time().ms() - 1000.0).abs() < 1.0).expect("a moment at 1000 ms");
+        assert!(moment.hits().any(|l| *l == drum_hitnormal()), "the note is on drum-hitnormal in the Hitsounds model");
+        assert!(!moment.hits().any(|l| matches!(l, SampleIdentity::File(f) if f.starts_with("vst-drum-"))), "not on a VST kit lane");
+        // The drum view still plays it on the VST3 (goal 4).
+        assert_eq!(app.drum_vst().unwrap().routed_note_for(&drum_hitnormal()), Some(24));
+    }
+
+    #[test]
+    fn skin_sounds_only_plays_the_kick_note_as_the_skin_drum_hitnormal() {
+        let scratch = Scratch::new("drum-osu-target-skin");
+        let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
+        pick_drum_hitnormal(&mut app, &mut drums, &hs, kick);
+        app.paint_hits_on_lane(drum_hitnormal_row(&app), 1000.0, 1000.0);
+        let (sounds, midi) = app.scheduled_audio_and_midi(app.document().unwrap());
+        assert!(midi.iter().any(|c| c.note == 24), "skin sounds only off: the VST3 plays the kick");
+        assert!(!sounds.iter().any(|s| (s.at_ms - 1000.0).abs() < 1.0 && s.clip.samples.len() == 700));
+
+        app.set_skin_sounds_only(true);
+        let (sounds, midi) = app.scheduled_audio_and_midi(app.document().unwrap());
+        assert!(!midi.iter().any(|c| (c.at_ms - 1000.0).abs() < 1.0), "skin sounds only on: no VST3 note for the kick");
+        assert!(
+            sounds.iter().any(|s| (s.at_ms - 1000.0).abs() < 1.0 && s.clip.samples.len() / s.clip.channels == 700),
+            "skin sounds only on: the kick plays the skin drum-hitnormal"
+        );
+    }
+}

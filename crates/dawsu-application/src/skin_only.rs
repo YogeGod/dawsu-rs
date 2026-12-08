@@ -119,10 +119,21 @@ impl Application {
         clips: &'a HashMap<SampleIdentity, Arc<AudioClip>>,
         played: &SampleIdentity,
     ) -> Option<&'a Arc<AudioClip>> {
-        match skin_for(hits, played).filter(|_| self.skin_only.on) {
-            Some(skin) => clips.get(&skin).or_else(|| self.skin_only.clips.get(&skin)),
-            None => clips.get(played),
+        if !self.skin_only.on {
+            return clips.get(played);
         }
+        // A skin sound with no clip of its own (a lane shown after the map was read, such as a
+        // drum row's osu! target) plays the flag's clip for it.
+        let skin = skin_for(hits, played).unwrap_or_else(|| played.clone());
+        clips.get(&skin).or_else(|| self.skin_only.clips.get(&skin))
+    }
+
+    /// Whether hits on lanes routed to the drum VST3 play on it: not while Skin sounds only is
+    /// on, which plays every hit as the skin's sound for its osu! hitsound (a drum row's target).
+    // Until app_playback/cue_schedule.rs calls it (R-DRUM-OSU-SOUND wiring line).
+    #[allow(dead_code)]
+    pub(crate) fn drum_vst_plays_routed_hits(&self) -> bool {
+        !self.skin_only.on
     }
 
     /// The clip main playback uses (the clip lookup `build_cues` gets in app_playback.rs).
