@@ -606,3 +606,42 @@ fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
     assert!(row.assigned, "the Kick row is assigned: {:?}", row.lane_key);
     assert_eq!(row.lane_key.as_deref(), Some("Skin|drum-hitnormal"));
 }
+
+/// The timeline lanes colored `hex` in the current scene.
+fn lanes_colored(native: &crate::Native, hex: &str) -> usize {
+    let Some(scene) = native.scene.as_ref() else { return 0 };
+    let Some(layout) = scene.lane_layout.as_ref() else { return 0 };
+    scene.lanes.iter().filter(|l| layout.lane_colour(&l.colour_key).is_some_and(|c| c.eq_ignore_ascii_case(hex))).count()
+}
+
+/// R-DRUM-OSU-SOUND item 10: a drum row's color swatch sets its timeline lane's color, the same
+/// color Ctrl+Alt+wheel sets, as one undo step.
+#[test]
+fn drum_map_setup_color_swatch_sets_the_lane_color() {
+    let scratch = Scratch::new("kittest-drum-lane-color");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Color (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "before coloring a drum");
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup is open");
+    assert_eq!(lanes_colored(harness.state(), "#ef4444"), 0, "no lane is Coral Red yet");
+
+    let name = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.assigned).expect("an assigned drum row").name.clone();
+    let swatch_label = format!("Lane color {name}");
+    let swatch = harness.get_by_label(&swatch_label);
+    assert!(!swatch.accesskit_node().is_disabled(), "an assigned row's swatch is enabled");
+    swatch.click();
+    harness.run_steps(2);
+    harness.get_by_label("Coral Red (#ef4444)").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    assert!(lanes_colored(harness.state(), "#ef4444") >= 1, "the drum's timeline lane is Coral Red");
+
+    // One undo step, the one Ctrl+Alt+wheel on a lane makes.
+    let scene = harness.state().scene.as_ref().expect("a scene");
+    assert_eq!(scene.history.get(scene.history_position.wrapping_sub(1)).map(String::as_str), Some("Set track color"), "{:?}", scene.history);
+}
