@@ -1134,10 +1134,10 @@ pub fn show(
     let max_scroll = ((lanes_data.header.len() + 1 + usize::from(lanes_data.hidden_skin > 0)) as f32 * ROW_H - lanes.height()).max(0.0);
     view.row_scroll = view.row_scroll.clamp(0.0, max_scroll);
     let rows_top = lanes.top() - view.row_scroll;
-    // The rows drawn whole: the first and last slot. A row partly scrolled off is not drawn, so it
-    // takes no click and no hover either.
-    let first_slot = ((view.row_scroll - 0.5) / ROW_H).ceil().max(0.0) as usize;
-    let last_slot = (((lanes.bottom() - rows_top + 0.5) / ROW_H).floor() as usize).saturating_sub(1);
+    // The rows in view: the first and last slot. A row partly scrolled off is drawn, clipped to the
+    // lanes, and takes clicks and hover on its visible part (lanes scroll pixel by pixel, as in a DAW).
+    let first_slot = (view.row_scroll / ROW_H).floor().max(0.0) as usize;
+    let last_slot = (((lanes.bottom() - rows_top) / ROW_H).ceil() as usize).saturating_sub(1);
     // The scroll bar at the lanes' right edge (drag its thumb).
     // It shrinks to leave the scroll bar 28 px on short lanes, and hides below 32 px.
     let slider_h = crate::zoom_sliders::LANE_SLIDER.y.min(lanes.height() - 28.0);
@@ -1633,13 +1633,19 @@ pub fn show(
     let mut diamond_batch = crate::timeline_paint::DiamondBatch::with_capacity(256);
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
     let picked_rows = crate::lane_select::selected_rows(app);
+    // Rows partly scrolled off are drawn, clipped to the lanes (header column included), so they
+    // never paint or take clicks over the song row, the ruler or the volume lane.
+    let rows_clip = Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), lanes.max);
+    let outer_clip = ui.clip_rect();
+    ui.set_clip_rect(outer_clip.intersect(rows_clip));
+    let rows_painter = painter.with_clip_rect(rows_clip);
     for (i, header_row) in lanes_data.header.iter().enumerate().filter(|_| keys.is_none()) {
+        let painter = rows_painter.clone();
         let top = rows_top + i as f32 * ROW_H;
-        // Only whole rows show: one partly scrolled off is not drawn over the song row or the volume lane.
-        if top < lanes.top() - 0.5 {
+        if top + ROW_H <= lanes.top() {
             continue;
         }
-        if top + ROW_H > lanes.bottom() + 0.5 {
+        if top >= lanes.bottom() {
             break;
         }
         let mid = top + ROW_H / 2.0;
@@ -1919,20 +1925,21 @@ pub fn show(
     };
     if keys.is_none()
         && lanes_data.hidden_skin > 0
-        && show_top >= lanes.top() - 0.5
-        && show_top + ROW_H <= lanes.bottom() + 0.5
+        && show_top + ROW_H > lanes.top()
+        && show_top < lanes.bottom()
         && row_button(ui, show_top, &header_layout::show_default_lanes_label(lanes_data.hidden_skin), "Reveal osu!'s default skin lanes in one undoable step")
     {
         actions.push(Action::ShowDefaultLanes);
     }
     let add_top = show_top + if lanes_data.hidden_skin > 0 { ROW_H } else { 0.0 };
     if keys.is_none()
-        && add_top >= lanes.top() - 0.5
-        && add_top + ROW_H <= lanes.bottom() + 0.5
+        && add_top + ROW_H > lanes.top()
+        && add_top < lanes.bottom()
         && row_button(ui, add_top, "Add lane", "Add a lane for a sample in the map folder, or show a hidden lane")
     {
         actions.push(Action::AddLane);
     }
+    ui.set_clip_rect(outer_clip);
     if let Some((rect, colour)) = thumb {
         painter.rect_filled(rect, 3.0, colour);
     }
