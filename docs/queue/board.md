@@ -188,7 +188,7 @@ The Queue workspace has these tabs:
   and merge."). A search that matches nothing shows one message above the columns, "Nothing matches" with **Clear
   search**, and the columns show 0; a column the search empties while others still match says "No matches here." The
   chosen card keeps its shape: its ring shows it, and "selected" is read by a screen reader only.
-- **Blocked** (off by default): with **Blocked as its own column** on in the gear (Board tab), a column right after
+- **Blocked** (off by default): with **Blocked as its own column** on in the gear (Chat and board tab), a column right after
   **In queue** holds every open task with an open blocker that needs action: the blocker codes `owner-question`,
   `merge-conflict`, `merge-guard`, `merge-stopped`, `gate-red`, `silent`, `no-agent`, `context`, `quota` and `other`
   (the same `blocks` entries `ravenseat blockers` counts). The task leaves its own column, so it is never shown twice.
@@ -321,7 +321,7 @@ paragraph, skipping generated lines such as the `=====ID=====` marker, `TITLE:` 
 
 **Where the side panel sits.** The task panel, Settings and the help share one side panel. From about 1200 px wide it
 is not modal (no scrim, nothing on the board is made inert, Tab can leave it) and starts below the top bar, which
-keeps its full width. How it sits is `board.panelMode` in queue.config.json (Settings, Board, **Side panel**):
+keeps its full width. How it sits is `board.panelMode` in queue.config.json (Settings, Chat and board, **Side panel**):
 
 - `float` (the default): the panel floats over the right side of the board with a soft shadow. The board never
   changes size, so nothing reflows when it opens or closes: the focus line stays on one row and the Dependencies
@@ -419,7 +419,9 @@ invariant and where it applies; display only (see [the catalog](catalog.md)). A 
 optional `context` (`ravenseat question <id> --context "…"`, why it is asked) shows under the recommendation, and its
 `source` is a link when it names a task or a plan entry. A new-format question also shows its category next to the
 type and, under the recommendation, "If you follow the recommendation" and "If you choose something else" (`--if-yes`,
-`--if-no`); an Approve or Check card gets those two lines from code. A track question written as free text in the
+`--if-no`); an Approve or Check card gets those two lines from code. A plain question with no recommendation shows
+"No recommendation: <reason>" in the same place (its `no_recommendation_reason`, or "none was given, so this needs your
+call" on an old post); Enter then opens the text answer, as before. A track question written as free text in the
 report, not registered with `ravenseat question`, is marked "Not filled in by the agent". A line under the title says
 "Orchestrator listening" while `ravenseat wait` runs in the orchestrator session (its heartbeat is under 90 s old), so an
 answer starts the next round at once; otherwise "Answers are picked up the next time the orchestrator runs".
@@ -512,38 +514,60 @@ show the documents, the legal points, the owner decisions and what stands betwee
 <p align="center"><img src="../../assets/screenshots/light-34-plans-decisions.jpg" alt="Plans, Decisions: the owner questions with filters, and the selected one with its recommendation and answers" width="800"></p>
 
 The gear holds the settings and the help. A second click on the gear while Settings is open closes the panel, as
-Close does. **How to use the board**, the mode line and the banner for weakened guards
-sit at the top, seen from every tab; under them the settings are in six tabs, so no tab is much longer than two
-screens:
+Close does. **How to use the board**, the mode line, the banner for weakened guards and **Find a setting** sit at the
+top, seen from every tab; under them the settings are in six tabs named after what you want to do:
 
 | Tab | What is in it |
 |---|---|
-| **Queue and context** | Limits and cost, Machine load, **Auto-accept proposals**, History and storage, **Undo last**. The agents' context settings land here too. |
-| **Checks** | Gates, Tests and evidence, the **Show the Checks tab** switch, Checks tab and learning |
-| **Guards** | File and read guards, Command and secret guards, Merge and push, Scope and catalog, Private and sharing |
-| **Agents** | **Helper agents**, Review and agents, **Add a custom helper** |
-| **Project** | Project and git, Plans and focus, the read-only **Modules** (only modules without a row of their own), **Setup** and **Rules from the skill** |
-| **Board** | Theme, **Guidance**, **Columns**, Board and advice, **Cloud**, and **Logo and mascot** last, at the very bottom of Settings |
+| **Cost and speed** | Limits and cost (concurrent tracks, daily quota, night run, the agents' context), Machine load, **Auto-accept proposals** |
+| **Checks** | Gates (the gate time limits among them), Tests and evidence, the **Show the Checks tab** switch, Checks tab and learning |
+| **Safety** | File and read guards, Command and secret guards, Private and sharing, History and storage, **Undo last** |
+| **Agents and review** | **Helper agents**, Review and agents, **Add a custom helper**, Scope and catalog |
+| **Git and push** | Project and git, Merge and push (who pushes, pull requests, migrations), **Tidy**, **Setup** and **Rules from the skill** |
+| **Chat and board** | **Guidance**, Board and advice (owner questions, writing style), Theme, **Columns**, Plans and focus, the read-only **Modules**, **Cloud**, and **Logo and mascot** last, at the very bottom of Settings |
 
-<p align="center"><img src="../../assets/screenshots/light-11-settings.jpg" alt="Settings on the Queue and context tab: limits and cost, with Save per row" width="800"></p>
+**Find a setting** searches every tab at once: the title, the key, the group, the explanation and the plain words a
+new user types for each row (`lib/settings/keywords.json`: "money" finds the daily quota, "timeout" the gate time
+limits, "database" the migration rows, "pull request" the draft PR row). A synonym table adds the words the settings
+use ("too many agents" also searches concurrent and slots). Words match whole or from their start, so "pr" never finds
+"process". While the box has words, the hits show in place of the tabs, best first, each with its tab and group; the
+count is read out by a screen reader, `Esc` empties the box and the tabs come back. A link to a row that is not a hit
+empties the search and opens the row in its tab. The board's own sections are found too (**Theme** for "dark mode",
+**Undo last** for "undo", **Tidy**, **Modules**, **Add a custom helper**, **Setup**, **Rules**), each only while the
+section is drawn (Modules only while a module has no switch of its own): the hit names its tab and the section and is
+a link that opens the section in its tab. With **Show only what I changed** on, the search looks only at the changed rows; a
+search with no hit says so and offers **Search all settings**, which turns the filter off. Settings always opens with
+an empty box.
+
+Each row shows its title, its control and one short line: the explanation's first sentence that says what the row
+does (a note such as "Off by default." goes behind the **?**). The **?** after the title (a button, `aria-expanded`)
+opens the rest in place: the full explanation, the default and where it is saved. The warnings never hide behind it:
+**Weakened**, **No effect now**, **Protects against**, **Has effect only when**, the "Off: ..." line of a row that can
+weaken a guard and the changed line with **Reset** stay in sight. A row the board cannot set (read only, or set in the
+file) shows its value now, "now: ...", next to how to change it. A list row that is edited in the file shows its entries one per line, with
+the command that writes it where there is one (`ravenseat kickstart gates --apply` for the gates, `ravenseat checks
+packs --apply` for the review packs), else the file and the key. Choices say what they do ("Stop until you decide",
+"Warn only", "Ask me first"); the stored values are the same as before.
+
+<p align="center"><img src="../../assets/screenshots/light-11-settings.jpg" alt="Settings on the Cost and speed tab: limits and cost, with Save per row" width="800"></p>
 
 <p align="center">
   <img src="../../assets/screenshots/light-23-settings-checks.jpg" alt="Settings, Checks tab: gates, tests and evidence" width="400">
-  <img src="../../assets/screenshots/light-24-settings-guards.jpg" alt="Settings, Guards tab: file, read, command and secret guards" width="400">
+  <img src="../../assets/screenshots/light-24-settings-guards.jpg" alt="Settings, Safety tab: file, read, command and secret guards" width="400">
 </p>
 
 <p align="center">
-  <img src="../../assets/screenshots/light-25-settings-agents.jpg" alt="Settings, Agents tab: the helper agents and review" width="400">
-  <img src="../../assets/screenshots/light-26-settings-project.jpg" alt="Settings, Project tab: project and git, plans and focus" width="400">
+  <img src="../../assets/screenshots/light-25-settings-agents.jpg" alt="Settings, Agents and review tab: the helper agents and review" width="400">
+  <img src="../../assets/screenshots/light-26-settings-project.jpg" alt="Settings, Git and push tab: project and git, merge and push" width="400">
 </p>
 
 <p align="center">
-  <img src="../../assets/screenshots/light-27-settings-tidy.jpg" alt="Settings, Project tab: the Tidy rows for merged worktrees and branches" width="400">
-  <img src="../../assets/screenshots/light-28-settings-board.jpg" alt="Settings, Board tab: theme, guidance and columns" width="400">
+  <img src="../../assets/screenshots/light-27-settings-tidy.jpg" alt="Settings, Git and push tab: the Tidy rows for merged worktrees and branches" width="400">
+  <img src="../../assets/screenshots/light-28-settings-board.jpg" alt="Settings, Chat and board tab: theme, guidance and columns" width="400">
 </p>
 
 The tabs are a real tab list: one tab stop, the arrow keys, Home and End move between them, and the board remembers
-the last one per browser (an old saved General opens Queue and context, an old Helper agents opens Agents; without
+the last one per browser (an old saved General opens Cost and speed, an old Helper agents opens Agents and review; without
 browser storage it opens on the first tab). **Auto-accept proposals** has the switch, the classes K and U, max
 estimate and max value, saved together through `ravenseat proposals auto` via `/api/proposals`, and the log of what
 was auto-accepted with an Undo button per row, `/api/proposals-undo` = `ravenseat proposals undo <id>`; see
@@ -586,24 +610,36 @@ one line under its title for what its rows share (Checks tab and learning explai
 proposals). Each category shows its basic rows first; the advanced ones are marked **Advanced** and
 folded (closed) under them. In lite mode a row that only matters in full mode is hidden behind one line per category
 ("2 more apply only in full mode (why). Show them"), and a category with nothing for lite is one closed line. Each row
-shows its value, the default and where it is saved: **Saved only for you (queue.json)** or **Saved for the project
-(queue.config.json, remember to commit)**. A guard that is weaker than its default gets a **Weakened** mark and is named
+shows its default and where it is saved: **Saved only for you (queue.json)** or **Saved for the project
+(queue.config.json, remember to commit)**. A row whose value differs from its default instead shows what it is now and
+one line "Changed from the default (<default>)." with a **Reset** button, which sends the default through the row's own
+path (`/api/setting`, or `/api/limit` for a limit), so a reset that would weaken a guard opens the same dialog as any
+other change. The switch **Show only what I changed (N)** above the tabs (the board's `ravenseat settings --changed`)
+puts the changed rows of every tab in one unfolded list instead of the tabs; it is remembered per browser, and a link
+to a setting that is not in the list turns it off. A row changed in its own section (Checks, Cloud, Auto-accept and
+the like) links to that section instead of having a Reset, and after a Reset in the list the focus moves to the next
+Reset (or to the switch when the list is empty). A guard that is weaker than its default gets a **Weakened** mark and is named
 in a banner at the top. A row that guards against something has one line "Protects against: ..." under its
 explanation (the same text the weakening dialog shows); an advice row has none. A row that has an effect only while another setting is on says "Has effect only when <that
 setting> is on", with a link to its row; while that setting is off the row is dimmed and marked **No effect now** (the
 tooltip says which setting is off), but it stays in place and can still be changed. The limits keep their fields and guard rules (`/api/limit`); a setting that has its own section
 (Guidance, Checks, Columns, Cloud, Auto-accept, Helper agents, Logo and mascot) is only there, with its real control,
 and has no second row in its category (the Cloud category's other rows sit inside the Cloud section); the other rows with a switch,
-a choice or a value save through `/api/setting` (= `ravenseat settings set <key> <value>`). The board remembers which
-folds you opened, per browser.
+a choice or a value save through `/api/setting` (= `ravenseat settings set <key> <value>`). Some choices show plain
+words instead of their value (Who pushes reads **Only when I say push** for `owner`; Night run reads **On: new tasks
+also start at night** and **Off: pause new tasks in the night window**); what is saved is still the value the command
+takes. The board remembers which folds you opened, per browser.
 
 **Weakening a guard.** Choosing the weaker option of a row that guards something (for example the secret scan off, git
-hooks and config to warn, auto-accept on) does not change it. The control stays as it was, and a dialog opens with what
-the guard protects against, why turning it off is not a good idea, what changes and where it is saved. Only a
-completed slide at the bottom sends the change: drag the handle to the end, or focus it and hold the right arrow key or
-Enter for about a second (a screen reader can also step it with the arrow keys; it is a slider with "Not confirmed" or
-"Confirmed"). A single click or one key press does not complete it, and Cancel, Close, Escape or a click outside
-change nothing. The server refuses the same change without the dialog's confirmation (422), and the change writes a
+hooks and config to warn, auto-accept on) does not change it. The control stays as it was, and the same red dialog
+opens for every weakening: **This lowers a safety guard**, the setting's name, what the guard protects against, why
+turning it off is not a good idea, what changes (from -> to, in the words the control shows), where it is saved and
+how to undo it (set it back, or the `ravenseat settings set` command when one sets the value back exactly). With a
+key held at the end, OK waits until that key is let go, so a held Enter never presses it. **OK, lower the guard** stays disabled until the slide at the bottom reaches the
+end: drag the handle to the end (letting go earlier puts it back), or focus it and hold the right arrow key or Enter for
+about a second, or press End (a screen reader can also step it with the arrow keys; it is a slider with "Not
+confirmed" or "Confirmed"). Only OK then sends the change. A single click or one key press on the slide does not
+complete it, and Cancel, Close, Escape or a click outside change nothing. The server refuses the same change without the dialog's confirmation (422), and the change writes a
 `setting-weakened` row to the time log. Going back to the stronger value needs no dialog.
 
 A [custom helper](orchestration.md#custom-helper-agents) has a **custom** badge, its scan level (red, yellow or
@@ -652,6 +688,25 @@ link opens the card directly. The board key is never written there: a link with 
 taken out at once. `ravenseat board open --task <id>` opens the running board on that card the same way; with
 `--no-open`, or when no browser opens, it prints the link without the key, to paste into the board's tab. The tab title starts with the number of decisions waiting on you, `(3) Queue board`
 (`board.titleCount`, on by default); running tracks are not counted.
+
+## Next step bar
+
+One row under the top bar, on every tab except Decisions, says what to do next. It shows the first of these that
+applies:
+
+1. Something waits on you: "A decision waits on you: <title>", the top card in the Decisions order, with "Recommended:
+   <label>" when the card has one, and **Open in Decisions**, which opens the room on that card. It shows no count:
+   "Waiting on you" stays the board's only counter.
+2. Otherwise the queue's next task (the same list as Next up): "Next: <id> <title>", or "When a slot frees up:
+   <id> <title>" when no slot is free, with **Open task**. When the queue is stopped it shows the stop text and how to
+   start it again.
+3. Otherwise, with `board.nextStepHints` on (off by default), a hint for the tab on screen: on Plans the first plan with
+   priority "now" that has a next step (**Open plan**), on Checks the most important open suggestion (**Show suggestion**). Other
+   tabs get no hint.
+
+When none applies the row is not shown. The bar only reads and links: it never answers or changes anything, and
+Decisions stays the place to answer. It is redrawn only when its words change, so a refresh never moves the keyboard
+focus off its button, and it is not a live region.
 
 ## Since you left
 
@@ -770,12 +825,12 @@ hides what is off:
 | `cloud` | off | The Cloud tab, the "Suitable for cloud" filter and the Cloud row in the task detail |
 | `follow` | off | The `/follow` page and its link in the terminal |
 
-Each module has a row with its switch in the gear's categories (Plans and focus in the Project tab, Board and advice
-in the Board tab; `/api/setting`, the same as `ravenseat settings set features.<name> on|off`). The board reads
+Each module has a row with its switch in the gear's categories (Plans and focus and Board and advice, both in the Chat
+and board tab; `/api/setting`, the same as `ravenseat settings set features.<name> on|off`). The board reads
 queue.config.json when it starts, so restart it after a change. A module without such a row (from an older server) is
-listed in the read-only **Modules** section of the Project tab instead, never in both.
+listed in the read-only **Modules** section of the Chat and board tab instead, never in both.
 
-The cloud is the exception, because the board has its own section for it. The gear's **Cloud** section (Board tab) has one switch for all
+The cloud is the exception, because the board has its own section for it. The gear's **Cloud** section (Chat and board tab) has one switch for all
 of it (the same as `ravenseat cloud on|off`) and needs no restart. Off, nothing about the cloud shows. On, the section also
 has the Cloud tab's own switch (`board.showCloud`, on by default; `ravenseat board-setting cloud on|off`, which writes
 queue.json and wins over queue.config.json) and the settings from `ravenseat cloud settings`. A saved Cloud view still opens
@@ -844,7 +899,7 @@ in the gear is locked.
 
 **Logo or mascot.** The Ravenseat logo is the default picture: as tall as row 1 of the top, quiet, and row 2 runs
 from the left edge under it. **Show the mascot instead of the logo** under Logo and mascot (the last section of the
-gear's Board tab) switches to the mascot (`/logo`), per browser: it spans both rows (row 2 then starts after it, and
+gear's Chat and board tab) switches to the mascot (`/logo`), per browser: it spans both rows (row 2 then starts after it, and
 the top keeps its height) and it is the only figure that talks. The modes above decide how much it talks.
 
 **Hiding the picture.** Off keeps the picture. To remove it completely in one browser, click **Hide the picture

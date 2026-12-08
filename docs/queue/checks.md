@@ -66,8 +66,9 @@ From the top down:
    - **Gate**: a command in `gates.quick` or `gates.full`.
    - **Script**: a `package.json` script, or a check command Ravenseat found for your stack.
    - **Git hook**: `.pre-commit-config.yaml`, `.husky/` or `lefthook.yml`.
-   - **Config**: a file or a dependency that shows the tool is there (a Prettier or Biome config, `knip`, `jscpd` and
-     so on).
+   - **Config**: a file or a dependency that shows the tool is there (a Prettier, Biome, Oxlint or Oxfmt config,
+     `knip`, `jscpd` and so on). A place found through a tool still in beta (Oxfmt) carries `beta: true` in
+     `checks-report.json`.
 
    A command that runs a `package.json` script counts as what the script does: `npm run check` with
    `"check": "tsc && eslint ."` is a type check and a lint.

@@ -129,6 +129,12 @@ Then open your own project and type `/ravenseat:setup` yourself; Claude cannot s
 
 The plugin's hooks do nothing in projects without a `queue.config.json`, so it is safe to keep installed.
 
+`CLAUDE.queue.md` loads in every session. Its "Orchestrator rules" end with the writing-style lines that
+`communication.mode` picks: `coworker` (the default: answer first, short, plain words, plus a calm coworker's voice
+used sparingly), `engineer` (the same rules, all technical) or `default` (no style lines, 0 tokens). `ravenseat settings
+set communication.mode <value>` rewrites your copy at once and keeps your own edits in it
+([board and advice settings](queue.md#board-and-advice)).
+
 Update with the two update commands above (or `/plugin update` in Claude Code in a terminal), then run `ravenseat setup --settings` in the project: it refreshes the settings and names the
 project files older than the plugin, such as the mission template your agents get (**After a plugin update** under
 [how it works](#how-it-works) says how to replace them). The board shows a banner when a new version is out, with the steps, and
@@ -145,6 +151,54 @@ your project and say *Install Ravenseat from `<path-to-this-repo>`; follow its I
 Requirements: Node.js 20 or newer, git and Claude Code. No npm packages are needed at run time. The project must be a
 git repository with at least one commit (the agents work in git worktrees). For a new folder, run
 `git init` and then `git commit --allow-empty -m "Initial commit"` in it first.
+
+### In git or local?
+
+Setup asks nothing about this: it writes the files, and you decide what to commit. The agents work in git worktrees,
+so a git-ignored file is not in a worktree; the table says what then happens.
+
+| File or folder | Must be in git | May be local | What happens if it is local |
+|---|---|---|---|
+| `queue.config.json` | no | yes | Every command and hook in a worktree reads the main tree's copy. A copy a track commits is stopped by the merge guard (a protected path). |
+| data folder (`dataFolder`, default `scripts/.queue`) | no | yes (the default) | Found from any worktree. Moving it, for example to `.ravenseat/data`, works end to end. |
+| time log (`timeLog`) | no | yes | Unset, it follows `dataFolder` (`<dataFolder>/times.jsonl`). A `timeLog` you set stays where it points; doctor warns when it is still at the old default after `dataFolder` moved. |
+| `CLAUDE.queue.md` | no | yes | Not in a worktree, so the mission names its main-tree path first in the list the agent reads first. The compaction hook reads the main tree's copy. |
+| the `@CLAUDE.queue.md` line | in a tracked `CLAUDE.md` | `--claude-md local` writes it to `CLAUDE.local.md` | `CLAUDE.local.md` is usually ignored too, so a worktree has neither the line nor the file; the mission's entry above covers it. |
+| `docs/queue/mission-template.md` and the copied docs | no | yes | The mission is built from the main tree's copy; the track gets the text, not the file. |
+| `docs/queue/failure-classes.json`, `docs/queue/failure-rules.json` | no | yes | Read from the main tree, also from a worktree. |
+| `docs/queue/catalog/` | no | yes | `catalog show`, `check`, `find` and the zones read the main tree's catalog, also from a worktree. A track cannot change it anyway (a protected path). |
+| `docs/queue/checks/`, `docs/queue/review-packs/` | no | yes | Read from the main tree. |
+| guard registry `.ravenseat/guards.json` | yes | no | It is read from the tree, so a track sees only a committed registry. `pin-local` no longer hides it (it excludes only its own copy). |
+| `.claude/settings.json` (the recommended settings) | recommended | `--settings local` writes `settings.local.json` | Setup puts the status line in `settings.local.json` with an absolute plugin path. A session started inside a worktree does not see a local file. |
+| `.gitignore` | yes | no | It is what makes the rest local. |
+| pinned plugin `.ravenseat/plugin/` | no | yes (`pin-local` excludes it) | Not in a worktree; the pinned CLI and its hooks work from a worktree when called by the main-tree path. |
+
+### One root folder (opt-in)
+
+`ravenseat setup --root .ravenseat` keeps Ravenseat's files in one folder instead of the project root:
+
+```
+.ravenseat/queue.config.json   the config
+.ravenseat/CLAUDE.queue.md     the rules (CLAUDE.md gets @.ravenseat/CLAUDE.queue.md)
+.ravenseat/queue/              the copied docs and the mission template (docs/queue/ in the root layout)
+.ravenseat/data/               the data folder (dataFolder; setup adds it to .gitignore)
+.ravenseat/guards.json         the guard registry
+.ravenseat/plugin/             a pinned copy (pin-local)
+```
+
+It is only for a project without a `queue.config.json` yet; nothing changes for an existing project. Every command,
+hook and the board look for `queue.config.json` at the root first and then in `.ravenseat/`; when both exist, the root
+one wins and `ravenseat doctor` warns and names it. A later `ravenseat setup` keeps the layout it finds. Setup never
+moves files: to move an existing project, move the files by hand and remove the root `queue.config.json`.
+
+To keep everything local, git-ignore the folder's contents but keep the guard registry in git
+(`/.ravenseat/*` and then `!/.ravenseat/guards.json` in `.gitignore`), and keep in mind:
+- `.gitignore` itself stays in git;
+- the `@.ravenseat/CLAUDE.queue.md` line in a tracked `CLAUDE.md` points at nothing in a fresh clone; `--claude-md local`
+  writes it to `CLAUDE.local.md` instead;
+- the settings: `--settings local` (a session started inside a worktree does not see them);
+- the rows of the table above hold as they are: the mission names the rules file, and the catalog, the failure classes
+  and the rules are read from the main tree.
 
 ## Lite mode in more detail
 
@@ -164,7 +218,7 @@ git repository with at least one commit (the agents work in git worktrees). For 
   `ravenseat resolve <id> --choice 1`, or with one click on the board.
 - **What else is on:** the plan register (`features.plans` is on by default; `"features": { "plans": false }` in
   `queue.config.json` hides the Plans room) and one helper: `reviewer-light` gives class K tasks a short review when the
-  project has no CI config or no gates (`ravenseat helpers off reviewer-light` turns it off). Lite tasks get class K, which
+  project has no CI config or no gates, or until a delivery's quick gate has run real tests green (`ravenseat helpers off reviewer-light` turns it off). Lite tasks get class K, which
   has no fixed reviewers, and the intake triage stays off unless you switch it on.
 - **Under the hood** `/ravenseat:queue` runs `ravenseat fill` (start one agent per task in its own worktree), `ravenseat receive` (take in
   what it delivered) and `ravenseat merge`.
@@ -222,7 +276,9 @@ orchestration rules, and `/ravenseat:start` to open a session cheaply before you
 2. The track works in its own worktree and branch, runs the checks (`gates` in `queue.config.json`), and ends with
    one machine-readable `RESULT` line. A fail-fast precheck (`ravenseat gates --precheck`: syntax, type check, lint and the
    related tests, only on the changed files, stopping at the first red one) runs before the full gate, so a red
-   error shows up in minutes.
+   error shows up in minutes. When the full gate is red, it reruns only the failing test files once on the same commit:
+   green then counts (marked flaky, with the files named), and a test that stays red is named with the command that
+   runs only it, so a few red tests never cost a second run of the whole suite.
 3. The orchestrator builds a review package, runs the reviewer agents the class needs (plus the security reviewer when
    a [review signal](orchestration.md#review-signals) hits on what the diff adds), and starts a fresh agent for
    any fix round. A task can name a done command (`done_when`, e.g. `npm test -- src/x.test.ts`): `ravenseat receive` runs
@@ -238,7 +294,8 @@ pushes of branches other than the base branch and migration pushes to the wrong 
 back into the chat after compaction, and log the time and tokens of every subagent. The hooks run in exec form (node
 is spawned directly, no shell), which matters on Windows, where a shell-form hook starts Git Bash on every tool call.
 
-**Context limit in every chat.** In a project with the queue, every chat gets a notice at 250k tokens of context.
+**Context limit in every chat.** In a project with the queue, the model in every chat gets a short silent hint at 250k tokens of context
+(you see nothing; Claude Code compacts by itself).
 With `"contextGuard": { "blockOtherChats": true }` in `queue.config.json` (off by default), the message is also
 stopped at 400k so a long chat does not keep paying for its whole history; compact the chat (`/compact`), or start
 the message with `continue:` to send it anyway. The limits can be changed with environment

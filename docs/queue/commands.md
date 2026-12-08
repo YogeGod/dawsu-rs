@@ -54,7 +54,7 @@ ravenseat kickstart                 # which checks the project has and one next 
 ravenseat kickstart gates --apply   # sets the checks your project already has as gates
 ravenseat kickstart add             # proposes the next step as a task; it starts only when you approve it
 ravenseat gate "<failure class>"    # a known bug becomes a proposed gate task; gates.fromKnownBugs: propose, auto or off
-ravenseat doctor [--all] [--fix]    # health check: node, hooks, config, state, worktrees, budget, safety baseline, keys in approved commands and .mcp.json, broad shared permissions and the project .gitignore when turned on, a .dockerignore that lets .claude/ or the data folder into a container build (WARN, only with a Dockerfile or Containerfile) (--all adds CI cost tips), an INFO row `links` with counts of open tasks' broken links (only with a finding, links.doctor), and an INFO row when a newer ravenseat is out; --fix writes the project's .gitignore from the settings first
+ravenseat doctor [--all] [--fix]    # health check: node, hooks, config, state, worktrees, budget, safety baseline, keys in approved commands and .mcp.json, broad shared permissions and the project .gitignore when turned on, a .dockerignore that lets .claude/ or the data folder into a container build (WARN, only with a Dockerfile or Containerfile) (--all adds CI cost tips), an INFO row `links` with counts of open tasks' broken links (only with a finding, links.doctor), and an INFO row `agents-md` when a CLAUDE file keeps AGENTS.md from loading, an INFO row when a newer ravenseat is out; --fix writes the project's .gitignore from the settings first
 ravenseat share status             # whether the queue's own files are in git, the repo's visibility and what git tracks in the data folder
 ravenseat share on [--include <file> ...] --yes   # off by default: queue.json and plans.json in git as a backup; explains first, a public or unknown repo also needs --public-ok
 ravenseat share off                # the whole data folder is private again
@@ -74,6 +74,7 @@ ravenseat store sweep --tmp [--dry] # removes orphaned *.tmp files (dead pid, ol
 ravenseat store journal drop <id>  # sets a failed store journal (doctor names it) aside in .journal/failed/; nothing is deleted; refused for one doctor --fix can still finish
 ravenseat tidy                      # merged worktrees (anywhere on disk) and branches left behind, with sizes; changes nothing
 ravenseat tidy --execute            # removes only the merged, clean, unlocked ones no active task uses, after y/N (--yes skips it)
+ravenseat tidy --worktree <path>    # one named worktree by the same rules, without the age rule; --execute removes it and its merged branch
 ravenseat issues list [--label x]   # GitHub's open issues (your gh login, read only) and where an import would put each
 ravenseat issues import 12 14       # proposes each: a plan in the Inbox, or with --as task a proposed task; nothing starts (--with-body keeps the body as a reference file)
 ravenseat issues report [--post]    # after a push: preview, then comment on or close the linked issues (issues.onPush, off); asks first

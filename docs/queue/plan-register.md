@@ -152,7 +152,7 @@ estimate, owned files), while a finding is an observation nobody has looked at y
 ### Proposals (sorting the Inbox)
 
 `/plans inbox` has Claude write one proposal per Inbox item with `plan propose <id> --file f.json`: suggested
-`project`, `priority` (anything but `later` needs a one-sentence `priority_reason`), `now_category`, `maturity`, `size`,
+`project`, `priority` (anything but `later` needs a one-sentence `priority_reason`), `now_category` (`plan edit --field category=...` is the same field), `maturity`, `size`,
 `summary` and `sources`, plus `merge` (plan ids it looks like) and `outline` (shown only). The title is never proposed
 and neither is drop. The proposal is stored in the tool-owned field `proposal: { at, by, fields, merge?, outline? }`
 and changes nothing else; `plan undo` takes it back.

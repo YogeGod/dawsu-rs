@@ -419,8 +419,8 @@ orchestrator's, mixed models) were about 66% of all usage, about twice as much a
 turn in those long sessions cost about 2.4 times a turn with compaction at 300k, in the same model
 ([cost per turn by context size](#measured-cost-per-turn-by-context-size)). Resuming a long session after more than an hour away wrote the
 whole context to the cache again, about 15% of those sessions' cost; in the orchestrator from 2026-10-28 to 11-11 it
-was 2.9%. Start a new session with a short handover note well before the context is full, and do not pick up a long
-session after a long break.
+was 2.9%. Let the session compact well before the context is full (the project state lives outside the chat, so
+compaction is safe), and do not pick up a long session after a long break.
 
 ## Claude's instructions
 

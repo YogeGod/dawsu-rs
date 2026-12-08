@@ -15,7 +15,7 @@ grow. Switch with `ravenseat mode full` (`ravenseat mode lite` goes back), and r
 | Risk classes and task sizing | No | Yes |
 | Focus and value-based priority | The Focus tab is off by default (`features.focus`; set it to `true` to show it), since lite has no focus steps; every task gets value 5, and `--priority 1-10` on `ravenseat add` moves one up or down | Yes, with focus steps from the plan register and the value set per task |
 | Plan register | On by default (`features.plans`; set it to `false` to hide the Plans room) | Yes |
-| Helper agents and deeper review | Only `reviewer-light`, for class K tasks when the project has no CI config or no gates | Yes |
+| Helper agents and deeper review | Only `reviewer-light`, for class K tasks when the project has no CI config or no gates, or no real tests ran in the quick gate | Yes |
 
 Lite gets work moving with minimal setup. Full adds structure for larger projects; switch when you need it. Every
 setting, with what is full mode only and what is advanced, is in the [configuration tables](queue.md#configuration).
@@ -60,9 +60,11 @@ Task classes decide size and review:
 | D+ | High-risk database or security | 25 to 30 min | two reviewer agents |
 
 The letters come from the project Ravenseat was built in: K for ordinary code, U for investigation (Norwegian
-*utredning*), D for database. A K task is checked by your own gates. With no gates or no CI config set up, a light
+*utredning*), D for database. A K task is checked by your own gates. With no gates or no CI config set up, or until
+the delivery's quick gate has run real tests green (a positive test count, not only a linter or `true`), a light
 review agent (`reviewer-light`) looks at it for plain misses, secrets, access and injection, and `ravenseat receive`, `ravenseat merge`
-and the push guard say what is missing. A review is not a check: such a task shows as audited, never verified, and
+and the push guard say what is missing. A review is not a check: with no check that passed, such a task shows as audited, not
+verified (a quick gate that passed still makes it verified today, even one that checks nothing: a known gap), and
 `/ravenseat:setup` adds real checks. `ravenseat helpers off reviewer-light` turns the review off, and `ravenseat helpers` shows what it has
 cost.
 

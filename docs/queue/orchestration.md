@@ -43,7 +43,7 @@ branch (`queue/<ID>`), with a self-contained mission file.
 8. When the round ends with only owner items left (questions, proposals, QA) and no agent running, the orchestrator
    starts `ravenseat wait` with `run_in_background`. Claude Code starts a new turn when a background command exits, so an
    answer on the board (`OWNER ACTED: ...`) starts the next round, beginning with `ravenseat resolutions --unlogged`. On
-   `TIMEOUT` (8 h, exit 10) it is started once more, then the loop stops. Every `--check-min` minutes (default 5, 0 = off) it also runs the track checks: `TRACKS NEED A LOOK: ...`, exit 11, once per finding. This only works while the Claude Code session
+   `TIMEOUT, nothing changed` (8 h, exit 0: a normal end, not a failure) it is started once more, then the loop stops. A chat answer in the session does not wake it; only a logged owner action (the board, `resolve --by owner`) does. Every `--check-min` minutes (default 5, 0 = off) it also runs the track checks: `TRACKS NEED A LOOK: ...`, exit 11, once per finding. This only works while the Claude Code session
    is open (also via Remote Control); it costs no tokens while it waits. The board's **Decisions** room says
    "Orchestrator listening" while the waiter's heartbeat (`<dataFolder>/wait-heartbeat.json`) is fresh.
 
@@ -98,7 +98,7 @@ reviewers, and the helpers only add to that. The reviewers for a task are worked
 | `reviewer-tests` | Do the tests prove the behavior; missing edge cases | class D or D+, or label `bug` | no |
 | `reviewer-gap` | The delivery against the mission, point by point | the task has a `plan`, or the mission has 8+ numbered points | no |
 | `reviewer-docs` | Docs rewrites: lost facts, findability, docs against code | more than half of the changed files are under `docs/` or `*.md` | no |
-| `reviewer-light` | A short review of a K task: mission miss, secrets, access, injection. The task becomes AUDITED, never VERIFIED | class K, and the project has no gates or no CI config | yes |
+| `reviewer-light` | A short review of a K task: mission miss, secrets, access, injection. With no check that passed the task becomes AUDITED, not VERIFIED (a quick gate that passed still gives VERIFIED, even a no-op one: a known gap) | class K, until real tests have run: no CI config, no quick gates, only no-op quick gates, or this delivery's quick gate showed no positive test count | yes |
 | `triage` | Intake check BEFORE a track starts: ready, done, stale or adjust (see [Intake triage](#intake-triage)) | the task was added or last edited `triage.minAgeDays` (3) days ago or more, or an agent added it | yes (off in lite mode) |
 
 The setup lives under `helpers` in `queue.config.json`:
@@ -358,8 +358,11 @@ context size. The system keeps both small:
   `.claude/settings.local.json` (personal, gitignored) with the plugin's absolute path; run it again after a plugin update. A status line of your
   own is kept. The line also saves the last quota reading in `<dataFolder>/rate-limits.json`, and
   `ravenseat capacity --calibrate auto` uses its 7-day percentage as a calibration point (refused when it is over 1 h old).
+  To hide the `$` segment, add `--no-cost` to the statusLine command or set `QUEUE_STATUSLINE_COST=0` (for example in
+  the `env` block of `~/.claude/settings.json`); the session cost is still saved, so `ravenseat cost` keeps working.
 - **Context limits in every chat.** The same hook also watches every other chat in a project with the queue, not only
-  the orchestrator: a notice from 250k. With `"contextGuard": { "blockOtherChats": true }` in `queue.config.json`
+  the orchestrator: from 250k the model gets a short silent hint to keep answers short (the owner sees nothing; Claude
+  Code compacts by itself). With `"contextGuard": { "blockOtherChats": true }` in `queue.config.json`
   (default off), the message is also stopped at 400k so a long chat does not keep paying for its whole history; then
   compact the chat (`/compact`), or start the message with `continue:` to send it anyway. Messages
   Claude Code sends by itself (an agent is done) are never stopped. The limits can be changed with the environment
@@ -543,6 +546,8 @@ receive and merge the same track. Compaction is still the usual path for a long 
   list, but never one whose `.git` is a folder or points to a gitdir that exists (a moved or renamed project can make a
   real worktree look unknown; the message suggests `git worktree repair`), and otherwise only after `git status
   --porcelain` of the folder runs and shows nothing.
+  One merged worktree anywhere on disk goes with `ravenseat tidy --worktree <path> --execute` (the tidy rules without
+  the age rule; read only without `--execute`), never with hand commands (`rmdir`, `git worktree remove --force`).
   A whole `ravenseat merge` (also `--resume`) removes the worktree and deletes the
   merged queue branch with `git branch -d`; `ravenseat doctor` names merged `worktree-agent-*` branches with no worktree left.
 
@@ -561,7 +566,7 @@ backticks are the `rule:` values of the guard). Update the row when a guard is a
 | Never merge into the base branch | push guard `queue-command` blocks `ravenseat merge` from an agent; a plain `git merge`: text only |
 | Never run migration commands | push guard `migration-run`, `migration-environment` |
 | Never deploy | push guard `deploy` asks (only for `deployCommands` in the config); otherwise text only |
-| No network calls | push guard `network-call`, `network-code`, `network-variable`, `network-unread`, `npx-unknown` (ask) |
+| No network calls | push guard `network-call`, `network-code`, `network-variable`, `network-unread`, `npx-unknown`, `npx-registry` |
 | Only the queue commands a track may run | push guard `queue-command` |
 | No dev server or preview | text only |
 | Never kill by pattern | text only |
@@ -611,6 +616,9 @@ branch, otherwise null. `gates` are the commands (or precheck checks) that ran a
 counts the runs of the same kind for the same task (or the same branch without one), so `attempt > 1` is a rerun.
 `timed_out: true` marks a precheck check that went over its budget. The row is fail open: it never changes the output
 or the exit code. A setup error (precheck exit 2) writes no row. `durations` holds the seconds per command.
+Since GF-6 a row also has `tree?` (git's tree id at the start, read in the same call as `sha`), `setup_hash?` (the gate
+evidence entry's hash of the configured gate commands) and `toolchain?` (a short hash of the lockfile and the node
+version); each is left out when it cannot be read. They are for measurement only: no decision reads them yet.
 
 **Gate health.** `ravenseat gates --health [--json]` reads the gate rows of the time log and all its monthly archives
 and prints, per command: runs, red, flaky, p50 and p95 seconds and the slowest run, slowest by p95 first, then the
@@ -618,6 +626,10 @@ flaky commands, then a HINT for every command never red in 50 or more runs: it m
 the code it guards and see that it goes red. It runs no gate and needs no slot. It lives under `gates`, not `cost` or
 `doctor`, because it is about the gates themselves (time and whether they catch anything), not money or setup. Older
 rows have no per-command seconds; a run of one command uses its total, so `timed` can be lower than `runs`.
+The last line, `Would reuse (GF-6 measurement): N of M runs, X s saved (K same commit, U unknown)`, counts the quick and
+full runs that an earlier green, clean run of the same kind and commands on the same tree, setup and toolchain would have
+spared (lib/gateReuse.js). `same commit` runs are already covered by receive's exact-commit evidence, and `unknown` rows
+predate the fields. It skips nothing and has no setting; it measures whether a later reuse step is worth building.
 
 Each command also gets a **load factor**, for example `load x2.4 now, x1.1 on a calm machine`. Over the last 100 green
 timed runs, `x2.4 now` is the latest time divided by the best one, and `x1.1 on a calm machine` is the median of the last
@@ -712,6 +724,31 @@ checkout or with ravenseat's own `--evidence` run:
   owner's word, logged as `gate-red-overridden`); commits after a red result need a new `ravenseat receive`.
 - A batch push needs `ravenseat gates --full` run in the main checkout, on exactly the base tip, with no uncommitted tracked
   changes: `ravenseat push-check` says `BLOCKED` while `gates.full` is set up and that entry is missing or red.
+- A red full run reruns only its failing test files (rf1, `gates.flakyRerunFiles`, on by default), once, on the same
+  commit, in the same run: never the whole suite again for a few red tests. Green then is green with `flaky_files` = the
+  files; push-check accepts it and prints a `FLAKY` line naming them, and the run files a finding per file. Red again
+  names every red file and the command for only them, and the BLOCKED line names the files: fix them, then a fix in
+  tests or docs only is proven by `ravenseat gates --delta`, any other change by `--full`. When the files are not known
+  (not a plain vitest run, or its output does not account for every failure), a time-out, a dirty tree or more than
+  `gates.flakyRerunMaxFiles` red files: no rerun, one line why, and the full red stands.
+- The delta proof (DP-1, `gates.deltaProof`, on by default): when only tests and docs changed since the newest commit A
+  with a green full run, `ravenseat gates --delta` in the main checkout runs the quick gates on the tip T against A (in
+  this repo `scripts/test-changed.mjs --gate` then runs the changed tests and the doc readers) and records a `delta`
+  entry. The push check and the push guard accept T when that entry is green with more than 0 tests and a clean tree
+  after the run, A's full entry is green for the current setup, A is an ancestor of T, and git's own diff A..T is still
+  tests and docs only (lib/deltaClass.js: the docs are only README, CHANGELOG, INSTALL, ARCHITECTURE and CONTRIBUTING
+  at the root; config, package and lock files, setup files, helpers and fixtures under `__tests__`, deleted or renamed
+  tests, an added only/skip/todo/fails marker and anything else need `--full`). The verdict
+  says "full GREEN at A, only tests/docs since (delta GREEN at T, n tests)", never just GREEN. A is the newest commit
+  on T's first-parent line with a full run; a red run there is never stepped over to an older green one. A red full
+  run on A still counts when it recorded its failing test files (a `--full` run whose vitest output accounts for every
+  failure) and each of them changed since, so the delta run ran them green ("full RED at A only in n test file(s)
+  changed since, ..."). The base must come from `ravenseat gates --full` in the main checkout: a plain `npm test` or
+  `npx vitest run` records no evidence, so it can never be a delta base. Docs only (the owner's decision, dp1 item 15):
+  when A..T is only those root docs and no test file, and A's full run is green, the push check, the push guard, the
+  board and the GitHub texts accept T with no delta run, saying "full GREEN at A, only docs since (no tests to run)";
+  `gates --delta` there still runs the quick gates (lint) and says the same. A red A with a docs-only change is never
+  proven (nothing was fixed).
 - Out of the agents' reach: the push guard denies a queue agent's shell command that names the store or passes
   `--evidence` or `--cwd` to the gate runner, or that writes `queue.json`, `base-health.json` or `queue.config.json`
   (a redirection to one, or one named with a writing command such as `cp`, `mv`, `rm`, `tee`, `sed -i`, `Set-Content`
@@ -849,6 +886,7 @@ finding the orchestrator leaves out of the findings file is still on the task. R
 ```
 ravenseat review-item <id>                                 # the items, open first, with the commands
 ravenseat review-item <id> reviewer#1:M2 --commit <sha>    # fixed in this commit (in baseBranch, changes the file)
+ravenseat review-item <id> reviewer#1:M3 --done "<what>"   # fixed outside git (a hosted setting, a registration)
 ravenseat review-item <id> reviewer#1:L1 --task <other>    # placed in an unfinished task
 ravenseat review-item <id> reviewer#1:L1 --batch           # placed in the review-rest batch task
 ravenseat review-item <id> reviewer#1:L2 --reject wont-fix --note "<one sentence>"
@@ -991,9 +1029,9 @@ scan; queue.json is not touched. `inspection.mode off` turns it off.
 
 The guard registry (`inspection.registryFile`, default `.ravenseat/guards.json`) is a tracked file: one entry per guard
 with its title, a one-sentence explanation, the kind (gate, instruction, review or none), what it guards against (a
-signature, a lesson, or a failure class with the area it covers), the task that built it, the date and the status (active or retired). The inspection task ends
-with `ravenseat guards add --from-task <id> --kind ... --explain "..."` in its worktree, so the entry is merged with the
-guard. A gate task from the finding log (or a GATE line with a class) records its guard with
+signature, a lesson, or a failure class with the area it covers), the task that built it, the date and the status (active or retired). The inspection task (and every gate task) ends
+with one line in its report, `WIRE <registry file> | ravenseat guards add --from-task <id> --kind ... --explain "..."`, and the orchestrator runs it after the
+merge: the task owns its test path (`tests/guards/` unless the proposal names one), never the registry, so gate tasks run in parallel. A gate task from the finding log (or a GATE line with a class) records its guard with
 `--class <failure class> --area <path>` instead of naming the class as text, so the repeat count sees when the guard
 did not hold; the class must be one of the project's (the core ones and `docs/queue/failure-classes.json`), and the
 entry holds the class, the area and its one sentence, never an excerpt. A built task without an entry is listed by `ravenseat inspection` and the board, with the command to add it.
@@ -1223,8 +1261,13 @@ Windows, so there are four layers:
   `gh api`, `gh auth`, `gh gist`, `gh secret`, alias, extension, unknown word and anything that creates, comments,
   merges, closes, deletes or runs is denied. A track can still read CI. It denies installs and removals through npm,
   pnpm, yarn and bun and deleting
-  `node_modules`, since `node_modules` in a worktree is a link into the main tree, and asks before `npx` with a
-  package that is not in `package.json`. The queue agents are `track`, `track-d` and every reviewer and helper agent,
+  `node_modules`, since `node_modules` in a worktree is a link into the main tree, and denies `npx` with a
+  package that is not in `package.json`, `node_modules/.bin` or `guards.agentPackages` (with `guards.agentNetwork`
+  ask it asks). It looks a package up in every `package.json` and `node_modules/.bin` from the folder up to the git
+  root, and follows a leading literal `cd` only into a folder of the same repository that is not git-ignored; a
+  known limit is that a `.git` file (`gitdir: ...`) in an outside folder makes that folder count as the same
+  repository. npx and `npm exec` with another registry or npm config (`npx-registry`) are denied the same way; an
+  `.npmrc` is not read. The queue agents are `track`, `track-d` and every reviewer and helper agent,
   builtin or custom (the same list as the read guard, `queueAgentTypes` in `lib/trackGuard.js`, also with the plugin
   prefix such as `ravenseat:reviewer`, plus every agent file the plugin ships, `PLUGIN_AGENT_TYPES`: `ask`, `researcher`, `triage`
   and all `reviewer-*`). None of them needs the network. The orchestrator (the main session) is not affected
@@ -1234,7 +1277,8 @@ Windows, so there are four layers:
   `subtree push`), a git subcommand that is not a builtin (an alias from the git config) and defining an alias
   (`git config alias.*`). Of the queue's own CLI (`ravenseat …`, `node …/queue.mjs …`, `node …/ravenseat.mjs …`, the orchestrator's
   scripts) they run only an allow-list: `prepare-track`, `gates`, `show`, `info`, `help`, `blockers`, `finding`,
-  `question`, `block`, `deliver`, `plan show|get` and, from a track's own branch without `--approved`, `add`; never `merge`, `set`, `edit`, `approve`, `resolve`, `undo` and
+  `question`, `block`, `deliver`, `plan show|get`, `catalog show|check|find`, the read-only forms `settings` (no
+  `set`/`reset`), `stats`, `doctor` (no `--fix`) and `setup --dry` (FR-7) and, from a track's own branch without `--approved`, `add`; never `merge`, `set`, `edit`, `approve`, `resolve`, `undo` and
   the rest, and never `--allow-guard`, `--force*` or `--by owner`/`--by theBoard`. The ownership the merge guard
   checks (`owned_files`, `shared_patch`, `owner_db`, `migr_block`) is locked after the start like `done_when` and
   `acceptance`: only `--by owner` or the board changes it, and never from a track worktree.
@@ -1256,7 +1300,11 @@ Windows, so there are four layers:
   push guard answers `ask` on the main session's `merge` or `merge-track` with `--allow-*` or `--force*`,
   `--i-understand`, `--by owner` or `--by theBoard` (also `--set-by`), `surface accept`, `owner-log accept`,
   `helpers approve` and a call to the board's `/api/` (a loopback address on `board.port`, or the `X-Queue-Key`
-  header), also behind `npx`, `npm exec` and in a line it cannot read with an override in it; the write guard asks on
+  header), also behind `npx`, `npm exec` and in a line it cannot read with an override in it, and on the main
+  session's own `gh` commands that are not reads (rule `gh-write`: an allow-list of reads, the agents' list plus
+  `gh auth status`, a plain `gh api` GET, `gh status`, `gh browse` and the local checkout, download and clone forms;
+  anything else, gh run indirectly and a gh line the reading lost ask; this one asks with `approvals.ask` off too,
+  by the owner's decision; Ravenseat's own `--post` asks once as `outbound-github`); the write guard asks on
   its Write and Edit of a control file (the plugin's own source in the project is left out, so working on Ravenseat
   itself does not ask every edit). The dialog names the task, the flags and the branch tip, never a flag value. In
   `dontAsk` and `bypassPermissions`, where no one sees a dialog, the answer is deny with a line saying the owner can
