@@ -616,6 +616,82 @@ impl crate::Application {
         }
         key
     }
+
+    /// Puts each Drum VST3 kit row on its default osu! hitsound lane
+    /// ([`dawsu_hitsounding::drums::DRUM_FAMILY_SOUNDS`]): every row on an old `vst-drum-*`
+    /// lane, and with `include_unassigned` every unassigned row with a note. The notes on an old
+    /// `vst-drum-*` lane move with their row in one Undo step, and the emptied lane is hidden. A
+    /// hitsound another row already plays is never given out. It writes no file.
+    pub fn move_drum_rows_to_osu_lanes(&mut self, kit: &mut DrumMap, include_unassigned: bool) {
+        let Some(doc) = self.document.as_ref() else {
+            return;
+        };
+        let lanes = doc.composer.hitsounds().lanes();
+        let identity_of = |key: &str| lanes.iter().find(|lane| dawsu_hitsounding::drums::lane_key(lane) == key).map(|lane| lane.identity.clone());
+        let is_virtual = |key: &str| key.strip_prefix("BeatmapFile|").is_some_and(|file| file.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX));
+        let mut taken = HashSet::new();
+        let mut moving = Vec::new();
+        for (i, row) in kit.rows.iter().enumerate() {
+            match row.lane.as_deref() {
+                Some(key) if is_virtual(key) => moving.push(i),
+                Some(key) => taken.extend(identity_of(key)),
+                None if include_unassigned && row.midi_note.is_some() => moving.push(i),
+                None => {}
+            }
+        }
+        let names: Vec<&str> = moving.iter().map(|&i| kit.rows[i].name.as_str()).collect();
+        let targets = dawsu_hitsounding::drums::default_osu_lanes(&names, &taken);
+        let mut moves: Vec<(SampleIdentity, SampleIdentity)> = Vec::new();
+        for (&i, target) in moving.iter().zip(targets) {
+            let old = kit.rows[i].lane.as_deref().and_then(|key| key.strip_prefix("BeatmapFile|")).map(|file| SampleIdentity::File(file.to_string()));
+            let Some(key) = self.ensure_drum_target_lane(&target) else { continue };
+            kit.rows[i].lane = Some(key);
+            moves.extend(old.map(|old| (old, target)));
+        }
+        let Some(doc) = self.document.as_mut() else {
+            return;
+        };
+        let composer = &mut doc.composer;
+        let has_hits = |hits: &dawsu_hitsounding::Hitsounds, lane: &SampleIdentity| hits.moments().iter().any(|m| m.has_hit(lane));
+        if moves.iter().any(|(old, _)| has_hits(composer.hitsounds(), old)) {
+            composer.history.begin("Move drum rows to osu! hitsounds");
+            let _ = composer.history.edit(true, |hits| {
+                for (old, new) in &moves {
+                    for at in 0..hits.moments().len() {
+                        let moment = dawsu_hitsounding::MomentId(at);
+                        if !hits.moment(moment).has_hit(old) {
+                            continue;
+                        }
+                        let volume = hits.moment(moment).hit_volume(old);
+                        let color = hits.hit_color(moment, old).map(str::to_owned);
+                        hits.remove_hit(moment, old);
+                        if !hits.moment(moment).has_hit(new) {
+                            hits.add_hit_with_volume_and_color(moment, new.clone(), volume, color.as_deref());
+                        }
+                    }
+                }
+                Ok::<_, std::convert::Infallible>(())
+            });
+            composer.history.commit();
+        }
+        // Old vst-drum-* lanes without notes are hidden (a lane that still holds notes stays).
+        let hits = composer.hitsounds();
+        let empty: Vec<SampleIdentity> = hits
+            .lanes()
+            .iter()
+            .filter(|lane| matches!(&lane.identity, SampleIdentity::File(name) if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX)))
+            .filter(|lane| !hits.is_lane_hidden(&lane.identity) && !has_hits(hits, &lane.identity))
+            .map(|lane| lane.identity.clone())
+            .collect();
+        if !empty.is_empty() {
+            composer.history.update_external(|hits| {
+                for lane in &empty {
+                    hits.set_lane_hidden(lane, true);
+                }
+            });
+        }
+        self.bump_view_revision();
+    }
 }
 
 #[cfg(test)]
@@ -702,7 +778,9 @@ mod osu_target_tests {
         let scratch = Scratch::new("drum-osu-target-kick");
         let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
         let offered = drums.build_view(&app, true).unwrap().drum_view.lanes;
-        assert!(offered.iter().all(|l| l.key.contains("vst-drum-")), "before: only the VST kit lanes are shown");
+        // Owner 2026-12-08: the kit makes no vst-drum-* lane; the Kick row starts on drum-hitnormal.
+        assert!(!offered.iter().any(|l| l.key.contains("vst-drum-")), "no VST kit lane is made");
+        assert_eq!(drums.build_view(&app, true).unwrap().drum_view.rows[kick].lane_key.as_deref(), Some("Skin|drum-hitnormal"));
 
         pick_drum_hitnormal(&mut app, &mut drums, &hs, kick);
         let view = drums.build_view(&app, true).unwrap();
@@ -738,5 +816,76 @@ mod osu_target_tests {
             sounds.iter().any(|s| (s.at_ms - 1000.0).abs() < 1.0 && s.clip.samples.len() / s.clip.channels == 700),
             "skin sounds only on: the kick plays the skin drum-hitnormal"
         );
+    }
+
+    fn has_virtual_lane(app: &Application) -> bool {
+        let hits = app.document().unwrap().composer.hitsounds();
+        hits.lanes().iter().any(|l| matches!(&l.identity, SampleIdentity::File(f) if f.starts_with("vst-drum-")) && !hits.is_lane_hidden(&l.identity))
+    }
+
+    #[test]
+    fn every_built_in_instrument_kit_with_a_drum_vst_makes_no_vst_drum_lane() {
+        use dawsu_hitsounding::drums::INSTRUMENT_KIT_PRESETS;
+        for (n, &kit_name) in INSTRUMENT_KIT_PRESETS.iter().enumerate() {
+            let scratch = Scratch::new(&format!("drum-osu-target-preset-{n}"));
+            let (mut app, mut drums, hs, _) = vst_kit(&scratch);
+            drums.build_from_instrument(&mut app, &hs, Some(kit_name), true, Some(true), false).unwrap();
+            assert!(!has_virtual_lane(&app), "{kit_name}: a vst-drum-* lane was made");
+            let view = drums.build_view(&app, true).unwrap();
+            let lane_of = |name: &str| view.drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)).and_then(|r| r.lane_key.clone());
+            assert_eq!(lane_of("Kick").as_deref(), Some("Skin|drum-hitnormal"), "{kit_name}: kick");
+            assert_eq!(lane_of("Snare").as_deref(), Some("Skin|soft-hitclap"), "{kit_name}: snare");
+            assert_eq!(lane_of("Tom 1").as_deref(), Some("Skin|drum-hitclap"), "{kit_name}: first tom");
+            assert!(view.drum_view.rows.iter().all(|r| r.lane_key.as_deref().is_some_and(|k| k.starts_with("Skin|"))), "{kit_name}: every row on an osu! hitsound");
+        }
+    }
+
+    #[test]
+    fn notes_on_an_old_vst_drum_lane_move_to_drum_hitnormal_in_one_undo_step() {
+        let scratch = Scratch::new("drum-osu-target-migrate");
+        let (mut app, _, _, _) = vst_kit(&scratch);
+        let old = SampleIdentity::File("vst-drum-036-kick.wav".into());
+        let doc = app.document.as_mut().unwrap();
+        doc.composer.history.update_external(|hits| hits.ensure_virtual_lane(&old));
+        doc.composer.lanes.push(old.clone());
+        doc.composer.history.update_external(|hits| {
+            let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(1000.0), 60);
+            hits.add_hit_with_volume(moment, old.clone(), 60);
+        });
+        let mut kit = dawsu_hitsounding::drums::DrumMap {
+            id: "k".into(),
+            name: "Saved".into(),
+            rows: vec![dawsu_hitsounding::drums::DrumRow {
+                id: "r".into(),
+                name: "Kick".into(),
+                lane: Some("BeatmapFile|vst-drum-036-kick.wav".into()),
+                slot: None,
+                midi_note: Some(36),
+                choke_group: None,
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
+            }],
+            audio: Vec::new(),
+        };
+        let skin_hitnormal_taken =
+            app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&drum_hitnormal()));
+        app.ensure_virtual_lanes_for_existing_rows(&kit);
+        let before = app.document().unwrap().composer.history.position();
+        app.move_drum_rows_to_osu_lanes(&mut kit, false);
+        assert_eq!(kit.rows[0].lane.as_deref(), Some("Skin|drum-hitnormal"));
+        let doc = app.document().unwrap();
+        assert_eq!(doc.composer.history.position(), before + 1, "one Undo step");
+        let at = |app: &Application| app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 1000.0).abs() < 1.0).cloned().unwrap();
+        let m0 = at(&app);
+        assert!(m0.has_hit(&drum_hitnormal()) && !m0.has_hit(&old), "the note moved with its row");
+        assert_eq!(m0.hit_volume(&drum_hitnormal()), 60);
+        assert!(!has_virtual_lane(&app), "the emptied vst-drum lane is hidden");
+        assert!(!skin_hitnormal_taken);
+
+        assert!(app.document.as_mut().unwrap().composer.history.undo());
+        let m0 = at(&app);
+        assert!(m0.has_hit(&old) && !m0.has_hit(&drum_hitnormal()), "Undo puts the note back");
     }
 }

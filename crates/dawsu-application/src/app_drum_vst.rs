@@ -45,25 +45,6 @@ fn clean_vst_drum_hit_name(raw: &str) -> String {
     raw.to_string()
 }
 
-fn vst_drum_slug(name: &str) -> String {
-    let mut out = String::new();
-    let mut prev_dash = false;
-    for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
-            prev_dash = false;
-        } else if !prev_dash && !out.is_empty() {
-            out.push('-');
-            prev_dash = true;
-        }
-        if out.len() >= 40 {
-            break;
-        }
-    }
-    let trimmed = out.trim_matches('-');
-    if trimmed.is_empty() { "piece".to_string() } else { trimmed.to_string() }
-}
-
 impl Application {
     pub fn drum_vst_attached_id(&self) -> Option<&str> {
         self.drum_vst.as_ref().map(|v| v.instance_id.as_str())
@@ -122,82 +103,13 @@ impl Application {
         }
     }
 
-    /// Creates editable virtual backing lanes (`vst-drum-NNN-slug.wav`) for unassigned VST3 kit
-    /// rows so mappers can draw, record, or import hits immediately on a fresh HS diff without
-    /// writing placeholder files to disk. On rebuild, hides 0-hit obsolete virtual lanes while
-    /// preserving any virtual lane that already holds hits.
+    /// Puts the Drum VST3 kit's rows on their default osu! hitsound lanes (owner 2026-12-08:
+    /// no `vst-drum-*` lane is made any more), moving the notes of rows still on an old
+    /// `vst-drum-*` lane with them ([`Application::move_drum_rows_to_osu_lanes`]).
     pub fn ensure_vst_kit_lanes(&mut self, kit: &mut dawsu_hitsounding::drums::DrumMap, assign_all_unassigned: bool) {
-        let Some(doc) = &mut self.document else {
-            return;
-        };
-        if !assign_all_unassigned {
-            return;
+        if assign_all_unassigned {
+            self.move_drum_rows_to_osu_lanes(kit, true);
         }
-        let mut used_names: HashSet<String> = HashSet::new();
-        for row in &kit.rows {
-            if let Some(key) = row.lane.as_deref()
-                && let Some(file) = key.strip_prefix("BeatmapFile|")
-            {
-                used_names.insert(file.to_ascii_lowercase());
-            }
-        }
-        let mut active_virtual: HashSet<SampleIdentity> = HashSet::new();
-        for row in &mut kit.rows {
-            let Some(note) = row.midi_note else {
-                continue;
-            };
-            if let Some(key) = row.lane.as_deref() {
-                if let Some(file) = key.strip_prefix("BeatmapFile|")
-                    && file.starts_with(VST_DRUM_LANE_PREFIX)
-                {
-                    let id = SampleIdentity::File(file.to_string());
-                    doc.composer.history.update_external(|hits| hits.ensure_virtual_lane(&id));
-                    if !doc.composer.lanes.contains(&id) {
-                        doc.composer.lanes.push(id.clone());
-                    }
-                    active_virtual.insert(id);
-                }
-                continue;
-            }
-            let slug = vst_drum_slug(&row.name);
-            let mut candidate = format!("{VST_DRUM_LANE_PREFIX}{note:03}-{slug}.wav");
-            let mut suffix = 2usize;
-            while !used_names.insert(candidate.to_ascii_lowercase()) {
-                candidate = format!("{VST_DRUM_LANE_PREFIX}{note:03}-{slug}-{suffix}.wav");
-                suffix += 1;
-            }
-            let id = SampleIdentity::File(candidate.clone());
-            doc.composer.history.update_external(|hits| hits.ensure_virtual_lane(&id));
-            if !doc.composer.lanes.contains(&id) {
-                doc.composer.lanes.push(id.clone());
-            }
-            active_virtual.insert(id);
-            row.lane = Some(format!("BeatmapFile|{candidate}"));
-        }
-        // Hide obsolete 0-hit virtual lanes from a previous kit while keeping any lane that holds hits.
-        let lanes_with_hits: HashSet<SampleIdentity> = doc.composer.hitsounds().moments().iter().flat_map(|m| m.hits()).cloned().collect();
-        let obsolete: Vec<SampleIdentity> = doc
-            .composer
-            .hitsounds()
-            .lanes()
-            .iter()
-            .filter_map(|lane| match &lane.identity {
-                SampleIdentity::File(name)
-                    if name.starts_with(VST_DRUM_LANE_PREFIX) && !active_virtual.contains(&lane.identity) && !lanes_with_hits.contains(&lane.identity) =>
-                {
-                    Some(lane.identity.clone())
-                }
-                _ => None,
-            })
-            .collect();
-        if !obsolete.is_empty() {
-            doc.composer.history.update_external(|hits| {
-                for id in &obsolete {
-                    hits.set_lane_hidden(id, true);
-                }
-            });
-        }
-        self.bump_view_revision();
     }
     pub(crate) fn clear_live_drum_vst(&mut self) {
         if let Some(a) = &self.audio {
@@ -1041,9 +953,6 @@ mod tests {
         assert_eq!(clean_vst_drum_hit_name("vst-drum-ride-bell.mp3"), "ride-bell");
         assert_eq!(clean_vst_drum_hit_name("vst-drum-024-"), "024-");
         assert_eq!(clean_vst_drum_hit_name("kick.wav"), "kick.wav");
-        assert_eq!(vst_drum_slug("Hi-Hat  (Open)!"), "hi-hat-open");
-        assert_eq!(vst_drum_slug("???"), "piece");
-        assert!(vst_drum_slug(&"tom ".repeat(30)).len() <= 40);
     }
 
     #[test]
@@ -1215,7 +1124,7 @@ mod tests {
     }
 
     #[test]
-    fn kit_lanes_are_created_deduplicated_and_obsolete_ones_hidden() {
+    fn kit_rows_go_on_osu_lanes_and_old_virtual_lanes_are_hidden() {
         let scratch = Scratch::new("drum-vst-kit-lanes");
         let (mut app, _) = open_map(&scratch);
         app.set_saved_drum_map(Some("{\"rows\":[]}".into()), Some(true));
@@ -1232,23 +1141,17 @@ mod tests {
         app.ensure_vst_kit_lanes(&mut map, false);
         assert!(map.rows[0].lane.is_none(), "nothing is assigned unless asked");
 
+        // Owner 2026-12-08: no vst-drum-* lane is made; each row takes its osu! hitsound.
         app.ensure_vst_kit_lanes(&mut map, true);
-        assert_eq!(map.rows[0].lane.as_deref(), Some("BeatmapFile|vst-drum-036-kick.wav"));
-        assert_eq!(map.rows[1].lane.as_deref(), Some("BeatmapFile|vst-drum-036-kick-2.wav"));
+        assert_eq!(map.rows[0].lane.as_deref(), Some("Skin|drum-hitnormal"));
+        assert_eq!(map.rows[1].lane.as_deref(), Some("Skin|drum-hitnormal2"));
+        assert_eq!(map.rows[2].lane.as_deref(), Some("Skin|soft-hitclap"));
+        assert_eq!(map.rows[3].lane.as_deref(), Some("BeatmapFile|clap.wav"), "a row on a real file keeps it");
         assert!(map.rows[4].lane.is_none());
-        let kick2 = SampleIdentity::File("vst-drum-036-kick-2.wav".into());
         let snare = SampleIdentity::File("vst-drum-038-snare.wav".into());
-        {
-            let lanes = &app.document().unwrap().composer.lanes;
-            assert!(lanes.contains(&kick2) && lanes.contains(&snare));
-        }
-
-        // A rebuilt kit without the second kick hides its empty lane.
-        let mut smaller = kit(vec![row("Kick", Some("BeatmapFile|vst-drum-036-kick.wav"), Some(36))]);
-        app.ensure_vst_kit_lanes(&mut smaller, true);
         let hits = app.document().unwrap().composer.hitsounds();
-        assert!(hits.is_lane_hidden(&kick2));
-        assert!(!hits.is_lane_hidden(&SampleIdentity::File("vst-drum-036-kick.wav".into())));
+        assert!(hits.lanes().iter().all(|l| !matches!(&l.identity, SampleIdentity::File(f) if f.starts_with(VST_DRUM_LANE_PREFIX)) || hits.is_lane_hidden(&l.identity)));
+        assert!(!app.document().unwrap().composer.lanes.contains(&snare) || hits.is_lane_hidden(&snare));
 
         // Reopening a saved map re-registers only virtual BeatmapFile lanes.
         let tom = SampleIdentity::File("vst-drum-045-tom.wav".into());
