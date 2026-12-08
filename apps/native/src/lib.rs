@@ -739,7 +739,23 @@ impl Native {
             if self.quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
+            // Copy/Cut of picked notes also puts a short text line on the system clipboard, so the next
+            // Ctrl+V in a real window comes back as `Paste` whatever was on the clipboard before.
+            let copies = ctx.input(|i| input::copy_or_cut_pressed(&i.events)) && !self.roll.has_active_stroke() && !self.roll.selected_indices().is_empty();
+            // Ctrl+V with only a picture on the system clipboard comes as `PasteImage`: it pastes
+            // the notes from dawsu!'s own clipboard all the same (no text field has the keyboard here).
+            ctx.input_mut(|i| {
+                for e in &mut i.events {
+                    if matches!(e, egui::Event::PasteImage(_)) {
+                        *e = egui::Event::Paste(String::new());
+                    }
+                }
+            });
             keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+            // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
+            if copies && !self.roll.clipboard.is_empty() {
+                ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
+            }
         } else if keys_free {
             // Escape cancels active handle/marquee/tool strokes before reaching `app.key` (C2);
             // mutating shortcuts are suppressed while any stroke is open, while quasimode key-ups
@@ -839,8 +855,15 @@ impl Native {
                 if let (Some(forward), Some(scene)) = (coverage_step, self.scene.as_ref()) {
                     coverage::step_playhead(&mut self.app, scene, self.inspector.coverage_filter, forward);
                 }
+                // Copy/Cut of picked hits also puts a short text line on the system clipboard (see Keysounds above).
+                let copies = !self.app.is_busy()
+                    && self.scene.as_ref().and_then(|s| s.selection.as_ref()).is_some_and(|s| s.count > 0)
+                    && presses.iter().any(|chord| self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "copy" | "cut")));
                 for chord in presses.into_iter().filter(|chord| coverage_step.is_none() || chord.key != dawsu_editor::keys::Key::N) {
                     self.app.key(chord);
+                }
+                if copies {
+                    ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
                 }
             }
         } else if self.app.document().is_some()
