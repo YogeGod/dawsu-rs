@@ -1095,14 +1095,10 @@ mod tests {
     #[test]
     fn strip_buttons_are_24_px_targets() {
         use egui_kittest::kittest::Queryable;
-        let mut harness = egui_kittest::Harness::builder()
-            .with_size(egui::vec2(120.0, 200.0))
-            .with_step_dt(1.0 / 60.0)
-            .allow_missing_glyphs()
-            .build_ui(|ui| {
-                crate::theme::apply(ui.ctx());
-                strip(ui, "lane", 166.0, "Kick", None, ("", ""), StripIcon::Hitsounds, None, (false, false, false, false), 1.0, (0.0, 2.0), 0.0, Some(0), false);
-            });
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(120.0, 200.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui(|ui| {
+            crate::theme::apply(ui.ctx());
+            strip(ui, "lane", 166.0, "Kick", None, ("", ""), StripIcon::Hitsounds, None, (false, false, false, false), 1.0, (0.0, 2.0), 0.0, Some(0), false);
+        });
         harness.run();
         for label in ["Mute Kick", "Solo Kick", "FX inserts for Kick"] {
             let rect = harness.get_by_label(label).rect();
