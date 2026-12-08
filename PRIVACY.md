@@ -10,7 +10,7 @@ dawsu! goes online in only two cases.
 
 - **When:** at start-up, and when you click **Check for updates** in **Preferences › Updates**. You can turn the start-up check off with **Check for updates automatically** in the same tab.
 - **To whom:** GitHub. The check asks `api.github.com` for the list of dawsu! releases. When you click **Download & verify update**, dawsu! downloads the release files from `github.com` (GitHub may redirect the download to its own file servers).
-- **What is sent:** a normal web request. It carries the dawsu! version in the `User-Agent` header (for example `dawsu-updater/1.8.0-alpha.1`). Nothing about your maps, settings or computer is sent.
+- **What is sent:** a normal web request. It carries the dawsu! version in the `User-Agent` header (for example `dawsu-updater/1.8.0-alpha.2`). Nothing about your maps, settings or computer is sent.
 
 ### 2. The + Stem model download (Hugging Face and NuGet)
 

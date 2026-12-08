@@ -4,6 +4,27 @@
 
 Nothing yet.
 
+## 1.8.0-alpha.2 (2026-12-08)
+
+### Added
+- **Copy modding timestamps** now include combo numbers, like `00:42:123 (1,2) -`.
+- **Keysounds chord check** flags notes 1-2 ms off the snap and duplicate sounds inside one chord.
+- **Privacy note** (Preferences link and `PRIVACY.md`): what dawsu! sends, to whom, and where it keeps its data.
+
+### Changed
+- The beat **Step pads** are gone from the lane header. Narrow lane headers shrink names to an ellipsis and keep
+  the folder name, lane count and remove button readable.
+- Keysounds cue clips are built off the editor thread, so auditioning notes no longer stutters the editor.
+- Shared Base and sound-set dialogs say exactly what they will change and react to what you type.
+- Transport says **Center**; mixer M/S and FX buttons are larger (24 px).
+- README and wiki screenshots retaken from the current app; wiki labels match the app.
+
+### Fixed
+- A wrong typed time or a failed bookmark no longer closes its dialog; the error stays visible.
+- Drum Map Setup shows the right preset status after you close and reopen it.
+- An FX tail keeps decaying across a difficulty switch.
+- Many small copy, layout and error-message fixes from review findings.
+
 ## 1.8.0-alpha.1 (2026-12-06)
 
 ### Added
