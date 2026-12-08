@@ -291,3 +291,97 @@ fn copying_long_name_map_truncates_utf16_safely_within_128_units() {
     assert_ne!(copy2.name, copy1.name);
     assert_eq!(copy2.maps.iter().filter(|m| !m.builtin).count(), 3);
 }
+
+#[test]
+fn replace_lane_sample_in_drums_view_preserves_mapping_sample_label_and_vst_routing() {
+    let scratch = Scratch::new("drum-replace-sample-routing");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    wav(&folder.join("kick_a.wav"), 1200);
+    wav(&folder.join("kick_b.wav"), 1200);
+    let ext_kick = scratch.path("new_kick.wav");
+    let ext_kick_2 = scratch.path("new_kick_2.wav");
+    let ext_merged = scratch.path("merged_kick.wav");
+    wav(&ext_kick, 8000);
+    wav(&ext_kick_2, -6000);
+    wav(&ext_merged, 12_000);
+    let map_text = "\
+osu file format v14
+
+[General]
+Mode:0
+
+[Metadata]
+Artist:Test
+Title:DrumReplace
+Version:Hard
+
+[TimingPoints]
+0,500,4,1,0,100,1,0
+
+[HitObjects]
+256,192,1000,1,0,3:0:0:0:
+256,192,1500,1,0,0:0:0:0:kick_a.wav
+256,192,2000,1,0,0:0:0:0:kick_b.wav
+";
+    let map_path = folder.join("Test - DrumReplace (Me) [Hard].osu");
+    std::fs::write(&map_path, map_text).unwrap();
+
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    open(&mut app, map_path);
+    let canonical = app.document().unwrap().path.clone();
+
+    let mut drums = DrumView::for_editor();
+    drums.sync_on_document_open(&mut app);
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::NewMap).unwrap();
+    // Row 0 = Kick (MIDI 36) -> Skin|drum-hitnormal; Row 1 = Snare (MIDI 38) -> kick_a.wav (merges kick_b.wav).
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("Skin|drum-hitnormal".into()) }).unwrap();
+    drums.apply_action_and_sync(&mut app, &canonical, DrumMapAction::AssignRow { row_index: 1, lane_key: Some("BeatmapFile|kick_a.wav".into()) }).unwrap();
+
+    // 1. Replace skin drum lane on Kick twice, verifying mapping, sample_label, VST MIDI routing, and Undo.
+    let kick_skin = skin(SampleSet::Drum, Hitsound::Normal);
+    let kick_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &kick_skin).unwrap();
+    app.set_active_lane(kick_row);
+    app.replace_lane_sample(&canonical, &kick_skin, &ext_kick).unwrap();
+    drums.sync_on_document_open(&mut app);
+
+    let first_id = app.document().unwrap().composer.lanes[app.active_lane()].clone();
+    assert_ne!(first_id, kick_skin);
+    let view1 = drums.build_view(&app, true).unwrap();
+    let kick_snap1 = view1.drum_rows.as_ref().unwrap().iter().find(|r| r.drum_row_index == Some(0)).expect("Kick drum row stays present");
+    assert_eq!(kick_snap1.row, Some(app.active_lane()));
+    assert_eq!(view1.drum_view.rows[0].sample_label.as_deref(), Some("drum-hitnormal.wav"), "Drum setup sample_label should reflect the replaced sample");
+    assert_eq!(drums.routed_midi_notes(&app).get(&first_id).copied(), Some(36), "VST MIDI routing must follow the replaced backing lane");
+
+    // Replacing a second time keeps Kick mapped and routed.
+    app.replace_lane_sample(&canonical, &first_id, &ext_kick_2).unwrap();
+    drums.sync_on_document_open(&mut app);
+    let second_id = app.document().unwrap().composer.lanes[app.active_lane()].clone();
+    assert_ne!(second_id, first_id);
+    let view2 = drums.build_view(&app, true).unwrap();
+    assert_eq!(view2.drum_view.rows[0].sample_label.as_deref(), Some("drum-hitnormal2.wav"));
+    assert_eq!(drums.routed_midi_notes(&app).get(&second_id).copied(), Some(36));
+
+    // Two Undos restore the original skin lane and its routing.
+    app.command("undo");
+    drums.sync_on_document_open(&mut app);
+    assert_eq!(app.document().unwrap().composer.lanes[app.active_lane()], first_id);
+    assert_eq!(drums.routed_midi_notes(&app).get(&first_id).copied(), Some(36));
+    app.command("undo");
+    drums.sync_on_document_open(&mut app);
+    assert_eq!(app.document().unwrap().composer.lanes[app.active_lane()], kick_skin);
+    assert_eq!(drums.routed_midi_notes(&app).get(&kick_skin).copied(), Some(36));
+
+    // 2. Replace a merged custom-file drum row while active_lane is on its secondary member (`kick_b.wav`).
+    let kick_b = SampleIdentity::File("kick_b.wav".into());
+    let kick_b_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &kick_b).unwrap();
+    app.set_active_lane(kick_b_row);
+    app.replace_lane_sample(&canonical, &kick_b, &ext_merged).unwrap();
+    drums.sync_on_document_open(&mut app);
+
+    let merged_id = app.document().unwrap().composer.lanes[app.active_lane()].clone();
+    assert_ne!(merged_id, kick_b);
+    let hits = app.document().unwrap().composer.hitsounds();
+    assert!(hits.moments()[1].has_hit(&merged_id) && hits.moments()[2].has_hit(&merged_id), "both merged drum lanes must consolidate onto the replacement");
+    assert_eq!(drums.routed_midi_notes(&app).get(&merged_id).copied(), Some(38), "merged drum row keeps its VST MIDI note after replacement");
+}

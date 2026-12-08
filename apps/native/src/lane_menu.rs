@@ -68,7 +68,8 @@ pub fn items(lanes: &Lanes, row: usize, ctx: &Ctx) -> Vec<(Item, bool)> {
                 Item::Rename => !lane.colour_key.is_empty() && !ctx.drum_view,
                 Item::MoveUp => adjacent_for_move(lanes, row, -1, ctx.drum_view).is_some(),
                 Item::MoveDown => adjacent_for_move(lanes, row, 1, ctx.drum_view).is_some(),
-                Item::ReplaceSample | Item::Clone => lane.can_replace,
+                Item::ReplaceSample => lane.can_replace,
+                Item::Clone => lane.can_replace && !ctx.drum_view,
                 Item::Colour => !lane.colour_key.is_empty(),
                 Item::AddLayer => lane.can_add_layer,
                 Item::Alternate => lane.scene_row + 1 < ctx.lane_count && ctx.selection >= 2,
@@ -402,6 +403,8 @@ mod tests {
         assert!(enabled(&lanes, 0, Ctx { selection: 2, ..ctx }).contains(&Item::Alternate));
         assert!(!enabled(&lanes, 3, Ctx { selection: 2, ..ctx }).contains(&Item::Alternate), "no lane after the last");
         assert!(!enabled(&lanes, 0, Ctx { drum_view: true, ..ctx }).contains(&Item::Rename));
+        assert!(enabled(&lanes, 0, Ctx { drum_view: true, ..ctx }).contains(&Item::ReplaceSample));
+        assert!(!enabled(&lanes, 0, Ctx { drum_view: true, ..ctx }).contains(&Item::Clone), "Drums view adds no lanes");
         assert!(enabled(&lanes, 0, Ctx { busy: true, ..ctx }).is_empty());
         let mut locked = sample();
         locked.rows[0].remove = Some(false);

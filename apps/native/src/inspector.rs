@@ -580,20 +580,12 @@ fn section(
                         }
                     });
                     let busy = app.is_busy() || app.is_stroke_open();
-                    let lane = app.document().and_then(|d| d.composer.lanes.get(row.scene_row).cloned());
+                    let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
                     if button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked()
                         && let (Some(lane), Some(map)) = (lane, path.clone())
-                        && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+                        && let Some(file) = crate::inspector_track_header::pick_sample_file()
                     {
-                        match app.replace_lane_sample(&map, &lane, &file) {
-                            Err(error) => app.set_error(Some(error)),
-                            // osu! plays an MP3 hitsound, but the Ranking Criteria allow only WAV or OGG.
-                            Ok(()) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) => {
-                                let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
-                                app.push_warning(dawsu_application::SampleHealthIssue::Mp3ActiveHitsound.plain_english(&name));
-                            }
-                            Ok(()) => {}
-                        }
+                        crate::inspector_track_header::replace_active_lane_sample(app, &map, &lane, &file);
                     }
                 },
             );

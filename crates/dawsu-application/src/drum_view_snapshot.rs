@@ -118,6 +118,18 @@ pub(crate) struct ViewBuildContext<'a> {
     pub library: &'a DrumMapLibrary,
 }
 
+pub(crate) fn resolve_row_lane_index(lanes: &[Lane], model: &dawsu_hitsounding::Hitsounds, key: &str) -> Option<usize> {
+    let mut slot_indices = Vec::new();
+    let mut slot_lanes = Vec::new();
+    for (i, lane) in lanes.iter().enumerate() {
+        if let Some(slot_lane) = model.lane_slot(&lane.identity).and_then(|slot| model.lane(slot)) {
+            slot_indices.push(i);
+            slot_lanes.push(slot_lane.clone());
+        }
+    }
+    lane_for_key(key, &slot_lanes).map(|pos| slot_indices[pos]).or_else(|| lane_for_key(key, lanes))
+}
+
 pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application, scene_lanes: Option<SceneLaneKeys<'_>>) -> Option<DecoratedDrumView> {
     let document = app.document()?;
     let composer = &document.composer;
@@ -168,7 +180,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                         }
                     }
                 }
-                let (sample_label, lane_set) = matched_idx.map(|i| lane_display_meta(&visible_lanes[i])).unwrap_or((None, None));
+                let playing_idx = row.lane.as_deref().and_then(|key| resolve_row_lane_index(&visible_lanes, model, key)).or(matched_idx);
+                let (sample_label, lane_set) = playing_idx.map(|i| lane_display_meta(&visible_lanes[i])).unwrap_or((None, None));
                 let muted = if member_idxs.is_empty() { row.muted } else { member_idxs.iter().all(|&i| app.is_muted(&visible_lanes[i].identity)) };
                 DrumSetupRow {
                     assigned: matched.is_some(),
@@ -277,7 +290,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                 let muted = member_rows
                     .map(|m| m.iter().filter_map(|&r| composer.lanes.get(r)).all(|id| app.is_muted(id)))
                     .unwrap_or_else(|| app.is_muted(&lane.identity));
-                let (sample_label, lane_set) = lane_display_meta(lane);
+                let playing = composer.lanes.get(primary).and_then(|id| definitions.get(id).copied()).unwrap_or(lane);
+                let (sample_label, lane_set) = lane_display_meta(playing);
                 DrumSetupRow {
                     assigned: true,
                     choke_group: row.choke_group,

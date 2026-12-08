@@ -8,7 +8,7 @@ use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{
     Lane,
     drums::{
-        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, drum_map_from_kit, instrument_kit_by_name, kit_from_note_names, lane_for_key, lane_key,
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, drum_map_from_kit, instrument_kit_by_name, kit_from_note_names, lane_key,
         match_instrument_kit, read_dawsudrum, write_dawsudrum,
     },
 };
@@ -205,7 +205,7 @@ impl DrumView {
             return;
         }
         let lanes = visible_lanes(app);
-        if let Some(idx) = row.lane.as_deref().and_then(|k| lane_for_key(k, &lanes)) {
+        if let Some(idx) = row.lane.as_deref().and_then(|k| crate::drum_view_snapshot::resolve_row_lane_index(&lanes, doc.composer.hitsounds(), k)) {
             app.audition(&lanes[idx].identity);
         }
     }
@@ -553,13 +553,7 @@ impl DrumView {
         let hit_counts = hit_counts_for(document);
         let lane_refs: Vec<&Lane> = lanes.iter().collect();
         let (groups, group_of) = crate::sound_groups::group_lanes_by_sound(&lane_refs, &|id| app.lane_clip(id), &hit_counts, true);
-        let resolve_lane_idx = |key: &str| {
-            lane_for_key(key, &lanes).or_else(|| {
-                lanes
-                    .iter()
-                    .position(|lane| model.lane_slot(&lane.identity).and_then(|slot| model.lane(slot)).is_some_and(|slot_lane| lane_key(slot_lane) == key))
-            })
-        };
+        let resolve_lane_idx = |key: &str| crate::drum_view_snapshot::resolve_row_lane_index(&lanes, model, key);
         let explicit_idxs: HashSet<usize> = kit.preset.rows.iter().filter_map(|row| row.lane.as_deref().and_then(resolve_lane_idx)).collect();
         let mut seen = HashSet::new();
         for row in &kit.preset.rows {

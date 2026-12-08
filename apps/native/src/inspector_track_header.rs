@@ -134,15 +134,14 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
             ask = Some(TrackHeaderAsk::SaveSoundSet);
             ui.close();
         }
-        let can_replace = info.as_ref().is_some_and(|i| i.can_replace) && app.document().is_some();
+        let active_lane = app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned());
+        let can_replace = info.as_ref().is_some_and(|i| i.can_replace) && active_lane.is_some();
         if ui.add_enabled(!busy && can_replace, egui::Button::new("Replace sample…")).on_disabled_hover_text("This lane's sample cannot be replaced").clicked()
         {
-            if let (Some(i), Some(map)) = (&info, app.document().map(|d| d.path.clone()))
-                && let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(i.scene_row).cloned())
-                && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
-                && let Err(error) = app.replace_lane_sample(&map, &lane, &file)
+            if let (Some(lane), Some(map)) = (active_lane, app.document().map(|d| d.path.clone()))
+                && let Some(file) = pick_sample_file()
             {
-                app.set_error(Some(error));
+                replace_active_lane_sample(app, &map, &lane, &file);
             }
             ui.close();
         }
@@ -411,4 +410,32 @@ fn mix_track_keys(app: &mut Application, keys: &[String], which: &str) {
     let lanes: Vec<_> = keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
     let clicked = lanes.first().cloned();
     dawsu_application::presentation::mix_lanes(app, lanes, which, clicked);
+}
+
+/// Picks a replacement hitsound sample via the native file dialog, or the test hook in `#[cfg(test)]`.
+pub(crate) fn pick_sample_file() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    return SAMPLE_PICK_FOR_TEST.with(|p| p.borrow_mut().take());
+    #[cfg(not(test))]
+    rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The file `pick_sample_file` answers in a test.
+    pub(crate) static SAMPLE_PICK_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Replaces `lane`'s sample on `map` with `file`, surfacing any error and pushing the osu! Ranking
+/// Criteria warning when an `.mp3` hitsound is chosen.
+pub(crate) fn replace_active_lane_sample(app: &mut Application, map: &std::path::Path, lane: &dawsu_foundation::SampleIdentity, file: &std::path::Path) {
+    match app.replace_lane_sample(map, lane, file) {
+        Err(error) => app.set_error(Some(error)),
+        // osu! plays an MP3 hitsound, but the Ranking Criteria allow only WAV or OGG.
+        Ok(()) if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) => {
+            let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
+            app.push_warning(dawsu_application::SampleHealthIssue::Mp3ActiveHitsound.plain_english(&name));
+        }
+        Ok(()) => {}
+    }
 }

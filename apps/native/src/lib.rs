@@ -471,12 +471,11 @@ impl Native {
                 self.app.set_active_lane(lane.scene_row);
                 let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
                 if let Some(identity) = identity
-                    && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+                    && let Some(file) = crate::inspector_track_header::pick_sample_file()
                 {
-                    self.app.replace_lane_sample(&map, &identity, &file)
-                } else {
-                    Ok(())
+                    crate::inspector_track_header::replace_active_lane_sample(&mut self.app, &map, &identity, &file);
                 }
+                Ok(())
             }
             Item::Colour => {
                 self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));

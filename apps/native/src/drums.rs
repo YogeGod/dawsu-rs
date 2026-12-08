@@ -731,6 +731,31 @@ mod tests {
         assert!(shown_hits > 0, "the drum rows carry the map's hits");
     }
 
+    #[test]
+    fn drum_rows_expose_can_replace_for_non_slider_lanes_only() {
+        let (_scratch, mut app) = open("native-drum-can-replace");
+        let mut drums = DrumView::for_editor();
+        load_kit(&mut app, &mut drums);
+        let (lanes, _) = shown(&app, &drums);
+        assert!(!lanes.rows.is_empty());
+        assert!(lanes.rows.iter().all(|r| r.can_replace), "standard and custom drum rows must be replaceable");
+
+        // A drum row whose member list includes a slider-body lane must stay non-replaceable.
+        let mut scene = snapshot_view(&app, true).scene.unwrap();
+        let primary = lanes.rows[0].scene_row;
+        let slider_idx = (0..scene.lanes.len()).find(|&i| i != primary).expect("a second scene lane");
+        scene.lanes[slider_idx].can_replace = false;
+        let mixed = vec![dawsu_application::drum_view::DrumRowSnapshot {
+            drum_row_index: Some(0),
+            midi_note: Some(36),
+            name: Some("Kick".into()),
+            row: Some(primary),
+            rows: vec![primary, slider_idx],
+        }];
+        let mixed_lanes = drum_lanes_of(&scene, &mixed);
+        assert!(!mixed_lanes.rows[0].can_replace, "merged drum row with a slider-body lane must not be replaceable");
+    }
+
     /// Turning the Drums view off shows the lanes exactly as before it was on.
     #[test]
     fn turning_the_drums_view_off_shows_the_lanes_again() {

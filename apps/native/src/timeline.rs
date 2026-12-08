@@ -375,13 +375,13 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             hits_ms: hits.iter().map(|h| h.0).collect(),
             volumes: hits.iter().map(|h| h.1).collect(),
             selected: hits.iter().map(|h| h.2).collect(),
-            // The drum view adds no lanes and removes none (vault rule).
+            // The drum view adds no lanes and removes none (vault rule), while still allowing sample replacement.
             family: None,
             family_head: false,
             layer: false,
             can_add_layer: false,
             remove: None,
-            can_replace: false,
+            can_replace: !members.is_empty() && members.iter().all(|&m| all[m].can_replace),
             gains: hits.iter().map(|h| h.3).collect(),
             on_object: hits.iter().map(|h| h.4).collect(),
             hit_colors: hits.iter().map(|h| h.5).collect(),
