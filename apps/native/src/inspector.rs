@@ -70,6 +70,8 @@ struct BookmarkModal {
     editing: bool,
     label: String,
     focus_needed: bool,
+    /// Why the last Add or Rename failed; the dialog stays open with the label kept.
+    error: Option<String>,
 }
 
 struct NewDifficultyModal {
@@ -136,7 +138,7 @@ impl Inspector {
     }
 
     fn open_bookmark_modal(&mut self, path: PathBuf, time: f64, editing: bool, label: String) {
-        self.bookmark_modal = Some(BookmarkModal { path, time, editing, label, focus_needed: true });
+        self.bookmark_modal = Some(BookmarkModal { path, time, editing, label, focus_needed: true, error: None });
     }
 
     /// Draws the Inspector's own modals (Add/Rename bookmark, New difficulty, Merge settings).
@@ -173,6 +175,9 @@ impl Inspector {
                         submit = true;
                     }
                 });
+                if let Some(error) = &modal.error {
+                    ui.label(RichText::new(error).color(crate::theme::palette().error));
+                }
             });
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -187,7 +192,8 @@ impl Inspector {
         });
         if submit {
             if app.document().is_some_and(|d| d.path == modal.path) {
-                let result = if modal.editing { app.rename_bookmark(modal.time, modal.label) } else { app.add_bookmark_at(modal.time, Some(modal.label)) };
+                let label = modal.label.clone();
+                let result = if modal.editing { app.rename_bookmark(modal.time, label) } else { app.add_bookmark_at(modal.time, Some(label)) };
                 match result {
                     Ok(()) => {
                         let picked = app
@@ -201,7 +207,11 @@ impl Inspector {
                             .unwrap_or(modal.time);
                         self.bookmark_pick = Some((modal.path, picked));
                     }
-                    Err(error) => app.set_error(Some(error)),
+                    Err(error) => {
+                        modal.error = Some(error);
+                        modal.focus_needed = true;
+                        self.bookmark_modal = Some(modal);
+                    }
                 }
             }
         } else if open && !cancel {
@@ -1031,5 +1041,38 @@ mod tests {
         let huge = format!("{}:00", "9".repeat(400));
         assert_eq!(parse_clock(&huge), None);
         assert_eq!(parse_move_start(&huge, 1000.0), None);
+    }
+
+    /// R-UX-COPY-POLISH-2: a failed Add or Rename keeps the bookmark dialog open with the typed
+    /// label and says why (it used to close and lose the label).
+    #[test]
+    fn a_failed_bookmark_add_keeps_the_dialog_and_the_label() {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-bookmark-add-error");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source.clone());
+        let path = harness.state().app.document().expect("map open").path.clone();
+        // Past the song's end, so `add_bookmark_at` refuses it.
+        harness.state_mut().inspector.open_bookmark_modal(path.clone(), 1.0e9, false, String::new());
+        harness.run_steps(2);
+        harness.state_mut().inspector.bookmark_modal.as_mut().expect("dialog open").label = "Kiai start".into();
+        harness.run_steps(1);
+        harness.get_by_label("Add").click();
+        harness.run_steps(3);
+        let modal = harness.state().inspector.bookmark_modal.as_ref().expect("the dialog stays open after a failed Add");
+        assert_eq!(modal.label, "Kiai start", "the typed label is kept");
+        assert_eq!(modal.error.as_deref(), Some("Invalid bookmark time"));
+        assert!(harness.query_by_label("Invalid bookmark time").is_some(), "the dialog shows why");
+
+        // Rename of a bookmark that is gone fails the same way.
+        harness.state_mut().inspector.bookmark_modal = None;
+        harness.state_mut().inspector.open_bookmark_modal(path, 1234.0, true, "Drop".into());
+        harness.run_steps(2);
+        harness.get_by_label("Rename").click();
+        harness.run_steps(3);
+        let modal = harness.state().inspector.bookmark_modal.as_ref().expect("the dialog stays open after a failed Rename");
+        assert_eq!((modal.label.as_str(), modal.error.as_deref()), ("Drop", Some("The bookmark is no longer present")));
     }
 }

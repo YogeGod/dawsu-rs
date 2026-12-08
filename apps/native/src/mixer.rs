@@ -334,10 +334,13 @@ enum StripAsk {
     Select,
 }
 
-/// One strip matching `MixerStrip.svelte` pixel-for-pixel: 84 px wide, full-width 20 px M/S and
-/// 15 px FX bars, flex fader with 30 px slot + 11 px stereo meter, 16 px dB boxes, optional sample
+/// One strip after `MixerStrip.svelte`: 84 px wide, full-width 24 px M/S and 24 px FX bars (the
+/// 24 px click target; Tauri drew 20 and 15 px), flex fader with 30 px slot + 11 px stereo meter, 16 px dB boxes, optional sample
 /// subtitle when height allows, 14 px foot with 12×12 per-lane icon, and full-bleed 22 px
 /// color-coded bottom name plate (`#000` ink).
+/// The M/S and FX bars' height: the 24 px click target.
+const STRIP_BUTTON_H: f32 = 24.0;
+
 #[expect(clippy::too_many_arguments, reason = "a strip's parts, as the Tauri MixerStrip props")]
 fn strip(
     ui: &mut egui::Ui,
@@ -370,14 +373,14 @@ fn strip(
     let inner_w = rect.width() - 10.0;
     let mut y = rect.top() + 5.0;
 
-    // 20 px equal-split M / S row (`gap: 3 px`, `radius: 3 px`).
+    // 24 px equal-split M / S row (`gap: 3 px`, `radius: 3 px`).
     let half_w = (inner_w - 3.0) / 2.0;
     let ms_idle = Color32::from_black_alpha(128);
     let ms_edge = Color32::from_white_alpha(36);
     for (slot_i, (label, on, on_fill, tip, ask)) in
         [("M", muted, p.accent, format!("Mute {name}"), StripAsk::Mute), ("S", solo, p.warning, format!("Solo {name}"), StripAsk::Solo)].into_iter().enumerate()
     {
-        let r = Rect::from_min_size(Pos2::new(x0 + slot_i as f32 * (half_w + 3.0), y), egui::vec2(half_w, 20.0));
+        let r = Rect::from_min_size(Pos2::new(x0 + slot_i as f32 * (half_w + 3.0), y), egui::vec2(half_w, STRIP_BUTTON_H));
         let resp = ui.interact(r, ui.scope_id().with(("strip-ms", id, slot_i)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
         let resp = resp.on_hover_text(tip);
@@ -401,12 +404,15 @@ fn strip(
             asks.push(ask);
         }
     }
-    y += 24.0;
+    y += STRIP_BUTTON_H + 4.0;
 
-    // Full-width 15 px FX bar (`radius: 3 px`, `9 px` semibold).
+    // Full-width 24 px FX bar (`radius: 3 px`, `11 px` semibold).
     if let Some(count) = fx {
-        let r = Rect::from_min_size(Pos2::new(x0, y), egui::vec2(inner_w, 15.0));
-        let resp = ui.interact(r, ui.scope_id().with(("strip-fx", id)), egui::Sense::click()).on_hover_text(format!("FX inserts for {name}"));
+        let r = Rect::from_min_size(Pos2::new(x0, y), egui::vec2(inner_w, STRIP_BUTTON_H));
+        let tip = format!("FX inserts for {name}");
+        let resp = ui.interact(r, ui.scope_id().with(("strip-fx", id)), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, fx_open, &tip));
+        let resp = resp.on_hover_text(tip);
         let fill = if fx_open {
             p.accent
         } else if resp.hovered() {
@@ -424,11 +430,11 @@ fn strip(
         };
         painter.rect(r, 3.0, fill, stroke, egui::StrokeKind::Inside);
         let label = if count > 0 { format!("FX {count}") } else { "FX".into() };
-        painter.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(9.0), ink);
+        painter.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.0), ink);
         if resp.clicked() {
             asks.push(StripAsk::Fx);
         }
-        y += 19.0;
+        y += STRIP_BUTTON_H + 4.0;
     }
 
     // Dimmed 16 px pan placeholder when height allows (matches `MixerStrip.svelte` `.box.pan.off`).
@@ -504,8 +510,9 @@ fn strip(
     painter.rect_filled(peak_r, 3.0, Color32::from_black_alpha(if has_peak { 115 } else { 52 }));
     painter.text(peak_r.center(), Align2::CENTER_CENTER, peak_text(peak), FontId::proportional(10.0), if has_peak { p.text } else { p.muted });
 
-    // Fader fills the remaining vertical space cleanly between top bars and dB boxes.
-    let fader_bottom = (box_y - 4.0).max(y + 44.0);
+    // Fader fills the remaining vertical space cleanly between top bars and dB boxes (40 px at
+    // least, which still clears the dB boxes on the shortest 166 px strip).
+    let fader_bottom = (box_y - 4.0).max(y + 40.0);
     let fader_rect = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x0 + inner_w, fader_bottom));
     let (next, committed) = fader_in_rect(ui, fader_rect, id, gain, range, (peak, peak));
     if let Some(next) = next {
@@ -1081,5 +1088,25 @@ mod tests {
         assert_eq!(meter_colour(0.89), METER_HOT);
         assert_ne!(meter_colour(0.89), METER_CLIP);
         assert_eq!(meter_colour(0.98), METER_CLIP);
+    }
+
+    /// R-UX-COPY-POLISH-2: a strip's M, S and FX bars are 24 px click targets (they were 20 and
+    /// 15 px), on the shortest strip the mixer draws.
+    #[test]
+    fn strip_buttons_are_24_px_targets() {
+        use egui_kittest::kittest::Queryable;
+        let mut harness = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(120.0, 200.0))
+            .with_step_dt(1.0 / 60.0)
+            .allow_missing_glyphs()
+            .build_ui(|ui| {
+                crate::theme::apply(ui.ctx());
+                strip(ui, "lane", 166.0, "Kick", None, ("", ""), StripIcon::Hitsounds, None, (false, false, false, false), 1.0, (0.0, 2.0), 0.0, Some(0), false);
+            });
+        harness.run();
+        for label in ["Mute Kick", "Solo Kick", "FX inserts for Kick"] {
+            let rect = harness.get_by_label(label).rect();
+            assert!(rect.height() >= 24.0, "{label}: {rect:?} is under the 24 px target");
+        }
     }
 }
