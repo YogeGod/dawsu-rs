@@ -548,3 +548,100 @@ fn reopened_drum_map_setup_does_not_show_a_closed_windows_preset_status() {
     assert!(status.is_none(), "the reopened window must not show the closed window's Delete status: {status:?}");
     assert!(harness.query_by_label_contains("Deleted sample preset").is_none(), "no stale Delete status line");
 }
+
+struct SilentDrumProcessor;
+impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
+    fn process_block(&mut self, _sample_rate: f64, _events: &[dawsu_application::drum_vst::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+        left.fill(0.0);
+        right.fill(0.0);
+        true
+    }
+}
+
+/// R-DRUM-OSU-SOUND: with a Drum VST3 kit live, the osu! lane picker still offers every osu!
+/// hitsound, and picking drum-hitnormal for the Kick row assigns it there.
+#[test]
+fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
+    let scratch = Scratch::new("kittest-drum-osu-target");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Target (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "before building the VST kit");
+    {
+        let native = harness.state_mut();
+        let (handle, _source) = dawsu_application::drum_vst::DrumVstLiveHandle::new(
+            "vst-smoke".into(),
+            "GGD P5".into(),
+            "GGD P5.vst3".into(),
+            None,
+            true,
+            Box::new(SilentDrumProcessor),
+        );
+        let doc_path = native.app.document().expect("a map is open").path.clone();
+        native.app.install_drum_vst_for_test(handle);
+        native
+            .drums
+            .build_from_instrument(&mut native.app, &doc_path, Some("GGD P5"), false, Some(true), false)
+            .unwrap_or_else(|e| panic!("build the GGD P5 kit: {e}"));
+    }
+    harness.run_steps(2);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup is open");
+    assert!(harness.state().app.drum_vst().is_some_and(|v| v.is_enabled()), "the Drum VST3 is live");
+
+    let kick = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.name.eq_ignore_ascii_case("kick")).expect("a Kick row").index;
+    settle_jobs(&mut harness, "before picking the osu! hitsound");
+    harness.get_by_value("vst-drum-024-kick.wav").click();
+    harness.run_steps(2);
+    // The osu! hitsound section comes first in the picker, above the lanes this map shows.
+    let target = harness.query_all_by_label("drum-hitnormal").next().expect("the picker offers drum-hitnormal");
+    assert!(!target.accesskit_node().is_disabled(), "the osu! hitsound picker is enabled with the VST3 live");
+    target.click();
+    harness.run_steps(3);
+    let view = harness.state().drum_view.as_ref().unwrap();
+    let row = &view.rows[kick];
+    assert!(row.assigned, "the Kick row is assigned: {:?}", row.lane_key);
+    assert_eq!(row.lane_key.as_deref(), Some("Skin|drum-hitnormal"));
+}
+
+/// The timeline lanes colored `hex` in the current scene.
+fn lanes_colored(native: &crate::Native, hex: &str) -> usize {
+    let Some(scene) = native.scene.as_ref() else { return 0 };
+    let Some(layout) = scene.lane_layout.as_ref() else { return 0 };
+    scene.lanes.iter().filter(|l| layout.lane_colour(&l.colour_key).is_some_and(|c| c.eq_ignore_ascii_case(hex))).count()
+}
+
+/// R-DRUM-OSU-SOUND item 10: a drum row's color swatch sets its timeline lane's color, the same
+/// color Ctrl+Alt+wheel sets, as one undo step.
+#[test]
+fn drum_map_setup_color_swatch_sets_the_lane_color() {
+    let scratch = Scratch::new("kittest-drum-lane-color");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Color (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "before coloring a drum");
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup is open");
+    assert_eq!(lanes_colored(harness.state(), "#ef4444"), 0, "no lane is Coral Red yet");
+
+    let name = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.assigned).expect("an assigned drum row").name.clone();
+    let swatch_label = format!("Lane color {name}");
+    let swatch = harness.get_by_label(&swatch_label);
+    assert!(!swatch.accesskit_node().is_disabled(), "an assigned row's swatch is enabled");
+    swatch.click();
+    harness.run_steps(2);
+    harness.get_by_label("Coral Red (#ef4444)").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    assert!(lanes_colored(harness.state(), "#ef4444") >= 1, "the drum's timeline lane is Coral Red");
+
+    // One undo step, the one Ctrl+Alt+wheel on a lane makes.
+    let scene = harness.state().scene.as_ref().expect("a scene");
+    assert_eq!(scene.history.get(scene.history_position.wrapping_sub(1)).map(String::as_str), Some("Set track color"), "{:?}", scene.history);
+}

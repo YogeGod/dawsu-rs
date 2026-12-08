@@ -37,6 +37,7 @@ pub(crate) fn right_sound_table(
         .collect();
     let vst_live = app.drum_vst().is_some_and(|v| v.is_enabled());
     let vst_name = app.drum_vst().map(|v| v.plugin_name.clone());
+    let colours: Vec<RowColour> = view.rows.iter().map(|row| row_colour(row, view, scene)).collect();
 
     ui.vertical(|ui| {
         let table_w = ui.available_width();
@@ -51,8 +52,8 @@ pub(crate) fn right_sound_table(
             let scroll_h = (height - 74.0).max(160.0);
             let scroll_resp = egui::ScrollArea::vertical().id_salt("drum-setup-table-v").max_height(scroll_h).auto_shrink([false, false]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
-                for row in &view.rows {
-                    let (row_rect, grip_rect) = sound_row(ui, app, drums, row, &choices, vst_live, vst_name.as_deref(), state);
+                for (row, colour) in view.rows.iter().zip(&colours) {
+                    let (row_rect, grip_rect) = sound_row(ui, app, drums, row, &choices, (vst_live, vst_name.as_deref()), colour, state);
                     state.setup_ui.row_rects.push(row_rect);
                     state.setup_ui.grip_rects.push(grip_rect);
                 }
@@ -143,7 +144,7 @@ fn confirm_auto_detect(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
 /// The table's columns in cell order: header, width, hover text (the Cubase term), and whether it
 /// is a MIDI column shown only with "Show MIDI columns". `sound_row` draws its cells in this order
 /// and skips the same MIDI ones.
-const COLUMNS: [(&str, f32, &str, bool); 11] = [
+const COLUMNS: [(&str, f32, &str, bool); 12] = [
     ("", 18.0, "Drag to reorder", false),
     ("Pitch", 34.0, "Drum pitch", false),
     ("Instrument", 122.0, "Double-click a name to rename it", false),
@@ -155,7 +156,56 @@ const COLUMNS: [(&str, f32, &str, bool); 11] = [
     ("Listen", 40.0, "Listen to this drum (Aud)", false),
     ("Sample", 118.0, "Sample, or the drum VST output (Sample / Output)", false),
     ("osu! lane", 128.0, "The osu! hitsound lane this drum writes to", false),
+    ("Color", 40.0, "This drum's lane color on the timeline", false),
 ];
+
+/// A row's timeline lanes (`SceneLane::colour_key`: its osu! lane and the lanes merged into it)
+/// and the color they show.
+pub(crate) struct RowColour {
+    keys: Vec<String>,
+    current: Option<String>,
+}
+
+fn row_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> RowColour {
+    let Some(scene) = scene.filter(|_| row.assigned) else {
+        return RowColour { keys: Vec::new(), current: None };
+    };
+    let lane_keys = row.lane_key.iter().chain(&row.merged_lane_keys);
+    let mut keys: Vec<String> = Vec::new();
+    for lane_key in lane_keys {
+        let Some(item) = view.lanes.iter().find(|l| &l.key == lane_key) else { continue };
+        if let Some(lane) = scene.lanes.iter().find(|l| l.source_key == item.scene_key || l.key == item.scene_key)
+            && !keys.contains(&lane.colour_key)
+        {
+            keys.push(lane.colour_key.clone());
+        }
+    }
+    let current = keys.first().and_then(|k| scene.lane_layout.as_ref()?.lane_colour(k)).map(str::to_string);
+    RowColour { keys, current }
+}
+
+/// The row's lane color swatch; a click opens the swatch grid, which sets the color of the
+/// row's timeline lanes (one undo step, as Ctrl+Alt+wheel on a lane does).
+fn colour_cell(ui: &mut egui::Ui, app: &mut Application, row: &DrumSetupRow, colour: &RowColour) {
+    let p = crate::theme::palette();
+    fixed_cell(ui, 40.0, |ui| {
+        let enabled = !colour.keys.is_empty();
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 20.0), if enabled { Sense::click() } else { Sense::hover() });
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("Lane color {}", row.name)));
+        let fill = colour.current.as_deref().map_or(p.control, |hex| crate::colour::colour32(hex, 255));
+        let stroke = Stroke::new(1.0, if resp.hovered() && enabled { p.accent } else { p.border });
+        ui.painter().rect(rect.shrink(2.0), CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+        let resp = resp.on_hover_text(if enabled { "Lane color" } else { "Assign an osu! lane to color it" });
+        egui::Popup::menu(&resp).show(|ui| {
+            if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, ("drum-lane-color", row.index), colour.current.as_deref(), None) {
+                if let Err(error) = app.set_lanes_color(&colour.keys, choice.as_deref()) {
+                    app.set_error(Some(error));
+                }
+                ui.close();
+            }
+        });
+    });
+}
 
 /// Lays `add` out in a slot that takes exactly `w` px of the row. A `ComboBox` draws about 54 px
 /// wide whatever its `.width(..)`; drawn in a child that is not allocated back into the row, the
@@ -190,8 +240,8 @@ fn sound_row(
     drums: &mut DrumView,
     row: &DrumSetupRow,
     choices: &[(String, String, Option<String>)],
-    vst_live: bool,
-    vst_name: Option<&str>,
+    (vst_live, vst_name): (bool, Option<&str>),
+    colour: &RowColour,
     state: &mut DrumUi,
 ) -> (Rect, Rect) {
     let p = crate::theme::palette();
@@ -307,6 +357,9 @@ fn sound_row(
 
             // 11. osu! lane (color-coded set ComboBox).
             lane_cell(ui, app, drums, row, choices);
+
+            // 12. Lane color (the same color the timeline lane shows).
+            colour_cell(ui, app, row, colour);
         });
     });
     (frame_resp.response.rect, grip_rect)
@@ -505,6 +558,8 @@ fn lane_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
                 if ui.selectable_label(current.is_none(), "Unassigned").clicked() && current.is_some() {
                     act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: None });
                 }
+                osu_target_menu(ui, app, drums, row);
+                ui.separator();
                 for (key, label, _) in choices {
                     if ui.selectable_label(current == Some(key), label).clicked() && current != Some(key) {
                         act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: Some(key.clone()) });
@@ -512,6 +567,39 @@ fn lane_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
                 }
             });
     });
+}
+
+/// The osu! hitsound targets a drum row can write to (sampleset x sound, plus a custom index),
+/// offered whether or not the lane is shown yet: with a Drum VST3 kit only its own lanes are.
+fn osu_target_menu(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row: &DrumSetupRow) {
+    use dawsu_foundation::{Hitsound, SampleSet};
+    let p = crate::theme::palette();
+    let index_id = egui::Id::unique(("drum-osu-target-index", row.index));
+    let mut index: u32 = ui.data(|d| d.get_temp(index_id)).unwrap_or(0);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("osu! hitsound").size(11.0).color(p.muted));
+        ui.add(egui::DragValue::new(&mut index).range(0..=99).prefix("index ")).on_hover_text("Custom index (0 = the skin's sound)");
+    });
+    ui.data_mut(|d| d.insert_temp(index_id, index));
+    let suffix = if index == 0 { String::new() } else { index.to_string() };
+    // `Skin|drum-hitnormal` or `BeatmapFile|drum-hitnormal.wav` (the lane's own file).
+    let lane_name = |k: &str| k.split_once('|').map(|(_, n)| n.rsplit_once('.').map_or(n, |(stem, _)| stem).to_ascii_lowercase());
+    for (set, set_word) in [(SampleSet::Normal, "normal"), (SampleSet::Soft, "soft"), (SampleSet::Drum, "drum")] {
+        ui.horizontal(|ui| {
+            for (sound, sound_word) in
+                [(Hitsound::Normal, "hitnormal"), (Hitsound::Whistle, "hitwhistle"), (Hitsound::Finish, "hitfinish"), (Hitsound::Clap, "hitclap")]
+            {
+                let name = format!("{set_word}-{sound_word}{suffix}");
+                let picked = row.assigned && row.lane_key.as_deref().and_then(lane_name).is_some_and(|n| n == name);
+                if ui.selectable_label(picked, &name).clicked() && !picked {
+                    let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
+                    if let Some(key) = app.ensure_drum_target_lane(&target) {
+                        act(app, drums, DrumMapAction::AssignRow { row_index: row.index, lane_key: Some(key) });
+                    }
+                }
+            }
+        });
+    }
 }
 
 fn lane_pill_accent(set: Option<&str>, assigned: bool, p: &crate::theme::Palette) -> Color32 {
