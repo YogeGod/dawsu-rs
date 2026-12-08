@@ -44,7 +44,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/mixes.rs", 1488),
     ("crates/dawsu-application/src/output.rs", 2076),
     ("crates/dawsu-application/src/recovery.rs", 768),
-    ("crates/dawsu-application/src/sound_sets.rs", 1788),
+    ("crates/dawsu-application/src/sound_sets.rs", 1089),
     ("crates/dawsu-application/src/view.rs", 933),
     ("crates/dawsu-application/src/vst3.rs", 1099),
     ("crates/dawsu-audio-instruments/src/sfz.rs", 764),
@@ -70,6 +70,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-stems",
         "crates/dawsu-songs",
         "crates/dawsu-media-pool",
+        "crates/dawsu-sound-sets",
         "crates/dawsu-updater",
         "crates/dawsu-editor",
         "crates/dawsu-editor-composer",
@@ -101,6 +102,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-audio-instruments", &["dawsu-foundation"]),
         ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),
+        ("crates/dawsu-sound-sets", &["dawsu-foundation", "dawsu-osu-format", "dawsu-hitsounding"]),
         ("crates/dawsu-updater", &["dawsu-foundation"]),
         // Layer 5 · Editing
         ("crates/dawsu-editor", &["dawsu-foundation"]),
@@ -121,6 +123,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-stems",
                 "dawsu-songs",
                 "dawsu-media-pool",
+                "dawsu-sound-sets",
             ],
         ),
         // Layer 7 · UI

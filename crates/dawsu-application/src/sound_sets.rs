@@ -1,425 +1,25 @@
 //! Placing a sound set from a `.dawsuset` file (F056-F058, slice A of the sound-sets plan). The set
 //! is copied into the hitsound library's "Sound sets" folder first, its samples are copied into the
 //! mapset as one snapshot (all files or none), and its hits are placed at the snapped playhead as
-//! one undo step, linked to the set.
+//! one undo step, linked to the set. The library, snapshot record and link record live in
+//! `dawsu-sound-sets`; this module is the glue to `Application` state, undo and pending files.
 
 use super::{Application, layers, safe_child};
 use dawsu_audio::AudioClip;
 use dawsu_editor::tools::ToolTarget;
 use dawsu_editor_composer::{MOMENT_HITNORMAL, SetHitnormal};
-use dawsu_foundation::{SampleIdentity, SongTime, digest::sha256_hex, safe_write};
-use dawsu_hitsounding::sound_sets::{SetSource, SoundSet, placement_hits, plan_snapshot, read_dawsuset};
-use serde::{Deserialize, Serialize};
+use dawsu_foundation::{SampleIdentity, SongTime, digest::sha256_hex};
+use dawsu_hitsounding::sound_sets::{SetSource, SoundSet, placement_hits, plan_snapshot};
+use dawsu_sound_sets::library::{
+    InLibrary, READING, READING_TRY_AGAIN, audio_checksum, duplicate_refusal, library_list, library_listing, library_target, look_up, read_set_file,
+};
+use dawsu_sound_sets::links::{clock, folder_index, is_hitnormal, location, placement_is_live};
+use dawsu_sound_sets::snapshot::{RecordFile, SnapshotFile, previous_in};
+use dawsu_sound_sets::{AppliedRecord, PreparedSaveSoundSet, PreparedSaveSoundSetItem};
+pub use dawsu_sound_sets::{LibrarySet, PlacementView, SaveSetError, SetUpdatePrompt, SoundSetLibrary};
+pub(crate) use dawsu_sound_sets::{LinkRecord, Links, PlacementRecord, SnapshotEntry, execute_save_sound_set, live_placements};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-
-/// The folder in the hitsound library that holds sound set files.
-pub(crate) const LIBRARY_FOLDER: &str = "Sound sets";
-const MAX_SET_BYTES: u64 = 96 * 1024 * 1024;
-const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
-
-/// Reads a `.dawsuset` file, checking its size before reading it.
-fn read_set_file(path: &Path) -> Result<(Vec<u8>, SoundSet), String> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let size = std::fs::metadata(path).map_err(|_| format!("Could not read {name}. Check that another program is not using it."))?.len();
-    if size > MAX_SET_BYTES {
-        return Err(format!("{name} is over 96 MB."));
-    }
-    let bytes = std::fs::read(path).map_err(|_| format!("Could not read {name}. Check that another program is not using it."))?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| format!("{name} is not a sound set file."))?;
-    let set = read_dawsuset(text).map_err(|e| format!("{name}: {e}"))?;
-    Ok((bytes, set))
-}
-
-/// Where the picked set goes in the library, worked out without writing anything.
-enum LibraryCopy {
-    /// The set is already there, or was picked from there.
-    There,
-    /// A new file to create with these bytes.
-    New(PathBuf, Vec<u8>),
-}
-
-impl LibraryCopy {
-    /// Writes the new library file, if any, and returns it so a failed placement can take it back.
-    fn write(&self) -> Result<Option<PathBuf>, String> {
-        match self {
-            LibraryCopy::There => Ok(None),
-            LibraryCopy::New(target, bytes) => {
-                let folder = target.parent().expect("a library file has a folder");
-                std::fs::create_dir_all(folder).map_err(|e| format!("Creating the library's {LIBRARY_FOLDER} folder: {e}"))?;
-                safe_write::create(target, bytes).map_err(|e| format!("Copying the set into the library: {e}"))?;
-                index_written(target, bytes);
-                Ok(Some(target.clone()))
-            }
-        }
-    }
-}
-
-/// What the library list shows of a set file: its id, name and number of sounds.
-#[derive(Clone, Debug, PartialEq)]
-struct CachedSet {
-    id: String,
-    name: String,
-    sounds: usize,
-    /// The file's checksum, which names this version of the set.
-    digest: String,
-    /// The checksum of its sounds (`audio_checksum`): a new one needs new mapset files.
-    audio: String,
-}
-
-/// A file's modified time and size: a cached read stays good while both are unchanged. A file
-/// whose time can't be read is stamped without one and recorded as failed, so it isn't read
-/// again on every list.
-type Stamp = (Option<std::time::SystemTime>, u64);
-
-/// What reading the library's set files found, by path (M10). Only sets that were read are kept;
-/// a file that could not be read is noted with why and read again on the next list, since it may
-/// only have been locked for a moment.
-#[derive(Default)]
-struct LibraryIndex {
-    read: std::collections::HashMap<PathBuf, (Stamp, CachedSet)>,
-    failed: std::collections::HashMap<PathBuf, (Stamp, String)>,
-    /// Libraries whose files a background thread is reading now.
-    reading: std::collections::HashSet<PathBuf>,
-}
-static LIBRARY_INDEX: std::sync::Mutex<Option<LibraryIndex>> = std::sync::Mutex::new(None);
-
-fn with_index<T>(f: impl FnOnce(&mut LibraryIndex) -> T) -> T {
-    let mut index = LIBRARY_INDEX.lock().unwrap_or_else(|e| e.into_inner());
-    f(index.get_or_insert_with(Default::default))
-}
-
-fn stamp(metadata: &std::fs::Metadata) -> Option<Stamp> {
-    stamp_of(metadata.modified(), metadata.len())
-}
-
-fn stamp_of(modified: std::io::Result<std::time::SystemTime>, len: u64) -> Option<Stamp> {
-    Some((modified.ok(), len))
-}
-
-fn file_label(path: &Path) -> String {
-    path.file_name().unwrap_or_default().to_string_lossy().into_owned()
-}
-
-/// Reads one library set file, or takes it from the index when its time and size are unchanged.
-fn library_entry(path: &Path, metadata: &std::fs::Metadata) -> Result<CachedSet, String> {
-    let stamp = stamp(metadata).ok_or_else(|| format!("Could not read {}. Check that another program is not using it.", file_label(path)))?;
-    if let Some(entry) = with_index(|index| index.read.get(path).filter(|(s, _)| *s == stamp).map(|(_, e)| e.clone())) {
-        return Ok(entry);
-    }
-    let result =
-        if stamp.0.is_none() { Err(format!("Could not read {}. Check that another program is not using it.", file_label(path))) } else { read_set_file(path) }
-            .map(|(bytes, set)| CachedSet { digest: sha256_hex(&bytes), audio: audio_checksum(&set), id: set.id, name: set.name, sounds: set.members.len() });
-    with_index(|index| match &result {
-        Ok(entry) => {
-            index.read.insert(path.to_path_buf(), (stamp, entry.clone()));
-            index.failed.remove(path);
-        }
-        Err(why) => {
-            index.read.remove(path);
-            index.failed.insert(path.to_path_buf(), (stamp, why.clone()));
-        }
-    });
-    result
-}
-
-/// Puts a set file dawsu! just wrote into the index, so the next list or placement needn't wait
-/// for it to be read.
-fn index_written(path: &Path, bytes: &[u8]) {
-    let (Ok(metadata), Ok(text)) = (std::fs::metadata(path), std::str::from_utf8(bytes)) else { return };
-    let (Some(stamp), Ok(set)) = (stamp(&metadata), read_dawsuset(text)) else { return };
-    if stamp.0.is_some() {
-        let entry = CachedSet { digest: sha256_hex(bytes), audio: audio_checksum(&set), id: set.id, name: set.name, sounds: set.members.len() };
-        with_index(|index| index.read.insert(path.to_path_buf(), (stamp, entry)));
-    }
-}
-
-#[cfg(test)]
-fn library_id(path: &Path, metadata: &std::fs::Metadata) -> Option<String> {
-    library_entry(path, metadata).ok().map(|entry| entry.id)
-}
-
-/// The `.dawsuset` files in the library's "Sound sets" folder (none when it doesn't exist yet).
-/// The index forgets the files of that folder that are gone.
-fn set_files(library: &Path) -> Vec<(PathBuf, std::fs::Metadata)> {
-    let folder = library.join(LIBRARY_FOLDER);
-    let files: Vec<_> = std::fs::read_dir(&folder)
-        .map(|entries| {
-            entries
-                .flatten()
-                .filter_map(|entry| {
-                    let path = entry.path();
-                    if !entry.file_type().is_ok_and(|t| t.is_file()) {
-                        return None;
-                    }
-                    let metadata = std::fs::metadata(&path).ok()?;
-                    (metadata.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dawsuset"))).then_some((path, metadata))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    let listed: std::collections::HashSet<&PathBuf> = files.iter().map(|(p, _)| p).collect();
-    with_index(|index| {
-        let gone = |path: &PathBuf| path.parent() == Some(folder.as_path()) && !listed.contains(path);
-        index.read.retain(|path, _| !gone(path));
-        index.failed.retain(|path, _| !gone(path));
-    });
-    files
-}
-
-/// Every set file in the library, read now on this thread: the sets, and the names of files that
-/// could not be read. Saving and placing use it.
-fn library_sets(library: &Path) -> (Vec<(PathBuf, CachedSet)>, Vec<String>) {
-    let mut sets = Vec::new();
-    let mut unreadable = Vec::new();
-    for (path, metadata) in set_files(library) {
-        match library_entry(&path, &metadata) {
-            Ok(entry) => sets.push((path, entry)),
-            Err(_) => unreadable.push(file_label(&path)),
-        }
-    }
-    (sets, unreadable)
-}
-
-/// The library list without reading any set file on this thread: sets already read come from the
-/// index, and files that are new, changed or failed last time are read on a background thread.
-/// `reading` is true while a file has not been tried at its current time and size.
-fn library_listing(library: &Path) -> (Vec<(PathBuf, CachedSet)>, Vec<String>, bool) {
-    let files = set_files(library);
-    let mut sets = Vec::new();
-    let mut unreadable = Vec::new();
-    let mut to_read = Vec::new();
-    let mut reading = false;
-    with_index(|index| {
-        for (path, metadata) in &files {
-            let stamp = stamp(metadata);
-            match index.read.get(path) {
-                Some((s, entry)) if Some(*s) == stamp => sets.push((path.clone(), entry.clone())),
-                _ => {
-                    match index.failed.get(path) {
-                        Some((s, _)) if Some(*s) == stamp => unreadable.push(file_label(path)),
-                        _ => reading = true,
-                    }
-                    to_read.push(path.clone());
-                }
-            }
-        }
-        if !to_read.is_empty() && index.reading.insert(library.to_path_buf()) {
-            let library = library.to_path_buf();
-            std::thread::spawn(move || {
-                for path in to_read {
-                    if let Ok(metadata) = std::fs::metadata(&path) {
-                        let _ = library_entry(&path, &metadata);
-                    }
-                }
-                with_index(|index| index.reading.remove(&library));
-            });
-        }
-    });
-    (sets, unreadable, reading)
-}
-
-/// A set in the library list.
-#[derive(Clone, Debug, PartialEq)]
-pub struct LibrarySet {
-    pub id: String,
-    pub name: String,
-    pub sounds: usize,
-    /// The open difficulty has a placement of this set.
-    pub in_map: bool,
-    /// More than one library file holds this id, so it can't be placed (M10).
-    pub duplicate: bool,
-    /// The open difficulty has a placement of this set but no library file holds it: listed by
-    /// its id, and it can't be placed.
-    pub missing: bool,
-}
-
-/// The library list: this map's sets first, then the rest, each by name, and the files that could
-/// not be read.
-#[derive(Clone, Debug, PartialEq)]
-pub struct SoundSetLibrary {
-    /// False when no hitsound library folder is chosen.
-    pub configured: bool,
-    pub sets: Vec<LibrarySet>,
-    /// File names of set files that could not be read.
-    pub unreadable: Vec<String>,
-    /// Some files are still being read, so sets may be missing.
-    pub reading: bool,
-}
-
-/// Why saving a set was refused. `NameTaken` asks for another name.
-#[derive(Clone, Debug, PartialEq)]
-pub enum SaveSetError {
-    NameTaken(String),
-    Refused(String),
-}
-
-/// The old app's library file name (`MainWindow.SoundSets.cs` 144-147): the set's name with the
-/// characters no Windows file name can hold as `_` (`SafeFile.Name`, on every platform), at most
-/// 80 characters, then `-<id>`. The id keeps names apart and away from Windows' reserved names.
-fn set_file_name(name: &str, id: &str) -> String {
-    let label: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).take(80).collect();
-    format!("{label}-{id}.dawsuset")
-}
-
-/// A new GUID-shaped id (version 4 form). dawsu-application has no GUID crate and adding `uuid`
-/// would be a new dependency, so the id is a SHA-256 of the time, a counter, a hash from std's
-/// randomly seeded `RandomState` and `seed`.
-fn new_id(seed: &str) -> String {
-    use std::hash::{BuildHasher, Hasher};
-    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let random = std::collections::hash_map::RandomState::new().build_hasher().finish();
-    let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_nanos());
-    let hex: Vec<char> = sha256_hex(format!("{seed}|{time}|{count}|{random}").as_bytes()).chars().collect();
-    let variant = ['8', '9', 'a', 'b'][hex[16].to_digit(16).unwrap_or(0) as usize % 4];
-    let part = |range: std::ops::Range<usize>| hex[range].iter().collect::<String>();
-    format!("{}-{}-4{}-{variant}{}-{}", part(0..8), part(8..12), part(13..16), part(17..20), part(20..32))
-}
-
-/// Where the picked set file goes in the library's "Sound sets" folder. A library file with the
-/// same set id and the same bytes is reused; one with the same id and other bytes is never
-/// overwritten, so placing is refused. A name already taken gets " (2)" and so on.
-fn library_target(library: &Path, source: &Path, bytes: &[u8], set: &SoundSet) -> Result<LibraryCopy, String> {
-    let folder = library.join(LIBRARY_FOLDER);
-    if let Ok(canonical) = folder.canonicalize() {
-        if source.canonicalize().is_ok_and(|s| s.parent() == Some(canonical.as_path())) {
-            return Ok(LibraryCopy::There);
-        }
-        for entry in std::fs::read_dir(&canonical).map_err(|e| e.to_string())?.flatten() {
-            let path = entry.path();
-            if !entry.file_type().is_ok_and(|t| t.is_file()) {
-                continue;
-            }
-            let Ok(metadata) = std::fs::metadata(&path) else { continue };
-            if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dawsuset")) || !metadata.is_file() {
-                continue;
-            }
-            let Ok(entry_set) = library_entry(&path, &metadata) else { continue };
-            if entry_set.id == set.id {
-                return if entry_set.digest == sha256_hex(bytes) {
-                    Ok(LibraryCopy::There)
-                } else {
-                    Err(format!(
-                        "The library already has another version of \"{}\" ({}). Place it from there, or remove one of them.",
-                        set.name,
-                        entry.file_name().to_string_lossy()
-                    ))
-                };
-            }
-        }
-    }
-    let stem = source.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-    (1..1000)
-        .map(|n| folder.join(if n == 1 { format!("{stem}.dawsuset") } else { format!("{stem} ({n}).dawsuset") }))
-        .find(|target| !target.exists())
-        .map(|target| LibraryCopy::New(target, bytes.to_vec()))
-        .ok_or_else(|| "No free file name in the library's Sound sets folder.".into())
-}
-
-/// The snapshots made in one mapset, so placing a set again reuses its files.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-struct SnapshotRecord {
-    entries: Vec<SnapshotEntry>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SnapshotEntry {
-    set_id: String,
-    /// The checksum of the set's sounds (ids, roles and audio), which names this version.
-    audio: String,
-    files: Vec<SnapshotFile>,
-    /// False while the files are being written: a crash leaves the entry pending, never reused.
-    done: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct SnapshotFile {
-    member_id: String,
-    name: String,
-    sha256: String,
-}
-
-fn audio_checksum(set: &SoundSet) -> String {
-    let mut bytes = Vec::new();
-    for m in &set.members {
-        for part in [m.id.as_bytes(), m.slot.as_bytes(), &(m.audio.len() as u64).to_le_bytes(), &m.audio] {
-            bytes.extend_from_slice(part);
-        }
-    }
-    sha256_hex(&bytes)
-}
-
-struct RecordFile {
-    path: PathBuf,
-    read: Option<Vec<u8>>,
-    record: SnapshotRecord,
-}
-
-impl RecordFile {
-    fn open(data_root: &Path, mapset: &Path) -> Result<Self, String> {
-        let key = sha256_hex(mapset.to_string_lossy().as_bytes());
-        let path = data_root.join("sound-set-snapshots").join(format!("{key}.json"));
-        let read = match std::fs::metadata(&path) {
-            Ok(meta) if meta.len() > MAX_RECORD_BYTES => return Err("The sound set snapshot record is too large.".into()),
-            Ok(_) => Some(std::fs::read(&path).map_err(|e| format!("Reading the sound set snapshot record: {e}"))?),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e.to_string()),
-        };
-        let record = match &read {
-            Some(bytes) => serde_json::from_slice(bytes).map_err(|e| format!("Reading the sound set snapshot record: {e}"))?,
-            None => SnapshotRecord::default(),
-        };
-        Ok(Self { path, read, record })
-    }
-
-    fn write(&mut self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.record).map_err(|e| e.to_string())?;
-        let folder = self.path.parent().expect("record has a folder");
-        std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-        match &self.read {
-            Some(read) => {
-                match safe_write::replace(&self.path, read, &bytes, &safe_write::BackupPolicy::new(folder.join("backups"), 5)).map_err(|e| e.to_string())? {
-                    safe_write::WriteOutcome::Saved { .. } => {}
-                    safe_write::WriteOutcome::ChangedOnDisk => return Err("The sound set snapshot record changed on disk. Try again.".into()),
-                }
-            }
-            None => safe_write::create(&self.path, &bytes).map_err(|e| e.to_string())?,
-        }
-        self.read = Some(bytes);
-        Ok(())
-    }
-
-    /// The last finished snapshot of this version of the set, as the set on its mapset files.
-    fn previous(&self, set: &SoundSet, audio: &str) -> Option<SoundSet> {
-        previous_in(self.record.entries.iter().filter(|e| e.done), set, audio)
-    }
-
-    fn indexes(&self) -> impl Iterator<Item = u32> + '_ {
-        self.record.entries.iter().flat_map(|e| e.files.iter()).filter_map(|f| match dawsu_hitsounding::rules::read_sample_file_name(&f.name) {
-            Some(SampleIdentity::Standard { index, .. }) => Some(index.get()),
-            _ => None,
-        })
-    }
-}
-
-/// The last snapshot among `entries` of this version of the set, as the set on its files.
-fn previous_in<'a>(entries: impl DoubleEndedIterator<Item = &'a SnapshotEntry>, set: &SoundSet, audio: &str) -> Option<SoundSet> {
-    {
-        let entry = entries.rev().find(|e| e.set_id == set.id && e.audio == audio)?;
-        let members = set
-            .members
-            .iter()
-            .map(|m| {
-                let file = entry.files.iter().find(|f| f.member_id == m.id)?;
-                let mut m = m.clone();
-                m.lane = dawsu_hitsounding::sound_sets::SetLane { source: SetSource::File, name: file.name.clone(), missing: false, kept: Default::default() };
-                Some(m)
-            })
-            .collect::<Option<Vec<_>>>()?;
-        Some(SoundSet { members, ..set.clone() })
-    }
-}
 
 /// The bytes the mapset would hold under `name`: a pending file's kept copy or the file on disk.
 fn existing_bytes(root: &Path, pending: &crate::pending::Pending, name: &str) -> Option<Vec<u8>> {
@@ -654,33 +254,8 @@ impl Application {
                 hits.placements().iter().filter(|p| hits.is_placement_live(p)).map(|p| p.set_id.as_str()).collect()
             })
             .unwrap_or_default();
-        let (found, mut unreadable, reading) = library_listing(library);
-        let mut sets: Vec<LibrarySet> = Vec::new();
-        for (_, entry) in found {
-            if let Some(listed) = sets.iter_mut().find(|s| s.id == entry.id) {
-                listed.duplicate = true;
-                continue;
-            }
-            sets.push(LibrarySet {
-                in_map: used.contains(entry.id.as_str()),
-                duplicate: false,
-                missing: false,
-                id: entry.id,
-                name: entry.name,
-                sounds: entry.sounds,
-            });
-        }
-        // A set this map uses is called missing only when every library file was read.
-        if !reading && unreadable.is_empty() {
-            for id in used {
-                if !sets.iter().any(|s| s.id == id) {
-                    sets.push(LibrarySet { id: id.to_string(), name: String::new(), sounds: 0, in_map: true, duplicate: false, missing: true });
-                }
-            }
-        }
-        sets.sort_by(|a, b| b.in_map.cmp(&a.in_map).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.id.cmp(&b.id)));
-        unreadable.sort_by_key(|name| name.to_lowercase());
-        Ok(SoundSetLibrary { configured: true, sets, unreadable, reading })
+        let (found, unreadable, reading) = library_listing(library);
+        Ok(library_list(found, unreadable, reading, used))
     }
 
     /// Places the library set with this id, as `place_sound_set_file` does. A set whose id more
@@ -876,153 +451,6 @@ impl Application {
         }
         self.bump_view_revision();
     }
-}
-
-pub(crate) struct PreparedSaveSoundSetItem {
-    original_key: String,
-    lane: dawsu_hitsounding::sound_sets::SetLane,
-    volume: i32,
-    path: PathBuf,
-    lane_name: String,
-}
-
-pub(crate) struct PreparedSaveSoundSet {
-    pub(crate) library: PathBuf,
-    pub(crate) name: String,
-    pub(crate) silent: usize,
-    pub(crate) items: Vec<PreparedSaveSoundSetItem>,
-}
-
-pub(crate) fn execute_save_sound_set(prepared: PreparedSaveSoundSet) -> Result<(String, usize), SaveSetError> {
-    let refused = |why: String| SaveSetError::Refused(why);
-    let PreparedSaveSoundSet { library, name, silent, items } = prepared;
-    let lower = name.to_lowercase();
-    if library_sets(&library).0.iter().any(|(_, s)| s.name.trim().to_lowercase() == lower) {
-        return Err(SaveSetError::NameTaken(format!("The library already has a sound set named \"{name}\". Choose another name.")));
-    }
-    let mut captured = Vec::with_capacity(items.len());
-    for item in items {
-        let unreadable = || refused(format!("Could not read {}. Check that another program is not using it.", item.lane_name));
-        let audio = std::fs::read(&item.path).map_err(|_| unreadable())?;
-        captured.push(dawsu_hitsounding::sound_sets::CapturedHit { original_key: item.original_key, lane: item.lane, volume: item.volume, audio });
-    }
-    let set = dawsu_hitsounding::sound_sets::capture(&mut || new_id(&name), &name, captured).map_err(|e| refused(format!("{name}: {e}")))?;
-    let text = dawsu_hitsounding::sound_sets::write_dawsuset(&set).map_err(|e| refused(format!("{name}: {e}")))?;
-    let folder = library.join(LIBRARY_FOLDER);
-    let file_name = set_file_name(&name, &set.id);
-    std::fs::create_dir_all(&folder)
-        .map_err(|_| refused(format!("Could not create the library's {LIBRARY_FOLDER} folder. Check that the library folder can be written to.")))?;
-    if let Err(error) = safe_write::create(&folder.join(&file_name), text.as_bytes()) {
-        return Err(refused(save_failure(&name, &error)));
-    }
-    index_written(&folder.join(&file_name), text.as_bytes());
-    Ok((name, silent))
-}
-
-/// The message for a failed library write. Only a hard link the drive can't make (FAT and exFAT:
-/// Windows' ERROR_INVALID_FUNCTION, raw OS error 1, or `Unsupported`) asks for another drive;
-/// any other failure names the set.
-fn save_failure(name: &str, error: &dawsu_foundation::Error) -> String {
-    let dawsu_foundation::Error::Io { step, source, .. } = error;
-    let unsupported = source.kind() == std::io::ErrorKind::Unsupported || (cfg!(windows) && source.raw_os_error() == Some(1));
-    if *step == "creating the file" && unsupported {
-        "This drive can't hold the library. Choose a library on an NTFS drive.".into()
-    } else {
-        format!("Could not save {name} to the library. Check that another program is not using it.")
-    }
-}
-
-/// The refusal for a set id that more than one library file holds (M10).
-fn duplicate_refusal(copies: usize, name: &str) -> String {
-    if copies == 2 {
-        format!("Two library files contain \"{name}\". Remove one to place it.")
-    } else {
-        format!("{copies} library files contain \"{name}\". Remove all but one to place it.")
-    }
-}
-
-// ---------------------------------------------------------------- linked placements (step 3)
-
-/// Where a placed set stands in the library index, for its placements.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum InLibrary {
-    /// One library file holds the set: its path, name, version (the file's checksum) and the
-    /// checksum of its sounds.
-    Found { path: PathBuf, name: String, digest: String, audio: String },
-    /// Every library file was read and none holds it: its placements are frozen.
-    Missing,
-    /// The set may still be there: no library is chosen, a file could not be read or is being
-    /// read, or two files hold the id. Frozen too, with why.
-    Unsure(String),
-}
-
-const READING: &str = "Still reading the sound set library.";
-const READING_TRY_AGAIN: &str = "Still reading the sound set library. Try again.";
-
-/// An open-time question: placements that use an older version of a library set (M9).
-#[derive(Clone, Debug, PartialEq)]
-pub struct SetUpdatePrompt {
-    pub set_id: String,
-    pub name: String,
-    pub digest: String,
-    pub placements: usize,
-    /// Sounds edited by hand that stay on their old files, because Update copies the set to
-    /// new files.
-    pub edited_keep_files: usize,
-}
-
-/// What the Sound set placement dialog shows of one placement.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlacementView {
-    pub id: u64,
-    pub set_id: String,
-    /// The set's name; None when the library index doesn't hold it.
-    pub name: Option<String>,
-    pub edited: usize,
-    pub sounds: usize,
-    pub gain: i32,
-    /// Why the set's volume can't be set, if it can't.
-    pub frozen: Option<String>,
-    /// The library has a newer version than this placement plays.
-    pub newer: bool,
-}
-
-/// The sets with these ids in the library index. Reads no set file on this thread: the index
-/// reads new and changed files in the background (M10).
-fn look_up(library: Option<&Path>, ids: &[String]) -> Vec<(String, InLibrary)> {
-    let unsure = |why: String| ids.iter().map(|id| (id.clone(), InLibrary::Unsure(why.clone()))).collect();
-    let Some(library) = library else { return unsure("Choose the hitsound library folder.".into()) };
-    if !library.is_dir() {
-        return unsure(format!("Hitsound library folder not found: {}", library.display()));
-    }
-    let (sets, unreadable, reading) = library_listing(library);
-    ids.iter()
-        .map(|id| {
-            let found: Vec<_> = sets.iter().filter(|(_, s)| &s.id == id).collect();
-            let state = match found.as_slice() {
-                // Another copy may still be being read (M10 duplicates).
-                _ if reading => InLibrary::Unsure(READING.into()),
-                [] if unreadable.is_empty() => InLibrary::Missing,
-                [] => InLibrary::Unsure(format!("Could not read {}.", unreadable.join(", "))),
-                [(path, set)] => InLibrary::Found { path: path.clone(), name: set.name.clone(), digest: set.digest.clone(), audio: set.audio.clone() },
-                [(_, set), ..] => InLibrary::Unsure(duplicate_refusal(found.len(), &set.name)),
-            };
-            (id.clone(), state)
-        })
-        .collect()
-}
-
-/// The custom index a folder file's name holds, whatever its extension.
-fn folder_index(name: &str) -> Option<u32> {
-    let stem = name.rsplit_once('.').map_or(name, |(s, _)| s);
-    match dawsu_hitsounding::rules::read_sample_file_name(&format!("{stem}.wav"))? {
-        SampleIdentity::Standard { index, .. } => Some(index.get()),
-        SampleIdentity::File(_) => None,
-    }
-}
-
-fn is_hitnormal(lane: &SampleIdentity) -> bool {
-    matches!(lane, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Normal), .. })
 }
 
 /// A moved moment hitnormal (D6b) to carry to a new index: its lane, bank, extension and bytes.
@@ -1379,30 +807,7 @@ impl Application {
         let mut record = RecordFile::open(&self.data_root, &root)?;
         let mut changed = false;
         for entry in &document.pending_sets {
-            let files: Vec<SnapshotFile> = entry.files.iter().filter(|f| written.contains(&f.name.to_ascii_lowercase())).cloned().collect();
-            if files.is_empty() {
-                continue;
-            }
-            changed = true;
-            let same = |e: &&mut SnapshotEntry| {
-                e.done
-                    && e.set_id == entry.set_id
-                    && e.audio == entry.audio
-                    && files.iter().all(|f| e.files.iter().all(|g| g.member_id != f.member_id || g.name == f.name))
-            };
-            match record.record.entries.iter_mut().find(|e| same(e)) {
-                Some(existing) => {
-                    for file in files {
-                        if !existing.files.iter().any(|g| g.member_id == file.member_id && g.name == file.name) {
-                            existing.files.push(file);
-                        }
-                    }
-                }
-                None => {
-                    record.record.entries.retain(|e| !(e.set_id == entry.set_id && e.audio == entry.audio));
-                    record.record.entries.push(SnapshotEntry { files, done: true, ..entry.clone() });
-                }
-            }
+            changed |= record.record.add_written(entry, &written);
         }
         let pending = &document.pending;
         document.pending_sets.retain(|e| e.files.iter().any(|f| pending.get(&f.name).is_some()));
@@ -1560,115 +965,6 @@ fn member_hits(set: &SoundSet, gain: i32) -> Result<Vec<(String, SampleIdentity,
         .collect()
 }
 
-// ---------------------------------------------------------------- the links in the project
-
-/// The sound set links of the last Save, kept in dawsu!'s project (`SessionSettings.sound_sets`;
-/// older builds drop the field, so the links are lost but the hits stay). Like the left-out
-/// moments, a record is staged before the `.osu` write and promoted after it, and names each
-/// placement's moment by its object's ordinal in the written file.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct Links {
-    current: Option<LinkRecord>,
-    pending: Option<LinkRecord>,
-    before: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct LinkRecord {
-    map_digest: String,
-    placements: Vec<PlacementRecord>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub(crate) struct PlacementRecord {
-    id: u64,
-    set_id: String,
-    set_digest: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    accepted_digest: Option<String>,
-    gain: i32,
-    /// The moment's object by its ordinal in the written file, and its slider node; none for a
-    /// moment with no object, found again by its time and hits.
-    object: Option<usize>,
-    node: Option<usize>,
-    time_bits: u64,
-    applied: Vec<AppliedRecord>,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct AppliedRecord {
-    member_id: String,
-    lane: String,
-    volume: i32,
-    added: bool,
-}
-
-impl Links {
-    fn for_digest(&self, digest: &str) -> Option<&LinkRecord> {
-        self.pending
-            .as_ref()
-            .filter(|record| record.map_digest == digest && self.before.as_deref() != Some(digest))
-            .or_else(|| self.current.as_ref().filter(|record| record.map_digest == digest))
-    }
-
-    /// True when no revision holds a link.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.current.iter().chain(self.pending.iter()).all(|record| record.placements.is_empty())
-    }
-
-    /// Before writing `before`'s replacement: the record for the new file waits until it is written.
-    pub(crate) fn stage(&mut self, before: &[u8], after: LinkRecord) {
-        let digest = sha256_hex(before);
-        if let Some(current) = self.for_digest(&digest) {
-            self.current = Some(current.clone());
-        }
-        self.before = Some(digest);
-        self.pending = Some(after);
-    }
-
-    /// After the write: the staged record is the current one when it names the written bytes.
-    pub(crate) fn promote(&mut self, written: &[u8]) {
-        let digest = sha256_hex(written);
-        if self.pending.as_ref().is_some_and(|pending| pending.map_digest == digest) {
-            self.current = self.pending.take();
-            self.before = None;
-        }
-    }
-
-    /// When the map bytes are unchanged there is nothing to wait for.
-    pub(crate) fn set_current(&mut self, record: LinkRecord) {
-        self.current = Some(record);
-        self.pending = None;
-        self.before = None;
-    }
-}
-
-impl LinkRecord {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.placements.is_empty()
-    }
-}
-
-fn location(place: dawsu_hitsounding::Place) -> Option<(dawsu_osu_format::LineId, Option<usize>)> {
-    use dawsu_hitsounding::Place;
-    match place {
-        Place::Circle(id) | Place::SpinnerEnd(id) => Some((id.line(), None)),
-        Place::SliderNode { object, node } => Some((object.line(), Some(node))),
-        Place::NoObject => None,
-    }
-}
-
-/// A placement whose added hits were all deleted (or whose lanes were removed) links nothing any more.
-fn placement_is_live(drawn: &dawsu_hitsounding::Hitsounds, p: &dawsu_hitsounding::sound_sets::SoundSetPlacement) -> bool {
-    let added: Vec<_> = p.applied.iter().filter(|a| a.added).collect();
-    added.is_empty() || added.iter().any(|a| drawn.moment(p.moment).has_hit(&a.lane))
-}
-
-/// How many of `drawn`'s placements still link something.
-pub(crate) fn live_placements(drawn: &dawsu_hitsounding::Hitsounds) -> usize {
-    drawn.placements().iter().filter(|p| placement_is_live(drawn, p)).count()
-}
-
 /// The record of `drawn`'s placements for `out`, the file this Save writes from `base`. In HS mode
 /// a moment with no object is bound to the circle its group became (`circles`, by group time).
 pub(crate) fn build_links(
@@ -1791,16 +1087,13 @@ pub(crate) fn restore_links(document: &mut super::Document, links: &Links) -> (V
     (kept, warning)
 }
 
-fn clock(ms: f64) -> String {
-    let rounded = ms.round().max(0.0) as u64;
-    format!("{:02}:{:02}.{:03}", rounded / 60_000, rounded % 60_000 / 1000, rounded % 1000)
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use dawsu_hitsounding::sound_sets::{Kept, SetLane, SetMember, write_dawsuset};
+    use dawsu_hitsounding::sound_sets::{Kept, SetLane, SetMember, read_dawsuset, write_dawsuset};
     use dawsu_osu_format::list_folder;
+    use dawsu_sound_sets::SnapshotRecord;
+    use dawsu_sound_sets::library::{LIBRARY_FOLDER, MAX_SET_BYTES, index_holds};
     use dawsu_test_support::Scratch;
     use std::time::{Duration, Instant};
 
@@ -2582,22 +1875,6 @@ pub(crate) mod tests {
         assert!(app.place_sound_set_file(&map, &big).unwrap_err().contains("over 96 MB"));
     }
 
-    #[test]
-    fn a_library_set_file_is_read_again_only_when_its_time_or_size_changes() {
-        let f = fixture("library-cache");
-        let path = f.scratch.path("cached.dawsuset");
-        let text = set_text("Kick", &[("drum-hitnormal.wav", 1)]);
-        std::fs::write(&path, &text).unwrap();
-        let metadata = std::fs::metadata(&path).unwrap();
-        assert_eq!(library_id(&path, &metadata).as_deref(), Some(SET_ID));
-        // Same size and time, other bytes: the cached id is used, the file is not read again.
-        std::fs::write(&path, "x".repeat(text.len())).unwrap();
-        std::fs::File::options().write(true).open(&path).unwrap().set_modified(metadata.modified().unwrap()).unwrap();
-        assert_eq!(library_id(&path, &std::fs::metadata(&path).unwrap()).as_deref(), Some(SET_ID));
-        std::fs::write(&path, "x").unwrap();
-        assert_eq!(library_id(&path, &std::fs::metadata(&path).unwrap()), None, "a changed size reads it again");
-    }
-
     // ------------------------------------------------------------ slice 2: save selection, library list
 
     /// A map whose circle at 1000 plays drum hitnormal and clap at index 2, volume 50, with both
@@ -2898,41 +2175,7 @@ Mode:0
         // A deleted file leaves the index.
         std::fs::remove_file(&broken).unwrap();
         assert_eq!(listed(&app).sets.len(), 1);
-        assert!(with_index(|index| !index.read.contains_key(&broken)));
-    }
-
-    #[test]
-    fn only_a_hard_link_the_drive_cant_make_asks_for_another_drive() {
-        let io = |step: &'static str, source: std::io::Error| dawsu_foundation::Error::Io { step, path: PathBuf::from("Kick.dawsuset"), source };
-        let drive = "This drive can't hold the library. Choose a library on an NTFS drive.";
-        let plain = "Could not save Kick to the library. Check that another program is not using it.";
-        assert_eq!(save_failure("Kick", &io("creating the file", std::io::Error::from(std::io::ErrorKind::Unsupported))), drive);
-        let invalid_function = save_failure("Kick", &io("creating the file", std::io::Error::from_raw_os_error(1)));
-        assert_eq!(invalid_function, if cfg!(windows) { drive } else { plain }, "ERROR_INVALID_FUNCTION is Windows' code");
-        for source in [
-            std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-            std::io::Error::from_raw_os_error(5),
-            std::io::Error::from_raw_os_error(112),
-            std::io::Error::from(std::io::ErrorKind::AlreadyExists),
-        ] {
-            assert_eq!(save_failure("Kick", &io("creating the file", source)), plain);
-        }
-        assert_eq!(save_failure("Kick", &io("writing the temporary file", std::io::Error::from(std::io::ErrorKind::Unsupported))), plain, "only the link step");
-    }
-
-    #[test]
-    fn a_library_file_name_is_the_old_apps_label_and_id() {
-        let id = "1c0ffee0-0000-4000-8000-000000000001";
-        for (name, file) in
-            [("CON", "CON-"), ("com1", "com1-"), ("COM\u{b9}", "COM\u{b9}-"), ("Kick.", "Kick.-"), ("Kick  ", "Kick  -"), ("a/b:c*d?", "a_b_c_d_-")]
-        {
-            assert_eq!(set_file_name(name, id), format!("{file}{id}.dawsuset"), "{name}");
-        }
-        let long_a = format!("{}a", "x".repeat(80));
-        let long_b = format!("{}b", "x".repeat(80));
-        let other = "1c0ffee0-0000-4000-8000-000000000002";
-        assert_eq!(set_file_name(&long_a, id), format!("{}-{id}.dawsuset", "x".repeat(80)), "cut to 80 characters");
-        assert_ne!(set_file_name(&long_a, id), set_file_name(&long_b, other), "two sets sharing the first 80 characters get their own files");
+        assert!(!index_holds(&broken));
     }
 
     #[test]
@@ -3630,14 +2873,6 @@ Mode:0
         assert_eq!(app.place_library_sound_set(&map, SET_ID).unwrap_err(), "Still reading the sound set library. Try again.");
         listed(&app);
         app.place_library_sound_set(&map, SET_ID).unwrap();
-    }
-
-    #[test]
-    fn a_file_with_no_modified_time_has_a_stamp_so_it_is_not_read_again_and_again() {
-        let error = || Err(std::io::Error::other("no time"));
-        assert!(stamp_of(error(), 10).is_some(), "a stamp the index can match");
-        assert_eq!(stamp_of(error(), 10), stamp_of(error(), 10));
-        assert_ne!(stamp_of(error(), 10), stamp_of(Ok(std::time::UNIX_EPOCH), 10));
     }
 
     #[test]
