@@ -676,25 +676,7 @@ pub(crate) fn decode_and_process_drum_outputs(
                     out.path = out.path.with_file_name(&new_name);
                 }
             } else {
-                let data_bytes = (stereo.len() * 2) as u32;
-                let mut wav = Vec::with_capacity(44 + data_bytes as usize);
-                wav.extend_from_slice(b"RIFF");
-                wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
-                wav.extend_from_slice(b"WAVEfmt ");
-                wav.extend_from_slice(&16u32.to_le_bytes());
-                wav.extend_from_slice(&1u16.to_le_bytes());
-                wav.extend_from_slice(&2u16.to_le_bytes());
-                wav.extend_from_slice(&sr.to_le_bytes());
-                wav.extend_from_slice(&(sr * 4).to_le_bytes());
-                wav.extend_from_slice(&4u16.to_le_bytes());
-                wav.extend_from_slice(&16u16.to_le_bytes());
-                wav.extend_from_slice(b"data");
-                wav.extend_from_slice(&data_bytes.to_le_bytes());
-                for &s in &stereo {
-                    let pcm = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
-                    wav.extend_from_slice(&pcm.to_le_bytes());
-                }
-                sample.bytes = wav;
+                sample.bytes = bounce_plan::encode_wav16_stereo(&stereo, sr);
             }
             sample.clip = Arc::new(AudioClip { samples: stereo, channels: 2, sample_rate: sr });
         }
