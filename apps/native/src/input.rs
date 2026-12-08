@@ -131,6 +131,23 @@ pub fn clipboard_chord(event: &egui::Event) -> Option<KeyChord> {
     }
 }
 
+/// The text line Copy and Cut of notes put on the system clipboard. A real window only sends
+/// Ctrl+V when the clipboard holds something (as `Paste` or `PasteImage`), so this keeps the next
+/// Ctrl+V reaching dawsu! after a copy; the notes themselves paste from dawsu!'s own clipboard.
+pub const CLIPBOARD_TEXT: &str = "dawsu! notes";
+
+/// True when this frame's events hold a Copy or Cut: egui's `Copy`/`Cut` events (a real window)
+/// or Ctrl+C / Ctrl+X key presses (Keysounds' own key handling).
+pub fn copy_or_cut_pressed(events: &[egui::Event]) -> bool {
+    events.iter().any(|e| match e {
+        egui::Event::Copy | egui::Event::Cut => true,
+        egui::Event::Key { key: egui::Key::C | egui::Key::X, pressed: true, modifiers, .. } => {
+            (modifiers.ctrl || modifiers.command) && !modifiers.shift && !modifiers.alt
+        }
+        _ => false,
+    })
+}
+
 /// Collects editor `KeyChord` presses for Hitsounds/Drums from the frame's `egui::Event` stream,
 /// handling both `Event::Key` and synthetic `Event::Cut`/`Copy`/`Paste` without double-firing
 /// when a platform emits both in the same frame.
@@ -226,6 +243,17 @@ mod tests {
         assert_eq!(chord(egui::Key::Delete, egui::Modifiers::SHIFT), Some(KeyChord::new(Key::Delete, Mods::SHIFT)));
         assert_eq!(mods(egui::Modifiers { alt: true, ctrl: true, ..Default::default() }), Mods::CTRL.union(Mods::ALT));
         assert_eq!(chord(egui::Key::Copy, egui::Modifiers::NONE), None);
+    }
+
+    #[test]
+    fn copy_or_cut_needs_the_event_or_plain_ctrl_c_or_x() {
+        let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        assert!(copy_or_cut_pressed(&[egui::Event::Copy]));
+        assert!(copy_or_cut_pressed(&[egui::Event::Cut]));
+        assert!(copy_or_cut_pressed(&[key(egui::Key::X, egui::Modifiers::CTRL)]));
+        assert!(!copy_or_cut_pressed(&[key(egui::Key::C, egui::Modifiers::NONE)]));
+        assert!(!copy_or_cut_pressed(&[key(egui::Key::C, egui::Modifiers::CTRL | egui::Modifiers::SHIFT)]));
+        assert!(!copy_or_cut_pressed(&[egui::Event::Paste("x".into())]));
     }
 
     /// R-DRUMS-COPY-PASTE: with only a picture on the system clipboard (a screenshot), a real

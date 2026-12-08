@@ -49,13 +49,8 @@ fn hits(native: &Native) -> Vec<(i64, String)> {
 fn selected(native: &Native) -> Vec<(i64, String)> {
     let doc = native.app.document().unwrap();
     let moments = doc.composer.hitsounds().moments();
-    let mut out: Vec<(i64, String)> = doc
-        .composer
-        .selected
-        .items()
-        .iter()
-        .map(|k| (moments[k.moment].time().ms().round() as i64, dawsu_application::lane_layout_key(&k.lane)))
-        .collect();
+    let mut out: Vec<(i64, String)> =
+        doc.composer.selected.items().iter().map(|k| (moments[k.moment].time().ms().round() as i64, dawsu_application::lane_layout_key(&k.lane))).collect();
     out.sort();
     out
 }
@@ -222,4 +217,84 @@ fn drums_ctrl_keys_copy_paste_cut_and_duplicate() {
     let at = playhead_to(&mut h, 5000.0);
     clipboard(&mut h, egui::Event::Paste("x".into()));
     assert_eq!(hits(h.state()), with_paste(&without, &cut, at));
+}
+
+/// The text lines this frame put on the system clipboard after `event`.
+fn copied_text(h: &mut H, event: egui::Event) -> Vec<String> {
+    h.input_mut().events.push(event);
+    h.step();
+    let out =
+        h.output().platform_output.commands.iter().filter_map(|c| if let egui::OutputCommand::CopyText(t) = c { Some(t.clone()) } else { None }).collect();
+    h.run_steps(1);
+    out
+}
+
+fn text_line() -> Vec<String> {
+    vec![crate::input::CLIPBOARD_TEXT.to_owned()]
+}
+
+/// A real window only sends Ctrl+V when the system clipboard holds something, so Copy and Cut of
+/// drum notes also put a short text line there; with nothing picked the clipboard is left alone.
+#[test]
+fn drums_copy_and_cut_put_a_text_line_on_the_system_clipboard() {
+    let (_s, mut h) = drums_mode("kittest-drums-copy-system-clipboard");
+    let pt = grid_point(&h, 2500.0, 2.0);
+    h.input_mut().events.push(egui::Event::PointerMoved(pt));
+    h.run_steps(2);
+    assert_eq!(selection_count(h.state()), 0);
+    assert!(copied_text(&mut h, egui::Event::Copy).is_empty(), "nothing picked: the system clipboard stays as it was");
+
+    marquee(&mut h);
+    let copied = selected(h.state());
+    assert!(!copied.is_empty());
+    h.input_mut().events.push(egui::Event::PointerMoved(pt));
+    h.run_steps(2);
+    assert_eq!(copied_text(&mut h, egui::Event::Copy), text_line(), "Copy");
+    // The text line comes back as `Paste(text)`: the drum notes paste, not the text.
+    let before = hits(h.state());
+    let at = playhead_to(&mut h, 5000.0);
+    clipboard(&mut h, egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
+    assert_eq!(hits(h.state()), with_paste(&before, &copied, at));
+
+    marquee(&mut h);
+    h.input_mut().events.push(egui::Event::PointerMoved(pt));
+    h.run_steps(2);
+    let ctrl_c = egui::Event::Key { key: egui::Key::C, physical_key: None, pressed: true, repeat: false, modifiers: CTRL };
+    assert_eq!(copied_text(&mut h, ctrl_c), text_line(), "Ctrl+C as a key press");
+    assert_eq!(copied_text(&mut h, egui::Event::Cut), text_line(), "Cut");
+}
+
+/// Keysounds: Copy and Cut of picked notes put the same text line on the system clipboard, and
+/// that line coming back as `Paste(text)` pastes the notes.
+#[test]
+fn keysounds_copy_and_cut_put_a_text_line_on_the_system_clipboard() {
+    let scratch = Scratch::new("kittest-keys-copy-system-clipboard");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Keys Copy (Tests) [Test].osu");
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, map_path);
+    h.get_by_label("Keysounds").click();
+    h.run_steps(3);
+    assert!(h.state().keys_mode, "Keysounds mode is on");
+    {
+        let native = h.state_mut();
+        native.roll.run(&mut native.app, crate::roll::Ask::AddTrack);
+        let tid = native.roll.track_id().expect("a keysound track");
+        native
+            .roll
+            .send(&mut native.app, serde_json::json!({ "kind": "add_note", "trackId": tid, "startMs": 1000.0, "endMs": 1200.0, "pitch": 60, "velocity": 100 }));
+    }
+    h.run_steps(2);
+    let notes = |h: &H| h.state().roll.summary.as_ref().unwrap().active().unwrap().notes.len();
+    assert_eq!(notes(&h), 1);
+    assert!(copied_text(&mut h, egui::Event::Copy).is_empty(), "nothing picked: the system clipboard stays as it was");
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(2);
+    assert_eq!(copied_text(&mut h, egui::Event::Copy), text_line(), "Copy");
+    assert_eq!(copied_text(&mut h, egui::Event::Cut), text_line(), "Cut");
+    assert_eq!(notes(&h), 0, "Cut takes the note away");
+    h.state_mut().app.seek(3000.0);
+    h.run_steps(1);
+    h.input_mut().events.push(egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
+    h.run_steps(2);
+    assert_eq!(notes(&h), 1, "the text line coming back as Paste pastes the note");
 }
