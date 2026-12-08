@@ -15,6 +15,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 // Declared here, not in lib.rs, so the Drum Map Setup files stay together (issue #129 S4).
+#[path = "drum_defaults.rs"]
+pub(crate) mod drum_defaults;
 #[path = "drum_setup_presets.rs"]
 pub(crate) mod drum_setup_presets;
 
@@ -110,6 +112,8 @@ pub struct SetupState {
     pub show_midi_columns: bool,
     /// The "Sample presets" section (issue #129).
     pub presets: drum_setup_presets::PresetsUi,
+    /// The "Drum sound defaults" window.
+    pub defaults: drum_defaults::DefaultsUi,
     /// The custom drum map (id, name) the trash button asked to remove, waiting for "Yes, remove".
     pub confirm_remove: Option<(String, String)>,
     /// "Auto-detect now" (or turning "Auto-detect on open" on) waits for "Yes, replace rows".
@@ -146,6 +150,7 @@ pub fn show_setup_window(
     drum_setup_presets::poll_import(app, drums);
     if !state.setup {
         state.setup_ui.presets.reset();
+        state.setup_ui.defaults.open = false;
         return;
     }
     if state.scanning {
@@ -177,6 +182,8 @@ pub fn show_setup_window(
     let width = 1040.0f32.min((screen.width() - 32.0).max(620.0));
     let max_height = 640.0f32.min((screen.height() - 36.0).max(400.0));
     let mut open = true;
+    // Escape or a click outside closes only the Drum sound defaults window drawn on top.
+    let defaults_open = state.setup_ui.defaults.open;
     let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", width);
     spec.radius = 10;
     spec.backdrop_alpha = 166;
@@ -203,6 +210,8 @@ pub fn show_setup_window(
             m.close();
         }
     });
+    drum_defaults::show(ctx, app, drums, &mut state.setup_ui.defaults);
+    open |= defaults_open;
     if !open {
         state.setup_ui.drag_from = None;
         state.setup_ui.confirm_remove = None;
@@ -308,6 +317,10 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                 ui.separator();
                 ui.add_space(4.0);
                 drum_setup_presets::presets_section(ui, app, drums, &mut state.setup_ui.presets);
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+                drum_defaults::open_button(ui, &mut state.setup_ui.defaults);
             });
         });
     });
