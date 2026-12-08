@@ -66,9 +66,28 @@ impl DrumView {
 
 /// A built-in drum map the user picks takes the current drum sound defaults on every row (owner
 /// 2026-12-08: the built-ins are embedded, so nothing is stored; a full override per drum). The
-/// rows only change their lane: no note moves.
-pub(super) fn take_sound_defaults(preset: &mut DrumMap, app: &Application) {
+/// rows only change their lane: no note moves. Each row's hitsound lane is shown, so a row on a
+/// custom index (`Snare 2` on `soft-hitclap2`) never shows as unassigned.
+pub(super) fn take_sound_defaults(preset: &mut DrumMap, app: &mut Application) {
     DrumFamily::apply_sound_defaults(preset, true, &DrumFamily::sound_table(app.drum_sound_choices()));
+    show_row_lanes(app, preset);
+}
+
+impl DrumView {
+    /// Shows the osu! hitsound lane of each row of this difficulty's drum map when the Drums view
+    /// is on (a reopened difficulty whose rows Apply put on lanes it never showed).
+    pub(super) fn show_active_row_lanes(&self, app: &mut Application) {
+        if let Some(preset) = self.active_map(app).cloned() {
+            show_row_lanes(app, &preset);
+        }
+    }
+}
+
+/// Makes the osu! hitsound lane each row names a shown lane (no hit added, no file written).
+fn show_row_lanes(app: &mut Application, preset: &DrumMap) {
+    for target in preset.rows.iter().filter_map(|row| row.lane.as_deref().and_then(DrumFamily::osu_lane_of_key)) {
+        app.ensure_drum_target_lane(&target);
+    }
 }
 
 /// The mapset's `.osu` files other than `current`.
@@ -147,7 +166,9 @@ mod tests {
 
         let hard = open(&mut app, &mut drums, hard);
         drums.ensure_initialized(&mut app, &hard).unwrap();
-        let hard_before = drums.active_map(&app).map(|m| m.rows.clone());
+        let hard_rows = |drums: &DrumView, app: &Application| drums.rows_even_when_off(app).map(|(map, _)| map.rows.clone()).expect("Hard has a drum map");
+        let hard_before = hard_rows(&drums, &app);
+        assert!(!hard_before.is_empty(), "Hard shows its drum rows");
         app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
         assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, false), Ok(0), "Replace off keeps the chosen Kick");
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|soft-hitwhistle"));
@@ -157,11 +178,12 @@ mod tests {
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "the session file is rewritten");
         let backups = app.project_root.as_deref().unwrap().join("backups");
         assert!(std::fs::read_dir(&backups).is_ok_and(|mut d| d.next().is_some()), "a backup first");
-        assert_eq!(drums.active_map(&app).map(|m| m.rows.clone()), hard_before, "the open difficulty keeps its drum map");
+        assert_eq!(hard_rows(&drums, &app), hard_before, "the open difficulty keeps its drum map");
 
         // Back on Insane: the cached kit shows the new row, and an edit keeps it.
         let insane = open(&mut app, &mut drums, insane);
         assert_eq!(active_lanes(&app, &drums)[0].as_deref(), Some("Skin|normal-hitnormal"), "the cached kit changed too");
+        assert_every_row_assigned(&app, &drums, "reopened Insane");
         drums.apply_action_and_sync(&mut app, &insane, DrumMapAction::SetMidiNote { row_index: 1, midi_note: Some(40) }).unwrap();
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "no stale kit writes the old row back");
     }
@@ -198,5 +220,37 @@ mod tests {
         app.reset_drum_sound_defaults();
         assert_eq!(kick_of(&mut drums, &mut app, "Kick on drum-hitnormal").as_deref(), Some("Skin|drum-hitnormal"), "nothing was stored");
         assert_eq!(hits(&app), before, "no note moved");
+    }
+
+    /// Every drum row shows on its lane: a row the defaults put on a custom index (`Snare 2` on
+    /// `soft-hitclap2`) gets that lane shown, so it never shows as unassigned.
+    fn assert_every_row_assigned(app: &Application, drums: &DrumView, what: &str) {
+        let view = drums.build_view(app, true).expect("a drum view");
+        assert!(!view.drum_view.rows.is_empty(), "{what}: rows");
+        for row in &view.drum_view.rows {
+            assert!(row.assigned && row.lane_key.is_some(), "{what}: {} is unassigned ({:?})", row.name, row.lane_key);
+        }
+    }
+
+    /// Owner 2026-12-08: every built-in drum map, picked or loaded on its own, comes with every row
+    /// on the current defaults and shown on its lane, the custom-index ones too.
+    #[test]
+    fn every_built_in_drum_map_loads_with_every_row_assigned() {
+        let scratch = Scratch::new("drum-defaults-builtin-assigned");
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let mut drums = DrumView::for_editor();
+        let map = open(&mut app, &mut drums, {
+            let path = folder.join("Test - Drums (Me) [Hard].osu");
+            std::fs::write(&path, MAP).unwrap();
+            path
+        });
+        drums.ensure_initialized(&mut app, &map).unwrap();
+        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        for (name, _) in dawsu_hitsounding::drums::BUILTIN_DRUM_MAPS {
+            drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: (*name).into() }).unwrap();
+            assert_every_row_assigned(&app, &drums, name);
+        }
     }
 }

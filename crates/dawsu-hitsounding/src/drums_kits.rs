@@ -579,6 +579,10 @@ impl DrumFamily {
     pub fn apply_sound_defaults(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
         apply_drum_sound_defaults(map, replace, table)
     }
+    /// [`osu_lane_of_key`].
+    pub fn osu_lane_of_key(key: &str) -> Option<SampleIdentity> {
+        osu_lane_of_key(key)
+    }
     /// [`apply_drum_sound_defaults_to_closed_difficulty`].
     pub fn apply_sound_defaults_to_closed_difficulty(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
         apply_drum_sound_defaults_to_closed_difficulty(map, replace, table)

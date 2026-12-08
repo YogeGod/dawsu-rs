@@ -277,6 +277,7 @@ impl DrumView {
                 preset.audio = Vec::new();
                 self.per_diff.insert(path, Kit { preset, enabled: true, auto_detected: false });
             }
+            self.show_active_row_lanes(app);
             self.sync_app(app);
             self.bump_revision();
             return true;
@@ -390,7 +391,7 @@ impl DrumView {
         Ok(BuiltKitSummary { source, kit_name, row_count })
     }
 
-    pub fn load_builtin(&mut self, app: &Application, expected_map: &Path, name: &str) -> Result<(), String> {
+    pub fn load_builtin(&mut self, app: &mut Application, expected_map: &Path, name: &str) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         let mut preset = read_and_bind_builtin(name, &visible_lanes(app))?;
         defaults::take_sound_defaults(&mut preset, app);
@@ -411,7 +412,7 @@ impl DrumView {
         Ok(())
     }
 
-    pub fn set_auto_detect(&mut self, app: &Application, expected_map: &Path, on: bool) -> Result<(), String> {
+    pub fn set_auto_detect(&mut self, app: &mut Application, expected_map: &Path, on: bool) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
         self.auto_detect = on;
         if on {
