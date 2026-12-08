@@ -307,6 +307,33 @@ impl crate::Application {
     }
 }
 
+/// Encodes interleaved stereo `f32` audio as a 16-bit PCM WAV file (samples clamped to `-1..=1`).
+pub fn encode_wav16_stereo(stereo: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_bytes = (stereo.len() * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data_bytes.to_le_bytes());
+    for &s in stereo {
+        let pcm = (s.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        wav.extend_from_slice(&pcm.to_le_bytes());
+    }
+    wav
+}
+
+// Declared here, not in lib.rs, so the VST3 kit pack maker sits next to the bounce it shares.
+#[path = "vst3_pack.rs"]
+pub mod vst3_pack;
+
 #[cfg(test)]
 mod tests {
     use super::*;
