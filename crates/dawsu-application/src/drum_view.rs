@@ -392,8 +392,8 @@ impl DrumView {
 
     pub fn load_builtin(&mut self, app: &Application, expected_map: &Path, name: &str) -> Result<(), String> {
         let folder = current_mapset(app, expected_map)?.to_path_buf();
-        let lanes = visible_lanes(app);
-        let preset = read_and_bind_builtin(name, &lanes)?;
+        let mut preset = read_and_bind_builtin(name, &visible_lanes(app))?;
+        defaults::take_sound_defaults(&mut preset, app);
         self.per_diff.remove(expected_map);
         self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
         self.bump_revision();

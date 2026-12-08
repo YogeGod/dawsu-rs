@@ -64,6 +64,13 @@ impl DrumView {
     }
 }
 
+/// A built-in drum map the user picks takes the current drum sound defaults on every row (owner
+/// 2026-12-08: the built-ins are embedded, so nothing is stored; a full override per drum). The
+/// rows only change their lane: no note moves.
+pub(super) fn take_sound_defaults(preset: &mut DrumMap, app: &Application) {
+    DrumFamily::apply_sound_defaults(preset, true, &DrumFamily::sound_table(app.drum_sound_choices()));
+}
+
 /// The mapset's `.osu` files other than `current`.
 fn other_difficulties(folder: &Path, current: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
@@ -157,5 +164,39 @@ mod tests {
         assert_eq!(active_lanes(&app, &drums)[0].as_deref(), Some("Skin|normal-hitnormal"), "the cached kit changed too");
         drums.apply_action_and_sync(&mut app, &insane, DrumMapAction::SetMidiNote { row_index: 1, midi_note: Some(40) }).unwrap();
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "no stale kit writes the old row back");
+    }
+
+    /// Owner 2026-12-08: a picked built-in drum map takes the current defaults on every row, so
+    /// "Kick on normal-hitnormal" and "Kick on drum-hitnormal" load the same Kick. No note moves.
+    #[test]
+    fn a_picked_built_in_drum_map_takes_the_current_defaults() {
+        let scratch = Scratch::new("drum-defaults-builtin");
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let mut drums = DrumView::for_editor();
+        let map = open(&mut app, &mut drums, {
+            let path = folder.join("Test - Drums (Me) [Hard].osu");
+            std::fs::write(&path, MAP).unwrap();
+            path
+        });
+        drums.ensure_initialized(&mut app, &map).unwrap();
+        let hits = |app: &Application| {
+            app.document().unwrap().composer.hitsounds().moments().iter().map(|m| m.hits().cloned().collect::<Vec<_>>()).collect::<Vec<_>>()
+        };
+        let before = hits(&app);
+        let kick_of = |drums: &mut DrumView, app: &mut Application, name: &str| {
+            drums.apply_action_and_sync(app, &map, DrumMapAction::LoadBuiltin { name: name.into() }).unwrap();
+            let rows = &drums.active_map(app).unwrap().rows;
+            rows.iter().find(|r| r.name == "Kick").and_then(|r| r.lane.clone())
+        };
+        assert_eq!(kick_of(&mut drums, &mut app, "Kick on normal-hitnormal").as_deref(), Some("Skin|drum-hitnormal"), "the dawsu! Kick default");
+        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        for name in ["Kick on drum-hitnormal", "Kick on normal-hitnormal"] {
+            assert_eq!(kick_of(&mut drums, &mut app, name).as_deref(), Some("Skin|normal-hitnormal"), "{name}");
+        }
+        app.reset_drum_sound_defaults();
+        assert_eq!(kick_of(&mut drums, &mut app, "Kick on drum-hitnormal").as_deref(), Some("Skin|drum-hitnormal"), "nothing was stored");
+        assert_eq!(hits(&app), before, "no note moved");
     }
 }
