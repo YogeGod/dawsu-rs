@@ -53,8 +53,9 @@ Before starting tracks:
   outside the ownership only give a warning (ownership drift).
 
 After tracks:
-- The full gate run happens once, at the orchestrator, after merging: `ravenseat gates --full`. A batch push needs it green
-  in the main checkout, on the base tip, with no uncommitted changes (the gate evidence `ravenseat push-check` reads).
+- `ravenseat merge` runs only the quick gates on the base. The full gate run (`ravenseat gates --full`) happens at the
+  orchestrator before a batch push: the push needs it green in the main checkout, on the base tip, with no uncommitted
+  changes (the gate evidence `ravenseat push-check` reads). D and D+ tracks also run it in their own worktree.
 - A track's own gate runs are informational; `ravenseat receive` reruns the quick gates on the delivered tip (`gate_check`).
 - Merging is done with `scripts/orchestrator/merge-track.mjs` (through `ravenseat merge`).
 
@@ -130,7 +131,7 @@ names the file, so the owner can add it to the task.
 - Commit only on your own branch with `git commit -- <files>` (new files: `git add` first), in strict `&&` chains
   (Windows PowerShell 5.1 has no `&&` and the guard cannot read `if ($?)`: there, one command per call), after searching for
   conflict markers.
-- NEVER push, merge your branch into the base branch, deploy, run a dev server or open a preview.
+- NEVER push, merge your branch into the base branch, deploy, run a dev server, open a preview or post on GitHub.
 - Stop only processes you started yourself, with the pid you got. NEVER kill by pattern (`taskkill /IM`, `pkill`,
   command line filters): other tracks run the same scripts.
 
@@ -177,6 +178,7 @@ Before writing a helper, rule or draw routine, search the codebase (`grep -rn` o
 extend an existing one rather than writing a second copy; when two call sites need it, move it into one shared function.
 When you set or reuse UI-visible state (status text, a pref, a mode flag), grep its other writers and screens: no later
 write may hide your value, and each screen that uses it shows its toggle and indicator.
+Fake secrets in tests start with `fake-` (or `secretScan.testPrefix`), only under test folders; a fake JWT also has it in its payload (`sub`: `fake-user`).
 <!-- /class -->
 
 **Gates** (`ravenseat gates`; NEVER write your own check script; one line per gate, and `--log` writes the full
