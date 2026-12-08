@@ -235,7 +235,7 @@ mod tests {
         let image = egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::BLACK)));
         let paste = KeyChord::new(Key::V, Mods::CTRL);
         assert_eq!(clipboard_chord(&image), Some(paste));
-        assert_eq!(collect_editor_chords(&[image.clone()], false, false, false, false, &[]), vec![paste]);
+        assert_eq!(collect_editor_chords(std::slice::from_ref(&image), false, false, false, false, &[]), vec![paste]);
         assert_eq!(collect_editor_chords(&[image.clone(), egui::Event::Paste("x".into())], false, false, false, false, &[]), vec![paste], "one paste");
         assert!(collect_editor_chords(&[image], true, false, false, false, &[]).is_empty(), "a window over the lanes keeps it");
     }
