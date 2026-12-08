@@ -1,0 +1,64 @@
+[
+  {
+    "id": "R-ARCH-SOUND-SETS",
+    "title": "Move sound sets into their own crate (dawsu-sound-sets)",
+    "description": "Sound sets live in a 1,685-line file inside the coordinator crate. AGENTS.md already approves moving them into their own crate. No behaviour change.",
+    "domain": "architecture",
+    "class": "K",
+    "mission": "Extract the sound-set domain from crates/dawsu-application/src/sound_sets.rs into a new crate crates/dawsu-sound-sets (pre-approved in AGENTS.md, 'Crate boundaries & extraction'). Move the self-contained parts: the .dawsuset file model, reading and validation, the copy-samples-as-one-snapshot plan, and hit placement maths. Keep in dawsu-application only the thin glue that touches Application state, undo, pending files and view_revision. The new crate may depend on dawsu-foundation, dawsu-osu-format and dawsu-hitsounding only, plus serde/serde_json; it must not depend on dawsu-application or any UI toolkit. Add crates/dawsu-sound-sets/AGENTS.md and tests/architecture.rs, add the crate to the workspace members and to the boundary list and source roots in crates/dawsu-application/tests/architecture.rs, and lower the sound_sets.rs entry in LEGACY_MAX_NON_TEST_LOC (remove it if the file ends under 800 non-test LOC). Every new file stays under 800 non-test LOC. No behaviour change: move tests with the code, never delete or weaken a test, keep persisted files written through dawsu_foundation::safe_write. Verify: cargo nextest run -p dawsu-sound-sets -p dawsu-application; cargo clippy --workspace --all-targets -- -D warnings; cargo check --workspace --no-default-features; then node tools/verify-handoff.mjs --auto.",
+    "value": 6,
+    "content_min": 120,
+    "depends_on": [],
+    "waiting_on": [],
+    "owned_files": [
+      "crates/dawsu-sound-sets/**",
+      "crates/dawsu-application/src/sound_sets.rs",
+      "crates/dawsu-application/Cargo.toml",
+      "crates/dawsu-application/tests/architecture.rs",
+      "Cargo.toml",
+      "Cargo.lock"
+    ],
+    "source": "architecture review 2026-12-08, finding 4"
+  },
+  {
+    "id": "R-ARCH-SAMPLE-ANALYSIS",
+    "title": "Move the sample analysis engines out of the coordinator crate",
+    "description": "The drum sample classifier, sample fingerprinting and the spectrum analyser are whole engines sitting in the coordinator crate. Move them to one new sample-analysis crate. No behaviour change.",
+    "domain": "architecture",
+    "class": "K",
+    "mission": "Create a new crate crates/dawsu-sample-analysis and move three self-contained engines into it from crates/dawsu-application/src: drum_classify.rs (acoustic and filename drum classifier), sample_fingerprint.rs (fingerprints, .dawsufp cache, tags, similarity ranking) and spectrum.rs (FFT spectrum and pitch analyser). Boundary rationale to record in the new crate's AGENTS.md: these are pure analysis engines with no session state, which crates/dawsu-application/AGENTS.md says must not be built in the orchestrator. The new crate may depend on dawsu-foundation (and dawsu-audio only if decoding is really needed), plus serde/serde_json; never on dawsu-application or a UI toolkit. dawsu-application keeps the callers: job wiring, caches tied to Application state, view_revision bumps. Re-export from dawsu-application any type that apps/native already uses so the UI needs no change. Add tests/architecture.rs to the new crate, add it to the workspace members and to the boundary list and source roots in crates/dawsu-application/tests/architecture.rs. Split any moved file that is over 800 non-test LOC. No behaviour change: move tests with the code, never delete or weaken a test, keep cache files written through dawsu_foundation::safe_write, nothing here may place hits (osu! RC). Verify: cargo nextest run -p dawsu-sample-analysis -p dawsu-application -p dawsu-native; cargo clippy --workspace --all-targets -- -D warnings; then node tools/verify-handoff.mjs --auto.",
+    "value": 5,
+    "content_min": 150,
+    "depends_on": ["R-ARCH-SOUND-SETS"],
+    "waiting_on": [],
+    "owned_files": [
+      "crates/dawsu-sample-analysis/**",
+      "crates/dawsu-application/src/drum_classify.rs",
+      "crates/dawsu-application/src/sample_fingerprint.rs",
+      "crates/dawsu-application/src/spectrum.rs",
+      "crates/dawsu-application/Cargo.toml",
+      "crates/dawsu-application/tests/architecture.rs",
+      "Cargo.toml",
+      "Cargo.lock"
+    ],
+    "source": "architecture review 2026-12-08, finding 1"
+  },
+  {
+    "id": "R-ARCH-SAVE-IO-SPLIT",
+    "title": "Split the 3,300-line save file into focused parts",
+    "description": "app_save_io.rs is the largest file in the project and handles saving, the riskiest area for a mapper's files. Split it into smaller files inside the same crate. No behaviour change.",
+    "domain": "architecture",
+    "class": "K",
+    "mission": "Split crates/dawsu-application/src/app_save_io.rs (about 3,300 non-test LOC, legacy ceiling 3296) into focused submodules under crates/dawsu-application/src/app_save_io/, each under 800 non-test LOC (target 600). First read the file and group it by responsibility (for example: open/load, save planning, writing and backups, sibling-difficulty reservations and stale-sample cleanup, export hand-off); name the modules after what you find, not after this list. This is a move-only refactor inside dawsu-application: no new crate, no signature changes visible to apps/native, no behaviour change. Guardrails that must still hold after the split: untouched .osu lines stay byte-identical on Save; opening a mapset never edits its files; all persisted writes go through dawsu_foundation::safe_write; stale-sample cleanup aborts whenever sibling-diff reservations fail; in-flight flags keep their drop guards. Lower the app_save_io.rs entry in LEGACY_MAX_NON_TEST_LOC in crates/dawsu-application/tests/architecture.rs to the new size, or remove it if under 800. Never delete or weaken a test; move tests with the code they cover. Verify: cargo nextest run -p dawsu-application; the save-pack and copy-snapshot fixtures stay byte-identical; cargo clippy --workspace --all-targets -- -D warnings; then node tools/verify-handoff.mjs --auto. UI/workflow is untouched, but because this is the save path, also list in the report a manual open/edit/save check on a copied map for the owner.",
+    "value": 7,
+    "content_min": 180,
+    "depends_on": ["R-ARCH-SAMPLE-ANALYSIS"],
+    "waiting_on": [],
+    "owned_files": [
+      "crates/dawsu-application/src/app_save_io.rs",
+      "crates/dawsu-application/src/app_save_io/**",
+      "crates/dawsu-application/tests/architecture.rs"
+    ],
+    "source": "architecture review 2026-12-08, finding 3"
+  }
+]
