@@ -78,8 +78,11 @@ impl Vst3Manager {
     /// reach them). The cache learns the scan's answers on a worker (it reads file times).
     pub(super) fn merge_full_scan(&mut self, report: &Vst3ScanReport) {
         let dirs = &self.search_dirs;
-        let mut list: Vec<Vst3PluginInfo> =
-            self.scanned_plugins.iter().filter(|p| !report.discovered_paths.contains(&p.path) && !dirs.iter().any(|d| p.path.starts_with(d))).cloned().collect();
+        // A plug-in the scan skipped or blocked (a slow first scan past its 10 s, say) keeps
+        // the classes a hand pick read for it.
+        let not_read = |path: &PathBuf| report.skipped.iter().chain(&report.blocked).any(|s| &s.path == path);
+        let unreached = |path: &PathBuf| !report.discovered_paths.contains(path) && !dirs.iter().any(|d| path.starts_with(d));
+        let mut list: Vec<Vst3PluginInfo> = self.scanned_plugins.iter().filter(|p| unreached(&p.path) || not_read(&p.path)).cloned().collect();
         merge_plugins(&mut list, report.plugins.clone());
         self.scanned_plugins = list;
 
@@ -126,6 +129,8 @@ impl Application {
     /// only that plug-in is scanned, and an unchanged one comes from the cache. The library
     /// scan is not needed. A plug-in the folder scan blocked is tried again, since the user chose it.
     pub fn spawn_vst3_pick(&mut self, picked: &Path, for_: Vst3PickFor) -> Result<(), String> {
+        // A finished read whose picker is no longer drawn must not block this one.
+        self.drain_vst3_pick();
         if self.vst3.pick.running.is_some() {
             return Err("Wait for the VST3 being read to finish.".into());
         }
@@ -150,6 +155,12 @@ impl Application {
 
     /// Takes `for_`'s finished pick. Whoever polls first adds the plug-in to the list.
     pub fn poll_vst3_pick(&mut self, for_: Vst3PickFor) -> Option<Vst3PickDone> {
+        self.drain_vst3_pick();
+        if self.vst3.pick.done.as_ref().is_some_and(|d| d.for_ == for_) { self.vst3.pick.done.take() } else { None }
+    }
+
+    /// Moves a finished read into the answer slot and adds its plug-ins to the list.
+    fn drain_vst3_pick(&mut self) {
         let finished = match self.vst3.pick.running.as_ref() {
             Some((_, _, recv)) => match recv.try_recv() {
                 Ok(msg) => Some(msg),
@@ -167,7 +178,6 @@ impl Application {
             self.vst3.pick.done = Some(Vst3PickDone { path, for_: owner, result });
             self.bump_view_revision();
         }
-        if self.vst3.pick.done.as_ref().is_some_and(|d| d.for_ == for_) { self.vst3.pick.done.take() } else { None }
     }
 }
 
@@ -251,5 +261,28 @@ mod tests {
         let mut names: Vec<&str> = manager.scanned_plugins().iter().map(|p| p.name.as_str()).collect();
         names.sort_unstable();
         assert_eq!(names, ["Inside", "Outside"]);
+    }
+
+    #[test]
+    fn a_full_scan_that_blocks_a_picked_plugin_in_the_library_keeps_it_listed() {
+        let scratch = Scratch::new("vst3-pick-blocked-in-library");
+        let library = scratch.path("library");
+        let slow = moduleinfo_bundle(&library, "Slow Sampler");
+        let blacklist_file = scratch.path("data").join("vst3-blacklist.json");
+        let mut blacklist = super::super::Vst3Blacklist::default();
+        blacklist.record_failure(&slow, "Plugin scan timed out after 10 seconds.".into());
+        blacklist.save(&blacklist_file).unwrap();
+        let mut manager = Vst3Manager::with_search_dirs(vec![library]).with_host_executable(scratch.path("missing-host.exe")).with_blacklist_path(&blacklist_file);
+        manager.scanned_plugins.push(Vst3PluginInfo {
+            path: slow.clone(),
+            uid: "X".into(),
+            name: "Slow Sampler".into(),
+            vendor: String::new(),
+            is_instrument: true,
+            is_effect: false,
+        });
+        let report = manager.scan_plugins().unwrap();
+        assert_eq!(report.blocked.len(), 1);
+        assert_eq!(manager.scanned_plugins().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Slow Sampler"]);
     }
 }

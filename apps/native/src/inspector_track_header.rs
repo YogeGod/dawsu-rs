@@ -343,6 +343,12 @@ impl KsPick {
                 Err(error) => app.set_error(Some(format!("Load VST3 {name}: {error}"))),
             }
         }
+        // The answer went to another picker's newer read: stop showing "Reading…".
+        if let Some((track_id, _)) = &self.reading
+            && app.vst3_pick_running(Vst3PickFor::KeysoundTrack(*track_id)).is_none()
+        {
+            self.reading = None;
+        }
         if self.loading.is_some()
             && let Some(result) = app.poll_keysounds_vst3_load()
         {
