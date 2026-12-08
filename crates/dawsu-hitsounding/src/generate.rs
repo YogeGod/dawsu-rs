@@ -10,11 +10,12 @@
 use crate::compile::{Compiled, Placement, SaveProblem, compile, mix_problem};
 use crate::copy::set_moment;
 use crate::decompile::{Decompiled, decompile};
-use crate::lazer::control_points::offset_for;
+use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, SamplePointData, offset_for};
 use crate::model::{Hitsounds, MomentId};
-use crate::rules::saved_volume;
+use crate::rules::{self, Answer, Kind, PartKind, saved_volume};
 use dawsu_foundation::SampleIdentity;
-use dawsu_osu_format::OsuFile;
+use dawsu_osu_format::number::try_parse_int;
+use dawsu_osu_format::{HitSample, OsuFile};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The Version a generated hitsound difficulty gets (old app `HitsoundDiff.Version`).
@@ -152,6 +153,145 @@ pub fn new_hitsound_diff(source: &OsuFile, source_file_name: &str, version: &str
 /// it needs no mix or other new sample file, and it places no hit the source does not have.
 pub fn hitsound_diff_like_source(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
     plan_named(source, source_file_name, version, folder, renamed_copy)
+}
+
+/// Plans Generate hitsound difficulty: the source with only its hit objects replaced, by one hit
+/// circle at the playfield centre (256,192, no new combo) per moment the source plays. A circle
+/// keeps its time and hit sample text; each slider edge (head, repeats, tail) becomes a circle at
+/// the edge time with that edge's edgeSound and edgeSet (or the slider's own sound and banks); a
+/// spinner becomes a circle at its end time with its sound and hit sample. Timing points and every
+/// other line are kept byte for byte, so the circles use the source's sample files and no mix or
+/// other sample file is needed. Slider body sounds (slide, whistle) and ticks have no circle form
+/// and are left out; no hit the source does not play is added. Times are written as whole
+/// milliseconds, rounded half to even with the format-version offset taken off (as [`generate`]).
+pub fn hitsound_diff_circles(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
+    plan_named(source, source_file_name, version, folder, circles_copy)
+}
+
+/// Whether a generated hitsound diff plays every moment of `source` with the exact same hits and
+/// volumes, at the same time (exact for whole-ms moments, or one of the two bracketing whole ms
+/// when a fractional slider edge or spinner end was placed as an integer-ms circle).
+pub fn plays_like_source(planned: &Hitsounds, planned_version: Option<u32>, source: &Hitsounds, source_version: Option<u32>) -> bool {
+    let extract = |hits: &Hitsounds, version: Option<u32>| -> Vec<(Vec<(SampleIdentity, i32)>, f64)> {
+        let offset = offset_for(version);
+        let mut out: Vec<(Vec<(SampleIdentity, i32)>, f64)> = hits
+            .moments()
+            .iter()
+            .map(|m| {
+                let mut layers: Vec<(SampleIdentity, i32)> = m.hits().map(|h| (h.clone(), m.hit_volume(h))).collect();
+                layers.sort();
+                (layers, m.time().ms() - offset)
+            })
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        out
+    };
+    let p = extract(planned, planned_version);
+    let s = extract(source, source_version);
+    p.len() == s.len() && p.iter().zip(&s).all(|((pl, pt), (sl, st))| pl == sl && *pt >= st.floor() && *pt <= st.ceil())
+}
+
+/// The source with its hit objects replaced by centred circles (see [`hitsound_diff_circles`]).
+fn circles_copy(source: &OsuFile, version: &str) -> OsuFile {
+    let mut file = empty_copy(source, version);
+    file.append_hit_objects(&circle_lines(source));
+    file
+}
+
+/// One centred circle line per moment the source's objects play, sorted by time (ties in the
+/// source's order, so two objects at one time keep both circles).
+fn circle_lines(source: &OsuFile) -> Vec<String> {
+    let Answer::Objects(answers) = rules::answer(source, &[]) else { return Vec::new() };
+    let raw: BTreeMap<_, _> = source.hit_objects().into_iter().map(|o| (o.line(), o)).collect();
+    let cp = ControlPoints::from_file(source);
+    let offset = offset_for(source.format_version());
+    let same_sample = |a: Option<&SamplePointData>, b: Option<&SamplePointData>| match (a, b) {
+        (Some(x), Some(y)) => x.bank == y.bank && x.volume == y.volume && x.custom_sample_bank == y.custom_sample_bank,
+        (None, None) => true,
+        _ => false,
+    };
+    // Whole-ms file time: prefer half-to-even rounding, unless that crosses a timing point that
+    // changes the sample set/index/volume (e.g. a +6 ms restore green line after a slider edge);
+    // in that case keep the bracketing integer ms (`floor` or `ceil`) on the source's side.
+    let file_time = |ms: f64, lookup_time: f64| -> i64 {
+        let raw_t = ms - offset;
+        let rounded = raw_t.round_ties_even() as i64;
+        let want = cp.sample_point_at(lookup_time);
+        for candidate in [rounded, raw_t.floor() as i64, raw_t.ceil() as i64] {
+            if same_sample(cp.sample_point_at(candidate as f64 + offset + CONTROL_POINT_LENIENCY), want) {
+                return candidate;
+            }
+        }
+        rounded
+    };
+    let mut circles: Vec<(f64, String)> = Vec::new();
+    for a in &answers {
+        let Some(o) = raw.get(&a.line) else { continue };
+        match a.kind {
+            Kind::Circle => {
+                // Keep the time text and the hit sample as written; only place and type change.
+                let text = source.line_text(o.line()).filter(|t| t.split(',').count() > 4).map(|t| {
+                    let mut fields: Vec<&str> = t.split(',').collect();
+                    fields[0] = "256";
+                    fields[1] = "192";
+                    fields[3] = "1";
+                    fields.join(",")
+                });
+                let text = text.unwrap_or_else(|| circle(file_time(a.start_time, a.lookup_time), o.hitsound(), &sample_text(o.hit_sample())));
+                circles.push((o.time(), text));
+            }
+            Kind::Spinner => {
+                let end = file_time(a.end_time.unwrap_or(a.start_time), a.lookup_time);
+                circles.push((end as f64, circle(end, o.hitsound(), &sample_text(o.hit_sample()))));
+            }
+            Kind::Slider => {
+                let (Some(s), Some(fields)) = (&a.slider, o.slider()) else { continue };
+                // The slider's own hit sample: lazer reads only its banks.
+                let banks = o.hit_sample().map_or((0, 0), |h| (h.normal_set, h.addition_set));
+                let edge = |raw_node: usize, lookup_node: usize, ms: f64| {
+                    let sound = fields.edge_sounds.as_ref().and_then(|e| e.get(raw_node)).map_or(o.hitsound(), |e| try_parse_int(e));
+                    let sample = match fields.edge_sets.as_ref().and_then(|e| e.get(raw_node)).and_then(Option::as_ref) {
+                        Some(set) => sample_text(Some(set)),
+                        None => format!("{}:{}:0:0:", banks.0, banks.1),
+                    };
+                    let lookup = s.node_lookup_times.get(lookup_node).copied().unwrap_or(ms + CONTROL_POINT_LENIENCY);
+                    let t = file_time(ms, lookup);
+                    (t as f64, circle(t, sound, &sample))
+                };
+                let mut node = 0;
+                let mut tail = a.end_time.unwrap_or(a.start_time);
+                for p in &s.parts {
+                    match p.kind {
+                        PartKind::Head => circles.push(edge(0, 0, p.time)),
+                        PartKind::Repeat => {
+                            node += 1;
+                            circles.push(edge(node, node, p.time));
+                        }
+                        PartKind::Tick => {}
+                        PartKind::Tail => tail = p.time,
+                    }
+                }
+                // Zero-length multi-repeat sliders drop repeats in lazer and keep the last raw node as tail.
+                let raw_tail_node = fields.slides.saturating_sub(1).max(0) as usize + 1;
+                circles.push(edge(raw_tail_node, s.repeat_count + 1, tail));
+            }
+        }
+    }
+    // A stable sort: objects at one time keep the source's order.
+    circles.sort_by(|a, b| a.0.total_cmp(&b.0));
+    circles.into_iter().map(|c| c.1).collect()
+}
+
+fn circle(time: i64, sound: i32, sample: &str) -> String {
+    format!("256,192,{time},1,{sound},{sample}")
+}
+
+/// `normal:addition:index:volume:filename`, as a circle reads it in full.
+fn sample_text(sample: Option<&HitSample>) -> String {
+    match sample {
+        Some(s) => format!("{}:{}:{}:{}:{}", s.normal_set, s.addition_set, s.index, s.volume, s.filename.as_deref().unwrap_or("")),
+        None => "0:0:0:0:".to_string(),
+    }
 }
 
 /// The name checks New hitsound diff and the copy of the source share; `make` builds the file.

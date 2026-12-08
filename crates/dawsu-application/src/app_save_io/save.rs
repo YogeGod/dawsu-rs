@@ -323,9 +323,9 @@ impl Application {
         });
     }
 
-    /// Map › Generate hitsound difficulty: writes a `[Hitsounds]` copy of the open difficulty's
-    /// saved file (no mixes, no other sample files, no review) and opens it. Unsaved edits are
-    /// refused with an error: save first.
+    /// Map › Generate hitsound difficulty: writes a `[Hitsounds]` difficulty of centred hit
+    /// circles that plays like the open difficulty's saved file (no mixes, no other sample files,
+    /// no review) and opens it. Unsaved edits are refused with an error: save first.
     pub fn generate_hitsound_diff(&mut self) {
         match self.create_hitsound_diff_from_current() {
             Ok(created) => self.request_open(created),

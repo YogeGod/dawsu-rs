@@ -651,7 +651,7 @@ mod review_tests {
             let source = folder.join(SOURCE);
             let source_bytes = std::fs::read(&source).unwrap();
             let before = names(&folder);
-            let mut app = Application::with_data_root(scratch.path("data"));
+            let mut app = Application::headless_with_projects(scratch.path("data"));
             app.request_open(source.clone());
             settle(&mut app);
 
@@ -674,7 +674,7 @@ mod review_tests {
         fn unsaved_edits_ask_to_save_first() {
             let scratch = dawsu_test_support::Scratch::new("native-generate-unsaved");
             let folder = ranked_copy(&scratch);
-            let mut app = Application::with_data_root(scratch.path("data"));
+            let mut app = Application::headless_with_projects(scratch.path("data"));
             app.request_open(folder.join(SOURCE));
             settle(&mut app);
             assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");

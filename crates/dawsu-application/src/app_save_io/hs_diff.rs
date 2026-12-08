@@ -132,11 +132,12 @@ impl Application {
         Ok(canonical_target)
     }
 
-    /// Generates a standalone `[Hitsounds]` (or `[Hitsounds N]`) difficulty that plays exactly
-    /// like the open difficulty's saved file: its timing points and hit objects are kept byte for
-    /// byte, so it uses the sample files the source already uses and no mix or other sample file
-    /// is written. Unsaved edits are refused (save first), and the open difficulty stays
-    /// untouched on disk.
+    /// Generates a standalone `[Hitsounds]` (or `[Hitsounds N]`) difficulty that plays like the
+    /// open difficulty's saved file: hit circles only, at the playfield centre, one per moment the
+    /// source plays (slider edges and spinner ends included, slider body sounds left out), with
+    /// the source's timing points kept byte for byte. It uses the sample files the source already
+    /// uses and no mix or other sample file is written. Unsaved edits are refused (save first),
+    /// and the open difficulty stays untouched on disk.
     pub fn create_hitsound_diff_from_current(&self) -> Result<PathBuf, String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before creating a Hitsounds diff.".into());
@@ -168,7 +169,7 @@ impl Application {
                 } else {
                     format!("{} {n}", dawsu_hitsounding::generate::HITSOUNDS_VERSION)
                 };
-                match dawsu_hitsounding::generate::hitsound_diff_like_source(&source_file, source_name, &version, &sibling_entries) {
+                match dawsu_hitsounding::generate::hitsound_diff_circles(&source_file, source_name, &version, &sibling_entries) {
                     dawsu_hitsounding::generate::NewDiff::Planned { file, file_name } => Some((file, file_name)),
                     _ => None,
                 }
@@ -177,11 +178,13 @@ impl Application {
 
         // Check before writing: the new diff must play every moment of the source the same way.
         let folder_files = pending::sample_folder(folder);
-        let played = |file: &dawsu_osu_format::OsuFile| match dawsu_hitsounding::decompile(file, &folder_files, &|| false, &mut |_, _| {}) {
-            dawsu_hitsounding::Decompiled::Done(hits) => Ok(hits.moments().to_vec()),
+        let decompile_std = |file: &dawsu_osu_format::OsuFile| match dawsu_hitsounding::decompile(file, &folder_files, &|| false, &mut |_, _| {}) {
+            dawsu_hitsounding::Decompiled::Done(hits) => Ok(hits),
             _ => Err("Choose an osu!standard difficulty to generate a Hitsounds diff from.".to_string()),
         };
-        if played(&planned)? != played(&source_file)? {
+        let planned_hits = decompile_std(&planned)?;
+        let source_hits = decompile_std(&source_file)?;
+        if !dawsu_hitsounding::generate::plays_like_source(&planned_hits, planned.format_version(), &source_hits, source_file.format_version()) {
             return Err("The Hitsounds diff would not play like the source difficulty. No files were written.".into());
         }
 
@@ -248,14 +251,18 @@ mod tests {
         let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&file, folder_files, &|| false, &mut |_, _| {}) else {
             panic!("decompile failed for {}", path.display());
         };
-        hits.moments()
+        let mut played: Vec<(i64, Vec<(String, i32)>)> = hits
+            .moments()
             .iter()
             .map(|m| {
                 let mut layers: Vec<(String, i32)> = m.hits().map(|h| (format!("{h:?}"), m.hit_volume(h))).collect();
                 layers.sort();
                 ((m.time().ms() * 1000.0).round() as i64, layers)
             })
-            .collect()
+            .collect();
+        // In time order, whichever object plays a moment.
+        played.sort();
+        played
     }
 
     #[test]
@@ -284,11 +291,86 @@ mod tests {
         assert_eq!(file.value("Metadata", "Version").as_deref(), Some("Hitsounds"));
         assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"));
 
-        // Opened in the app, it is a Hitsounds diff with the source's moments.
+        assert_centred_circles_only(&file);
+
+        // Opened in the app, it is a Hitsounds diff that plays the source's moments.
         open(&mut app, created);
         let doc = app.document().unwrap();
         assert!(doc.hs_mode);
-        assert!(doc.composer.hitsounds().moments() == source_moments.as_slice(), "the editor reads the same moments");
+        let editor = |moments: &[dawsu_hitsounding::model::Moment]| {
+            let mut out: Vec<(i64, Vec<(String, i32)>)> = moments
+                .iter()
+                .map(|m| {
+                    let mut layers: Vec<(String, i32)> = m.hits().map(|h| (format!("{h:?}"), m.hit_volume(h))).collect();
+                    layers.sort();
+                    (m.time().ms().round() as i64, layers)
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        assert_eq!(editor(doc.composer.hitsounds().moments()), editor(&source_moments), "the editor reads the same moments");
+    }
+
+    /// Every hit object is a hit circle (type 1, no new combo) at the playfield centre.
+    fn assert_centred_circles_only(file: &dawsu_osu_format::OsuFile) {
+        let objects = file.hit_objects();
+        assert!(!objects.is_empty());
+        for o in &objects {
+            let text = file.line_text(o.line()).unwrap();
+            assert!(matches!(o.kind(), dawsu_osu_format::ObjectKind::Circle), "only circles: {text}");
+            assert_eq!((o.x(), o.y(), o.type_bits()), (256.0, 192.0, 1), "a centred circle, no new combo: {text}");
+        }
+        let times: Vec<f64> = objects.iter().map(|o| o.time()).collect();
+        assert!(times.windows(2).all(|w| w[0] <= w[1]), "circles are in time order: {times:?}");
+    }
+
+    const SLIDERS: &str = "osu file format v14\r\n\r\n[General]\r\nAudioFilename: audio.mp3\r\nSampleSet: Soft\r\nMode: 0\r\n\r\n\
+[Metadata]\r\nTitle:Song\r\nArtist:Artist\r\nCreator:Mapper\r\nVersion:Insane\r\nBeatmapID:77\r\n\r\n\
+[Difficulty]\r\nHPDrainRate:5\r\nCircleSize:4\r\nOverallDifficulty:7\r\nApproachRate:9\r\nSliderMultiplier:1\r\nSliderTickRate:1\r\n\r\n\
+[TimingPoints]\r\n0,500,4,2,1,70,1,0\r\n4800,-100,4,1,2,45,0,0\r\n7500,-100,4,3,0,85,0,0\r\n8800,-100,4,2,1,60,0,0\r\n\r\n\
+[HitObjects]\r\n\
+256,192,3000,5,2,0:0:0:0:\r\n\
+100,100,4000,6,0,L|200:100,3,100,2|8|4|0,1:2|2:3:2:60|0:0|3:0,0:0:0:0:\r\n\
+300,300,6000,2,8,B|350:300,1,100,,,2:3:2:70:clap-custom.wav\r\n\
+256,192,7000,12,4,8000,1:0:0:0:\r\n\
+50,50,8500,5,8,2:2:0:0:\r\n\
+400,200,9000,1,2,0:0:0:0:\r\n\
+120,80,9000,1,8,3:0:0:0:\r\n";
+
+    #[test]
+    fn generated_diff_is_centred_circles_with_each_moment_of_sliders_and_spinners() {
+        let scratch = Scratch::new("hs-diff-circles");
+        let folder = ranked_copy(&scratch);
+        for name in ["normal-hitclap2.wav", "drum-hitwhistle2.wav", "soft-hitfinish2.wav"] {
+            std::fs::write(folder.join(name), WAV).unwrap();
+        }
+        let source = folder.join("Artist - Song (Mapper) [Insane].osu");
+        std::fs::write(&source, SLIDERS).unwrap();
+        let before = names(&folder);
+
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        open(&mut app, source.clone());
+        let created = app.create_hitsound_diff_from_current().unwrap();
+
+        assert_eq!(std::fs::read(&source).unwrap(), SLIDERS.as_bytes(), "the source diff stays byte-identical");
+        let after = names(&folder);
+        let added: Vec<&String> = after.difference(&before).collect();
+        let created_name = created.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(added, vec![&created_name], "only the new .osu is written, no mixes or samples");
+
+        let file = dawsu_osu_format::OsuFile::read(std::fs::read(&created).unwrap()).file;
+        assert_centred_circles_only(&file);
+        // One circle per moment: a circle, 4 edges of the 3-slide slider, 2 edges of the other,
+        // the spinner end, a circle, and both circles at 9000.
+        let times: Vec<f64> = file.hit_objects().iter().map(|o| o.time()).collect();
+        assert_eq!(times, vec![3000.0, 4000.0, 4500.0, 5000.0, 5500.0, 6000.0, 6500.0, 8000.0, 8500.0, 9000.0, 9000.0]);
+        let source_file = dawsu_osu_format::OsuFile::read(SLIDERS.as_bytes().to_vec()).file;
+        assert_eq!(file.timing_points(), source_file.timing_points(), "timing points are kept");
+
+        let folder_files = crate::pending::sample_folder(&folder);
+        assert_eq!(played(&created, &folder_files), played(&source, &folder_files), "each moment plays the source's hits at its volume");
     }
 
     #[test]
