@@ -120,7 +120,7 @@ pub fn palette() -> Vec<String> {
     PALETTE_ROWS.iter().flat_map(|row| row.split(' ').map(|hex| format!("#{hex}"))).collect()
 }
 
-/// Ctrl+wheel on a lane's number: the next (or previous) swatch, through "no colour" between the
+/// Ctrl+Alt+wheel on a lane's number: the next (or previous) swatch, through "no colour" between the
 /// last swatch and the first. A colour that is not a swatch goes to the first (or last) one.
 pub fn cycle_lane_colour(current: Option<&str>, delta: i32) -> Option<String> {
     let normalized = current.filter(|c| is_hex(c)).map(str::to_lowercase);
