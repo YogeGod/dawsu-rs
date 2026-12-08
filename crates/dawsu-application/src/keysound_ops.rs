@@ -313,7 +313,6 @@ pub(crate) fn settle_cue_clips(app: &Application) {
     }
 }
 
-
 impl Application {
     /// Enables or disables live Keysounds transport playback (synced with the native Keysounds
     /// mode toggle). Resyncs scheduled audio immediately and stops lingering preview voices on exit.
