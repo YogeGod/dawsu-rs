@@ -558,13 +558,11 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
     }
 }
 
-/// R-DRUM-OSU-SOUND: with a Drum VST3 kit live, the osu! lane picker still offers every osu!
-/// hitsound, and picking soft-hitwhistle for the Kick row (on drum-hitnormal) assigns it there.
-#[test]
-fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
-    let scratch = Scratch::new("kittest-drum-osu-target");
-    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Target (Tests) [Test].osu");
-    let mut harness = build_harness(&scratch);
+/// Opens a copy of the synthetic map with a silent "GGD P5" Drum VST3 live and its kit built,
+/// with Drum Map Setup open.
+fn harness_with_a_drum_vst_kit<'a>(scratch: &Scratch, file_name: &str) -> egui_kittest::Harness<'a, crate::Native> {
+    let map_path = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", file_name);
+    let mut harness = build_harness(scratch);
     open_copied_map(&mut harness, map_path);
     harness.get_by_label("Drums").click();
     harness.run_steps(3);
@@ -591,8 +589,21 @@ fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
     harness.run_steps(3);
     assert!(harness.state().drum_ui.setup, "Drum Map Setup is open");
     assert!(harness.state().app.drum_vst().is_some_and(|v| v.is_enabled()), "the Drum VST3 is live");
+    harness
+}
 
-    let kick = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.name.eq_ignore_ascii_case("kick")).expect("a Kick row").index;
+/// The index of the Kick row in the drum view.
+fn kick_row(harness: &egui_kittest::Harness<'_, crate::Native>) -> usize {
+    harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.name.eq_ignore_ascii_case("kick")).expect("a Kick row").index
+}
+
+/// R-DRUM-OSU-SOUND: with a Drum VST3 kit live, the osu! lane picker still offers every osu!
+/// hitsound, and picking soft-hitwhistle for the Kick row (on drum-hitnormal) assigns it there.
+#[test]
+fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
+    let scratch = Scratch::new("kittest-drum-osu-target");
+    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Target (Tests) [Test].osu");
+    let kick = kick_row(&harness);
     settle_jobs(&mut harness, "before picking the osu! hitsound");
     // Owner 2026-12-08: the kit makes no vst-drum-* lane; the Kick row starts on drum-hitnormal.
     assert_eq!(harness.state().drum_view.as_ref().unwrap().rows[kick].lane_key.as_deref(), Some("Skin|drum-hitnormal"));
@@ -689,4 +700,47 @@ fn drum_sound_defaults_window_changes_a_default() {
     harness.run_steps(3);
     assert!(!harness.state().drum_ui.setup_ui.defaults.open, "Escape closes the window");
     assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open");
+}
+
+/// R-DRUM-DEFAULTS-SETUP acceptance 2 through the window: with Replace off, Apply keeps a Kick row
+/// the user put on soft-hitwhistle; with Replace on, "Yes, overwrite" puts it on the Kick default.
+#[test]
+fn drum_sound_defaults_apply_keeps_a_chosen_row_unless_replace_is_confirmed() {
+    let scratch = Scratch::new("kittest-drum-defaults-replace");
+    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Drum Replace (Tests) [Test].osu");
+    let kick = kick_row(&harness);
+    settle_jobs(&mut harness, "before choosing the Kick's hitsound");
+    {
+        let native = harness.state_mut();
+        let doc_path = native.app.document().expect("a map is open").path.clone();
+        let whistle = dawsu_application::drum_library::drum_osu_target(dawsu_foundation::SampleSet::Soft, dawsu_foundation::Hitsound::Whistle, 0);
+        let key = native.app.ensure_drum_target_lane(&whistle).expect("the soft-hitwhistle lane");
+        let assign = dawsu_application::drum_view::DrumMapAction::AssignRow { row_index: kick, lane_key: Some(key) };
+        native.drums.apply_action_and_sync(&mut native.app, &doc_path, assign).unwrap_or_else(|e| panic!("assign the Kick row: {e}"));
+        native.app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+    }
+    harness.run_steps(3);
+    let kick_lane = |harness: &egui_kittest::Harness<'_, crate::Native>| harness.state().drum_view.as_ref().unwrap().rows[kick].lane_key.clone();
+    assert_eq!(kick_lane(&harness).as_deref(), Some("Skin|soft-hitwhistle"), "the user's choice");
+
+    harness.get_by_label("Drum sound defaults…").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup_ui.defaults.open, "the window opens");
+    settle_jobs(&mut harness, "before Apply");
+    harness.get_by_label("Apply to all drum maps").click_accesskit();
+    harness.run_steps(3);
+    let status = harness.state().drum_ui.setup_ui.defaults.status.clone();
+    assert!(matches!(status, Some(Ok(_))), "Apply reports: {status:?}");
+    assert_eq!(kick_lane(&harness).as_deref(), Some("Skin|soft-hitwhistle"), "Replace off keeps the user's choice");
+
+    harness.get_by_label("Replace current assignments").click_accesskit();
+    harness.run_steps(2);
+    assert!(harness.state().drum_ui.setup_ui.defaults.replace, "Replace is on");
+    harness.get_by_label("Apply to all drum maps").click_accesskit();
+    harness.run_steps(2);
+    assert_eq!(kick_lane(&harness).as_deref(), Some("Skin|soft-hitwhistle"), "nothing changes before the confirmation");
+    harness.get_by_label("Yes, overwrite").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    assert_eq!(kick_lane(&harness).as_deref(), Some("Skin|normal-hitnormal"), "Replace on overwrites it");
 }

@@ -17,6 +17,8 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
 };
+#[path = "drum_view_defaults.rs"]
+mod defaults;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -707,7 +709,7 @@ impl DrumView {
             }
             DrumMapAction::NewMap => {
                 current_mapset(app, expected_map)?;
-                let mut preset = self.library.create_new(app.data_root())?;
+                let mut preset = self.library.create_new(app.data_root(), app.drum_sound_choices())?;
                 let lanes = visible_lanes(app);
                 bind_preset_lanes(&mut preset, &lanes);
                 self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });

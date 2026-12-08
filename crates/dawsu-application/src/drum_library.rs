@@ -185,8 +185,9 @@ impl DrumMapLibrary {
         Ok(())
     }
 
-    /// Creates a new editable 4-piece GM starter drum map, persists it, and returns it.
-    pub(crate) fn create_new(&mut self, data_root: &Path) -> Result<DrumMap, String> {
+    /// Creates a new editable 4-piece GM starter drum map on the user's drum sound defaults
+    /// (`choices`, the preferences), persists it, and returns it.
+    pub(crate) fn create_new(&mut self, data_root: &Path, choices: &std::collections::BTreeMap<String, String>) -> Result<DrumMap, String> {
         self.ensure_loaded(data_root);
         let mut used = HashSet::new();
         let map_id = self.next_guid(&used);
@@ -196,13 +197,12 @@ impl DrumMapLibrary {
             note: u8,
             choke_group: Option<u8>,
             snap_divisor: Option<u32>,
-            lane: Option<&'static str>,
         }
         let starter = [
-            StarterRow { name: "Acoustic Bass Drum", note: 36, choke_group: None, snap_divisor: Some(4), lane: Some("Skin|drum-hitnormal") },
-            StarterRow { name: "Acoustic Snare", note: 38, choke_group: None, snap_divisor: Some(4), lane: Some("Skin|normal-hitclap") },
-            StarterRow { name: "Closed Hi-Hat", note: 42, choke_group: Some(1), snap_divisor: Some(8), lane: Some("Skin|soft-hitwhistle") },
-            StarterRow { name: "Crash Cymbal 1", note: 49, choke_group: None, snap_divisor: Some(2), lane: Some("Skin|normal-hitfinish") },
+            StarterRow { name: "Acoustic Bass Drum", note: 36, choke_group: None, snap_divisor: Some(4) },
+            StarterRow { name: "Acoustic Snare", note: 38, choke_group: None, snap_divisor: Some(4) },
+            StarterRow { name: "Closed Hi-Hat", note: 42, choke_group: Some(1), snap_divisor: Some(8) },
+            StarterRow { name: "Crash Cymbal 1", note: 49, choke_group: None, snap_divisor: Some(2) },
         ];
         let mut rows = Vec::with_capacity(starter.len());
         for s in starter {
@@ -211,7 +211,7 @@ impl DrumMapLibrary {
             rows.push(DrumRow {
                 id,
                 name: s.name.into(),
-                lane: s.lane.map(str::to_string),
+                lane: None,
                 slot: None,
                 midi_note: Some(s.note),
                 choke_group: s.choke_group,
@@ -221,7 +221,8 @@ impl DrumMapLibrary {
                 muted: false,
             });
         }
-        let map = DrumMap { id: map_id, name: self.unique_name("Custom Drum Map"), rows, audio: Vec::new() };
+        let mut map = DrumMap { id: map_id, name: self.unique_name("Custom Drum Map"), rows, audio: Vec::new() };
+        dawsu_hitsounding::drums::DrumFamily::apply_sound_defaults(&mut map, true, &dawsu_hitsounding::drums::DrumFamily::sound_table(choices));
         self.save_map(data_root, &map)?;
         Ok(map)
     }
@@ -790,6 +791,22 @@ mod osu_target_tests {
 
     fn drum_hitnormal() -> SampleIdentity {
         SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) }
+    }
+
+    /// Owner 2026-12-08 (R-DRUM-DEFAULTS-FOLLOWUP 1): "+ New Map" starter rows take the drum sound
+    /// defaults, the dawsu! table and the user's changes, and the saved file has them too.
+    #[test]
+    fn new_map_starter_rows_use_the_drum_sound_defaults() {
+        let scratch = Scratch::new("drum-defaults-new-map");
+        let lanes = |map: &dawsu_hitsounding::drums::DrumMap| map.rows.iter().map(|r| r.lane.clone().unwrap_or_default()).collect::<Vec<_>>();
+        let mut library = super::DrumMapLibrary::default();
+        let map = library.create_new(&scratch.path("data"), &Default::default()).unwrap();
+        assert_eq!(lanes(&map), ["Skin|drum-hitnormal", "Skin|soft-hitclap", "Skin|drum-hitwhistle", "Skin|soft-hitfinish"]);
+        let choices = [("kick".to_string(), "normal-hitnormal".to_string())].into_iter().collect();
+        let map = library.create_new(&scratch.path("data"), &choices).unwrap();
+        assert_eq!(lanes(&map)[0], "Skin|normal-hitnormal", "the user's Kick default");
+        let saved = std::fs::read_to_string(scratch.path("data").join("drum-maps").join(format!("{}.dawsudrum", map.id))).unwrap();
+        assert_eq!(lanes(&dawsu_hitsounding::drums::read_dawsudrum(&saved).unwrap())[0], "Skin|normal-hitnormal");
     }
 
     fn wave(frames: u16) -> Vec<u8> {

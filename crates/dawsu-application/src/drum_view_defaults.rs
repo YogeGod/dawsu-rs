@@ -1,0 +1,161 @@
+//! "Apply to all drum maps" on the open mapset's other difficulties (R-DRUM-DEFAULTS-FOLLOWUP).
+//! A child module of `drum_view`, so it refreshes the cached kits along with the session files:
+//! a stale kit in memory can never write the old rows back.
+
+use super::{DrumView, Kit};
+use crate::Application;
+use dawsu_hitsounding::drums::{DrumFamily, DrumMap, read_dawsudrum, write_dawsudrum};
+use std::path::{Path, PathBuf};
+
+impl DrumView {
+    /// Puts the drum maps of the open mapset's other difficulties on the user's drum sound
+    /// defaults: with `replace` every row except a `vst-drum-*` row (that difficulty's next open
+    /// moves it and its notes), else only the rows without a lane. Their notes are in files that
+    /// are not open, so they stay where they are. Each changed session file is backed up and
+    /// written (`%LOCALAPPDATA%\dawsu-rs\projects`); the kits cached for them change too. The open
+    /// difficulty keeps its own drum map. The number of drum maps changed.
+    pub fn apply_sound_defaults_to_other_difficulties(&mut self, app: &Application, replace: bool) -> Result<usize, String> {
+        let Some(current) = app.document().map(|d| d.path.clone()) else { return Ok(0) };
+        let Some(folder) = current.parent().map(Path::to_path_buf) else { return Ok(0) };
+        let table = DrumFamily::sound_table(app.drum_sound_choices());
+        let apply = |map: &mut DrumMap| DrumFamily::apply_sound_defaults_to_closed_difficulty(map, replace, &table) > 0;
+        let mut changed = 0;
+        // The mapset-wide kit: the other difficulties without a drum map of their own use it.
+        if let Some(kit) = self.mapsets.get(&folder) {
+            let mut preset = kit.preset.clone();
+            if apply(&mut preset) {
+                // The open difficulty keeps the rows it has (its notes are on them).
+                self.promote_to_per_diff(&current, &folder);
+                if let Some(kit) = self.mapsets.get_mut(&folder) {
+                    kit.preset = preset;
+                }
+                changed += 1;
+            }
+        }
+        for sibling in other_difficulties(&folder, &current) {
+            let cached = self.per_diff.get_mut(&sibling).map(|kit: &mut Kit| (apply(&mut kit.preset), write_dawsudrum(&kit.preset)));
+            let Some(root) = app.project_root.as_deref() else {
+                changed += usize::from(cached.is_some_and(|(c, _)| c));
+                continue;
+            };
+            let mut project =
+                crate::project::Project::load(root, None, &sibling).map_err(|e| format!("Reading the session of {}: {e}", file_name(&sibling)))?;
+            let json = match cached {
+                Some((true, json)) => Some(json),
+                Some((false, _)) => None,
+                None => project.settings.drum_map_json.as_deref().and_then(|text| read_dawsudrum(text).ok()).and_then(|mut map| {
+                    map.audio = Vec::new();
+                    apply(&mut map).then(|| write_dawsudrum(&map))
+                }),
+            };
+            let Some(json) = json else { continue };
+            let json = json.map_err(|e| e.to_string())?;
+            if project.settings.drum_map_json.as_deref() != Some(json.as_str()) {
+                let mut next = project.settings.clone();
+                next.drum_map_json = Some(json);
+                project.save(next).map_err(|e| format!("Saving the drum map of {}: {e}", file_name(&sibling)))?;
+            }
+            changed += 1;
+        }
+        if changed > 0 {
+            self.bump_revision();
+        }
+        Ok(changed)
+    }
+}
+
+/// The mapset's `.osu` files other than `current`.
+fn other_difficulties(folder: &Path, current: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut maps: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")) && path != current)
+        .collect();
+    maps.sort();
+    maps
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Application;
+    use crate::drum_view::{DrumMapAction, DrumView};
+    use dawsu_test_support::Scratch;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    const MAP: &str = "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:Test\nTitle:Drums\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,3:0:0:0:\n";
+
+    fn open(app: &mut Application, drums: &mut DrumView, path: PathBuf) -> PathBuf {
+        app.request_open(path);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline, "timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+        drums.sync_on_document_open(app);
+        app.document().unwrap().path.clone()
+    }
+
+    fn saved_lanes(app: &Application, map: &Path) -> Vec<Option<String>> {
+        let project = crate::project::Project::load(app.project_root.as_deref().unwrap(), None, map).unwrap();
+        let map = dawsu_hitsounding::drums::read_dawsudrum(project.settings.drum_map_json.as_deref().expect("a saved drum map")).unwrap();
+        map.rows.into_iter().map(|r| r.lane).collect()
+    }
+
+    fn active_lanes(app: &Application, drums: &DrumView) -> Vec<Option<String>> {
+        drums.active_map(app).unwrap().rows.iter().map(|r| r.lane.clone()).collect()
+    }
+
+    /// Owner 2026-12-08 (R-DRUM-DEFAULTS-FOLLOWUP 2): Apply also changes the other difficulties'
+    /// drum maps: Replace off keeps a chosen row, Replace on overwrites it in the session file
+    /// (backed up first) and in the kit cached for that difficulty, so reopening it shows the new
+    /// row and a later edit there never writes the old one back. The open difficulty is untouched.
+    #[test]
+    fn apply_changes_the_other_difficulties_drum_maps_and_their_cached_kits() {
+        let scratch = Scratch::new("drum-defaults-siblings");
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let (hard, insane) = (folder.join("Test - Drums (Me) [Hard].osu"), folder.join("Test - Drums (Me) [Insane].osu"));
+        std::fs::write(&hard, MAP).unwrap();
+        std::fs::write(&insane, MAP.replace("Version:Hard", "Version:Insane")).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let mut drums = DrumView::for_editor();
+
+        // Insane gets a New Map kit; the user puts its Kick (row 0) on soft-hitwhistle.
+        let insane = open(&mut app, &mut drums, insane);
+        drums.ensure_initialized(&mut app, &insane).unwrap();
+        drums.apply_action_and_sync(&mut app, &insane, DrumMapAction::NewMap).unwrap();
+        let whistle = crate::drum_library::drum_osu_target(dawsu_foundation::SampleSet::Soft, dawsu_foundation::Hitsound::Whistle, 0);
+        let key = app.ensure_drum_target_lane(&whistle).unwrap();
+        drums.apply_action_and_sync(&mut app, &insane, DrumMapAction::AssignRow { row_index: 0, lane_key: Some(key) }).unwrap();
+        assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|soft-hitwhistle"));
+
+        let hard = open(&mut app, &mut drums, hard);
+        drums.ensure_initialized(&mut app, &hard).unwrap();
+        let hard_before = drums.active_map(&app).map(|m| m.rows.clone());
+        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, false), Ok(0), "Replace off keeps the chosen Kick");
+        assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|soft-hitwhistle"));
+
+        // Insane's drum map and the mapset-wide kit the other difficulties share.
+        assert_eq!(drums.apply_sound_defaults_to_other_difficulties(&app, true), Ok(2));
+        assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "the session file is rewritten");
+        let backups = app.project_root.as_deref().unwrap().join("backups");
+        assert!(std::fs::read_dir(&backups).is_ok_and(|mut d| d.next().is_some()), "a backup first");
+        assert_eq!(drums.active_map(&app).map(|m| m.rows.clone()), hard_before, "the open difficulty keeps its drum map");
+
+        // Back on Insane: the cached kit shows the new row, and an edit keeps it.
+        let insane = open(&mut app, &mut drums, insane);
+        assert_eq!(active_lanes(&app, &drums)[0].as_deref(), Some("Skin|normal-hitnormal"), "the cached kit changed too");
+        drums.apply_action_and_sync(&mut app, &insane, DrumMapAction::SetMidiNote { row_index: 1, midi_note: Some(40) }).unwrap();
+        assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "no stale kit writes the old row back");
+    }
+}

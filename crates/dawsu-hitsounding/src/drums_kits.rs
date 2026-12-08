@@ -513,8 +513,27 @@ fn osu_lane_key(lane: &SampleIdentity) -> Option<String> {
 /// `vst-drum-*` lane, or a lane that names no osu! hitsound is kept: only a missing or
 /// `vst-drum-*` lane counts as unassigned). The number of rows whose lane changed.
 pub fn apply_drum_sound_defaults(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
-    let is_virtual = |key: &str| key.strip_prefix("BeatmapFile|").is_some_and(|file| file.starts_with("vst-drum-"));
-    let moving: Vec<usize> = (0..map.rows.len()).filter(|&i| replace || map.rows[i].lane.as_deref().is_none_or(is_virtual)).collect();
+    reassign_rows(map, table, |lane| replace || lane.is_none_or(is_vst_drum_key))
+}
+
+/// [`apply_drum_sound_defaults`] on the drum map of a difficulty that is not open: its notes can't
+/// move, so a row on a `vst-drum-*` lane is left for that difficulty's next open (which puts it
+/// and its notes on the default). With `replace` every other row, else only the rows without a lane.
+pub fn apply_drum_sound_defaults_to_closed_difficulty(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
+    reassign_rows(map, table, |lane| match lane {
+        None => true,
+        Some(key) => replace && !is_vst_drum_key(key),
+    })
+}
+
+fn is_vst_drum_key(key: &str) -> bool {
+    key.strip_prefix("BeatmapFile|").is_some_and(|file| file.starts_with("vst-drum-"))
+}
+
+/// Puts the rows whose lane `pick` names on their default osu! hitsounds; the other rows keep
+/// theirs, and their hitsounds are never given out. The number of rows whose lane changed.
+fn reassign_rows(map: &mut crate::drums::DrumMap, table: &DrumSoundTable, pick: impl Fn(Option<&str>) -> bool) -> usize {
+    let moving: Vec<usize> = (0..map.rows.len()).filter(|&i| pick(map.rows[i].lane.as_deref())).collect();
     let taken: std::collections::HashSet<SampleIdentity> =
         map.rows.iter().enumerate().filter(|(i, _)| !moving.contains(i)).filter_map(|(_, row)| row.lane.as_deref().and_then(osu_lane_of_key)).collect();
     let names: Vec<&str> = moving.iter().map(|&i| map.rows[i].name.as_str()).collect();
@@ -559,6 +578,10 @@ impl DrumFamily {
     /// [`apply_drum_sound_defaults`].
     pub fn apply_sound_defaults(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
         apply_drum_sound_defaults(map, replace, table)
+    }
+    /// [`apply_drum_sound_defaults_to_closed_difficulty`].
+    pub fn apply_sound_defaults_to_closed_difficulty(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
+        apply_drum_sound_defaults_to_closed_difficulty(map, replace, table)
     }
 }
 
@@ -674,6 +697,26 @@ mod tests {
         assert_eq!(kept.rows[1].lane.as_deref(), Some("Skin|normal-hitnormal2"));
         assert_eq!(osu_lane_of_key("BeatmapFile|soft-hitclap3.wav"), Some(lane(SampleSet::Soft, Hitsound::Clap, 3)));
         assert_eq!(osu_lane_of_key("BeatmapFile|kick.wav"), None);
+    }
+
+    /// R-DRUM-DEFAULTS-FOLLOWUP: a closed difficulty's `vst-drum-*` row waits for its next open
+    /// (its notes move then); Replace off fills only rows without a lane.
+    #[test]
+    fn a_closed_difficulty_keeps_its_vst_drum_rows() {
+        let table = DrumSoundTable::with_choices(&choices(&[("kick", "normal-hitnormal")]));
+        let map = crate::drums::DrumMap {
+            id: "m".into(),
+            name: "Saved".into(),
+            rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None), row("Tom 1", Some("BeatmapFile|vst-drum-033-tom.wav"))],
+            audio: Vec::new(),
+        };
+        let lanes = |m: &crate::drums::DrumMap| m.rows.iter().map(|r| r.lane.clone().unwrap_or_default()).collect::<Vec<_>>();
+        let mut off = map.clone();
+        assert_eq!(apply_drum_sound_defaults_to_closed_difficulty(&mut off, false, &table), 1);
+        assert_eq!(lanes(&off), ["Skin|soft-hitwhistle", "Skin|soft-hitclap", "BeatmapFile|vst-drum-033-tom.wav"]);
+        let mut on = map;
+        assert_eq!(apply_drum_sound_defaults_to_closed_difficulty(&mut on, true, &table), 2);
+        assert_eq!(lanes(&on), ["Skin|normal-hitnormal", "Skin|soft-hitclap", "BeatmapFile|vst-drum-033-tom.wav"]);
     }
 
     #[test]
