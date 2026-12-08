@@ -63,7 +63,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
 fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut DefaultsUi) {
     let p = crate::theme::palette();
     ui.spacing_mut().item_spacing.y = 4.0;
-    let intro = "The osu! hitsound each drum sound gets when Rebuild from instrument runs, a kit preset loads, or you apply it below. \
+    let intro = "The osu! hitsound each drum sound gets when Rebuild from instrument runs, a kit preset loads, + New Map makes a map, or you apply it below. \
                  A second piece of one family takes the next free sound, then custom index 2, 3, …";
     ui.add(egui::Label::new(RichText::new(intro).size(11.0).color(p.muted)).wrap());
     ui.add_space(6.0);
@@ -115,8 +115,10 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
     ui.add_space(4.0);
     ui.checkbox(&mut state.replace, "Replace current assignments")
         .on_hover_text("Off: only rows without an osu! hitsound get their default. On: every row gets its default, overwriting the hitsounds you chose.");
-    let apply = sidebar_btn(ui, "Apply to all drum maps", 178.0, !state.confirm_replace, false)
-        .on_hover_text("This map's drum map (its notes move with their rows, one Undo step) and your saved drum maps (backed up first)");
+    let apply = sidebar_btn(ui, "Apply to all drum maps", 178.0, !state.confirm_replace, false).on_hover_text(
+        "This difficulty's drum map (its notes move with their rows, one Undo step), the other difficulties' drum maps \
+             (backed up first; their notes stay where they are) and your saved drum maps (backed up first)",
+    );
     if apply.clicked() {
         if state.replace {
             state.confirm_replace = true;
@@ -147,7 +149,7 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
 }
 
 /// Applies the defaults to the open difficulty's drum map, row by row through Drum Map Setup's
-/// own assign action, then to the saved drum maps.
+/// own assign action, then to the other difficulties' drum maps and the saved drum maps.
 fn apply_all(app: &mut Application, drums: &mut DrumView, replace: bool) -> Result<String, String> {
     let mut rows = 0;
     if let (Some(map), Some(mut kit)) = (app.document().map(|d| d.path.clone()), drums.active_map(app).cloned()) {
@@ -157,16 +159,22 @@ fn apply_all(app: &mut Application, drums: &mut DrumView, replace: bool) -> Resu
             rows += 1;
         }
     }
+    let others = drums.apply_sound_defaults_to_other_difficulties(app, replace)?;
     let maps = app.apply_drum_sound_defaults_to_library(replace)?;
-    Ok(status_text(rows, maps))
+    Ok(status_text(rows, others, maps))
 }
 
-fn status_text(rows: usize, maps: usize) -> String {
+fn status_text(rows: usize, others: usize, maps: usize) -> String {
     let plural = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
-    if rows == 0 && maps == 0 {
+    if rows == 0 && others == 0 && maps == 0 {
         return "Every drum map already uses these defaults.".into();
     }
-    format!("Changed {} in this drum map and {}.", plural(rows, "row", "rows"), plural(maps, "saved drum map", "saved drum maps"))
+    format!(
+        "Changed {} in this drum map, {} and {}.",
+        plural(rows, "row", "rows"),
+        plural(others, "other difficulty's drum map", "other difficulties' drum maps"),
+        plural(maps, "saved drum map", "saved drum maps")
+    )
 }
 
 #[cfg(test)]
@@ -175,8 +183,8 @@ mod tests {
 
     #[test]
     fn apply_says_what_changed() {
-        assert_eq!(status_text(0, 0), "Every drum map already uses these defaults.");
-        assert_eq!(status_text(1, 2), "Changed 1 row in this drum map and 2 saved drum maps.");
-        assert_eq!(status_text(3, 1), "Changed 3 rows in this drum map and 1 saved drum map.");
+        assert_eq!(status_text(0, 0, 0), "Every drum map already uses these defaults.");
+        assert_eq!(status_text(1, 0, 2), "Changed 1 row in this drum map, 0 other difficulties' drum maps and 2 saved drum maps.");
+        assert_eq!(status_text(3, 1, 1), "Changed 3 rows in this drum map, 1 other difficulty's drum map and 1 saved drum map.");
     }
 }

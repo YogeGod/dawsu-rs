@@ -402,6 +402,10 @@ mod tests {
         drums.sync_on_document_open(&mut app);
         drums.ensure_initialized(&mut app, &map).unwrap();
         drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+        // New Map puts the Snare on the user's default (soft-hitclap, owner 2026-12-08); these
+        // tests' clap is normal-hitclap, so the Snare row goes there as a mapper would put it.
+        let snare = DrumMapAction::AssignRow { row_index: 1, lane_key: Some("Skin|normal-hitclap".into()) };
+        drums.apply_action_and_sync(&mut app, &map, snare).unwrap();
         Fixture { _scratch: scratch, folder, map, app, drums }
     }
 
