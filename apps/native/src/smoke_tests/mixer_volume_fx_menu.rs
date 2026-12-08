@@ -52,8 +52,9 @@ fn typed_db_value_sets_the_strip_volume() {
     assert!((song_gain(&harness) - want).abs() < 1e-4, "Escape must cancel the typed volume");
 
     // Text that is no number changes nothing.
-    type_song_volume(&mut harness, "loud", egui::Key::Enter);
+    type_song_volume(&mut harness, "too loud", egui::Key::Enter);
     assert!((song_gain(&harness) - want).abs() < 1e-4, "invalid text must be ignored");
+    assert!(!harness.state().app.is_playing(), "typing a space into the volume must not start playback");
 
     // Above the fader's top it holds to the top (Song goes to 0 dB at most).
     type_song_volume(&mut harness, "+12 dB", egui::Key::Enter);
@@ -111,27 +112,29 @@ fn fx_button_opens_a_drop_down_menu() {
 /// FX) slid out of view and the Spectrum button that closes it was out of reach.
 #[test]
 fn spectrum_fits_a_narrow_mixer_and_its_toggle_stays_reachable() {
-    let scratch = Scratch::new("mixer-spectrum-narrow");
-    let (source, _target) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = super::build_harness_with_size(&scratch, egui::vec2(760.0, 640.0));
-    open_copied_map(&mut harness, source);
-    harness.state_mut().open_mixer();
-    harness.run_steps(3);
-    let toggle = "The master output's spectrum and pitch";
-    harness.get_by_role_and_label(Role::Button, toggle).click();
-    harness.run_steps(4);
-    assert!(harness.state().mixer.spectrum.open, "the Spectrum button must open the spectrum");
-    let mixer = harness.state().mixer_rect.expect("the Mixer paints");
-    let visible = mixer.intersect(harness.ctx.content_rect());
-    for label in ["Master output", "Level", "Peak"] {
-        let rect = harness.get_by_label(label).rect();
-        assert!(visible.expand(1.0).contains_rect(rect), "{label} ({rect:?}) must stay inside the Mixer ({visible:?}) with the spectrum open");
+    for size in [egui::vec2(760.0, 640.0), egui::vec2(1600.0, 900.0)] {
+        let scratch = Scratch::new("mixer-spectrum-narrow");
+        let (source, _target) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = super::build_harness_with_size(&scratch, size);
+        open_copied_map(&mut harness, source);
+        harness.state_mut().open_mixer();
+        harness.run_steps(3);
+        let toggle = "The master output's spectrum and pitch";
+        harness.get_by_role_and_label(Role::Button, toggle).click();
+        harness.run_steps(4);
+        assert!(harness.state().mixer.spectrum.open, "[{size:?}] the Spectrum button must open the spectrum");
+        let mixer = harness.state().mixer_rect.expect("the Mixer paints");
+        let visible = mixer.intersect(harness.ctx.content_rect()).expand(1.0);
+        for label in ["Master output", "Level", "Peak", "Flat", "+4.5"] {
+            let rect = harness.get_by_label(label).rect();
+            assert!(visible.contains_rect(rect), "[{size:?}] {label} ({rect:?}) must stay inside the Mixer ({visible:?}) with the spectrum open");
+        }
+        for label in ["FX inserts for Master", toggle] {
+            let rect = harness.get_by_role_and_label(Role::Button, label).rect();
+            assert!(visible.contains_rect(rect), "[{size:?}] {label} ({rect:?}) must stay inside the Mixer ({visible:?}) with the spectrum open");
+        }
+        harness.get_by_role_and_label(Role::Button, toggle).click();
+        harness.run_steps(3);
+        assert!(!harness.state().mixer.spectrum.open, "[{size:?}] clicking the Spectrum button again must close the spectrum");
     }
-    for label in ["FX inserts for Master", toggle] {
-        let rect = harness.get_by_role_and_label(Role::Button, label).rect();
-        assert!(visible.expand(1.0).contains_rect(rect), "{label} ({rect:?}) must stay inside the Mixer ({visible:?}) with the spectrum open");
-    }
-    harness.get_by_role_and_label(Role::Button, toggle).click();
-    harness.run_steps(3);
-    assert!(!harness.state().mixer.spectrum.open, "clicking the Spectrum button again must close the spectrum");
 }

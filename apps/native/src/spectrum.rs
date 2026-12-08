@@ -89,6 +89,8 @@ pub struct Spectrum {
     tilt: f64,
     waterfall: Option<egui::TextureHandle>,
     pixels: Vec<Color32>,
+    /// Where the plot sat last frame: the readout above it shows the hovered frequency.
+    last_plot: Option<Rect>,
 }
 
 impl Default for Spectrum {
@@ -101,6 +103,7 @@ impl Default for Spectrum {
             tilt: 4.5,
             waterfall: None,
             pixels: vec![Color32::from_rgb(10, 8, 18); WATERFALL_W * WATERFALL_H],
+            last_plot: None,
         }
     }
 }
@@ -143,8 +146,9 @@ impl Spectrum {
         };
         // As wide as the panel gives (the Mixer shrinks it so the Master card stays in view).
         let width = ui.available_width().clamp(40.0, 320.0).floor();
-        let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 190.0), egui::Sense::hover());
-        let hover = response.hover_pos().map(|p| f64::from(p.x - rect.left()));
+        // The readout and tilt row sit above the plot (wrapping when narrow); the plot takes the
+        // height left, so nothing falls out of the panel. The hover readout uses last frame's plot.
+        let hover = ui.ctx().pointer_hover_pos().and_then(|p| self.last_plot.filter(|r| r.contains(p)).map(|r| f64::from(p.x - r.left())));
         ui.horizontal_wrapped(|ui| {
             let text = match hover {
                 Some(x) => {
@@ -168,6 +172,9 @@ impl Spectrum {
                 }
             }
         });
+        let height = ui.available_height().clamp(60.0, 190.0).floor();
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::hover());
+        self.last_plot = Some(rect);
         let painter = ui.painter_at(rect);
         let plot_h = (rect.height() * 0.56).floor();
         let ruler_h = 16.0;

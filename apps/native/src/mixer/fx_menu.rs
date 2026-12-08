@@ -53,53 +53,9 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
     if slots.is_empty() {
         ui.label(RichText::new("No VST3 insert effects on this strip yet.").size(11.5).color(p.muted));
     }
-    for (index, slot) in slots.iter().enumerate() {
-        let id = slot.slot_id.clone();
-        ui.horizontal(|ui| {
-            if ui
-                .add(egui::Button::selectable(!slot.bypassed, if slot.bypassed { "Off" } else { "On" }).small())
-                .on_hover_text(format!("Soft bypass {}", slot.name))
-                .clicked()
-            {
-                result = Some(app.mixer_fx_set_bypass(key, &id, !slot.bypassed));
-            }
-            ui.label(&slot.name).on_hover_text(&slot.plugin_path);
-            if !slot.available {
-                ui.label(RichText::new("Offline").small().color(p.warning));
-            } else if slot.latency_samples > 0 {
-                ui.label(RichText::new(format!("{} smp", slot.latency_samples)).small());
-            }
-            if ui.add_enabled(index > 0, egui::Button::new("↑").small()).on_hover_text("Move up").clicked() {
-                result = Some(app.mixer_fx_move_insert(key, &id, index - 1));
-            }
-            if ui.add_enabled(index + 1 < slots.len(), egui::Button::new("↓").small()).on_hover_text("Move down").clicked() {
-                result = Some(app.mixer_fx_move_insert(key, &id, index + 1));
-            }
-            if ui.add(egui::Button::new(RichText::new("✕").color(p.error)).small()).on_hover_text(format!("Remove {}", slot.name)).clicked() {
-                result = Some(app.mixer_fx_remove_insert(key, &id));
-            }
-        });
-        ui.horizontal(|ui| {
-            let b = format!("{:?}", slot.active_bank).eq_ignore_ascii_case("b");
-            if ui.small_button(if b { "B" } else { "A" }).on_hover_text("Toggle the A/B bank").clicked() {
-                result = Some(app.mixer_fx_switch_ab(key, &id));
-            }
-            if ui.small_button(if b { "B→A" } else { "A→B" }).on_hover_text("Copy the bank").clicked() {
-                result = Some(app.mixer_fx_copy_ab(key, &id));
-            }
-            let mut mix = wet_dry_percent(f64::from(slot.wet_dry));
-            let slider = ui.add(egui::Slider::new(&mut mix, 0..=100).text("Mix").suffix("%"));
-            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-                result = Some(app.mixer_fx_set_wet_dry(key, &id, mix as f32 / 100.0));
-            }
-            if ui.add_enabled(slot.available, egui::Button::selectable(slot.editor_open, "UI").small()).clicked() {
-                result = Some(if slot.editor_open { app.mixer_fx_close_editor(key, &id) } else { app.mixer_fx_open_editor(key, &id) });
-            }
-            if ui.add(egui::Button::selectable(slot.pinned, "Pin").small()).clicked() {
-                result = Some(app.mixer_fx_set_pinned(key, &id, !slot.pinned));
-            }
-        });
-    }
+    // A full strip (8 inserts) scrolls inside the menu rather than off the screen.
+    let slots_h = (ui.ctx().content_rect().height() * 0.5).max(120.0);
+    egui::ScrollArea::vertical().id_salt(("fx-slots", key)).max_height(slots_h).show(ui, |ui| slot_rows(ui, app, key, &slots, &mut result));
     ui.separator();
     if fx.available_effects.is_empty() {
         ui.add_enabled(false, egui::Button::new("Add effect"));
@@ -107,12 +63,15 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
     } else {
         ui.add_enabled_ui(slots.len() < MAX_INSERTS, |ui| {
             ui.menu_button("Add effect", |ui| {
-                for effect in &fx.available_effects {
-                    let name = if effect.vendor.is_empty() { effect.name.clone() } else { format!("{} — {}", effect.name, effect.vendor) };
-                    if ui.button(name).clicked() {
-                        result = Some(app.mixer_fx_add_insert(key, effect.path.to_string_lossy().into_owned(), effect.uid.clone(), Some(effect.name.clone())));
+                egui::ScrollArea::vertical().id_salt(("fx-effects", key)).max_height(slots_h).show(ui, |ui| {
+                    for effect in &fx.available_effects {
+                        let name = if effect.vendor.is_empty() { effect.name.clone() } else { format!("{} — {}", effect.name, effect.vendor) };
+                        if ui.button(name).clicked() {
+                            result =
+                                Some(app.mixer_fx_add_insert(key, effect.path.to_string_lossy().into_owned(), effect.uid.clone(), Some(effect.name.clone())));
+                        }
                     }
-                }
+                });
             });
         });
     }
@@ -131,5 +90,147 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
         }
         Some(Err(error)) => mixer.fx_error = Some(error),
         None => {}
+    }
+}
+
+/// Each insert's two rows: power, name, latency, order, remove; A/B bank, mix, window, pin.
+fn slot_rows(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    key: &str,
+    slots: &[dawsu_application::FxSlotView],
+    result: &mut Option<Result<MixerFxSnapshot, String>>,
+) {
+    let p = &crate::theme::palette();
+    for (index, slot) in slots.iter().enumerate() {
+        let id = slot.slot_id.clone();
+        ui.horizontal(|ui| {
+            if ui
+                .add(egui::Button::selectable(!slot.bypassed, if slot.bypassed { "Off" } else { "On" }).small())
+                .on_hover_text(format!("Soft bypass {}", slot.name))
+                .clicked()
+            {
+                *result = Some(app.mixer_fx_set_bypass(key, &id, !slot.bypassed));
+            }
+            ui.label(&slot.name).on_hover_text(&slot.plugin_path);
+            if !slot.available {
+                ui.label(RichText::new("Offline").small().color(p.warning));
+            } else if slot.latency_samples > 0 {
+                ui.label(RichText::new(format!("{} smp", slot.latency_samples)).small());
+            }
+            if ui.add_enabled(index > 0, egui::Button::new("↑").small()).on_hover_text("Move up").clicked() {
+                *result = Some(app.mixer_fx_move_insert(key, &id, index - 1));
+            }
+            if ui.add_enabled(index + 1 < slots.len(), egui::Button::new("↓").small()).on_hover_text("Move down").clicked() {
+                *result = Some(app.mixer_fx_move_insert(key, &id, index + 1));
+            }
+            if ui.add(egui::Button::new(RichText::new("✕").color(p.error)).small()).on_hover_text(format!("Remove {}", slot.name)).clicked() {
+                *result = Some(app.mixer_fx_remove_insert(key, &id));
+            }
+        });
+        ui.horizontal(|ui| {
+            let b = format!("{:?}", slot.active_bank).eq_ignore_ascii_case("b");
+            if ui.small_button(if b { "B" } else { "A" }).on_hover_text("Toggle the A/B bank").clicked() {
+                *result = Some(app.mixer_fx_switch_ab(key, &id));
+            }
+            if ui.small_button(if b { "B→A" } else { "A→B" }).on_hover_text("Copy the bank").clicked() {
+                *result = Some(app.mixer_fx_copy_ab(key, &id));
+            }
+            let mut mix = wet_dry_percent(f64::from(slot.wet_dry));
+            let slider = ui.add(egui::Slider::new(&mut mix, 0..=100).text("Mix").suffix("%"));
+            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
+                *result = Some(app.mixer_fx_set_wet_dry(key, &id, mix as f32 / 100.0));
+            }
+            if ui.add_enabled(slot.available, egui::Button::selectable(slot.editor_open, "UI").small()).clicked() {
+                *result = Some(if slot.editor_open { app.mixer_fx_close_editor(key, &id) } else { app.mixer_fx_open_editor(key, &id) });
+            }
+            if ui.add(egui::Button::selectable(slot.pinned, "Pin").small()).clicked() {
+                *result = Some(app.mixer_fx_set_pinned(key, &id, !slot.pinned));
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_application::{AbBank, AvailableEffectView, FxSlotView};
+    use egui_kittest::kittest::Queryable;
+
+    fn slot(i: usize) -> FxSlotView {
+        FxSlotView {
+            slot_id: format!("slot-{i}"),
+            plugin_path: format!("C:/VST3/Fx{i}.vst3"),
+            plugin_uid: None,
+            name: format!("Effect {i}"),
+            bypassed: i % 2 == 1,
+            wet_dry: 0.5,
+            active_bank: AbBank::A,
+            has_state_a: false,
+            has_state_b: false,
+            pinned: false,
+            editor_open: false,
+            alive: true,
+            available: true,
+            latency_samples: 0,
+            late_blocks: 0,
+            unavailable_reason: None,
+        }
+    }
+
+    fn menu_harness(slots: usize, scratch: &dawsu_test_support::Scratch) -> egui_kittest::Harness<'static, (Application, Mixer)> {
+        let app = Application::headless_with_projects(scratch.path("data"));
+        let mut snapshot = app.mixer_fx_snapshot();
+        snapshot.strips.insert("song".into(), (0..slots).map(slot).collect());
+        snapshot.available_effects = (0..60)
+            .map(|i| AvailableEffectView {
+                name: format!("Plugin {i}"),
+                vendor: "Vendor".into(),
+                uid: None,
+                path: format!("C:/VST3/P{i}.vst3").into(),
+                category: "Fx".into(),
+            })
+            .collect();
+        let mixer = Mixer { fx: Some(snapshot), ..Mixer::default() };
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(800.0, 600.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui_state(
+            |ui, (app, mixer): &mut (Application, Mixer)| {
+                crate::theme::apply(ui.ctx());
+                let button = ui.button("FX inserts for Song");
+                show(&button, app, mixer, "song", "Song");
+            },
+            (app, mixer),
+        );
+        harness.run();
+        harness.get_by_label("FX inserts for Song").click();
+        harness.run();
+        harness
+    }
+
+    /// A full strip (8 inserts): every insert action is in the menu, and the menu stays on the
+    /// screen (the inserts scroll).
+    #[test]
+    fn a_full_strip_keeps_every_fx_action_in_a_menu_on_screen() {
+        let scratch = dawsu_test_support::Scratch::new("fx-menu-full");
+        let harness = menu_harness(MAX_INSERTS, &scratch);
+        let screen = harness.ctx.content_rect().expand(1.0);
+        for label in ["Song FX", "On", "Off", "↑", "↓", "✕", "A", "A→B", "UI", "Pin", "Add effect", "Undo FX", "Redo FX"] {
+            let rect = harness.query_all_by_label(label).next().unwrap_or_else(|| panic!("{label} must be in the FX menu")).rect();
+            assert!(screen.contains_rect(rect), "{label} ({rect:?}) must be on the screen");
+        }
+        assert!(harness.query_all_by_label("Effect 0").next().is_some(), "the first insert is listed");
+    }
+
+    /// Add effect lists every scanned effect in a list that scrolls on the screen.
+    #[test]
+    fn add_effect_lists_the_scanned_effects_on_screen() {
+        let scratch = dawsu_test_support::Scratch::new("fx-menu-add");
+        let mut harness = menu_harness(1, &scratch);
+        harness.get_by_label("Add effect").click();
+        harness.run();
+        let screen = harness.ctx.content_rect().expand(1.0);
+        let first = harness.get_by_label("Plugin 0 — Vendor").rect();
+        assert!(screen.contains_rect(first), "the first effect ({first:?}) must be on the screen");
+        let second = harness.get_by_label("Plugin 1 — Vendor").rect();
+        assert!(screen.contains_rect(second), "the effect list ({second:?}) must open on the screen");
     }
 }

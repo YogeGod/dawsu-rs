@@ -571,7 +571,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         let room = (avail - 180.0 - 12.0 - 16.0 - 12.0).max(0.0);
         let beside_strips = (room - 160.0).clamp(120.0, 320.0);
         let spectrum_w = if room - beside_strips >= 84.0 { beside_strips } else { room.clamp(40.0, 320.0) }.floor();
-        let right_w = 180.0 + if mixer.spectrum.open { spectrum_w + 16.0 + 12.0 } else { 0.0 };
+        // Under 40 px there is no spectrum to read: the panel stays shut so the Master card fits.
+        let show_spectrum = mixer.spectrum.open && room >= 40.0;
+        let right_w = 180.0 + if show_spectrum { spectrum_w + 16.0 + 12.0 } else { 0.0 };
         let strips_w = (avail - right_w - 12.0).max(0.0);
 
         ui.horizontal_top(|ui| {
@@ -720,11 +722,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 });
             }
 
-            if mixer.spectrum.open {
+            if show_spectrum {
                 egui::Frame::new().fill(p.panel).corner_radius(4).stroke(Stroke::new(1.0, p.border)).inner_margin(8).show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.set_width(spectrum_w);
                         ui.set_min_height((inner_h - 16.0).max(160.0));
+                        ui.set_max_height((inner_h - 16.0).max(160.0));
                         mixer.spectrum.show(ui, app);
                     });
                 });
