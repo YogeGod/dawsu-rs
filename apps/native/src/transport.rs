@@ -58,7 +58,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
         if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip) {
             follow.on_follow_clicked(app);
         }
-        if toggle(ui, ready && follow_lit, "Crosshair", "Centre", follow.centre, p.accent, "Centre: keep the playhead in the middle while following") {
+        if toggle(ui, ready && follow_lit, "Crosshair", "Center", follow.centre, p.accent, "Center: keep the playhead in the middle while following") {
             follow.on_centre_clicked();
         }
         if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping") {
@@ -104,10 +104,15 @@ pub fn parse_time(text: &str) -> Option<f64> {
     Some((head.parse::<f64>().ok()? * 1000.0).round())
 }
 
+/// What the readout says on a typed time that does not read, until it is fixed or closed.
+const INVALID_TIME_HINT: &str = "Type a time such as 01:54.385, 01:54:385 or 114.5, then press Enter (Esc cancels)";
+
 /// What the readout is doing: showing the time, or holding the text being typed.
 #[derive(Default)]
 pub struct Transport {
     typing: Option<String>,
+    /// Enter was pressed on a time that does not read: the field stays open and says what to type.
+    invalid: bool,
     /// The ◂ tab folded the go-to-start and go-to-end buttons away (Tauri's `collapsed`).
     collapsed: bool,
 }
@@ -221,16 +226,34 @@ pub fn show(
                             }
                         }
                         Some(text) => {
-                            let edit = ui.add(egui::TextEdit::singleline(text).desired_width(105.0).font(egui::FontId::proportional(18.0)));
+                            let mut field = egui::TextEdit::singleline(text).desired_width(105.0).font(egui::FontId::proportional(18.0)).return_key(None);
+                            if state.invalid {
+                                field = field.text_color(p.error);
+                            }
+                            let edit = ui.add(field);
                             edit.request_focus();
+                            if edit.changed() {
+                                state.invalid = false;
+                            }
+                            if state.invalid {
+                                // An outline and a tip, not a label beside it: the readout keeps its width.
+                                ui.painter().rect_stroke(edit.rect.expand(1.0), 3.0, egui::Stroke::new(1.5, p.error), egui::StrokeKind::Outside);
+                                edit.show_tooltip_text(INVALID_TIME_HINT);
+                            }
                             let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
                             if enter {
-                                if let Some(ms) = parse_time(text) {
-                                    app.seek(ms);
+                                match parse_time(text) {
+                                    Some(ms) => {
+                                        app.seek(ms);
+                                        state.typing = None;
+                                    }
+                                    None => state.invalid = true,
                                 }
-                                state.typing = None;
                             } else if escape || edit.lost_focus() {
                                 state.typing = None;
+                            }
+                            if state.typing.is_none() {
+                                state.invalid = false;
                             }
                         }
                     }
@@ -463,4 +486,44 @@ mod tests {
         ("-1", None),
         ("05:24:324 -", Some(324324.0)),
     ];
+
+    /// R-UX-COPY-POLISH-2: Enter on a time that does not read keeps the field open with a hint
+    /// (it used to close silently); a time that reads still goes there and closes it.
+    #[test]
+    fn an_unreadable_typed_time_keeps_the_field_open_with_a_hint() {
+        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-transport-invalid-time");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
+        open_copied_map(&mut harness, source);
+        harness.state_mut().transport.typing = Some("1:2:3:4".into());
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+        assert_eq!(harness.state().transport.typing.as_deref(), Some("1:2:3:4"), "the field stays open with the typed text");
+        assert!(harness.state().transport.invalid, "the field marks the time as unreadable");
+        assert!(harness.query_by_label_contains("Type a time such as").is_some(), "the hint says what to type");
+
+        harness.state_mut().transport.typing = Some("00:01.000".into());
+        harness.run_steps(2);
+        harness.key_press(egui::Key::Enter);
+        harness.run_steps(4);
+        assert!(harness.state().transport.typing.is_none(), "a time that reads closes the field");
+        assert!(!harness.state().transport.invalid, "closing clears the mark");
+        assert!((harness.state().app.position_ms() - 1000.0).abs() < 1.0, "it went to the typed time");
+    }
+
+    /// R-UX-COPY-POLISH-2: the Playhead group's middle button uses US spelling (`Center`).
+    #[test]
+    fn the_playhead_center_button_uses_us_spelling() {
+        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-transport-center-spelling");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
+        open_copied_map(&mut harness, source);
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Center").is_some(), "the Center button");
+        assert!(harness.query_all_by_label_contains("Centre").next().is_none(), "no UK spelling left in the Playhead group");
+    }
 }
