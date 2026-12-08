@@ -700,7 +700,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("generate", "Generate hitsound difficulty"),
         areas::HS_MAP_FILES,
         |app| {
-            app.generate();
+            app.generate_hitsound_diff();
             Ok(())
         },
         Some(|app| app.document.is_some() && !app.busy),
