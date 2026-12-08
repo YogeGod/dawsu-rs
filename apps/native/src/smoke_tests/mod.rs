@@ -8,6 +8,7 @@ pub(crate) mod corpus_sampler;
 mod corpus_sweep;
 mod cycle_ruler;
 mod drum_map_setup;
+mod drums_copy_paste;
 mod export_cleanup;
 mod export_copy;
 mod export_review_list;

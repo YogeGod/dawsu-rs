@@ -119,12 +119,14 @@ pub fn chord(pressed: egui::Key, modifiers: egui::Modifiers) -> Option<KeyChord>
 }
 
 /// Converts egui's synthetic clipboard events (`Cut`, `Copy`, `Paste`) emitted by winit/eframe
-/// into their standard editor `KeyChord` equivalents.
+/// into their standard editor `KeyChord` equivalents. Ctrl+V with only a picture on the system
+/// clipboard (a screenshot) comes as `PasteImage`: the hits paste from dawsu!'s own clipboard all
+/// the same.
 pub fn clipboard_chord(event: &egui::Event) -> Option<KeyChord> {
     match event {
         egui::Event::Cut => Some(KeyChord::new(Key::X, Mods::CTRL)),
         egui::Event::Copy => Some(KeyChord::new(Key::C, Mods::CTRL)),
-        egui::Event::Paste(_) => Some(KeyChord::new(Key::V, Mods::CTRL)),
+        egui::Event::Paste(_) | egui::Event::PasteImage(_) => Some(KeyChord::new(Key::V, Mods::CTRL)),
         _ => None,
     }
 }
@@ -187,7 +189,7 @@ pub fn collect_editor_chords(
                 None
             }
             egui::Event::Key { key, pressed: true, modifiers, .. } => chord(*key, *modifiers),
-            egui::Event::Cut | egui::Event::Copy | egui::Event::Paste(_) if !over_graph => clipboard_chord(e),
+            egui::Event::Cut | egui::Event::Copy | egui::Event::Paste(_) | egui::Event::PasteImage(_) if !over_graph => clipboard_chord(e),
             _ => None,
         };
         if let Some(c) = maybe {
@@ -224,5 +226,17 @@ mod tests {
         assert_eq!(chord(egui::Key::Delete, egui::Modifiers::SHIFT), Some(KeyChord::new(Key::Delete, Mods::SHIFT)));
         assert_eq!(mods(egui::Modifiers { alt: true, ctrl: true, ..Default::default() }), Mods::CTRL.union(Mods::ALT));
         assert_eq!(chord(egui::Key::Copy, egui::Modifiers::NONE), None);
+    }
+
+    /// R-DRUMS-COPY-PASTE: with only a picture on the system clipboard (a screenshot), a real
+    /// window turns Ctrl+V into `PasteImage`, never `Paste` or a key press: it still pastes the hits.
+    #[test]
+    fn ctrl_v_with_a_picture_on_the_clipboard_still_pastes_hits() {
+        let image = egui::Event::PasteImage(std::sync::Arc::new(egui::ColorImage::filled([1, 1], egui::Color32::BLACK)));
+        let paste = KeyChord::new(Key::V, Mods::CTRL);
+        assert_eq!(clipboard_chord(&image), Some(paste));
+        assert_eq!(collect_editor_chords(&[image.clone()], false, false, false, false, &[]), vec![paste]);
+        assert_eq!(collect_editor_chords(&[image.clone(), egui::Event::Paste("x".into())], false, false, false, false, &[]), vec![paste], "one paste");
+        assert!(collect_editor_chords(&[image], true, false, false, false, &[]).is_empty(), "a window over the lanes keeps it");
     }
 }
