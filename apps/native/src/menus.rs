@@ -375,7 +375,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
                             } else if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
                                 ask = Some(Ask::KeysHistory(id == "undo"));
                             } else {
-                                app.command(command);
+                                crate::input::run_command_with_clipboard(ui.ctx(), app, command);
                             }
                             ui.close();
                         }

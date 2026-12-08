@@ -136,6 +136,16 @@ pub fn clipboard_chord(event: &egui::Event) -> Option<KeyChord> {
 /// Ctrl+V reaching dawsu! after a copy; the notes themselves paste from dawsu!'s own clipboard.
 pub const CLIPBOARD_TEXT: &str = "dawsu! notes";
 
+/// Runs `app.command(id)` and, when it copies or cuts selected hits, puts [`CLIPBOARD_TEXT`] on
+/// the system clipboard so a later Ctrl+V reaches dawsu! just as after Ctrl+C / Ctrl+X.
+pub fn run_command_with_clipboard(ctx: &egui::Context, app: &mut dawsu_application::Application, id: &str) {
+    let copies = matches!(id, "copy" | "cut") && !app.is_busy() && !app.is_stroke_open() && app.document().is_some_and(|d| !d.composer.selected.is_empty());
+    app.command(id);
+    if copies {
+        ctx.copy_text(CLIPBOARD_TEXT.to_owned());
+    }
+}
+
 /// True when this frame's events hold a Copy or Cut: egui's `Copy`/`Cut` events (a real window)
 /// or Ctrl+C / Ctrl+X key presses (Keysounds' own key handling).
 pub fn copy_or_cut_pressed(events: &[egui::Event]) -> bool {

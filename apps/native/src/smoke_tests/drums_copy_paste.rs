@@ -4,12 +4,12 @@
 //! Ctrl+C / Ctrl+V as egui's `Copy` and `Paste` events (or `PasteImage` when the system clipboard
 //! holds only a picture), never as key presses, so the journeys send those too.
 
-use super::{CTRL, Scratch, build_harness, copy_fixture_map, open_copied_map, selection_count, settle_jobs};
+use super::{CTRL, Scratch, build_harness, copy_fixture_map, open_copied_map, open_menu, replace_focused_text, selection_count, settle_jobs};
 use crate::Native;
 use dawsu_editor::tools::ToolKind;
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::sync::Arc;
 
 type H = Harness<'static, Native>;
@@ -304,4 +304,97 @@ fn keysounds_copy_and_cut_put_a_text_line_on_the_system_clipboard() {
     h.input_mut().events.push(egui::Event::PasteImage(Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::WHITE))));
     h.run_steps(2);
     assert_eq!(notes(&h), 2, "Ctrl+V with only a picture on the system clipboard pastes the note once");
+}
+
+/// Steps `count` frames and returns every `CopyText` emitted across them.
+fn step_collecting_copy_text(h: &mut H, count: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for _ in 0..count {
+        h.step();
+        out.extend(h.output().platform_output.commands.iter().filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        }));
+    }
+    out
+}
+
+/// Clicks `Edit › <item>` and collects any system clipboard text emitted on the click frames.
+fn menu_copy_text(h: &mut H, item: &str) -> Vec<String> {
+    let (menu_rect, folded) = open_menu(h, "Edit");
+    let target = h
+        .query_all_by_label_contains(item)
+        .filter(|n| {
+            n.accesskit_node().label().is_some_and(|lbl| {
+                lbl == item || lbl.strip_prefix(item).is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('\n') || rest.starts_with('\t'))
+            })
+        })
+        .filter(|n| {
+            if folded {
+                (n.rect().left() - menu_rect.right()).abs() < 40.0
+            } else {
+                n.rect().top() >= menu_rect.bottom() - 2.0 && (n.rect().left() - menu_rect.left()).abs() < 120.0
+            }
+        })
+        .min_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .unwrap_or_else(|| panic!("Edit › {item} not found in dropdown"));
+    target.click();
+    step_collecting_copy_text(h, 3)
+}
+
+/// Runs a command by exact name through the Command Palette and collects any system clipboard text.
+fn palette_copy_text(h: &mut H, query: &str) -> Vec<String> {
+    h.key_press_modifiers(CTRL, egui::Key::K);
+    h.run_steps(3);
+    assert!(h.state().palette.is_open(), "Ctrl+K opens Command Palette");
+    replace_focused_text(h, query);
+    h.run_steps(2);
+    // Use key_down / key_up in separate steps so KeyUp does not overwrite KeyDown's CopyText output.
+    h.key_down(egui::Key::Enter);
+    let mut out = step_collecting_copy_text(h, 1);
+    h.key_up(egui::Key::Enter);
+    out.extend(step_collecting_copy_text(h, 2));
+    assert!(!h.state().palette.is_open(), "Enter closes Command Palette");
+    out
+}
+
+/// Edit › Copy / Cut and the Command Palette's Copy / Cut put the same text line on the system
+/// clipboard as Ctrl+C / Ctrl+X (and leave it alone when nothing is selected).
+#[test]
+fn edit_menu_and_command_palette_copy_and_cut_put_a_text_line_on_the_system_clipboard() {
+    let (_s, mut h) = drums_mode("kittest-menu-palette-copy-clipboard");
+    let before = hits(h.state());
+    assert_eq!(selection_count(h.state()), 0);
+    assert!(palette_copy_text(&mut h, "copy").is_empty(), "palette Copy with nothing selected leaves the clipboard alone");
+    assert!(palette_copy_text(&mut h, "cut").is_empty(), "palette Cut with nothing selected leaves the clipboard alone");
+
+    // Edit › Copy
+    marquee(&mut h);
+    let copied = selected(h.state());
+    assert!(!copied.is_empty());
+    assert_eq!(menu_copy_text(&mut h, "Copy"), text_line(), "Edit › Copy");
+    let at = playhead_to(&mut h, 5000.0);
+    clipboard(&mut h, egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
+    assert_eq!(hits(h.state()), with_paste(&before, &copied, at));
+    h.key_press_modifiers(CTRL, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(hits(h.state()), before);
+
+    // Edit › Cut
+    marquee(&mut h);
+    let cut = selected(h.state());
+    assert_eq!(menu_copy_text(&mut h, "Cut"), text_line(), "Edit › Cut");
+    let without: Vec<(i64, String)> = before.iter().filter(|x| !cut.contains(x)).cloned().collect();
+    assert_eq!(hits(h.state()), without, "Edit › Cut removes the selected hits");
+    h.key_press_modifiers(CTRL, egui::Key::Z);
+    h.run_steps(2);
+    assert_eq!(hits(h.state()), before);
+
+    // Command Palette: Copy & Cut
+    marquee(&mut h);
+    let before_palette_sel = selected(h.state());
+    assert!(!before_palette_sel.is_empty(), "selection before Command Palette Copy");
+    assert_eq!(palette_copy_text(&mut h, "copy"), text_line(), "Command Palette Copy");
+    assert_eq!(palette_copy_text(&mut h, "cut"), text_line(), "Command Palette Cut");
+    assert_eq!(hits(h.state()), without, "Command Palette Cut removes the selected hits");
 }

@@ -357,7 +357,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
         if let Ok(text) = serde_json::to_string(&palette.recent) {
             let _ = dawsu_foundation::safe_write::write_new(&recent_file(), text.as_bytes());
         }
-        app.command(&id);
+        crate::input::run_command_with_clipboard(ctx, app, &id);
     } else if escape {
         palette.open = false;
     }
