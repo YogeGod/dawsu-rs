@@ -71,6 +71,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-songs",
         "crates/dawsu-media-pool",
         "crates/dawsu-sound-sets",
+        "crates/dawsu-sample-analysis",
         "crates/dawsu-updater",
         "crates/dawsu-editor",
         "crates/dawsu-editor-composer",
@@ -103,6 +104,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),
         ("crates/dawsu-sound-sets", &["dawsu-foundation", "dawsu-osu-format", "dawsu-hitsounding"]),
+        ("crates/dawsu-sample-analysis", &["dawsu-foundation", "dawsu-audio"]),
         ("crates/dawsu-updater", &["dawsu-foundation"]),
         // Layer 5 · Editing
         ("crates/dawsu-editor", &["dawsu-foundation"]),
@@ -124,6 +126,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-songs",
                 "dawsu-media-pool",
                 "dawsu-sound-sets",
+                "dawsu-sample-analysis",
             ],
         ),
         // Layer 7 · UI

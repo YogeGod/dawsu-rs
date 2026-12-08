@@ -17,6 +17,7 @@ dawsu-osu-format = { path = "../dawsu-osu-format" }
 dawsu-songs = { path = "../dawsu-songs" }
 dawsu-media-pool = { path = "../dawsu-media-pool" }
 dawsu-sound-sets = { path = "../dawsu-sound-sets" }
+dawsu-sample-analysis = { path = "../dawsu-sample-analysis" }
 dawsu-hitsounding = { path = "../dawsu-hitsounding" }
 dawsu-editor = { path = "../dawsu-editor" }
 dawsu-editor-composer = { path = "../dawsu-editor-composer" }
