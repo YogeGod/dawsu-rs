@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
-mod vst3_remember;
+pub(crate) mod vst3_remember;
 
 type DrumVstBounceWorkerOutput = Result<DrumVstBounceWorkerDone, String>;
 
@@ -95,7 +95,7 @@ pub(crate) struct AsyncJobsState {
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
     pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
-    keysound_vst3_restore: vst3_remember::KeysoundVst3Restore,
+    pub(crate) keysound_vst3_restore: vst3_remember::KeysoundVst3Restore,
 }
 
 impl AsyncJobsState {

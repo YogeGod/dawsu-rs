@@ -10,9 +10,10 @@ use crate::Application;
 use crate::keysound_session;
 use crate::vst3::{PluginRole, plugin_warnings};
 use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 /// Focus can come back many times while a plug-in window is in use: read the state at most this often.
@@ -30,7 +31,7 @@ pub(crate) struct TrackRestore {
 struct RestoredTrack {
     generation: u64,
     track: TrackRestore,
-    result: Result<HostSession<ProcessTransport>, String>,
+    result: Result<(HostSession<ProcessTransport>, Option<String>), String>,
 }
 
 /// Background reload of the keysound tracks' VST3 instruments.
@@ -39,11 +40,24 @@ pub(crate) struct KeysoundVst3Restore {
     rx: Option<mpsc::Receiver<RestoredTrack>>,
     cancel: Arc<AtomicBool>,
     last_focus_capture: Option<Instant>,
+    /// Focus came back inside the throttle window: remember the states once it has passed.
+    focus_capture_pending: bool,
+    /// Instance id -> the plug-in's own state right after it rejected the saved state. While
+    /// the plug-in still reports exactly that, it is not written over the saved state.
+    rejected_baselines: HashMap<String, String>,
+    /// Set by the Drum VST3 load worker when the plug-in rejected the saved state:
+    /// (load generation, state right after the rejection).
+    drum_rejected: Arc<Mutex<Option<(u64, String)>>>,
 }
 
 impl KeysoundVst3Restore {
     pub(crate) fn is_active(&self) -> bool {
-        self.rx.is_some()
+        self.rx.is_some() || self.focus_capture_pending
+    }
+
+    /// Slot the Drum VST3 load worker fills when the plug-in rejects its saved state.
+    pub(crate) fn drum_rejected_slot(&self) -> Arc<Mutex<Option<(u64, String)>>> {
+        self.drum_rejected.clone()
     }
 }
 
@@ -71,25 +85,78 @@ pub(crate) fn restore_plan(app: &Application) -> Vec<TrackRestore> {
         .collect()
 }
 
-/// Starts the plug-in with `spawn`, then gives it the saved state. A state the plug-in rejects
-/// is reported through `rejected` and the instrument still loads (with its default sound).
+/// Gives a started plug-in its saved state. The result goes to `report` (which warns on a
+/// rejection). Returns the plug-in's own state right after a rejection (its default sound),
+/// so later captures do not write that default over the saved state.
+pub(crate) fn send_saved_state<S, E>(
+    session: &mut S,
+    set_state: impl FnOnce(&mut S, &str) -> Result<(), E>,
+    get_state: impl FnOnce(&mut S) -> Result<String, E>,
+    state_b64: Option<&str>,
+    report: impl FnOnce(Result<(), E>),
+) -> Option<String> {
+    let state = state_b64.filter(|s| !s.is_empty())?;
+    let result = set_state(session, state);
+    let rejected = result.is_err();
+    report(result);
+    if !rejected {
+        return None;
+    }
+    get_state(session).ok().filter(|s| !s.is_empty())
+}
+
+/// Drum VST3 load worker: gives the plug-in its saved state and, when it rejects it, puts its
+/// default into `slot` for this load `generation` (`adopt_drum_rejected_default` guards it).
+pub(crate) fn send_saved_drum_state(
+    session: &mut HostSession<ProcessTransport>,
+    state_b64: Option<&str>,
+    plugin_path: &std::path::Path,
+    slot: &Mutex<Option<(u64, String)>>,
+    generation: u64,
+) {
+    let default =
+        send_saved_state(session, |s, state| s.set_state(state), |s| s.get_state(), state_b64, |result| plugin_warnings::apply_state(result, plugin_path));
+    if let Some(default) = default
+        && let Ok(mut slot) = slot.lock()
+    {
+        *slot = Some((generation, default));
+    }
+}
+
+/// Starts the plug-in with `spawn`, then gives it the saved state (`send_saved_state`). A state
+/// the plug-in rejects is reported through `rejected` and the instrument still loads (with its
+/// default sound); its state at that moment comes back as the second value.
 pub(crate) fn load_with_state<S, E: std::fmt::Display>(
     spawn: impl FnOnce() -> Result<S, E>,
     set_state: impl FnOnce(&mut S, &str) -> Result<(), E>,
+    get_state: impl FnOnce(&mut S) -> Result<String, E>,
     state_b64: Option<&str>,
     rejected: impl FnOnce(Result<(), E>),
-) -> Result<S, String> {
+) -> Result<(S, Option<String>), String> {
     let mut session = spawn().map_err(|e| e.to_string())?;
-    if let Some(state) = state_b64.filter(|s| !s.is_empty()) {
-        rejected(set_state(&mut session, state));
+    let default = send_saved_state(&mut session, set_state, get_state, state_b64, rejected);
+    Ok((session, default))
+}
+
+/// Drops a read state that is still the default the plug-in fell back to after rejecting the
+/// saved state. Once the plug-in reports something else (a patch was picked), the guard ends.
+fn skip_rejected_default(baselines: &mut HashMap<String, String>, instance_id: &str, state: Option<String>) -> Option<String> {
+    let state = state.filter(|s| !s.is_empty())?;
+    match baselines.get(instance_id) {
+        Some(default) if *default == state => None,
+        Some(_) => {
+            baselines.remove(instance_id);
+            Some(state)
+        }
+        None => Some(state),
     }
-    Ok(session)
 }
 
 /// Reads the current state of the live instance; `None` (keep the old saved state) when the
-/// plug-in cannot answer or answers with nothing.
+/// plug-in cannot answer, answers with nothing, or still has the default it fell back to.
 fn read_state(app: &mut Application, instance_id: &str) -> Option<String> {
-    app.vst3.get_plugin_state(instance_id).ok().filter(|s| !s.is_empty())
+    let state = app.vst3.get_plugin_state(instance_id).ok();
+    skip_rejected_default(&mut app.async_jobs.keysound_vst3_restore.rejected_baselines, instance_id, state)
 }
 
 impl Application {
@@ -147,6 +214,7 @@ impl Application {
                     load_with_state(
                         || HostSession::spawn(&config),
                         |session, state| session.set_state(state),
+                        |session| session.get_state(),
                         track.state_b64.as_deref(),
                         |result| plugin_warnings::apply_state(result, &track.plugin_path),
                     )
@@ -160,7 +228,9 @@ impl Application {
 
     /// Attaches the keysound instruments the restore job finished loading.
     pub(crate) fn poll_keysound_vst3_restore(&mut self) {
+        self.run_pending_focus_capture();
         let mut failures = Vec::new();
+        let mut received = false;
         while let Some(rx) = self.async_jobs.keysound_vst3_restore.rx.as_ref() {
             let done = match rx.try_recv() {
                 Ok(done) => done,
@@ -171,6 +241,7 @@ impl Application {
                     break;
                 }
             };
+            received = true;
             if let Some(message) = self.attach_restored_keysound_vst3(done) {
                 failures.push(message);
             }
@@ -179,7 +250,21 @@ impl Application {
             self.status = message;
             self.bump_view_revision();
         }
-        self.apply_plugin_warnings();
+        if received {
+            self.apply_plugin_warnings();
+        }
+    }
+
+    /// Takes the Drum VST3 load worker's rejected-state default for this load and guards the
+    /// attached instance with it (see `skip_rejected_default`).
+    pub(crate) fn adopt_drum_rejected_default(&mut self, generation: u64, instance_id: &str) {
+        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        let taken = jobs.drum_rejected.lock().map(|mut slot| slot.take()).unwrap_or(None);
+        if let Some((done_generation, default)) = taken
+            && done_generation == generation
+        {
+            jobs.rejected_baselines.insert(instance_id.to_string(), default);
+        }
     }
 
     /// Attaches one restored instrument. Returns the message for a failed load; the track keeps
@@ -195,12 +280,15 @@ impl Application {
             });
         let track_name = current.map(|t| t.name.clone()).unwrap_or_default();
         match result {
-            Ok(mut session) if !still_wanted => {
+            Ok((mut session, _)) if !still_wanted => {
                 let _ = session.quit();
                 None
             }
-            Ok(session) => {
+            Ok((session, rejected_default)) => {
                 let loaded = self.vst3.insert_loaded_session(&track.plugin_path, track.plugin_uid.clone(), PluginRole::Instrument, session);
+                if let Some(default) = rejected_default {
+                    self.async_jobs.keysound_vst3_restore.rejected_baselines.insert(loaded.id.clone(), default);
+                }
                 self.keysound_history.track_instances.insert(track.track_id, loaded.id);
                 self.keysound_history.revision = self.keysound_history.revision.saturating_add(1);
                 self.bump_view_revision();
@@ -260,16 +348,33 @@ impl Application {
     /// The main window got focus back, often because a plug-in window was closed: remember
     /// the instruments' state when a plug-in window was opened.
     pub(crate) fn remember_vst3_instruments_on_focus(&mut self) {
-        let now = Instant::now();
-        if self.async_jobs.keysound_vst3_restore.last_focus_capture.is_some_and(|at| now.duration_since(at) < FOCUS_CAPTURE_INTERVAL) {
-            return;
-        }
         let drum = self.drum_vst.as_ref().map(|v| v.instance_id.clone());
         let any_window = drum.iter().chain(self.keysound_history.track_instances.values()).any(|id| self.vst3.instance_editor_open(id) == Some(true));
-        if any_window {
-            self.async_jobs.keysound_vst3_restore.last_focus_capture = Some(now);
-            self.remember_vst3_instruments();
+        if !any_window {
+            return;
         }
+        let now = Instant::now();
+        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        if jobs.last_focus_capture.is_some_and(|at| now.duration_since(at) < FOCUS_CAPTURE_INTERVAL) {
+            // Too soon after the last read: the poll reads once the interval has passed.
+            jobs.focus_capture_pending = true;
+            self.bump_view_revision();
+            return;
+        }
+        jobs.focus_capture_pending = false;
+        jobs.last_focus_capture = Some(now);
+        self.remember_vst3_instruments();
+    }
+
+    /// Runs a focus capture that came inside the throttle window, once the window has passed.
+    fn run_pending_focus_capture(&mut self) {
+        let jobs = &mut self.async_jobs.keysound_vst3_restore;
+        if !jobs.focus_capture_pending || jobs.last_focus_capture.is_some_and(|at| at.elapsed() < FOCUS_CAPTURE_INTERVAL) {
+            return;
+        }
+        jobs.focus_capture_pending = false;
+        jobs.last_focus_capture = Some(Instant::now());
+        self.remember_vst3_instruments();
     }
 }
 
@@ -321,12 +426,13 @@ mod tests {
             received: Vec<String>,
         }
         let mut rejected_called = false;
-        let loaded = load_with_state(
+        let (loaded, default) = load_with_state(
             || Ok::<_, String>(FakePlugin { received: Vec::new() }),
             |p, s| {
                 p.received.push(s.to_string());
                 Ok(())
             },
+            |_| panic!("an accepted state needs no default read"),
             Some("S0FUQ0g="),
             |r| {
                 rejected_called = true;
@@ -336,12 +442,75 @@ mod tests {
         .unwrap();
         assert_eq!(loaded.received, vec!["S0FUQ0g=".to_string()]);
         assert!(rejected_called);
+        assert_eq!(default, None);
 
         // No saved state: nothing is sent, and a failed start is an error message.
-        let fresh = load_with_state(|| Ok::<_, String>(FakePlugin { received: Vec::new() }), |_, _| Err("no".into()), None, |_| panic!("no state")).unwrap();
+        let (fresh, _) = load_with_state(
+            || Ok::<_, String>(FakePlugin { received: Vec::new() }),
+            |_, _| Err("no".into()),
+            |_| Ok(String::new()),
+            None,
+            |_| panic!("no state"),
+        )
+        .unwrap();
         assert!(fresh.received.is_empty());
-        let failed = load_with_state(|| Err::<FakePlugin, _>("plug-in not found".to_string()), |_, _| Ok(()), Some("x"), |_| ());
+        let failed = load_with_state(|| Err::<FakePlugin, _>("plug-in not found".to_string()), |_, _| Ok(()), |_| Ok(String::new()), Some("x"), |_| ());
         assert_eq!(failed.err().as_deref(), Some("plug-in not found"));
+    }
+
+    #[test]
+    fn a_rejected_state_is_not_overwritten_by_the_plugin_default() {
+        // The plug-in rejects the saved patch and falls back to its default sound.
+        let mut plugin = String::from("DEFAULT");
+        let mut warned = false;
+        let default = send_saved_state(&mut plugin, |_, _| Err("bad state"), |p| Ok(p.clone()), Some("S0FUQ0g="), |r| warned = r.is_err());
+        assert!(warned, "the rejection is reported");
+        assert_eq!(default.as_deref(), Some("DEFAULT"));
+
+        // Captures that read the default keep the saved state; a picked patch ends the guard.
+        let mut baselines = HashMap::new();
+        baselines.insert("vst3-4".to_string(), "DEFAULT".to_string());
+        let mut reader = |state: &str| skip_rejected_default(&mut baselines, "vst3-4", Some(state.to_string()));
+        assert_eq!(reader("DEFAULT"), None);
+        assert_eq!(reader("DEFAULT"), None);
+        assert_eq!(reader("NEW-PATCH").as_deref(), Some("NEW-PATCH"));
+        assert_eq!(reader("DEFAULT").as_deref(), Some("DEFAULT"), "after a real change every state counts");
+        // Other instances and empty reads are not affected / never saved.
+        let mut baselines = HashMap::new();
+        baselines.insert("vst3-4".to_string(), "DEFAULT".to_string());
+        assert_eq!(skip_rejected_default(&mut baselines, "vst3-5", Some("DEFAULT".into())).as_deref(), Some("DEFAULT"));
+        assert_eq!(skip_rejected_default(&mut baselines, "vst3-5", Some(String::new())), None);
+    }
+
+    #[test]
+    fn the_drum_rejected_default_is_adopted_only_for_its_own_load() {
+        let scratch = Scratch::new("drum-vst3-rejected-default");
+        let mut app = app_with_tracks(&scratch);
+        let slot = app.async_jobs.keysound_vst3_restore.drum_rejected_slot();
+        *slot.lock().unwrap() = Some((4, "DEFAULT".into()));
+        app.adopt_drum_rejected_default(5, "vst3-1");
+        assert!(app.async_jobs.keysound_vst3_restore.rejected_baselines.is_empty(), "an older load's default is dropped");
+        assert!(slot.lock().unwrap().is_none());
+        *slot.lock().unwrap() = Some((6, "DEFAULT".into()));
+        app.adopt_drum_rejected_default(6, "vst3-2");
+        assert_eq!(app.async_jobs.keysound_vst3_restore.rejected_baselines.get("vst3-2").map(String::as_str), Some("DEFAULT"));
+    }
+
+    #[test]
+    fn a_throttled_focus_capture_runs_later_from_the_poll() {
+        let scratch = Scratch::new("ks-vst3-focus-pending");
+        let mut app = app_with_tracks(&scratch);
+        let jobs = &mut app.async_jobs.keysound_vst3_restore;
+        jobs.focus_capture_pending = true;
+        jobs.last_focus_capture = Some(Instant::now());
+        app.poll_keysound_vst3_restore();
+        assert!(app.async_jobs.keysound_vst3_restore.focus_capture_pending, "still inside the interval");
+        assert!(app.async_jobs.is_active(), "a pending capture keeps the poll running");
+        let past = Instant::now().checked_sub(FOCUS_CAPTURE_INTERVAL + Duration::from_millis(10));
+        app.async_jobs.keysound_vst3_restore.last_focus_capture = past;
+        app.poll_keysound_vst3_restore();
+        assert!(!app.async_jobs.keysound_vst3_restore.focus_capture_pending);
+        assert!(app.async_jobs.keysound_vst3_restore.last_focus_capture.is_some_and(|at| at.elapsed() < FOCUS_CAPTURE_INTERVAL));
     }
 
     #[test]
