@@ -21,13 +21,13 @@ pub fn display_path(raw: &str) -> String {
     dawsu_foundation::display_path(raw)
 }
 
-/// Map › Generate hitsound difficulty… options modal (Tauri `openGenerate` in `editor/dialogs-copy.js`):
-/// asks whether to include slider slide/whistle/tick audio before flowing into the Output review modal.
+/// Map › Generate hitsound difficulty… (Tauri `openGenerate` in `editor/dialogs-copy.js`): makes a
+/// `[Hitsounds]` copy of the saved difficulty that plays exactly like it, with no mixes and no review.
+/// Unsaved edits ask to save first.
 #[derive(Default)]
 pub struct GenerateDialog {
     pub open: bool,
     source: PathBuf,
-    slider_audio: bool,
 }
 
 impl GenerateDialog {
@@ -38,7 +38,6 @@ impl GenerateDialog {
         if let Some(doc) = app.document() {
             self.open = true;
             self.source = doc.path.clone();
-            self.slider_audio = false;
         }
     }
 
@@ -51,6 +50,7 @@ impl GenerateDialog {
             return;
         }
         let busy = app.is_busy();
+        let unsaved = app.has_dirty_beatmap();
         let mut open = self.open;
         let mut submit = false;
         let mut spec = crate::chrome::ModalSpec::new("generate-options", "Generate hitsound difficulty", 460.0);
@@ -61,13 +61,17 @@ impl GenerateDialog {
                 ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                 ui.label(format!("Generate from {source_name}"));
                 ui.add_space(4.0);
-                ui.checkbox(&mut self.slider_audio, "Include slider slide, whistle and tick audio");
+                ui.label("The Hitsounds difficulty plays exactly like this one and uses the same samples. No new sound files are written.");
+                if unsaved {
+                    ui.add_space(4.0);
+                    ui.label("Save your changes first: the Hitsounds difficulty is a copy of the saved difficulty.");
+                }
             });
             let mut cancel = false;
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
-                    if crate::chrome::primary_button(ui, "Review output", !busy).clicked() {
+                    if crate::chrome::primary_button(ui, if unsaved { "Save" } else { "Generate" }, !busy).clicked() {
                         submit = true;
                     }
                     if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
@@ -82,9 +86,13 @@ impl GenerateDialog {
         if !submit && open && !busy && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             submit = true;
         }
-        if submit {
+        if submit && unsaved {
+            // Save, then the dialog stays open and offers Generate once the save lands.
+            self.open = open;
+            app.save();
+        } else if submit {
             self.open = false;
-            app.generate_with_slider_audio(self.slider_audio);
+            app.generate_hitsound_diff();
         } else {
             self.open = open;
         }
@@ -481,7 +489,7 @@ mod review_tests {
         let scratch = dawsu_test_support::Scratch::new("generate-dialog-stale");
         let mut app = Application::with_data_root(scratch.path("data"));
         let ctx = egui::Context::default();
-        let mut dialog = GenerateDialog { open: true, source: PathBuf::from("a [Insane].osu"), slider_audio: true };
+        let mut dialog = GenerateDialog { open: true, source: PathBuf::from("a [Insane].osu") };
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| dialog.show(ui.ctx(), &mut app));
         out.textures_delta.clear();
         assert!(!dialog.open);
@@ -586,6 +594,99 @@ mod review_tests {
         assert!(!dlg.open, "GenerateDialog should submit on Enter");
         assert!(!enter_remaining, "Key::Enter must be consumed so same-frame prompts::show cannot auto-confirm");
         assert_eq!(app.error(), Some("Check me"), "same-frame prompts::show must not auto-confirm from GenerateDialog's Enter");
+    }
+
+    /// Map › Generate hitsound difficulty on a ranked-style difficulty (R-HSDIFF-NO-MIXES).
+    mod generate_menu_copies_the_source {
+        use super::super::GenerateDialog;
+        use dawsu_application::Application;
+        use eframe::egui;
+        use std::collections::BTreeSet;
+        use std::path::{Path, PathBuf};
+
+        const WAV: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
+        const SOURCE: &str = "Artist - Song (Mapper) [Hard].osu";
+
+        /// A copy of the ranked-style fixture (stacked additions, volume and index changes) with its samples.
+        fn ranked_copy(scratch: &dawsu_test_support::Scratch) -> PathBuf {
+            let folder = scratch.path("mapset");
+            std::fs::create_dir_all(&folder).unwrap();
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/hs-diff-no-mixes").join(SOURCE);
+            std::fs::copy(&fixture, folder.join(SOURCE)).unwrap();
+            for name in ["soft-hitnormal.wav", "soft-hitwhistle.wav", "soft-hitclap.wav", "soft-hitnormal2.wav", "soft-hitwhistle2.wav", "clap-custom.wav"] {
+                std::fs::write(folder.join(name), WAV).unwrap();
+            }
+            folder
+        }
+
+        fn names(folder: &Path) -> BTreeSet<String> {
+            std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+        }
+
+        fn settle(app: &mut Application) {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while app.is_busy() {
+                app.poll();
+                assert!(std::time::Instant::now() < deadline, "the job finishes");
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        }
+
+        fn press_enter(dialog: &mut GenerateDialog, app: &mut Application) {
+            let ctx = egui::Context::default();
+            let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0))),
+                events: vec![enter],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| dialog.show(ui.ctx(), app));
+            out.textures_delta.clear();
+        }
+
+        #[test]
+        fn generate_writes_only_the_hitsounds_diff_and_opens_it() {
+            let scratch = dawsu_test_support::Scratch::new("native-generate-no-mixes");
+            let folder = ranked_copy(&scratch);
+            let source = folder.join(SOURCE);
+            let source_bytes = std::fs::read(&source).unwrap();
+            let before = names(&folder);
+            let mut app = Application::with_data_root(scratch.path("data"));
+            app.request_open(source.clone());
+            settle(&mut app);
+
+            let mut dialog = GenerateDialog::default();
+            dialog.open(&app);
+            press_enter(&mut dialog, &mut app);
+            settle(&mut app);
+
+            assert!(!dialog.open, "Generate closes the dialog");
+            assert_eq!(app.error(), None);
+            assert!(app.output_review().is_none(), "no review step");
+            let added: Vec<String> = names(&folder).difference(&before).cloned().collect();
+            assert_eq!(added, vec!["Artist - Song (Mapper) [Hitsounds].osu".to_string()], "only the new .osu, no mixes or samples");
+            assert_eq!(std::fs::read(&source).unwrap(), source_bytes, "the source stays byte-identical");
+            let opened = app.document().map(|d| d.path.file_name().unwrap().to_string_lossy().into_owned());
+            assert_eq!(opened.as_deref(), Some("Artist - Song (Mapper) [Hitsounds].osu"), "the new difficulty opens");
+        }
+
+        #[test]
+        fn unsaved_edits_ask_to_save_first() {
+            let scratch = dawsu_test_support::Scratch::new("native-generate-unsaved");
+            let folder = ranked_copy(&scratch);
+            let mut app = Application::with_data_root(scratch.path("data"));
+            app.request_open(folder.join(SOURCE));
+            settle(&mut app);
+            assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
+
+            let mut dialog = GenerateDialog::default();
+            dialog.open(&app);
+            press_enter(&mut dialog, &mut app);
+            settle(&mut app);
+
+            assert!(dialog.open, "the dialog stays open to Generate after the save");
+            assert!(!names(&folder).iter().any(|n| n.contains("[Hitsounds]")), "nothing is generated from unsaved edits");
+        }
     }
 
     /// Copy hitsounds in the real window: the review lists the default sound copy, leaves it out
