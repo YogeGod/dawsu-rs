@@ -256,7 +256,12 @@ pub const DRUM_FAMILY_SOUNDS: [(DrumFamily, &[(SampleSet, Hitsound)]); 6] = [
     (DrumFamily::Cymbal, &[(SampleSet::Soft, Hitsound::Finish), (SampleSet::Normal, Hitsound::Finish)]),
     (
         DrumFamily::Other,
-        &[(SampleSet::Normal, Hitsound::Whistle), (SampleSet::Normal, Hitsound::Clap), (SampleSet::Soft, Hitsound::Whistle), (SampleSet::Normal, Hitsound::Normal)],
+        &[
+            (SampleSet::Normal, Hitsound::Whistle),
+            (SampleSet::Normal, Hitsound::Clap),
+            (SampleSet::Soft, Hitsound::Whistle),
+            (SampleSet::Normal, Hitsound::Normal),
+        ],
     ),
 ];
 

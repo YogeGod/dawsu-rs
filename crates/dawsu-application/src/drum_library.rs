@@ -838,7 +838,10 @@ mod osu_target_tests {
             assert_eq!(lane_of("Kick").as_deref(), Some("Skin|drum-hitnormal"), "{kit_name}: kick");
             assert_eq!(lane_of("Snare").as_deref(), Some("Skin|soft-hitclap"), "{kit_name}: snare");
             assert_eq!(lane_of("Tom 1").as_deref(), Some("Skin|drum-hitclap"), "{kit_name}: first tom");
-            assert!(view.drum_view.rows.iter().all(|r| r.lane_key.as_deref().is_some_and(|k| k.starts_with("Skin|"))), "{kit_name}: every row on an osu! hitsound");
+            assert!(
+                view.drum_view.rows.iter().all(|r| r.lane_key.as_deref().is_some_and(|k| k.starts_with("Skin|"))),
+                "{kit_name}: every row on an osu! hitsound"
+            );
         }
     }
 
@@ -871,15 +874,15 @@ mod osu_target_tests {
             }],
             audio: Vec::new(),
         };
-        let skin_hitnormal_taken =
-            app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&drum_hitnormal()));
+        let skin_hitnormal_taken = app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&drum_hitnormal()));
         app.ensure_virtual_lanes_for_existing_rows(&kit);
         let before = app.document().unwrap().composer.history.position();
         app.move_drum_rows_to_osu_lanes(&mut kit, false);
         assert_eq!(kit.rows[0].lane.as_deref(), Some("Skin|drum-hitnormal"));
         let doc = app.document().unwrap();
         assert_eq!(doc.composer.history.position(), before + 1, "one Undo step");
-        let at = |app: &Application| app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 1000.0).abs() < 1.0).cloned().unwrap();
+        let at =
+            |app: &Application| app.document().unwrap().composer.hitsounds().moments().iter().find(|m| (m.time().ms() - 1000.0).abs() < 1.0).cloned().unwrap();
         let m0 = at(&app);
         assert!(m0.has_hit(&drum_hitnormal()) && !m0.has_hit(&old), "the note moved with its row");
         assert_eq!(m0.hit_volume(&drum_hitnormal()), 60);

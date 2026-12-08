@@ -364,11 +364,7 @@ mod tests {
     }
 
     fn osu_lane(set: dawsu_foundation::SampleSet, sound: dawsu_foundation::Hitsound, index: u32) -> dawsu_foundation::SampleIdentity {
-        dawsu_foundation::SampleIdentity::Standard {
-            set,
-            sound: dawsu_foundation::Sound::Hit(sound),
-            index: dawsu_foundation::CustomIndex::new(index),
-        }
+        dawsu_foundation::SampleIdentity::Standard { set, sound: dawsu_foundation::Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }
     }
 
     fn hit(pitch: u8, volume: u8, name: &str) -> crate::vst3::Vst3DrumHit {

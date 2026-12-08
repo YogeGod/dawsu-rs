@@ -58,10 +58,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 /// The render plan's note on names already used: the mapset file is kept and the layer takes
 /// the next free custom index.
 fn passed_over_text(names: &[DrumBounceName]) -> String {
-    names
-        .iter()
-        .filter_map(|n| n.skipped.first().map(|first| format!(" {first} is already used, so this layer goes to {}.", n.filename)))
-        .collect()
+    names.iter().filter_map(|n| n.skipped.first().map(|first| format!(" {first} is already used, so this layer goes to {}.", n.filename))).collect()
 }
 
 /// The bounce summary's velocity layer to file list.

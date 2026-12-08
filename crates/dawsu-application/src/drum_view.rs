@@ -262,6 +262,7 @@ impl DrumView {
             {
                 preset.audio = Vec::new();
                 app.ensure_virtual_lanes_for_existing_rows(&preset);
+                app.move_drum_rows_to_osu_lanes(&mut preset, false);
                 let lanes = visible_lanes(app);
                 apply_persisted_mutes(app, &preset, &lanes);
                 self.per_diff.insert(path.clone(), Kit { preset, enabled: saved_enabled.unwrap_or(true), auto_detected: false });

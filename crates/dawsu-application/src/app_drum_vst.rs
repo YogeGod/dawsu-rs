@@ -479,7 +479,7 @@ impl Application {
 
     /// Files on an osu! hitsound lane are named after it (`bounce_plan::plan_osu_named_drum_export`).
     pub(crate) fn plan_drum_vst_render_named(&self, mode: VelocityExportMode) -> Result<DrumVstNamedPlan, String> {
-        let d =self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
         let vst = self.drum_vst.as_ref().ok_or("Load a Drum VST3 instrument first.")?;
         let routed = vst.routed_notes();
         let mut hits = Vec::new();
@@ -1150,7 +1150,11 @@ mod tests {
         assert!(map.rows[4].lane.is_none());
         let snare = SampleIdentity::File("vst-drum-038-snare.wav".into());
         let hits = app.document().unwrap().composer.hitsounds();
-        assert!(hits.lanes().iter().all(|l| !matches!(&l.identity, SampleIdentity::File(f) if f.starts_with(VST_DRUM_LANE_PREFIX)) || hits.is_lane_hidden(&l.identity)));
+        assert!(
+            hits.lanes()
+                .iter()
+                .all(|l| !matches!(&l.identity, SampleIdentity::File(f) if f.starts_with(VST_DRUM_LANE_PREFIX)) || hits.is_lane_hidden(&l.identity))
+        );
         assert!(!app.document().unwrap().composer.lanes.contains(&snare) || hits.is_lane_hidden(&snare));
 
         // Reopening a saved map re-registers only virtual BeatmapFile lanes.
@@ -1386,11 +1390,7 @@ mod osu_name_tests {
 
         save(&mut app, scratch.path("backups"));
         assert!(mapset.join("drum-hitnormal.wav").is_file());
-        assert!(
-            mapset.join("soft-hitclap.wav").is_file(),
-            "{:?}",
-            std::fs::read_dir(&mapset).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>()
-        );
+        assert!(mapset.join("soft-hitclap.wav").is_file(), "{:?}", std::fs::read_dir(&mapset).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>());
         // The saved notes point at the files: opened again, they sit on custom index 1.
         let reopened = open(&scratch, &mapset.join("Map.osu"));
         for (moment, lane) in [(0, &kick_file), (1, &kick_file), (2, &kick_file), (2, &snare_file)] {
