@@ -142,6 +142,20 @@ pub enum NewDiff {
 /// (trimmed) and `BeatmapID:` to 0, every other line kept. `folder` lists the folder's `.osu`
 /// files with their Versions, which the caller reads.
 pub fn new_hitsound_diff(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
+    plan_named(source, source_file_name, version, folder, empty_copy)
+}
+
+/// Plans a hitsound difficulty that plays exactly like `source`: every line kept byte for byte
+/// (timing points with their sample set, index and volume, and each hit object with its
+/// hitsound, sample sets, index, volume and file name), only `Version:` set to `version`
+/// (trimmed) and `BeatmapID:` to 0. It uses the sample files the source already uses, so writing
+/// it needs no mix or other new sample file, and it places no hit the source does not have.
+pub fn hitsound_diff_like_source(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
+    plan_named(source, source_file_name, version, folder, renamed_copy)
+}
+
+/// The name checks New hitsound diff and the copy of the source share; `make` builds the file.
+fn plan_named(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)], make: fn(&OsuFile, &str) -> OsuFile) -> NewDiff {
     let version = version.trim();
     if version.is_empty() {
         return NewDiff::BlankName;
@@ -153,7 +167,7 @@ pub fn new_hitsound_diff(source: &OsuFile, source_file_name: &str, version: &str
     if folder.iter().any(|(_, v)| v.as_deref().is_some_and(|v| v.to_lowercase() == version.to_lowercase())) {
         return NewDiff::VersionTaken;
     }
-    NewDiff::Planned { file: empty_copy(source, version), file_name }
+    NewDiff::Planned { file: make(source, version), file_name }
 }
 
 /// Makes a new `[Hitsounds]` diff's timing lines name the skin's samples (sample index 0).
@@ -171,8 +185,14 @@ pub fn skin_index_timing(file: &mut OsuFile) {
 
 /// The source with no hit objects, the given Version and `BeatmapID:0`.
 fn empty_copy(source: &OsuFile, version: &str) -> OsuFile {
-    let mut file = source.clone();
+    let mut file = renamed_copy(source, version);
     file.remove_all_hit_objects();
+    file
+}
+
+/// The source with the given Version and `BeatmapID:0`, every other line kept.
+fn renamed_copy(source: &OsuFile, version: &str) -> OsuFile {
+    let mut file = source.clone();
     // Neither can be refused: the text holds no line break, and a line that is not UTF-8 keeps
     // its bytes (it stays a difference the change summary shows).
     let _ = file.set_value("Metadata", "Version", version);

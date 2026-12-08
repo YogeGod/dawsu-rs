@@ -1,4 +1,4 @@
-use crate::{Application, mixes, output, pending, project};
+use crate::{Application, pending, project};
 use dawsu_foundation::SampleIdentity;
 use std::path::{Path, PathBuf};
 
@@ -132,69 +132,61 @@ impl Application {
         Ok(canonical_target)
     }
 
-    /// Generates a standalone `[Hitsounds]` (or `[Hitsounds N]`) difficulty from the currently
-    /// open difficulty's hitsounds (preserving stacked / multi-volume moments via staged mixes),
-    /// leaving the open difficulty untouched on disk.
+    /// Generates a standalone `[Hitsounds]` (or `[Hitsounds N]`) difficulty that plays exactly
+    /// like the open difficulty's saved file: its timing points and hit objects are kept byte for
+    /// byte, so it uses the sample files the source already uses and no mix or other sample file
+    /// is written. Unsaved edits are refused (save first), and the open difficulty stays
+    /// untouched on disk.
     pub fn create_hitsound_diff_from_current(&self) -> Result<PathBuf, String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before creating a Hitsounds diff.".into());
         }
         let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        if self.has_dirty_beatmap() || !doc.pending.is_empty() {
+            return Err("Save the difficulty first: the Hitsounds diff is a copy of the saved difficulty.".into());
+        }
         let folder = doc.path.parent().ok_or("Difficulty has no parent folder.")?;
-        let source = output::Source::from_document(doc);
         let source_name = doc.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
+        let source_bytes = std::fs::read(&doc.path).map_err(|e| format!("Reading {source_name}: {e}"))?;
+        let source_file = dawsu_osu_format::OsuFile::read(source_bytes).file;
 
-        let mut existing_names = std::collections::BTreeSet::new();
-        let mut existing_versions = std::collections::BTreeSet::new();
+        let mut sibling_entries: Vec<(String, Option<String>)> = Vec::new();
         for entry in std::fs::read_dir(folder).map_err(|e| e.to_string())?.flatten() {
             let p = entry.path();
             if !p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")) {
                 continue;
             }
-            if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-                existing_names.insert(name.to_ascii_lowercase());
-            }
-            if let Ok(bytes) = std::fs::read(&p) {
-                let file = dawsu_osu_format::OsuFile::read(bytes).file;
-                if let Some(v) = file.value("Metadata", "Version") {
-                    existing_versions.insert(v.to_ascii_lowercase());
-                }
-            }
+            let Some(name) = p.file_name().and_then(|n| n.to_str()) else { continue };
+            let version = std::fs::read(&p).ok().and_then(|bytes| dawsu_osu_format::OsuFile::read(bytes).file.value("Metadata", "Version"));
+            sibling_entries.push((name.to_string(), version));
         }
 
-        let version = (1..=999u32)
-            .map(|n| {
-                if n == 1 {
+        let (planned, file_name) = (1..=999u32)
+            .find_map(|n| {
+                let version = if n == 1 {
                     dawsu_hitsounding::generate::HITSOUNDS_VERSION.to_string()
                 } else {
                     format!("{} {n}", dawsu_hitsounding::generate::HITSOUNDS_VERSION)
+                };
+                match dawsu_hitsounding::generate::hitsound_diff_like_source(&source_file, source_name, &version, &sibling_entries) {
+                    dawsu_hitsounding::generate::NewDiff::Planned { file, file_name } => Some((file, file_name)),
+                    _ => None,
                 }
-            })
-            .find(|v| {
-                let fname = dawsu_hitsounding::generate::file_name_for(&source.file, source_name, v);
-                !existing_versions.contains(&v.to_ascii_lowercase()) && !existing_names.contains(&fname.to_ascii_lowercase())
             })
             .ok_or("Could not find a free Hitsounds difficulty name in this mapset.")?;
 
-        let mut diagnostics = Vec::new();
-        let mut plan = output::generate_report_for_version(
-            &source,
-            &version,
-            &self.preferences.default_samples,
-            doc.export_settings.as_ref(),
-            self.project_root.as_deref(),
-            false,
-            false,
-            mixes::MixFormat::Wav16,
-            &|| false,
-            &mut diagnostics,
-            &mut |_, _| {},
-        )?;
-        if self.preferences.clean_redundant_greenlines {
-            plan.clean_redundant_greenlines();
+        // Check before writing: the new diff must play every moment of the source the same way.
+        let folder_files = pending::sample_folder(folder);
+        let played = |file: &dawsu_osu_format::OsuFile| match dawsu_hitsounding::decompile(file, &folder_files, &|| false, &mut |_, _| {}) {
+            dawsu_hitsounding::Decompiled::Done(hits) => Ok(hits.moments().to_vec()),
+            _ => Err("Choose an osu!standard difficulty to generate a Hitsounds diff from.".to_string()),
+        };
+        if played(&planned)? != played(&source_file)? {
+            return Err("The Hitsounds diff would not play like the source difficulty. No files were written.".into());
         }
-        let target = plan.generated_file().map(Path::to_path_buf).ok_or("No generated Hitsounds difficulty in write plan.")?;
-        plan.apply(&self.backups_folder(), &|| false)?;
+
+        let target = folder.join(&file_name);
+        dawsu_foundation::safe_write::create(&target, &planned.to_bytes()).map_err(|e| format!("Writing {file_name}: {e}"))?;
 
         let canonical_target = target.canonicalize().unwrap_or(target);
         if let Some(project_root) = self.project_root.as_deref() {
@@ -209,4 +201,102 @@ impl Application {
 
 fn is_existing_hs_diff(file: &dawsu_osu_format::OsuFile, version: Option<&str>) -> bool {
     crate::desktop_services::is_hs_version_name(version.unwrap_or(""), !file.hit_objects().is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::Application;
+    use dawsu_test_support::Scratch;
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+    use std::time::{Duration, Instant};
+
+    const WAV: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
+    const SOURCE: &str = "Artist - Song (Mapper) [Hard].osu";
+
+    fn open(app: &mut Application, path: PathBuf) {
+        app.request_open(path);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+    }
+
+    /// A copy of the ranked-style fixture (stacked additions, volume and index changes, a slider,
+    /// a spinner and a custom file name) with the custom samples it names.
+    fn ranked_copy(scratch: &Scratch) -> PathBuf {
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/hs-diff-no-mixes").join(SOURCE);
+        std::fs::copy(&fixture, folder.join(SOURCE)).unwrap();
+        for name in ["soft-hitnormal.wav", "soft-hitwhistle.wav", "soft-hitclap.wav", "soft-hitnormal2.wav", "soft-hitwhistle2.wav", "clap-custom.wav"] {
+            std::fs::write(folder.join(name), WAV).unwrap();
+        }
+        folder
+    }
+
+    fn names(folder: &Path) -> BTreeSet<String> {
+        std::fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect()
+    }
+
+    /// Every moment's time and each hit with its volume, read the way the editor reads them.
+    fn played(path: &Path, folder_files: &[String]) -> Vec<(i64, Vec<(String, i32)>)> {
+        let file = dawsu_osu_format::OsuFile::read(std::fs::read(path).unwrap()).file;
+        let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&file, folder_files, &|| false, &mut |_, _| {}) else {
+            panic!("decompile failed for {}", path.display());
+        };
+        hits.moments()
+            .iter()
+            .map(|m| {
+                let mut layers: Vec<(String, i32)> = m.hits().map(|h| (format!("{h:?}"), m.hit_volume(h))).collect();
+                layers.sort();
+                ((m.time().ms() * 1000.0).round() as i64, layers)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn generating_from_a_ranked_diff_writes_no_sample_files_and_plays_like_the_source() {
+        let scratch = Scratch::new("hs-diff-no-mixes");
+        let folder = ranked_copy(&scratch);
+        let source = folder.join(SOURCE);
+        let source_bytes = std::fs::read(&source).unwrap();
+        let before = names(&folder);
+
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        open(&mut app, source.clone());
+        let created = app.create_hitsound_diff_from_current().unwrap();
+
+        assert_eq!(std::fs::read(&source).unwrap(), source_bytes, "the source diff stays byte-identical");
+        let after = names(&folder);
+        let added: Vec<&String> = after.difference(&before).collect();
+        let created_name = created.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(added, vec![&created_name], "only the new .osu is written, no mixes or samples");
+
+        let folder_files = crate::pending::sample_folder(&folder);
+        assert_eq!(played(&created, &folder_files), played(&source, &folder_files), "the Hitsounds diff plays like the source");
+        let file = dawsu_osu_format::OsuFile::read(std::fs::read(&created).unwrap()).file;
+        assert_eq!(file.value("Metadata", "Version").as_deref(), Some("Hitsounds"));
+        assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn unsaved_edits_are_refused_and_nothing_is_written() {
+        let scratch = Scratch::new("hs-diff-no-mixes-dirty");
+        let folder = ranked_copy(&scratch);
+        let before = names(&folder);
+
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        open(&mut app, folder.join(SOURCE));
+        assert!(app.toggle_step_hit(0, 1250.0), "the edit lands");
+        assert!(app.has_dirty_beatmap());
+        let error = app.create_hitsound_diff_from_current().unwrap_err();
+        assert!(error.starts_with("Save the difficulty first"), "{error}");
+        assert_eq!(names(&folder), before, "nothing is written");
+    }
 }
