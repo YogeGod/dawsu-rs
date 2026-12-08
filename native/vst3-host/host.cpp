@@ -744,6 +744,9 @@ struct Block
     Block()
     {
         data.prepare(*component, MaxFrames, kSample32);
+        // Steinberg ProcessData defaults processMode to kRealtime (0); offline hosts must set
+        // kOffline on every process() call so DFD samplers do not revert to async disk streaming.
+        data.processMode = offline ? kOffline : kRealtime;
         context.sampleRate = configuredSampleRate.load(std::memory_order_acquire);
         context.tempo = 120;
         context.timeSigNumerator = 4;
@@ -850,6 +853,7 @@ struct Block
             context.projectTimeSamples += frames;
             return false;
         }
+        data.processMode = offline ? kOffline : kRealtime;
         data.numSamples = frames;
         for (int32 b = 0; b < data.numInputs; b++)
         {

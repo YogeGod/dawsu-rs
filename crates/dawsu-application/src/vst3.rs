@@ -8,7 +8,7 @@
 mod pick;
 pub(crate) mod plugin_warnings;
 use dawsu_audio_instruments::MidiStateTracker;
-use dawsu_audio_instruments::bounce::{DEFAULT_TAIL_FADE_MS, trim_and_fade_tail, write_wav_f32, write_wav_i16};
+use dawsu_audio_instruments::bounce::{DEFAULT_TAIL_FADE_MS, relative_tail_threshold, trim_and_fade_tail, write_wav_f32, write_wav_i16};
 use dawsu_audio_instruments::host::{HostError, HostSession, MidiEvent, ProcessTransport, RenderRequest, Vst3HostConfig};
 pub use dawsu_audio_instruments::scanner::{
     BlacklistEntry, InstalledVst3, ScanError, Vst3Blacklist, Vst3PluginInfo, default_vst3_dirs, discover_vst3_paths_in, list_installed_vst3,
@@ -415,6 +415,8 @@ impl Default for Vst3Manager {
 
 /// Linear amplitude threshold corresponding to `-60 dBFS` (`10^(-60/20)`).
 pub const AUTO_TRIM_MINUS_60_DBFS: f32 = 0.001;
+/// Lower offline silence-detection floor (`-80 dBFS`) so quiet cymbals keep full decay before normalization.
+const OFFLINE_RENDER_FLOOR_MINUS_80_DBFS: f32 = 1e-4;
 
 /// Loads a VST3 instrument in a dedicated sidecar process.
 pub struct Vst3RenderTarget<'a> {
@@ -1098,7 +1100,7 @@ pub(crate) fn render_midi_batches_standalone(
                 out_path: raw_path.clone(),
                 max_frames,
                 quiet_frames: sr / 2,
-                threshold: f64::from(AUTO_TRIM_MINUS_60_DBFS),
+                threshold: f64::from(OFFLINE_RENDER_FLOOR_MINUS_80_DBFS),
                 events: batch_events,
             };
             silence.note(session.render(&request)?);
@@ -1108,7 +1110,8 @@ pub(crate) fn render_midi_batches_standalone(
             for chunk in raw_bytes.as_chunks::<4>().0 {
                 interleaved.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
             }
-            let trimmed = trim_and_fade_tail(&interleaved, AUTO_TRIM_MINUS_60_DBFS, sample_rate, DEFAULT_TAIL_FADE_MS);
+            let tail_threshold = relative_tail_threshold(&interleaved, AUTO_TRIM_MINUS_60_DBFS, OFFLINE_RENDER_FLOOR_MINUS_80_DBFS);
+            let trimmed = trim_and_fade_tail(&interleaved, tail_threshold, sample_rate, DEFAULT_TAIL_FADE_MS);
             clips.push(trimmed);
         }
         Ok(clips)

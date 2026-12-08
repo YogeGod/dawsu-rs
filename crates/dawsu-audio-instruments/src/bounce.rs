@@ -43,6 +43,20 @@ pub fn trim_silence_tail(interleaved_stereo: &[f32], threshold: f32) -> &[f32] {
     &aligned[..keep_frames * 2]
 }
 
+/// Computes a peak-relative silence-tail trim threshold so quiet instruments (such as un-normalized
+/// cymbals or low-velocity hits) keep their natural decay before normalization while loud hits still
+/// trim at `-60 dB` below their own peak.
+///
+/// Clamped to `[floor_threshold, relative_ratio]` (falls back to `relative_ratio` for silence).
+pub fn relative_tail_threshold(interleaved_stereo: &[f32], relative_ratio: f32, floor_threshold: f32) -> f32 {
+    if !relative_ratio.is_finite() || relative_ratio <= 0.0 {
+        return 0.0;
+    }
+    let floor = if floor_threshold.is_finite() && floor_threshold > 0.0 { floor_threshold.min(relative_ratio) } else { 0.0 };
+    let peak = interleaved_stereo.iter().copied().map(|s| sanitize_f32(s).abs()).fold(0.0_f32, f32::max);
+    if peak <= 0.0 { relative_ratio } else { (peak * relative_ratio).clamp(floor, relative_ratio) }
+}
+
 /// Trims trailing silence below `threshold` and applies a `fade_out_ms` raised-cosine micro-fade
 /// (`0.0` ms bypasses the fade bit-identically).
 pub fn trim_and_fade_tail(interleaved_stereo: &[f32], threshold: f32, sample_rate: u32, fade_out_ms: f32) -> Vec<f32> {
@@ -367,5 +381,16 @@ mod tests {
         let eq_pow = crossfade_stereo(&a, &b, CrossfadeCurve::EqualPower);
         assert!((eq_pow[0] - 1.0).abs() < 1e-5);
         assert!((eq_pow[eq_pow.len() - 2] - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn relative_tail_threshold_scales_with_peak_and_preserves_quiet_tails() {
+        let ratio = 1e-3_f32;
+        let floor = 1e-4_f32;
+        assert_eq!(relative_tail_threshold(&[1.0, -1.0], ratio, floor), ratio);
+        assert!((relative_tail_threshold(&[0.25, -0.25], ratio, floor) - 2.5e-4).abs() < 1e-7);
+        assert_eq!(relative_tail_threshold(&[0.03, -0.03], ratio, floor), floor);
+        assert_eq!(relative_tail_threshold(&[0.0, 0.0], ratio, floor), ratio);
+        assert_eq!(relative_tail_threshold(&[f32::NAN, f32::INFINITY, 0.25, 0.0], ratio, floor), 2.5e-4);
     }
 }

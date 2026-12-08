@@ -867,4 +867,15 @@ mod tests {
         let pos = args.iter().position(|a| a == "--sample-rate").unwrap();
         assert_eq!(args[pos + 1], "48000");
     }
+
+    #[test]
+    fn host_cpp_sets_process_data_mode_for_offline_rendering() {
+        let host_cpp = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/vst3-host/host.cpp");
+        let source = std::fs::read_to_string(&host_cpp).expect("read native/vst3-host/host.cpp");
+        let count = source.matches("data.processMode = offline ? kOffline : kRealtime;").count();
+        assert!(
+            count >= 2,
+            "native/vst3-host/host.cpp must set data.processMode = offline ? kOffline : kRealtime in Block() and Block::Process(); found {count}"
+        );
+    }
 }

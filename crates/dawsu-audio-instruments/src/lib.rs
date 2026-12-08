@@ -17,7 +17,8 @@ use std::path::Path;
 
 pub use bounce::{
     CrossfadeCurve, DEFAULT_TAIL_FADE_MS, apply_head_fade, crossfade_stereo, encode_wav_f32, encode_wav_f32_with_fade, encode_wav_i16,
-    encode_wav_i16_with_fade, trim_and_fade_tail, trim_silence_tail, write_wav_f32, write_wav_f32_with_fade, write_wav_i16, write_wav_i16_with_fade,
+    encode_wav_i16_with_fade, relative_tail_threshold, trim_and_fade_tail, trim_silence_tail, write_wav_f32, write_wav_f32_with_fade, write_wav_i16,
+    write_wav_i16_with_fade,
 };
 pub use host::{
     CTX_FLAG_BAR_POSITION_VALID, CTX_FLAG_CYCLE_ACTIVE, CTX_FLAG_CYCLE_VALID, CTX_FLAG_PLAYING, CTX_FLAG_PROJECT_TIME_MUSIC_VALID, CTX_FLAG_TEMPO_VALID,
