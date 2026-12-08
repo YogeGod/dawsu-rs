@@ -403,7 +403,7 @@ mod tests {
             "Audition",
             "Object lines",
             "Follow",
-            "Centre",
+            "Center",
             "Return on stop",
         ] {
             let r = find_btn(&compact_btns, label);

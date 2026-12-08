@@ -212,8 +212,8 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::PageScroll));
     assert!(harness.state().view.start_ms > 5000.0, "Active(PageScroll) must page to reveal playhead at 6000 ms, got {}", harness.state().view.start_ms);
 
-    // 3. Click Centre button -> switches to Active(StationaryCursor), locking playhead in centre.
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Centre").click();
+    // 3. Click Center button -> switches to Active(StationaryCursor), locking playhead in centre.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Center").click();
     harness.run_steps(2);
     assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
     harness.state_mut().app.advance_simulated_playback_for_tests(400.0);
@@ -340,7 +340,7 @@ fn centre_follow_near_song_start_stays_active_when_view_clamps() {
     harness.run_steps(1);
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
     harness.run_steps(1);
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Centre").click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Center").click();
     harness.run_steps(1);
     assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
 
