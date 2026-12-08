@@ -2,7 +2,9 @@
 //! doc "Generate and Copy hitsounds").
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::generate::{GenerateOutcome, HITSOUNDS_VERSION, NewDiff, file_name_for, generate, new_hitsound_diff, skin_index_timing};
+use dawsu_hitsounding::generate::{
+    GenerateOutcome, HITSOUNDS_VERSION, NewDiff, file_name_for, generate, hitsound_diff_circles, new_hitsound_diff, plays_like_source, skin_index_timing,
+};
 use dawsu_hitsounding::lazer::control_points::offset_for;
 use dawsu_hitsounding::rules::{Answer, answer};
 use dawsu_hitsounding::{Decompiled, Hitsounds, MomentId, ProblemKind, SaveProblem, decompile};
@@ -305,4 +307,51 @@ fn a_hitsounds_diff_s_timing_lines_name_the_skin_sample_so_its_skin_lanes_can_be
         "only the index field changes; a short line and an index already 0 stay as they were"
     );
     assert!(file.timing_points().iter().all(|p| p.sample_index().unwrap_or(0) == 0));
+}
+
+#[test]
+fn hitsound_diff_circles_matches_every_osu_standard_map_in_the_save_pack_and_oracle_cases() {
+    let oracle_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/oracle-cases");
+    let mut paths: Vec<(String, std::path::PathBuf)> = save_pack_files();
+    if let Ok(entries) = std::fs::read_dir(&oracle_dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().is_some_and(|e| e == "osu") {
+                paths.push((format!("oracle-cases/{}", entry.file_name().to_string_lossy()), p));
+            }
+        }
+    }
+    for (name, path) in paths {
+        let source = read(&std::fs::read(&path).unwrap());
+        if !matches!(answer(&source, &[]), Answer::Objects(_)) {
+            continue;
+        }
+        let (file, _) = planned(hitsound_diff_circles(&source, path.file_name().unwrap().to_str().unwrap(), HITSOUNDS_VERSION, &[]));
+        assert_eq!(kept_lines(&file), kept_lines(&source), "{name}: non-object lines kept");
+        assert_eq!(file.has_bom(), source.has_bom(), "{name}");
+        assert_eq!(file.value("Metadata", "Version").as_deref(), Some(HITSOUNDS_VERSION), "{name}");
+        assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"), "{name}");
+        for o in file.hit_objects() {
+            assert!(matches!(o.kind(), dawsu_osu_format::ObjectKind::Circle), "{name}: circle only");
+            assert_eq!((o.x(), o.y(), o.type_bits()), (256.0, 192.0, 1), "{name}: centred circle");
+        }
+        let back = read(&file.to_bytes());
+        assert!(
+            plays_like_source(&dec(&back), back.format_version(), &dec(&source), source.format_version()),
+            "{name}: every moment plays the same hits and volume"
+        );
+    }
+}
+
+#[test]
+fn hitsound_diff_circles_handles_zero_length_sliders_and_clamped_spinners() {
+    // 1) Zero-length 3-slide slider: osu!lazer drops repeats and uses the last node (index 3, clap + drum) for the tail.
+    // 2) Spinner with end < start: osu!lazer clamps end to start (3000), not 2500.
+    let source = map("0,500,4,1,0,80,1,0", "100,100,1000,2,0,L|100:100,3,0,2|4|0|8,0:0|0:0|0:0|3:3,0:0:0:0:\r\n256,192,3000,12,4,2500,2:0:0:0:");
+    let (file, _) = planned(hitsound_diff_circles(&source, "edge.osu", HITSOUNDS_VERSION, &[]));
+    let back = read(&file.to_bytes());
+    assert!(
+        plays_like_source(&dec(&back), back.format_version(), &dec(&source), source.format_version()),
+        "zero-length slider tail and clamped spinner play like source"
+    );
 }
