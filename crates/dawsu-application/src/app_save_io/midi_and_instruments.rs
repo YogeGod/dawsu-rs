@@ -1,0 +1,431 @@
+use crate::{Application, ManiaImportReport, MidiImportOptions, MidiImportOutcome, keysound_session, midi_import, midi_record, vst3};
+use dawsu_foundation::{SampleIdentity, SongTime};
+use std::path::{Path, PathBuf};
+
+impl Application {
+    /// Imports selected MIDI tracks into the active document as one undo step.
+    pub fn apply_midi_import(
+        &mut self,
+        options: &MidiImportOptions,
+        drum_map: Option<&dawsu_hitsounding::drums::DrumMap>,
+    ) -> Result<MidiImportOutcome, String> {
+        if self.busy {
+            return Err("Wait for the current job to finish before importing MIDI.".into());
+        }
+        let document = self.document.as_mut().ok_or("Open a difficulty first.")?;
+        let outcome = midi_import::apply_midi_import(&mut document.composer, options, drum_map)?;
+        self.refresh_recovery_edit();
+        self.status = format!("Imported {} MIDI hits ({} skipped).", outcome.added, outcome.skipped);
+        self.bump_view_revision();
+        Ok(outcome)
+    }
+
+    /// Imports hitsounds from an osu!mania (Mode 3) `.osu` difficulty onto the open document's
+    /// timeline as one single Undo step.
+    pub fn import_mania_hitsound_diff(&mut self, path: &Path) -> Result<ManiaImportReport, String> {
+        if self.busy {
+            return Err("Wait for the current job to finish before importing mania hitsounds.".into());
+        }
+        if self.document.is_none() {
+            return Err("Open a difficulty first.".into());
+        }
+        let bytes = std::fs::read(path).map_err(|e| format!("Could not read mania hitsound file: {e}"))?;
+        let hits = dawsu_hitsounding::mania_import::parse_mania_hitsounds_bytes(&bytes)?;
+        if hits.is_empty() {
+            self.status = "No hitsounds found in that mania difficulty.".into();
+            self.bump_view_revision();
+            return Ok(ManiaImportReport { hits_imported: 0, lanes_touched: 0, lanes_added: 0, matched_moments: 0, created_moments: 0 });
+        }
+
+        const MATCH_TOLERANCE_MS: f64 = 5.0;
+        let document = self.document.as_mut().ok_or("Open a difficulty first.")?;
+        let existing_lanes: std::collections::BTreeSet<SampleIdentity> = document.composer.hitsounds().lanes().iter().map(|l| l.identity.clone()).collect();
+        let mut touched_lanes: std::collections::BTreeSet<SampleIdentity> = std::collections::BTreeSet::new();
+        let mut matched_moments = 0usize;
+        let mut created_moments = 0usize;
+        let hits_imported = hits.len();
+
+        document.composer.apply("Import mania hitsounds", |h| {
+            for hit in &hits {
+                touched_lanes.insert(hit.lane.clone());
+                let existing_moment = h
+                    .moments()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| (m.time().ms() - hit.time_ms).abs() <= MATCH_TOLERANCE_MS)
+                    .min_by(|(_, a), (_, b)| {
+                        let da = (a.time().ms() - hit.time_ms).abs();
+                        let db = (b.time().ms() - hit.time_ms).abs();
+                        da.total_cmp(&db).then_with(|| {
+                            let a_loose = matches!(a.place(), dawsu_hitsounding::Place::NoObject);
+                            let b_loose = matches!(b.place(), dawsu_hitsounding::Place::NoObject);
+                            a_loose.cmp(&b_loose)
+                        })
+                    })
+                    .map(|(i, _)| dawsu_hitsounding::MomentId(i));
+
+                let moment = match existing_moment {
+                    Some(id) => {
+                        matched_moments += 1;
+                        id
+                    }
+                    None => {
+                        created_moments += 1;
+                        h.add_moment(SongTime::from_ms(hit.time_ms), hit.volume)
+                    }
+                };
+
+                if h.moment(moment).has_hit(&hit.lane) {
+                    h.set_hit_volume(moment, &hit.lane, hit.volume);
+                } else {
+                    h.add_hit_with_volume(moment, hit.lane.clone(), hit.volume);
+                }
+            }
+        });
+
+        let mut lanes_added = 0usize;
+        for lane in &touched_lanes {
+            if !existing_lanes.contains(lane) {
+                lanes_added += 1;
+            }
+            if !document.composer.lanes.contains(lane) {
+                document.composer.lanes.push(lane.clone());
+            }
+        }
+
+        let lanes_touched = touched_lanes.len();
+        self.sync_audio();
+        self.refresh_recovery_edit();
+        self.status = format!(
+            "Imported {} {} from {} {} (Mania hitsound diff).",
+            hits_imported,
+            if hits_imported == 1 { "hit" } else { "hits" },
+            lanes_touched,
+            if lanes_touched == 1 { "lane" } else { "lanes" },
+        );
+        self.bump_view_revision();
+        Ok(ManiaImportReport { hits_imported, lanes_touched, lanes_added, matched_moments, created_moments })
+    }
+
+    /// Exports the active document's hitsounds (and any keysound tracks) to a Standard MIDI File.
+    pub fn export_midi(&self, path: &Path) -> Result<usize, String> {
+        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let bpm = document.composer.tempo.sections().first().map(|s| 60_000.0 / s.beat_length_ms).unwrap_or(120.0);
+        let ks = (!self.keysounds.document.tracks.is_empty()).then_some(&self.keysounds);
+        midi_import::export_midi_file(path, &document.composer, bpm, ks)
+    }
+
+    fn commit_captured_midi_and_taps(
+        &mut self,
+        notes: Vec<midi_record::RecordedMidiNote>,
+        taps: Vec<midi_record::RecordedTap>,
+        drum_map: Option<&dawsu_hitsounding::drums::DrumMap>,
+        snap_divisor: Option<u32>,
+        retrospective: bool,
+    ) -> Result<midi_record::RetrospectiveCaptureStatus, String> {
+        let mut committed_hits = 0usize;
+        let mut committed_keysounds = 0usize;
+        if retrospective {
+            if (!notes.is_empty() || !taps.is_empty())
+                && let Some(doc) = self.document.as_mut()
+            {
+                committed_hits = midi_record::commit_retrospective_to_composer(&notes, &taps, &mut doc.composer, drum_map, snap_divisor)?;
+            }
+        } else {
+            if !notes.is_empty()
+                && let Some(doc) = self.document.as_mut()
+            {
+                committed_hits += midi_record::commit_to_composer(&notes, &mut doc.composer, drum_map, snap_divisor)?;
+            }
+            if !taps.is_empty()
+                && let Some(doc) = self.document.as_mut()
+            {
+                committed_hits += midi_record::commit_taps_to_composer(&taps, &mut doc.composer)?;
+            }
+        }
+
+        if committed_hits > 0 {
+            self.refresh_recovery_edit();
+            self.sync_audio();
+        }
+
+        if !notes.is_empty() {
+            let target_tid = self
+                .keysound_history
+                .active_track_id
+                .filter(|id| self.keysounds.document.tracks.iter().any(|t| t.id == *id))
+                .or_else(|| self.keysounds.document.tracks.first().map(|t| t.id));
+            if let Some(tid) = target_tid {
+                let before = self.keysounds.document.clone();
+                let ks_added = midi_record::commit_to_keysounds(&notes, &mut self.keysounds, tid, 200.0);
+                if ks_added > 0 {
+                    self.keysound_history.record(before);
+                    self.keysound_history.active_track_id = Some(tid);
+                    committed_keysounds = ks_added;
+                }
+            }
+        }
+
+        Ok(midi_record::RetrospectiveCaptureStatus { committed_hits, committed_keysounds })
+    }
+
+    pub(super) fn monitor_live_midi_note(&self, pitch: u8, velocity: u8) {
+        if let Some(vst) = &self.drum_vst
+            && vst.is_enabled()
+        {
+            vst.preview(pitch, velocity);
+            return;
+        }
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let map = midi_record::build_pitch_to_lane_map(&doc.composer, None);
+        if let Some(lane) = map.get(&pitch) {
+            self.audition_lane(lane, (f32::from(velocity) / 127.0).clamp(0.05, 1.0));
+        }
+    }
+
+    /// Selects a persistent hardware MIDI input port without arming recording.
+    pub fn select_midi_input_port(&mut self, port_index: Option<usize>) -> Result<Option<String>, String> {
+        let name = self.midi_recorder.select_port(port_index)?;
+        self.bump_view_revision();
+        Ok(name)
+    }
+
+    /// Captures buffered unarmed MIDI notes and keyboard taps into the active difficulty /
+    /// keysound track in one Undo step.
+    pub fn capture_retrospective(
+        &mut self,
+        drum_map: Option<&dawsu_hitsounding::drums::DrumMap>,
+        snap_divisor: Option<u32>,
+    ) -> Result<midi_record::RetrospectiveCaptureStatus, String> {
+        if self.document.is_none() {
+            return Err("Open a difficulty first.".into());
+        }
+        if self.busy {
+            return Err("Wait for the current job before capturing retrospective taps.".into());
+        }
+        let (notes, taps) = self.midi_recorder.take_retrospective();
+        if notes.is_empty() && taps.is_empty() {
+            self.status = "Nothing recent in retrospective buffer.".into();
+            self.bump_view_revision();
+            return Ok(midi_record::RetrospectiveCaptureStatus { committed_hits: 0, committed_keysounds: 0 });
+        }
+        let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, true)?;
+        let total = summary.committed_hits.max(summary.committed_keysounds);
+        self.status = if total > 0 {
+            format!("Captured {total} retrospective hit{}. Press Ctrl+Z to undo.", if total == 1 { "" } else { "s" })
+        } else {
+            "No matching lanes for buffered retrospective events.".into()
+        };
+        self.bump_view_revision();
+        Ok(summary)
+    }
+
+    /// Arms or disarms live MIDI recording (and keyboard tap-recording on the timeline);
+    /// disarming commits any captured MIDI notes and keyboard taps cleanly.
+    pub fn toggle_midi_recording(
+        &mut self,
+        port_index: Option<usize>,
+        drum_map: Option<&dawsu_hitsounding::drums::DrumMap>,
+        snap_divisor: Option<u32>,
+    ) -> Result<midi_record::MidiRecordStatus, String> {
+        if self.tap_recording_armed() {
+            let port_name = self.midi_recorder.port_name.clone();
+            let notes = if self.midi_recorder.armed {
+                let snap = self.clock_snapshot();
+                self.midi_recorder.disarm_with_snapshot(snap, self.position_ms(), self.is_playing(), self.playback_speed)
+            } else {
+                Vec::new()
+            };
+            self.tap_recording_armed = false;
+            let taps = std::mem::take(&mut self.tap_recorded_hits);
+            let summary = self.commit_captured_midi_and_taps(notes, taps, drum_map, snap_divisor, false)?;
+            let committed = summary.committed_hits.max(summary.committed_keysounds);
+            self.status = if committed > 0 { format!("Recorded {committed} hits.") } else { "Recording stopped.".into() };
+            self.bump_view_revision();
+            return Ok(midi_record::MidiRecordStatus { armed: false, port_name, buffered_notes: 0, committed_notes: committed });
+        }
+        let port_name = self.midi_recorder.arm(port_index)?;
+        self.tap_recording_armed = true;
+        self.tap_recorded_hits.clear();
+        self.status = match &port_name {
+            Some(name) => format!("MIDI recording armed ({name}). Press Space to play and record."),
+            None => "Tap recording armed. Press Space and tap A–L or Numpad 1–9.".into(),
+        };
+        self.bump_view_revision();
+        Ok(midi_record::MidiRecordStatus { armed: true, port_name, buffered_notes: 0, committed_notes: 0 })
+    }
+
+    /// True while live keyboard tap-recording (or MIDI recording) is armed.
+    pub fn tap_recording_armed(&self) -> bool {
+        self.tap_recording_armed || self.midi_recorder.armed
+    }
+
+    /// Number of buffered keyboard lane taps waiting to be committed on disarm.
+    pub fn tap_recorded_count(&self) -> usize {
+        self.tap_recorded_hits.len()
+    }
+
+    /// Plays `row`'s sample live immediately; if tap-recording is armed, records the tap at the
+    /// current playhead time (otherwise records into the retrospective buffer).
+    pub fn tap_lane(&mut self, row: usize) -> bool {
+        if self.busy {
+            return false;
+        }
+        let pos_ms = self.position_ms().max(0.0);
+        let armed = self.tap_recording_armed();
+        let Some((audition_row, primary, recorded_lane, volume)) = self.document.as_ref().and_then(|d| {
+            let members: Vec<usize> = self
+                .drum_row_groups
+                .as_ref()
+                .and_then(|g| g.members_for_row(row))
+                .map(|rows| rows.to_vec())
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| vec![row]);
+            let primary_row = members[0];
+            let primary = d.composer.lanes.get(primary_row)?.clone();
+            let vol = d.composer.insert_volume.clamp(1, 100);
+            let recorded = if armed && members.len() > 1 {
+                let member_ids: Vec<SampleIdentity> = members.iter().filter_map(|&r| d.composer.lanes.get(r).cloned()).collect();
+                crate::drum_editing::choose_member_lane(d.composer.hitsounds(), &d.file, pos_ms, &member_ids, Some(&primary))
+            } else {
+                primary.clone()
+            };
+            Some((primary_row, primary, recorded, vol))
+        }) else {
+            return false;
+        };
+        if self.active_lane != audition_row {
+            self.active_lane = audition_row;
+            self.bump_view_revision();
+        }
+        self.audition_lane(&primary, volume as f32 / 100.0);
+        let tap = midi_record::RecordedTap { time_ms: pos_ms, lane: recorded_lane, volume };
+        if armed {
+            self.tap_recorded_hits.push(tap);
+            self.bump_view_revision();
+        } else {
+            self.midi_recorder.record_retrospective_tap(tap);
+        }
+        true
+    }
+
+    /// Ends a keyboard tap-record pass, as stopping playback does: its taps land on the timeline as
+    /// one Undo step and recording stays armed for the next pass. Armed MIDI keeps committing on disarm.
+    pub fn commit_tap_take(&mut self) {
+        if !self.tap_recording_armed || self.midi_recorder.armed || self.tap_recorded_hits.is_empty() {
+            return;
+        }
+        let taps = std::mem::take(&mut self.tap_recorded_hits);
+        match self.commit_captured_midi_and_taps(Vec::new(), taps, None, None, false) {
+            Ok(summary) => {
+                let n = summary.committed_hits;
+                self.status = format!("Recorded {n} tap{}. Still armed: play again for another pass, Ctrl+Z to undo this one.", if n == 1 { "" } else { "s" });
+            }
+            Err(error) => self.error = Some(error),
+        }
+        self.bump_view_revision();
+    }
+
+    /// Arms or disarms live keyboard tap-recording on the timeline; disarming commits all
+    /// buffered taps (and any armed MIDI notes) cleanly.
+    pub fn toggle_tap_recording(&mut self) -> Result<midi_record::TapRecordStatus, String> {
+        if self.tap_recording_armed() {
+            self.tap_recording_armed = false;
+            let notes = if self.midi_recorder.armed {
+                let snap = self.clock_snapshot();
+                self.midi_recorder.disarm_with_snapshot(snap, self.position_ms(), self.is_playing(), self.playback_speed)
+            } else {
+                Vec::new()
+            };
+            let taps = std::mem::take(&mut self.tap_recorded_hits);
+            let summary = self.commit_captured_midi_and_taps(notes, taps, None, None, false)?;
+            let committed = summary.committed_hits.max(summary.committed_keysounds);
+            self.status = if committed > 0 {
+                format!("Recorded {committed} tap{}. Press Ctrl+Z to undo.", if committed == 1 { "" } else { "s" })
+            } else {
+                "Tap recording stopped.".into()
+            };
+            self.bump_view_revision();
+            return Ok(midi_record::TapRecordStatus { armed: false, buffered_taps: 0, committed_taps: committed });
+        }
+        self.tap_recording_armed = true;
+        self.tap_recorded_hits.clear();
+        self.status = "Tap recording armed. Press Space and tap A–L or Numpad 1–9.".into();
+        self.bump_view_revision();
+        Ok(midi_record::TapRecordStatus { armed: true, buffered_taps: 0, committed_taps: 0 })
+    }
+
+    pub fn set_reload_osu_after_save(&mut self, enabled: bool) {
+        if self.preferences.reload_osu_after_save == enabled {
+            return;
+        }
+        self.preferences.reload_osu_after_save = enabled;
+        self.save_preferences();
+    }
+
+    /// Scans the standard system VST3 folders (plus `extra_folders`) for instrument/FX plugins.
+    pub fn scan_vst3_plugins(&mut self, extra_folders: &[PathBuf]) -> Result<vst3::Vst3ScanReport, String> {
+        if !extra_folders.is_empty() {
+            let mut dirs = self.vst3.search_dirs().to_vec();
+            dirs.extend(extra_folders.iter().cloned());
+            self.vst3.set_search_dirs(dirs);
+        }
+        self.vst3.scan_plugins().map_err(|e| e.to_string())
+    }
+
+    /// Clears the persistent VST3 scan blacklist and re-scans all discovered plug-ins.
+    pub fn retry_blocked_vst3_plugins(&mut self) -> Result<vst3::Vst3ScanReport, String> {
+        self.vst3.retry_blocked_plugins().map_err(|e| e.to_string())
+    }
+
+    /// Parses and inspects an `.sfz` or `.sf2` SoundFont file, caching it for fast playback.
+    pub fn inspect_soundfont_file(&mut self, path: &Path) -> Result<dawsu_audio_instruments::SamplerSummary, String> {
+        keysound_session::inspect_soundfont(self, path)
+    }
+
+    /// Renders and auditions one note from an `.sfz` or `.sf2` SoundFont file.
+    pub fn audition_soundfont_note(&mut self, path: &Path, preset_index: usize, pitch: u8, velocity: u8, duration_ms: f64) -> Result<(), String> {
+        keysound_session::audition_soundfont_note(self, path, preset_index, pitch, velocity, duration_ms)
+    }
+
+    /// Returns a JSON summary of the keysound tracks, notes, and scanned VST3 instruments.
+    pub fn keysounds_summary(&self) -> serde_json::Value {
+        serde_json::json!({
+            "targetDifficulty": self.keysounds.target_difficulty,
+            "tracks": self.keysounds.document.tracks.iter().map(|t| serde_json::json!({
+                "id": t.id,
+                "name": t.name,
+                "channel": t.channel,
+                "isDrum": t.is_drum,
+                "muted": t.muted,
+                "noteCount": t.notes.len(),
+                "instrument": t.instrument.name,
+            })).collect::<Vec<_>>(),
+            "vst3Plugins": self.vst3.scanned_plugins().iter().map(|p| serde_json::json!({
+                "id": p.uid,
+                "name": p.name,
+                "vendor": p.vendor,
+                "isInstrument": p.is_instrument,
+            })).collect::<Vec<_>>(),
+        })
+    }
+
+    /// Adds a keysound track (optionally naming a scanned VST3 instrument) and returns its ID.
+    pub fn keysounds_add_track(&mut self, name: &str, vst3_plugin_name: Option<&str>) -> u64 {
+        let ch = (self.keysounds.document.tracks.len() % 15) as u8;
+        let id = self.keysounds.document.add_track(name, ch, false);
+        if let Some(plugin) = vst3_plugin_name
+            && let Some(track) = self.keysounds.document.tracks.iter_mut().find(|t| t.id == id)
+        {
+            track.instrument.name = plugin.to_string();
+        }
+        id
+    }
+
+    /// Executes a Keysounding Piano Roll / VST3 / `[Keysounds]` generation action.
+    pub fn keysounds_action(&mut self, payload: &serde_json::Value) -> Result<serde_json::Value, String> {
+        keysound_session::handle(self, payload)
+    }
+}
