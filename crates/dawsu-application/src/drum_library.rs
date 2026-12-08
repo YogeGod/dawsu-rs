@@ -685,7 +685,8 @@ impl crate::Application {
         let lanes = doc.composer.hitsounds().lanes();
         let is_virtual = |key: &str| key.strip_prefix("BeatmapFile|").is_some_and(|file| file.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX));
         let identity_of = |key: &str| {
-            let found = lanes.iter().find(|lane| dawsu_hitsounding::drums::lane_key(lane) == key).map(|lane| lane.identity.clone());
+            // The lane Drum Map Setup shows for the key (other case or file ending included).
+            let found = dawsu_hitsounding::drums::lane_for_key(key, lanes).map(|i| lanes[i].identity.clone());
             found.or_else(|| key.strip_prefix("BeatmapFile|").filter(|_| is_virtual(key)).map(|file| SampleIdentity::File(file.to_string())))
         };
         let mut taken = HashSet::new();
