@@ -66,26 +66,34 @@ impl DrumView {
 
 /// A built-in drum map the user picks takes the current drum sound defaults on every row (owner
 /// 2026-12-08: the built-ins are embedded, so nothing is stored; a full override per drum). The
-/// rows only change their lane: no note moves. Each row's hitsound lane is shown, so a row on a
-/// custom index (`Snare 2` on `soft-hitclap2`) never shows as unassigned.
+/// rows only change their lane: no note moves. A row the defaults put on a custom index (`Snare 2`
+/// on `soft-hitclap2`) gets that lane shown, so it never shows as unassigned.
 pub(super) fn take_sound_defaults(preset: &mut DrumMap, app: &mut Application) {
     DrumFamily::apply_sound_defaults(preset, true, &DrumFamily::sound_table(app.drum_sound_choices()));
-    show_row_lanes(app, preset);
+    show_custom_index_lanes(app, preset);
 }
 
 impl DrumView {
-    /// Shows the osu! hitsound lane of each row of this difficulty's drum map when the Drums view
-    /// is on (a reopened difficulty whose rows Apply put on lanes it never showed).
+    /// Shows the custom-index hitsound lanes of this difficulty's drum map when the Drums view is
+    /// on (a reopened difficulty whose rows Apply put on a custom index it never showed).
     pub(super) fn show_active_row_lanes(&self, app: &mut Application) {
         if let Some(preset) = self.active_map(app).cloned() {
-            show_row_lanes(app, &preset);
+            show_custom_index_lanes(app, &preset);
         }
     }
 }
 
-/// Makes the osu! hitsound lane each row names a shown lane (no hit added, no file written).
-fn show_row_lanes(app: &mut Application, preset: &DrumMap) {
-    for target in preset.rows.iter().filter_map(|row| row.lane.as_deref().and_then(DrumFamily::osu_lane_of_key)) {
+/// Makes each custom-index osu! hitsound lane a row names (`soft-hitclap2`) a shown lane (no hit
+/// added, no file written). The skin's own sounds (index 0) keep how they are shown: the
+/// Hitsounds view hides the unused ones, and turning the Drums view off must give that back.
+fn show_custom_index_lanes(app: &mut Application, preset: &DrumMap) {
+    let custom = |row: &dawsu_hitsounding::drums::DrumRow| {
+        row.lane
+            .as_deref()
+            .and_then(DrumFamily::osu_lane_of_key)
+            .filter(|lane| matches!(lane, dawsu_foundation::SampleIdentity::Standard { index, .. } if index.get() > 0))
+    };
+    for target in preset.rows.iter().filter_map(custom) {
         app.ensure_drum_target_lane(&target);
     }
 }
@@ -183,7 +191,6 @@ mod tests {
         // Back on Insane: the cached kit shows the new row, and an edit keeps it.
         let insane = open(&mut app, &mut drums, insane);
         assert_eq!(active_lanes(&app, &drums)[0].as_deref(), Some("Skin|normal-hitnormal"), "the cached kit changed too");
-        assert_every_row_assigned(&app, &drums, "reopened Insane");
         drums.apply_action_and_sync(&mut app, &insane, DrumMapAction::SetMidiNote { row_index: 1, midi_note: Some(40) }).unwrap();
         assert_eq!(saved_lanes(&app, &insane)[0].as_deref(), Some("Skin|normal-hitnormal"), "no stale kit writes the old row back");
     }
@@ -222,20 +229,25 @@ mod tests {
         assert_eq!(hits(&app), before, "no note moved");
     }
 
-    /// Every drum row shows on its lane: a row the defaults put on a custom index (`Snare 2` on
-    /// `soft-hitclap2`) gets that lane shown, so it never shows as unassigned.
-    fn assert_every_row_assigned(app: &Application, drums: &DrumView, what: &str) {
+    /// A row the defaults put on a custom index (`Snare 2` on `soft-hitclap2`) shows on that lane,
+    /// never as unassigned. The number of such rows.
+    fn assert_custom_index_rows_assigned(app: &Application, drums: &DrumView, what: &str) -> usize {
         let view = drums.build_view(app, true).expect("a drum view");
-        assert!(!view.drum_view.rows.is_empty(), "{what}: rows");
-        for row in &view.drum_view.rows {
-            assert!(row.assigned && row.lane_key.is_some(), "{what}: {} is unassigned ({:?})", row.name, row.lane_key);
+        let custom = |key: &str| {
+            dawsu_hitsounding::drums::DrumFamily::osu_lane_of_key(key)
+                .is_some_and(|lane| matches!(lane, dawsu_foundation::SampleIdentity::Standard { index, .. } if index.get() > 0))
+        };
+        let rows: Vec<_> = view.drum_view.rows.iter().filter(|row| row.lane_key.as_deref().is_some_and(custom)).collect();
+        for row in &rows {
+            assert!(row.assigned, "{what}: {} is unassigned ({:?})", row.name, row.lane_key);
         }
+        rows.len()
     }
 
-    /// Owner 2026-12-08: every built-in drum map, picked or loaded on its own, comes with every row
-    /// on the current defaults and shown on its lane, the custom-index ones too.
+    /// Owner 2026-12-08 (r1): every built-in drum map, picked or loaded on its own, has its
+    /// custom-index rows (Snare 2 ...) shown on their lanes, also after the difficulty is reopened.
     #[test]
-    fn every_built_in_drum_map_loads_with_every_row_assigned() {
+    fn every_built_in_drum_map_shows_its_custom_index_rows_assigned() {
         let scratch = Scratch::new("drum-defaults-builtin-assigned");
         let folder = scratch.path("mapset");
         std::fs::create_dir_all(&folder).unwrap();
@@ -248,9 +260,18 @@ mod tests {
         });
         drums.ensure_initialized(&mut app, &map).unwrap();
         app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        let mut custom_rows = 0;
         for (name, _) in dawsu_hitsounding::drums::BUILTIN_DRUM_MAPS {
             drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: (*name).into() }).unwrap();
-            assert_every_row_assigned(&app, &drums, name);
+            custom_rows += assert_custom_index_rows_assigned(&app, &drums, name);
         }
+        assert!(custom_rows > 0, "the built-ins have rows on a custom index");
+
+        // Reopened, the difficulty's lanes start fresh: the drum map's custom-index lanes come back.
+        let name = dawsu_hitsounding::drums::DEFAULT_OSU_KIT_NAME;
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: name.into() }).unwrap();
+        assert!(assert_custom_index_rows_assigned(&app, &drums, name) > 0, "{name} has rows on a custom index");
+        open(&mut app, &mut drums, map);
+        assert!(assert_custom_index_rows_assigned(&app, &drums, "reopened") > 0);
     }
 }
