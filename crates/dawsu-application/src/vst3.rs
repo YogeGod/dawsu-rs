@@ -5,7 +5,9 @@
 //! and WAV bouncing with graceful fallback when the `dawsu-vst3-host` sidecar
 //! binary has not been built yet.
 
+mod pick;
 pub(crate) mod plugin_warnings;
+pub use pick::{Vst3PickDone, Vst3PickFor};
 use dawsu_audio_instruments::MidiStateTracker;
 use dawsu_audio_instruments::bounce::{DEFAULT_TAIL_FADE_MS, trim_and_fade_tail, write_wav_f32, write_wav_i16};
 use dawsu_audio_instruments::host::{HostError, HostSession, MidiEvent, ProcessTransport, RenderRequest, Vst3HostConfig};
@@ -396,6 +398,8 @@ pub struct Vst3Manager {
     blacklist_path: Option<PathBuf>,
     blacklist: Vst3Blacklist,
     scanned_plugins: Vec<Vst3PluginInfo>,
+    scan_cache: pick::ScanCacheStore,
+    pick: pick::PickJob,
     instances: BTreeMap<String, LoadedInstance>,
     next_instance_id: u64,
     next_shm_seq: u64,
@@ -434,6 +438,8 @@ impl Vst3Manager {
             blacklist_path: None,
             blacklist: Vst3Blacklist::default(),
             scanned_plugins: Vec::new(),
+            scan_cache: Default::default(),
+            pick: Default::default(),
             instances: BTreeMap::new(),
             next_instance_id: 1,
             next_shm_seq: 1,
@@ -450,9 +456,7 @@ impl Vst3Manager {
 
     /// Configures and loads a persistent `vst3-blacklist.json` path.
     pub fn with_blacklist_path(mut self, path: impl Into<PathBuf>) -> Self {
-        let p = path.into();
-        self.blacklist = Vst3Blacklist::load(&p);
-        self.blacklist_path = Some(p);
+        self.set_blacklist_path(path.into());
         self
     }
 
@@ -465,9 +469,11 @@ impl Vst3Manager {
         self.always_on_top
     }
 
-    /// Updates the persistent blacklist path and reloads its entries.
+    /// Updates the persistent blacklist path and reloads its entries, and lists the plug-ins
+    /// cached in `vst3-scan-cache.json` beside it.
     pub fn set_blacklist_path(&mut self, path: PathBuf) {
         self.blacklist = Vst3Blacklist::load(&path);
+        self.load_scan_cache(path.parent());
         self.blacklist_path = Some(path);
     }
 
@@ -486,7 +492,7 @@ impl Vst3Manager {
         if blacklist_dirty {
             self.save_blacklist();
         }
-        self.scanned_plugins = report.plugins.clone();
+        self.merge_full_scan(report);
     }
 
     pub fn search_dirs(&self) -> &[PathBuf] {
