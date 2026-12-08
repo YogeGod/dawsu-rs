@@ -57,7 +57,7 @@ fn build(
         };
         let audible = |lane: &SampleIdentity| !muted.contains(lane) && (solo.is_empty() || solo.contains(lane));
         let routed_vst_note = |lane: &SampleIdentity| -> Option<u8> {
-            let vst = app.drum_vst.as_ref()?;
+            let vst = app.drum_vst.as_ref().filter(|_| app.drum_vst_plays_routed_hits())?;
             vst.routed_note_for(lane).or_else(|| {
                 let played = hits.lane(lane)?.plays_as();
                 (&played != lane).then(|| vst.routed_note_for(&played)).flatten()

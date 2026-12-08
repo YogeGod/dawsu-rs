@@ -130,8 +130,6 @@ impl Application {
 
     /// Whether hits on lanes routed to the drum VST3 play on it: not while Skin sounds only is
     /// on, which plays every hit as the skin's sound for its osu! hitsound (a drum row's target).
-    // Until app_playback/cue_schedule.rs calls it (R-DRUM-OSU-SOUND wiring line).
-    #[allow(dead_code)]
     pub(crate) fn drum_vst_plays_routed_hits(&self) -> bool {
         !self.skin_only.on
     }
