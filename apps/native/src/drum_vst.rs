@@ -3,7 +3,7 @@
 //! to the map's session, Unload, and the render plan with Render drums to WAVs.
 
 use crate::drums::LANE_SAMPLES;
-use dawsu_application::bounce_plan::BounceAudioFormat;
+use dawsu_application::bounce_plan::{BounceAudioFormat, DrumBounceName, drum_bounce_layer_summary};
 use dawsu_application::drum_view::DrumView;
 use dawsu_application::{Application, VelocityExportMode};
 use eframe::egui::{self, RichText};
@@ -55,6 +55,21 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 /// One-line status for the installed VST3 folder scan.
+/// The render plan's note on names already used: the mapset file is kept and the layer takes
+/// the next free custom index.
+fn passed_over_text(names: &[DrumBounceName]) -> String {
+    names
+        .iter()
+        .filter_map(|n| n.skipped.first().map(|first| format!(" {first} is already used, so this layer goes to {}.", n.filename)))
+        .collect()
+}
+
+/// The bounce summary's velocity layer to file list.
+fn layers_text(plan: &dawsu_application::Vst3DrumExportPlan) -> String {
+    let layers = drum_bounce_layer_summary(plan);
+    if layers.is_empty() { String::new() } else { format!(" Files: {layers}.") }
+}
+
 pub fn format_installed_status(count: usize) -> String {
     if count == 0 {
         "No VST3 plug-ins found in the system VST3 folder. Use Browse… to pick one.".into()
@@ -236,13 +251,14 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                 state.plan.as_ref().map(|p| (p.2.clone(), p.3)).unwrap_or_default()
             } else if loaded {
                 drums.sync_app(app);
-                match app.plan_drum_vst_render(mode(state.exact)) {
-                    Ok(plan) => (
+                match app.plan_drum_vst_render_with_osu_names(mode(state.exact)) {
+                    Ok((plan, names)) => (
                         format!(
-                            "{} → {} ({}).",
+                            "{} → {} ({}).{}",
                             plural(plan.assignments.len(), "mapped hit", "mapped hits"),
                             plural(plan.jobs.len(), "WAV file", "WAV files"),
-                            if state.exact { "exact per-volume" } else { "tiered velocity" }
+                            if state.exact { "exact per-volume" } else { "tiered velocity" },
+                            passed_over_text(&names)
                         ),
                         false,
                     ),
@@ -288,9 +304,10 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                 drums.sync_app(app);
                 (
                     format!(
-                        "Staged {} and switched {} onto lanes (written to the mapset when you Save).",
+                        "Staged {} and switched {} onto lanes (written to the mapset when you Save).{}",
                         plural(outputs.len(), "WAV file", "WAV files"),
-                        plural(plan.assignments.len(), "mapped hit", "mapped hits")
+                        plural(plan.assignments.len(), "mapped hit", "mapped hits"),
+                        layers_text(&plan)
                     ),
                     false,
                 )

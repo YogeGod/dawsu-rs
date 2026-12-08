@@ -176,8 +176,9 @@ mod drum_vst_routing_tests {
         assert!(drums.sync_on_document_open(&mut app), "attaching VST3 should trigger re-sync");
 
         let routed = app.drum_vst.as_ref().unwrap().routed_notes().clone();
-        let kick_lane = SampleIdentity::File("vst-drum-024-kick.wav".into());
-        let snare_lane = SampleIdentity::File("vst-drum-026-snare.wav".into());
+        // Owner 2026-12-08: kit rows sit on osu! hitsounds (Kick drum-hitnormal, Snare soft-hitclap), no vst-drum-* lanes.
+        let kick_lane = crate::drum_library::drum_osu_target(dawsu_foundation::SampleSet::Drum, dawsu_foundation::Hitsound::Normal, 0);
+        let snare_lane = crate::drum_library::drum_osu_target(dawsu_foundation::SampleSet::Soft, dawsu_foundation::Hitsound::Clap, 0);
         assert_eq!(routed.get(&kick_lane), Some(&24));
         assert_eq!(routed.get(&snare_lane), Some(&26));
 

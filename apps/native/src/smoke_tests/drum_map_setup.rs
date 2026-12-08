@@ -559,7 +559,7 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
 }
 
 /// R-DRUM-OSU-SOUND: with a Drum VST3 kit live, the osu! lane picker still offers every osu!
-/// hitsound, and picking drum-hitnormal for the Kick row assigns it there.
+/// hitsound, and picking soft-hitwhistle for the Kick row (on drum-hitnormal) assigns it there.
 #[test]
 fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
     let scratch = Scratch::new("kittest-drum-osu-target");
@@ -594,17 +594,19 @@ fn drum_map_setup_picks_an_osu_hitsound_with_a_drum_vst_live() {
 
     let kick = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.name.eq_ignore_ascii_case("kick")).expect("a Kick row").index;
     settle_jobs(&mut harness, "before picking the osu! hitsound");
-    harness.get_by_value("vst-drum-024-kick.wav").click();
+    // Owner 2026-12-08: the kit makes no vst-drum-* lane; the Kick row starts on drum-hitnormal.
+    assert_eq!(harness.state().drum_view.as_ref().unwrap().rows[kick].lane_key.as_deref(), Some("Skin|drum-hitnormal"));
+    harness.get_by_value("drum-hitnormal").click();
     harness.run_steps(2);
     // The osu! hitsound section comes first in the picker, above the lanes this map shows.
-    let target = harness.query_all_by_label("drum-hitnormal").next().expect("the picker offers drum-hitnormal");
+    let target = harness.query_all_by_label("soft-hitwhistle").next().expect("the picker offers soft-hitwhistle");
     assert!(!target.accesskit_node().is_disabled(), "the osu! hitsound picker is enabled with the VST3 live");
     target.click();
     harness.run_steps(3);
     let view = harness.state().drum_view.as_ref().unwrap();
     let row = &view.rows[kick];
     assert!(row.assigned, "the Kick row is assigned: {:?}", row.lane_key);
-    assert_eq!(row.lane_key.as_deref(), Some("Skin|drum-hitnormal"));
+    assert_eq!(row.lane_key.as_deref(), Some("Skin|soft-hitwhistle"));
 }
 
 /// The timeline lanes colored `hex` in the current scene.
