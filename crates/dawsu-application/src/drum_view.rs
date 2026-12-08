@@ -8,17 +8,19 @@ use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{
     Lane,
     drums::{
-        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, drum_map_from_kit, instrument_kit_by_name, kit_from_note_names, lane_key,
-        match_instrument_kit, read_dawsudrum, write_dawsudrum,
+        BUILTIN_DRUM_MAPS, DEFAULT_OSU_KIT_NAME, DrumMap, default_note, drum_map_from_kit, instrument_kit_by_name, lane_key, read_dawsudrum, write_dawsudrum,
     },
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
 #[path = "drum_view_defaults.rs"]
 mod defaults;
+#[path = "drum_view_rebuild.rs"]
+mod rebuild;
+pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -336,59 +338,6 @@ impl DrumView {
         self.persist_per_diff(app);
         self.sync_app(app);
         Ok(())
-    }
-
-    /// Builds and activates a full per-diff `DrumMap` from the loaded VST3 drum instrument:
-    /// prefers live VST3 `NOTENAMES` (cached on background load, or refreshed on demand), falling
-    /// back to bundled instrument presets (`GGD P5`, `GGD Matt Garstka`, `GGD Invasion`, `General MIDI`).
-    pub fn build_from_instrument(
-        &mut self,
-        app: &mut Application,
-        expected_map: &Path,
-        plugin_name_override: Option<&str>,
-        include_chokes: bool,
-        create_virtual_lanes: Option<bool>,
-        refresh_notes: bool,
-    ) -> Result<BuiltKitSummary, String> {
-        current_mapset(app, expected_map)?;
-        let plugin_name =
-            plugin_name_override.map(str::trim).filter(|s| !s.is_empty()).or_else(|| app.drum_vst_plugin_name()).unwrap_or("Drum VST3").to_string();
-        let note_names: Vec<(u8, String)> = if refresh_notes {
-            app.drum_vst_note_names().unwrap_or_else(|_| app.cached_drum_vst_note_names().to_vec())
-        } else {
-            app.cached_drum_vst_note_names().to_vec()
-        };
-        let mut seq = 0u64;
-        let mut next_id = || {
-            seq += 1;
-            format!("d0000004-0000-4000-8000-{seq:012x}")
-        };
-        let (source, mut preset) = if !note_names.is_empty() {
-            let map: BTreeMap<i32, String> = note_names.into_iter().map(|(n, name)| (i32::from(n), name)).collect();
-            let art = kit_from_note_names(&map);
-            let kit = drum_map_from_kit(&plugin_name, &art, include_chokes, &mut next_id);
-            if kit.rows.is_empty() {
-                let (matched_name, fallback_art) = match_instrument_kit(&plugin_name);
-                ("preset", drum_map_from_kit(matched_name, &fallback_art, include_chokes, &mut next_id))
-            } else {
-                ("plugin_notes", kit)
-            }
-        } else {
-            let (matched_name, art) = match_instrument_kit(&plugin_name);
-            ("preset", drum_map_from_kit(matched_name, &art, include_chokes, &mut next_id))
-        };
-        let should_create_lanes = create_virtual_lanes
-            .unwrap_or_else(|| app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()));
-        if should_create_lanes {
-            app.ensure_vst_kit_lanes(&mut preset, true);
-        }
-        let kit_name = preset.name.clone();
-        let row_count = preset.rows.len();
-        self.per_diff.insert(expected_map.to_path_buf(), Kit { preset, enabled: true, auto_detected: false });
-        self.persist_per_diff(app);
-        self.sync_app(app);
-        self.bump_revision();
-        Ok(BuiltKitSummary { source, kit_name, row_count })
     }
 
     pub fn load_builtin(&mut self, app: &mut Application, expected_map: &Path, name: &str) -> Result<(), String> {

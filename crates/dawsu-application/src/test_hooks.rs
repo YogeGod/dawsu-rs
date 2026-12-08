@@ -23,4 +23,9 @@ impl Application {
             times.iter().map(|&time| OutputProblem { target: path.clone(), timeline: path.clone(), time, message: format!("Problem at {time} ms") }).collect();
         self.bump_view_revision();
     }
+    #[doc(hidden)]
+    pub fn set_drum_vst_state_b64_for_test(&mut self, state_b64: Option<String>) {
+        self.drum_vst_state_b64 = state_b64;
+        self.bump_view_revision();
+    }
 }

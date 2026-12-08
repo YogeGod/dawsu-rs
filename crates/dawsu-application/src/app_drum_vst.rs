@@ -54,6 +54,10 @@ impl Application {
         self.drum_vst.as_ref().map_or(&[], drum_vst::DrumVstLiveHandle::cached_note_names)
     }
 
+    pub fn cached_drum_vst_state_b64(&self) -> Option<&str> {
+        self.drum_vst_state_b64.as_deref()
+    }
+
     pub fn drum_vst_plugin_name(&self) -> Option<&str> {
         self.drum_vst.as_ref().map(|v| v.plugin_name.as_str())
     }
@@ -371,6 +375,13 @@ impl Application {
     pub fn drum_vst_note_names(&mut self) -> Result<Vec<(u8, String)>, String> {
         let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
         self.vst3.note_names(&id).map_err(|e| e.to_string())
+    }
+
+    pub fn drum_vst_state_b64(&mut self) -> Result<String, String> {
+        let id = self.drum_vst.as_ref().map(|v| v.instance_id.clone()).ok_or("Load a Drum VST3 instrument first.")?;
+        let b64 = self.vst3.get_plugin_state(&id).map_err(|e| e.to_string())?;
+        self.drum_vst_state_b64 = Some(b64.clone());
+        Ok(b64)
     }
 
     pub fn open_drum_vst_editor(&mut self) -> Result<(), String> {

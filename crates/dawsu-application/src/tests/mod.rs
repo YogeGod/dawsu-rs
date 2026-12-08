@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 mod async_song_decode;
 mod autosave;
 mod drum_map_setup;
+mod drum_rebuild;
 mod drum_vst_routing;
 mod greenline_cleanup;
 mod lane_bulk;

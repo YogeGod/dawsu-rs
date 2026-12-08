@@ -23,6 +23,7 @@ mod cycle_ruler;
 pub mod debug_drawer;
 mod diagnostics;
 mod dock;
+mod drum_rebuild_dialog;
 mod drum_setup;
 mod drum_setup_table;
 mod drum_vst;

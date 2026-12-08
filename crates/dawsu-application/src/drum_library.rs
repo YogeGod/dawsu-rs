@@ -104,6 +104,11 @@ impl DrumMapLibrary {
         self.maps.iter().find(|m| m.id == id)
     }
 
+    pub(crate) fn find_by_name_ci(&self, name: &str) -> Option<&DrumMap> {
+        let needle = name.trim();
+        self.maps.iter().find(|m| m.name.trim().eq_ignore_ascii_case(needle))
+    }
+
     pub(crate) fn first_id(&self) -> Option<&str> {
         self.maps.first().map(|m| m.id.as_str())
     }
@@ -916,10 +921,13 @@ mod osu_target_tests {
             drums.build_from_instrument(&mut app, &hs, Some(kit_name), true, Some(true), false).unwrap();
             assert!(!has_virtual_lane(&app), "{kit_name}: a vst-drum-* lane was made");
             let view = drums.build_view(&app, true).unwrap();
+            let lane_of_family = |family: dawsu_hitsounding::drums::DrumFamily| {
+                view.drum_view.rows.iter().find(|r| dawsu_hitsounding::drums::drum_family(&r.name) == family).and_then(|r| r.lane_key.clone())
+            };
             let lane_of = |name: &str| view.drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)).and_then(|r| r.lane_key.clone());
-            assert_eq!(lane_of("Kick").as_deref(), Some("Skin|drum-hitnormal"), "{kit_name}: kick");
+            assert_eq!(lane_of_family(dawsu_hitsounding::drums::DrumFamily::Kick).as_deref(), Some("Skin|drum-hitnormal"), "{kit_name}: kick");
             assert_eq!(lane_of("Snare").as_deref(), Some("Skin|soft-hitclap"), "{kit_name}: snare");
-            assert_eq!(lane_of("Tom 1").as_deref(), Some("Skin|drum-hitclap"), "{kit_name}: first tom");
+            assert_eq!(lane_of_family(dawsu_hitsounding::drums::DrumFamily::Tom).as_deref(), Some("Skin|drum-hitclap"), "{kit_name}: first tom");
             assert!(
                 view.drum_view.rows.iter().all(|r| r.lane_key.as_deref().is_some_and(|k| k.starts_with("Skin|"))),
                 "{kit_name}: every row on an osu! hitsound"

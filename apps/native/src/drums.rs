@@ -184,6 +184,8 @@ pub struct DrumUi {
     sidecar: bool,
     pub(crate) scanning: bool,
     pub(crate) setup_ui: crate::drum_setup::SetupState,
+    /// Interactive "Rebuild from instrument" checklist modal state.
+    pub(crate) rebuild: crate::drum_rebuild_dialog::RebuildDialogState,
     /// The VST3 the instrument slot or Drum Map Setup's Output asked to load.
     pub(crate) load: DrumVstLoad,
 }
@@ -246,7 +248,7 @@ impl DrumVstLoad {
 impl DrumUi {
     /// A drum window is open: the timeline's keys wait (Tauri `setModalOpen("drum-studio")`).
     pub fn modal(&self) -> bool {
-        self.setup || self.editor
+        self.setup || self.editor || self.rebuild.is_open()
     }
 
     pub(crate) fn scanned_plugins(&self) -> &[Choice] {
@@ -372,22 +374,6 @@ pub(crate) fn is_same_drum_vst(loaded_uid: &str, loaded_path: &str, choice_uid: 
         || (!loaded_path.is_empty() && !choice_path.is_empty() && loaded_path == choice_path)
 }
 
-fn rebuild_from_instrument(app: &mut Application, drums: &mut DrumView) {
-    let Some(map) = app.document().map(|d| d.path.clone()) else { return };
-    let plugin_name = app.drum_vst().map(|v| v.plugin_name.clone());
-    match drums.build_from_instrument(app, &map, plugin_name.as_deref(), false, Some(true), true) {
-        Ok(summary) => {
-            crate::toasts::show(crate::toasts::Input {
-                tone: "success",
-                title: format!("Rebuilt {} drum map", summary.kit_name),
-                body: format!("{} kit pieces mapped to MIDI.", summary.row_count),
-                ..Default::default()
-            });
-        }
-        Err(error) => app.set_error(Some(format!("Rebuild Drum Map: {error}"))),
-    }
-}
-
 /// The drum instrument slot: the piano button names what plays the kit and opens the list (the
 /// built-in kits, the scanned VST3 instruments, Scan, Drum Map…); the Edit instrument icon beside
 /// it opens the loaded VST3's own window.
@@ -463,7 +449,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             .on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3")
             .clicked()
         {
-            rebuild_from_instrument(app, drums);
+            state.rebuild.open(app, drums);
             ui.close();
         }
         if ui.button("Drum Map…").clicked() {
@@ -515,33 +501,45 @@ pub fn windows(
     if state.load.is_running() {
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
+    let rebuild_was_open = state.rebuild.is_open();
     crate::drum_setup::show_setup_window(ctx, app, drums, view, scene, state);
-    let Some(view) = view else {
-        state.editor = false;
-        return;
-    };
-    if state.editor {
-        let mut editor = true;
-        let mut spec = crate::chrome::ModalSpec::new("drum-map-editor", "Drum Map Editor", 720.0);
-        spec.radius = 12;
-        spec.backdrop_alpha = 166;
-        spec.max_height = 640.0;
-        crate::chrome::modal_frame(ctx, spec, &mut editor, |m| {
-            m.body(|ui| map_editor(ui, app, drums, view));
-            let mut close_now = false;
-            m.footer(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::chrome::primary_button(ui, "Done", true).clicked() {
-                        close_now = true;
+    if let Some(view) = view {
+        if state.editor {
+            let mut editor = true;
+            let mut spec = crate::chrome::ModalSpec::new("drum-map-editor", "Drum Map Editor", 720.0);
+            spec.radius = 12;
+            spec.backdrop_alpha = 166;
+            spec.max_height = 640.0;
+            spec.close_on_escape = !rebuild_was_open;
+            spec.close_on_backdrop = !rebuild_was_open;
+            let mut open_rebuild = false;
+            crate::chrome::modal_frame(ctx, spec, &mut editor, |m| {
+                m.body(|ui| {
+                    if map_editor(ui, app, drums, view) {
+                        open_rebuild = true;
                     }
                 });
+                let mut close_now = false;
+                m.footer(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::chrome::primary_button(ui, "Done", true).clicked() {
+                            close_now = true;
+                        }
+                    });
+                });
+                if close_now {
+                    m.close();
+                }
             });
-            if close_now {
-                m.close();
+            state.editor = editor || rebuild_was_open;
+            if open_rebuild {
+                state.rebuild.open(app, drums);
             }
-        });
-        state.editor = editor;
+        }
+    } else {
+        state.editor = false;
     }
+    crate::drum_rebuild_dialog::show(ctx, app, drums, &mut state.rebuild);
 }
 
 fn preset_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, grouped: bool) {
@@ -568,8 +566,10 @@ fn preset_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView,
 }
 
 /// MIDI notes, choke groups, presets and .dawsudrum files (the Tauri Drum Map Editor).
-fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot) {
+/// Returns `true` when the user clicked "Rebuild from instrument".
+fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot) -> bool {
     let map = app.document().map(|d| d.path.clone());
+    let mut open_rebuild = false;
     ui.horizontal_wrapped(|ui| {
         preset_picker(ui, app, drums, view, true);
         let can_rebuild = app.drum_vst().is_some();
@@ -578,7 +578,7 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
             .on_hover_text(if can_rebuild { "Rebuild rows and MIDI notes from the loaded drum VST3" } else { "Load a Drum VST3 instrument first" })
             .clicked()
         {
-            rebuild_from_instrument(app, drums);
+            open_rebuild = true;
         }
         if ui.button("Import…").clicked()
             && let Some(map) = &map
@@ -629,6 +629,7 @@ fn map_editor(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, vi
             }
         });
     });
+    open_rebuild
 }
 
 /// Saves the active drum map as a .dawsudrum file, as the Tauri `export_dawsudrum` action does.

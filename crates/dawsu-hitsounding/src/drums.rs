@@ -5,6 +5,10 @@
 //! a file's text and gives text back. A file that cannot be read is a refusal, an expected outcome
 //! (ADR 0034 point 2), never a half-read map.
 
+pub use crate::drums_cradle::{
+    ArticulationFlags, CradleArticulation, CradleKit, CradleKitGroup, classify_articulation, parse_cradle_lua_text, parse_cradle_state_b64,
+    parse_cradle_state_bytes,
+};
 pub use crate::drums_io::{base64_decode, base64_encode, read_dawsudrum, read_drm, write_dawsudrum};
 pub use crate::drums_kits::{
     DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, default_osu_lanes, drum_family, general_midi_kit, ggd_invasion, ggd_kit,
@@ -543,7 +547,7 @@ pub fn match_row<'a>(row_name: &str, kit: &'a [KitRow]) -> Option<&'a KitRow> {
         return Some(k);
     }
     let aliases: &[&str] = match row.to_lowercase().as_str() {
-        "kick" => &["Kick", "Bass Drum"],
+        "kick" => &["Kick", "Kick R", "Bass Drum"],
         "ghost notes" => &["Snare"],
         "t1" => &["Rack Tom 1", "Tom 1", "High Tom"],
         "t2" => &["Rack Tom 2", "Tom 2", "Mid Tom"],
@@ -592,7 +596,7 @@ fn title(group: &str) -> String {
         .join(" ")
 }
 
-fn is_hihat_row(name: &str) -> bool {
+pub fn is_hihat_row(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     lower.contains("hat")
         || lower.contains("pedal")

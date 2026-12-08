@@ -304,46 +304,58 @@ fn hits_are_named_after_their_drum_and_other_articulations_keep_their_own_name()
 fn the_ggd_matt_garstka_kit_maps_its_mapped_notes_and_leaves_chokes_out() {
     let rows = kit_rows(&ggd_matt_garstka(), false);
     assert_eq!(
-        rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        rows.iter().map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(),
         [
-            "Kick",
-            "Snare",
-            "Flam",
-            "Wires Off",
-            "Ruff",
-            "Sidestick",
-            "Rack Tom 1",
-            "Rack Tom 2",
-            "Floor Tom 1",
-            "Floor Tom 2",
-            "Tip Tight",
-            "Edge Tight",
-            "Tip Closed",
-            "Open 1",
-            "Open 2",
-            "Open 3",
-            "Pedal",
-            "Bell",
-            "Ride",
-            "China",
-            "Main Crash L",
-            "Main Crash R",
-            "Splash L"
+            ("Kick R", 36),
+            ("Kick L", 35),
+            ("Snare Cross Stick", 37),
+            ("Snare", 38),
+            ("Snare Flex 2", 41),
+            ("Rack Tom 1", 42),
+            ("Rack Tom 2", 43),
+            ("Floor Tom 1", 45),
+            ("Floor Tom 2", 47),
+            ("Hats Tight Tip", 49),
+            ("Hats Tight Edge", 50),
+            ("Hats Closed Tip", 51),
+            ("Hats Closed Edge", 52),
+            ("Hats Open 1", 53),
+            ("Hats Open 2", 54),
+            ("Hats Open 3", 55),
+            ("Hats Pedal Chick", 56),
+            ("Hats Pedal Ching", 57),
+            ("Hats Flex 1", 113),
+            ("Ride Bow", 68),
+            ("Ride Bell", 69),
+            ("Ride Crash", 70),
+            ("Ride Flex 1", 121),
+            ("Crash Left", 60),
+            ("Crash Center", 62),
+            ("Crash Right", 64),
+            ("China", 74),
+            ("Splash", 76),
+            ("Stack", 83),
+            ("Mini FX Left", 85),
+            ("Mini FX Right", 87),
+            ("Stick Click", 33),
         ]
     );
-    assert_eq!(rows[0].note, 36);
-    assert_eq!(rows.iter().find(|r| r.name == "Snare").unwrap().note, 37);
-    assert_eq!(rows.iter().find(|r| r.name == "Bell").unwrap().note, 74);
 }
 
 #[test]
 fn chokes_are_added_when_asked_for() {
     let rows = kit_rows(&ggd_matt_garstka(), true);
     assert_eq!(
-        rows.iter().filter(|r| r.name.ends_with("Choke")).map(|r| r.name.as_str()).collect::<Vec<_>>(),
-        ["China Choke", "Main Crash L Choke", "Main Crash R Choke", "Splash L Choke"]
+        rows.iter().filter(|r| r.name.ends_with("Choke")).map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(),
+        [
+            ("Ride Choke", 71),
+            ("Crash Left Choke", 61),
+            ("Crash Center Choke", 63),
+            ("Crash Right Choke", 65),
+            ("China Choke", 75),
+            ("Splash Choke", 77),
+        ]
     );
-    assert_eq!(rows.iter().find(|r| r.name == "Main Crash L Choke").unwrap().note, 59);
 }
 
 #[test]
@@ -352,15 +364,17 @@ fn each_kind_of_drum_goes_to_the_usual_osu_sound() {
     let rows = kit_rows(&ggd_matt_garstka(), false);
     let sound = |n: &str| rows.iter().find(|r| r.name == n).unwrap().sound;
     for (name, want) in [
-        ("Kick", Normal),
+        ("Kick R", Normal),
+        ("Kick L", Normal),
         ("Floor Tom 2", Normal),
         ("Snare", Clap),
-        ("Sidestick", Clap),
-        ("Tip Tight", Whistle),
-        ("Pedal", Whistle),
-        ("Bell", Whistle),
+        ("Snare Cross Stick", Clap),
+        ("Hats Tight Tip", Whistle),
+        ("Hats Pedal Chick", Whistle),
+        ("Ride Bell", Whistle),
         ("China", Finish),
-        ("Splash L", Finish),
+        ("Splash", Finish),
+        ("Stack", Finish),
     ] {
         assert_eq!(sound(name), want, "{name}");
     }
@@ -370,21 +384,24 @@ fn each_kind_of_drum_goes_to_the_usual_osu_sound() {
 fn the_starter_drum_map_rows_find_their_kit_instrument() {
     let rows = kit_rows(&ggd_matt_garstka(), false);
     for (row, kit) in [
-        ("Kick", "Kick"),
+        ("Kick", "Kick R"),
         ("Snare", "Snare"),
         ("Ghost Notes", "Snare"),
         ("T1", "Rack Tom 1"),
         ("T4", "Floor Tom 2"),
-        ("Tight Tip", "Tip Tight"),
-        ("Tight Edge", "Edge Tight"),
-        ("Closed Tip", "Tip Closed"),
-        ("Hi-Hat Open 2", "Open 2"),
-        ("Ride Bell", "Bell"),
-        ("Bow Ride (Low)", "Ride"),
-        ("Right Crash", "Main Crash R"),
-        ("Left Crash", "Main Crash L"),
+        ("Tight Tip", "Hats Tight Tip"),
+        ("Tight Edge", "Hats Tight Edge"),
+        ("Closed Tip", "Hats Closed Tip"),
+        ("Closed Edge", "Hats Closed Edge"),
+        ("Hi-Hat Open 2", "Hats Open 2"),
+        ("Ride Bell", "Ride Bell"),
+        ("Bow Ride (Low)", "Ride Bow"),
+        ("Ride Crash", "Ride Crash"),
+        ("Right Crash", "Crash Right"),
+        ("Left Crash", "Crash Left"),
         ("China", "China"),
-        ("Splash", "Splash L"),
+        ("Splash", "Splash"),
+        ("Stack", "Stack"),
     ] {
         assert_eq!(match_row(row, &rows).map(|k| k.name.as_str()), Some(kit), "{row}");
     }
@@ -393,7 +410,7 @@ fn the_starter_drum_map_rows_find_their_kit_instrument() {
 #[test]
 fn rows_the_kit_has_nothing_for_stay_unmatched() {
     let rows = kit_rows(&ggd_matt_garstka(), false);
-    for name in ["Closed Edge", "Stack", "Ride Crash", "Mini Stack Left"] {
+    for name in ["Cowbell", "Tambourine", "Shaker"] {
         assert!(match_row(name, &rows).is_none(), "{name}");
     }
 }
@@ -431,7 +448,7 @@ fn bundled_instrument_kits_build_valid_drum_maps_with_hihat_chokes() {
         assert_eq!(kit_name, want_name, "{plugin}");
         let map = drum_map_from_kit(kit_name, &art, false, &mut next_id);
         map.validate().unwrap_or_else(|e| panic!("{kit_name} invalid: {e}"));
-        let kick = map.rows.iter().find(|r| r.name == "Kick").expect("Kick row");
+        let kick = map.rows.iter().find(|r| r.name == "Kick" || r.name == "Kick R").expect("Kick row");
         assert_eq!(kick.midi_note, Some(want_kick), "{kit_name} kick note");
         assert_eq!(kick.choke_group, None, "{kit_name} kick must not be choked");
         assert!(map.rows.iter().any(|r| r.choke_group == Some(1)), "{kit_name} should auto-assign Hi-Hat Choke Group A");
