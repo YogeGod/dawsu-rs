@@ -58,7 +58,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
         if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip) {
             follow.on_follow_clicked(app);
         }
-        if toggle(ui, ready && follow_lit, "Crosshair", "Centre", follow.centre, p.accent, "Centre: keep the playhead in the middle while following") {
+        if toggle(ui, ready && follow_lit, "Crosshair", "Center", follow.centre, p.accent, "Center: keep the playhead in the middle while following") {
             follow.on_centre_clicked();
         }
         if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping") {
@@ -512,5 +512,18 @@ mod tests {
         assert!(harness.state().transport.typing.is_none(), "a time that reads closes the field");
         assert!(!harness.state().transport.invalid, "closing clears the mark");
         assert!((harness.state().app.position_ms() - 1000.0).abs() < 1.0, "it went to the typed time");
+    }
+
+    /// R-UX-COPY-POLISH-2: the Playhead group's middle button uses US spelling (`Center`).
+    #[test]
+    fn the_playhead_center_button_uses_us_spelling() {
+        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-transport-center-spelling");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
+        open_copied_map(&mut harness, source);
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Center").is_some(), "the Center button");
+        assert!(harness.query_all_by_label_contains("Centre").next().is_none(), "no UK spelling left in the Playhead group");
     }
 }
