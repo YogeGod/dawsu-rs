@@ -1,0 +1,423 @@
+use super::{left_out_problem, project_hits};
+use crate::document::{PrepareSaveInput, prepare_save};
+use crate::{
+    Application, JobResult, OpenSource, OutputProblem, PendingSave, SampleHealthReport, generate_receipt, keysound_session, output, project, roll_back,
+    sample_checks,
+};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+
+impl Application {
+    /// The problems of the last check of this revision, then each moment the last Save left out
+    /// (F052), which stays listed after other edits.
+    pub fn output_problems(&self) -> Vec<OutputProblem> {
+        let revision = self.document.as_ref().map(|doc| (doc.composer.history.version(), doc.hs_mode));
+        let mut problems = if revision == self.output_problem_revision { self.output_problems.clone() } else { Vec::new() };
+        if let Some(doc) = &self.document {
+            let hits = doc.composer.hitsounds();
+            let checked = problems.len();
+            for entry in roll_back::still_held(&doc.left_out, hits, &doc.compile_base, doc.hs_mode) {
+                let problem = left_out_problem(entry, &doc.path);
+                // A newer check of the same time replaces the entry; two left-out parts can share one.
+                if !problems[..checked].iter().any(|p| p.target == problem.target && p.time == problem.time) {
+                    problems.push(problem);
+                }
+            }
+        }
+        problems
+    }
+
+    pub fn save_problem_review(&self) -> bool {
+        self.save_problem_review && !self.output_problems().is_empty()
+    }
+
+    /// Whether the Save hitsounds problem summary was requested, before checking if any problems remain.
+    pub fn save_problem_review_requested(&self) -> bool {
+        self.save_problem_review
+    }
+
+    /// True while a reviewed Save waits for the mapper's answer.
+    pub fn save_review_pending(&self) -> bool {
+        self.pending_save_review.is_some()
+    }
+
+    /// Cancel or Show in the Save hitsounds summary: the reviewed plan is dropped with it.
+    pub fn dismiss_save_problem_review(&mut self) {
+        self.save_problem_review = false;
+        self.pending_save_review = None;
+        self.bump_view_revision();
+    }
+
+    pub fn review_save(&mut self) {
+        let backups = self.default_save_backups_dir();
+        self.begin_save(backups, true);
+    }
+
+    pub fn save_review_files(&self) -> Option<Vec<(&'static str, &Path)>> {
+        let review = self.pending_save_review.as_ref()?;
+        let plan = &review.plan;
+        let mut files = Vec::new();
+        if plan.map_changed {
+            files.push(("Replace difficulty", plan.path.as_path()));
+            files.push(("Backup folder", plan.backups.as_path()));
+        }
+        for mix in &plan.mix_files.staged {
+            files.push((if mix.is_reused() { "Reuse WAV" } else { "Create WAV" }, mix.path.as_path()));
+        }
+        for file in plan.pending_writes.iter().filter(|file| !file.is_reused()) {
+            files.push(("Add sample file", file.path.as_path()));
+        }
+        if let (Some(project), Some(settings)) = (&review.project, &review.settings)
+            && (plan.recovery_revision.is_some() || plan.unwritten.is_some() || plan.sound_sets.is_some() || *settings != project.settings)
+        {
+            files.push(("Write editor project", project.path()));
+        }
+        Some(files)
+    }
+
+    pub fn answer_save_review(&mut self, apply: bool) {
+        if self.busy {
+            return;
+        }
+        let Some(review) = self.pending_save_review.take() else {
+            return;
+        };
+        self.save_problem_review = false;
+        if !apply {
+            self.status = "Save review cancelled".into();
+            self.bump_view_revision();
+            return;
+        }
+        if self.is_stroke_open()
+            || !self
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.path == review.plan.path && doc.composer.history.version() == review.version && doc.hs_mode == review.hs)
+        {
+            self.error = Some("The difficulty changed. Review Save again.".into());
+            self.bump_view_revision();
+            return;
+        }
+        let (send, receive) = mpsc::channel();
+        self.jobs = Some(receive);
+        self.busy = true;
+        self.status = "Writing reviewed Save…".into();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        self.bump_view_revision();
+        std::thread::spawn(move || {
+            let _ = send.send(review.finish(&|| cancel.load(Ordering::Relaxed)));
+        });
+    }
+
+    pub fn save(&mut self) {
+        let backups = self.default_save_backups_dir();
+        self.save_with_backups(backups);
+    }
+
+    fn default_save_backups_dir(&self) -> PathBuf {
+        if let Some(doc) = &self.document
+            && crate::practice::is_practice_mapset_path(&doc.path)
+            && let Some(dir) = crate::practice::practice_backups_dir_for(&doc.path)
+        {
+            return dir;
+        }
+        self.data_root.join("backups")
+    }
+
+    pub(crate) fn save_with_backups(&mut self, backups: PathBuf) {
+        self.begin_save(backups, false);
+    }
+
+    pub(crate) fn begin_save(&mut self, backups: PathBuf, review: bool) {
+        if self.busy {
+            return;
+        }
+        if self.is_stroke_open() {
+            self.error = Some("Finish or cancel the current drag before saving.".into());
+            self.bump_view_revision();
+            return;
+        }
+        if self.has_dirty_keysounds() {
+            if let Err(err) = keysound_session::save_dawsuks_to(self, None, false) {
+                self.error = Some(err);
+                self.bump_view_revision();
+                return;
+            }
+            if !self.has_dirty_beatmap() {
+                self.status = "Saved Keysound project.".into();
+                self.bump_view_revision();
+                if let Some(path) = self.pending_open.take() {
+                    self.open_now(OpenSource::Map(path));
+                }
+                return;
+            }
+        }
+        let Some(d) = &self.document else {
+            return;
+        };
+        let file = d.compile_base.clone();
+        let expected = d.file.original_bytes().to_vec();
+        let hits = d.composer.hitsounds().clone();
+        let written = d.written.clone();
+        let path = d.path.clone();
+        let version = d.composer.history.version();
+        let hs = d.hs_mode;
+        let owned = d.owned_hs_circles.clone();
+        let project = self.project.clone();
+        let settings = project.as_ref().and_then(|_| {
+            let saved_hits = if hs { Vec::new() } else { project_hits(d) };
+            let saved_slots = hits.lane_slots().map(|(source, slot)| (project::lane_key(source), project::lane_key(slot))).collect();
+            self.session_settings(Some(saved_hits), Some(saved_slots), None, None)
+        });
+        let defaults = self.preferences.default_samples.clone();
+        let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
+        let pending = d.pending.clone();
+        let (send, receive) = mpsc::channel();
+        self.jobs = Some(receive);
+        self.busy = true;
+        self.pending_save_review = None;
+        self.save_problem_review = false;
+        self.output_problems.clear();
+        self.output_problem_revision = Some((version, hs));
+        let label = if review { "Preparing Save review…" } else { "Compiling and saving…" };
+        let progress = self.track_progress(label);
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        self.bump_view_revision();
+        std::thread::spawn(move || {
+            let cancelled = || cancel.load(Ordering::Relaxed);
+            let mut diagnostics = Vec::new();
+            let result = prepare_save(
+                PrepareSaveInput {
+                    file,
+                    hits: &hits,
+                    written: &written,
+                    expected,
+                    path: &path,
+                    backups,
+                    hs,
+                    owned: &owned,
+                    defaults: &defaults,
+                    pending: &pending,
+                    project: project.as_ref(),
+                    review,
+                    clean_redundant_greenlines,
+                },
+                &cancelled,
+                &mut diagnostics,
+                &mut |done, total| progress.report(done, total),
+            )
+            .map(|plan| {
+                let settings = settings.map(|mut settings| {
+                    settings.hs_circle_ownership = plan.ownership.clone();
+                    // In HS mode every written loose hit is a circle; a group left out before it
+                    // ever was one stays a loose hit in the project.
+                    if hs {
+                        settings.unanchored = Some(loose_rows(&plan.loose));
+                    }
+                    settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
+                    settings
+                });
+                PendingSave { version, hs, plan, project: project.clone(), settings }
+            });
+            let job = if review {
+                JobResult::SaveCheck { version, path, hs, result: result.map(Box::new), diagnostics }
+            } else {
+                match result {
+                    // Every Save that leaves moments out shows the Save hitsounds summary first.
+                    Ok(plan) if !plan.plan.left_out.is_empty() => JobResult::SaveCheck { version, path, hs, result: Ok(Box::new(plan)), diagnostics },
+                    Ok(plan) => plan.finish(&cancelled),
+                    Err(error) => {
+                        JobResult::Save { version, path, hs_mode: hs, project: project.map(Box::new), settings: None, result: Err(error), diagnostics }
+                    }
+                }
+            };
+            let _ = send.send(job);
+        });
+    }
+
+    pub fn set_auto_check_updates(&mut self, enabled: bool) {
+        if self.preferences.auto_check_updates == enabled {
+            return;
+        }
+        self.preferences.auto_check_updates = enabled;
+        self.save_preferences();
+    }
+
+    pub fn take_siblings_changed(&mut self) -> bool {
+        self.osu_watch.take_siblings_changed()
+    }
+
+    pub(crate) fn review_job(
+        &mut self,
+        prepare: impl FnOnce(output::Source, Arc<AtomicBool>, &mut Vec<OutputProblem>, &mut dyn FnMut(usize, usize)) -> Result<output::WritePlan, String>
+        + Send
+        + 'static,
+    ) {
+        if self.busy {
+            return;
+        }
+        if self.is_stroke_open() {
+            self.error = Some("Finish or cancel the current drag before preparing output.".into());
+            self.bump_view_revision();
+            return;
+        }
+        let Some(d) = self.document.as_ref() else {
+            return;
+        };
+        let source = output::Source::from_document(d);
+        let timeline = source.path.clone();
+        self.output_problems.clear();
+        self.output_problem_revision = Some((source.version, d.hs_mode));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        let (send, receive) = mpsc::channel();
+        self.jobs = Some(receive);
+        self.busy = true;
+        let progress = self.track_progress("Preparing output review…");
+        std::thread::spawn(move || {
+            let mut diagnostics = Vec::new();
+            let result = prepare(source, cancel, &mut diagnostics, &mut |done, total| {
+                progress.report(done, total);
+            });
+            // Default sound copies: Leave it out unless chosen in the review (as in Export).
+            let result = result.map(|mut plan| {
+                let copies = crate::default_copies::review::hold_back(&mut plan, &timeline, &mut diagnostics);
+                Box::new((plan, copies))
+            });
+            let _ = send.send(JobResult::Review(result, diagnostics));
+        });
+    }
+    pub fn generate(&mut self) {
+        self.generate_with_options(false, false);
+    }
+
+    pub fn generate_with_slider_audio(&mut self, include_slider_audio: bool) {
+        self.generate_with_options(include_slider_audio, false);
+    }
+
+    pub fn generate_with_options(&mut self, include_slider_audio: bool, auto_fix_staged_mixes: bool) {
+        let defaults = self.preferences.default_samples.clone();
+        let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
+        let settings = self.document.as_ref().and_then(|document| document.export_settings.clone());
+        let projects = self.project_root.clone();
+        self.review_job(move |source, cancel, diagnostics, progress| {
+            let mut plan = output::generate_report_with_options(
+                &source,
+                &defaults,
+                settings.as_ref(),
+                projects.as_deref(),
+                include_slider_audio,
+                auto_fix_staged_mixes,
+                &|| cancel.load(Ordering::Relaxed),
+                diagnostics,
+                progress,
+            )?;
+            if clean_redundant_greenlines {
+                plan.clean_redundant_greenlines();
+            }
+            Ok(plan)
+        });
+    }
+
+    /// Audits hitsound audio files in the open mapset folder against osu! Ranking Criteria
+    /// and playback rules. Never modifies any file on disk; returns reports for samples with issues.
+    pub fn audit_mapset_samples(&self) -> Result<Vec<SampleHealthReport>, String> {
+        let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let root = document.path.parent().ok_or("Missing mapset folder.")?;
+        let song_audio = document.file.value("General", "AudioFilename");
+        Ok(sample_checks::audit_folder(root, &document.files, song_audio.as_deref()))
+    }
+    pub fn new_diff(&mut self, name: String) {
+        self.review_job(move |source, _, _, _| output::new_diff(&source, &name));
+    }
+
+    pub fn copy_hitsounds(&mut self, targets: Vec<PathBuf>, options: dawsu_hitsounding::copy::CopyOptions) {
+        let defaults = self.preferences.default_samples.clone();
+        let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
+        self.review_job(move |source, cancel, diagnostics, progress| {
+            let mut plan = output::copy_report(&source, &defaults, &targets, &options, &|| cancel.load(Ordering::Relaxed), diagnostics, progress)?;
+            if clean_redundant_greenlines {
+                plan.clean_redundant_greenlines();
+            }
+            Ok(plan)
+        });
+    }
+    pub fn audition_output_mix(&self, index: usize) -> Result<(), String> {
+        let clip = self.output_review.as_ref().and_then(|plan| plan.mix_clip(index)).ok_or("This sample mix is no longer in the review.")?;
+        let audio = self.audio.as_ref().ok_or("Audio output is unavailable.")?;
+        audio.audition(Arc::new(clip), 1.0);
+        Ok(())
+    }
+
+    pub fn apply_output(&mut self) {
+        self.apply_output_in(self.data_root.join("backups"));
+    }
+
+    pub(crate) fn apply_output_in(&mut self, backups: PathBuf) {
+        if self.busy {
+            return;
+        }
+        let Some(mut plan) = self.output_review.take() else {
+            return;
+        };
+        let copies = std::mem::take(&mut self.output_copies);
+        if !self.document.as_ref().is_some_and(|d| d.path == plan.source && d.composer.history.version() == plan.version) {
+            self.error = Some("The source changed since this review. Prepare the output again.".into());
+            self.bump_view_revision();
+            return;
+        }
+        crate::default_copies::review::put_back(&mut plan, &copies);
+        self.write_reviewed(plan, backups);
+    }
+
+    pub(crate) fn write_reviewed(&mut self, plan: output::WritePlan, backups: PathBuf) {
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        let (send, receive) = mpsc::channel();
+        self.jobs = Some(receive);
+        self.busy = true;
+        self.status = "Writing reviewed output…".into();
+        self.bump_view_revision();
+        let project_root = self.project_root.clone();
+        let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
+        self.export.publishing = published.clone();
+        std::thread::spawn(move || {
+            let result = plan.apply(&backups, &|| cancel.load(Ordering::Relaxed)).map(|count| {
+                if let Some(root) = project_root.as_deref() {
+                    for path in &plan.hs_mode_targets {
+                        if let Ok(mut proj) = project::Project::load(root, None, path)
+                            && proj.settings.hs_mode.is_none()
+                        {
+                            let mut next = proj.settings.clone();
+                            next.hs_mode = Some(true);
+                            let _ = proj.save(next);
+                        }
+                    }
+                }
+                (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema)
+            });
+            let _ = send.send(JobResult::Output(result));
+        });
+    }
+}
+
+/// Project rows for loose moments, one group each. Each row names its moment's volume, so a row is
+/// never taken for a hit the file already holds.
+fn loose_rows(states: &[roll_back::MomentState]) -> Vec<project::ProjectHit> {
+    states
+        .iter()
+        .enumerate()
+        .flat_map(|(group, state)| {
+            state.hits.iter().map(move |(lane, volume)| project::ProjectHit {
+                group: Some(group),
+                default_volume: Some(state.volume),
+                lane: project::lane_key(lane),
+                time: f64::from_bits(state.time_bits),
+                volume: Some(*volume),
+            })
+        })
+        .collect()
+}
