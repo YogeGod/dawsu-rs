@@ -15,7 +15,7 @@ use crate::vst3::{
 };
 use crate::{Application, DrumVstSource, pending};
 use dawsu_audio_instruments::SampleInstrument;
-use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
+use dawsu_audio_instruments::host::{HostSession, ProcessTransport};
 use dawsu_keysounding::generate::{GeneratePlan, plan_generate_keysounds};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
@@ -257,40 +257,7 @@ impl Application {
     }
 
     pub fn spawn_keysounds_load_vst3(&mut self, track_id: u64, plugin_path: PathBuf, plugin_uid: Option<String>, plugin_name: String) -> Result<(), String> {
-        if self.async_jobs.keysounds_vst3_load.is_some() {
-            return Err("Wait for the current VST3 instrument to finish loading.".into());
-        }
-        if !self.keysounds.document.tracks.iter().any(|t| t.id == track_id) {
-            return Err("Keysound track not found".into());
-        }
-        let host_executable = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
-        let sr = self.live_sample_rate();
-        let generation = self.document_generation;
-        let pid = std::process::id();
-        let (send, recv) = mpsc::channel();
-        self.async_jobs.keysounds_vst3_load = Some(recv);
-        self.async_jobs.keysounds_vst3_load_result = None;
-        self.bump_view_revision();
-
-        std::thread::spawn(move || {
-            let result = (|| {
-                let config = Vst3HostConfig {
-                    host_executable,
-                    shm_name,
-                    parent_pid: pid,
-                    plugin_path: plugin_path.clone(),
-                    plugin_uid: plugin_uid.clone(),
-                    offline: false,
-                    sample_rate_hz: if sr > 0 { sr } else { 44_100 },
-                };
-                let mut session = HostSession::spawn(&config).map_err(|e| e.to_string())?;
-                let state = session.get_state().ok();
-                Ok((session, state))
-            })();
-            let _ = send.send(KeysoundsVst3WorkerOutput { generation, track_id, plugin_path, plugin_uid, plugin_name, result });
-        });
-        Ok(())
+        self.spawn_keysounds_vst3_load_with_state(track_id, plugin_path, plugin_uid, plugin_name, None)
     }
 
     /// Finished Drum VST3 load result for `generation`, or `None` while the background load runs.
@@ -576,6 +543,7 @@ impl Application {
                                 track.instrument.vst3_state_b64 = state;
                             }
                             self.keysound_history.active_track_id = Some(done.track_id);
+                            self.remember_last_vst3_instrument(done.track_id, Some(&done.plugin_name));
                             if self.keysounds.document != before {
                                 self.keysound_history.record(before);
                             } else {

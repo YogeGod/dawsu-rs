@@ -112,6 +112,23 @@ pub struct Preferences {
     /// it straight in the editor.
     #[serde(default = "default_true")]
     pub open_mapset_in_overview: bool,
+    /// The VST3 instrument last loaded on a keysound track, with what was picked inside it. A
+    /// track without an instrument offers it as "Load last instrument"; it never loads by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_vst3_instrument: Option<LastVst3Instrument>,
+}
+
+/// A keysound VST3 instrument remembered across maps and restarts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastVst3Instrument {
+    pub plugin_path: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_uid: Option<String>,
+    #[serde(default)]
+    pub plugin_name: String,
+    /// The plug-in's own saved state (base64), for example the Kontakt patch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_b64: Option<String>,
 }
 
 /// Colour scheme preset and optional per-token HSB overrides stored in preferences.
@@ -224,6 +241,7 @@ impl Default for Preferences {
             media_auto_play: true,
             vst3_always_on_top: false,
             open_mapset_in_overview: true,
+            last_vst3_instrument: None,
         }
     }
 }
@@ -629,5 +647,27 @@ mod tests {
         let reloaded = crate::Application::headless_persistent(root);
         assert!(reloaded.preferences().vst3_always_on_top);
         assert!(reloaded.vst3.always_on_top());
+    }
+
+    #[test]
+    fn the_last_vst3_instrument_survives_a_restart_and_old_files_still_load() {
+        let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+        assert_eq!(old.last_vst3_instrument, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("last_vst3_instrument"));
+
+        let fixture = Scratch::new("prefs_last_vst3");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        let last = LastVst3Instrument {
+            plugin_path: PathBuf::from("C:/VST3/Kontakt 7.vst3"),
+            plugin_uid: Some("UID-K7".into()),
+            plugin_name: "Kontakt 7".into(),
+            state_b64: Some("S0FUQ0g=".into()),
+        };
+        app.preferences.last_vst3_instrument = Some(last.clone());
+        app.save_preferences();
+        let reloaded = crate::Application::headless_persistent(root);
+        assert_eq!(reloaded.preferences().last_vst3_instrument, Some(last));
     }
 }
