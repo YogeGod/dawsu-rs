@@ -79,12 +79,14 @@ fn pack_target(target: SampleIdentity) -> Option<SampleIdentity> {
     matches!(slot, SampleIdentity::Standard { .. }).then_some(slot)
 }
 
-/// The kit's rows, pre-filled: a row keeps the osu! sample its lane already is; a row without one
+/// The kit's rows, pre-filled: a row keeps the osu! sample its slot (else its lane) already is, as
+/// the sample preset list matches presets to rows; a row without one
 /// gets the user's drum sound defaults (`choices`, Preferences). A row on a lane an earlier row
 /// already took (an alias) starts on Skip, so one file is not layered by accident; a row
 /// without a note is always Skip.
 pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, String>) -> Vec<PackRow> {
-    let lanes: Vec<Option<SampleIdentity>> = map.rows.iter().map(|row| row.lane.as_deref().map(crate::drum_preset_jobs::slot_identity).and_then(pack_target)).collect();
+    let lanes: Vec<Option<SampleIdentity>> =
+        map.rows.iter().map(|row| row.slot.as_deref().or(row.lane.as_deref()).map(crate::drum_preset_jobs::slot_identity).and_then(pack_target)).collect();
     let mut taken: HashSet<SampleIdentity> = HashSet::new();
     for lane in lanes.iter().flatten() {
         if let SampleIdentity::Standard { set, sound, .. } = lane {
@@ -237,7 +239,8 @@ impl Application {
         let tmp_dir = std::env::temp_dir().join(format!("dawsu-pack-vst3-{}-{}", std::process::id(), shm_name));
         self.request_preset_write(move |data_root| {
             run_pack(data_root, &req, |batches, rate| {
-                crate::vst3::render_midi_batches_standalone(host_exe, shm_name, tmp_dir, plugin_path, plugin_uid, state_b64, batches, rate, None).map_err(|e| e.to_string())
+                crate::vst3::render_midi_batches_standalone(host_exe, shm_name, tmp_dir, plugin_path, plugin_uid, state_b64, batches, rate, None)
+                    .map_err(|e| e.to_string())
             })
         })
     }
@@ -322,6 +325,8 @@ mod tests {
         assert_eq!(plan[0].layers, vec![(9, 36, 100), (9, 35, 64)], "index 0 and 1 are one file; each layer keeps its velocity");
         assert_eq!(plan[0].names, ["Kick", "Sub"]);
         assert_eq!(plan[0].slot_key, "BeatmapFile|drum-hitnormal.wav");
+        let skin_lane = lane_slot_identity(&crate::drum_preset_jobs::slot_identity("Skin|drum-hitnormal"));
+        assert_eq!(crate::drum_preset_jobs::slot_identity(&plan[0].slot_key), skin_lane, "the preset fits a row on the skin's drum-hitnormal");
         let events = file_events(&plan[0], 1000);
         assert_eq!(events.iter().filter(|e| e.frame == 0 && e.status == 0x99).count(), 2, "layers start together");
     }
@@ -381,7 +386,8 @@ mod tests {
         assert!(run_pack(&data_root, &req, loud).is_err(), "never overwrites without Replace all");
         assert_eq!(std::fs::read(folder.join("drum-hitnormal.wav")).unwrap(), b"old");
 
-        let silent = |batches: &[Vec<MidiEvent>], _rate: u32| Ok(batches.iter().enumerate().map(|(i, _)| tone(4_000, if i == 1 { 0.0 } else { 0.5 })).collect());
+        let silent =
+            |batches: &[Vec<MidiEvent>], _rate: u32| Ok(batches.iter().enumerate().map(|(i, _)| tone(4_000, if i == 1 { 0.0 } else { 0.5 })).collect());
         req.replace = true;
         let error = run_pack(&data_root, &req, silent).unwrap_err();
         assert!(error.contains("Snare") && error.contains("silent"), "{error}");

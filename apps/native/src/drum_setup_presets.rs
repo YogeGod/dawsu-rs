@@ -10,6 +10,10 @@ use dawsu_application::{
 };
 use eframe::egui::{self, RichText};
 
+// Declared here, not in lib.rs, so the Drum Map Setup files stay together.
+#[path = "vst3_pack_dialog.rs"]
+pub(crate) mod vst3_pack_dialog;
+
 /// Hover text of a button that waits for the running preset job.
 const WAIT_FOR_JOB: &str = "Wait for the current sample preset job to finish";
 
@@ -34,6 +38,8 @@ pub struct PresetsUi {
     /// preset"); `None` saves the drum map without samples.
     pub export_samples: Option<String>,
     fitting: Option<((u64, ViewStateToken), Vec<SamplePresetItem>)>,
+    /// "Make hitsound pack from kit", open while a Drum VST3 kit is saved as a preset.
+    pub pack: Option<vst3_pack_dialog::PackDialog>,
 }
 
 impl PresetsUi {
@@ -46,6 +52,7 @@ impl PresetsUi {
         self.confirm_delete = None;
         self.fitting = None;
         self.status = None;
+        self.pack = None;
     }
 }
 
@@ -173,13 +180,23 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
 
     match state.save_name.as_mut() {
         None => {
+            let kit = app.drum_vst().is_some();
+            let hover = if kit {
+                "Pick the osu! sound each instrument of the loaded Drum VST3 becomes, then render them into a hitsound pack and a sample preset"
+            } else {
+                "Keep this map's own samples as a sample preset (osu! default sounds are left out)"
+            };
             if crate::drum_setup::sidebar_btn(ui, "Save samples as preset…", 178.0, !running, false)
-                .on_hover_text("Keep this map's own samples as a sample preset (osu! default sounds are left out)")
+                .on_hover_text(hover)
                 .on_disabled_hover_text(WAIT_FOR_JOB)
                 .clicked()
             {
-                state.save_name = Some(String::new());
-                state.focus_name = true;
+                if let Some(map) = drums.active_map(app).filter(|_| kit) {
+                    state.pack = Some(vst3_pack_dialog::PackDialog::new(&map.name, app.vst3_pack_rows(map)));
+                } else {
+                    state.save_name = Some(String::new());
+                    state.focus_name = true;
+                }
             }
         }
         Some(name) => {
@@ -209,6 +226,9 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
         }
     }
 
+    if let Some(status) = vst3_pack_dialog::show(ui.ctx(), app, drums, &mut state.pack) {
+        state.status = Some(status);
+    }
     if running {
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(12.0));
