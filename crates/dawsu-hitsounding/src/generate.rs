@@ -185,19 +185,24 @@ pub fn skin_index_timing(file: &mut OsuFile) {
 
 /// The source with no hit objects, the given Version and `BeatmapID:0`.
 fn empty_copy(source: &OsuFile, version: &str) -> OsuFile {
-    let mut file = renamed_copy(source, version);
+    let mut file = source.clone();
     file.remove_all_hit_objects();
+    rename(&mut file, version);
     file
 }
 
 /// The source with the given Version and `BeatmapID:0`, every other line kept.
 fn renamed_copy(source: &OsuFile, version: &str) -> OsuFile {
     let mut file = source.clone();
+    rename(&mut file, version);
+    file
+}
+
+fn rename(file: &mut OsuFile, version: &str) {
     // Neither can be refused: the text holds no line break, and a line that is not UTF-8 keeps
     // its bytes (it stays a difference the change summary shows).
     let _ = file.set_value("Metadata", "Version", version);
     let _ = file.set_value("Metadata", "BeatmapID", "0");
-    file
 }
 
 /// `Artist - Title (Creator) [Version].osu`, or, without an artist or title, the source's file

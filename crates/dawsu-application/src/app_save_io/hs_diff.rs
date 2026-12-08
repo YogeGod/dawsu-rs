@@ -269,6 +269,7 @@ mod tests {
         let mut app = Application::headless();
         app.project_root = Some(scratch.path("projects"));
         open(&mut app, source.clone());
+        let source_moments = app.document().unwrap().composer.hitsounds().moments().to_vec();
         let created = app.create_hitsound_diff_from_current().unwrap();
 
         assert_eq!(std::fs::read(&source).unwrap(), source_bytes, "the source diff stays byte-identical");
@@ -282,6 +283,12 @@ mod tests {
         let file = dawsu_osu_format::OsuFile::read(std::fs::read(&created).unwrap()).file;
         assert_eq!(file.value("Metadata", "Version").as_deref(), Some("Hitsounds"));
         assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"));
+
+        // Opened in the app, it is a Hitsounds diff with the source's moments.
+        open(&mut app, created);
+        let doc = app.document().unwrap();
+        assert!(doc.hs_mode);
+        assert!(doc.composer.hitsounds().moments() == source_moments.as_slice(), "the editor reads the same moments");
     }
 
     #[test]
