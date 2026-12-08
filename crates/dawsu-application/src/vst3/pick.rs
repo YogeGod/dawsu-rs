@@ -272,7 +272,8 @@ mod tests {
         let mut blacklist = super::super::Vst3Blacklist::default();
         blacklist.record_failure(&slow, "Plugin scan timed out after 10 seconds.".into());
         blacklist.save(&blacklist_file).unwrap();
-        let mut manager = Vst3Manager::with_search_dirs(vec![library]).with_host_executable(scratch.path("missing-host.exe")).with_blacklist_path(&blacklist_file);
+        let mut manager =
+            Vst3Manager::with_search_dirs(vec![library]).with_host_executable(scratch.path("missing-host.exe")).with_blacklist_path(&blacklist_file);
         manager.scanned_plugins.push(Vst3PluginInfo {
             path: slow.clone(),
             uid: "X".into(),

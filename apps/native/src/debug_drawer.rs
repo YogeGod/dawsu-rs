@@ -67,6 +67,9 @@ impl crate::Native {
         if focused == Some(false) && self.debug_drawer.was_focused != Some(false) {
             self.app.on_window_focus_changed(false);
         }
+        if focused == Some(true) && self.debug_drawer.was_focused != Some(true) {
+            self.app.on_window_focus_changed(true);
+        }
         self.debug_drawer.was_focused = focused;
         if self.mode_tuple() != prev_mode || self.drum_rev != self.drums.revision() {
             self.token = None;

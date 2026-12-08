@@ -7,7 +7,6 @@
 
 mod pick;
 pub(crate) mod plugin_warnings;
-pub use pick::{Vst3PickDone, Vst3PickFor};
 use dawsu_audio_instruments::MidiStateTracker;
 use dawsu_audio_instruments::bounce::{DEFAULT_TAIL_FADE_MS, trim_and_fade_tail, write_wav_f32, write_wav_i16};
 use dawsu_audio_instruments::host::{HostError, HostSession, MidiEvent, ProcessTransport, RenderRequest, Vst3HostConfig};
@@ -15,6 +14,7 @@ pub use dawsu_audio_instruments::scanner::{
     BlacklistEntry, InstalledVst3, ScanError, Vst3Blacklist, Vst3PluginInfo, default_vst3_dirs, discover_vst3_paths_in, list_installed_vst3,
     list_installed_vst3_in, resolve_vst3_binary, scan_plugin, try_scan_moduleinfo, uids_equivalent,
 };
+pub use pick::{Vst3PickDone, Vst3PickFor};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

@@ -137,10 +137,7 @@ impl Vst3ScanCache {
     /// The cached classes of `plugin_path` when its inner binary is unchanged on disk.
     pub fn lookup(&self, plugin_path: &Path) -> Option<&[Vst3PluginInfo]> {
         let (binary_path, size, mtime) = binary_fingerprint(plugin_path)?;
-        self.entries
-            .iter()
-            .find(|e| e.binary_path == binary_path && e.binary_size == size && e.modified_nanos == mtime)
-            .map(|e| e.plugins.as_slice())
+        self.entries.iter().find(|e| e.binary_path == binary_path && e.binary_size == size && e.modified_nanos == mtime).map(|e| e.plugins.as_slice())
     }
 
     /// Stores `plugins` for `plugin_path`, replacing any entry for the same inner binary.
@@ -192,10 +189,7 @@ pub fn scan_one_cached(
 /// Maps a file picked inside a bundle (`X.vst3\Contents\x86_64-win\X.vst3`) to the bundle
 /// folder, so a picked plug-in matches the path a folder scan finds. Other paths stay as they are.
 pub fn normalize_picked_vst3(path: &Path) -> PathBuf {
-    path.ancestors()
-        .skip(1)
-        .find(|a| is_vst3_path(a) && a.join("Contents").is_dir())
-        .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
+    path.ancestors().skip(1).find(|a| is_vst3_path(a) && a.join("Contents").is_dir()).map_or_else(|| path.to_path_buf(), Path::to_path_buf)
 }
 
 /// Normalizes a 32-hex-digit UID string (stripping braces, hyphens, and whitespace)

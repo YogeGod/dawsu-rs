@@ -3,6 +3,7 @@
 
 use crate::drum_setup_table::right_sound_table;
 use crate::drums::{DrumUi, act, is_same_drum_vst, poll_scan, report};
+use dawsu_application::vst3::Vst3PickFor;
 use dawsu_application::{
     Application,
     drum_view::{DrumMapAction, DrumView, DrumViewSnapshot},
@@ -10,7 +11,6 @@ use dawsu_application::{
     view::SceneSnapshot,
 };
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke};
-use dawsu_application::vst3::Vst3PickFor;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

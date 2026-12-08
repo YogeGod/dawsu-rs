@@ -12,6 +12,7 @@ impl Application {
         if self.busy {
             return;
         }
+        self.remember_vst3_instruments();
         if self.is_dirty() {
             self.pending_open = Some(path);
             self.bump_view_revision();
