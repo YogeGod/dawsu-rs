@@ -141,10 +141,11 @@ impl Spectrum {
             },
             _ => "No clear pitch".into(),
         };
-        let width = 320.0;
+        // As wide as the panel gives (the Mixer shrinks it so the Master card stays in view).
+        let width = ui.available_width().clamp(40.0, 320.0).floor();
         let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 190.0), egui::Sense::hover());
         let hover = response.hover_pos().map(|p| f64::from(p.x - rect.left()));
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let text = match hover {
                 Some(x) => {
                     let hz = x_to_freq(x, f64::from(width));

@@ -22,7 +22,7 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/export.rs", 1329),
     ("apps/native/src/inspector.rs", 910),
     ("apps/native/src/lib.rs", 1553),
-    ("apps/native/src/mixer.rs", 967),
+    ("apps/native/src/mixer.rs", 868),
     ("apps/native/src/prefs.rs", 1086),
     ("apps/native/src/roll.rs", 1366),
     ("apps/native/src/start.rs", 1522),
