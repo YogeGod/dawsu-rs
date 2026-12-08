@@ -10,8 +10,9 @@ use dawsu_application::{
     view::SceneSnapshot,
 };
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke};
+use dawsu_application::vst3::Vst3PickFor;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 // Declared here, not in lib.rs, so the Drum Map Setup files stay together (issue #129 S4).
 #[path = "drum_setup_presets.rs"]
@@ -348,11 +349,51 @@ pub(crate) fn sidebar_btn(ui: &mut egui::Ui, label: &str, width: f32, enabled: b
     )
 }
 
+/// The `.vst3` file to read: the native file dialog, or the test's path. Inside a bundle folder
+/// the user picks the file in `Contents\x86_64-win`; the reader maps it back to the bundle.
+pub(crate) fn pick_vst3_file() -> Option<PathBuf> {
+    #[cfg(test)]
+    return VST3_PICK_FOR_TEST.with(|p| p.borrow_mut().take());
+    #[cfg(not(test))]
+    rfd::FileDialog::new().set_title("Choose a VST3 instrument").add_filter("VST3 plug-in", &["vst3"]).pick_file()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The file `pick_vst3_file` answers in a test.
+    pub(crate) static VST3_PICK_FOR_TEST: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The plug-in's name for "Reading …" lines: the file name without `.vst3`.
+pub(crate) fn vst3_display_name(path: &Path) -> String {
+    path.file_stem().map_or_else(|| "VST3".to_string(), |s| s.to_string_lossy().into_owned())
+}
+
+/// Takes a finished "Load VST3 file…" pick: the list learns the plug-in, and its first
+/// instrument loads on the worker. The name of the plug-in still being read, if any.
+fn take_drum_pick(ui: &egui::Ui, app: &mut Application, state: &mut DrumUi) -> Option<String> {
+    if let Some(done) = app.poll_vst3_pick(Vst3PickFor::DrumKit) {
+        if !state.scanning {
+            poll_scan(app, state);
+        }
+        match done.first_instrument() {
+            Ok(choice) => state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), None),
+            Err(error) => app.set_error(Some(format!("Load VST3 {}: {error}", vst3_display_name(&done.path)))),
+        }
+    }
+    let reading = app.vst3_pick_running(Vst3PickFor::DrumKit).map(vst3_display_name)?;
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+    Some(reading)
+}
+
 fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi) {
     let p = crate::theme::palette();
+    let reading = take_drum_pick(ui, app, state);
     let loading = app.is_drum_vst_loading();
     let live = app.drum_vst().map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled()));
-    let active_label = if loading {
+    let active_label = if let Some(name) = &reading {
+        format!("Reading {name}…")
+    } else if loading {
         "Loading VST3…".to_string()
     } else if let Some((name, _, _, true)) = &live {
         name.clone()
@@ -392,6 +433,13 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
             if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" })).clicked() {
                 app.spawn_vst3_scan(false);
                 state.scanning = true;
+            }
+            // Reads only the chosen plug-in; the library scan above is not needed first.
+            if ui.add_enabled(reading.is_none(), egui::Button::new("Load VST3 file…")).clicked()
+                && let Some(path) = pick_vst3_file()
+                && let Err(error) = app.spawn_vst3_pick(&path, Vst3PickFor::DrumKit)
+            {
+                app.set_error(Some(error));
             }
         });
     });
@@ -705,5 +753,65 @@ mod tests {
         assert!(harness.state().drum_view.as_ref().unwrap().auto_detect, "Yes turns it on");
         assert!(harness.query_by_label("Yes, replace rows").is_none());
         assert!(harness.state().app.error().is_none());
+    }
+
+    /// A `.vst3` bundle whose `moduleinfo.json` names one instrument (no sidecar needed).
+    fn moduleinfo_bundle(root: &Path, name: &str) -> PathBuf {
+        let bundle = root.join(format!("{name}.vst3"));
+        fs_create(&bundle.join("Contents").join("Resources"));
+        #[cfg(target_os = "windows")]
+        let inner = bundle.join("Contents").join("x86_64-win").join(format!("{name}.vst3"));
+        #[cfg(target_os = "macos")]
+        let inner = bundle.join("Contents").join("MacOS").join(name);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let inner = bundle.join("Contents").join("x86_64-linux").join(format!("{name}.so"));
+        fs_create(inner.parent().unwrap());
+        std::fs::write(&inner, b"bin").unwrap();
+        let info = serde_json::json!({
+            "Factory Info": { "Vendor": "Test Audio" },
+            "Classes": [{ "CID": "0123456789ABCDEF0123456789ABCDEF", "Category": "Audio Module Class", "Name": name, "Sub Categories": ["Instrument"] }]
+        });
+        std::fs::write(bundle.join("Contents").join("Resources").join("moduleinfo.json"), info.to_string()).unwrap();
+        bundle
+    }
+
+    fn fs_create(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+
+    /// R-VST3-SINGLE-LOAD: "Load VST3 file…" reads only the chosen plug-in and lists it; the
+    /// plug-in in the library folder stays unscanned, and Scan VST3 never runs.
+    #[test]
+    fn kittest_load_vst3_file_reads_only_that_plugin() {
+        use crate::smoke_tests::step_until;
+        use dawsu_test_support::Scratch;
+        use egui_kittest::kittest::Queryable;
+
+        let scratch = Scratch::new("kittest-drum-vst3-single-pick");
+        let mut harness = open_setup(&scratch, "dawsu! - Single Pick (Tests) [Test].osu");
+        let library = scratch.path("vst3-library");
+        moduleinfo_bundle(&library, "Library Kit");
+        let picked = moduleinfo_bundle(&scratch.path("elsewhere"), "Picked Kit");
+        harness.state_mut().app.vst3 = dawsu_application::vst3::Vst3Manager::with_search_dirs(vec![library])
+            .with_host_executable(scratch.path("missing-host.exe"))
+            .with_blacklist_path(scratch.path("data").join("vst3-blacklist.json"));
+        harness.run_steps(2);
+
+        // The file dialog answers the file inside the bundle, as Windows' dialog does.
+        let inner = std::fs::read_dir(picked.join("Contents")).unwrap().flatten().find(|e| e.path().is_dir() && e.file_name() != "Resources").unwrap().path();
+        let inner_file = std::fs::read_dir(&inner).unwrap().flatten().next().unwrap().path();
+        VST3_PICK_FOR_TEST.with(|p| *p.borrow_mut() = Some(inner_file));
+        harness.get_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some(crate::drums::LANE_SAMPLES)).click();
+        harness.run_steps(2);
+        harness.get_by_label("Load VST3 file…").click();
+        harness.run_steps(1);
+        step_until(&mut harness, std::time::Duration::from_secs(10), |n| n.app.vst3_pick_running(Vst3PickFor::DrumKit).is_none());
+        harness.run_steps(3);
+
+        let names: Vec<String> = harness.state().app.vst3.scanned_plugins().iter().map(|p| p.name.clone()).collect();
+        assert_eq!(names, ["Picked Kit"], "only the picked plug-in was read");
+        assert_eq!(harness.state().app.vst3.scanned_plugins()[0].path, picked, "the inner file maps to its bundle");
+        assert!(!harness.state().drum_ui.scanning, "no library scan ran");
+        assert!(harness.state().drum_ui.scanned_plugins().iter().any(|c| c.name == "Picked Kit"), "the Output list shows it");
     }
 }

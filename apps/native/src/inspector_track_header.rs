@@ -7,7 +7,7 @@ use crate::inspector_chrome::{InspectorMode, compact_toggle_chip, cyan_slider_f3
 use crate::roll::{self, Roll};
 use crate::theme;
 use crate::timeline::Lanes;
-use dawsu_application::{Application, view::SceneSnapshot};
+use dawsu_application::{Application, view::SceneSnapshot, vst3::Vst3PickFor};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, vec2};
 use serde_json::json;
 
@@ -211,8 +211,14 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
     let dot_col = if has_track { p.accent } else { p.muted };
     let title = track.as_ref().map_or("No tracks", |t| t.name.as_str());
     let mut asks: Vec<roll::Ask> = Vec::new();
+    let pick_id = egui::Id::unique("ks-track-vst3-pick");
+    let mut pick: KsPick = ui.ctx().data(|d| d.get_temp(pick_id)).unwrap_or_default();
+    pick.poll(ui.ctx(), app, roll);
 
     let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
+    if let Some(status) = pick.status() {
+        ui.label(RichText::new(status).size(11.0).color(p.secondary));
+    }
     egui::Popup::menu(&presets_btn).show(|ui| {
         ui.set_min_width(188.0);
         if let Some(ref t) = track
@@ -240,6 +246,16 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
                     "path": path.to_string_lossy(),
                     "presetIndex": 0
                 })));
+            }
+            ui.close();
+        }
+        // Reads only the chosen plug-in; "Scan VST3" (the whole library) is not needed first.
+        if ui.add_enabled(has_track && pick.idle(), egui::Button::new("Load VST3 file…")).clicked() {
+            if let (Some(t), Some(path)) = (&track, crate::drum_setup::pick_vst3_file()) {
+                match app.spawn_vst3_pick(&path, Vst3PickFor::KeysoundTrack(t.id)) {
+                    Ok(()) => pick.reading = Some((t.id, crate::drum_setup::vst3_display_name(&path))),
+                    Err(error) => app.set_error(Some(error)),
+                }
             }
             ui.close();
         }
@@ -286,8 +302,65 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
         );
     });
 
+    ui.ctx().data_mut(|d| d.insert_temp(pick_id, pick));
     for ask in asks {
         roll.run(app, ask);
+    }
+}
+
+/// "Load VST3 file…" for the active Keysounds track: the plug-in being read, then the
+/// instrument being loaded into its track (both on workers).
+#[derive(Clone, Default)]
+struct KsPick {
+    /// The track and plug-in name while only that plug-in is scanned.
+    reading: Option<(u64, String)>,
+    /// The plug-in name while its instrument loads into the track.
+    loading: Option<String>,
+}
+
+impl KsPick {
+    fn idle(&self) -> bool {
+        self.reading.is_none() && self.loading.is_none()
+    }
+
+    fn status(&self) -> Option<String> {
+        match (&self.reading, &self.loading) {
+            (Some((_, name)), _) => Some(format!("Reading {name}…")),
+            (None, Some(name)) => Some(format!("Loading {name}…")),
+            (None, None) => None,
+        }
+    }
+
+    fn poll(&mut self, ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
+        if let Some((track_id, name)) = self.reading.clone()
+            && let Some(done) = app.poll_vst3_pick(Vst3PickFor::KeysoundTrack(track_id))
+        {
+            self.reading = None;
+            roll.refresh(app);
+            let loaded = done.first_instrument().and_then(|c| app.spawn_keysounds_load_vst3(track_id, c.path.clone(), Some(c.uid.clone()), c.name.clone()));
+            match loaded {
+                Ok(()) => self.loading = Some(name),
+                Err(error) => app.set_error(Some(format!("Load VST3 {name}: {error}"))),
+            }
+        }
+        // The answer went to another picker's newer read: stop showing "Reading…".
+        if let Some((track_id, _)) = &self.reading
+            && app.vst3_pick_running(Vst3PickFor::KeysoundTrack(*track_id)).is_none()
+        {
+            self.reading = None;
+        }
+        if self.loading.is_some()
+            && let Some(result) = app.poll_keysounds_vst3_load()
+        {
+            let name = self.loading.take().unwrap_or_default();
+            match result {
+                Ok(answer) => roll.take_answer(answer),
+                Err(error) => app.set_error(Some(format!("Load VST3 {name}: {error}"))),
+            }
+        }
+        if !self.idle() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
     }
 }
 

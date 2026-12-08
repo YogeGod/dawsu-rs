@@ -91,6 +91,113 @@ impl Vst3Blacklist {
     }
 }
 
+/// One plug-in file's scan answer, keyed like [`BlacklistEntry`] on its inner binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanCacheEntry {
+    pub plugin_path: PathBuf,
+    pub binary_path: PathBuf,
+    pub binary_size: u64,
+    pub modified_nanos: u128,
+    pub plugins: Vec<Vst3PluginInfo>,
+}
+
+/// Persistent per-plug-in scan cache (`vst3-scan-cache.json`): a known plug-in is listed at
+/// start without a scan and is scanned again only when its inner binary's size or mtime changed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vst3ScanCache {
+    pub version: u32,
+    pub entries: Vec<ScanCacheEntry>,
+}
+
+impl Default for Vst3ScanCache {
+    fn default() -> Self {
+        Self { version: 1, entries: Vec::new() }
+    }
+}
+
+impl Vst3ScanCache {
+    /// Loads the cache from `path`, or an empty cache if it is missing or invalid.
+    pub fn load(path: &Path) -> Self {
+        let Ok(bytes) = fs::read(path) else {
+            return Self::default();
+        };
+        serde_json::from_slice::<Self>(&bytes).ok().filter(|c| c.version == 1).unwrap_or_default()
+    }
+
+    /// Saves the cache atomically to `path`.
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let bytes = serde_json::to_vec(self).map_err(|e| e.to_string())?;
+        dawsu_foundation::safe_write::write_new(path, &bytes).map_err(|e| e.to_string())
+    }
+
+    /// The cached classes of `plugin_path` when its inner binary is unchanged on disk.
+    pub fn lookup(&self, plugin_path: &Path) -> Option<&[Vst3PluginInfo]> {
+        let (binary_path, size, mtime) = binary_fingerprint(plugin_path)?;
+        self.entries
+            .iter()
+            .find(|e| e.binary_path == binary_path && e.binary_size == size && e.modified_nanos == mtime)
+            .map(|e| e.plugins.as_slice())
+    }
+
+    /// Stores `plugins` for `plugin_path`, replacing any entry for the same inner binary.
+    /// Returns `false` (and stores nothing) when the plug-in has no readable binary.
+    pub fn insert(&mut self, plugin_path: &Path, plugins: Vec<Vst3PluginInfo>) -> bool {
+        let Some((binary_path, binary_size, modified_nanos)) = binary_fingerprint(plugin_path) else {
+            return false;
+        };
+        self.entries.retain(|e| e.binary_path != binary_path);
+        self.entries.push(ScanCacheEntry { plugin_path: plugin_path.to_path_buf(), binary_path, binary_size, modified_nanos, plugins });
+        true
+    }
+
+    /// Every cached class, without touching the disk (the list shown at start).
+    pub fn plugins(&self) -> Vec<Vst3PluginInfo> {
+        self.entries.iter().flat_map(|e| e.plugins.iter().cloned()).collect()
+    }
+}
+
+/// Where one picked plug-in's classes came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SingleScanSource {
+    Cache,
+    ModuleInfo,
+    Sidecar,
+}
+
+/// Scans exactly one plug-in: the cache when its binary is unchanged, else verified
+/// `moduleinfo.json`, else `sidecar` (called for `plugin_path` only). Fresh answers go into `cache`.
+pub fn scan_one_cached(
+    plugin_path: &Path,
+    cache: &mut Vst3ScanCache,
+    sidecar: impl FnOnce(&Path) -> Result<Vec<Vst3PluginInfo>, ScanError>,
+) -> Result<(Vec<Vst3PluginInfo>, SingleScanSource), ScanError> {
+    if resolve_vst3_binary(plugin_path).is_none() {
+        return Err(ScanError::HostReported("No compatible platform binary found in this VST3.".to_string()));
+    }
+    if let Some(found) = cache.lookup(plugin_path) {
+        return Ok((found.to_vec(), SingleScanSource::Cache));
+    }
+    let (found, source) = match try_scan_moduleinfo(plugin_path) {
+        Some(found) => (found, SingleScanSource::ModuleInfo),
+        None => (sidecar(plugin_path)?, SingleScanSource::Sidecar),
+    };
+    cache.insert(plugin_path, found.clone());
+    Ok((found, source))
+}
+
+/// Maps a file picked inside a bundle (`X.vst3\Contents\x86_64-win\X.vst3`) to the bundle
+/// folder, so a picked plug-in matches the path a folder scan finds. Other paths stay as they are.
+pub fn normalize_picked_vst3(path: &Path) -> PathBuf {
+    path.ancestors()
+        .skip(1)
+        .find(|a| is_vst3_path(a) && a.join("Contents").is_dir())
+        .map_or_else(|| path.to_path_buf(), Path::to_path_buf)
+}
+
 /// Normalizes a 32-hex-digit UID string (stripping braces, hyphens, and whitespace)
 /// into uppercase 32-character canonical hex.
 pub fn canonicalize_vst3_uid(raw: &str) -> Option<String> {
@@ -564,6 +671,12 @@ fn read_capped_pipe<R: Read>(mut reader: R) -> Vec<u8> {
 /// draining stdout/stderr concurrently on reader threads so verbose plug-ins never deadlock
 /// OS pipe buffers, and enforcing a 10-second timeout.
 pub fn scan_plugin(host_executable: &Path, plugin_path: &Path) -> Result<Vec<Vst3PluginInfo>, ScanError> {
+    scan_plugin_with_timeout(host_executable, plugin_path, std::time::Duration::from_secs(10))
+}
+
+/// [`scan_plugin`] with its own time limit: a plug-in the user picked by hand may take longer
+/// (large sample players load slowly the first time).
+pub fn scan_plugin_with_timeout(host_executable: &Path, plugin_path: &Path, timeout: std::time::Duration) -> Result<Vec<Vst3PluginInfo>, ScanError> {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
@@ -581,7 +694,7 @@ pub fn scan_plugin(host_executable: &Path, plugin_path: &Path) -> Result<Vec<Vst
     let stdout_thread = std::thread::spawn(move || stdout_pipe.map(read_capped_pipe).unwrap_or_default());
     let stderr_thread = std::thread::spawn(move || stderr_pipe.map(read_capped_pipe).unwrap_or_default());
 
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -591,7 +704,7 @@ pub fn scan_plugin(host_executable: &Path, plugin_path: &Path) -> Result<Vec<Vst
                     let _ = child.wait();
                     let _ = stdout_thread.join();
                     let _ = stderr_thread.join();
-                    return Err(ScanError::HostReported("Plugin scan timed out after 10 seconds.".to_string()));
+                    return Err(ScanError::HostReported(format!("Plugin scan timed out after {} seconds.", timeout.as_secs())));
                 }
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -857,5 +970,107 @@ CLASS\tAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1\tHybridBox\tAcme\tInstrument|Fx|Sampler\
             assert_eq!(plugins.len(), 1);
             assert_eq!(plugins[0].name, "NoisySynth");
         }
+    }
+
+    /// A `.vst3` bundle without `moduleinfo.json`, so only the sidecar can name its classes.
+    fn bare_bundle(root: &Path, name: &str, bytes: &[u8]) -> (PathBuf, PathBuf) {
+        let bundle = root.join(format!("{name}.vst3"));
+        #[cfg(target_os = "windows")]
+        let inner = bundle.join("Contents").join("x86_64-win").join(format!("{name}.vst3"));
+        #[cfg(target_os = "macos")]
+        let inner = bundle.join("Contents").join("MacOS").join(name);
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let inner = bundle.join("Contents").join("x86_64-linux").join(format!("{name}.so"));
+        fs::create_dir_all(inner.parent().unwrap()).unwrap();
+        fs::write(&inner, bytes).unwrap();
+        (bundle, inner)
+    }
+
+    fn info(path: &Path, name: &str) -> Vst3PluginInfo {
+        Vst3PluginInfo {
+            path: path.to_path_buf(),
+            uid: "0123456789ABCDEF0123456789ABCDEF".into(),
+            name: name.into(),
+            vendor: "V".into(),
+            is_instrument: true,
+            is_effect: false,
+        }
+    }
+
+    #[test]
+    fn single_scan_asks_the_sidecar_for_exactly_the_picked_path() {
+        let root = make_temp_dir("single-pick");
+        let (picked, _) = bare_bundle(&root, "Picked", b"bin-a");
+        let (_other, _) = bare_bundle(&root, "Other", b"bin-b");
+        let mut cache = Vst3ScanCache::default();
+        let mut asked = Vec::new();
+        let (found, source) = scan_one_cached(&picked, &mut cache, |p| {
+            asked.push(p.to_path_buf());
+            Ok(vec![info(p, "Picked")])
+        })
+        .unwrap();
+        assert_eq!(asked, vec![picked.clone()], "only the picked plug-in is scanned");
+        assert_eq!(source, SingleScanSource::Sidecar);
+        assert_eq!(found[0].name, "Picked");
+        assert_eq!(cache.entries.len(), 1);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cache_hit_skips_the_scan_and_a_changed_binary_rescans_only_that_entry() {
+        let root = make_temp_dir("scan-cache");
+        let (a, a_inner) = bare_bundle(&root, "Alpha", b"alpha-1");
+        let (b, _) = bare_bundle(&root, "Beta", b"beta-1");
+        let cache_file = root.join("state").join("vst3-scan-cache.json");
+        let mut cache = Vst3ScanCache::default();
+        for (p, n) in [(&a, "Alpha"), (&b, "Beta")] {
+            scan_one_cached(p, &mut cache, |p| Ok(vec![info(p, n)])).unwrap();
+        }
+        cache.save(&cache_file).unwrap();
+
+        // Next start: listed from the file without touching any plug-in.
+        let mut reloaded = Vst3ScanCache::load(&cache_file);
+        let mut names: Vec<String> = reloaded.plugins().into_iter().map(|p| p.name).collect();
+        names.sort();
+        assert_eq!(names, ["Alpha", "Beta"]);
+
+        // Unchanged binary: the sidecar is never called.
+        let (found, source) = scan_one_cached(&a, &mut reloaded, |_| panic!("unchanged plug-in must not be rescanned")).unwrap();
+        assert_eq!((found[0].name.as_str(), source), ("Alpha", SingleScanSource::Cache));
+
+        // Alpha's binary changes (NTFS mtime: wait past its resolution); Beta stays cached.
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        fs::write(&a_inner, b"alpha-2-updated").unwrap();
+        let mut rescans = Vec::new();
+        let (found, source) = scan_one_cached(&a, &mut reloaded, |p| {
+            rescans.push(p.to_path_buf());
+            Ok(vec![info(p, "Alpha 2")])
+        })
+        .unwrap();
+        assert_eq!((found[0].name.as_str(), source), ("Alpha 2", SingleScanSource::Sidecar));
+        assert_eq!(rescans, vec![a.clone()]);
+        let (_, source) = scan_one_cached(&b, &mut reloaded, |_| panic!("Beta did not change")).unwrap();
+        assert_eq!(source, SingleScanSource::Cache);
+        assert_eq!(reloaded.entries.len(), 2, "the changed entry is replaced, not duplicated");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn picked_inner_binary_maps_to_its_bundle_and_shares_the_cache_entry() {
+        let root = make_temp_dir("pick-inner");
+        let (bundle, inner) = bare_bundle(&root, "Kontakt Test", b"big-sampler");
+        assert_eq!(normalize_picked_vst3(&inner), bundle);
+        assert_eq!(normalize_picked_vst3(&bundle), bundle);
+        let single_file = root.join("Single.vst3");
+        fs::write(&single_file, b"single").unwrap();
+        assert_eq!(normalize_picked_vst3(&single_file), single_file);
+
+        let mut cache = Vst3ScanCache::default();
+        scan_one_cached(&bundle, &mut cache, |p| Ok(vec![info(p, "Kontakt Test")])).unwrap();
+        // The same binary reached through the inner file is a cache hit, not a second entry.
+        let (_, source) = scan_one_cached(&inner, &mut cache, |_| panic!("same binary")).unwrap();
+        assert_eq!(source, SingleScanSource::Cache);
+        assert_eq!(cache.entries.len(), 1);
+        let _ = fs::remove_dir_all(&root);
     }
 }
