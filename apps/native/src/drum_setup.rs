@@ -15,10 +15,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 // Declared here, not in lib.rs, so the Drum Map Setup files stay together (issue #129 S4).
-#[path = "drum_setup_presets.rs"]
-pub(crate) mod drum_setup_presets;
 #[path = "drum_defaults.rs"]
 pub(crate) mod drum_defaults;
+#[path = "drum_setup_presets.rs"]
+pub(crate) mod drum_setup_presets;
 
 const PITCH_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 

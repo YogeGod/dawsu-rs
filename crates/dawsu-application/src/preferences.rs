@@ -308,7 +308,11 @@ impl crate::Application {
         if !DrumFamily::is_valid_sound_choice(id, value) {
             return Err(format!("\"{value}\" is not a drum sound default for {id}."));
         }
-        let built_in = DrumFamily::SOUND_DEFAULTS.iter().find(|d| d.id == id).and_then(|d| d.default).map_or_else(|| DrumFamily::AUTOMATIC.to_string(), DrumFamily::osu_sound_name);
+        let built_in = DrumFamily::SOUND_DEFAULTS
+            .iter()
+            .find(|d| d.id == id)
+            .and_then(|d| d.default)
+            .map_or_else(|| DrumFamily::AUTOMATIC.to_string(), DrumFamily::osu_sound_name);
         if value == built_in {
             self.preferences.drum_sound_defaults.remove(id);
         } else {

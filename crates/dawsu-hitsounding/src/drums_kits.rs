@@ -394,12 +394,8 @@ impl DrumSoundTable {
 
     /// The family's slots in order, with the user's sounds.
     fn slots(&self, family: DrumFamily) -> Vec<(SampleSet, Hitsound)> {
-        let mut slots: Vec<(usize, (SampleSet, Hitsound))> = DRUM_SOUND_DEFAULTS
-            .iter()
-            .zip(self.sounds)
-            .filter(|(d, _)| d.family == family)
-            .filter_map(|(d, s)| Some((d.slot?, s?)))
-            .collect();
+        let mut slots: Vec<(usize, (SampleSet, Hitsound))> =
+            DRUM_SOUND_DEFAULTS.iter().zip(self.sounds).filter(|(d, _)| d.family == family).filter_map(|(d, s)| Some((d.slot?, s?))).collect();
         slots.sort_by_key(|(slot, _)| *slot);
         slots.into_iter().map(|(_, s)| s).collect()
     }

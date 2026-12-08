@@ -669,7 +669,9 @@ fn drum_sound_defaults_window_changes_a_default() {
     // The Kick is the first sound and shows the dawsu! default; the window is drawn last.
     harness
         .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("drum-hitnormal"))
-        .last().expect("the Kick picker shows drum-hitnormal").click();
+        .last()
+        .expect("the Kick picker shows drum-hitnormal")
+        .click();
     harness.run_steps(2);
     harness.query_all_by_label("normal-hitnormal").last().expect("the picker offers normal-hitnormal").click();
     harness.run_steps(3);

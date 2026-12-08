@@ -113,9 +113,8 @@ fn body(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &
     ui.add_space(8.0);
     ui.separator();
     ui.add_space(4.0);
-    ui.checkbox(&mut state.replace, "Replace current assignments").on_hover_text(
-        "Off: only rows without an osu! hitsound get their default. On: every row gets its default, overwriting the hitsounds you chose.",
-    );
+    ui.checkbox(&mut state.replace, "Replace current assignments")
+        .on_hover_text("Off: only rows without an osu! hitsound get their default. On: every row gets its default, overwriting the hitsounds you chose.");
     let apply = sidebar_btn(ui, "Apply to all drum maps", 178.0, !state.confirm_replace, false)
         .on_hover_text("This map's drum map (its notes move with their rows, one Undo step) and your saved drum maps (backed up first)");
     if apply.clicked() {

@@ -964,15 +964,15 @@ mod osu_target_tests {
 
         let mut kit = drums.active_map(&app).unwrap().clone();
         assert!(app.apply_drum_sound_defaults(&mut kit, false).is_empty(), "Replace off keeps the user's rows");
-        assert_eq!(lanes_at(&app, 1000.0), [clap.clone()]);
+        assert_eq!(lanes_at(&app, 1000.0), std::slice::from_ref(&clap));
 
         let before = app.document().unwrap().composer.history.position();
         let changed = app.apply_drum_sound_defaults(&mut kit, true);
         assert!(changed.contains(&kick) && changed.contains(&snare), "Replace on overwrites them: {changed:?}");
         assert_eq!(kit.rows[kick].lane.as_deref(), Some("Skin|drum-hitnormal"));
         assert_eq!(kit.rows[snare].lane.as_deref(), Some("Skin|soft-hitclap"));
-        assert_eq!(lanes_at(&app, 1000.0), [hitnormal.clone()], "the Kick's note moved with it");
-        assert_eq!(lanes_at(&app, 1500.0), [clap.clone()], "the Snare's note moved with it");
+        assert_eq!(lanes_at(&app, 1000.0), std::slice::from_ref(&hitnormal), "the Kick's note moved with it");
+        assert_eq!(lanes_at(&app, 1500.0), std::slice::from_ref(&clap), "the Snare's note moved with it");
         assert_eq!(app.document().unwrap().composer.history.position(), before + 1, "one Undo step");
         assert!(app.document.as_mut().unwrap().composer.history.undo());
         assert_eq!(lanes_at(&app, 1000.0), [clap], "Undo puts the notes back");
