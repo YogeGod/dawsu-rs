@@ -89,7 +89,10 @@ pub fn pack_rows(map: &DrumMap, choices: &std::collections::BTreeMap<String, Str
         map.rows.iter().map(|row| row.slot.as_deref().or(row.lane.as_deref()).map(crate::drum_preset_jobs::slot_identity).and_then(pack_target)).collect();
     let mut taken: HashSet<SampleIdentity> = HashSet::new();
     for lane in lanes.iter().flatten() {
-        if let SampleIdentity::Standard { set, sound, .. } = lane {
+        // A lane on index 1 is the same file as the skin's sound (index 0) the defaults give out.
+        if let SampleIdentity::Standard { set, sound, index } = lane
+            && index.get() == 1
+        {
             taken.insert(SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
         }
         taken.insert(lane.clone());
@@ -177,11 +180,12 @@ pub fn run_pack(data_root: &Path, req: &PackRequest, render: impl FnOnce(&[Vec<M
     }
     let rows: Vec<DrumRow> = req.files.iter().map(preset_row).collect();
     let audio = req.files.iter().zip(wavs).map(|(f, bytes)| DrumAudio { lane: f.slot_key.clone(), slot: f.slot_key.clone(), bytes }).collect();
-    let (id, created) = drum_sample_presets::save_preset(data_root, &req.preset_name, &rows, audio)?;
-    let saved_as = drum_sample_presets::list(data_root).into_iter().find(|p| p.id == id).map(|p| p.name).unwrap_or_else(|| req.preset_name.clone());
     let count = req.files.len();
     let files = if count == 1 { "file" } else { "files" };
     let folder = dawsu_foundation::display_path(&req.folder);
+    let (id, created) = drum_sample_presets::save_preset(data_root, &req.preset_name, &rows, audio)
+        .map_err(|e| format!("Saved {count} {files} to {folder}, but the sample preset was not saved: {e}"))?;
+    let saved_as = drum_sample_presets::list(data_root).into_iter().find(|p| p.id == id).map(|p| p.name).unwrap_or_else(|| req.preset_name.clone());
     Ok(if created {
         format!("Saved {count} {files} to {folder} and as sample preset \"{saved_as}\".")
     } else {
@@ -214,9 +218,12 @@ fn inside_mapset(app: &Application, folder: &Path) -> bool {
 }
 
 impl Application {
-    /// The rows of `map` for the pack dialog, pre-filled from this map and the drum sound defaults.
-    pub fn vst3_pack_rows(&self, map: &DrumMap) -> Vec<PackRow> {
-        pack_rows(map, &self.preferences.drum_sound_defaults)
+    /// The active drum map's name and its rows for the pack dialog, pre-filled from the map and
+    /// the drum sound defaults; whether or not the Drums view is on (Drum Map Setup works from
+    /// Hitsounds mode too).
+    pub fn vst3_pack_rows(&self, drums: &crate::drum_view::DrumView) -> Option<(String, Vec<PackRow>)> {
+        let (map, _) = drums.rows_even_when_off(self)?;
+        Some((map.name.clone(), pack_rows(map, &self.preferences.drum_sound_defaults)))
     }
 
     /// Renders the pack on the sample preset worker through the loaded Drum VST3; the outcome is
@@ -371,6 +378,40 @@ mod tests {
         slots.sort_unstable();
         assert_eq!(slots, ["BeatmapFile|drum-hitclap.wav", "BeatmapFile|drum-hitnormal.wav"]);
         assert_eq!(preset.audio.iter().find(|a| a.slot.ends_with("hitnormal.wav")).unwrap().bytes, std::fs::read(folder.join("drum-hitnormal.wav")).unwrap());
+    }
+
+    #[test]
+    fn a_folder_inside_the_open_mapset_is_refused() {
+        let scratch = Scratch::new("vst3-pack-mapset");
+        let mapset = scratch.path("mapset");
+        std::fs::create_dir_all(mapset.join("pack")).unwrap();
+        let osu = mapset.join("Map.osu");
+        std::fs::write(
+            &osu,
+            b"osu file format v14
+[General]
+Mode:0
+[TimingPoints]
+0,500,4,1,0,100,1,0
+[HitObjects]
+256,192,1000,1,0,0:0:0:0:
+",
+        )
+        .unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(osu);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(std::time::Instant::now() < deadline, "open job timed out");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+        for folder in [mapset.clone(), mapset.join("pack")] {
+            let error = app.start_vst3_pack(request(folder)).unwrap_err();
+            assert!(error.contains("outside the open mapset"), "{error}");
+        }
+        assert!(!app.sample_preset_job_running(), "nothing was started");
     }
 
     #[test]

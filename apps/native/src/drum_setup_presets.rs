@@ -191,8 +191,8 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
                 .on_disabled_hover_text(WAIT_FOR_JOB)
                 .clicked()
             {
-                if let Some(map) = drums.active_map(app).filter(|_| kit) {
-                    state.pack = Some(vst3_pack_dialog::PackDialog::new(&map.name, app.vst3_pack_rows(map)));
+                if let Some((name, rows)) = app.vst3_pack_rows(drums).filter(|_| kit) {
+                    state.pack = Some(vst3_pack_dialog::PackDialog::new(&name, rows));
                 } else {
                     state.save_name = Some(String::new());
                     state.focus_name = true;
