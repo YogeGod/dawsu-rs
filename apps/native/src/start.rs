@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
 mod action_card;
+mod layout;
 mod recent;
 mod songs_empty;
 
@@ -555,7 +556,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(2));
     let mut ask = None;
     let mut action: Option<&'static str> = None;
+    let view_h = ui.available_height();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let page_top = ui.cursor().top();
         ui.add_space(24.0);
         let pad_x = 24.0;
         let col_w = (ui.available_width() - pad_x * 2.0).clamp(320.0, 1040.0);
@@ -796,10 +799,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                 if reread {
                     start.disk = None;
                 }
-                if !songs_folder.trim().is_empty() {
-                    songs(ui, app, start, Path::new(&songs_folder), col_w);
-                }
                 let items = start.recent.rows.clone();
+                if !songs_folder.trim().is_empty() {
+                    // The card list fills the window down to Recent and the 32 px bottom space.
+                    let page_bottom = page_top + view_h - layout::recent_section_height(items.len(), col_w) - 32.0;
+                    songs(ui, app, start, Path::new(&songs_folder), col_w, page_bottom);
+                }
                 recent(ui, app, &mut start.home, &items, busy, col_w);
                 ui.add_space(32.0);
             });
@@ -926,7 +931,7 @@ fn created_text(created_ms: u64) -> String {
     format!("{year}-{month:02}-{day:02} {:02}:{:02} UTC", rest / 3600, rest % 3600 / 60)
 }
 
-fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &Path, col_w: f32) {
+fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &Path, col_w: f32, page_bottom: f32) {
     let p = crate::theme::palette();
     let busy = app.is_busy();
     start.poll_thumbs(ui.ctx());
@@ -1230,7 +1235,10 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
             }
             ui.add_space(card_gap);
         };
-        let scroll = egui::ScrollArea::vertical().id_salt("start-songs-cards").max_height(440.0).auto_shrink([false, true]);
+        // Whole card rows down to the page bottom (12 px: this card's bottom margin). Without a
+        // min height the list fell back to egui's 64 px default (one row, cut mid-card).
+        let cards_h = layout::songs_cards_height(page_bottom - ui.cursor().top() - 12.0);
+        let scroll = egui::ScrollArea::vertical().id_salt("start-songs-cards").min_scrolled_height(cards_h).max_height(cards_h).auto_shrink([false, true]);
         if result.groups.is_empty() && start.selected.is_none() {
             let total_rows = result.matches.len().div_ceil(cols);
             scroll.show_rows(ui, 122.0, total_rows, |ui, row_range| {
@@ -1378,6 +1386,20 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items
     if items.is_empty() {
         return;
     }
+    ui.add_space(16.0);
+    ui.label(RichText::new("Recent").size(14.0).family(crate::theme::semi_family()).color(p.text));
+    ui.add_space(10.0);
+    let gap = layout::RECENT_GAP;
+    let cols = layout::recent_cols(col_w);
+    let cell_w = ((col_w - gap * (cols - 1) as f32) / cols as f32).floor();
+    // At most three rows; more scroll inside, so Recent never starves the Songs card list.
+    let rows_h = layout::recent_rows_height(items.len(), col_w);
+    let scroll = egui::ScrollArea::vertical().id_salt("start-recent").min_scrolled_height(rows_h).max_height(rows_h).auto_shrink([false, true]);
+    scroll.show(ui, |ui| recent_rows(ui, app, start_home, items, busy, cols, cell_w));
+}
+
+/// The Recent entries, `cols` per row, each `cell_w` wide.
+fn recent_rows(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items: &[recent::Row], busy: bool, cols: usize, cell_w: f32) {
     const FAMILY_TINTS: [egui::Color32; 5] = [
         egui::Color32::from_rgb(0xe2, 0x8d, 0xd1),
         egui::Color32::from_rgb(0x62, 0xd6, 0xcf),
@@ -1385,12 +1407,9 @@ fn recent(ui: &mut egui::Ui, app: &mut Application, start_home: &mut bool, items
         egui::Color32::from_rgb(0xf1, 0xad, 0x67),
         egui::Color32::from_rgb(0xa7, 0xd6, 0x7d),
     ];
-    ui.add_space(16.0);
-    ui.label(RichText::new("Recent").size(14.0).family(crate::theme::semi_family()).color(p.text));
-    ui.add_space(10.0);
-    let gap = 8.0;
-    let cols = ((col_w + gap) / 268.0).floor().max(1.0) as usize;
-    let cell_w = ((col_w - gap * (cols - 1) as f32) / cols as f32).floor();
+    let p = crate::theme::palette();
+    let gap = layout::RECENT_GAP;
+    ui.set_width(cols as f32 * (cell_w + gap) - gap);
     for (row_idx, chunk) in items.chunks(cols).enumerate() {
         if row_idx > 0 {
             ui.add_space(gap);

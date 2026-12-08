@@ -30,6 +30,7 @@ mod perf_timeline;
 mod ruler_zoom;
 mod shared_base_sound_sets;
 mod start_prefs;
+mod start_songs_height;
 mod timeline_inspector_edit;
 mod track_event_colors;
 mod volume_handles;
