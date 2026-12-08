@@ -237,6 +237,7 @@ pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
                 KeysoundUndoHistory { project_path: Some(bound), saved_bytes: Some(raw_bytes), active_track_id: first_id, ..KeysoundUndoHistory::default() };
         }
     }
+    app.spawn_keysound_vst3_restore();
 }
 
 /// Saves the open Keysound project safely using optimistic concurrency against `saved_bytes`.
@@ -252,6 +253,7 @@ pub(crate) fn save_dawsuks_to(app: &mut Application, explicit_path: Option<PathB
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
+    app.capture_keysound_vst3_states();
     let json_text = app.keysounds.to_json().map_err(|e| e.to_string())?;
     let json_bytes = json_text.into_bytes();
     if path.exists() {
@@ -301,6 +303,7 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     app.keysounds = loaded;
     app.keysound_history =
         KeysoundUndoHistory { project_path: Some(path.clone()), saved_bytes: Some(raw_bytes), active_track_id: first_id, ..KeysoundUndoHistory::default() };
+    app.spawn_keysound_vst3_restore();
     Ok(path)
 }
 

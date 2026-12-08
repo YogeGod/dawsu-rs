@@ -12,6 +12,9 @@ impl Application {
     }
     pub fn on_window_focus_changed(&mut self, focused: bool) {
         self.vst3.on_app_focus_changed(focused);
+        if focused {
+            self.remember_vst3_instruments_on_focus();
+        }
     }
 }
 use crate::vst3::{

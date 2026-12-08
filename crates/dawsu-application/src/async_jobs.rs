@@ -21,6 +21,8 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
+mod vst3_remember;
+
 type DrumVstBounceWorkerOutput = Result<DrumVstBounceWorkerDone, String>;
 
 enum DrumVstBounceWorkerDone {
@@ -93,6 +95,7 @@ pub(crate) struct AsyncJobsState {
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
     pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
+    keysound_vst3_restore: vst3_remember::KeysoundVst3Restore,
 }
 
 impl AsyncJobsState {
@@ -107,6 +110,7 @@ impl AsyncJobsState {
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
             || self.mapset_overview.is_active()
+            || self.keysound_vst3_restore.is_active()
     }
 
     /// Jobs that write files (bounces, sound set save, sample presets): closing waits for them.
@@ -287,21 +291,6 @@ impl Application {
             let _ = send.send(KeysoundsVst3WorkerOutput { generation, track_id, plugin_path, plugin_uid, plugin_name, result });
         });
         Ok(())
-    }
-
-    pub fn take_keysounds_vst3_load_result(&mut self) -> Option<Result<Value, String>> {
-        self.async_jobs.keysounds_vst3_load_result.take()
-    }
-
-    /// Finished Keysounds VST3 load result, or `None` while the background load runs.
-    pub fn poll_keysounds_vst3_load(&mut self) -> Option<Result<Value, String>> {
-        if let Some(result) = self.async_jobs.keysounds_vst3_load_result.take() {
-            return Some(result);
-        }
-        if self.async_jobs.keysounds_vst3_load.is_some() {
-            return None;
-        }
-        Some(Err("Keysounds VST3 load was cancelled.".into()))
     }
 
     /// Finished Drum VST3 load result for `generation`, or `None` while the background load runs.
@@ -564,6 +553,7 @@ impl Application {
             self.bump_view_revision();
         }
 
+        self.poll_keysound_vst3_restore();
         if let Some(msg) = try_take_channel(&mut self.async_jobs.keysounds_vst3_load) {
             self.async_jobs.keysounds_vst3_load_result = Some(match msg {
                 Ok(done) => {
