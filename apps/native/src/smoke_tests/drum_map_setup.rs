@@ -647,3 +647,44 @@ fn drum_map_setup_color_swatch_sets_the_lane_color() {
     let scene = harness.state().scene.as_ref().expect("a scene");
     assert_eq!(scene.history.get(scene.history_position.wrapping_sub(1)).map(String::as_str), Some("Set track color"), "{:?}", scene.history);
 }
+
+/// R-DRUM-DEFAULTS-SETUP: "Drum sound defaults…" opens its window over Drum Map Setup, a picker
+/// changes a default (kept in preferences), Apply reports, and Escape closes only that window.
+#[test]
+fn drum_sound_defaults_window_changes_a_default() {
+    let scratch = Scratch::new("kittest-drum-sound-defaults");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Defaults (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.state_mut().drum_ui.setup = true;
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "after opening Drum Map Setup");
+
+    // The button sits low in the scrolling left pane: click it through accesskit.
+    harness.get_by_label("Drum sound defaults…").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup_ui.defaults.open, "the window opens");
+    assert!(harness.query_by_label("Reset to dawsu! defaults").is_some());
+
+    // The Kick is the first sound and shows the dawsu! default; the window is drawn last.
+    harness
+        .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("drum-hitnormal"))
+        .last().expect("the Kick picker shows drum-hitnormal").click();
+    harness.run_steps(2);
+    harness.query_all_by_label("normal-hitnormal").last().expect("the picker offers normal-hitnormal").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().app.drum_sound_choices().get("kick").map(String::as_str), Some("normal-hitnormal"));
+    assert!(harness.query_by_label("changed").is_some(), "the changed sound is marked");
+
+    settle_jobs(&mut harness, "before Apply");
+    harness.get_by_label("Apply to all drum maps").click();
+    harness.run_steps(3);
+    let status = harness.state().drum_ui.setup_ui.defaults.status.clone();
+    assert!(matches!(status, Some(Ok(_))), "Apply reports: {status:?}");
+    assert!(harness.state().app.error().is_none());
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().drum_ui.setup_ui.defaults.open, "Escape closes the window");
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open");
+}
