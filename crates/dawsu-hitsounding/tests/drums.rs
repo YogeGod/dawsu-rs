@@ -347,14 +347,7 @@ fn chokes_are_added_when_asked_for() {
     let rows = kit_rows(&ggd_matt_garstka(), true);
     assert_eq!(
         rows.iter().filter(|r| r.name.ends_with("Choke")).map(|r| (r.name.as_str(), r.note)).collect::<Vec<_>>(),
-        [
-            ("Ride Choke", 71),
-            ("Crash Left Choke", 61),
-            ("Crash Center Choke", 63),
-            ("Crash Right Choke", 65),
-            ("China Choke", 75),
-            ("Splash Choke", 77),
-        ]
+        [("Ride Choke", 71), ("Crash Left Choke", 61), ("Crash Center Choke", 63), ("Crash Right Choke", 65), ("China Choke", 75), ("Splash Choke", 77),]
     );
 }
 

@@ -63,22 +63,12 @@ pub fn classify_articulation(group: &str, name: &str) -> ArticulationFlags {
     let is_choke = name_lower.contains("choke");
     let is_flex = has_word(&name_lower, "flex");
     let is_snare_piece = group_lower.contains("snare") || name_lower.contains("snare");
-    let is_misc_snare = [
-        "cross stick",
-        "cross-stick",
-        "crossstick",
-        "sidestick",
-        "side stick",
-        "side-stick",
-        "wires off",
-        "wires-off",
-    ]
-    .iter()
-    .any(|kw| combined.contains(kw))
-        || has_word(&name_lower, "flam")
-        || has_word(&name_lower, "ruff")
-        || has_word(&name_lower, "buzz")
-        || (is_snare_piece && is_flex);
+    let is_misc_snare =
+        ["cross stick", "cross-stick", "crossstick", "sidestick", "side stick", "side-stick", "wires off", "wires-off"].iter().any(|kw| combined.contains(kw))
+            || has_word(&name_lower, "flam")
+            || has_word(&name_lower, "ruff")
+            || has_word(&name_lower, "buzz")
+            || (is_snare_piece && is_flex);
 
     ArticulationFlags { is_choke, is_misc_snare, is_flex }
 }
@@ -145,12 +135,7 @@ pub fn parse_cradle_lua_text(text: &str) -> Option<CradleKit> {
     if groups.is_empty() {
         return None;
     }
-    Some(CradleKit {
-        plugin_name: project.name,
-        company_name: project.company_name,
-        bundle_identifier: project.bundle_identifier,
-        groups,
-    })
+    Some(CradleKit { plugin_name: project.name, company_name: project.company_name, bundle_identifier: project.bundle_identifier, groups })
 }
 
 #[derive(Default)]
@@ -274,9 +259,9 @@ fn merge_kick_groups(groups: Vec<CradleKitGroup>) -> Vec<CradleKitGroup> {
         }
     }
     if let Some(slot) = kicks_slot {
-        merged[slot]
-            .items
-            .sort_by(|a, b| kick_order_rank(a).cmp(&kick_order_rank(b)).then_with(|| a.midi_note.cmp(&b.midi_note)).then_with(|| a.display_name.cmp(&b.display_name)));
+        merged[slot].items.sort_by(|a, b| {
+            kick_order_rank(a).cmp(&kick_order_rank(b)).then_with(|| a.midi_note.cmp(&b.midi_note)).then_with(|| a.display_name.cmp(&b.display_name))
+        });
     }
     merged
 }
@@ -297,11 +282,7 @@ fn derive_display_name(sampler_name: &str, raw_key: &str, single_main_hit: bool)
     }
     let suffix_lower = suffix.to_ascii_lowercase();
     let piece_lower = piece.to_ascii_lowercase();
-    if suffix_lower == piece_lower
-        || suffix_lower
-            .strip_prefix(&piece_lower)
-            .is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('-'))
-    {
+    if suffix_lower == piece_lower || suffix_lower.strip_prefix(&piece_lower).is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('-')) {
         return suffix.to_string();
     }
     format!("{piece} {suffix}")
@@ -555,17 +536,29 @@ impl<'a> LuaParser<'a> {
         }
     }
 
-    fn parse_top_table(
-        &mut self,
-        project: &mut ProjectInfo,
-        samplers: &mut Vec<RawSampler>,
-        midi_mapping: &mut HashMap<String, u8>,
-        depth: usize,
-    ) -> bool {
+    fn parse_top_table(&mut self, project: &mut ProjectInfo, samplers: &mut Vec<RawSampler>, midi_mapping: &mut HashMap<String, u8>, depth: usize) -> bool {
         self.parse_table(depth, |p, key| match key.as_deref() {
-            Some("name") => p.parse_string().map_or_else(|| p.skip_value(depth + 1), |s| { project.name.get_or_insert(s); true }),
-            Some("companyName") => p.parse_string().map_or_else(|| p.skip_value(depth + 1), |s| { project.company_name = Some(s); true }),
-            Some("bundleIdentifier") => p.parse_string().map_or_else(|| p.skip_value(depth + 1), |s| { project.bundle_identifier = Some(s); true }),
+            Some("name") => p.parse_string().map_or_else(
+                || p.skip_value(depth + 1),
+                |s| {
+                    project.name.get_or_insert(s);
+                    true
+                },
+            ),
+            Some("companyName") => p.parse_string().map_or_else(
+                || p.skip_value(depth + 1),
+                |s| {
+                    project.company_name = Some(s);
+                    true
+                },
+            ),
+            Some("bundleIdentifier") => p.parse_string().map_or_else(
+                || p.skip_value(depth + 1),
+                |s| {
+                    project.bundle_identifier = Some(s);
+                    true
+                },
+            ),
             Some("audio") => p.parse_audio_table(samplers, depth + 1),
             Some("midiMapping") => p.parse_midi_mapping_table(midi_mapping, depth + 1),
             _ => p.skip_value(depth + 1),
@@ -603,7 +596,13 @@ impl<'a> LuaParser<'a> {
         let mut name = String::new();
         let mut articulation_keys = Vec::new();
         let ok = self.parse_table(depth, |p, key| match key.as_deref() {
-            Some("samplerName") => p.parse_string().map_or_else(|| p.skip_value(depth + 1), |s| { name = s; true }),
+            Some("samplerName") => p.parse_string().map_or_else(
+                || p.skip_value(depth + 1),
+                |s| {
+                    name = s;
+                    true
+                },
+            ),
             Some("articulationGains") => p.parse_table(depth + 1, |p2, art_key| {
                 if let Some(k) = art_key {
                     articulation_keys.push(k);

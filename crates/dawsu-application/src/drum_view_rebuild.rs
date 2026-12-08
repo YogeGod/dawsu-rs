@@ -232,13 +232,7 @@ impl DrumView {
         let (matched_name, art) = match_instrument_kit(&plugin_name);
         let groups = groups_from_articulations(&art);
         let suggested_preset_name = if plugin_name == "Drum VST3" { matched_name.to_string() } else { plugin_name.clone() };
-        Ok(RebuildKitPreview {
-            source: RebuildKitSource::Preset,
-            plugin_name,
-            source_label: matched_name.to_string(),
-            suggested_preset_name,
-            groups,
-        })
+        Ok(RebuildKitPreview { source: RebuildKitSource::Preset, plugin_name, source_label: matched_name.to_string(), suggested_preset_name, groups })
     }
 
     /// Returns the stored name of an existing custom preset in `DrumMapLibrary` matching `name`
@@ -283,9 +277,7 @@ impl DrumView {
         let sanitized_name = if sanitized_name.is_empty() { "Instrument kit".to_string() } else { sanitized_name };
 
         let mut used = HashSet::new();
-        let (map_id, final_name) = if save_to_library
-            && let Some(existing) = self.library.find_by_name_ci(&sanitized_name)
-        {
+        let (map_id, final_name) = if save_to_library && let Some(existing) = self.library.find_by_name_ci(&sanitized_name) {
             (existing.id.clone(), existing.name.clone())
         } else {
             (self.library.next_guid(&used), sanitized_name)

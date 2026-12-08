@@ -1,9 +1,7 @@
 //! Headless `egui_kittest` journeys for `File > Export .osz…`, Command Palette `exportOsz`,
 //! and the unsaved-edits confirmation prompt (`Save & Export…`, `Export saved files as-is…`, `Cancel`).
 
-use super::{
-    CTRL, Scratch, build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, open_menu, replace_focused_text, step_until,
-};
+use super::{CTRL, Scratch, build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, open_menu, replace_focused_text, step_until};
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
@@ -51,11 +49,7 @@ fn file_menu_export_osz_is_disabled_without_map_and_exports_clean_map() {
 
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && target.is_file());
     assert_eq!(harness.state().app.error(), None);
-    assert!(
-        harness.state().app.status().starts_with("Exported clean.osz ("),
-        "unexpected status: {}",
-        harness.state().app.status()
-    );
+    assert!(harness.state().app.status().starts_with("Exported clean.osz ("), "unexpected status: {}", harness.state().app.status());
     let bytes = fs::read(&target).expect("read clean.osz");
     assert!(bytes.starts_with(b"PK\x03\x04"), "exported file must be a ZIP archive");
 }
@@ -100,10 +94,7 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     assert!(harness.state().palette.is_open());
     replace_focused_text(&mut harness, "export .osz");
     harness.run_steps(2);
-    assert!(
-        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Export .osz…").is_some(),
-        "Command Palette must list Export .osz…"
-    );
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Export .osz…").is_some(), "Command Palette must list Export .osz…");
     harness.key_press(egui::Key::Enter);
     harness.run_steps(3);
     assert!(harness.state().export_osz.open, "Command Palette exportOsz must open unsaved-edits prompt when dirty");
@@ -137,9 +128,5 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     let saved_bytes = fs::read(&saved_target).expect("read saved.osz");
     assert!(saved_bytes.starts_with(b"PK\x03\x04"));
     assert_ne!(saved_bytes, as_is_bytes, "Save & Export archive must contain the newly saved .osu");
-    assert!(
-        harness.state().app.status().starts_with("Exported saved.osz ("),
-        "unexpected status: {}",
-        harness.state().app.status()
-    );
+    assert!(harness.state().app.status().starts_with("Exported saved.osz ("), "unexpected status: {}", harness.state().app.status());
 }

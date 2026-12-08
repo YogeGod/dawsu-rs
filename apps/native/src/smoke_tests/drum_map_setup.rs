@@ -810,11 +810,7 @@ fn vst3_pack_dialog_sample_editor_edits_and_propagates_settings() {
     let second_file = dawsu_application::bounce_plan::vst3_pack::target_file_name(pack.rows[second_idx].target.as_ref().unwrap()).unwrap();
 
     // Selecting the second row's button updates selected_row and renders its target filename in the right pane.
-    harness
-        .query_all_by_role_and_label(egui::accesskit::Role::Button, &second_name)
-        .last()
-        .expect("second instrument row button")
-        .click();
+    harness.query_all_by_role_and_label(egui::accesskit::Role::Button, &second_name).last().expect("second instrument row button").click();
     harness.run_steps(2);
     assert_eq!(harness.state().drum_ui.setup_ui.presets.pack.as_ref().unwrap().selected_row, Some(second_idx));
     assert!(harness.query_all_by_label(&second_file).next().is_some(), "right pane displays {second_file}");

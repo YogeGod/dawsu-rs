@@ -159,10 +159,8 @@ pub fn rows_grid(ui: &mut egui::Ui, rows: &mut [PackRow], selected_row: &mut Opt
                     ui.label("");
                 }
             }
-            let vel_resp = ui
-                .add(egui::DragValue::new(&mut row.velocity).range(1..=127))
-                .labelled_by(name_id)
-                .on_hover_text("The velocity this instrument renders at");
+            let vel_resp =
+                ui.add(egui::DragValue::new(&mut row.velocity).range(1..=127)).labelled_by(name_id).on_hover_text("The velocity this instrument renders at");
             if vel_resp.changed() || vel_resp.gained_focus() || vel_resp.clicked() {
                 *selected_row = Some(i);
             }
@@ -275,10 +273,9 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
                     let label = format!("{}: {}{layered}", file.file_name, file.names.join(" + "));
                     let is_active = active_file_name.as_deref() == Some(file.file_name.as_str());
                     if ui.selectable_label(is_active, RichText::new(label).size(11.0)).clicked()
-                        && let Some(first_row) = dialog
-                            .rows
-                            .iter()
-                            .position(|r| r.note.is_some() && r.target.as_ref().and_then(vst3_pack::target_file_name).as_deref() == Some(file.file_name.as_str()))
+                        && let Some(first_row) = dialog.rows.iter().position(|r| {
+                            r.note.is_some() && r.target.as_ref().and_then(vst3_pack::target_file_name).as_deref() == Some(file.file_name.as_str())
+                        })
                     {
                         dialog.selected_row = Some(first_row);
                     }
@@ -515,13 +512,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: 
 }
 
 fn start(app: &mut Application, dialog: &PackDialog, folder: PathBuf, files: Vec<PackFile>, replace: bool) -> Result<(), String> {
-    app.start_vst3_pack(PackRequest {
-        preset_name: dialog.name.trim().to_owned(),
-        folder,
-        files,
-        replace,
-        export_settings: dialog.export_settings,
-    })
+    app.start_vst3_pack(PackRequest { preset_name: dialog.name.trim().to_owned(), folder, files, replace, export_settings: dialog.export_settings })
 }
 
 #[cfg(test)]

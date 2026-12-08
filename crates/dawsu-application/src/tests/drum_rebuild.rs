@@ -171,14 +171,8 @@ fn three_tier_source_priority_prefers_notenames_then_cradle_then_preset() {
     assert_eq!(preview.selected_count(), 28);
 
     // Tier 1: non-empty live VST3 NOTENAMES takes top priority over Cradle state.
-    let (mut handle_notes, _src2) = DrumVstLiveHandle::new(
-        "vst-notes".into(),
-        "Custom Live Kit".into(),
-        "Custom.vst3".into(),
-        None,
-        true,
-        Box::new(SilentProcessor),
-    );
+    let (mut handle_notes, _src2) =
+        DrumVstLiveHandle::new("vst-notes".into(), "Custom Live Kit".into(), "Custom.vst3".into(), None, true, Box::new(SilentProcessor));
     handle_notes.set_cached_note_names(vec![
         (36, "Kick".into()),
         (38, "Snare".into()),
@@ -190,13 +184,8 @@ fn three_tier_source_priority_prefers_notenames_then_cradle_then_preset() {
     app.install_drum_vst_for_test(handle_notes);
     let preview = drums.preview_rebuild_from_instrument(&mut app, &hs, None, false).unwrap();
     assert_eq!(preview.source, RebuildKitSource::PluginNotes);
-    let included: Vec<(&str, u8)> = preview
-        .groups
-        .iter()
-        .flat_map(|g| &g.items)
-        .filter(|i| i.included)
-        .map(|i| (i.display_name.as_str(), i.midi_note))
-        .collect();
+    let included: Vec<(&str, u8)> =
+        preview.groups.iter().flat_map(|g| &g.items).filter(|i| i.included).map(|i| (i.display_name.as_str(), i.midi_note)).collect();
     assert_eq!(included, [("Kick", 36), ("Snare", 38), ("Hats Closed Tip", 42), ("Crash L", 49)]);
 }
 
@@ -259,9 +248,7 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
 
     // 1. Rebuild with save_to_library = true -> creates 1 custom preset.
     let mut preview = drums.preview_rebuild_from_instrument(&mut app, &hs, None, false).unwrap();
-    let s1 = drums
-        .build_from_rebuild_selection(&mut app, &hs, &preview, "My Garstka Kit", true, Some(true))
-        .unwrap();
+    let s1 = drums.build_from_rebuild_selection(&mut app, &hs, &preview, "My Garstka Kit", true, Some(true)).unwrap();
     assert_eq!(s1.row_count, 28);
     let first_id = drums.active_map(&app).unwrap().id.clone();
     let snap1 = drums.build_view(&app, false).unwrap().drum_view;
@@ -280,9 +267,7 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
             }
         }
     }
-    let s2 = drums
-        .build_from_rebuild_selection(&mut app, &hs, &preview, "  my garstka kit ", true, Some(true))
-        .unwrap();
+    let s2 = drums.build_from_rebuild_selection(&mut app, &hs, &preview, "  my garstka kit ", true, Some(true)).unwrap();
     assert_eq!(s2.row_count, 26);
     let second_id = drums.active_map(&app).unwrap().id.clone();
     assert_eq!(second_id, first_id, "rebuilding with same preset name must overwrite in place keeping its GUID");
@@ -299,16 +284,10 @@ fn rebuild_selection_saves_new_preset_upserts_same_name_in_place_and_supports_sk
 
     // 3. Rebuild with save_to_library = false -> activates map on diff without modifying or adding to library.
     preview.set_chokes(true);
-    let s3 = drums
-        .build_from_rebuild_selection(&mut app, &hs, &preview, "Unsaved Scratch Kit", false, Some(true))
-        .unwrap();
+    let s3 = drums.build_from_rebuild_selection(&mut app, &hs, &preview, "Unsaved Scratch Kit", false, Some(true)).unwrap();
     assert_eq!(s3.row_count, 32); // 26 + 6 chokes
     let snap3 = drums.build_view(&app, false).unwrap().drum_view;
-    assert_eq!(
-        snap3.maps.iter().filter(|m| !m.builtin && m.name == "My Garstka Kit").count(),
-        1,
-        "existing saved custom preset remains intact"
-    );
+    assert_eq!(snap3.maps.iter().filter(|m| !m.builtin && m.name == "My Garstka Kit").count(), 1, "existing saved custom preset remains intact");
     assert!(
         !app.data_root().join("drum-maps").join(format!("{}.dawsudrum", drums.active_map(&app).unwrap().id)).exists(),
         "skip-save must not write a new preset file to DrumMapLibrary"

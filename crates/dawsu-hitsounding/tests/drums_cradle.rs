@@ -268,13 +268,8 @@ fn garstka_cradle_snapshot_parses_all_17_kit_pieces_and_exact_midi_notes() {
         ]
     );
 
-    let main_hits: Vec<(&str, u8)> = kit
-        .groups
-        .iter()
-        .flat_map(|g| g.items.iter())
-        .filter(|item| item.default_included)
-        .map(|item| (item.display_name.as_str(), item.midi_note))
-        .collect();
+    let main_hits: Vec<(&str, u8)> =
+        kit.groups.iter().flat_map(|g| g.items.iter()).filter(|item| item.default_included).map(|item| (item.display_name.as_str(), item.midi_note)).collect();
     assert_eq!(
         main_hits,
         [
@@ -346,14 +341,7 @@ fn cradle_parser_decodes_binary_wrapper_and_base64_and_reflects_live_remaps() {
     let from_b64 = parse_cradle_state_b64(&b64).expect("parse base64 state");
     assert_eq!(from_bytes, from_b64);
 
-    let note_of = |name: &str| {
-        from_b64
-            .groups
-            .iter()
-            .flat_map(|g| g.items.iter())
-            .find(|i| i.display_name == name)
-            .map(|i| i.midi_note)
-    };
+    let note_of = |name: &str| from_b64.groups.iter().flat_map(|g| g.items.iter()).find(|i| i.display_name == name).map(|i| i.midi_note);
     assert_eq!(note_of("Kick R"), Some(24), "custom Kick R remap must be read live");
     assert_eq!(note_of("Snare"), Some(40), "first valid 0..=127 note must be picked when slot 1 is -1");
     assert_eq!(note_of("Rack Tom 2"), Some(44), "primary Tom 2 note updated while duplicate slot 2 is ignored");
@@ -376,11 +364,8 @@ fn bundled_garstka_fallback_matches_live_cradle_snapshot_exactly() {
     let live = parse_cradle_lua_text(GARSTKA_SNAPSHOT_LUA).expect("live Garstka snapshot");
     let bundled = ggd_matt_garstka();
 
-    let live_entries: Vec<(String, String, u8, bool)> = live
-        .groups
-        .iter()
-        .flat_map(|g| g.items.iter().map(move |i| (g.name.clone(), i.display_name.clone(), i.midi_note, i.default_included)))
-        .collect();
+    let live_entries: Vec<(String, String, u8, bool)> =
+        live.groups.iter().flat_map(|g| g.items.iter().map(move |i| (g.name.clone(), i.display_name.clone(), i.midi_note, i.default_included))).collect();
     let bundled_entries: Vec<(String, String, u8, bool)> = bundled
         .iter()
         .map(|a| {

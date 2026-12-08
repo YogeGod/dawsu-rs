@@ -69,13 +69,7 @@ pub struct PackSampleSettings {
 
 impl Default for PackSampleSettings {
     fn default() -> Self {
-        Self {
-            auto_trim_silence: false,
-            start_offset_ms: 0,
-            max_length_ms: DEFAULT_MAX_LENGTH_MS,
-            fade_in_ms: 0,
-            fade_out_ms: DEFAULT_FADE_OUT_MS,
-        }
+        Self { auto_trim_silence: false, start_offset_ms: 0, max_length_ms: DEFAULT_MAX_LENGTH_MS, fade_in_ms: 0, fade_out_ms: DEFAULT_FADE_OUT_MS }
     }
 }
 
@@ -289,12 +283,7 @@ pub fn apply_envelope_and_trim(clip: &mut Vec<f32>, sample_rate: u32, settings: 
 
 /// Mixes raw per-layer stereo clips, applies per-file trim/envelope, and applies pack-level
 /// normalization according to `export_settings`.
-pub fn shape_pack_clips(
-    files: &[super::PackFile],
-    raw_layer_clips: &[Vec<Vec<f32>>],
-    sample_rate: u32,
-    export_settings: PackExportSettings,
-) -> ShapedPack {
+pub fn shape_pack_clips(files: &[super::PackFile], raw_layer_clips: &[Vec<Vec<f32>>], sample_rate: u32, export_settings: PackExportSettings) -> ShapedPack {
     let target_dbfs = clamp_target_peak_dbfs(export_settings.target_peak_dbfs);
     let mut clips = Vec::with_capacity(files.len());
     let mut silent_indices = Vec::new();
@@ -363,12 +352,7 @@ pub fn shape_pack_clips(
 
 /// Shapes a single file (or a cached subset of kit files for Whole-kit context) into a
 /// [`PackPreviewClip`] ready for the Sample Editor waveform canvas and edited audition.
-pub fn shape_file_preview(
-    file: &super::PackFile,
-    raw_layers: &[Vec<f32>],
-    sample_rate: u32,
-    export_settings: PackExportSettings,
-) -> PackPreviewClip {
+pub fn shape_file_preview(file: &super::PackFile, raw_layers: &[Vec<f32>], sample_rate: u32, export_settings: PackExportSettings) -> PackPreviewClip {
     let shaped = shape_pack_clips(std::slice::from_ref(file), &[raw_layers.to_vec()], sample_rate, export_settings);
     let silent = !shaped.silent_indices.is_empty();
     let pcm = shaped.clips.into_iter().next().unwrap_or_default();
@@ -521,13 +505,7 @@ mod tests {
         for _ in 0..200 {
             clip.extend_from_slice(&[0.8, -0.8]);
         }
-        let settings = PackSampleSettings {
-            auto_trim_silence: true,
-            start_offset_ms: 20,
-            max_length_ms: 100,
-            fade_in_ms: 10,
-            fade_out_ms: 20,
-        };
+        let settings = PackSampleSettings { auto_trim_silence: true, start_offset_ms: 20, max_length_ms: 100, fade_in_ms: 10, fade_out_ms: 20 };
         apply_envelope_and_trim(&mut clip, rate, settings);
         // 40 ms auto-trimmed -> 200 ms left -> 20 ms offset -> 180 ms left -> capped to 100 ms.
         assert_eq!(clip.len(), 100 * 2, "exact 100 frames after auto-trim, offset, and max length");

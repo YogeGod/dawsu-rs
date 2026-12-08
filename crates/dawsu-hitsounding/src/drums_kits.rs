@@ -429,9 +429,9 @@ fn preferred_slot(family: DrumFamily, name: &str, first_tom: bool, last_tom: boo
     match family {
         DrumFamily::Kick => Some(0),
         // A sidestick, cross stick, flex, or flam before the snare itself never takes soft-hitclap from it.
-        DrumFamily::Snare => (lower.contains("snare")
-            && !["cross", "side", "flex", "flam", "ruff", "buzz", "wires", "rim"].iter().any(|w| lower.contains(w)))
-        .then_some(0),
+        DrumFamily::Snare => {
+            (lower.contains("snare") && !["cross", "side", "flex", "flam", "ruff", "buzz", "wires", "rim"].iter().any(|w| lower.contains(w))).then_some(0)
+        }
         DrumFamily::Tom if lower.contains("floor") || (last_tom && !first_tom) => Some(1),
         DrumFamily::Tom => first_tom.then_some(0),
         DrumFamily::HiHat if lower.contains("closed") || lower.contains("tight") => Some(1),

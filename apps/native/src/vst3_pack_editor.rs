@@ -73,11 +73,7 @@ impl PreviewCache {
         let current_sig = file.render_signature();
         let stale = self.raw[entry_idx].render_signature != current_sig;
 
-        let whole_kit_hash = if export_settings.normalize_mode == PackNormalizeMode::WholeKit {
-            whole_kit_context_hash(live_plan, &self.raw)
-        } else {
-            0
-        };
+        let whole_kit_hash = if export_settings.normalize_mode == PackNormalizeMode::WholeKit { whole_kit_context_hash(live_plan, &self.raw) } else { 0 };
 
         let key = ShapedCacheKey {
             file_name: file.file_name.clone(),
@@ -279,13 +275,8 @@ pub fn show_editor(ui: &mut egui::Ui, ctx: EditorContext<'_>) -> Option<EditorAc
             });
             ui.horizontal(|ui| {
                 let lbl = ui.label(RichText::new("Gain (dB)").size(11.0).color(p.muted));
-                ui.add(
-                    egui::Slider::new(&mut row.gain_db, GAIN_DB_MIN..=GAIN_DB_MAX)
-                        .suffix(" dB")
-                        .fixed_decimals(1)
-                        .clamping(egui::SliderClamping::Always),
-                )
-                .labelled_by(lbl.id);
+                ui.add(egui::Slider::new(&mut row.gain_db, GAIN_DB_MIN..=GAIN_DB_MAX).suffix(" dB").fixed_decimals(1).clamping(egui::SliderClamping::Always))
+                    .labelled_by(lbl.id);
             });
             if file.names.len() > 1 {
                 ui.label(RichText::new(format!("Applies to {} before mixing with other layers.", row.name)).size(10.5).color(p.muted));
@@ -312,9 +303,7 @@ pub fn show_editor(ui: &mut egui::Ui, ctx: EditorContext<'_>) -> Option<EditorAc
 
                 let max_len_id = ui.label(RichText::new("Max length (ms)").size(11.0).color(p.muted)).id;
                 ui.add(
-                    egui::Slider::new(&mut settings.max_length_ms, MAX_LENGTH_MIN_MS..=MAX_LENGTH_MAX_MS)
-                        .suffix(" ms")
-                        .clamping(egui::SliderClamping::Always),
+                    egui::Slider::new(&mut settings.max_length_ms, MAX_LENGTH_MIN_MS..=MAX_LENGTH_MAX_MS).suffix(" ms").clamping(egui::SliderClamping::Always),
                 )
                 .labelled_by(max_len_id);
                 ui.end_row();
@@ -332,10 +321,7 @@ pub fn show_editor(ui: &mut egui::Ui, ctx: EditorContext<'_>) -> Option<EditorAc
 
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                if ui
-                    .button("Apply trim & fade to all")
-                    .on_hover_text("Copy these trim, length, and fade settings to every output file in this pack")
-                    .clicked()
+                if ui.button("Apply trim & fade to all").on_hover_text("Copy these trim, length, and fade settings to every output file in this pack").clicked()
                 {
                     action = Some(EditorAction::ApplyTrimToAll);
                 }
@@ -353,13 +339,7 @@ fn format_dbfs(dbfs: f32) -> String {
     if dbfs.is_finite() { format!("{dbfs:.1} dBFS") } else { "-inf dBFS".to_owned() }
 }
 
-fn paint_waveform_well(
-    ui: &mut egui::Ui,
-    clip: Option<&PackPreviewClip>,
-    settings: PackSampleSettings,
-    rendering: bool,
-    preview_error: Option<&str>,
-) {
+fn paint_waveform_well(ui: &mut egui::Ui, clip: Option<&PackPreviewClip>, settings: PackSampleSettings, rendering: bool, preview_error: Option<&str>) {
     let p = crate::theme::palette();
     let width = ui.available_width().max(120.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 72.0), Sense::hover());

@@ -149,10 +149,7 @@ fn rebuild_checklist_modal_filters_pieces_preserves_midi_and_upserts_preset_in_p
     harness.run_steps(3);
     assert!(harness.state().drum_ui.rebuild.is_open(), "Rebuild checklist modal must open");
     assert!(harness.state().drum_ui.modal(), "DrumUi::modal() must include the Rebuild modal");
-    assert!(
-        harness.query_by_label("Detected live from Matt Garstka Signature Drums").is_some(),
-        "header must display live detected Cradle source"
-    );
+    assert!(harness.query_by_label("Detected live from Matt Garstka Signature Drums").is_some(), "header must display live detected Cradle source");
 
     // Expanding Kicks reveals individual Kick R / Kick L checkboxes with MIDI labels.
     harness.get_by_label("Expand Kicks").click();

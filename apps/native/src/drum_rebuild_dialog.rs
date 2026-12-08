@@ -38,12 +38,7 @@ impl RebuildDialogState {
         match drums.preview_rebuild_from_instrument(app, &map, plugin_name.as_deref(), true) {
             Ok(preview) => {
                 let preset_name = preview.suggested_preset_name.clone();
-                self.active = Some(ActiveRebuildDialog {
-                    preview,
-                    preset_name,
-                    save_to_library: true,
-                    expanded_groups: HashSet::new(),
-                });
+                self.active = Some(ActiveRebuildDialog { preview, preset_name, save_to_library: true, expanded_groups: HashSet::new() });
             }
             Err(error) => app.set_error(Some(format!("Rebuild Drum Map: {error}"))),
         }
@@ -149,7 +144,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
                             if total > 1 {
                                 let arrow = if expanded { "▾" } else { "▸" };
                                 let toggle_label = format!("{} {}", if expanded { "Collapse" } else { "Expand" }, group.name);
-                                let resp = ui.add(egui::Button::new(RichText::new(arrow).size(12.0).color(p.secondary)).frame(false).min_size(egui::vec2(20.0, 20.0)));
+                                let resp =
+                                    ui.add(egui::Button::new(RichText::new(arrow).size(12.0).color(p.secondary)).frame(false).min_size(egui::vec2(20.0, 20.0)));
                                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &toggle_label));
                                 if resp.on_hover_text(toggle_label).clicked() {
                                     if expanded {
