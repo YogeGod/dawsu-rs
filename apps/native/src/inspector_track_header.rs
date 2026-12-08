@@ -219,6 +219,20 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
     if let Some(status) = pick.status() {
         ui.label(RichText::new(status).size(11.0).color(p.secondary));
     }
+    // A track without an instrument offers the last used VST3 (with its patch); it never loads by itself.
+    if pick.idle()
+        && let Some(t) = &track
+        && let Some(name) = app.last_vst3_instrument_offer(t.id).map(str::to_string)
+        && ui
+            .button(format!("Load last instrument: {name}"))
+            .on_hover_text(format!("Loads {name} on this track with the sound you last picked in it. Only this plug-in is read, no VST3 scan."))
+            .clicked()
+    {
+        match app.spawn_keysounds_load_last_vst3(t.id) {
+            Ok(name) => pick.loading = Some(name),
+            Err(error) => app.set_error(Some(error)),
+        }
+    }
     egui::Popup::menu(&presets_btn).show(|ui| {
         ui.set_min_width(188.0);
         if let Some(ref t) = track

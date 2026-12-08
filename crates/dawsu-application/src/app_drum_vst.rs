@@ -12,6 +12,9 @@ impl Application {
     }
     pub fn on_window_focus_changed(&mut self, focused: bool) {
         self.vst3.on_app_focus_changed(focused);
+        if focused {
+            self.remember_vst3_instruments_on_focus();
+        }
     }
 }
 use crate::vst3::{
@@ -293,6 +296,7 @@ impl Application {
         let host_exe = self.vst3.host_executable();
         let shm_name = self.vst3.next_shm_name();
         let pid = std::process::id();
+        let drum_rejected = self.async_jobs.keysound_vst3_restore.drum_rejected_slot();
         #[cfg(test)]
         let hold = self.drum_vst_restore_hold.clone();
         let live_sr = self.live_sample_rate();
@@ -324,11 +328,13 @@ impl Application {
                     let _ = session.quit();
                     return Err("cancelled".into());
                 }
-                if let Some(state_b64) = saved.state_b64.as_deref()
-                    && !state_b64.is_empty()
-                {
-                    crate::vst3::plugin_warnings::apply_state(session.set_state(state_b64), &config.plugin_path);
-                }
+                crate::async_jobs::vst3_remember::send_saved_drum_state(
+                    &mut session,
+                    saved.state_b64.as_deref(),
+                    &config.plugin_path,
+                    &drum_rejected,
+                    generation,
+                );
                 let note_names = session.note_names().unwrap_or_default();
                 Ok((session, note_names))
             })();
@@ -370,6 +376,7 @@ impl Application {
             Ok(session) => {
                 let plugin_path = PathBuf::from(&saved.plugin_path);
                 let summary = self.vst3.insert_loaded_session(&plugin_path, saved.plugin_uid.clone(), PluginRole::Instrument, session);
+                self.adopt_drum_rejected_default(generation, &summary.id);
                 let state_b64 = saved
                     .state_b64
                     .clone()

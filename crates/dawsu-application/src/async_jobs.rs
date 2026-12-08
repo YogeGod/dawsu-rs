@@ -15,11 +15,13 @@ use crate::vst3::{
 };
 use crate::{Application, DrumVstSource, pending};
 use dawsu_audio_instruments::SampleInstrument;
-use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
+use dawsu_audio_instruments::host::{HostSession, ProcessTransport};
 use dawsu_keysounding::generate::{GeneratePlan, plan_generate_keysounds};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
+
+pub(crate) mod vst3_remember;
 
 type DrumVstBounceWorkerOutput = Result<DrumVstBounceWorkerDone, String>;
 
@@ -93,6 +95,7 @@ pub(crate) struct AsyncJobsState {
     pub(crate) keysounds_preview_rx: Option<mpsc::Receiver<KeysoundPreviewMsg>>,
     pub(crate) drum_presets: crate::drum_preset_jobs::DrumPresetJobs,
     pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
+    pub(crate) keysound_vst3_restore: vst3_remember::KeysoundVst3Restore,
 }
 
 impl AsyncJobsState {
@@ -107,6 +110,7 @@ impl AsyncJobsState {
             || self.keysounds_preview_rx.is_some()
             || self.drum_presets.is_active()
             || self.mapset_overview.is_active()
+            || self.keysound_vst3_restore.is_active()
     }
 
     /// Jobs that write files (bounces, sound set save, sample presets): closing waits for them.
@@ -253,55 +257,7 @@ impl Application {
     }
 
     pub fn spawn_keysounds_load_vst3(&mut self, track_id: u64, plugin_path: PathBuf, plugin_uid: Option<String>, plugin_name: String) -> Result<(), String> {
-        if self.async_jobs.keysounds_vst3_load.is_some() {
-            return Err("Wait for the current VST3 instrument to finish loading.".into());
-        }
-        if !self.keysounds.document.tracks.iter().any(|t| t.id == track_id) {
-            return Err("Keysound track not found".into());
-        }
-        let host_executable = self.vst3.host_executable().map_err(|e| e.to_string())?;
-        let shm_name = self.vst3.next_shm_name();
-        let sr = self.live_sample_rate();
-        let generation = self.document_generation;
-        let pid = std::process::id();
-        let (send, recv) = mpsc::channel();
-        self.async_jobs.keysounds_vst3_load = Some(recv);
-        self.async_jobs.keysounds_vst3_load_result = None;
-        self.bump_view_revision();
-
-        std::thread::spawn(move || {
-            let result = (|| {
-                let config = Vst3HostConfig {
-                    host_executable,
-                    shm_name,
-                    parent_pid: pid,
-                    plugin_path: plugin_path.clone(),
-                    plugin_uid: plugin_uid.clone(),
-                    offline: false,
-                    sample_rate_hz: if sr > 0 { sr } else { 44_100 },
-                };
-                let mut session = HostSession::spawn(&config).map_err(|e| e.to_string())?;
-                let state = session.get_state().ok();
-                Ok((session, state))
-            })();
-            let _ = send.send(KeysoundsVst3WorkerOutput { generation, track_id, plugin_path, plugin_uid, plugin_name, result });
-        });
-        Ok(())
-    }
-
-    pub fn take_keysounds_vst3_load_result(&mut self) -> Option<Result<Value, String>> {
-        self.async_jobs.keysounds_vst3_load_result.take()
-    }
-
-    /// Finished Keysounds VST3 load result, or `None` while the background load runs.
-    pub fn poll_keysounds_vst3_load(&mut self) -> Option<Result<Value, String>> {
-        if let Some(result) = self.async_jobs.keysounds_vst3_load_result.take() {
-            return Some(result);
-        }
-        if self.async_jobs.keysounds_vst3_load.is_some() {
-            return None;
-        }
-        Some(Err("Keysounds VST3 load was cancelled.".into()))
+        self.spawn_keysounds_vst3_load_with_state(track_id, plugin_path, plugin_uid, plugin_name, None)
     }
 
     /// Finished Drum VST3 load result for `generation`, or `None` while the background load runs.
@@ -564,6 +520,7 @@ impl Application {
             self.bump_view_revision();
         }
 
+        self.poll_keysound_vst3_restore();
         if let Some(msg) = try_take_channel(&mut self.async_jobs.keysounds_vst3_load) {
             self.async_jobs.keysounds_vst3_load_result = Some(match msg {
                 Ok(done) => {
@@ -586,6 +543,7 @@ impl Application {
                                 track.instrument.vst3_state_b64 = state;
                             }
                             self.keysound_history.active_track_id = Some(done.track_id);
+                            self.remember_last_vst3_instrument(done.track_id, Some(&done.plugin_name));
                             if self.keysounds.document != before {
                                 self.keysound_history.record(before);
                             } else {
