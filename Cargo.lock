@@ -1143,6 +1143,7 @@ dependencies = [
  "dawsu-keysounding",
  "dawsu-media-pool",
  "dawsu-osu-format",
+ "dawsu-sample-analysis",
  "dawsu-songs",
  "dawsu-sound-sets",
  "dawsu-stems",
@@ -1267,6 +1268,17 @@ dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
  "zip",
+]
+
+[[package]]
+name = "dawsu-sample-analysis"
+version = "1.8.0-alpha.2"
+dependencies = [
+ "dawsu-audio",
+ "dawsu-foundation",
+ "dawsu-test-support",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
