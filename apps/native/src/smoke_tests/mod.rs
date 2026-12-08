@@ -22,6 +22,7 @@ mod lane_scroll_partial;
 mod lane_select;
 mod mapset_volume_lane;
 mod media_browser;
+mod mixer_volume_fx_menu;
 mod overview_listen_sections;
 mod overview_ruler_zoom;
 mod overview_screen;
