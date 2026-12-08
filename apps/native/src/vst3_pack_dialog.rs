@@ -71,15 +71,16 @@ pub fn rows_grid(ui: &mut egui::Ui, rows: &mut [PackRow], can_listen: bool) -> O
             egui::ComboBox::from_id_salt(("vst3-pack-sound", i))
                 .selected_text(shown)
                 .width(130.0)
-                .height(320.0)
                 .show_ui(ui, |ui| {
                     ui.selectable_value(&mut row.target, None, "Skip");
                     for set in SETS {
-                        for hit in HITS {
-                            let target = SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) };
-                            let label = sound_label(&target);
-                            ui.selectable_value(&mut row.target, Some(target), label);
-                        }
+                        ui.horizontal(|ui| {
+                            for hit in HITS {
+                                let target = SampleIdentity::Standard { set, sound: Sound::Hit(hit), index: CustomIndex::new(index) };
+                                let label = sound_label(&target);
+                                ui.selectable_value(&mut row.target, Some(target), label);
+                            }
+                        });
                     }
                 })
                 .response
@@ -111,101 +112,127 @@ pub fn rows_grid(ui: &mut egui::Ui, rows: &mut [PackRow], can_listen: bool) -> O
     listen
 }
 
-/// Draws the dialog while `slot` holds one. Returns a status line for the Sample presets section.
+/// Draws the dialog while `slot` holds one. Called after Drum Map Setup's own modal so it sits on
+/// top and receives clicks. Returns a status line for the Sample presets section.
 pub fn show(ctx: &egui::Context, app: &mut Application, drums: &DrumView, slot: &mut Option<PackDialog>) -> Option<Result<String, String>> {
     let dialog = slot.as_mut()?;
     let running = app.sample_preset_job_running();
     let mut open = true;
     let mut close = false;
     let mut status = None;
-    egui::Window::new("Make hitsound pack from kit").open(&mut open).collapsible(false).resizable(true).show(ctx, |ui| {
-        ui.label(RichText::new("Pick the osu! sound file each instrument becomes. Instruments on the same file are layered into one sound.").size(11.5));
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            ui.label("Preset name");
-            ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(200.0));
-        });
-        ui.add_space(4.0);
-        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
-            if let Some(i) = rows_grid(ui, &mut dialog.rows, app.drum_vst().is_some())
-                && let (Some(vst), Some(note)) = (app.drum_vst(), dialog.rows[i].note)
-            {
-                vst.preview(note, dialog.rows[i].velocity);
-            }
-        });
-        let plan = vst3_pack::plan_pack(&dialog.rows);
-        ui.add_space(4.0);
-        for file in &plan {
-            let layered = if file.names.len() > 1 { " (layered)" } else { "" };
-            ui.label(RichText::new(format!("{}: {}{layered}", file.file_name, file.names.join(" + "))).size(11.0));
-        }
-        ui.label(RichText::new("Each file is normalized to -1 dBFS and cut at 3 s. The mapset is never changed.").size(10.5).weak());
-        if let Some((folder, existing)) = dialog.ask_replace.clone() {
-            ui.separator();
-            ui.label(format!("These files are already in {}:", dawsu_foundation::display_path(&folder)));
-            ui.label(RichText::new(existing.join(", ")).size(11.0));
+    let screen = ctx.content_rect();
+    let width = 560.0f32.min((screen.width() - 32.0).max(420.0));
+    let mut spec = crate::chrome::ModalSpec::new("vst3-pack-maker", "Make hitsound pack from kit", width);
+    spec.max_height = 640.0f32.min((screen.height() - 36.0).max(400.0));
+
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            let p = crate::theme::palette();
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Pick the osu! sound file each instrument becomes. Instruments on the same file are layered into one sound.")
+                        .size(11.5)
+                        .color(p.muted),
+                )
+                .wrap(),
+            );
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.add_enabled(!running, egui::Button::new("Replace all")).clicked() {
-                    dialog.ask_replace = None;
-                    match start(app, dialog, folder, plan.clone(), true) {
-                        Ok(()) => close = true,
-                        Err(e) => dialog.error = Some(e),
-                    }
-                }
-                if ui.button("Cancel").clicked() {
-                    dialog.ask_replace = None;
+                ui.label("Preset name");
+                ui.add(egui::TextEdit::singleline(&mut dialog.name).desired_width(240.0));
+            });
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().id_salt("vst3-pack-rows-scroll").max_height(260.0).auto_shrink([false, true]).show(ui, |ui| {
+                if let Some(i) = rows_grid(ui, &mut dialog.rows, app.drum_vst().is_some())
+                    && let (Some(vst), Some(note)) = (app.drum_vst(), dialog.rows[i].note)
+                {
+                    vst.preview(note, dialog.rows[i].velocity);
                 }
             });
-        }
-        ui.separator();
-        ui.horizontal(|ui| {
-            let ready = !running && !plan.is_empty() && !dialog.name.trim().is_empty();
-            let why = if running {
-                "Wait for the current sample preset job to finish"
-            } else if plan.is_empty() {
-                "Pick an osu! sound for at least one instrument"
-            } else {
-                "Type a preset name first"
-            };
-            let make = ui
-                .add_enabled(ready, egui::Button::new("Make pack…"))
-                .on_hover_text("Render the sounds into a folder you pick and save them as a sample preset")
-                .on_disabled_hover_text(why);
-            if make.clicked()
-                && let Some(folder) = rfd::FileDialog::new().set_title("Folder for the hitsound pack").pick_folder()
-            {
-                let existing = vst3_pack::existing_files(&folder, &plan);
-                if existing.is_empty() {
-                    match start(app, dialog, folder, plan.clone(), false) {
-                        Ok(()) => close = true,
-                        Err(e) => dialog.error = Some(e),
-                    }
-                } else {
-                    dialog.ask_replace = Some((folder, existing));
+            let live_plan = vst3_pack::plan_pack(&dialog.rows);
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().id_salt("vst3-pack-plan-scroll").max_height(110.0).auto_shrink([false, true]).show(ui, |ui| {
+                for file in &live_plan {
+                    let layered = if file.names.len() > 1 { " (layered)" } else { "" };
+                    ui.label(RichText::new(format!("{}: {}{layered}", file.file_name, file.names.join(" + "))).size(11.0));
                 }
-            }
-            let plain = ui.button("Save without sounds").on_hover_text("Save the drum map as it is (it needs the VST3 to play)");
-            if plain.clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .set_title("Save drum map")
-                    .add_filter("Drum maps", &["dawsudrum"])
-                    .set_file_name(format!("{}.dawsudrum", dialog.name.trim()))
-                    .save_file()
-            {
-                match drums.export_active_to_path(app, &path) {
-                    Ok(()) => {
-                        status = Some(Ok(format!("Saved drum map to {}.", dawsu_foundation::display_path(&path))));
-                        close = true;
+            });
+            ui.add_space(4.0);
+            ui.label(RichText::new("Each file is normalized to -1 dBFS and cut at 3 s. The mapset is never changed.").size(10.5).weak());
+            if let Some((folder, existing)) = dialog.ask_replace.clone() {
+                ui.separator();
+                ui.label(format!("These files are already in {}:", dawsu_foundation::display_path(&folder)));
+                ui.add(egui::Label::new(RichText::new(existing.join(", ")).size(11.0)).wrap());
+                ui.horizontal(|ui| {
+                    if ui.add_enabled(!running, egui::Button::new("Replace all")).clicked() {
+                        dialog.ask_replace = None;
+                        match start(app, dialog, folder, live_plan.clone(), true) {
+                            Ok(()) => close = true,
+                            Err(e) => dialog.error = Some(e),
+                        }
                     }
-                    Err(e) => dialog.error = Some(e),
-                }
+                    if ui.button("Keep existing").clicked() {
+                        dialog.ask_replace = None;
+                    }
+                });
             }
-            if ui.button("Cancel").clicked() {
-                close = true;
+            if let Some(error) = &dialog.error {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(error).size(11.0).color(p.error)).wrap());
             }
         });
-        if let Some(error) = &dialog.error {
-            ui.label(RichText::new(error).size(11.0).color(crate::theme::palette().error));
+        m.footer(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let live_plan = vst3_pack::plan_pack(&dialog.rows);
+                let ready = !running && !live_plan.is_empty() && !dialog.name.trim().is_empty();
+                let why = if running {
+                    "Wait for the current sample preset job to finish"
+                } else if live_plan.is_empty() {
+                    "Pick an osu! sound for at least one instrument"
+                } else {
+                    "Type a preset name first"
+                };
+                let make = crate::chrome::primary_button(ui, "Make pack…", ready)
+                    .on_hover_text("Render the sounds into a folder you pick and save them as a sample preset")
+                    .on_disabled_hover_text(why);
+                if make.clicked()
+                    && let Some(folder) = rfd::FileDialog::new().set_title("Folder for the hitsound pack").pick_folder()
+                {
+                    let existing = vst3_pack::existing_files(&folder, &live_plan);
+                    if existing.is_empty() {
+                        match start(app, dialog, folder, live_plan, false) {
+                            Ok(()) => close = true,
+                            Err(e) => dialog.error = Some(e),
+                        }
+                    } else {
+                        dialog.ask_replace = Some((folder, existing));
+                    }
+                }
+                let plain =
+                    crate::chrome::secondary_button(ui, "Save without sounds", true).on_hover_text("Save the drum map as it is (it needs the VST3 to play)");
+                if plain.clicked()
+                    && let Some(path) = rfd::FileDialog::new()
+                        .set_title("Save drum map")
+                        .add_filter("Drum maps", &["dawsudrum"])
+                        .set_file_name(format!("{}.dawsudrum", dialog.name.trim()))
+                        .save_file()
+                {
+                    match drums.export_active_to_path(app, &path) {
+                        Ok(()) => {
+                            status = Some(Ok(format!("Saved drum map to {}.", dawsu_foundation::display_path(&path))));
+                            close = true;
+                        }
+                        Err(e) => dialog.error = Some(e),
+                    }
+                }
+                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            m.close();
         }
     });
     if close || !open {

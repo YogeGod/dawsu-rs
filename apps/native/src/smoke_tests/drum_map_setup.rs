@@ -744,3 +744,49 @@ fn drum_sound_defaults_apply_keeps_a_chosen_row_unless_replace_is_confirmed() {
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
     assert_eq!(kick_lane(&harness).as_deref(), Some("Skin|normal-hitnormal"), "Replace on overwrites it");
 }
+
+/// "Make hitsound pack from kit" must render above Drum Map Setup's modal backdrop so real pointer
+/// clicks reach its controls and Cancel/Escape close only the pack dialog.
+#[test]
+fn vst3_pack_dialog_opens_above_drum_map_setup_and_accepts_clicks() {
+    let scratch = Scratch::new("kittest-vst3-pack-modal-zorder");
+    let mut harness = harness_with_a_drum_vst_kit(&scratch, "dawsu! - Pack ZOrder (Tests) [Test].osu");
+    settle_jobs(&mut harness, "before opening pack dialog");
+
+    harness.get_by_label("Save samples as preset…").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup_ui.presets.pack.is_some(), "pack dialog opens");
+
+    // Real pointer click on Cancel must hit the pack dialog, not Drum Map Setup's backdrop behind it.
+    harness.query_all_by_label("Cancel").last().expect("Cancel button in pack dialog").click();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup_ui.presets.pack.is_none(), "clicking Cancel closes the pack dialog");
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open after cancelling pack dialog");
+
+    // Re-open, change Kick's sound via real pointer click, and close with Escape.
+    harness.get_by_label("Save samples as preset…").click_accesskit();
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup_ui.presets.pack.is_some());
+    harness
+        .query_all_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().as_deref() == Some("drum-hitnormal"))
+        .last()
+        .expect("Kick sound ComboBox in pack dialog")
+        .click();
+    harness.run_steps(2);
+    harness.query_all_by_label("soft-hitclap").last().expect("soft-hitclap option").click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().drum_ui.setup_ui.presets.pack.as_ref().unwrap().rows[0].target,
+        Some(dawsu_foundation::SampleIdentity::Standard {
+            set: dawsu_foundation::SampleSet::Soft,
+            sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Clap),
+            index: dawsu_foundation::CustomIndex::new(1),
+        }),
+        "pointer click changes the pack row's target sound"
+    );
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.setup_ui.presets.pack.is_none(), "Escape closes only the pack dialog");
+    assert!(harness.state().drum_ui.setup, "Drum Map Setup stays open on Escape");
+}

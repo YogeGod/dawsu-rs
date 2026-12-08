@@ -226,9 +226,6 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
         }
     }
 
-    if let Some(status) = vst3_pack_dialog::show(ui.ctx(), app, drums, &mut state.pack) {
-        state.status = Some(status);
-    }
     if running {
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(12.0));
@@ -241,6 +238,13 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
             Err(text) => (text.as_str(), p.error),
         };
         ui.add(egui::Label::new(RichText::new(text).size(11.0).color(color)).wrap());
+    }
+}
+
+/// Draws "Make hitsound pack from kit" above Drum Map Setup's own modal so it sits on top.
+pub fn show_pack_dialog(ctx: &egui::Context, app: &mut Application, drums: &DrumView, state: &mut PresetsUi) {
+    if let Some(status) = vst3_pack_dialog::show(ctx, app, drums, &mut state.pack) {
+        state.status = Some(status);
     }
 }
 
