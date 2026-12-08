@@ -1,11 +1,10 @@
 use crate::document::last_written;
-use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, OpenSource, gain_recovery, keysound_session, original_snapshot, output, pending, project, recovery, sample_watch, sound_sets, sweep, unwritten};
+use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, OpenSource, keysound_session, original_snapshot, recovery, sample_watch, sweep};
 use dawsu_foundation::SampleIdentity;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use super::load;
 
 impl Application {
     pub fn poll(&mut self) {

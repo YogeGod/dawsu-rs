@@ -17,4 +17,6 @@ mod poll;
 mod save;
 mod session;
 
-pub(crate) use load::{left_out_problem, load, problem_description, project_hits, recorded_pending, restore_project_hits};
+#[cfg(test)]
+pub(crate) use load::restore_project_hits;
+pub(crate) use load::{left_out_problem, load, problem_description, project_hits, recorded_pending};

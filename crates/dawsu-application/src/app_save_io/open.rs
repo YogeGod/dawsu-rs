@@ -1,9 +1,11 @@
-use crate::{Application, JobProgress, JobResult, OpenSource, ReloadPreserve, SnapshotPreview, original_snapshot, pending, recovery, refusals, safe_child, sweep};
+use super::{load, recorded_pending};
+use crate::{
+    Application, JobProgress, JobResult, OpenSource, ReloadPreserve, SnapshotPreview, original_snapshot, pending, recovery, refusals, safe_child, sweep,
+};
 use dawsu_audio::AudioEngine;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use super::{load, recorded_pending};
 
 impl Application {
     pub fn request_open(&mut self, path: PathBuf) {

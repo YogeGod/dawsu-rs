@@ -1,9 +1,12 @@
+use super::{left_out_problem, project_hits};
 use crate::document::{PrepareSaveInput, prepare_save};
-use crate::{Application, JobResult, OpenSource, OutputProblem, PendingSave, SampleHealthReport, generate_receipt, keysound_session, output, pending, project, roll_back, sample_checks, sound_sets, unwritten};
+use crate::{
+    Application, JobResult, OpenSource, OutputProblem, PendingSave, SampleHealthReport, generate_receipt, keysound_session, output, project, roll_back,
+    sample_checks,
+};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use super::{left_out_problem, load, project_hits};
 
 impl Application {
     /// The problems of the last check of this revision, then each moment the last Save left out

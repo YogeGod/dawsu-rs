@@ -1,4 +1,7 @@
-use crate::{Document, Loaded, OutputProblem, gain_recovery, lane_name, mixes, output, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path, sound_sets, sweep, unwritten};
+use crate::{
+    Document, Loaded, OutputProblem, gain_recovery, lane_name, mixes, pending, project, recovery, roll_back, safe_child, sample_checks, sample_path,
+    sound_sets, sweep, unwritten,
+};
 use dawsu_audio::AudioClip;
 use dawsu_editor::transport::BookmarkList;
 use dawsu_editor_composer::Composer;
