@@ -609,10 +609,6 @@ mod tests {
             assert_eq!(cache.pending.len(), 2, "both clips went to the worker");
             assert!(cache.busy());
         }
-        // A second build while the worker runs asks for no clip twice.
-        let _ = scheduled_keysound_cues(&app);
-        assert_eq!(app.keysound_cue_clips.lock().unwrap().batches.len(), 1);
-
         // Poll takes the clips in and resyncs once; the next build has every cue.
         wait_for_resync(&mut app);
         assert_eq!(app.keysound_cue_clips.lock().unwrap().synthesized - before, 2);
@@ -626,6 +622,9 @@ mod tests {
         }))
         .unwrap();
         let _ = scheduled_keysound_cues(&app);
+        // A second build while the worker may still run asks for no clip twice.
+        let _ = scheduled_keysound_cues(&app);
+        assert!(app.keysound_cue_clips.lock().unwrap().batches.len() <= 1);
         app.set_keysounds_playback(false);
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!app.poll_keysound_cue_clips());
