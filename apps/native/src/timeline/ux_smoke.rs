@@ -3,12 +3,13 @@
 //! lanes dialog names the lanes and closes on Escape, and the song row says it is loading.
 
 use crate::Native;
-use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, total_hits};
+use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, step_until, total_hits};
 use dawsu_application::lane_selection::LaneClick;
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
+use std::time::Duration;
 
 type H = Harness<'static, Native>;
 
@@ -18,6 +19,11 @@ fn setup(name: &str, size: egui::Vec2) -> (Scratch, H) {
     let mut harness = build_harness_with_size(&scratch, size);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
+    // Two workers outlive the open: the song decode and the original-snapshot copy of the mapset.
+    // When either ends, the view state token changes and the lanes are read again from the
+    // scene. Wait for both, so a slow machine (CI) does not rebuild the lanes in the middle of a
+    // test and drop what the test set on a row.
+    step_until(&mut harness, Duration::from_secs(30), |n| !n.app.is_song_loading() && n.app.has_original_snapshot());
     harness.run_steps(2);
     (scratch, harness)
 }
@@ -77,8 +83,12 @@ fn the_vst_tag_stays_clickable_at_900_px() {
     h.run_steps(2);
     let rect = h.state().view.header_rects.iter().find(|&&(i, _)| i == idx).map(|&(_, r)| r).expect("the header");
     assert!(h.state().app.error().is_none(), "no error before the click");
+    assert_eq!(h.state().lanes.rows[idx].vst, Some(true), "the lanes were not read again since the tag was set");
     // − takes the last 22 px before the 4 px edge; the 26 px tag sits in the 30 px before it.
-    click(&mut h, egui::pos2(rect.right() - 4.0 - 22.0 - 30.0 + 13.0, rect.center().y));
+    let tag_x = rect.right() - 4.0 - 22.0 - 30.0;
+    let slots = super::header_layout::header_slots(rect.left(), rect.right(), &h.state().lanes.rows[idx]);
+    assert_eq!(slots.vst, Some(tag_x), "the painter's layout puts the tag beside −: {slots:?}");
+    click(&mut h, egui::pos2(tag_x + 13.0, rect.center().y));
     // No drum VST3 is loaded in the test, so the bypass toggle answers with its own error: the
     // click reached it.
     assert_eq!(h.state().app.error(), Some("Load a Drum VST3 instrument first."), "a click on the VST tag toggles the bypass");
