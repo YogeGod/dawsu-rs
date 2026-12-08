@@ -297,4 +297,11 @@ fn keysounds_copy_and_cut_put_a_text_line_on_the_system_clipboard() {
     h.input_mut().events.push(egui::Event::Paste(crate::input::CLIPBOARD_TEXT.to_owned()));
     h.run_steps(2);
     assert_eq!(notes(&h), 1, "the text line coming back as Paste pastes the note");
+
+    // Only a picture on the system clipboard (a screenshot): Ctrl+V comes as `PasteImage`, once.
+    h.state_mut().app.seek(5000.0);
+    h.run_steps(1);
+    h.input_mut().events.push(egui::Event::PasteImage(Arc::new(egui::ColorImage::filled([2, 2], egui::Color32::WHITE))));
+    h.run_steps(2);
+    assert_eq!(notes(&h), 2, "Ctrl+V with only a picture on the system clipboard pastes the note once");
 }

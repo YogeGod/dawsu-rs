@@ -742,7 +742,17 @@ impl Native {
             // Copy/Cut of picked notes also puts a short text line on the system clipboard, so the next
             // Ctrl+V in a real window comes back as `Paste` whatever was on the clipboard before.
             let copies = ctx.input(|i| input::copy_or_cut_pressed(&i.events)) && !self.roll.has_active_stroke() && !self.roll.selected_indices().is_empty();
+            // Ctrl+V with only a picture on the system clipboard comes as `PasteImage`: it pastes
+            // the notes from dawsu!'s own clipboard all the same (no text field has the keyboard here).
+            ctx.input_mut(|i| {
+                for e in &mut i.events {
+                    if matches!(e, egui::Event::PasteImage(_)) {
+                        *e = egui::Event::Paste(String::new());
+                    }
+                }
+            });
             keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+            // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
             if copies && !self.roll.clipboard.is_empty() {
                 ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
             }
