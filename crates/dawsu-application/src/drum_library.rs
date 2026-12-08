@@ -34,17 +34,26 @@ pub struct DrumMapListItem {
 #[derive(Default)]
 pub(crate) struct DrumMapLibrary {
     loaded_root: Option<PathBuf>,
+    /// The [`LIBRARY_GENERATION`] the maps were read at.
+    loaded_generation: u64,
     maps: Vec<DrumMap>,
     seq: u64,
 }
 
+/// Bumped when "Apply to all drum maps" writes the library's files, so every cached library
+/// reads them again on its next use.
+static LIBRARY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 impl DrumMapLibrary {
-    /// Lazily loads `<data_root>/drum-maps/*.dawsudrum` once per `data_root` (zero per-frame disk I/O).
+    /// Lazily loads `<data_root>/drum-maps/*.dawsudrum` once per `data_root` (zero per-frame disk
+    /// I/O), and again after "Apply to all drum maps" wrote them.
     pub(crate) fn ensure_loaded(&mut self, data_root: &Path) {
-        if self.loaded_root.as_deref() == Some(data_root) {
+        let generation = LIBRARY_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
+        if self.loaded_root.as_deref() == Some(data_root) && self.loaded_generation == generation {
             return;
         }
         self.loaded_root = Some(data_root.to_path_buf());
+        self.loaded_generation = generation;
         self.maps.clear();
         let dir = library_dir(data_root);
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -617,59 +626,114 @@ impl crate::Application {
         key
     }
 
-    /// Puts each Drum VST3 kit row on its default osu! hitsound lane
-    /// ([`dawsu_hitsounding::drums::DRUM_FAMILY_SOUNDS`]): every row on an old `vst-drum-*`
-    /// lane, and with `include_unassigned` every unassigned row with a note. The notes on an old
-    /// `vst-drum-*` lane move with their row in one Undo step, and the emptied lane is hidden. A
-    /// hitsound another row already plays is never given out. It writes no file.
+    /// Puts each Drum VST3 kit row on its default osu! hitsound lane (the user's drum sound
+    /// defaults over [`dawsu_hitsounding::drums::DRUM_FAMILY_SOUNDS`]): every row on an old
+    /// `vst-drum-*` lane, and with `include_unassigned` every unassigned row with a note. The notes
+    /// on an old `vst-drum-*` lane move with their row in one Undo step, and the emptied lane is
+    /// hidden. A hitsound another row already plays is never given out. It writes no file.
     pub fn move_drum_rows_to_osu_lanes(&mut self, kit: &mut DrumMap, include_unassigned: bool) {
+        self.reroute_drum_rows(kit, "Move drum rows to osu! hitsounds", |row, is_virtual| match row.lane.as_deref() {
+            Some(key) => is_virtual(key),
+            None => include_unassigned && row.midi_note.is_some(),
+        });
+    }
+
+    /// "Apply to all drum maps" on the open difficulty's drum map: puts its rows on the user's
+    /// drum sound defaults, with `replace` every row, else only the rows without a lane or on a
+    /// `vst-drum-*` lane. The notes of a moved row move with it in one Undo step. It writes no
+    /// file. The rows whose lane changed.
+    pub fn apply_drum_sound_defaults(&mut self, kit: &mut DrumMap, replace: bool) -> Vec<usize> {
+        let before: Vec<Option<String>> = kit.rows.iter().map(|r| r.lane.clone()).collect();
+        self.reroute_drum_rows(kit, "Apply drum sound defaults", |row, is_virtual| replace || row.lane.as_deref().is_none_or(is_virtual));
+        (0..kit.rows.len()).filter(|&i| kit.rows[i].lane != before[i]).collect()
+    }
+
+    /// "Apply to all drum maps" on the user's saved drum maps (`<data_root>/drum-maps`): each file
+    /// whose rows change is backed up and written again. The number of maps changed.
+    pub fn apply_drum_sound_defaults_to_library(&mut self, replace: bool) -> Result<usize, String> {
+        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.preferences.drum_sound_defaults);
+        let mut library = DrumMapLibrary::default();
+        library.ensure_loaded(&self.data_root);
+        let backups = BackupPolicy::new(self.data_root.join("backups"), 5);
+        let mut changed = 0;
+        for map in &library.maps {
+            let mut map = map.clone();
+            if dawsu_hitsounding::drums::DrumFamily::apply_sound_defaults(&mut map, replace, &table) == 0 {
+                continue;
+            }
+            let path = library_file(&self.data_root, &map.id)?;
+            let read = fs::read(&path).map_err(|e| format!("Reading drum map {}: {e}", map.name))?;
+            let text = write_dawsudrum(&map).map_err(|e| e.to_string())?;
+            let outcome = safe_write::replace(&path, &read, text.as_bytes(), &backups).map_err(|e| e.to_string());
+            // A file written before an error is new on disk too: every cached library reads again.
+            LIBRARY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            match outcome? {
+                WriteOutcome::Saved { .. } => changed += 1,
+                WriteOutcome::ChangedOnDisk => return Err(format!("The drum map \"{}\" changed while saving. Try again.", map.name)),
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Gives the rows `pick` names their default osu! hitsound lanes and moves their notes in one
+    /// Undo step called `step`. All notes are lifted before any is put down, so two rows that
+    /// swap hitsounds keep their own notes. Emptied `vst-drum-*` lanes are hidden.
+    fn reroute_drum_rows(&mut self, kit: &mut DrumMap, step: &str, pick: impl Fn(&DrumRow, &dyn Fn(&str) -> bool) -> bool) {
         let Some(doc) = self.document.as_ref() else {
             return;
         };
         let lanes = doc.composer.hitsounds().lanes();
-        let identity_of = |key: &str| lanes.iter().find(|lane| dawsu_hitsounding::drums::lane_key(lane) == key).map(|lane| lane.identity.clone());
         let is_virtual = |key: &str| key.strip_prefix("BeatmapFile|").is_some_and(|file| file.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX));
+        let identity_of = |key: &str| {
+            let found = lanes.iter().find(|lane| dawsu_hitsounding::drums::lane_key(lane) == key).map(|lane| lane.identity.clone());
+            found.or_else(|| key.strip_prefix("BeatmapFile|").filter(|_| is_virtual(key)).map(|file| SampleIdentity::File(file.to_string())))
+        };
         let mut taken = HashSet::new();
         let mut moving = Vec::new();
         for (i, row) in kit.rows.iter().enumerate() {
-            match row.lane.as_deref() {
-                Some(key) if is_virtual(key) => moving.push(i),
-                Some(key) => taken.extend(identity_of(key)),
-                None if include_unassigned && row.midi_note.is_some() => moving.push(i),
-                None => {}
+            if pick(row, &is_virtual) {
+                moving.push(i);
+            } else if let Some(key) = row.lane.as_deref() {
+                taken.extend(identity_of(key));
             }
         }
+        let olds: Vec<Option<SampleIdentity>> = moving.iter().map(|&i| kit.rows[i].lane.as_deref().and_then(identity_of)).collect();
         let names: Vec<&str> = moving.iter().map(|&i| kit.rows[i].name.as_str()).collect();
-        let targets = dawsu_hitsounding::drums::default_osu_lanes(&names, &taken);
+        let table = dawsu_hitsounding::drums::DrumFamily::sound_table(&self.preferences.drum_sound_defaults);
+        let targets = dawsu_hitsounding::drums::DrumFamily::osu_lanes_with(&names, &taken, &table);
         let mut moves: Vec<(SampleIdentity, SampleIdentity)> = Vec::new();
-        for (&i, target) in moving.iter().zip(targets) {
-            let old = kit.rows[i].lane.as_deref().and_then(|key| key.strip_prefix("BeatmapFile|")).map(|file| SampleIdentity::File(file.to_string()));
+        for ((&i, target), old) in moving.iter().zip(targets).zip(olds) {
             let Some(key) = self.ensure_drum_target_lane(&target) else { continue };
             kit.rows[i].lane = Some(key);
-            moves.extend(old.map(|old| (old, target)));
+            moves.extend(old.filter(|old| *old != target).map(|old| (old, target)));
         }
         let Some(doc) = self.document.as_mut() else {
             return;
         };
         let composer = &mut doc.composer;
         let has_hits = |hits: &dawsu_hitsounding::Hitsounds, lane: &SampleIdentity| hits.moments().iter().any(|m| m.has_hit(lane));
+        let virtual_lane = |lane: &SampleIdentity| matches!(lane, SampleIdentity::File(name) if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX));
         if moves.iter().any(|(old, _)| has_hits(composer.hitsounds(), old)) {
-            composer.history.begin("Move drum rows to osu! hitsounds");
+            composer.history.begin(step);
             let _ = composer.history.edit(true, |hits| {
-                for (old, new) in &moves {
-                    for at in 0..hits.moments().len() {
-                        let moment = dawsu_hitsounding::MomentId(at);
-                        if !hits.moment(moment).has_hit(old) {
-                            continue;
-                        }
-                        let volume = hits.moment(moment).hit_volume(old);
-                        let color = hits.hit_color(moment, old).map(str::to_owned);
+                for at in 0..hits.moments().len() {
+                    let moment = dawsu_hitsounding::MomentId(at);
+                    let lifted: Vec<_> = moves
+                        .iter()
+                        .filter(|(old, _)| hits.moment(moment).has_hit(old))
+                        .map(|(old, new)| (old.clone(), new.clone(), hits.moment(moment).hit_volume(old), hits.hit_color(moment, old).map(str::to_owned)))
+                        .collect();
+                    for (old, ..) in &lifted {
                         hits.remove_hit(moment, old);
-                        if !hits.moment(moment).has_hit(new) {
-                            hits.add_hit_with_volume_and_color(moment, new.clone(), volume, color.as_deref());
+                    }
+                    for (_, new, volume, color) in lifted {
+                        if !hits.moment(moment).has_hit(&new) {
+                            hits.add_hit_with_volume_and_color(moment, new, volume, color.as_deref());
                         }
                     }
-                    // Hidden in the same Undo step, so Undo shows the lane with its notes again.
+                }
+                // Hidden in the same Undo step, so Undo shows the lane with its notes again.
+                for (old, _) in moves.iter().filter(|(old, _)| virtual_lane(old)) {
                     hits.set_lane_hidden(old, true);
                 }
                 Ok::<_, std::convert::Infallible>(())
@@ -681,7 +745,7 @@ impl crate::Application {
         let empty: Vec<SampleIdentity> = hits
             .lanes()
             .iter()
-            .filter(|lane| matches!(&lane.identity, SampleIdentity::File(name) if name.starts_with(crate::app_drum_vst::VST_DRUM_LANE_PREFIX)))
+            .filter(|lane| virtual_lane(&lane.identity))
             .filter(|lane| !hits.is_lane_hidden(&lane.identity) && !has_hits(hits, &lane.identity))
             .map(|lane| lane.identity.clone())
             .collect();
@@ -843,6 +907,114 @@ mod osu_target_tests {
                 "{kit_name}: every row on an osu! hitsound"
             );
         }
+    }
+
+    fn std_lane(set: SampleSet, sound: Hitsound) -> SampleIdentity {
+        SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
+    }
+
+    fn row_lane(drums: &DrumView, app: &Application, name: &str) -> Option<String> {
+        drums.build_view(app, true).unwrap().drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case(name)).and_then(|r| r.lane_key.clone())
+    }
+
+    /// R-DRUM-DEFAULTS-SETUP acceptance 1: a changed Kick default is what Rebuild from instrument
+    /// gives the Kick row.
+    #[test]
+    fn rebuild_from_instrument_takes_the_users_kick_default() {
+        let scratch = Scratch::new("drum-defaults-rebuild");
+        let (mut app, mut drums, hs, _) = vst_kit(&scratch);
+        assert_eq!(row_lane(&drums, &app, "Kick").as_deref(), Some("Skin|drum-hitnormal"));
+        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        drums.build_from_instrument(&mut app, &hs, Some("GGD P5"), false, Some(true), false).unwrap();
+        assert_eq!(row_lane(&drums, &app, "Kick").as_deref(), Some("Skin|normal-hitnormal"));
+        assert_eq!(row_lane(&drums, &app, "Snare").as_deref(), Some("Skin|soft-hitclap"), "other rows keep the owner's table");
+    }
+
+    /// Puts one note on `lane` at `ms`.
+    fn note(app: &mut Application, lane: &SampleIdentity, ms: f64) {
+        let doc = app.document.as_mut().unwrap();
+        doc.composer.history.update_external(|hits| {
+            hits.ensure_virtual_lane(lane);
+            let moment = hits.add_moment(dawsu_foundation::SongTime::from_ms(ms), 60);
+            hits.add_hit_with_volume(moment, lane.clone(), 60);
+        });
+    }
+
+    fn lanes_at(app: &Application, ms: f64) -> Vec<SampleIdentity> {
+        let hits = app.document().unwrap().composer.hitsounds();
+        hits.moments().iter().find(|m| (m.time().ms() - ms).abs() < 1.0).map(|m| m.hits().cloned().collect()).unwrap_or_default()
+    }
+
+    /// R-DRUM-DEFAULTS-SETUP acceptance 2 on the open difficulty: Replace off keeps a row the user
+    /// chose; Replace on overwrites it and moves its notes in one Undo step. Two rows that swap
+    /// hitsounds keep their own notes.
+    #[test]
+    fn apply_keeps_a_chosen_row_unless_replace_is_on_and_notes_move_with_rows() {
+        let scratch = Scratch::new("drum-defaults-apply");
+        let (mut app, mut drums, hs, kick) = vst_kit(&scratch);
+        let snare = drums.build_view(&app, true).unwrap().drum_view.rows.iter().find(|r| r.name.eq_ignore_ascii_case("snare")).unwrap().index;
+        // The user swaps the Kick and the Snare.
+        let (clap, hitnormal) = (std_lane(SampleSet::Soft, Hitsound::Clap), drum_hitnormal());
+        for (row, lane) in [(kick, &clap), (snare, &hitnormal)] {
+            let key = app.ensure_drum_target_lane(lane).unwrap();
+            drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::AssignRow { row_index: row, lane_key: Some(key) }).unwrap();
+        }
+        note(&mut app, &clap, 1000.0);
+        note(&mut app, &hitnormal, 1500.0);
+
+        let mut kit = drums.active_map(&app).unwrap().clone();
+        assert!(app.apply_drum_sound_defaults(&mut kit, false).is_empty(), "Replace off keeps the user's rows");
+        assert_eq!(lanes_at(&app, 1000.0), [clap.clone()]);
+
+        let before = app.document().unwrap().composer.history.position();
+        let changed = app.apply_drum_sound_defaults(&mut kit, true);
+        assert!(changed.contains(&kick) && changed.contains(&snare), "Replace on overwrites them: {changed:?}");
+        assert_eq!(kit.rows[kick].lane.as_deref(), Some("Skin|drum-hitnormal"));
+        assert_eq!(kit.rows[snare].lane.as_deref(), Some("Skin|soft-hitclap"));
+        assert_eq!(lanes_at(&app, 1000.0), [hitnormal.clone()], "the Kick's note moved with it");
+        assert_eq!(lanes_at(&app, 1500.0), [clap.clone()], "the Snare's note moved with it");
+        assert_eq!(app.document().unwrap().composer.history.position(), before + 1, "one Undo step");
+        assert!(app.document.as_mut().unwrap().composer.history.undo());
+        assert_eq!(lanes_at(&app, 1000.0), [clap], "Undo puts the notes back");
+    }
+
+    /// R-DRUM-DEFAULTS-SETUP acceptance 2 on a saved drum map: the file is written (with a backup),
+    /// and the cached library reads it again.
+    #[test]
+    fn apply_to_saved_drum_maps_keeps_or_replaces_chosen_rows() {
+        use dawsu_hitsounding::drums::{DrumMap, DrumRow, read_dawsudrum};
+        let scratch = Scratch::new("drum-defaults-library");
+        let (mut app, mut drums, hs, _) = vst_kit(&scratch);
+        let row = |name: &str, lane: Option<&str>| DrumRow {
+            id: format!("d1000000-0000-4000-8000-00000000000{}", name.len()),
+            name: name.into(),
+            lane: lane.map(str::to_string),
+            slot: None,
+            midi_note: Some(36),
+            choke_group: None,
+            input_note: None,
+            midi_channel: None,
+            snap_divisor: None,
+            muted: false,
+        };
+        let id = "d1000000-0000-4000-8000-0000000000aa";
+        let map = DrumMap { id: id.into(), name: "Mine".into(), rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None)], audio: Vec::new() };
+        super::DrumMapLibrary::default().save_map(app.data_root(), &map).unwrap();
+        // Saved past the drum view's cached library, as another window's save would be.
+        super::LIBRARY_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SelectMap { id: id.into() }).unwrap();
+        let file = app.data_root().join("drum-maps").join(format!("{id}.dawsudrum"));
+        let saved = || read_dawsudrum(&std::fs::read_to_string(&file).unwrap()).unwrap().rows.into_iter().map(|r| r.lane).collect::<Vec<_>>();
+
+        assert_eq!(app.apply_drum_sound_defaults_to_library(false), Ok(1));
+        assert_eq!(saved(), [Some("Skin|soft-hitwhistle".to_string()), Some("Skin|soft-hitclap".to_string())], "Replace off keeps the Kick");
+        assert!(std::fs::read_dir(app.data_root().join("backups")).is_ok_and(|mut d| d.next().is_some()), "a backup first");
+        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        assert_eq!(app.apply_drum_sound_defaults_to_library(true), Ok(1));
+        assert_eq!(saved()[0].as_deref(), Some("Skin|normal-hitnormal"), "Replace on overwrites it");
+        // Selecting the map again reads the new file, not the cached rows.
+        drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SelectMap { id: id.into() }).unwrap();
+        assert_eq!(row_lane(&drums, &app, "Kick").as_deref(), Some("Skin|normal-hitnormal"));
     }
 
     #[test]

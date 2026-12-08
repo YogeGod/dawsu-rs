@@ -285,6 +285,146 @@ pub fn drum_family(name: &str) -> DrumFamily {
     }
 }
 
+/// One drum sound of the "Drum sound defaults" window: a family slot (always a sound) or a named
+/// piece that has no sound of its own until the user pins one (`default` is `None`, "Automatic").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DrumSoundDefault {
+    /// The key the user's choice is stored under in preferences.
+    pub id: &'static str,
+    pub label: &'static str,
+    pub family: DrumFamily,
+    /// The slot of [`DRUM_FAMILY_SOUNDS`] it stands for; `None` for a piece that can be pinned.
+    pub slot: Option<usize>,
+    pub default: Option<(SampleSet, Hitsound)>,
+}
+
+const fn sound(id: &'static str, label: &'static str, family: DrumFamily, slot: usize) -> DrumSoundDefault {
+    let mut i = 0;
+    while DRUM_FAMILY_SOUNDS[i].0 as u8 != family as u8 {
+        i += 1;
+    }
+    DrumSoundDefault { id, label, family, slot: Some(slot), default: Some(DRUM_FAMILY_SOUNDS[i].1[slot]) }
+}
+
+const fn pinnable(id: &'static str, label: &'static str, family: DrumFamily) -> DrumSoundDefault {
+    DrumSoundDefault { id, label, family, slot: None, default: None }
+}
+
+/// Every drum sound the user can set a default osu! hitsound for, in window order. The slots
+/// take their sound from [`DRUM_FAMILY_SOUNDS`], so the owner's table stays in one place.
+pub const DRUM_SOUND_DEFAULTS: [DrumSoundDefault; 18] = [
+    sound("kick", "Kick", DrumFamily::Kick, 0),
+    sound("snare", "Snare", DrumFamily::Snare, 0),
+    sound("tom", "Tom", DrumFamily::Tom, 0),
+    sound("floor-tom", "Floor Tom", DrumFamily::Tom, 1),
+    sound("hi-hat", "Hi-Hat (open)", DrumFamily::HiHat, 0),
+    sound("closed-hi-hat", "Closed Hi-Hat", DrumFamily::HiHat, 1),
+    pinnable("pedal-hi-hat", "Pedal Hi-Hat", DrumFamily::HiHat),
+    sound("crash", "Crash", DrumFamily::Cymbal, 0),
+    sound("crash-2", "Crash 2", DrumFamily::Cymbal, 1),
+    pinnable("ride", "Ride", DrumFamily::Cymbal),
+    pinnable("ride-bell", "Ride Bell", DrumFamily::Cymbal),
+    pinnable("china", "China", DrumFamily::Cymbal),
+    pinnable("splash", "Splash", DrumFamily::Cymbal),
+    pinnable("cowbell", "Cowbell", DrumFamily::Other),
+    sound("percussion", "Percussion", DrumFamily::Other, 0),
+    sound("percussion-2", "Percussion 2", DrumFamily::Other, 1),
+    sound("percussion-3", "Percussion 3", DrumFamily::Other, 2),
+    sound("percussion-4", "Percussion 4", DrumFamily::Other, 3),
+];
+
+/// The value stored for a pinnable sound that follows the family rule.
+pub const AUTOMATIC: &str = "auto";
+
+/// The twelve osu! hitsounds a default can be: each sampleset's hitnormal, hitwhistle, hitfinish
+/// and hitclap.
+pub const OSU_DRUM_SOUNDS: [(SampleSet, Hitsound); 12] = {
+    let sets = [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum];
+    let sounds = [Hitsound::Normal, Hitsound::Whistle, Hitsound::Finish, Hitsound::Clap];
+    let mut out = [(SampleSet::Normal, Hitsound::Normal); 12];
+    let mut i = 0;
+    while i < 12 {
+        out[i] = (sets[i / 4], sounds[i % 4]);
+        i += 1;
+    }
+    out
+};
+
+/// `drum-hitnormal`, the name of an osu! hitsound on custom index 0.
+pub fn osu_sound_name((set, sound): (SampleSet, Hitsound)) -> String {
+    format!("{}-{}", crate::rules::set_word(set), crate::rules::sound_word(Sound::Hit(sound)))
+}
+
+/// Reads [`osu_sound_name`] back; `None` for any other text.
+pub fn parse_osu_sound(name: &str) -> Option<(SampleSet, Hitsound)> {
+    OSU_DRUM_SOUNDS.into_iter().find(|&s| osu_sound_name(s) == name)
+}
+
+/// The user's drum sound defaults: the built-in table with the user's choices (sound id to
+/// [`osu_sound_name`], or [`AUTOMATIC`] for a pinnable sound) laid over it. An unknown id or
+/// value is ignored, so an old or edited preferences file never breaks a drum map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrumSoundTable {
+    sounds: [Option<(SampleSet, Hitsound)>; DRUM_SOUND_DEFAULTS.len()],
+}
+
+impl Default for DrumSoundTable {
+    fn default() -> Self {
+        Self { sounds: DRUM_SOUND_DEFAULTS.map(|d| d.default) }
+    }
+}
+
+impl DrumSoundTable {
+    pub fn with_choices(choices: &std::collections::BTreeMap<String, String>) -> Self {
+        let mut table = Self::default();
+        for (i, entry) in DRUM_SOUND_DEFAULTS.iter().enumerate() {
+            match choices.get(entry.id).map(String::as_str) {
+                Some(AUTOMATIC) if entry.slot.is_none() => table.sounds[i] = None,
+                Some(name) => table.sounds[i] = parse_osu_sound(name).or(table.sounds[i]),
+                None => {}
+            }
+        }
+        table
+    }
+
+    /// The sound `id` gets, `None` for an automatic pinnable sound (or an unknown id).
+    pub fn sound(&self, id: &str) -> Option<(SampleSet, Hitsound)> {
+        DRUM_SOUND_DEFAULTS.iter().position(|d| d.id == id).and_then(|i| self.sounds[i])
+    }
+
+    /// The family's slots in order, with the user's sounds.
+    fn slots(&self, family: DrumFamily) -> Vec<(SampleSet, Hitsound)> {
+        let mut slots: Vec<(usize, (SampleSet, Hitsound))> = DRUM_SOUND_DEFAULTS
+            .iter()
+            .zip(self.sounds)
+            .filter(|(d, _)| d.family == family)
+            .filter_map(|(d, s)| Some((d.slot?, s?)))
+            .collect();
+        slots.sort_by_key(|(slot, _)| *slot);
+        slots.into_iter().map(|(_, s)| s).collect()
+    }
+}
+
+/// Is `id` one of [`DRUM_SOUND_DEFAULTS`], and may it take `value`?
+pub fn is_valid_drum_sound_choice(id: &str, value: &str) -> bool {
+    DRUM_SOUND_DEFAULTS.iter().any(|d| d.id == id && (parse_osu_sound(value).is_some() || (value == AUTOMATIC && d.slot.is_none())))
+}
+
+/// The pinnable sound a row's name names ("Pedal", "Ride Bell", "China", …), if any.
+fn pinnable_sound(family: DrumFamily, name: &str) -> Option<usize> {
+    let lower = name.to_ascii_lowercase();
+    let id = match family {
+        DrumFamily::HiHat if lower.contains("pedal") => "pedal-hi-hat",
+        DrumFamily::Cymbal if lower.contains("bell") => "ride-bell",
+        DrumFamily::Cymbal if lower.contains("ride") => "ride",
+        DrumFamily::Cymbal if lower.contains("china") => "china",
+        DrumFamily::Cymbal if lower.contains("splash") => "splash",
+        DrumFamily::Other if lower.contains("cowbell") => "cowbell",
+        _ => return None,
+    };
+    DRUM_SOUND_DEFAULTS.iter().position(|d| d.id == id)
+}
+
 /// The slot (into the family's [`DRUM_FAMILY_SOUNDS`]) a row asks for on custom index 0, if any.
 /// `first_tom`/`last_tom` say where the row stands among the kit's toms.
 fn preferred_slot(family: DrumFamily, name: &str, first_tom: bool, last_tom: bool) -> Option<usize> {
@@ -308,15 +448,29 @@ fn preferred_slot(family: DrumFamily, name: &str, first_tom: bool, last_tom: boo
 /// free on index 0, else go round the family's slots on custom index 2, 3, …. A hitsound in
 /// `taken` (another row's) is never given out.
 pub fn default_osu_lanes(names: &[&str], taken: &std::collections::HashSet<SampleIdentity>) -> Vec<SampleIdentity> {
+    default_osu_lanes_with(names, taken, &DrumSoundTable::default())
+}
+
+/// [`default_osu_lanes`] with the user's drum sound defaults: the family slots take the table's
+/// sounds, and a pinned piece (Ride, China, …) asks for its own sound on custom index 0 after the
+/// slots have been given out, and goes round it first when that is taken.
+pub fn default_osu_lanes_with(names: &[&str], taken: &std::collections::HashSet<SampleIdentity>, table: &DrumSoundTable) -> Vec<SampleIdentity> {
     let target = |(set, sound): (SampleSet, Hitsound), index: u32| SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
     let families: Vec<DrumFamily> = names.iter().map(|n| drum_family(n)).collect();
     let toms: Vec<usize> = (0..names.len()).filter(|&i| families[i] == DrumFamily::Tom).collect();
+    let pins: Vec<Option<(SampleSet, Hitsound)>> = names.iter().zip(&families).map(|(n, &f)| pinnable_sound(f, n).and_then(|p| table.sounds[p])).collect();
     let mut used = taken.clone();
     let mut out: Vec<Option<SampleIdentity>> = vec![None; names.len()];
     for (i, name) in names.iter().enumerate() {
-        let slots = DRUM_FAMILY_SOUNDS.iter().find(|(f, _)| *f == families[i]).map_or(&[][..], |(_, s)| *s);
+        let slots = table.slots(families[i]);
         let wanted = preferred_slot(families[i], name, toms.first() == Some(&i), toms.last() == Some(&i));
         if let Some(lane) = wanted.and_then(|slot| slots.get(slot)).map(|&s| target(s, 0)).filter(|lane| !used.contains(lane)) {
+            used.insert(lane.clone());
+            out[i] = Some(lane);
+        }
+    }
+    for i in 0..names.len() {
+        if let Some(lane) = pins[i].filter(|_| out[i].is_none()).map(|s| target(s, 0)).filter(|lane| !used.contains(lane)) {
             used.insert(lane.clone());
             out[i] = Some(lane);
         }
@@ -325,7 +479,7 @@ pub fn default_osu_lanes(names: &[&str], taken: &std::collections::HashSet<Sampl
         if out[i].is_some() {
             continue;
         }
-        let slots = DRUM_FAMILY_SOUNDS.iter().find(|(f, _)| *f == families[i]).map_or(&[][..], |(_, s)| *s);
+        let slots: Vec<(SampleSet, Hitsound)> = pins[i].into_iter().chain(table.slots(families[i])).collect();
         let lane = std::iter::once(0)
             .chain(2..)
             .flat_map(|index| slots.iter().map(move |&s| target(s, index)))
@@ -335,6 +489,81 @@ pub fn default_osu_lanes(names: &[&str], taken: &std::collections::HashSet<Sampl
         out[i] = Some(lane);
     }
     out.into_iter().map(|lane| lane.expect("every row got a lane")).collect()
+}
+
+/// The osu! hitsound a drum-map row's lane key names (`Skin|drum-hitnormal`, `Skin|soft-hitclap2`,
+/// `BeatmapFile|normal-hitfinish3.wav`), if it names one.
+pub fn osu_lane_of_key(key: &str) -> Option<SampleIdentity> {
+    if let Some(file) = key.strip_prefix("BeatmapFile|") {
+        return crate::rules::read_sample_file_name(file).filter(|id| matches!(id, SampleIdentity::Standard { sound: Sound::Hit(_), .. }));
+    }
+    let name = key.strip_prefix("Skin|")?;
+    let digits = name.trim_start_matches(|c: char| !c.is_ascii_digit());
+    let (set, sound) = parse_osu_sound(&name[..name.len() - digits.len()])?;
+    let index = if digits.is_empty() { 0 } else { digits.parse().ok()? };
+    Some(SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) })
+}
+
+/// The lane key a saved drum map row gets for `lane` (`Skin|drum-hitnormal`, `Skin|soft-hitclap2`),
+/// the same key a fresh difficulty gives its osu! hitsound lane.
+fn osu_lane_key(lane: &SampleIdentity) -> Option<String> {
+    let SampleIdentity::Standard { set, sound: Sound::Hit(sound), index } = lane else { return None };
+    let suffix = if index.get() == 0 { String::new() } else { index.get().to_string() };
+    Some(format!("Skin|{}{suffix}", osu_sound_name((*set, *sound))))
+}
+
+/// Puts the rows of a saved drum map (no difficulty, no notes) on the user's default osu!
+/// hitsounds: with `replace` every row, else only the rows without an osu! hitsound (no lane, a
+/// `vst-drum-*` lane, or a lane that names no osu! hitsound is kept: only a missing or
+/// `vst-drum-*` lane counts as unassigned). The number of rows whose lane changed.
+pub fn apply_drum_sound_defaults(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
+    let is_virtual = |key: &str| key.strip_prefix("BeatmapFile|").is_some_and(|file| file.starts_with("vst-drum-"));
+    let moving: Vec<usize> = (0..map.rows.len()).filter(|&i| replace || map.rows[i].lane.as_deref().is_none_or(is_virtual)).collect();
+    let taken: std::collections::HashSet<SampleIdentity> =
+        map.rows.iter().enumerate().filter(|(i, _)| !moving.contains(i)).filter_map(|(_, row)| row.lane.as_deref().and_then(osu_lane_of_key)).collect();
+    let names: Vec<&str> = moving.iter().map(|&i| map.rows[i].name.as_str()).collect();
+    let lanes = default_osu_lanes_with(&names, &taken, table);
+    let mut changed = 0;
+    for (&i, lane) in moving.iter().zip(&lanes) {
+        let key = osu_lane_key(lane);
+        if key.is_some() && map.rows[i].lane != key {
+            map.rows[i].lane = key;
+            changed += 1;
+        }
+    }
+    changed
+}
+
+/// The drum sound defaults API, reached through the re-exported [`DrumFamily`] (`drums.rs`
+/// re-exports a fixed list).
+impl DrumFamily {
+    /// [`DRUM_SOUND_DEFAULTS`].
+    pub const SOUND_DEFAULTS: &'static [DrumSoundDefault] = &DRUM_SOUND_DEFAULTS;
+    /// [`OSU_DRUM_SOUNDS`].
+    pub const OSU_SOUNDS: &'static [(SampleSet, Hitsound)] = &OSU_DRUM_SOUNDS;
+    /// [`AUTOMATIC`].
+    pub const AUTOMATIC: &'static str = AUTOMATIC;
+
+    /// [`DrumSoundTable::with_choices`].
+    pub fn sound_table(choices: &std::collections::BTreeMap<String, String>) -> DrumSoundTable {
+        DrumSoundTable::with_choices(choices)
+    }
+    /// [`osu_sound_name`].
+    pub fn osu_sound_name(sound: (SampleSet, Hitsound)) -> String {
+        osu_sound_name(sound)
+    }
+    /// [`is_valid_drum_sound_choice`].
+    pub fn is_valid_sound_choice(id: &str, value: &str) -> bool {
+        is_valid_drum_sound_choice(id, value)
+    }
+    /// [`default_osu_lanes_with`].
+    pub fn osu_lanes_with(names: &[&str], taken: &std::collections::HashSet<SampleIdentity>, table: &DrumSoundTable) -> Vec<SampleIdentity> {
+        default_osu_lanes_with(names, taken, table)
+    }
+    /// [`apply_drum_sound_defaults`].
+    pub fn apply_sound_defaults(map: &mut crate::drums::DrumMap, replace: bool, table: &DrumSoundTable) -> usize {
+        apply_drum_sound_defaults(map, replace, table)
+    }
 }
 
 /// Selects the closest bundled drum kit articulation table for a VST3 plugin name.
@@ -387,6 +616,68 @@ mod tests {
         // A hitsound another row plays is never given out.
         let taken = HashSet::from([lane(Drum, n, 0)]);
         assert_eq!(default_osu_lanes(&["Kick"], &taken), [lane(Drum, n, 2)]);
+    }
+
+    fn choices(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+        pairs.iter().map(|(k, v)| ((*k).to_string(), (*v).to_string())).collect()
+    }
+
+    #[test]
+    fn the_users_defaults_change_what_rows_get() {
+        let names = ["Kick", "Snare", "Ride", "China"];
+        let table = DrumSoundTable::with_choices(&choices(&[("kick", "normal-hitnormal"), ("ride", "drum-hitwhistle")]));
+        let got = default_osu_lanes_with(&names, &HashSet::new(), &table);
+        assert_eq!(got[0], lane(SampleSet::Normal, Hitsound::Normal, 0), "the Kick takes the user's sound");
+        assert_eq!(got[1], lane(SampleSet::Soft, Hitsound::Clap, 0), "the Snare keeps the owner's sound");
+        assert_eq!(got[2], lane(SampleSet::Drum, Hitsound::Whistle, 0), "a pinned Ride takes its own sound");
+        assert_eq!(got[3], lane(SampleSet::Soft, Hitsound::Finish, 0), "an automatic China follows the cymbal slots");
+        // Unknown ids and values change nothing; a family slot cannot be automatic.
+        let junk = DrumSoundTable::with_choices(&choices(&[("kick", AUTOMATIC), ("nope", "drum-hitclap"), ("snare", "drum-sliderslide")]));
+        assert_eq!(junk, DrumSoundTable::default());
+        assert!(is_valid_drum_sound_choice("ride", AUTOMATIC) && !is_valid_drum_sound_choice("kick", AUTOMATIC));
+        assert_eq!(junk.sound("kick"), Some((SampleSet::Drum, Hitsound::Normal)));
+        // The built-in table is the owner's table.
+        let names = ["Kick", "Snare", "Tom 1", "Tom 2", "Hi-Hat", "Closed Hi-Hat", "Crash", "Crash 2", "Ride", "Cowbell"];
+        assert_eq!(default_osu_lanes_with(&names, &HashSet::new(), &DrumSoundTable::default()), default_osu_lanes(&names, &HashSet::new()));
+    }
+
+    fn row(name: &str, lane: Option<&str>) -> crate::drums::DrumRow {
+        crate::drums::DrumRow {
+            id: format!("id-{name}"),
+            name: name.into(),
+            lane: lane.map(str::to_string),
+            slot: None,
+            midi_note: Some(36),
+            choke_group: None,
+            input_note: None,
+            midi_channel: None,
+            snap_divisor: None,
+            muted: false,
+        }
+    }
+
+    #[test]
+    fn apply_keeps_chosen_rows_unless_replace_is_on() {
+        let table = DrumSoundTable::with_choices(&choices(&[("kick", "normal-hitnormal")]));
+        let map = crate::drums::DrumMap {
+            id: "m".into(),
+            name: "Saved".into(),
+            rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None), row("Tom 1", Some("BeatmapFile|vst-drum-033-tom.wav"))],
+            audio: Vec::new(),
+        };
+        let mut off = map.clone();
+        assert_eq!(apply_drum_sound_defaults(&mut off, false, &table), 2);
+        let lanes = |m: &crate::drums::DrumMap| m.rows.iter().map(|r| r.lane.clone().unwrap_or_default()).collect::<Vec<_>>();
+        assert_eq!(lanes(&off), ["Skin|soft-hitwhistle", "Skin|soft-hitclap", "Skin|drum-hitclap"], "the user's Kick row is kept");
+        let mut on = map;
+        assert_eq!(apply_drum_sound_defaults(&mut on, true, &table), 3);
+        assert_eq!(lanes(&on), ["Skin|normal-hitnormal", "Skin|soft-hitclap", "Skin|drum-hitclap"], "Replace overwrites it");
+        // A kept row's hitsound is never given out again.
+        let mut kept = crate::drums::DrumMap { rows: vec![row("Snare", Some("Skin|normal-hitnormal")), row("Kick", None)], ..on };
+        apply_drum_sound_defaults(&mut kept, false, &table);
+        assert_eq!(kept.rows[1].lane.as_deref(), Some("Skin|normal-hitnormal2"));
+        assert_eq!(osu_lane_of_key("BeatmapFile|soft-hitclap3.wav"), Some(lane(SampleSet::Soft, Hitsound::Clap, 3)));
+        assert_eq!(osu_lane_of_key("BeatmapFile|kick.wav"), None);
     }
 
     #[test]

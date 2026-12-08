@@ -116,6 +116,11 @@ pub struct Preferences {
     /// track without an instrument offers it as "Load last instrument"; it never loads by itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_vst3_instrument: Option<LastVst3Instrument>,
+    /// The user's drum sound defaults (Drum Map Setup's "Drum sound defaults" window): a drum
+    /// sound id to its osu! hitsound (`drum-hitnormal`) or `auto`. Only the user's changes are
+    /// kept; an empty map is the dawsu! defaults.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub drum_sound_defaults: std::collections::BTreeMap<String, String>,
 }
 
 /// A keysound VST3 instrument remembered across maps and restarts.
@@ -187,6 +192,7 @@ impl Preferences {
         self.autosave_interval_secs = normalize_autosave_interval_secs(self.autosave_interval_secs);
         self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
         self.custom_media_folders = crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
+        self.drum_sound_defaults.retain(|id, value| dawsu_hitsounding::drums::DrumFamily::is_valid_sound_choice(id, value));
     }
 }
 
@@ -242,6 +248,7 @@ impl Default for Preferences {
             vst3_always_on_top: false,
             open_mapset_in_overview: true,
             last_vst3_instrument: None,
+            drum_sound_defaults: Default::default(),
         }
     }
 }
@@ -285,6 +292,35 @@ impl crate::Application {
         }
         self.preferences.compact_toolbar = compact;
         self.bump_view_revision();
+        self.save_preferences();
+    }
+
+    /// The user's drum sound defaults as stored (only the changed sounds).
+    pub fn drum_sound_choices(&self) -> &std::collections::BTreeMap<String, String> {
+        &self.preferences.drum_sound_defaults
+    }
+
+    /// Sets the default osu! hitsound of drum sound `id` (`drum-hitnormal`, or `auto` for a
+    /// pinnable sound) and saves preferences. A value equal to the dawsu! default is not stored;
+    /// an invalid one is refused.
+    pub fn set_drum_sound_default(&mut self, id: &str, value: &str) -> Result<(), String> {
+        use dawsu_hitsounding::drums::DrumFamily;
+        if !DrumFamily::is_valid_sound_choice(id, value) {
+            return Err(format!("\"{value}\" is not a drum sound default for {id}."));
+        }
+        let built_in = DrumFamily::SOUND_DEFAULTS.iter().find(|d| d.id == id).and_then(|d| d.default).map_or_else(|| DrumFamily::AUTOMATIC.to_string(), DrumFamily::osu_sound_name);
+        if value == built_in {
+            self.preferences.drum_sound_defaults.remove(id);
+        } else {
+            self.preferences.drum_sound_defaults.insert(id.to_string(), value.to_string());
+        }
+        self.save_preferences();
+        Ok(())
+    }
+
+    /// "Reset to dawsu! defaults": forgets every drum sound default the user set.
+    pub fn reset_drum_sound_defaults(&mut self) {
+        self.preferences.drum_sound_defaults.clear();
         self.save_preferences();
     }
 }
@@ -398,6 +434,32 @@ mod tests {
         assert!(prefs.show_inspector, "Inspector stays open by default");
         let saved: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
         assert!(saved.show_browser, "a saved open Side Panel stays open");
+    }
+
+    /// R-DRUM-DEFAULTS-SETUP: the drum sound defaults survive a restart; only changes are stored,
+    /// and a bad value in the file is dropped on load.
+    #[test]
+    fn drum_sound_defaults_survive_a_restart() {
+        let scratch = Scratch::new("prefs-drum-sound-defaults");
+        let root = scratch.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        app.set_drum_sound_default("kick", "normal-hitnormal").unwrap();
+        app.set_drum_sound_default("ride", "drum-hitwhistle").unwrap();
+        app.set_drum_sound_default("snare", "soft-hitclap").unwrap();
+        assert!(app.set_drum_sound_default("kick", "auto").is_err(), "a family slot is never automatic");
+        drop(app);
+        let app = crate::Application::headless_persistent(root.clone());
+        let want: std::collections::BTreeMap<String, String> =
+            [("kick", "normal-hitnormal"), ("ride", "drum-hitwhistle")].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        assert_eq!(app.drum_sound_choices(), &want, "the snare's own default is not stored");
+        drop(app);
+        let text = std::fs::read_to_string(root.join("preferences.json")).unwrap().replace("drum-hitwhistle", "drum-sliderslide");
+        std::fs::write(root.join("preferences.json"), text).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert_eq!(app.drum_sound_choices().len(), 1, "a bad value is dropped on load");
+        app.reset_drum_sound_defaults();
+        assert!(crate::Application::headless_persistent(root).drum_sound_choices().is_empty(), "Reset to dawsu! defaults");
     }
 
     #[test]
