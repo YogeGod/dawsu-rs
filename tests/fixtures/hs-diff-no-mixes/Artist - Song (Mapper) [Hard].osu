@@ -1,0 +1,33 @@
+osu file format v14
+
+[General]
+SampleSet: Soft
+Mode: 0
+
+[Metadata]
+Title:Song
+Artist:Artist
+Creator:Mapper
+Version:Hard
+BeatmapID:123
+
+[Difficulty]
+HPDrainRate:5
+CircleSize:4
+OverallDifficulty:7
+ApproachRate:9
+SliderMultiplier:1.4
+SliderTickRate:1
+
+[TimingPoints]
+0,500,4,2,1,70,1,0
+2000,-100,4,2,2,40,0,0
+3000,-100,4,1,0,90,0,0
+
+[HitObjects]
+256,192,1000,1,10,0:0:0:0:
+100,100,1000,1,8,2:3:0:45:
+256,192,1500,1,4,1:2:0:0:
+100,100,2000,2,0,L|200:100,1,140,2|8,1:2|0:0,0:0:0:0:
+256,192,3000,1,0,0:0:0:0:clap-custom.wav
+256,192,3500,12,2,4000,0:0:0:0:

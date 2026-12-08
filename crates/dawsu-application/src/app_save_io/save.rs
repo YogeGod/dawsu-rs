@@ -323,6 +323,16 @@ impl Application {
         });
     }
 
+    /// Map › Generate hitsound difficulty: writes a `[Hitsounds]` copy of the open difficulty's
+    /// saved file (no mixes, no other sample files, no review) and opens it. Unsaved edits are
+    /// refused with an error: save first.
+    pub fn generate_hitsound_diff(&mut self) {
+        match self.create_hitsound_diff_from_current() {
+            Ok(created) => self.request_open(created),
+            Err(error) => self.set_error(Some(format!("Could not generate the hitsound difficulty: {error}"))),
+        }
+    }
+
     /// Audits hitsound audio files in the open mapset folder against osu! Ranking Criteria
     /// and playback rules. Never modifies any file on disk; returns reports for samples with issues.
     pub fn audit_mapset_samples(&self) -> Result<Vec<SampleHealthReport>, String> {
