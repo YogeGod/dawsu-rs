@@ -1,5 +1,7 @@
 # Changelog
 
+[← README](README.md) &nbsp;|&nbsp; [GitHub Releases](https://github.com/YogeGod/dawsu-rs/releases)
+
 ## Unreleased
 
 Nothing yet.
@@ -105,7 +107,7 @@ Nothing yet.
   width. Open it from the **Side Panel** button in the top bar. If you had it open before, it stays open.
 - The Inspector's **Batch Volume & Scale** section shows only when hits are selected or a range is marked.
   **Edit range…** and **Scale by volume…** are still in the **Edit** menu.
-- Zoom moved to the timeline's corners, as in Cubase: the time zoom (**−**, slider, **+**, **Fit**) sits at
+- Zoom moved to the timeline's corners: the time zoom (**−**, slider, **+**, **Fit**) sits at
   the bottom right beside the overview strip, and a **Lane height** slider sits on the lanes' right edge.
   The status bar's zoom slider and Fit, and the ruler corner's zoom, Fit all and lane-height buttons are
   gone. Ctrl+wheel and **View › Fit difficulty** still work.
@@ -113,7 +115,7 @@ Nothing yet.
   in the library (`—` for files at its root) and sorts by it. The Rate column is gone; the **Rate** filter
   is still in **Filters**.
 - **Drum Map Setup** uses plain headers: **Mute**, **Listen**, **Sample** and **osu! lane** (hover for the
-  Cubase term, e.g. "Mute (M)"). **In note**, **Out note** and **Channel** are hidden until you tick
+  old short name, e.g. "Mute (M)"). **In note**, **Out note** and **Channel** are hidden until you tick
   **Show MIDI columns**. The cells now line up under their headers.
 - The top bar's transport now sits on the window's centre line. On narrower windows (about 1700 px and
   less) the six menus fold into one **Menus** button that holds File, Edit, Playback, Map, View and Help.
@@ -132,7 +134,6 @@ Nothing yet.
   ignored and left out on the next Save.
 - Existing `.dawsugraph` recipe files are no longer read. dawsu! does not delete them; remove them by hand if
   you want.
-
 - **Pattern stamp…** (`Edit` menu) and the Inspector's **Rhythm Gallery** are gone. Use **Repeat…** or
   copy and paste to repeat a groove.
 
