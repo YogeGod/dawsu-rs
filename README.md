@@ -27,9 +27,9 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <br>
 
-<img src="docs/screenshots/timeline-editor.png" alt="The dawsu! timeline: hit objects over the song waveform, with one lane per hitsound sample and a volume lane underneath" width="100%">
+<img src="docs/screenshots/readme/drums-mixer.jpg" alt="The dawsu! timeline in Drums view: hit circles over the song waveform, color-coded sample lanes in the middle, and the live Mixer with peak meters underneath" width="100%">
 
-<sub>Your circles and waveform up top, one lane per sample in the middle, and the Volume / Mixer lane underneath.</sub>
+<sub>Your circles and waveform up top, color-coded sample lanes in the middle, and the live Mixer underneath.</sub>
 
 </div>
 
@@ -176,12 +176,6 @@ Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit
 - Flags notes 1–2 ms off snap and duplicate chord sounds. Chords on a single osu!standard object flatten into one sample or reduce to the top note — no `.osb` Ghost Feedback (SB-HS) hacks needed.
 
 ### Drum kits
-
-<p align="center">
-<img src="docs/screenshots/readme/drums-mixer.jpg" alt="Drums mode timeline with Kick, Snare, Clap, Tom, and Hat lanes above the live Mixer console and peak meters" width="100%">
-<br>
-<sub>Drums view with named kit lanes, the Inspector, and live Mixer meters underneath.</sub>
-</p>
 
 Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sample filenames.
 
