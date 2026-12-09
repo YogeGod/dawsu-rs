@@ -6,6 +6,19 @@
 
 Nothing yet.
 
+## 2.0.0-beta.1 (2026-12-09)
+
+### Added
+- **Multi-platform CI & release packaging (Windows, macOS, Linux):** Multi-platform verification matrix (`checks.yml`) and release automation (`release.yml`) with `tools/package-macos.sh` (`arm64` & `x64` `.app` bundles), `tools/package-linux.sh` (`x64` desktop bundle), pure-Rust Windows `.ico` resource embedding (`apps/native/build.rs`), and the updated musical-note `dawsu!` app icon across OS icons and desktop Chrome. *(Third-party VST3 plugin hosting remains Windows-only for now; macOS/Linux run built-in synth, SoundFonts, samples, and core beatmap workflows.)*
+- **Keysounds Cubase Key Editor workflow:** Sustained held typing notes and growing Tap Recording bars during playback, Scissor split tool on `2` (`Alt`-click repeated cuts) + Pencil draw tool on `3`, Cubase keybinds & mouse gestures, 1024 px ribbon instrument well with `Alt+K` 1-octave scale piano, Shared Base status bar in Keysounds, and **Export to Hitsounds** singular `.wav` staging.
+- **Volume Controller `Per-note | Line` toggle:** Draw continuous green-line volume curves across the Hitsounds/Drums timeline velocity lane alongside per-hit editing.
+- **Palette C mode tabs & clickable Home logo:** Flat Coral/Amber/Teal mode highlights (`Hitsounds`, `Drums`, `Keysounds`) with a compact inline Kit trigger inside the `Drums` pill, plus clickable top-left musical-note `dawsu!` button returning to the Start screen without dropping unsaved edits.
+- **Playhead hit lighting & Type-to-Filter dropdowns:** Smooth playback highlight pulses on timeline diamonds and piano-roll notes (honoring **Reduce motion**), and zero-click type-to-filter + prefix-first sorting across Mixer **Add effect**, Drum/Keysounds VST3 pickers, SoundFont/Drum presets, Add Lane samples, and Map Preview skins.
+
+### Fixed
+- **Default-hitsounds Save export:** Preserved inherited moment volumes across reopen and filtered default soundbank copies on Save so saving difficulties that use only osu! default hitsounds writes zero extra `.wav` files.
+- **Windows CI runner short-path comparison:** Normalized canonical paths in `timeline_guide` tests so automated Windows release builds pass cleanly on `RUNNER~1` runners.
+
 ## 1.8.0-alpha.2 (2026-12-09)
 
 ### Added

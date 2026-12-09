@@ -104,7 +104,7 @@ pub fn bar(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, p
                 resp.surrender_focus();
             }
         }
-    } else if !ctx.egui_wants_keyboard_input() {
+    } else if !ctx.text_edit_focused() {
         capture_unfocused_keys(&ctx, &mut state.query);
     }
 
@@ -121,7 +121,7 @@ pub fn chip(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, 
     mark_active(&ctx);
     let state_id = ui.make_persistent_id(("list-filter-state", &id_salt));
     let mut state = load_state(&ctx, state_id);
-    if !ctx.egui_wants_keyboard_input() {
+    if !ctx.text_edit_focused() {
         capture_unfocused_keys(&ctx, &mut state.query);
     }
 
@@ -293,8 +293,11 @@ pub fn filter_indices<T>(items: &[T], query: &str, label: impl Fn(&T) -> String)
     ranked.into_iter().map(|(_, _, idx)| idx).collect()
 }
 
-/// Empty-state label shown inside a filtered dropdown when nothing matches `query`.
+/// Empty-state label shown inside a filtered dropdown when nothing matches a non-empty `query`.
 pub fn empty_notice(ui: &mut egui::Ui, query: &str) {
+    if query.trim().is_empty() {
+        return;
+    }
     let p = crate::theme::palette();
     ui.label(RichText::new(format!("No matches for \"{query}\"")).small().color(p.muted));
 }

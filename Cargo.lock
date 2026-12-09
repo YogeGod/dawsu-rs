@@ -1131,7 +1131,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-application"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-audio-instruments",
@@ -1155,7 +1155,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-audio"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "asio-sys",
  "cpal",
@@ -1167,7 +1167,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-audio-instruments"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-foundation",
@@ -1179,14 +1179,14 @@ dependencies = [
 
 [[package]]
 name = "dawsu-editor"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
 ]
 
 [[package]]
 name = "dawsu-editor-composer"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-editor",
  "dawsu-foundation",
@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-export"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-foundation",
@@ -1210,11 +1210,11 @@ dependencies = [
 
 [[package]]
 name = "dawsu-foundation"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 
 [[package]]
 name = "dawsu-hitsounding"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-osu-format",
@@ -1226,7 +1226,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-keysounding"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-hitsounding",
@@ -1237,7 +1237,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-media-pool"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-foundation",
@@ -1248,7 +1248,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-native"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-application",
  "dawsu-editor",
@@ -1266,7 +1266,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-osu-format"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
@@ -1275,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-sample-analysis"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-foundation",
@@ -1286,7 +1286,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-sample-editor"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-audio",
  "serde",
@@ -1294,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-songs"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
@@ -1304,7 +1304,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-sound-sets"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-hitsounding",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-stems"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-audio",
  "dawsu-foundation",
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-test-support"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "serde_json",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-ui-workbench"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-application",
  "dawsu-foundation",
@@ -1347,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-updater"
-version = "1.8.0-alpha.2"
+version = "2.0.0-beta.1"
 dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",

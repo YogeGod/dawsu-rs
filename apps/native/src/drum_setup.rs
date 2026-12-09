@@ -423,17 +423,16 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
             let query =
                 if plugins.is_empty() { String::new() } else { crate::list_filter::chip(ui, "drum-setup-output-filter", "Type to filter instruments…") };
             let bank_on = !loading && !live.as_ref().is_some_and(|l| l.3);
-            if (query.is_empty() || crate::drums::LANE_SAMPLES.to_lowercase().contains(&query.to_lowercase()))
-                && ui.selectable_label(bank_on, crate::drums::LANE_SAMPLES).clicked()
-                && live.is_some()
-            {
+            let show_lane_samples = query.is_empty() || crate::drums::LANE_SAMPLES.to_lowercase().contains(&query.to_lowercase());
+            if show_lane_samples && ui.selectable_label(bank_on, crate::drums::LANE_SAMPLES).clicked() && live.is_some() {
                 app.set_drum_vst_enabled(false);
             }
             if !plugins.is_empty() {
-                ui.separator();
-                ui.label(RichText::new("VST3 instruments").weak().small());
                 let matches = crate::list_filter::filter_indices(&plugins, &query, |c| c.name.clone());
-                if matches.is_empty() {
+                if !matches.is_empty() {
+                    ui.separator();
+                    ui.label(RichText::new("VST3 instruments").weak().small());
+                } else if !show_lane_samples {
                     crate::list_filter::empty_notice(ui, &query);
                 }
                 for idx in matches {

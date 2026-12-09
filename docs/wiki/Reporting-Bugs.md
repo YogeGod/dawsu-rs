@@ -29,7 +29,7 @@ When dawsu! encounters an unexpected error, it writes a timestamped report (with
 
 | Item | What helps most |
 | :--- | :--- |
-| **dawsu! version** | Found in **Preferences → Updates** or the installer/ZIP filename (for example `v1.8.0-alpha.2`). |
+| **dawsu! version** | Found in **Preferences → Updates** or the installer/ZIP filename (for example `v2.0.0-beta.1`). |
 | **Install method & OS** | Windows Setup installer or Portable ZIP, Windows version, and osu! client (**osu!stable**, **osu!lazer**, or both). |
 | **Steps to reproduce** | Numbered steps from opening dawsu!. Note whether it also happens on **Try practice mapset** — that makes reproducing it instant. |
 | **Expected vs. actual** | What you expected vs. what happened (include the exact text from any error popup, status bar notice, or **Read-back check failed** message). |
