@@ -1198,7 +1198,9 @@ dependencies = [
 name = "dawsu-export"
 version = "1.8.0-alpha.2"
 dependencies = [
+ "dawsu-audio",
  "dawsu-foundation",
+ "dawsu-hitsounding",
  "dawsu-osu-format",
  "dawsu-test-support",
  "serde",

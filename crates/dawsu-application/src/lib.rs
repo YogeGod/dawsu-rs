@@ -160,7 +160,9 @@ use dawsu_editor::tools::ToolBox;
 use dawsu_editor_composer::HitKey;
 #[cfg(test)]
 use dawsu_foundation::SongTime;
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
+#[cfg(test)]
+use dawsu_foundation::{Hitsound, SliderSound, Sound};
+use dawsu_foundation::{SampleIdentity, SampleSet};
 #[cfg(test)]
 use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 #[cfg(test)]
@@ -1170,26 +1172,7 @@ fn toggle<T: PartialEq>(items: &mut Vec<T>, item: T) {
     }
 }
 pub fn lane_name(identity: &SampleIdentity) -> String {
-    match identity {
-        SampleIdentity::File(name) => name.clone(),
-        SampleIdentity::Standard { set, sound, index } => {
-            let set = match set {
-                SampleSet::Normal => "normal",
-                SampleSet::Soft => "soft",
-                SampleSet::Drum => "drum",
-            };
-            let sound = match sound {
-                Sound::Hit(Hitsound::Normal) => "hitnormal",
-                Sound::Hit(Hitsound::Whistle) => "hitwhistle",
-                Sound::Hit(Hitsound::Finish) => "hitfinish",
-                Sound::Hit(Hitsound::Clap) => "hitclap",
-                Sound::Slider(SliderSound::Slide) => "sliderslide",
-                Sound::Slider(SliderSound::Whistle) => "sliderwhistle",
-                Sound::Slider(SliderSound::Tick) => "slidertick",
-            };
-            format!("{set}-{sound}{}", if index.get() > 1 { index.get().to_string() } else { String::new() })
-        }
-    }
+    dawsu_hitsounding::rules::lane_name(identity)
 }
 pub(crate) fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
     check_map_path(name).map_err(|e| refusals::file_name(&e))?;

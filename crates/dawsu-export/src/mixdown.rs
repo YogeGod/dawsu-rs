@@ -1,0 +1,549 @@
+//! Offline sample mixdown, WAV/OGG encoding, and role-based layer rendering.
+
+use dawsu_audio::{AudioClip, Mixer, ScheduledSound, decode_with_cancel};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
+use dawsu_hitsounding::{
+    Hitsounds, Lane,
+    compile::{RoleFile, RoleMerge},
+    rules::{lane_name, slot_name},
+};
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+pub const MIX_SAMPLE_RATE: u32 = 48_000;
+pub const MIX_CHANNELS: usize = 2;
+pub const MIX_PREFIX: &str = "dawsu-mix-";
+
+/// Audio format for hitsound mix files written during Export.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MixFormat {
+    #[default]
+    Wav16,
+    Wav32f,
+    OggVorbis,
+}
+
+impl MixFormat {
+    /// File extension without leading dot (`"wav"` or `"ogg"`).
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Wav16 | Self::Wav32f => "wav",
+            Self::OggVorbis => "ogg",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct RenderedMix {
+    pub bytes: Vec<u8>,
+    pub trimmed_leading_silence_ms: f64,
+}
+
+/// One file Save writes: its set, role, extension and bytes.
+pub type RoleOutput = (SampleSet, Hitsound, String, Vec<u8>);
+
+pub type RenderedRoleWaves = Vec<(SampleSet, Hitsound, RenderedMix)>;
+
+pub type AutoFixWavFn<'a> = &'a dyn Fn(&[f32], u32, usize) -> Result<RenderedMix, String>;
+
+/// Decodes staged audio bytes for preview without opening the output path on disk.
+pub fn decode_staged_clip(path: &Path, bytes: &[u8]) -> AudioClip {
+    let ext = path.extension().and_then(|e| e.to_str()).or_else(|| bytes.starts_with(b"OggS").then_some("ogg"));
+    dawsu_audio::decode_bytes(bytes.to_vec(), ext).map(|clip| (*clip).clone()).unwrap_or(AudioClip {
+        samples: Vec::new(),
+        channels: MIX_CHANNELS,
+        sample_rate: MIX_SAMPLE_RATE,
+    })
+}
+
+pub fn is_synthetic_silent_normal(identity: &SampleIdentity, silent_normal_index: Option<u32>) -> bool {
+    silent_normal_index.is_some_and(|silent_idx| {
+        matches!(
+            identity,
+            SampleIdentity::Standard {
+                set: SampleSet::Normal,
+                sound: Sound::Hit(Hitsound::Normal),
+                index,
+            } if index.get() == silent_idx
+        )
+    })
+}
+
+pub fn load_clip(
+    source: &Hitsounds,
+    target: Option<&Hitsounds>,
+    identity: &SampleIdentity,
+    resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
+    clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
+    silent_normal_index: Option<u32>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Arc<AudioClip>, String> {
+    if !clips.contains_key(identity) {
+        if is_synthetic_silent_normal(identity, silent_normal_index) {
+            let silent = Arc::new(AudioClip { samples: vec![0.0; MIX_CHANNELS], channels: MIX_CHANNELS, sample_rate: MIX_SAMPLE_RATE });
+            clips.insert(identity.clone(), silent);
+            return Ok(clips[identity].clone());
+        }
+        let skin_fallback = silent_normal_index.and_then(|silent_idx| match identity {
+            SampleIdentity::Standard { set, sound, index } if index.get() == silent_idx => {
+                Some(SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) })
+            }
+            _ => None,
+        });
+        let lane = source
+            .lane(identity)
+            .or_else(|| target.and_then(|target| target.lane(identity)))
+            .or_else(|| skin_fallback.as_ref().and_then(|fallback| source.lane(fallback).or_else(|| target.and_then(|target| target.lane(fallback)))))
+            .ok_or("Sample mix lane is missing")?;
+        let path = resolve_lane_path(lane).map_err(|error| format!("Could not mix {}: {error}", lane_name(identity)))?;
+        let clip = decode_with_cancel(&path, cancel).map_err(|error| format!("Could not mix {}: {error}", lane_name(identity)))?;
+        clips.insert(identity.clone(), clip);
+    }
+    Ok(clips[identity].clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_layers(
+    source: &Hitsounds,
+    target: Option<&Hitsounds>,
+    layers: &[(SampleIdentity, i32)],
+    resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
+    clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
+    format: MixFormat,
+    auto_fix: Option<AutoFixWavFn<'_>>,
+    silent_normal_index: Option<u32>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<RenderedMix, String> {
+    let mut cues = Vec::with_capacity(layers.len());
+    for (identity, volume) in layers {
+        cues.push(ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: load_clip(source, target, identity, resolve_lane_path, clips, silent_normal_index, cancel)?,
+            gain: *volume as f32 / 100.0,
+            strip_id: 0,
+        });
+    }
+    render_with_auto_fix(cues, format, auto_fix, cancel)
+}
+
+/// One encoded sample per role, each sound at its cue's gain. A role with no sound is written silent:
+/// a missing numbered hitnormal would fall back to the skin's plain one (lazer 131fe72:
+/// LegacyBeatmapSkin.cs:22, LegacySkin.cs:621-624, SkinManager.cs:314).
+pub fn render_roles(
+    roles: Vec<(SampleSet, Hitsound, Vec<ScheduledSound>)>,
+    format: MixFormat,
+    auto_fix: Option<AutoFixWavFn<'_>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<RenderedRoleWaves, String> {
+    let mut waves = Vec::with_capacity(roles.len());
+    for (bank, role, mut cues) in roles {
+        if cues.is_empty() {
+            cues.push(ScheduledSound {
+                at_ms: 0.0,
+                end_ms: None,
+                gain: 1.0,
+                clip: Arc::new(AudioClip { samples: vec![0.0; MIX_CHANNELS], channels: MIX_CHANNELS, sample_rate: MIX_SAMPLE_RATE }),
+                strip_id: 0,
+            });
+        }
+        let rendered = render_with_auto_fix(cues, format, auto_fix, cancel)?;
+        waves.push((bank, role, rendered));
+    }
+    Ok(waves)
+}
+
+/// Computes the object's volume and rendered role files for one per-role merge.
+/// A file with one sound at the object's volume reuses that source file as-is; multi-layer roles are
+/// rendered. When a mix would clip, the object's volume rises (up to 100) and files are turned down
+/// to match so playback matches the editor.
+pub fn render_role_merge(
+    source: &Hitsounds,
+    target: &Hitsounds,
+    merge: &RoleMerge,
+    resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
+    clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(i32, Vec<RoleOutput>), String> {
+    let loudest = merge.volume;
+    let cues = |file: &RoleFile, volume: f32, clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>| {
+        file.layers
+            .iter()
+            .map(|(identity, v)| {
+                Ok(ScheduledSound {
+                    at_ms: 0.0,
+                    end_ms: None,
+                    clip: load_clip(source, Some(target), identity, resolve_lane_path, clips, None, cancel)?,
+                    gain: *v as f32 / volume,
+                    strip_id: 0,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()
+    };
+    // Peaks are measured at a gain that cannot reach full scale, since the mixer clamps.
+    let mut peak = 0.0_f32;
+    for file in merge.files.iter().filter(|file| file.layers.len() > 1) {
+        let down = (loudest * file.layers.len() as i32) as f32;
+        let samples = mix(cues(file, down, clips)?, cancel)?;
+        let file_peak = samples.iter().fold(0.0_f32, |p, s| p.max(s.abs())) * file.layers.len() as f32;
+        peak = peak.max(file_peak);
+    }
+    let volume = if peak > 1.0 { ((loudest as f32 * peak - 1e-3).ceil() as i32).clamp(loudest, 100) } else { loudest };
+    let mut files = Vec::with_capacity(merge.files.len());
+    for file in &merge.files {
+        let output = match file.layers.as_slice() {
+            [(identity, v)] if *v == volume => {
+                let lane = source.lane(identity).or_else(|| target.lane(identity)).ok_or("Sample mix lane is missing")?;
+                let path = resolve_lane_path(lane).map_err(|error| format!("Could not mix {}: {error}", lane_name(identity)))?;
+                let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_else(|| "wav".into());
+                let bytes = fs::read(&path).map_err(|error| format!("Reading {}: {error}", lane_name(identity)))?;
+                (file.set, file.role, extension, bytes)
+            }
+            _ => (file.set, file.role, "wav".to_string(), render(cues(file, volume as f32, clips)?, cancel)?),
+        };
+        files.push(output);
+    }
+    Ok((volume, files))
+}
+
+/// Renders a single slider-tick sample, bypassing `passthrough` whenever `auto_fix.is_some()`.
+pub fn render_tick_sample(
+    source: &Hitsounds,
+    layers: &[(SampleIdentity, i32)],
+    resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
+    passthrough: &dyn Fn() -> Option<(String, Vec<u8>)>,
+    format: MixFormat,
+    auto_fix: Option<AutoFixWavFn<'_>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(String, Vec<u8>), String> {
+    if auto_fix.is_none()
+        && let Some((ext, bytes)) = passthrough()
+    {
+        return Ok((ext, bytes));
+    }
+    let mut clips = HashMap::new();
+    let rendered = render_layers(source, None, layers, resolve_lane_path, &mut clips, format, auto_fix, None, cancel)?;
+    Ok((format.extension().to_string(), rendered.bytes))
+}
+
+pub fn role_waves_digest(waves: &[(SampleSet, Hitsound, Vec<u8>)], format: MixFormat) -> String {
+    let mut data = Vec::new();
+    for (bank, role, bytes) in waves {
+        data.extend_from_slice(slot_name(*bank, *role).as_bytes());
+        data.push(b'.');
+        data.extend_from_slice(format.extension().as_bytes());
+        data.push(b':');
+        data.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        data.extend_from_slice(bytes);
+    }
+    sha256_hex(&data)
+}
+
+pub fn render(cues: Vec<ScheduledSound>, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+    Ok(render_with_auto_fix(cues, MixFormat::Wav16, None, cancel)?.bytes)
+}
+
+pub fn render_format(cues: Vec<ScheduledSound>, format: MixFormat, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+    Ok(render_with_auto_fix(cues, format, None, cancel)?.bytes)
+}
+
+pub fn render_with_auto_fix(
+    cues: Vec<ScheduledSound>,
+    format: MixFormat,
+    auto_fix: Option<AutoFixWavFn<'_>>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<RenderedMix, String> {
+    let mixed = mix(cues, cancel)?;
+    if format == MixFormat::Wav16
+        && let Some(fix) = auto_fix
+    {
+        fix(&mixed, MIX_SAMPLE_RATE, MIX_CHANNELS)
+    } else {
+        Ok(RenderedMix { bytes: encode_format(&mixed, format)?, trimmed_leading_silence_ms: 0.0 })
+    }
+}
+
+/// The cues mixed at the mix sample rate, interleaved, each value within full scale.
+pub fn mix(cues: Vec<ScheduledSound>, cancel: &dyn Fn() -> bool) -> Result<Vec<f32>, String> {
+    let at_frame = |ms: f64| (ms * f64::from(MIX_SAMPLE_RATE) / 1000.0).ceil() as u64;
+    let mut frames = 0;
+    for cue in &cues {
+        if cue.clip.channels == 0 || cue.clip.sample_rate == 0 {
+            return Err("Sample clip has invalid audio format (zero channels or sample rate).".into());
+        }
+        let start = at_frame(cue.at_ms);
+        let end = if let Some(end_ms) = cue.end_ms {
+            if !end_ms.is_finite() || end_ms <= cue.at_ms {
+                return Err("Sample loop must have a finite duration".into());
+            }
+            at_frame(end_ms)
+        } else {
+            let source_frames = (cue.clip.samples.len() / cue.clip.channels) as u64;
+            let resampled = (source_frames * u64::from(MIX_SAMPLE_RATE)).div_ceil(u64::from(cue.clip.sample_rate));
+            start.saturating_add(resampled)
+        };
+        frames = frames.max(end);
+    }
+    let frames = usize::try_from(frames).map_err(|_| "Sample mix is too long")?;
+    // The WAV size limit is checked before mixing, so nothing too long is rendered.
+    frames
+        .checked_mul(MIX_CHANNELS * 2)
+        .and_then(|size| u32::try_from(size).ok())
+        .filter(|size| *size <= u32::MAX - 36)
+        .ok_or("Sample mix is too long for a WAV file")?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(frames * MIX_CHANNELS).map_err(|error| error.to_string())?;
+    let mut mixer = Mixer::new(MIX_SAMPLE_RATE);
+    mixer.limiter_enabled = false;
+    mixer.cues = cues;
+    mixer.playing = true;
+    let mut block = [0.0; 1024 * MIX_CHANNELS];
+    for start in (0..frames).step_by(1024) {
+        if cancel() {
+            return Err("Save cancelled during sample mixing".into());
+        }
+        let samples = &mut block[..(frames - start).min(1024) * MIX_CHANNELS];
+        mixer.render(samples, MIX_CHANNELS);
+        out.extend_from_slice(samples);
+    }
+    Ok(out)
+}
+
+pub fn encode_format(samples: &[f32], format: MixFormat) -> Result<Vec<u8>, String> {
+    match format {
+        MixFormat::Wav16 => encode_wav16(samples),
+        MixFormat::Wav32f => encode_wav32f(samples),
+        MixFormat::OggVorbis => crate::encode_mix_ogg(samples, MIX_SAMPLE_RATE),
+    }
+}
+
+fn wav_data_size(sample_count: usize, bytes_per_sample: usize) -> Result<u32, String> {
+    sample_count
+        .checked_mul(bytes_per_sample)
+        .and_then(|size| u32::try_from(size).ok())
+        .filter(|size| *size <= u32::MAX - 36)
+        .ok_or_else(|| "Sample mix is too long for a WAV file".into())
+}
+
+/// A 16-bit PCM WAV of interleaved samples at the mix sample rate.
+pub fn encode_wav16(samples: &[f32]) -> Result<Vec<u8>, String> {
+    let data_size = wav_data_size(samples.len(), 2)?;
+    let mut wav = Vec::new();
+    wav.try_reserve_exact(44 + data_size as usize).map_err(|error| error.to_string())?;
+    wav.extend(b"RIFF");
+    wav.extend((36 + data_size).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(1u16.to_le_bytes()); // PCM
+    wav.extend((MIX_CHANNELS as u16).to_le_bytes());
+    wav.extend(MIX_SAMPLE_RATE.to_le_bytes());
+    wav.extend((MIX_SAMPLE_RATE * MIX_CHANNELS as u32 * 2).to_le_bytes());
+    wav.extend((MIX_CHANNELS as u16 * 2).to_le_bytes());
+    wav.extend(16u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data_size.to_le_bytes());
+    for &value in samples {
+        let safe = if value.is_finite() { value } else { 0.0 };
+        wav.extend(((safe * 32768.0).round() as i16).to_le_bytes());
+    }
+    Ok(wav)
+}
+
+/// An IEEE 754 32-bit float WAV of interleaved samples at the mix sample rate.
+pub fn encode_wav32f(samples: &[f32]) -> Result<Vec<u8>, String> {
+    let data_size = wav_data_size(samples.len(), 4)?;
+    let mut wav = Vec::new();
+    wav.try_reserve_exact(44 + data_size as usize).map_err(|error| error.to_string())?;
+    wav.extend(b"RIFF");
+    wav.extend((36 + data_size).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend(3u16.to_le_bytes()); // IEEE float
+    wav.extend((MIX_CHANNELS as u16).to_le_bytes());
+    wav.extend(MIX_SAMPLE_RATE.to_le_bytes());
+    wav.extend((MIX_SAMPLE_RATE * MIX_CHANNELS as u32 * 4).to_le_bytes());
+    wav.extend((MIX_CHANNELS as u16 * 4).to_le_bytes());
+    wav.extend(32u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data_size.to_le_bytes());
+    for &value in samples {
+        let safe = if value.is_finite() { value } else { 0.0 };
+        wav.extend(safe.to_le_bytes());
+    }
+    Ok(wav)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[test]
+    fn mix_rejects_zero_channels_or_zero_sample_rate() {
+        let zero_ch = ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples: vec![0.1, 0.2], channels: 0, sample_rate: MIX_SAMPLE_RATE }),
+            gain: 1.0,
+            strip_id: 0,
+        };
+        assert!(mix(vec![zero_ch], &|| false).is_err());
+
+        let zero_sr = ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples: vec![0.1, 0.2], channels: 2, sample_rate: 0 }),
+            gain: 1.0,
+            strip_id: 0,
+        };
+        assert!(mix(vec![zero_sr], &|| false).is_err());
+    }
+
+    #[test]
+    fn wav_encoders_sanitize_non_finite_samples_to_zero() {
+        let dirty = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 0.25];
+        let wav16 = encode_wav16(&dirty).unwrap();
+        let pcm16: Vec<i16> = wav16[44..].as_chunks::<2>().0.iter().copied().map(i16::from_le_bytes).collect();
+        assert_eq!(pcm16, [0, 0, 0, 8192]);
+
+        let wav32 = encode_wav32f(&dirty).unwrap();
+        let pcm32: Vec<f32> = wav32[44..].as_chunks::<4>().0.iter().copied().map(f32::from_le_bytes).collect();
+        assert_eq!(pcm32, [0.0, 0.0, 0.0, 0.25]);
+    }
+
+    #[test]
+    fn encode_wav16_size_guard_rejects_riff_overflow() {
+        let max_pcm16_samples = (u32::MAX as usize - 36) / 2;
+        assert!(wav_data_size(max_pcm16_samples, 2).is_ok());
+        assert!(wav_data_size(max_pcm16_samples + 1, 2).is_err());
+        assert!(wav_data_size(usize::MAX, 2).is_err());
+    }
+
+    #[test]
+    fn render_tick_sample_ignores_passthrough_when_auto_fix_is_set() {
+        let scratch = dawsu_test_support::Scratch::new("tick-autofix-passthrough");
+        let wav_path = scratch.path("tick.wav");
+        let raw_wav = encode_wav16(&[0.5, 0.5, 0.25, 0.25]).unwrap();
+        fs::write(&wav_path, &raw_wav).unwrap();
+
+        let osu = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:tick.wav\n";
+        let file = dawsu_osu_format::OsuFile::read(osu.to_vec()).file;
+        let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&file, &["tick.wav".to_string()], &|| false, &mut |_, _| {}) else {
+            panic!("decompile failed");
+        };
+        let layers = [(SampleIdentity::File("tick.wav".into()), 100)];
+        let passthrough_calls = Cell::new(0usize);
+        let passthrough = || {
+            passthrough_calls.set(passthrough_calls.get() + 1);
+            Some(("ogg".to_string(), b"PASSTHROUGH".to_vec()))
+        };
+        let fix = |samples: &[f32], _sr: u32, _ch: usize| Ok(RenderedMix { bytes: encode_wav16(samples)?, trimmed_leading_silence_ms: 0.0 });
+
+        // With auto_fix set (even on Wav32f), passthrough must NOT be called.
+        let (ext, bytes) = render_tick_sample(&hits, &layers, &|_| Ok(wav_path.clone()), &passthrough, MixFormat::Wav32f, Some(&fix), &|| false).unwrap();
+        assert_eq!(passthrough_calls.get(), 0);
+        assert_eq!(ext, "wav");
+        assert_ne!(bytes, b"PASSTHROUGH");
+
+        // Without auto_fix, passthrough is used.
+        let (ext2, bytes2) = render_tick_sample(&hits, &layers, &|_| Ok(wav_path.clone()), &passthrough, MixFormat::Wav32f, None, &|| false).unwrap();
+        assert_eq!(passthrough_calls.get(), 1);
+        assert_eq!(ext2, "ogg");
+        assert_eq!(bytes2, b"PASSTHROUGH");
+    }
+
+    #[test]
+    fn wav32f_round_trips_through_dawsu_audio_preserving_rate_channels_and_waveform() {
+        let scratch = dawsu_test_support::Scratch::new("mix-wav32f-roundtrip");
+        let frames = 256;
+        let mut samples = Vec::with_capacity(frames * MIX_CHANNELS);
+        for i in 0..frames {
+            let t = i as f32 / MIX_SAMPLE_RATE as f32;
+            samples.push((2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.75);
+            samples.push((2.0 * std::f32::consts::PI * 880.0 * t).cos() * 0.5);
+        }
+        let encoded = encode_format(&samples, MixFormat::Wav32f).unwrap();
+        assert_eq!(&encoded[0..4], b"RIFF");
+        assert_eq!(&encoded[8..12], b"WAVE");
+        assert_eq!(u16::from_le_bytes([encoded[20], encoded[21]]), 3); // IEEE float
+        assert_eq!(u16::from_le_bytes([encoded[34], encoded[35]]), 32); // 32 bits/sample
+
+        let path = scratch.path("float-mix.wav");
+        fs::write(&path, &encoded).unwrap();
+        let decoded = dawsu_audio::decode(&path).unwrap();
+        assert_eq!(decoded.sample_rate, MIX_SAMPLE_RATE);
+        assert_eq!(decoded.channels, MIX_CHANNELS);
+        assert_eq!(decoded.samples.len(), samples.len());
+        for (a, b) in decoded.samples.iter().zip(&samples) {
+            assert!((a - b).abs() < 1e-6, "sample mismatch: {a} vs {b}");
+        }
+
+        let preview = decode_staged_clip(&path, &encoded);
+        assert_eq!(preview.sample_rate, MIX_SAMPLE_RATE);
+        assert_eq!(preview.channels, MIX_CHANNELS);
+        assert_eq!(preview.samples, samples);
+    }
+
+    #[test]
+    fn ogg_vorbis_round_trips_through_dawsu_audio_and_is_byte_deterministic() {
+        let scratch = dawsu_test_support::Scratch::new("mix-ogg-roundtrip");
+        let frames = 4096;
+        let mut samples = Vec::with_capacity(frames * MIX_CHANNELS);
+        for i in 0..frames {
+            let t = i as f32 / MIX_SAMPLE_RATE as f32;
+            let env = (1.0 - i as f32 / frames as f32).max(0.0);
+            samples.push((2.0 * std::f32::consts::PI * 440.0 * t).sin() * 0.6 * env);
+            samples.push((2.0 * std::f32::consts::PI * 660.0 * t).sin() * 0.5 * env);
+        }
+        let first = encode_format(&samples, MixFormat::OggVorbis).unwrap();
+        let second = encode_format(&samples, MixFormat::OggVorbis).unwrap();
+        assert_eq!(&first[0..4], b"OggS");
+        assert_eq!(first, second, "identical PCM must produce byte-identical Ogg Vorbis output");
+
+        let path = scratch.path("vorbis-mix.ogg");
+        fs::write(&path, &first).unwrap();
+        let decoded = dawsu_audio::decode(&path).unwrap();
+        assert_eq!(decoded.sample_rate, MIX_SAMPLE_RATE);
+        assert_eq!(decoded.channels, MIX_CHANNELS);
+        assert!(!decoded.samples.is_empty());
+        let peak = decoded.samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()));
+        assert!(peak > 0.3, "decoded Ogg should preserve audible waveform, peak={peak}");
+
+        let preview = decode_staged_clip(&path, &first);
+        assert_eq!(preview.sample_rate, MIX_SAMPLE_RATE);
+        assert_eq!(preview.channels, MIX_CHANNELS);
+        assert_eq!(preview.samples.len(), decoded.samples.len());
+    }
+
+    #[test]
+    fn decode_staged_clip_decodes_44100_mono_wav_accurately() {
+        let sample_rate: u32 = 44_100;
+        let channels: u16 = 1;
+        let samples: [i16; 4] = [0, 16384, -16384, 8192];
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&channels.to_le_bytes());
+        wav.extend_from_slice(&sample_rate.to_le_bytes());
+        wav.extend_from_slice(&(sample_rate * u32::from(channels) * 2).to_le_bytes());
+        wav.extend_from_slice(&(channels * 2).to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+
+        let clip = decode_staged_clip(Path::new("mono-44k.wav"), &wav);
+        assert_eq!(clip.sample_rate, 44_100, "must preserve 44.1 kHz sample rate instead of assuming 48 kHz");
+        assert_eq!(clip.channels, 1, "must preserve mono channel count instead of assuming stereo");
+        assert_eq!(clip.samples.len(), 4);
+    }
+}
