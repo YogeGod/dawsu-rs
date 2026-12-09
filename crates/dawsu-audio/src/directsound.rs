@@ -30,7 +30,7 @@ use windows::{
     core::{BOOL, Error, GUID, PCWSTR, Result as WinResult},
 };
 
-use super::{NATIVE_SAMPLE_RATE, NativeStream, OutputDevice, validate_buffer_ms};
+use crate::output::{NATIVE_SAMPLE_RATE, NativeStream, OutputDevice, validate_buffer_ms};
 
 const CHANNELS: usize = 2;
 const FRAME_BYTES: u32 = (CHANNELS * size_of::<i16>()) as u32;

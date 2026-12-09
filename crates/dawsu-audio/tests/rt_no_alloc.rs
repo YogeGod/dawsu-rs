@@ -11,47 +11,84 @@ use dawsu_audio::{
     STRIP_MASTER, STRIP_SONG, ScheduledSound,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 struct CountingAllocator;
 
-static COUNT_ACTIVE: AtomicBool = AtomicBool::new(false);
-static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
-static DEALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    static COUNT_ACTIVE: Cell<bool> = const { Cell::new(false) };
+    static ALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+    static DEALLOC_COUNT: Cell<usize> = const { Cell::new(0) };
+}
 
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
 
-// SAFETY: Delegates all allocations directly to `System` while atomically counting allocations
-// on test callbacks when `COUNT_ACTIVE` is enabled.
+#[inline]
+fn record_alloc() {
+    let _ = COUNT_ACTIVE.try_with(|active| {
+        if active.get() {
+            let _ = ALLOC_COUNT.try_with(|c| c.set(c.get() + 1));
+        }
+    });
+}
+
+#[inline]
+fn record_dealloc() {
+    let _ = COUNT_ACTIVE.try_with(|active| {
+        if active.get() {
+            let _ = DEALLOC_COUNT.try_with(|c| c.set(c.get() + 1));
+        }
+    });
+}
+
+/// Scoped per-thread allocation counter guard so parallel tests never cross-contaminate
+/// or disable each other's RT zero-alloc checks, and panics always restore `COUNT_ACTIVE`.
+struct AllocCountGuard;
+
+impl AllocCountGuard {
+    fn start() -> Self {
+        ALLOC_COUNT.with(|c| c.set(0));
+        DEALLOC_COUNT.with(|c| c.set(0));
+        COUNT_ACTIVE.with(|c| c.set(true));
+        Self
+    }
+
+    fn finish(self) -> (usize, usize) {
+        drop(self);
+        (ALLOC_COUNT.with(Cell::get), DEALLOC_COUNT.with(Cell::get))
+    }
+}
+
+impl Drop for AllocCountGuard {
+    fn drop(&mut self) {
+        COUNT_ACTIVE.with(|c| c.set(false));
+    }
+}
+
+// SAFETY: Delegates all allocations directly to `System` while counting allocations
+// on the calling thread when `COUNT_ACTIVE` is enabled via `const` native TLS.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        if COUNT_ACTIVE.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
+        record_alloc();
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if COUNT_ACTIVE.load(Ordering::Relaxed) {
-            DEALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
+        record_dealloc();
         unsafe { System.dealloc(ptr, layout) };
     }
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        if COUNT_ACTIVE.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
+        record_alloc();
         unsafe { System.alloc_zeroed(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        if COUNT_ACTIVE.load(Ordering::Relaxed) {
-            ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-            DEALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        }
+        record_alloc();
+        record_dealloc();
         unsafe { System.realloc(ptr, layout, new_size) }
     }
 }
@@ -111,9 +148,7 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
     // Single warm-up buffer to ensure OS page commit before strict measurement.
     harness.fill(&mut out);
 
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    DEALLOC_COUNT.store(0, Ordering::SeqCst);
-    COUNT_ACTIVE.store(true, Ordering::SeqCst);
+    let guard = AllocCountGuard::start();
 
     for i in 0..1000 {
         match i {
@@ -145,9 +180,7 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
         harness.fill(&mut out);
     }
 
-    COUNT_ACTIVE.store(false, Ordering::SeqCst);
-    let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
+    let (allocs, deallocs) = guard.finish();
 
     // Non-RT retirement happens cleanly outside the RT callback window.
     harness.drain_retired();
@@ -172,17 +205,14 @@ fn reversed_cycle_skip_performs_zero_rust_allocations() {
     harness.play(true);
     harness.fill(&mut out);
 
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    DEALLOC_COUNT.store(0, Ordering::SeqCst);
-    COUNT_ACTIVE.store(true, Ordering::SeqCst);
+    let guard = AllocCountGuard::start();
     for i in 0..400 {
         if i % 100 == 0 {
             harness.seek(0.0);
         }
         harness.fill(&mut out);
     }
-    COUNT_ACTIVE.store(false, Ordering::SeqCst);
-    let (allocs, deallocs) = (ALLOC_COUNT.load(Ordering::SeqCst), DEALLOC_COUNT.load(Ordering::SeqCst));
+    let (allocs, deallocs) = guard.finish();
     harness.drain_retired();
 
     assert!(harness.cycle_wraps() >= 4, "each pass over R must skip to L, got {} skips", harness.cycle_wraps());
@@ -260,9 +290,7 @@ fn audio_callback_with_fx_graph_and_dynamic_pdc_performs_zero_rust_allocations()
     let mut out = vec![0.0_f32; 512 * channels];
     harness.fill(&mut out);
 
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    DEALLOC_COUNT.store(0, Ordering::SeqCst);
-    COUNT_ACTIVE.store(true, Ordering::SeqCst);
+    let guard = AllocCountGuard::start();
 
     for i in 0..500 {
         if i == 250 {
@@ -271,12 +299,20 @@ fn audio_callback_with_fx_graph_and_dynamic_pdc_performs_zero_rust_allocations()
         harness.fill(&mut out);
     }
 
-    COUNT_ACTIVE.store(false, Ordering::SeqCst);
-    let allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    let deallocs = DEALLOC_COUNT.load(Ordering::SeqCst);
+    let (allocs, deallocs) = guard.finish();
     harness.drain_retired();
 
     assert_eq!(harness.pdc_latency_samples(), 256);
     assert_eq!(allocs, 0, "expected 0 allocs with MixerFxGraph + kLatencyChanged, got {allocs}");
     assert_eq!(deallocs, 0, "expected 0 deallocs with MixerFxGraph + kLatencyChanged, got {deallocs}");
+}
+
+#[test]
+fn counting_allocator_catches_alloc_and_dealloc_on_current_thread() {
+    let guard = AllocCountGuard::start();
+    let boxed = std::hint::black_box(Box::new([1_u64; 8]));
+    drop(boxed);
+    let (allocs, deallocs) = guard.finish();
+    assert!(allocs >= 1, "expected Box::new to record an allocation, got {allocs}");
+    assert!(deallocs >= 1, "expected drop(Box) to record a deallocation, got {deallocs}");
 }
