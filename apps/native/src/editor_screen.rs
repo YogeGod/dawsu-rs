@@ -194,6 +194,9 @@ impl Native {
                     timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => {
                         self.color_popover.open_at(ctx, at, color_popover::ColorTarget::KeysoundTrack { track_id, label, current })
                     }
+                    timeline::Action::Keys(roll::Ask::ToolPicker(at)) => {
+                        self.tool_picker = Some(at);
+                    }
                     timeline::Action::Keys(ask) => self.roll.run(&mut self.app, ask),
                     timeline::Action::OpenMixer => {
                         if !self.app.preferences().show_controller {

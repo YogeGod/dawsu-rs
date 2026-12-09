@@ -548,8 +548,10 @@ impl Application {
                             let before = self.keysounds.document.clone();
                             let loaded = self.vst3.insert_loaded_session(&done.plugin_path, done.plugin_uid.clone(), PluginRole::Instrument, session);
                             if let Some(prev_inst) = self.keysound_history.track_instances.insert(done.track_id, loaded.id.clone()) {
+                                self.detach_keysound_vst_track(done.track_id);
                                 let _ = self.vst3.unload_plugin(&prev_inst);
                             }
+                            self.attach_keysound_vst3_slot(done.track_id, &loaded.id);
                             if let Some(track) = self.keysounds.document.tracks.iter_mut().find(|t| t.id == done.track_id) {
                                 track.instrument.name = format!("{} ({})", done.plugin_name, loaded.id);
                                 track.instrument.soundfont_path = Some(done.plugin_path.to_string_lossy().into_owned());

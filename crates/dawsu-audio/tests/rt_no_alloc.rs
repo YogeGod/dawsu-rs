@@ -129,12 +129,14 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
     let mut harness = RtBenchHarness::new(sample_rate, channels);
     let prebuilt_load = harness.prepare_load(Some(song.clone()), cues.clone(), 2.0);
     let mut live_a: Option<Box<dyn LiveAudioSource>> = Some(Box::new(SilentLiveSource));
+    let mut ks_live_a: Option<Box<dyn LiveAudioSource>> = Some(Box::new(SilentLiveSource));
     let mut out = vec![0.0_f32; 512 * channels];
 
     // Push initial state and live source before measuring, then push further pre-built
     // RT-safe commands mid-run without allocating inside the measured section.
     harness.push_prepared_load(prebuilt_load);
     harness.set_live_source(live_a.take());
+    harness.set_keysounds_live_source(ks_live_a.take());
     harness.play(true);
     harness.cycle(Some((100.0, 2500.0)));
     harness.keep_pitch(true);
@@ -172,6 +174,7 @@ fn audio_callback_performs_zero_rust_allocations_over_1000_buffers() {
                 }
             }
             600 => harness.set_live_source(None),
+            650 => harness.set_keysounds_live_source(None),
             700 => harness.set_spectrum_tap_enabled(false),
             750 => harness.keep_pitch(true),
             900 => harness.play(false),

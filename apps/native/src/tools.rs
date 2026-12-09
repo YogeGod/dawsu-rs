@@ -83,9 +83,10 @@ pub fn show_compact(
             ToolKind::Ramp => "TrendingUp",
         };
         let main = [ToolKind::Select, ToolKind::Draw, ToolKind::Erase];
+        let shown_tool = if keys && !main.contains(&tool) { ToolKind::Select } else { tool };
         crate::chrome::well(ui, 32.0, |ui| {
             for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
-                if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind), compact)
+                if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, shown_tool == kind), compact)
                     .on_hover_text(hint(kind).unwrap_or_default())
                     .clicked()
                 {

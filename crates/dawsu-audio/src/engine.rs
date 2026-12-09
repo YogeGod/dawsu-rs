@@ -359,6 +359,18 @@ impl AudioEngine {
         self.set_live_source(None);
     }
 
+    /// Installs or replaces the dedicated Keysounds live audio source mixed ahead of the master
+    /// limiter alongside the Drum VST3 live source.
+    pub fn set_keysounds_live_source(&self, source: Option<Box<dyn LiveAudioSource>>) {
+        self.drain_retired_live_sources();
+        self.send_command(Command::SetKeysoundsLiveSource(source), true);
+    }
+
+    /// Detaches any active Keysounds live audio source.
+    pub fn clear_keysounds_live_source(&self) {
+        self.set_keysounds_live_source(None);
+    }
+
     /// Installs or replaces the multi-strip FX/PDC routing graph.
     ///
     /// Previous graphs are returned over a bounded SPSC retirement ring and dropped off-thread.

@@ -30,6 +30,7 @@ pub struct PreparedLoad {
 pub(crate) enum Command {
     Load(Schedule, Retired),
     SetLiveSource(Option<Box<dyn LiveAudioSource>>),
+    SetKeysoundsLiveSource(Option<Box<dyn LiveAudioSource>>),
     SetFxGraph(Option<Box<MixerFxGraph>>),
     Play(bool, u64),
     Seek(f64, u64),
@@ -228,6 +229,11 @@ impl StreamRender {
                         let _ = self.retire_live.try_push(old);
                     }
                 }
+                Command::SetKeysoundsLiveSource(source) => {
+                    if let Some(old) = self.mixer.set_keysounds_live_source(source) {
+                        let _ = self.retire_live.try_push(old);
+                    }
+                }
                 Command::SetFxGraph(graph) => {
                     if let Some(old) = self.mixer.set_fx_graph(graph) {
                         let _ = self.retire_fx.try_push(old);
@@ -245,6 +251,9 @@ impl StreamRender {
                         self.mixer.seek_fade_active = true;
                     } else if !on && was_playing {
                         if let Some(source) = self.mixer.live_source.as_mut() {
+                            source.reset();
+                        }
+                        if let Some(source) = self.mixer.keysound_live_source.as_mut() {
                             source.reset();
                         }
                         if let Some(graph) = self.mixer.fx_graph.as_mut() {
@@ -439,6 +448,10 @@ impl RtBenchHarness {
 
     pub fn set_live_source(&mut self, source: Option<Box<dyn LiveAudioSource>>) {
         let _ = self.handles.cmd_tx.try_push(Command::SetLiveSource(source));
+    }
+
+    pub fn set_keysounds_live_source(&mut self, source: Option<Box<dyn LiveAudioSource>>) {
+        let _ = self.handles.cmd_tx.try_push(Command::SetKeysoundsLiveSource(source));
     }
 
     pub fn set_fx_graph(&mut self, graph: Option<Box<MixerFxGraph>>) {

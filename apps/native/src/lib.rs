@@ -1223,6 +1223,7 @@ impl Native {
         // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
         let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
+        let mut picker_opened_by_editor = false;
         if showing_start {
             let _ = self.transport.take_jumped_ms();
             self.mixer_rect = None;
@@ -1243,7 +1244,9 @@ impl Native {
             self.zones = workspace_zones::ZoneRects::default();
             self.show_overview(ui, overview_ask);
         } else {
+            let picker_before = self.tool_picker.is_some();
             self.show_editor(ui, &ctx, &path, other_modal);
+            picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
         }
 
         if self.keys_mode || other_modal || self.palette.is_open() || !self.overview.is_editor() {
@@ -1393,18 +1396,22 @@ impl Native {
             self.apply_quick_start_ask(&ctx, ask);
         }
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
-        let just_opened_picker = self.app.take_tool_picker_request();
-        if just_opened_picker {
+        let app_requested_picker = self.app.take_tool_picker_request();
+        if app_requested_picker {
             self.tool_picker = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).or_else(|| Some(ctx.content_rect().center()));
         }
+        let just_opened_picker = app_requested_picker || picker_opened_by_editor;
         if let Some(at) = self.tool_picker {
-            let mut close = other_modal || showing_start || self.keys_mode || !self.overview.is_editor() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let mut close = other_modal || showing_start || !self.overview.is_editor() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let keys_mode = self.keys_mode;
             let resp = egui::Area::new(egui::Id::unique("tool-picker")).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(&ctx, |ui| {
                 let p = theme::palette();
                 egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
                     ui.set_min_width(120.0);
-                    let current = self.app.tool();
-                    for (tool, label) in tools::pills() {
+                    let raw = self.app.tool();
+                    let main = [dawsu_editor::tools::ToolKind::Select, dawsu_editor::tools::ToolKind::Draw, dawsu_editor::tools::ToolKind::Erase];
+                    let current = if keys_mode && !main.contains(&raw) { dawsu_editor::tools::ToolKind::Select } else { raw };
+                    for (tool, label) in tools::pills().into_iter().filter(|(t, _)| !keys_mode || main.contains(t)) {
                         if ui.selectable_label(current == tool, label).clicked() {
                             self.app.set_tool(tool);
                             close = true;

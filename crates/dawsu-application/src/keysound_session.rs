@@ -214,6 +214,7 @@ pub(crate) fn audition_soundfont_note(
 /// Resets Keysound state when switching or closing maps, unloading any Keysounds VST3 instances
 /// and automatically loading a previously saved bound `.dawsuks` project for `map_path` if present.
 pub(crate) fn reset_for_map(app: &mut Application, map_path: Option<&Path>) {
+    app.detach_all_keysound_vst_tracks();
     let old_instances: Vec<String> = app.keysound_history.track_instances.values().cloned().collect();
     for inst_id in old_instances {
         let _ = app.vst3.unload_plugin(&inst_id);
@@ -295,6 +296,7 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     let raw_bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
     let text = std::str::from_utf8(&raw_bytes).map_err(|e| format!("Invalid UTF-8 in .dawsuks project: {e}"))?;
     let loaded = KeysoundProject::from_json(text).map_err(|e| e.to_string())?;
+    app.detach_all_keysound_vst_tracks();
     let old_instances: Vec<String> = app.keysound_history.track_instances.values().cloned().collect();
     for inst_id in old_instances {
         let _ = app.vst3.unload_plugin(&inst_id);
@@ -567,6 +569,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "add_note"
             | "add_notes"
             | "move_note"
+            | "move_notes"
             | "resize_note"
             | "delete_note"
             | "delete_notes"
@@ -758,6 +761,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         }
         "delete_track" => {
             if let Some(id) = track_id {
+                app.detach_keysound_vst_track(id);
                 if let Some(inst_id) = app.keysound_history.track_instances.remove(&id) {
                     let _ = app.vst3.unload_plugin(&inst_id);
                 }
@@ -819,6 +823,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             }
             track.sort_notes();
         }
+        "move_notes" => crate::keysound_ops::move_notes(app, track_id, payload)?,
         "resize_note" => {
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
@@ -986,8 +991,10 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let sr = app.live_sample_rate();
             let loaded = app.vst3.load_instrument_at_rate(PathBuf::from(plugin_path), plugin_uid.clone(), sr).map_err(|e| e.to_string())?;
             if let Some(prev_inst) = app.keysound_history.track_instances.insert(id, loaded.id.clone()) {
+                app.detach_keysound_vst_track(id);
                 let _ = app.vst3.unload_plugin(&prev_inst);
             }
+            app.attach_keysound_vst3_slot(id, &loaded.id);
             let state = app.vst3.get_plugin_state(&loaded.id).ok();
             if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
                 track.instrument.name = format!("{plugin_name} ({})", loaded.id);
@@ -1003,6 +1010,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let preset_index = payload.get("presetIndex").and_then(|v| v.as_u64()).unwrap_or(0).min(255) as u8;
             let inst = load_cached_soundfont(app, Path::new(path_str))?;
             let info = inst.summary();
+            app.detach_keysound_vst_track(id);
             if let Some(prev_inst) = app.keysound_history.track_instances.remove(&id) {
                 let _ = app.vst3.unload_plugin(&prev_inst);
             }
@@ -1067,6 +1075,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                     instance_id,
                     MidiPreviewNote { channel, note: pitch, velocity, duration_ms: duration_ms.clamp(20.0, 4000.0).round() as u32 },
                 );
+            }
+            if target_track_id.is_some_and(|tid| app.preview_keysound_vst_note(tid, pitch, velocity, duration_ms)) {
+                return Ok(json!({ "previewed": true }));
             }
             let vst3_info = live_id.as_deref().and_then(|id| app.vst3.instance_info(id)).or_else(|| {
                 track_meta.as_ref().and_then(|(_, path, uid, _, _)| {

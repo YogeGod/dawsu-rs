@@ -22,6 +22,7 @@ mod fix06_drumstick_cursor;
 mod fix09_transport_center;
 mod hs_labels;
 mod inspector_entry;
+mod keysounds_wave_a;
 mod lane_scroll_partial;
 mod lane_select;
 mod mapset_volume_lane;

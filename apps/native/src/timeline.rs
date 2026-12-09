@@ -905,6 +905,7 @@ pub fn song(app: &Application) -> Song {
 /// The ruler's ticks in `view` over `width` px: each tick's time, and its bar number when it starts
 /// a bar. Beats or bars by zoom, as the tempo map spaces them (`TempoMap::ruler_ticks`); bar numbers
 /// follow the editor's time signatures (`Document::editor_bar_at`).
+#[cfg(test)]
 pub fn ticks(app: &Application, view: &View, width: f32) -> Vec<(f64, Option<i64>)> {
     let Some(document) = app.document() else { return Vec::new() };
     let end = view.ms_of(width);
@@ -1449,11 +1450,17 @@ pub fn show(
         }
     }
     // The timing grid over the lanes and ruler, driven by the active colour scheme's grid tokens.
-    if let Some(spec) = app.document().map(crate::grid::Spec::of) {
+    let grid_marks = if let Some(spec) = app.document().map(crate::grid::Spec::of) {
         let (start, end, zoom) = (view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px);
-        crate::grid::paint_lines(&painter, lanes, &crate::grid::marks(&spec, start, end, zoom, false), time_left, p);
+        let marks = crate::grid::marks(&spec, start, end, zoom, false);
+        if keys.is_none() {
+            crate::grid::paint_lines(&painter, lanes, &marks, time_left, p);
+        }
         crate::cycle_ruler::paint_ruler(&painter, ruler_band, &spec, start, end, zoom, time_left, p);
-    }
+        marks
+    } else {
+        Vec::new()
+    };
     crate::cycle_ruler::paint_cycle_band(ui, &painter, ruler_band, lanes, app, view, time_left, p);
     painter.hline(time_left..=main.right(), main.top() + RULER_H - 0.5, Stroke::new(1.0, p.border));
     let shown_marks =
@@ -1606,22 +1613,30 @@ pub fn show(
 
     if let Some(keys) = keys.as_mut() {
         // Keysounds mode: the track list and keys, the roll and the velocity lane.
-        let tick_list = ticks(app, view, width);
         let objects: Vec<f64> = song.objects.iter().map(|o| o.1).collect();
+        let roll_hovered = !view.ruler_scrubbing
+            && !song_splitter_active
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos())).is_some_and(|pos| {
+                let in_roll = lanes.contains(pos)
+                    || volume_lane.contains(pos)
+                    || (pos.x >= rect.left() && pos.x < time_left && pos.y >= lanes.top() && pos.y <= lanes.bottom());
+                in_roll && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
+            });
         let frame = crate::roll::Frame {
-            ruler: Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H)),
             side: Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), Pos2::new(time_left, lanes.bottom())),
             area: lanes,
             lower: if view.mixer { Rect::NOTHING } else { volume_lane },
             start_ms: view.start_ms,
             ms_per_px: view.ms_per_px,
-            ticks: &tick_list,
+            marks: &grid_marks,
             objects: &objects,
             snap: keys.snap,
             draw_key: keys.draw_key,
             tool: app.tool(),
+            audition: app.preferences().audition,
         };
-        actions.extend(crate::roll::show(ui, keys.roll, &frame, response.hovered() && !view.ruler_scrubbing).into_iter().map(Action::Keys));
+        actions.extend(crate::roll::show(ui, keys.roll, &frame, roll_hovered).into_iter().map(Action::Keys));
     }
     // Object lines (View › Object lines): a teal line at each hit object, across the lanes, as the
     // Tauri canvas draws them (`#62d6cf65`); Keysounds mode has its own in the roll.

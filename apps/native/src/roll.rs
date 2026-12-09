@@ -9,18 +9,45 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke};
 use serde_json::{Value, json};
 
 mod chord_check;
+mod interaction;
+mod paint;
 
-const OBJECT_LINE: Color32 = Color32::from_rgba_premultiplied(0x43, 0x36, 0x1e, 0x47);
 const BAR_REACH_PX: f32 = 6.0;
-/// Height of the band along the roll's bottom edge that shows where the sustain pedal is held.
-const SUSTAIN_BAND_PX: f32 = 4.0;
 
-/// A gesture under way: a note dragged, a note drawn, or an erase.
+/// A gesture under way: a note drag, marquee selection, note draw, or erase sweep.
 #[derive(Clone, Debug)]
 pub(crate) enum Drag {
-    Note { index: usize, resize: bool, x0: f32, y0: f32, payload: Option<Value> },
-    Draw { start: f64, length: f64, pitch: u8, x0: f32, end: f64, dragged: bool },
-    Erase { indices: Vec<usize>, last: (f64, f64) },
+    Note {
+        anchor: usize,
+        indices: Vec<usize>,
+        resize: bool,
+        x0: f32,
+        y0: f32,
+        moves: Vec<(usize, f64, u8)>,
+        resize_payload: Option<Value>,
+        last_preview_pitch: u8,
+        collapse_on_click: bool,
+    },
+    Marquee {
+        start: Pos2,
+        current: Pos2,
+        additive: bool,
+        prior: std::collections::BTreeSet<usize>,
+    },
+    Draw {
+        start: f64,
+        length: f64,
+        pitch: u8,
+        x0: f32,
+        end: f64,
+        dragged: bool,
+    },
+    Erase {
+        indices: Vec<usize>,
+        last: (f64, f64),
+        right_button: bool,
+        start_pos: Pos2,
+    },
 }
 
 /// Keysounds mode's state between frames: the summary, the selected note, the roll's scroll and
@@ -53,9 +80,8 @@ pub struct Roll {
     /// Musical Typing and the keys it holds down.
     pub typing: ks::Typing,
     pub held: Vec<String>,
-    /// The chord resolver is open, with the policy picked in it.
+    /// The chord check list popover is open.
     pub chords_open: bool,
-    policy: &'static str,
     /// Bounce & Deduplicate… was picked (the app opens the dialog).
     pub bounce: bool,
     /// The active track's sustain pedal holds, `(start ms, end ms)`, from the last answer.
@@ -110,7 +136,6 @@ impl Default for Roll {
             typing: ks::Typing::default(),
             held: Vec::new(),
             chords_open: false,
-            policy: "flatten_polyphonic",
             bounce: false,
             sustain: Vec::new(),
             sustain_off: false,
@@ -126,12 +151,14 @@ pub enum Ask {
     Send(Value),
     Add { start: f64, length: f64, pitch: u8 },
     Moved { payload: Value, from_pitch: u8, velocity: u8 },
+    MovedMany { track_id: u64, moves: Vec<(usize, f64, u8)> },
     Delete(Vec<usize>),
     Preview(u8, u8),
     SelectTrack(u64),
     AddTrack,
     ImportMidi,
     TrackColor { track_id: u64, label: String, current: Option<String>, at: Pos2 },
+    ToolPicker(Pos2),
 }
 
 impl Roll {
@@ -279,7 +306,9 @@ impl Roll {
                 if self.send(app, payload) {
                     let found = ks::find_note_index(self.notes(), start, pitch);
                     self.set_single_selection(found);
-                    self.preview(app, pitch, 100);
+                    if app.preferences().audition {
+                        self.preview(app, pitch, 100);
+                    }
                 }
             }
             Ask::Moved { payload, from_pitch, velocity } => {
@@ -287,9 +316,26 @@ impl Roll {
                     let pitch = payload["pitch"].as_u64().unwrap_or(0) as u8;
                     let found = ks::find_note_index(self.notes(), payload["startMs"].as_f64().unwrap_or(0.0), pitch);
                     self.set_single_selection(found);
-                    if pitch != from_pitch {
+                    if pitch != from_pitch && app.preferences().audition {
                         self.preview(app, pitch, velocity);
                     }
+                }
+            }
+            Ask::MovedMany { track_id, moves } => {
+                let targets: Vec<(f64, u8)> = moves.iter().map(|&(_, s, p)| (s, p)).collect();
+                let moves_json: Vec<Value> =
+                    moves.into_iter().map(|(idx, start, pitch)| json!({ "noteIndex": idx, "startMs": start, "pitch": pitch })).collect();
+                if self.send(app, json!({ "kind": "move_notes", "trackId": track_id, "moves": moves_json })) {
+                    self.clear_selection();
+                    let notes = self.notes().to_vec();
+                    let mut used = std::collections::BTreeSet::new();
+                    for (start_ms, pitch) in targets {
+                        if let Some(note) = notes.iter().find(|n| !used.contains(&n.index) && n.pitch == pitch && (n.start_ms - start_ms).abs() < 1.0) {
+                            used.insert(note.index);
+                            self.selected_notes.insert(note.index);
+                        }
+                    }
+                    self.selected = self.selected_notes.iter().next().copied();
                 }
             }
             Ask::Delete(indices) => {
@@ -319,41 +365,28 @@ impl Roll {
                     self.send(app, json!({ "kind": "import_midi", "path": path.to_string_lossy() }));
                 }
             }
-            Ask::TrackColor { .. } => {}
+            Ask::TrackColor { .. } | Ask::ToolPicker(_) => {}
         }
-    }
-}
-
-/// How the roll draws a note: grey (Generate never considers it), hollow (left out), filled.
-fn note_state(note: &Note) -> u8 {
-    if note.muted || note.synced.is_none() {
-        0
-    } else if note.synced == Some(false) {
-        1
-    } else {
-        2
     }
 }
 
 /// The frame the timeline gives the roll: where its parts are and the time axis.
 pub struct Frame<'a> {
-    /// The ruler over the time axis: chord marks sit on its bottom edge.
-    pub ruler: Rect,
     pub side: Rect,
     pub area: Rect,
     pub lower: Rect,
     pub start_ms: f64,
     pub ms_per_px: f64,
-    pub ticks: &'a [(f64, Option<i64>)],
+    pub marks: &'a [crate::grid::Mark],
     pub objects: &'a [f64],
     pub snap: &'a SnapScene,
     pub draw_key: Option<&'a str>,
     pub tool: dawsu_editor::tools::ToolKind,
+    pub audition: bool,
 }
 
 /// Draws the track list, the keys, the roll and the velocity lane, and turns the pointer into asks.
 pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) -> Vec<Ask> {
-    let p = &crate::theme::palette();
     let mut asks = Vec::new();
     let view = TimeAxis { start: frame.start_ms, zoom: 1.0 / frame.ms_per_px };
     let pitches = roll.pitches();
@@ -377,309 +410,12 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     roll.scroll_y = Some(scroll.min(max));
     axis.scroll_y = f64::from(scroll.min(max));
 
-    // Wheel over the roll: plain scrolls the pitches, Ctrl+Shift sets the row height; the rest is the
-    // timeline's (zoom, pan).
-    let pointer = ui.input(|i| i.pointer.hover_pos());
-    if hovered && pointer.is_some_and(|q| area.contains(q) || frame.side.contains(q)) {
-        let wheel = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::MouseWheel { delta, modifiers, .. } => Some((delta.y, *modifiers)),
-                _ => None,
-            })
-        });
-        if let Some((dy, m)) = wheel {
-            match ks::roll_wheel_action(f64::from(-dy), m.ctrl, m.shift, m.alt, m.mac_cmd) {
-                Some("rows") => roll.row_height = (roll.row_height + if dy > 0.0 { 2.0 } else { -2.0 }).clamp(ks::ROLL_ROW_MIN, ks::ROLL_ROW_MAX),
-                Some(_) => roll.scroll_y = Some((roll.scroll_y.unwrap_or(0.0) - dy * 40.0).clamp(0.0, max)),
-                None => {}
-            }
-        }
-    }
-
-    let painter = ui.painter_at(area.union(frame.side));
     let notes = roll.notes().to_vec();
     let track = roll.summary.as_ref().and_then(Summary::active).cloned();
-    let x_of = |ms: f64| area.left() + ((ms - frame.start_ms) / frame.ms_per_px) as f32;
-    let rect_of = |note: &Note| {
-        ks::note_rect(note, view, &axis).map(|b| Rect::from_min_size(Pos2::new(area.left() + b.x as f32, b.y as f32), egui::vec2(b.w as f32, b.h as f32)))
-    };
+    let landing = interaction::handle_input(ui, roll, frame, view, &axis, &pitches, max, &notes, hovered, &mut asks);
+    let painter = ui.painter_at(area.union(frame.side));
+    paint::paint_roll(ui, &painter, roll, frame, view, &axis, &pitches, &notes, track.as_ref(), landing);
 
-    // Pointer: presses, drags and releases on the roll (Tauri `onDown`, `onMove`, `onUp`).
-    let (pos, pressed, released, right, double, alt) = ui.input(|i| {
-        (
-            i.pointer.interact_pos(),
-            i.pointer.primary_pressed(),
-            i.pointer.any_released(),
-            i.pointer.secondary_clicked(),
-            i.pointer.button_double_clicked(egui::PointerButton::Primary),
-            i.modifiers.alt,
-        )
-    });
-    let local = |q: Pos2| (f64::from(q.x - area.left()), f64::from(q.y));
-    let tool = match frame.tool {
-        dawsu_editor::tools::ToolKind::Draw => "draw",
-        dawsu_editor::tools::ToolKind::Erase => "erase",
-        _ => "select",
-    };
-    let mut landing = None;
-    if let (Some(q), Some(track_id)) = (pos, roll.track_id()) {
-        let (x, y) = local(q);
-        let on_roll = hovered && area.contains(q);
-        let hit = ks::hit_test(&notes, x, y, view, &axis);
-        let placed = || {
-            let (ms, pitch) = ks::point_at(x, y, view, &axis);
-            let (start, length) = frame.snap.place_note(ms);
-            (start, length, pitch)
-        };
-        if on_roll && pressed && roll.drag.is_none() {
-            if tool == "erase" {
-                roll.drag = Some(Drag::Erase { indices: hit.map(|h| vec![h.0]).into_iter().flatten().collect(), last: (x, y) });
-            } else if let Some((index, edge)) = hit {
-                if ui.input(|i| i.modifiers.ctrl || i.modifiers.command) {
-                    roll.toggle_selection(index);
-                } else {
-                    roll.set_single_selection(Some(index));
-                    roll.drag = Some(Drag::Note { index, resize: edge, x0: q.x, y0: q.y, payload: None });
-                }
-            } else if tool == "draw" || alt {
-                let (start, length, pitch) = placed();
-                roll.drag = Some(Drag::Draw { start, length, pitch, x0: q.x, end: start + length, dragged: false });
-            } else {
-                roll.clear_selection();
-            }
-        } else if on_roll && double && tool == "select" && !alt && hit.is_none() {
-            let (start, length, pitch) = placed();
-            asks.push(Ask::Add { start, length, pitch });
-        } else if on_roll
-            && right
-            && let Some((index, _)) = hit
-        {
-            asks.push(Ask::Delete(vec![index]));
-        }
-        match roll.drag.as_mut() {
-            Some(Drag::Erase { indices, last }) => {
-                for index in ks::notes_along(&notes, *last, (x, y), view, &axis) {
-                    if !indices.contains(&index) {
-                        indices.push(index);
-                    }
-                }
-                *last = (x, y);
-            }
-            Some(Drag::Draw { start, length, x0, end, dragged, .. }) => {
-                *dragged |= (q.x - *x0).abs() >= 2.0;
-                *end = frame.snap.draw_end(*start, *length, ks::point_at(x, y, view, &axis).0, *dragged);
-            }
-            Some(Drag::Note { index, resize, x0, y0, payload }) => {
-                let (dx, dy) = (q.x - *x0, q.y - *y0);
-                *payload = if dx.abs() < 2.0 && dy.abs() < 2.0 {
-                    None
-                } else {
-                    notes.iter().find(|n| n.index == *index).and_then(|n| {
-                        ks::note_drag_payload(track_id, n, *resize, f64::from(dx), f64::from(dy), Some(&pitches), view.zoom, axis.row_height, Some(frame.snap))
-                    })
-                };
-            }
-            None => {
-                // Hover: where Draw (or Alt with Select) would put a note.
-                if on_roll && hit.is_none() && (tool == "draw" || (tool == "select" && alt)) {
-                    let (start, length, pitch) = placed();
-                    landing = Some((start, start + length, pitch));
-                }
-            }
-        }
-        if released && let Some(done) = roll.drag.take() {
-            match done {
-                Drag::Erase { indices, .. } => asks.push(Ask::Delete(indices)),
-                Drag::Draw { start, pitch, end, .. } => asks.push(Ask::Add { start, length: end - start, pitch }),
-                Drag::Note { index, payload: Some(payload), .. } => {
-                    let note = notes.iter().find(|n| n.index == index);
-                    asks.push(Ask::Moved { payload, from_pitch: note.map_or(0, |n| n.pitch), velocity: note.map_or(100, |n| n.velocity) });
-                }
-                Drag::Note { .. } => {}
-            }
-        }
-        let roll_base = match tool {
-            "draw" => dawsu_editor::tools::ToolKind::Draw,
-            "erase" => dawsu_editor::tools::ToolKind::Erase,
-            _ => dawsu_editor::tools::ToolKind::Select,
-        };
-        let eff = crate::timeline_ux::effective_tool(roll_base, alt && roll_base == dawsu_editor::tools::ToolKind::Select);
-        // Draw: the drumstick sprite is the cursor (FIX-06), so the OS cursor hides.
-        let cursor = if eff == dawsu_editor::tools::ToolKind::Draw {
-            egui::CursorIcon::None
-        } else if eff == dawsu_editor::tools::ToolKind::Erase || landing.is_some() {
-            egui::CursorIcon::Crosshair
-        } else if let Some((_, edge)) = hit {
-            if edge { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grab }
-        } else {
-            egui::CursorIcon::Default
-        };
-        if on_roll {
-            ui.ctx().set_cursor_icon(cursor);
-            crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), q, eff, alt && roll_base == dawsu_editor::tools::ToolKind::Select, p);
-        }
-    }
-    if let Some(Drag::Draw { start, pitch, end, .. }) = &roll.drag {
-        landing = Some((*start, *end, *pitch));
-    }
-
-    // The rows: black keys and out-of-scale rows darker, an octave line under each C.
-    painter.rect_filled(area, 0.0, p.chrome);
-    let (first, last) = ks::visible_rows(&axis);
-    for row in first..=last.max(0) as usize {
-        let Some(&pitch) = pitches.get(row) else { break };
-        let y = area.top() + row as f32 * roll.row_height - axis.scroll_y as f32;
-        let outside = !roll.fold && ks::scale_pitch_mask(f64::from(roll.scale_root), roll.scale) >> (pitch % 12) & 1 == 0;
-        if outside || ks::is_black_key(pitch) {
-            painter.rect_filled(
-                Rect::from_min_size(Pos2::new(area.left(), y), egui::vec2(area.width(), roll.row_height)),
-                0.0,
-                if outside { p.grid_bg } else { p.panel },
-            );
-        }
-        let edge = if pitch % 12 == 0 { Color32::from_white_alpha(26) } else { Color32::from_white_alpha(8) };
-        painter.line_segment([Pos2::new(area.left(), y + roll.row_height - 0.5), Pos2::new(area.right(), y + roll.row_height - 0.5)], Stroke::new(1.0, edge));
-    }
-    // The editor's grid, then the object lines, then the other tracks' notes as ghosts.
-    for &(ms, bar) in frame.ticks {
-        let x = x_of(ms);
-        if x >= area.left() {
-            painter.line_segment([Pos2::new(x, area.top()), Pos2::new(x, area.bottom())], Stroke::new(1.0, if bar.is_some() { p.major } else { p.grid }));
-        }
-    }
-    if roll.object_lines {
-        for &time in frame.objects {
-            let x = x_of(time).round();
-            if (area.left()..=area.right()).contains(&x) {
-                painter.line_segment([Pos2::new(x, area.top()), Pos2::new(x, area.bottom())], Stroke::new(1.0, OBJECT_LINE));
-            }
-        }
-    }
-    if roll.ghosts
-        && let Some(summary) = &roll.summary
-    {
-        for other in summary.tracks.iter().filter(|t| Some(t.id) != summary.active_track_id) {
-            for note in &other.notes {
-                if let Some(b) = rect_of(note) {
-                    painter.rect_filled(b, 0.0, Color32::from_rgba_unmultiplied(148, 163, 184, 56));
-                }
-            }
-        }
-    }
-    // Where the sustain pedal is held: a thin band along the bottom edge, under the notes; faint when the track's pedal is off.
-    for (x0, x1) in sustain_band(&roll.sustain, frame.start_ms, frame.ms_per_px, area.left(), area.right()) {
-        let band = Rect::from_min_max(Pos2::new(x0, area.bottom() - SUSTAIN_BAND_PX), Pos2::new(x1, area.bottom()));
-        painter.rect_filled(band, 0.0, p.accent.gamma_multiply(if roll.sustain_off { 0.15 } else { 0.5 }));
-        // A solid top edge keeps the band visible over any scheme or note colour; fainter when off.
-        painter.hline(x0..=x1, band.top() + 0.5, Stroke::new(1.0, p.accent.gamma_multiply(if roll.sustain_off { 0.6 } else { 1.0 })));
-        ui.interact(band, ui.scope_id().with(("sustain-band", x0 as i32)), egui::Sense::hover()).on_hover_text(if roll.sustain_off {
-            "Sustain pedal held (off for this track)"
-        } else {
-            "Sustain pedal held"
-        });
-    }
-    // This track's notes, the selected (or dragged) one last; Erase tints what it would delete.
-    let shown = |note: &Note| -> Note {
-        if let Some(Drag::Note { index, payload: Some(payload), .. }) = &roll.drag
-            && *index == note.index
-        {
-            let mut moved = note.clone();
-            if let Some(start) = payload["startMs"].as_f64() {
-                moved.end_ms = start + (note.end_ms - note.start_ms);
-                moved.start_ms = start;
-            }
-            if let Some(pitch) = payload["pitch"].as_u64() {
-                moved.pitch = pitch as u8;
-            }
-            if let Some(end) = payload["endMs"].as_f64() {
-                moved.end_ms = end;
-            }
-            return moved;
-        }
-        note.clone()
-    };
-    let erasing: Vec<usize> = match &roll.drag {
-        Some(Drag::Erase { indices, .. }) => indices.clone(),
-        _ => Vec::new(),
-    };
-    let mut order: Vec<&Note> = notes.iter().filter(|n| Some(n.index) != roll.selected).collect();
-    if let Some(selected) = notes.iter().find(|n| Some(n.index) == roll.selected) {
-        order.push(selected);
-    }
-    let track_audible = roll.track_id().is_none_or(|tid| ks::is_track_audible(roll.summary.as_ref(), tid));
-    let track_color = track.as_ref().and_then(|t| t.color.as_deref());
-    for note in order {
-        let drawn = shown(note);
-        let Some(b) = rect_of(&drawn) else { continue };
-        if b.right() < area.left() || b.left() > area.right() || b.bottom() < area.top() || b.top() > area.bottom() {
-            continue;
-        }
-        let state = if !track_audible { 0 } else { note_state(note) };
-        let (tone, custom_fill) = crate::event_color::resolve_keysound_fill(state, drawn.velocity, track_color, note.color.as_deref());
-        if state != 1 {
-            painter.rect_filled(b, 0.0, tone);
-            if custom_fill {
-                crate::event_color::paint_note_volume_bar(&painter, b, drawn.velocity);
-            }
-        }
-        let edge = if roll.is_selected(note.index) {
-            Color32::WHITE
-        } else if state == 1 {
-            tone
-        } else {
-            Color32::from_black_alpha(115)
-        };
-        painter.rect_stroke(b, 0.0, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
-        if roll.row_height >= 11.0 && b.width() >= 22.0 {
-            painter.text(
-                Pos2::new(b.left() + 3.0, b.center().y),
-                Align2::LEFT_CENTER,
-                ks::pitch_name(drawn.pitch),
-                FontId::proportional(9.0),
-                if state == 1 { tone } else { p.accent_ink },
-            );
-        }
-        if erasing.contains(&note.index) {
-            painter.rect_filled(b, 0.0, p.error.gamma_multiply(0.55));
-            painter.rect_stroke(b, 0.0, Stroke::new(1.0, p.error), egui::StrokeKind::Inside);
-        }
-    }
-    if let Some((start, end, pitch)) = landing {
-        let ghost = Note { start_ms: start, end_ms: end, pitch, ..Note::default() };
-        if let Some(b) = rect_of(&ghost) {
-            painter.rect_stroke(b, 0.0, Stroke::new(1.0, Color32::from_white_alpha(217)), egui::StrokeKind::Inside);
-            if roll.row_height >= 11.0 && b.width() >= 22.0 {
-                painter.text(
-                    Pos2::new(b.left() + 3.0, b.center().y),
-                    Align2::LEFT_CENTER,
-                    ks::pitch_name(pitch),
-                    FontId::proportional(9.0),
-                    Color32::from_white_alpha(217),
-                );
-            }
-        }
-    }
-    if let Some(track) = &track
-        && track.notes.is_empty()
-    {
-        painter.text(area.center(), Align2::CENTER_CENTER, ks::empty_roll_hint(&track.name, frame.draw_key), FontId::proportional(13.0), p.muted);
-    }
-
-    // Every track's chords as yellow marks on the ruler, pointing at their objects.
-    if let Some(summary) = &roll.summary {
-        let ruler = frame.ruler;
-        let marks = ks::chord_marks(&summary.chord_conflicts, frame.start_ms, view.zoom, f64::from(ruler.width()));
-        let ruler_painter = ui.painter_at(ruler);
-        for (x, indexes) in marks {
-            let centre = ruler.left() + (x as f32).round() + 0.5;
-            let tip = Pos2::new(centre, ruler.bottom() - 1.0);
-            let shape = vec![Pos2::new(centre - 4.0, tip.y - 6.0), Pos2::new(centre + 4.0, tip.y - 6.0), tip];
-            ruler_painter.add(egui::Shape::convex_polygon(shape, p.warning, Stroke::new(1.0, p.ruler)));
-            let chords: Vec<&ks::Chord> = indexes.iter().map(|i| &summary.chord_conflicts[*i]).collect();
-            let spot = Rect::from_center_size(Pos2::new(centre, tip.y - 3.0), egui::vec2(10.0, 8.0));
-            ui.interact(spot, ui.scope_id().with(("chord-mark", centre as i32)), egui::Sense::hover()).on_hover_text(ks::chord_mark_title(&chords));
-        }
-    }
     crate::roll_tracks::show_side(ui, roll, frame, &axis, &mut asks);
     if frame.lower.height() > 0.0 {
         velocity_lane(ui, roll, frame, &notes, hovered, &mut asks);
@@ -799,7 +535,7 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
             .or_else(|| roll.vel_handles.preview_value(note.index, dawsu_editor::volume_transform::ValueBounds::KEYSOUNDS).map(|v| v.clamp(1, 127) as u8))
             .unwrap_or_else(|| roll.velocity.filter(|v| v.0 == note.index).map_or(note.velocity, |v| v.1));
         let bar = ((lane.height() - 2.0) * f32::from(velocity) / 127.0).round().max(1.0);
-        let (state, selected) = (if !track_audible { 0 } else { note_state(note) }, roll.is_selected(note.index));
+        let (state, selected) = (if !track_audible { 0 } else { paint::note_state(note) }, roll.is_selected(note.index));
         let (tone, _) = crate::event_color::resolve_keysound_fill(state, velocity, track_color, note.color.as_deref());
         let b = Rect::from_min_size(Pos2::new(x, lane.bottom() - bar), egui::vec2(if state == 1 || selected { 5.0 } else { 3.0 }, bar));
         if state == 1 {
@@ -1154,23 +890,29 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
     let p = &crate::theme::palette();
     let Some(summary) = roll.summary.clone() else { return };
     let any_notes = summary.tracks.iter().any(|t| t.note_count > 0);
-    let (chords, disabled) = ks::generate_footer(summary.chord_conflicts.len(), any_notes, roll.generating);
+    let (_, disabled) = ks::generate_footer(0, any_notes, roll.generating);
     roll.checks.update(app, summary.revision);
-    let chords = chord_check::banner(&chords, roll.checks.rows.len());
+    let checks_banner = chord_check::banner("", roll.checks.rows.len());
     let mut generate = false;
 
     let top_rect = ui.available_rect_before_wrap();
     ui.painter().hline(top_rect.left()..=top_rect.right(), top_rect.top() + 0.5, Stroke::new(1.0, p.border));
     egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 12, right: 12, top: 8, bottom: 10 }).show(ui, |ui| {
         let full_w = ui.available_width().max(120.0);
-        if !chords.is_empty() {
+        if !checks_banner.is_empty() {
             let (cr, cresp) = ui.allocate_exact_size(egui::vec2(full_w, 30.0), egui::Sense::click());
             let fill = Color32::from_rgba_unmultiplied(255, 214, 10, if cresp.hovered() { 28 } else { 15 });
             let border = Color32::from_rgba_unmultiplied(255, 214, 10, 115);
             ui.painter().rect(cr, 4.0, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
-            ui.painter().text(Pos2::new(cr.left() + 10.0, cr.center().y), Align2::LEFT_CENTER, format!("⚠ {chords}"), crate::theme::semibold(12.0), p.warning);
+            ui.painter().text(
+                Pos2::new(cr.left() + 10.0, cr.center().y),
+                Align2::LEFT_CENTER,
+                format!("⚠ {checks_banner}"),
+                crate::theme::semibold(12.0),
+                p.warning,
+            );
             ui.painter().text(Pos2::new(cr.right() - 10.0, cr.center().y), Align2::RIGHT_CENTER, "›", crate::theme::semibold(14.0), p.warning);
-            if cresp.on_hover_text("Open Chord resolver").clicked() {
+            if cresp.on_hover_text("Open timing & duplicate checks").clicked() {
                 roll.chords_open = !roll.chords_open;
             }
             ui.add_space(6.0);
@@ -1254,29 +996,26 @@ pub fn sync_text(result: &Value) -> String {
     )
 }
 
-/// The chord resolver (Tauri `ChordResolverPopover`): 340 px popover, `#151517` + `1 px #2b2b30`,
-/// `10 px` radius, `#1c1c1f` `8 px`-radius option cards (`#5ac8fa` border when picked), and primary CTAs.
+/// Non-blocking timing/duplicate-pitch check list popover (polyphonic chords auto-flatten on Generate).
 pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
     if let Some(summary) = roll.summary.as_ref() {
         roll.checks.update(app, summary.revision);
     }
-    let Some(summary) = roll.summary.clone().filter(|s| roll.chords_open && !(s.chord_conflicts.is_empty() && roll.checks.rows.is_empty())) else {
+    if !roll.chords_open || roll.checks.rows.is_empty() {
         roll.chords_open = false;
         return;
-    };
+    }
     let p = crate::theme::palette();
     let rows = roll.checks.rows.clone();
-    let chord = summary.chord_conflicts.first().cloned();
-    let total = summary.chord_conflicts.len();
     let mut open = true;
-    let (mut asks, mut jump) = (Vec::new(), None);
+    let mut jump = None;
     let frame = egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(10).inner_margin(14).shadow(egui::Shadow {
         offset: [0, 10],
         blur: 28,
         spread: 0,
         color: Color32::from_black_alpha(150),
     });
-    egui::Window::new("Chord resolver")
+    egui::Window::new("Things to check")
         .id(egui::Id::unique("ks-chord-resolver"))
         .title_bar(false)
         .collapsible(false)
@@ -1286,57 +1025,12 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
         .show(ctx, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             ui.horizontal(|ui| {
-                let title =
-                    chord.as_ref().map_or_else(|| format!("Chord check ({})", rows.len()), |c| format!("Chord: {}", ks::format_chord_pitches(&c.pitches)));
-                ui.label(RichText::new(title).size(13.5).family(crate::theme::semi_family()).color(p.text));
+                ui.label(RichText::new(chord_check::heading(rows.len())).size(13.5).family(crate::theme::semi_family()).color(p.text));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if crate::chrome::close_button(ui).clicked() {
                         open = false;
                     }
                 });
-            });
-            let Some(chord) = chord.as_ref() else {
-                jump = chord_check::list(ui, &rows);
-                return;
-            };
-            ui.label(
-                RichText::new(
-                    "osu!standard plays one sample per hit circle (storyboard samples are not used so notes never go silent when storyboards are off).",
-                )
-                .size(11.5)
-                .color(p.secondary),
-            );
-            for (id, label, about) in ks::CHORD_STRATEGIES {
-                let picked = roll.policy == id;
-                let mut radio_clicked = false;
-                let card =
-                    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, if picked { p.accent } else { p.border })).corner_radius(8).inner_margin(8).show(
-                        ui,
-                        |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                radio_clicked |= ui.radio(picked, RichText::new(label).size(12.0).family(crate::theme::semi_family()).color(p.text)).clicked();
-                            });
-                            ui.label(RichText::new(about).size(11.0).color(p.muted));
-                        },
-                    );
-                if radio_clicked || card.response.interact(egui::Sense::click()).clicked() {
-                    roll.policy = id;
-                }
-            }
-            ui.horizontal(|ui| {
-                if crate::chrome::secondary_button(ui, "▶ Audition", true).clicked() {
-                    for pitch in &chord.pitches {
-                        asks.push(Ask::Preview(*pitch, 100));
-                    }
-                }
-                if crate::chrome::secondary_button(ui, "Apply to This", true).clicked() {
-                    asks.push(Ask::Send(json!({ "kind": "resolve_chord", "trackId": chord.track_id, "timeMs": chord.time_ms, "policy": roll.policy })));
-                }
-                if crate::chrome::primary_button(ui, &format!("Apply All ({total})"), true).clicked() {
-                    asks.push(Ask::Send(json!({ "kind": "resolve_all_chords", "policy": roll.policy })));
-                    open = false;
-                }
             });
             jump = chord_check::list(ui, &rows);
         });
@@ -1345,9 +1039,6 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
     }
     if !open {
         roll.chords_open = false;
-    }
-    for ask in asks {
-        roll.run(app, ask);
     }
 }
 
@@ -1359,15 +1050,6 @@ fn sustain_spans_of(answer: &Value) -> Vec<(f64, f64)> {
         .and_then(|t| t["sustainSpans"].as_array())
         .map(|spans| spans.iter().filter_map(|s| Some((s["start_ms"].as_f64()?, s["end_ms"].as_f64()?))).filter(|(start, end)| end > start).collect())
         .unwrap_or_default()
-}
-
-/// The x ranges of the sustain band inside `left..right` for a roll starting at `start_ms`.
-fn sustain_band(spans: &[(f64, f64)], start_ms: f64, ms_per_px: f64, left: f32, right: f32) -> Vec<(f32, f32)> {
-    if !(ms_per_px.is_finite() && ms_per_px > 0.0) {
-        return Vec::new();
-    }
-    let x_of = |ms: f64| left + ((ms - start_ms) / ms_per_px) as f32;
-    spans.iter().map(|&(start, end)| (x_of(start).max(left), x_of(end).min(right))).filter(|(x0, x1)| x1 > x0).collect()
 }
 
 #[cfg(test)]
@@ -1408,8 +1090,8 @@ mod tests {
     fn the_sustain_band_is_clipped_to_the_visible_roll() {
         let spans = [(0.0, 1000.0), (1500.0, 2000.0), (5000.0, 6000.0)];
         // 10 ms per pixel, the roll starts at 500 ms and spans x = 50..150 (500..1500 ms).
-        assert_eq!(sustain_band(&spans, 500.0, 10.0, 50.0, 150.0), vec![(50.0, 100.0)]);
-        assert_eq!(sustain_band(&spans, 0.0, 10.0, 0.0, 400.0), vec![(0.0, 100.0), (150.0, 200.0)]);
-        assert!(sustain_band(&spans, 500.0, 0.0, 50.0, 150.0).is_empty());
+        assert_eq!(paint::sustain_band(&spans, 500.0, 10.0, 50.0, 150.0), vec![(50.0, 100.0)]);
+        assert_eq!(paint::sustain_band(&spans, 0.0, 10.0, 0.0, 400.0), vec![(0.0, 100.0), (150.0, 200.0)]);
+        assert!(paint::sustain_band(&spans, 500.0, 0.0, 50.0, 150.0).is_empty());
     }
 }

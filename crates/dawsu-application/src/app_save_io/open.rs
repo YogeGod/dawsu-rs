@@ -277,6 +277,7 @@ impl Application {
         self.bump_view_revision();
     }
     pub fn collect_retired_audio(&self) -> bool {
+        self.keysound_vst.drain_retired();
         self.audio.as_ref().is_some_and(AudioEngine::collect_retired)
     }
 

@@ -3,9 +3,11 @@
 
 use crate::Application;
 use dawsu_audio::{AudioClip, STRIP_HITSOUNDS, ScheduledSound};
+use dawsu_audio_instruments::SampleInstrument;
 use dawsu_keysounding::{KeysoundDocument, KeysoundNote};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 
 /// Returns whether any keysound track is currently soloed while Keysounds playback is active.
@@ -54,6 +56,7 @@ pub(crate) fn on_document_changed(app: &mut Application, stop_voices: bool) {
             audio.stop_auditions();
         }
     }
+    app.sync_keysound_vst_schedules();
     if stop_voices || app.keysounds_playback {
         app.sync_audio();
     }
@@ -87,8 +90,20 @@ fn cue_bucket_ms(dur_ms: f64) -> u32 {
 /// Clips not used by the latest cue build are dropped, oldest first, past this many bytes.
 const CUE_CLIP_CACHE_BYTES: usize = 64 * 1024 * 1024;
 
-/// A cue clip key: `(pitch, cue length ms)`.
-type ClipKey = (u8, u32);
+/// Which offline synthesizer produces a cached playback cue clip.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum ClipSource {
+    Synth,
+    SoundFont { path: PathBuf, preset_index: usize },
+}
+
+/// A cue clip key: `(source, pitch, cue length ms)`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct ClipKey {
+    source: ClipSource,
+    pitch: u8,
+    len_ms: u32,
+}
 
 /// One background synthesis run: the keys it was given and where its clips arrive.
 #[derive(Debug)]
@@ -97,9 +112,8 @@ struct SynthBatch {
     rx: mpsc::Receiver<(ClipKey, Arc<AudioClip>)>,
 }
 
-/// Synth clips for live Keysounds cues keyed by `(pitch, cue length ms)`, kept between
-/// `sync_audio` calls so an edit only synthesizes the clips it newly needs. The synth has no
-/// settings (full velocity; gain is applied per cue), so a key always means the same clip.
+/// Synth and SoundFont/SFZ clips for live Keysounds cues keyed by `(source, pitch, cue length ms)`,
+/// kept between `sync_audio` calls so an edit only synthesizes the clips it newly needs.
 /// Clips the latest build uses are always kept; unused ones are dropped past `cap_bytes`.
 /// A build never synthesizes: missing clips go to a background worker, and the cues that need
 /// them are left out until `Application::poll_keysound_cue_clips` drains them and resyncs.
@@ -163,27 +177,29 @@ impl CueClipCache {
 
     /// The clip for a key, or `None` when it is not synthesized yet (then a worker gets it at
     /// `finish_build`). Never synthesizes on the calling thread.
-    fn get(&mut self, pitch: u8, len_ms: u32) -> Option<Arc<AudioClip>> {
+    fn get(&mut self, source: ClipSource, pitch: u8, len_ms: u32) -> Option<Arc<AudioClip>> {
         let build = self.build;
-        if let Some((clip, used)) = self.clips.get_mut(&(pitch, len_ms)) {
+        let key = ClipKey { source, pitch, len_ms };
+        if let Some((clip, used)) = self.clips.get_mut(&key) {
             *used = build;
             return Some(clip.clone());
         }
-        if let std::collections::hash_map::Entry::Vacant(slot) = self.pending.entry((pitch, len_ms)) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.pending.entry(key.clone()) {
             slot.insert(build);
-            self.misses.push((pitch, len_ms));
+            self.misses.push(key);
         }
         None
     }
 
     /// Sends this build's misses to a background worker, then drops unused clips, least
     /// recently used first, until the cache fits `cap_bytes`.
-    fn finish_build(&mut self) {
-        self.spawn_worker();
+    fn finish_build(&mut self, preloaded_sf: HashMap<PathBuf, Arc<SampleInstrument>>) {
+        self.spawn_worker(preloaded_sf);
         if self.bytes <= self.cap_bytes {
             return;
         }
-        let mut unused: Vec<(ClipKey, u64)> = self.clips.iter().filter(|(_, (_, used))| *used < self.build).map(|(key, (_, used))| (*key, *used)).collect();
+        let mut unused: Vec<(ClipKey, u64)> =
+            self.clips.iter().filter(|(_, (_, used))| *used < self.build).map(|(key, (_, used))| (key.clone(), *used)).collect();
         unused.sort_by_key(|&(_, used)| used);
         for (key, _) in unused {
             if self.bytes <= self.cap_bytes {
@@ -195,7 +211,7 @@ impl CueClipCache {
         }
     }
 
-    fn spawn_worker(&mut self) {
+    fn spawn_worker(&mut self, mut preloaded_sf: HashMap<PathBuf, Arc<SampleInstrument>>) {
         if self.misses.is_empty() {
             return;
         }
@@ -203,9 +219,26 @@ impl CueClipCache {
         let (tx, rx) = mpsc::channel();
         let work = keys.clone();
         let spawned = std::thread::Builder::new().name("keysound-cue-synth".into()).spawn(move || {
-            for (pitch, len_ms) in work {
-                let clip = crate::keysound_session::synth_note_clip(pitch, 127, f64::from(len_ms));
-                if tx.send(((pitch, len_ms), clip)).is_err() {
+            for key in work {
+                let clip = match &key.source {
+                    ClipSource::Synth => crate::keysound_session::synth_note_clip(key.pitch, 127, f64::from(key.len_ms)),
+                    ClipSource::SoundFont { path, preset_index } => {
+                        let inst = preloaded_sf.get(path).cloned().or_else(|| {
+                            SampleInstrument::load(path).ok().map(|loaded| {
+                                let arc = Arc::new(loaded);
+                                preloaded_sf.insert(path.clone(), Arc::clone(&arc));
+                                arc
+                            })
+                        });
+                        inst.and_then(|i| {
+                            crate::keysound_session::render_soundfont_chord(&i, *preset_index, &[key.pitch], 127, f64::from(key.len_ms), 48_000).ok()
+                        })
+                        .filter(|samples| !samples.is_empty())
+                        .map(|samples| Arc::new(AudioClip { samples, channels: 2, sample_rate: 48_000 }))
+                        .unwrap_or_else(|| crate::keysound_session::synth_note_clip(key.pitch, 127, f64::from(key.len_ms)))
+                    }
+                };
+                if tx.send((key, clip)).is_err() {
                     return; // the cache was cleared: nobody wants the rest
                 }
             }
@@ -271,10 +304,24 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
     let mut cache = app.keysound_cue_clips.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     cache.start_build();
     let mut cues = Vec::new();
+    let mut preloaded_sf: HashMap<PathBuf, Arc<SampleInstrument>> = HashMap::new();
     for track in &app.keysounds.document.tracks {
-        if !is_track_audible(&app.keysounds.document, track.id) {
+        if !is_track_audible(&app.keysounds.document, track.id) || app.keysound_vst.has_live_track(track.id) {
             continue;
         }
+        let source = track
+            .instrument
+            .soundfont_path
+            .as_deref()
+            .filter(|p| SampleInstrument::is_soundfont_path(Path::new(p)) && Path::new(p).is_file())
+            .map(|p| {
+                let path = PathBuf::from(p);
+                if let Some(inst) = app.keysound_history.soundfont_cache.get(&path) {
+                    preloaded_sf.insert(path.clone(), Arc::clone(inst));
+                }
+                ClipSource::SoundFont { path, preset_index: track.instrument.program.unwrap_or(0) as usize }
+            })
+            .unwrap_or(ClipSource::Synth);
         // A note released under the sustain pedal rings until pedal up, as in the bounce.
         let sounding_ends = track.sounding_ends_ms();
         for (note_index, note) in track.notes.iter().enumerate() {
@@ -285,12 +332,12 @@ pub(crate) fn scheduled_keysound_cues(app: &Application) -> Vec<ScheduledSound> 
             let end_ms = sounding_ends.get(note_index).copied().unwrap_or(note.end_ms);
             let dur_ms = (end_ms - start_ms).clamp(40.0, CUE_MAX_MS);
             let dur_bucket = cue_bucket_ms(dur_ms);
-            let Some(clip) = cache.get(note.pitch, dur_bucket) else { continue };
+            let Some(clip) = cache.get(source.clone(), note.pitch, dur_bucket) else { continue };
             let gain = (f32::from(note.velocity) / 127.0).clamp(0.05, 1.0) * 0.8;
             cues.push(ScheduledSound { at_ms: start_ms, end_ms: None, clip, gain, strip_id: STRIP_HITSOUNDS });
         }
     }
-    cache.finish_build();
+    cache.finish_build(preloaded_sf);
     cues
 }
 
@@ -401,6 +448,37 @@ pub(crate) fn add_notes(app: &mut Application, track_id: Option<u64>, payload: &
     Ok(())
 }
 
+/// Moves a batch of notes on `track_id` in one undo step (`move_notes`), preserving each note's
+/// original duration while updating its `startMs` and `pitch`.
+pub(crate) fn move_notes(app: &mut Application, track_id: Option<u64>, payload: &Value) -> Result<(), String> {
+    let id = track_id.ok_or("Missing trackId")?;
+    let items = payload.get("moves").and_then(|v| v.as_array()).ok_or("Missing moves")?;
+    let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id).ok_or("Keysound track not found")?;
+    let mut parsed: Vec<(usize, Option<f64>, Option<u8>)> = Vec::with_capacity(items.len());
+    for item in items {
+        let index = item.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
+        if index >= track.notes.len() {
+            return Err("Note index out of range".into());
+        }
+        let start_ms = item.get("startMs").and_then(|v| v.as_f64()).filter(|v| v.is_finite()).map(|v| v.max(0.0));
+        let pitch = item.get("pitch").and_then(|v| v.as_u64()).map(|v| v.min(127) as u8);
+        parsed.push((index, start_ms, pitch));
+    }
+    for (index, start_ms, pitch) in parsed {
+        let note = &mut track.notes[index];
+        let dur = note.duration_ms().max(20.0);
+        if let Some(start) = start_ms {
+            note.start_ms = start;
+            note.end_ms = start + dur;
+        }
+        if let Some(p) = pitch {
+            note.pitch = p;
+        }
+    }
+    track.sort_notes();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -482,6 +560,37 @@ mod tests {
         let peak_loud = cues[1].clip.samples.iter().fold(0.0f32, |m, &s| m.max(s.abs())) * cues[1].gain;
         let ratio = peak_soft / peak_loud;
         assert!((ratio - (64.0 / 127.0)).abs() < 0.02, "velocity scaling must be linear (expected ~{:.3}, got {ratio:.3})", 64.0 / 127.0);
+    }
+
+    #[test]
+    fn move_notes_moves_chord_in_single_undo_step_and_preserves_durations() {
+        let scratch = Scratch::new("keysound-ops-move-notes-undo");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Piano" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+        for (start, dur, pitch) in [(1000.0, 200.0, 60u8), (1000.0, 350.0, 64), (1000.0, 500.0, 67)] {
+            app.keysounds_action(&json!({
+                "kind": "add_note", "trackId": tid, "startMs": start, "endMs": start + dur, "pitch": pitch, "velocity": 100
+            }))
+            .unwrap();
+        }
+        app.keysounds_action(&json!({
+            "kind": "move_notes",
+            "trackId": tid,
+            "moves": [
+                { "noteIndex": 0, "startMs": 1500.0, "pitch": 62 },
+                { "noteIndex": 1, "startMs": 1500.0, "pitch": 66 },
+                { "noteIndex": 2, "startMs": 1500.0, "pitch": 69 },
+            ]
+        }))
+        .unwrap();
+        let moved: Vec<(f64, f64, u8)> = app.keysounds.document.tracks[0].notes.iter().map(|n| (n.start_ms, n.duration_ms(), n.pitch)).collect();
+        assert_eq!(moved, vec![(1500.0, 200.0, 62), (1500.0, 350.0, 66), (1500.0, 500.0, 69)]);
+
+        // One undo step restores all 3 notes simultaneously.
+        app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
+        let restored: Vec<(f64, f64, u8)> = app.keysounds.document.tracks[0].notes.iter().map(|n| (n.start_ms, n.duration_ms(), n.pitch)).collect();
+        assert_eq!(restored, vec![(1000.0, 200.0, 60), (1000.0, 350.0, 64), (1000.0, 500.0, 67)]);
     }
 
     #[test]

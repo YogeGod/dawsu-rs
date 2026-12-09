@@ -320,7 +320,8 @@ impl Application {
                 if let Some(default) = rejected_default {
                     self.async_jobs.keysound_vst3_restore.rejected_baselines.insert(loaded.id.clone(), default);
                 }
-                self.keysound_history.track_instances.insert(track.track_id, loaded.id);
+                self.keysound_history.track_instances.insert(track.track_id, loaded.id.clone());
+                self.attach_keysound_vst3_slot(track.track_id, &loaded.id);
                 self.keysound_history.revision = self.keysound_history.revision.saturating_add(1);
                 self.bump_view_revision();
                 None

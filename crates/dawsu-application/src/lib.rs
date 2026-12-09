@@ -39,6 +39,7 @@ pub mod guide;
 mod keysound_color;
 mod keysound_ops;
 mod keysound_session;
+pub(crate) mod keysound_vst;
 mod lane_bulk;
 mod lane_edit;
 pub mod lane_selection;
@@ -506,6 +507,7 @@ pub struct Application {
     pub(crate) keysounds_playback: bool,
     /// Synth clips for live Keysounds cues, kept between `sync_audio` calls.
     pub(crate) keysound_cue_clips: std::sync::Mutex<keysound_ops::CueClipCache>,
+    pub(crate) keysound_vst: keysound_vst::KeysoundVstRackHandle,
     pub bounce_cancel: bounce_plan::BounceCancelToken,
     pub vst3: vst3::Vst3Manager,
     pub mixer_fx: mixer_fx::MixerFxManager,
@@ -736,6 +738,7 @@ impl Application {
             keysound_history: keysound_session::KeysoundUndoHistory::default(),
             keysounds_playback: false,
             keysound_cue_clips: Default::default(),
+            keysound_vst: Default::default(),
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
             skin_only: skin_only::SkinOnly::default(),
