@@ -363,21 +363,7 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
                     && let Some(action) = keysounds::typing_key_down(&mut roll.typing, &mut roll.held, code, m.ctrl, m.mac_cmd, m.alt, repeat)
                 {
                     if let keysounds::TypingAction::Note(pitch, velocity) = action {
-                        roll.preview(app, pitch, velocity);
-                        if keysounds::typed_note_records(app.tap_recording_armed(), app.is_playing(), roll.track_id()) {
-                            let start = app.position_ms().round().max(0.0);
-                            roll.send(
-                                app,
-                                serde_json::json!({
-                                    "kind": "add_note",
-                                    "trackId": roll.track_id(),
-                                    "startMs": start,
-                                    "endMs": start + 250.0,
-                                    "pitch": pitch,
-                                    "velocity": velocity
-                                }),
-                            );
-                        }
+                        roll.trigger_typed_note(app, pitch, velocity);
                     }
                     continue;
                 }

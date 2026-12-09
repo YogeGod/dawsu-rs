@@ -52,11 +52,12 @@ pub(super) fn paint_roll(
 
     // 1. Pitch rows: white/black key and out-of-scale fills, plus horizontal row dividers.
     painter.rect_filled(area, 0.0, p.chrome);
+    let scale_mask = roll.active_scale_mask();
     let (first, last) = ks::visible_rows(axis);
     for row in first..=last.max(0) as usize {
         let Some(&pitch) = pitches.get(row) else { break };
         let y = area.top() + row as f32 * roll.row_height - axis.scroll_y as f32;
-        let outside = !roll.fold && ks::scale_pitch_mask(f64::from(roll.scale_root), roll.scale) >> (pitch % 12) & 1 == 0;
+        let outside = !roll.fold && (scale_mask >> (pitch % 12)) & 1 == 0;
         if outside || ks::is_black_key(pitch) {
             painter.rect_filled(
                 Rect::from_min_size(Pos2::new(area.left(), y), egui::vec2(area.width(), roll.row_height)),

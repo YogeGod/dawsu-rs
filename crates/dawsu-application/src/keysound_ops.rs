@@ -479,6 +479,28 @@ pub(crate) fn move_notes(app: &mut Application, track_id: Option<u64>, payload: 
     Ok(())
 }
 
+/// Clears any VST3 or SoundFont/SFZ instrument attached to `track_id`, returning the track to
+/// the built-in synth. Detaches the live VST3 slot before unloading the plugin process.
+pub(crate) fn clear_instrument(app: &mut Application, track_id: Option<u64>) -> Result<(), String> {
+    let id = track_id.ok_or("Missing trackId")?;
+    if !app.keysounds.document.tracks.iter().any(|t| t.id == id) {
+        return Err("Keysound track not found".into());
+    }
+    app.detach_keysound_vst_track(id);
+    if let Some(prev_inst) = app.keysound_history.track_instances.remove(&id) {
+        let _ = app.vst3.unload_plugin(&prev_inst);
+    }
+    if let Some(track) = app.keysounds.document.tracks.iter_mut().find(|t| t.id == id) {
+        track.instrument.name = "Built-in synth".to_string();
+        track.instrument.soundfont_path = None;
+        track.instrument.program = None;
+        track.instrument.vst3_plugin_uid = None;
+        track.instrument.vst3_state_b64 = None;
+    }
+    app.status = "Track switched to built-in synth.".to_string();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1004,5 +1026,43 @@ mod tests {
         settle_cue_clips(&app); // Track 2's clip was not built while Track 1 was soloed
         assert!(app.playback_song_gain() > 0.0);
         assert_eq!(app.scheduled_sounds(app.document().unwrap()).len(), 4);
+    }
+
+    #[test]
+    fn clear_instrument_resets_track_to_builtin_synth_and_supports_undo() {
+        let scratch = Scratch::new("keysound-ops-clear-instrument");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let r = app.keysounds_action(&json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+        let tid = r["activeTrackId"].as_u64().unwrap();
+
+        {
+            let track = app.keysounds.document.tracks.iter_mut().find(|t| t.id == tid).unwrap();
+            track.instrument.name = "Vital (vst3-1)".to_string();
+            track.instrument.soundfont_path = Some("C:/VST3/Vital.vst3".to_string());
+            track.instrument.program = Some(3);
+            track.instrument.vst3_plugin_uid = Some("uid-vital".to_string());
+            track.instrument.vst3_state_b64 = Some("AQID".to_string());
+        }
+
+        let cleared = app.keysounds_action(&json!({ "kind": "clear_instrument", "trackId": tid })).unwrap();
+        let track = &app.keysounds.document.tracks[0];
+        assert_eq!(track.instrument.name, "Built-in synth");
+        assert!(track.instrument.soundfont_path.is_none());
+        assert!(track.instrument.program.is_none());
+        assert!(track.instrument.vst3_plugin_uid.is_none());
+        assert!(track.instrument.vst3_state_b64.is_none());
+        assert_eq!(cleared["tracks"][0]["instrument"], "Built-in synth");
+        assert_eq!(cleared["tracks"][0]["hasVst3"], false);
+
+        // One undo step restores the previous instrument metadata.
+        app.keysounds_action(&json!({ "kind": "undo" })).unwrap();
+        let restored = &app.keysounds.document.tracks[0];
+        assert_eq!(restored.instrument.name, "Vital (vst3-1)");
+        assert_eq!(restored.instrument.soundfont_path.as_deref(), Some("C:/VST3/Vital.vst3"));
+        assert_eq!(restored.instrument.vst3_plugin_uid.as_deref(), Some("uid-vital"));
+
+        // Unknown track ID returns an error.
+        let err = app.keysounds_action(&json!({ "kind": "clear_instrument", "trackId": 999999 })).unwrap_err();
+        assert!(err.contains("not found"), "unexpected error: {err}");
     }
 }

@@ -11,6 +11,11 @@ use serde_json::{Value, json};
 mod chord_check;
 mod interaction;
 mod paint;
+mod piano_window;
+mod ribbon_instrument;
+
+pub use piano_window::{PianoTab, piano_window_id, show as piano_window};
+pub use ribbon_instrument::show_instrument_well;
 
 const BAR_REACH_PX: f32 = 6.0;
 
@@ -61,7 +66,10 @@ pub struct Roll {
     pub object_lines: bool,
     pub scale_root: u8,
     pub scale: &'static str,
+    pub custom_scale_mask: Option<u16>,
     pub fold: bool,
+    pub piano_tab: PianoTab,
+    pub(crate) piano_mouse_pitch: Option<u8>,
     scroll_y: Option<f32>,
     row_height: f32,
     pub(crate) drag: Option<Drag>,
@@ -121,7 +129,10 @@ impl Default for Roll {
             object_lines: true,
             scale_root: 0,
             scale: "chromatic",
+            custom_scale_mask: None,
             fold: false,
+            piano_tab: PianoTab::Play,
+            piano_mouse_pitch: None,
             scroll_y: None,
             row_height: 14.0,
             drag: None,
@@ -162,9 +173,18 @@ pub enum Ask {
 }
 
 impl Roll {
-    /// Polls background Keysounds VST3 load and Generate jobs unconditionally so folding the
+    /// Polls background Keysounds VST3 scan/load and Generate jobs unconditionally so folding the
     /// Inspector or leaving Keysounds mode cannot strand results or collide with `KeyBounce`.
     pub fn poll_background(&mut self, ctx: &egui::Context, app: &mut Application) {
+        if self.scanning
+            && let Some(result) = app.poll_vst3_scan()
+        {
+            self.scanning = false;
+            if let Err(error) = result {
+                app.set_error(Some(format!("Scan VST3: {error}")));
+            }
+            self.refresh(app);
+        }
         if self.loading_vst3 {
             if let Some(result) = app.poll_keysounds_vst3_load() {
                 self.loading_vst3 = false;
@@ -233,8 +253,57 @@ impl Roll {
         self.summary.as_ref().and_then(Summary::active).map_or(&[], |t| t.notes.as_slice())
     }
 
-    fn pitches(&self) -> Vec<u8> {
-        ks::visible_roll_pitches(f64::from(self.scale_root), self.scale, self.fold)
+    pub fn active_scale_mask(&self) -> u16 {
+        self.custom_scale_mask.unwrap_or_else(|| ks::scale_pitch_mask(f64::from(self.scale_root), self.scale)) & 0x0FFF
+    }
+
+    pub fn is_chromatic_scale(&self) -> bool {
+        self.active_scale_mask() == 0x0FFF
+    }
+
+    pub fn scale_display_name(&self) -> &'static str {
+        if self.custom_scale_mask.is_some() { "Custom" } else { ks::SCALES.iter().find(|s| s.0 == self.scale).map_or("Chromatic", |s| s.1) }
+    }
+
+    pub fn toggle_scale_pitch_class(&mut self, pc: u8) {
+        let next = self.active_scale_mask() ^ (1u16 << (pc % 12));
+        if next == 0 {
+            return;
+        }
+        if let Some((id, _, _)) = ks::SCALES.iter().find(|(id, _, _)| ks::scale_pitch_mask(f64::from(self.scale_root), id) == next) {
+            self.scale = id;
+            self.custom_scale_mask = None;
+            if *id == "chromatic" {
+                self.fold = false;
+            }
+        } else {
+            self.custom_scale_mask = Some(next);
+        }
+    }
+
+    pub fn set_scale_root_pitch_class(&mut self, pc: u8) {
+        self.scale_root = pc % 12;
+        if let Some(mask) = self.custom_scale_mask {
+            let next = (mask | (1u16 << self.scale_root)) & 0x0FFF;
+            if let Some((id, _, _)) = ks::SCALES.iter().find(|(id, _, _)| ks::scale_pitch_mask(f64::from(self.scale_root), id) == next) {
+                self.scale = id;
+                self.custom_scale_mask = None;
+                if *id == "chromatic" {
+                    self.fold = false;
+                }
+            } else {
+                self.custom_scale_mask = Some(next);
+            }
+        }
+    }
+
+    pub fn pitches(&self) -> Vec<u8> {
+        let base: Vec<u8> = (ks::ROLL_LOW..=ks::ROLL_HIGH).rev().collect();
+        if !self.fold || self.is_chromatic_scale() {
+            return base;
+        }
+        let mask = self.active_scale_mask();
+        base.into_iter().filter(|p| (mask >> (p % 12)) & 1 == 1).collect()
     }
 
     /// Takes an action's answer: the new summary, or the error on the status line.
@@ -274,8 +343,25 @@ impl Roll {
     }
 
     pub fn preview(&mut self, app: &mut Application, pitch: u8, velocity: u8) {
-        if let Some(track) = self.track_id() {
-            let _ = ks::act(app, json!({ "kind": "preview_note", "trackId": track, "pitch": pitch, "velocity": velocity, "durationMs": 200 }));
+        let _ = ks::act(app, json!({ "kind": "preview_note", "trackId": self.track_id(), "pitch": pitch, "velocity": velocity, "durationMs": 200 }));
+    }
+
+    /// Auditions a typed/clicked piano note and records it when Tap Record is armed and playing.
+    pub fn trigger_typed_note(&mut self, app: &mut Application, pitch: u8, velocity: u8) {
+        self.preview(app, pitch, velocity);
+        if ks::typed_note_records(app.tap_recording_armed(), app.is_playing(), self.track_id()) {
+            let start = app.position_ms().round().max(0.0);
+            self.send(
+                app,
+                json!({
+                    "kind": "add_note",
+                    "trackId": self.track_id(),
+                    "startMs": start,
+                    "endMs": start + 250.0,
+                    "pitch": pitch,
+                    "velocity": velocity
+                }),
+            );
         }
     }
 
@@ -562,28 +648,12 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
     crate::volume_handles::show_keysounds_velocity_overlay(ui, &painter, lane, notes, &vbars, BAR_REACH_PX, vh_suppressed, roll, x_of, y_of, asks);
 }
 
-/// The scanned plug-ins a keysound track may use (`instrumentChoices`): instruments only, by name.
-fn instrument_choices(summary: &Summary) -> Vec<&ks::Plugin> {
-    let mut choices: Vec<&ks::Plugin> = summary.vst3_plugins.iter().filter(|p| p.is_instrument).collect();
-    choices.sort_by_key(|p| p.name.to_lowercase());
-    choices
-}
-
 /// The Inspector in Keysounds mode (Tauri `InspectorKeysounds`): the active track, its instrument
 /// slot (the piano button opens the list, the Edit icon the VST3's window), the note tools, and the
 /// scale. Uses `inspector::collapsing` + `field_row` + `static_grip` so it matches `Selection`/`Lane`.
 /// The chord alert banner and Generate CTA live in [`inspector_footer`], pinned at the Inspector's bottom.
 pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap_on: bool) {
     let p = &crate::theme::palette();
-    if roll.scanning
-        && let Some(result) = app.poll_vst3_scan()
-    {
-        roll.scanning = false;
-        if let Err(error) = result {
-            app.set_error(Some(format!("Scan VST3: {error}")));
-        }
-        roll.refresh(app);
-    }
     let Some(summary) = roll.summary.clone() else { return };
     let track = summary.active().cloned();
     let mut asks = Vec::new();
@@ -617,7 +687,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
 
         ui.add_space(4.0);
         crate::inspector::summary(ui, RichText::new("Track").size(11.0).color(p.muted));
-        let choices = instrument_choices(&summary);
+        let choices_len = ribbon_instrument::instrument_choices(&summary).len();
         crate::inspector::field_row(ui, "Instrument", 32.0, |ui| {
             let loaded = track.as_ref().is_some_and(|t| t.has_vst3);
             // Right-to-left layout inside `field_row`: Edit icon button sits at right edge, piano picker to its left.
@@ -650,10 +720,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 asks.push(Ask::Send(json!({ "kind": "open_editor", "trackId": t.id })));
             }
 
-            let name = track.as_ref().filter(|t| t.has_vst3 || t.is_soundfont).map_or("No instrument".to_string(), |t| match t.instrument.rfind(" (vst3-") {
-                Some(at) if t.instrument.ends_with(')') => t.instrument[..at].to_string(),
-                _ => t.instrument.clone(),
-            });
+            let name = ribbon_instrument::clean_instrument_name(track.as_ref());
             let pick_w = (ui.available_width() - 4.0).clamp(84.0, 130.0);
             let menu = ui
                 .add_enabled_ui(track.is_some(), |ui| {
@@ -684,44 +751,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 })
                 .inner
                 .on_hover_text(format!("Track instrument: {name}"));
-            egui::Popup::menu(&menu).show(|ui| {
-                ui.label(RichText::new("VST3 instruments").strong().small());
-                if choices.is_empty() {
-                    ui.label(RichText::new(if roll.scanning { "Scanning…" } else { "None found: Scan VST3" }).weak());
-                }
-                egui::ScrollArea::vertical().id_salt("track-instruments").max_height(320.0).show(ui, |ui| {
-                    for plugin in &choices {
-                        let active = ks::is_track_vst3_active(track.as_ref(), &plugin.id, &plugin.path, "");
-                        let label = if plugin.vendor.is_empty() { plugin.name.clone() } else { format!("{} · {}", plugin.name, plugin.vendor) };
-                        if ui.add_enabled(summary.sidecar_available, egui::Button::selectable(active, label)).clicked()
-                            && let Some(t) = &track
-                        {
-                            // Re-picking the track's already-loaded VST3 keeps its live instance and patch state (PR #172).
-                            if !active && !roll.loading_vst3 {
-                                match app.spawn_keysounds_load_vst3(t.id, std::path::PathBuf::from(&plugin.path), Some(plugin.id.clone()), plugin.name.clone())
-                                {
-                                    Ok(()) => roll.loading_vst3 = true,
-                                    Err(error) => app.set_error(Some(format!("Load VST3: {error}"))),
-                                }
-                            }
-                            ui.close();
-                        }
-                    }
-                });
-                ui.separator();
-                if ui.button("Load SFZ / SF2…").clicked() {
-                    if let (Some(t), Some(path)) = (
-                        &track,
-                        rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file(),
-                    ) {
-                        asks.push(Ask::Send(json!({ "kind": "load_soundfont", "trackId": t.id, "path": path.to_string_lossy(), "presetIndex": 0 })));
-                    }
-                    ui.close();
-                }
-                if ui.add_enabled(!roll.scanning, egui::Button::new(if roll.scanning { "Scanning…" } else { "Scan VST3" })).clicked() {
-                    app.spawn_vst3_scan(false);
-                    roll.scanning = true;
-                }
+            egui::Popup::menu(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                ribbon_instrument::show_instrument_picker_menu(ui, app, roll, &summary, track.as_ref(), "track-instruments", &mut asks);
             });
         });
         if let Some(t) = track.as_ref().filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
@@ -757,7 +788,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         {
             asks.push(Ask::Send(json!({ "kind": "delete_track", "trackId": t.id })));
         }
-        let (status, tone) = ks::keysounds_status(&summary, track.as_ref(), choices.len());
+        let (status, tone) = ks::keysounds_status(&summary, track.as_ref(), choices_len);
         if !status.is_empty() {
             crate::inspector::summary(
                 ui,
@@ -838,18 +869,21 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         ui.add_space(4.0);
         crate::inspector::summary(ui, RichText::new("Scale").size(11.0).color(p.muted));
         crate::inspector::field_row(ui, "Root", 30.0, |ui| {
-            egui::ComboBox::from_id_salt("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root)]).width(68.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("ks-root").selected_text(ks::NAMES[usize::from(roll.scale_root % 12)]).width(68.0).show_ui(ui, |ui| {
                 for (root, name) in ks::NAMES.iter().enumerate() {
-                    ui.selectable_value(&mut roll.scale_root, root as u8, *name);
+                    if ui.selectable_label(usize::from(roll.scale_root) == root, *name).clicked() {
+                        roll.set_scale_root_pitch_class(root as u8);
+                    }
                 }
             });
         });
         crate::inspector::field_row(ui, "Scale", 30.0, |ui| {
-            let label = ks::SCALES.iter().find(|s| s.0 == roll.scale).map_or("Chromatic", |s| s.1);
+            let label = roll.scale_display_name();
             egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(128.0).truncate().show_ui(ui, |ui| {
                 for (id, name, _) in ks::SCALES {
-                    if ui.selectable_label(roll.scale == id, name).clicked() {
+                    if ui.selectable_label(roll.custom_scale_mask.is_none() && roll.scale == id, name).clicked() {
                         roll.scale = id;
+                        roll.custom_scale_mask = None;
                         if id == "chromatic" {
                             roll.fold = false;
                         }
@@ -857,7 +891,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 }
             });
         });
-        let chromatic = roll.scale == "chromatic";
+        let chromatic = roll.is_chromatic_scale();
         crate::inspector::field_row(ui, "Fold rows to scale", 28.0, |ui| {
             ui.add_enabled_ui(!chromatic, |ui| {
                 if crate::chrome::switch(ui, roll.fold && !chromatic).clicked() {

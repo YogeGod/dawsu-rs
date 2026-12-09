@@ -1,0 +1,416 @@
+//! Compact draggable `Alt+K` 1-octave visual piano window for Keysounds mode.
+//!
+//! Two integrated tabs in one small floating window:
+//! - **Play**: live musical-typing illumination (`roll.held`), click/glissando audition + Tap Record.
+//! - **Scale**: clickable 1-octave scale mask editor synced live with the piano roll & Fold rows
+//!   (left-click toggles pitch class, right-click or `Shift+Click` sets the scale root).
+
+use super::Roll;
+use crate::keysounds as ks;
+use dawsu_application::Application;
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
+
+const BG: Color32 = Color32::from_rgb(0x15, 0x18, 0x1e);
+const BORDER: Color32 = Color32::from_rgb(0x2d, 0x34, 0x42);
+const PILL_OFF: Color32 = Color32::from_rgb(0x25, 0x2a, 0x34);
+const PILL_HOVER: Color32 = Color32::from_rgb(0x2f, 0x36, 0x43);
+const CYAN: Color32 = Color32::from_rgb(0x27, 0xae, 0xe0);
+const CYAN_HOVER: Color32 = Color32::from_rgb(0x45, 0xc3, 0xf0);
+const WHITE_KEY: Color32 = Color32::from_rgb(0x2b, 0x30, 0x3a);
+const WHITE_KEY_HOVER: Color32 = Color32::from_rgb(0x35, 0x3c, 0x48);
+const BLACK_KEY: Color32 = Color32::from_rgb(0x1e, 0x23, 0x2b);
+const BLACK_KEY_HOVER: Color32 = Color32::from_rgb(0x29, 0x30, 0x3b);
+const INK_DARK: Color32 = Color32::from_rgb(0x0d, 0x11, 0x17);
+const INK_MUTED: Color32 = Color32::from_rgb(0x8f, 0x98, 0xa6);
+const INK_BLACK_KEY: Color32 = Color32::from_rgb(0x7a, 0x83, 0x91);
+
+const WHITE_PCS: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
+const BLACK_SPEC: [(u8, f32); 5] = [(1, 0.68), (3, 1.72), (6, 3.68), (8, 4.70), (10, 5.72)];
+const KEYCAPS: [&str; 12] = ["A", "W", "S", "E", "D", "F", "T", "G", "Y", "H", "U", "J"];
+
+/// Active mode tab inside the compact `Alt+K` piano window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PianoTab {
+    #[default]
+    Play,
+    Scale,
+}
+
+/// Stable `egui::Id` for the floating `Alt+K` piano window (shared with `lib.rs` `over_graph` exemption).
+pub fn piano_window_id() -> egui::Id {
+    egui::Id::unique("ks-musical-typing-piano")
+}
+
+/// Computes the 12 key rectangles `(pitch_class, rect, is_black)` inside `canvas`.
+pub(crate) fn key_rects(canvas: Rect) -> [(u8, Rect, bool); 12] {
+    let slot_w = canvas.width() / 7.0;
+    let black_w = slot_w * 0.62;
+    let black_h = canvas.height() * 0.58;
+
+    let mut out = [(0u8, Rect::NOTHING, false); 12];
+    for (slot, &pc) in WHITE_PCS.iter().enumerate() {
+        let x0 = canvas.left() + slot as f32 * slot_w + 1.5;
+        let x1 = canvas.left() + (slot + 1) as f32 * slot_w - 1.5;
+        out[usize::from(pc)] = (pc, Rect::from_min_max(pos2(x0, canvas.top()), pos2(x1, canvas.bottom())), false);
+    }
+    for (pc, offset) in BLACK_SPEC {
+        let x0 = canvas.left() + offset * slot_w;
+        out[usize::from(pc)] = (pc, Rect::from_min_size(pos2(x0, canvas.top()), vec2(black_w, black_h)), true);
+    }
+    out
+}
+
+/// Hit-tests `pos` against the 1-octave keyboard, checking black keys before white keys.
+pub(crate) fn hit_key(canvas: Rect, pos: Pos2) -> Option<u8> {
+    if !canvas.contains(pos) {
+        return None;
+    }
+    let rects = key_rects(canvas);
+    for &(pc, rect, is_black) in &rects {
+        if is_black && rect.contains(pos) {
+            return Some(pc);
+        }
+    }
+    for &(pc, rect, is_black) in &rects {
+        if !is_black && rect.contains(pos) {
+            return Some(pc);
+        }
+    }
+    None
+}
+
+fn mode_pill(ui: &mut egui::Ui, label: &str, access_label: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(52.0, 24.0), Sense::click());
+    let fill = if active {
+        if resp.hovered() { CYAN_HOVER } else { CYAN }
+    } else if resp.hovered() {
+        PILL_HOVER
+    } else {
+        PILL_OFF
+    };
+    let ink = if active { INK_DARK } else { INK_MUTED };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), ink);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, access_label));
+    resp
+}
+
+fn mini_btn(ui: &mut egui::Ui, label: &str, access_label: &str, w: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
+    let fill = if resp.hovered() { PILL_HOVER } else { PILL_OFF };
+    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), Color32::from_rgb(0xd4, 0xdc, 0xe8));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, access_label));
+    resp
+}
+
+/// Renders the compact floating `Alt+K` 1-octave piano window when Musical Typing is active.
+pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
+    if !roll.typing.enabled {
+        roll.piano_mouse_pitch = None;
+        return;
+    }
+
+    let content = ctx.content_rect();
+    let default_pos = pos2((content.center().x - 163.0).max(content.left() + 12.0), (content.bottom() - 210.0).max(content.top() + 80.0));
+    let frame = egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, BORDER)).corner_radius(10).inner_margin(10).shadow(egui::Shadow {
+        offset: [0, 8],
+        blur: 24,
+        spread: 0,
+        color: Color32::from_black_alpha(150),
+    });
+
+    let mut close_now = false;
+    egui::Window::new("Musical Typing Piano")
+        .id(piano_window_id())
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .movable(true)
+        .constrain(true)
+        .default_pos(default_pos)
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = vec2(4.0, 8.0);
+
+            // 1. Compact top bar: Play | Scale segmented pills, octave stepper, velocity, close.
+            ui.horizontal(|ui| {
+                if mode_pill(ui, "Play", "Play mode", roll.piano_tab == PianoTab::Play)
+                    .on_hover_text("Play and audition notes (live keyboard illumination)")
+                    .clicked()
+                {
+                    roll.piano_tab = PianoTab::Play;
+                }
+                if mode_pill(ui, "Scale", "Scale mode", roll.piano_tab == PianoTab::Scale)
+                    .on_hover_text("Click keys to customize the active scale; right-click or Shift+click sets the root")
+                    .clicked()
+                {
+                    roll.piano_tab = PianoTab::Scale;
+                }
+
+                ui.add_space(6.0);
+                if mini_btn(ui, "−", "Octave down", 20.0).on_hover_text("Octave down (Z)").clicked() {
+                    roll.typing.base_pitch = ks::clamp_base_pitch(f64::from(roll.typing.base_pitch) - 12.0);
+                }
+                let oct = ks::octave_label(f64::from(roll.typing.base_pitch));
+                ui.label(RichText::new(oct).size(11.5).family(crate::theme::semi_family()).color(Color32::from_rgb(0xd4, 0xdc, 0xe8)));
+                if mini_btn(ui, "+", "Octave up", 20.0).on_hover_text("Octave up (X)").clicked() {
+                    roll.typing.base_pitch = ks::clamp_base_pitch(f64::from(roll.typing.base_pitch) + 12.0);
+                }
+
+                ui.add_space(4.0);
+                let mut vel = i32::from(roll.typing.velocity);
+                let vel_resp = ui.add_sized(vec2(46.0, 22.0), egui::DragValue::new(&mut vel).range(1..=127).speed(0.5).prefix("v"));
+                if vel_resp.changed() {
+                    roll.typing.velocity = ks::clamp_velocity(f64::from(vel));
+                }
+                vel_resp.on_hover_text("Note velocity (C / V)");
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if mini_btn(ui, "×", "Close piano", 22.0).on_hover_text("Close Musical Typing piano (Alt+K or Esc)").clicked() {
+                        close_now = true;
+                    }
+                });
+            });
+
+            // 2. 1-octave piano canvas (7 white keys + 5 recessed black keys).
+            let (canvas, resp) = ui.allocate_exact_size(vec2(304.0, 112.0), Sense::click_and_drag());
+            let hover_pc = resp.hover_pos().and_then(|p| hit_key(canvas, p));
+            let base = roll.typing.base_pitch;
+
+            match roll.piano_tab {
+                PianoTab::Play => {
+                    let primary_down = ui.input(|i| i.pointer.primary_down());
+                    if primary_down && (resp.is_pointer_button_down_on() || resp.dragged()) {
+                        if let Some(pc) = resp.interact_pointer_pos().and_then(|p| hit_key(canvas, p)) {
+                            let pitch = base.saturating_add(pc).min(127);
+                            if roll.piano_mouse_pitch != Some(pitch) {
+                                roll.piano_mouse_pitch = Some(pitch);
+                                roll.trigger_typed_note(app, pitch, roll.typing.velocity);
+                            }
+                        }
+                    } else {
+                        roll.piano_mouse_pitch = None;
+                    }
+                }
+                PianoTab::Scale => {
+                    roll.piano_mouse_pitch = None;
+                    if resp.clicked()
+                        && let Some(pc) = resp.interact_pointer_pos().and_then(|p| hit_key(canvas, p))
+                    {
+                        if ui.input(|i| i.modifiers.shift) {
+                            roll.set_scale_root_pitch_class(pc);
+                        } else {
+                            roll.toggle_scale_pitch_class(pc);
+                            if app.preferences().audition {
+                                let pitch = base.saturating_add(pc).min(127);
+                                roll.preview(app, pitch, 80);
+                            }
+                        }
+                    } else if resp.secondary_clicked()
+                        && let Some(pc) = resp.interact_pointer_pos().and_then(|p| hit_key(canvas, p))
+                    {
+                        roll.set_scale_root_pitch_class(pc);
+                    }
+                }
+            }
+
+            let scale_mask = roll.active_scale_mask();
+            let non_chromatic = scale_mask != 0x0FFF;
+            let rects = key_rects(canvas);
+            let painter = ui.painter();
+
+            let is_pc_active = |pc: u8| -> bool {
+                match roll.piano_tab {
+                    PianoTab::Play => {
+                        let pitch = base.saturating_add(pc).min(127);
+                        roll.piano_mouse_pitch == Some(pitch) || roll.held.iter().any(|code| ks::pitch_for_code(code, f64::from(base)) == Some(pitch))
+                    }
+                    PianoTab::Scale => (scale_mask >> pc) & 1 == 1,
+                }
+            };
+
+            // Paint white keys first.
+            for &pc in &WHITE_PCS {
+                let (_, rect, _) = rects[usize::from(pc)];
+                let active = is_pc_active(pc);
+                let hovered = hover_pc == Some(pc);
+                let fill = match (active, hovered) {
+                    (true, true) => CYAN_HOVER,
+                    (true, false) => CYAN,
+                    (false, true) => WHITE_KEY_HOVER,
+                    (false, false) => WHITE_KEY,
+                };
+                painter.rect_filled(rect, CornerRadius { nw: 3, ne: 3, sw: 6, se: 6 }, fill);
+
+                let in_scale = (scale_mask >> pc) & 1 == 1;
+                if roll.piano_tab == PianoTab::Play && non_chromatic && in_scale && !active {
+                    let bar = Rect::from_min_max(pos2(rect.left() + 4.0, rect.bottom() - 3.5), pos2(rect.right() - 4.0, rect.bottom() - 1.0));
+                    painter.rect_filled(bar, CornerRadius::same(1), CYAN.gamma_multiply(0.65));
+                }
+
+                let ink = if active { INK_DARK } else { INK_MUTED };
+                painter.text(pos2(rect.center().x, rect.bottom() - 13.0), Align2::CENTER_CENTER, ks::NAMES[usize::from(pc)], crate::theme::semibold(11.0), ink);
+                if roll.piano_tab == PianoTab::Play {
+                    let cap_ink = if active { INK_DARK.gamma_multiply(0.75) } else { INK_MUTED.gamma_multiply(0.65) };
+                    painter.text(
+                        pos2(rect.center().x, rect.bottom() - 28.0),
+                        Align2::CENTER_CENTER,
+                        KEYCAPS[usize::from(pc)],
+                        FontId::proportional(9.0),
+                        cap_ink,
+                    );
+                }
+                if pc == roll.scale_root && (roll.piano_tab == PianoTab::Scale || non_chromatic) {
+                    let dot_y = if roll.piano_tab == PianoTab::Scale { rect.bottom() - 26.0 } else { rect.bottom() - 39.0 };
+                    painter.circle_filled(pos2(rect.center().x, dot_y), 2.6, Color32::WHITE);
+                }
+            }
+
+            // Paint black keys on top with a dark 2.5 px recessed cutout border.
+            for (pc, _) in BLACK_SPEC {
+                let (_, rect, _) = rects[usize::from(pc)];
+                let cutout = Rect::from_min_max(pos2(rect.left() - 2.5, rect.top()), pos2(rect.right() + 2.5, rect.bottom() + 2.5));
+                painter.rect_filled(cutout, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, BG);
+
+                let active = is_pc_active(pc);
+                let hovered = hover_pc == Some(pc);
+                let fill = match (active, hovered) {
+                    (true, true) => CYAN_HOVER,
+                    (true, false) => CYAN,
+                    (false, true) => BLACK_KEY_HOVER,
+                    (false, false) => BLACK_KEY,
+                };
+                painter.rect_filled(rect, CornerRadius { nw: 2, ne: 2, sw: 5, se: 5 }, fill);
+
+                let in_scale = (scale_mask >> pc) & 1 == 1;
+                if roll.piano_tab == PianoTab::Play && non_chromatic && in_scale && !active {
+                    let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.bottom() - 3.0), pos2(rect.right() - 3.0, rect.bottom() - 1.0));
+                    painter.rect_filled(bar, CornerRadius::same(1), CYAN.gamma_multiply(0.65));
+                }
+
+                let ink = if active { INK_DARK } else { INK_BLACK_KEY };
+                painter.text(pos2(rect.center().x, rect.bottom() - 11.0), Align2::CENTER_CENTER, ks::NAMES[usize::from(pc)], crate::theme::semibold(9.5), ink);
+                if roll.piano_tab == PianoTab::Play {
+                    let cap_ink = if active { INK_DARK.gamma_multiply(0.75) } else { INK_BLACK_KEY.gamma_multiply(0.7) };
+                    painter.text(pos2(rect.center().x, rect.top() + 12.0), Align2::CENTER_CENTER, KEYCAPS[usize::from(pc)], FontId::proportional(8.5), cap_ink);
+                }
+                if pc == roll.scale_root && (roll.piano_tab == PianoTab::Scale || non_chromatic) {
+                    painter.circle_filled(pos2(rect.center().x, rect.bottom() - 23.0), 2.3, Color32::WHITE);
+                }
+            }
+
+            if let Some(pc) = hover_pc {
+                let note_name = ks::NAMES[usize::from(pc)];
+                let tip = match roll.piano_tab {
+                    PianoTab::Play => {
+                        let pitch = base.saturating_add(pc).min(127);
+                        format!("{} ({}) — click or press {} to play", ks::pitch_name(pitch), note_name, KEYCAPS[usize::from(pc)])
+                    }
+                    PianoTab::Scale => format!("{note_name} — click to toggle in scale · right-click or Shift+click to set root"),
+                };
+                resp.on_hover_text(tip);
+            }
+
+            // 3. Compact footer hint + Fold toggle in Scale mode.
+            ui.horizontal(|ui| match roll.piano_tab {
+                PianoTab::Play => {
+                    ui.label(RichText::new("A–' play · Z/X oct · C/V vel · Esc close").size(10.5).color(INK_MUTED));
+                }
+                PianoTab::Scale => {
+                    let root = ks::NAMES[usize::from(roll.scale_root % 12)];
+                    let scale_name = roll.scale_display_name();
+                    ui.label(RichText::new(format!("{root} {scale_name} · Right-click root")).size(10.5).color(INK_MUTED));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let can_fold = !roll.is_chromatic_scale();
+                        let active = roll.fold && can_fold;
+                        ui.add_enabled_ui(can_fold, |ui| {
+                            let (rect, fold_resp) = ui.allocate_exact_size(vec2(42.0, 20.0), Sense::click());
+                            let fill = if active {
+                                CYAN
+                            } else if fold_resp.hovered() && can_fold {
+                                PILL_HOVER
+                            } else {
+                                PILL_OFF
+                            };
+                            let ink = if active {
+                                INK_DARK
+                            } else if can_fold {
+                                INK_MUTED
+                            } else {
+                                INK_BLACK_KEY.gamma_multiply(0.55)
+                            };
+                            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+                            ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Fold", crate::theme::semibold(10.5), ink);
+                            fold_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, can_fold, active, "Fold rows"));
+                            if fold_resp.on_hover_text("Fold piano roll rows to active scale").clicked() {
+                                roll.fold = !roll.fold;
+                            }
+                        });
+                    });
+                }
+            });
+        });
+
+    if close_now {
+        roll.typing.enabled = false;
+        roll.held.clear();
+        roll.piano_mouse_pitch = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hit_key_prioritizes_black_keys_over_white_keys() {
+        let canvas = Rect::from_min_size(pos2(10.0, 20.0), vec2(304.0, 112.0));
+        let rects = key_rects(canvas);
+        // Center of C# (pc = 1) overlaps the C/D white-key seam and must hit C#.
+        let c_sharp_center = rects[1].1.center();
+        assert_eq!(hit_key(canvas, c_sharp_center), Some(1));
+        // Below the black key height on the first white key must hit C (pc = 0).
+        let c_lower = pos2(rects[0].1.center().x, canvas.bottom() - 10.0);
+        assert_eq!(hit_key(canvas, c_lower), Some(0));
+        // Outside canvas returns None.
+        assert_eq!(hit_key(canvas, pos2(0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn custom_scale_toggle_never_empties_mask_and_snaps_to_presets() {
+        let mut roll = Roll::default();
+        assert!(roll.is_chromatic_scale());
+        assert_eq!(roll.scale_display_name(), "Chromatic");
+
+        // Toggling C# off from Chromatic creates a custom 11-note scale.
+        roll.toggle_scale_pitch_class(1);
+        assert_eq!(roll.scale_display_name(), "Custom");
+        assert!(!roll.is_chromatic_scale());
+        assert_eq!(roll.active_scale_mask() & (1 << 1), 0);
+
+        // Toggling C# back on snaps cleanly back to Chromatic preset.
+        roll.toggle_scale_pitch_class(1);
+        assert!(roll.custom_scale_mask.is_none());
+        assert_eq!(roll.scale, "chromatic");
+        assert_eq!(roll.scale_display_name(), "Chromatic");
+
+        // Removing 11 notes leaves 1 note; toggling the last remaining note is refused.
+        for pc in 1..12u8 {
+            roll.toggle_scale_pitch_class(pc);
+        }
+        assert_eq!(roll.active_scale_mask(), 1u16 << 0);
+        roll.toggle_scale_pitch_class(0);
+        assert_eq!(roll.active_scale_mask(), 1u16 << 0, "scale mask must never become empty");
+    }
+
+    #[test]
+    fn set_scale_root_moves_root_and_keeps_root_bit_in_custom_mask() {
+        let mut roll = Roll::default();
+        roll.toggle_scale_pitch_class(3); // remove D# from chromatic -> custom mask without D#
+        assert_eq!(roll.active_scale_mask() & (1 << 3), 0);
+        roll.set_scale_root_pitch_class(3);
+        assert_eq!(roll.scale_root, 3);
+        assert_ne!(roll.active_scale_mask() & (1 << 3), 0, "root pitch class must stay included");
+    }
+}

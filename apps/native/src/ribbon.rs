@@ -82,13 +82,6 @@ pub fn show(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
 pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
     let compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
-    let vis = workspace_preset::ribbon_visibility(
-        preset,
-        ctx.drum_view.is_some_and(|v| v.enabled),
-        *ctx.keys_mode,
-        ctx.app.drum_vst().is_some(),
-        ctx.drum_ui.force_open_picker,
-    );
     let right_w = workspace_preset::right_group_width(preset, RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
     let gap = if compact { 4.0 } else { 6.0 };
     let row_rect = ui.max_rect();
@@ -114,6 +107,14 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
     }
 
     let (_left_rect, center_rect, right_rect) = partition_ribbon_rects(row_rect, measured_left_w, right_w, gap);
+    // Recompute visibility after `ribbon-left` so switching Modes swaps the instrument well on the same frame.
+    let vis = workspace_preset::ribbon_visibility(
+        preset,
+        ctx.drum_view.is_some_and(|v| v.enabled),
+        *ctx.keys_mode,
+        ctx.app.drum_vst().is_some(),
+        ctx.drum_ui.force_open_picker,
+    );
 
     // 2. Center: Horizontally scrollable toolbar strip strictly clamped between Left and Right.
     if center_rect.width() > 1.0 {
@@ -129,7 +130,10 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
                     ui.set_min_height(center_rect.height());
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if vis.drum_instrument && drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
+                        if vis.keysound_instrument {
+                            roll::show_instrument_well(ui, ctx.app, ctx.roll, compact);
+                            ui.add_space(gap);
+                        } else if vis.drum_instrument && drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
                             ui.add_space(gap);
                         }
                         if vis.event_color {
@@ -358,7 +362,7 @@ mod tests {
         theme::apply(&ctx);
         ctx.enable_accesskit();
 
-        let mut render_at = |app: &mut Application, width: f32, keys_mode: &mut bool| {
+        let mut render_at = |app: &mut Application, width: f32, keys_mode: &mut bool, roll: &mut roll::Roll| {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 640.0))), ..Default::default() };
             let mut out = ctx.run_ui(raw, |ui| {
                 let _ = show(
@@ -374,7 +378,7 @@ mod tests {
                         lanes: &lanes,
                         lane_options: &mut lane_options,
                         follow: &mut follow,
-                        roll: &mut roll,
+                        roll,
                         color_popover: &mut color_popover,
                         mixer_active: false,
                     },
@@ -386,8 +390,8 @@ mod tests {
 
         // 1. Full mode at 1024 px: "Insert volume presets" must lie cleanly inside viewport left of Pinned Right.
         app.set_compact_toolbar(false);
-        let _ = render_at(&mut app, 1024.0, &mut keys_mode);
-        let full_btns = render_at(&mut app, 1024.0, &mut keys_mode);
+        let _ = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
+        let full_btns = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
         let find_btn = |btns: &[(String, Rect)], label: &str| -> Rect {
             let found: Vec<Rect> = btns.iter().filter(|(l, _)| l == label).map(|(_, r)| *r).collect();
             assert_eq!(found.len(), 1, "expected exactly 1 button {label:?}, found {found:?} (all={btns:?})");
@@ -402,8 +406,8 @@ mod tests {
 
         // 2. Compact mode at 1024 px (Hitsounds): every control fits cleanly left of Pinned Right with zero scroll!
         app.set_compact_toolbar(true);
-        let _ = render_at(&mut app, 1024.0, &mut keys_mode);
-        let compact_btns = render_at(&mut app, 1024.0, &mut keys_mode);
+        let _ = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
+        let compact_btns = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
         let compact_btn = find_btn(&compact_btns, "Compact toolbar");
         let right_zone_btn = find_btn(&compact_btns, "Side Panel");
         assert!(right_zone_btn.right() <= 1024.0, "Right Zone must stay inside 1024 px: {right_zone_btn:?}");
@@ -451,14 +455,34 @@ mod tests {
             compact_btn.left()
         );
 
-        // 3. Compact mode at 1024 px (Keysounds): Ghosts & Typing also preserve AccessKit labels and fit cleanly!
+        // 3. Compact mode at 1024 px (Keysounds): Instrument well, Ghosts & Typing all fit cleanly left of Pinned Right!
         keys_mode = true;
-        let _ = render_at(&mut app, 1024.0, &mut keys_mode);
-        let ks_btns = render_at(&mut app, 1024.0, &mut keys_mode);
+        let _ = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
+        let ks_btns = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
         let ks_compact = find_btn(&ks_btns, "Compact toolbar");
-        for label in ["Ghosts", "Typing"] {
+        for label in ["Track instrument", "Instrument", "Ghosts", "Typing"] {
             let r = find_btn(&ks_btns, label);
             assert!(r.right() <= ks_compact.left(), "Compact Keysounds 1024 px: {label:?} ({r:?}) must fit left of Pinned Right ({ks_compact:?})");
+        }
+
+        // 4. Compact mode at 1024 px (Keysounds) with a long 35-char VST3 name still fits without overflow!
+        let _ = app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" }));
+        roll.refresh(&mut app);
+        if let Some(summary) = roll.summary.as_mut()
+            && let Some(t) = summary.tracks.first_mut()
+        {
+            t.has_vst3 = true;
+            t.instrument = "Super Long Orchestral Kontakt Piano (vst3-1)".to_string();
+        }
+        let _ = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
+        let ks_long_btns = render_at(&mut app, 1024.0, &mut keys_mode, &mut roll);
+        let ks_long_compact = find_btn(&ks_long_btns, "Compact toolbar");
+        for label in ["Track instrument", "Instrument", "Ghosts", "Typing"] {
+            let r = find_btn(&ks_long_btns, label);
+            assert!(
+                r.right() <= ks_long_compact.left(),
+                "Compact Keysounds 1024 px (long VST3 name): {label:?} ({r:?}) must fit left of Pinned Right ({ks_long_compact:?})"
+            );
         }
     }
 

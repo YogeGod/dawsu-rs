@@ -102,10 +102,8 @@ impl Native {
         self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`).
-            if !self.keys_mode
-                && let Some(scene) = self.scene.as_ref()
-            {
+            // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`), visible across Hitsounds, Drums, and Keysounds.
+            if let Some(scene) = self.scene.as_ref() {
                 match strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) {
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),

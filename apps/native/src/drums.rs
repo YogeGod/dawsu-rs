@@ -419,7 +419,7 @@ pub fn drum_instrument_well(
     let live = app
         .drum_vst()
         .map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
-    if (enabled && !keys) || live.is_some() || state.force_open_picker {
+    if !keys && (enabled || live.is_some() || state.force_open_picker) {
         crate::chrome::well(ui, 32.0, |ui| instrument_slot(ui, app, drums, live, state));
         true
     } else {

@@ -591,6 +591,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             | "load_vst3"
             | "load_soundfont"
             | "set_soundfont_preset"
+            | "clear_instrument"
     );
     let snapshot_before = mutating.then(|| app.keysounds.document.clone());
     let mut sync_result_json: Option<Value> = None;
@@ -1031,6 +1032,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 track.instrument.program = Some(preset_index);
             }
         }
+        "clear_instrument" => crate::keysound_ops::clear_instrument(app, track_id)?,
         "preview_note" => {
             let pitch = payload.get("pitch").and_then(|v| v.as_u64()).unwrap_or(60).min(127) as u8;
             let velocity = payload.get("velocity").and_then(|v| v.as_u64()).unwrap_or(100).clamp(1, 127) as u8;
@@ -1204,11 +1206,18 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
         && app.keysounds.document != before
     {
         app.keysound_history.record(before);
-        crate::keysound_ops::on_document_changed(app, matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track"));
+        crate::keysound_ops::on_document_changed(app, matches!(kind, "toggle_mute" | "toggle_solo" | "delete_track" | "clear_instrument"));
         app.bump_view_revision();
     } else if matches!(
         kind,
-        "load_vst3" | "load_soundfont" | "set_soundfont_preset" | "sync_to_objects" | "resolve_chord" | "resolve_all_chords" | "preview_bounce"
+        "load_vst3"
+            | "load_soundfont"
+            | "set_soundfont_preset"
+            | "clear_instrument"
+            | "sync_to_objects"
+            | "resolve_chord"
+            | "resolve_all_chords"
+            | "preview_bounce"
     ) {
         app.bump_view_revision();
     }

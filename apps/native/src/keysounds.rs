@@ -204,6 +204,7 @@ pub fn scale_pitch_mask(root: f64, scale: &str) -> u16 {
 }
 
 /// `visibleRollPitches`: the roll's rows, highest first; folded to the scale when asked.
+#[cfg(test)]
 pub fn visible_roll_pitches(root: f64, scale: &str, fold: bool) -> Vec<u8> {
     let base: Vec<u8> = (ROLL_LOW..=ROLL_HIGH).rev().collect();
     if !fold || scale == "chromatic" {

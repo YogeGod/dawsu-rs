@@ -12,6 +12,7 @@ pub const STUDIO_SWITCH_WIDTH: f32 = 68.0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RibbonVisibility {
     pub drum_instrument: bool,
+    pub keysound_instrument: bool,
     pub event_color: bool,
     pub object_lines: bool,
     pub playhead: bool,
@@ -20,22 +21,26 @@ pub struct RibbonVisibility {
 
 /// Computes which ribbon wells appear for `preset` and the active editor tab.
 ///
-/// - In `Studio`, every well behaves as in the full DAW layout.
+/// - In `Studio`, every well behaves as in the full DAW layout (switching between the Drum
+///   instrument well and the Keysounds instrument well when `keys_mode` is active).
 /// - In `Focus`, the `Hitsounds` tab simplifies to `Select / Draw / Erase`, `Vol`, `Audition`,
 ///   and `Snap + Grid` (hiding `Event Color`, `Object lines`, `Playhead`, and the `Drum VST3`
 ///   slot on the Hitsounds tab), while `Drums` keeps its `drum_instrument_well` and `Keysounds`
-///   keeps its `keysounds_toggles_well`. A 1-click `Studio ▸` switch sits on the pinned right.
+///   keeps its `keysound_instrument` well and `keysounds_toggles_well`. A 1-click `Studio ▸`
+///   switch sits on the pinned right.
 pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: bool, has_drum_vst: bool, force_open_picker: bool) -> RibbonVisibility {
     match preset {
         WorkspacePreset::Studio => RibbonVisibility {
-            drum_instrument: (drums_view && !keys_mode) || has_drum_vst || force_open_picker,
+            drum_instrument: !keys_mode && (drums_view || has_drum_vst || force_open_picker),
+            keysound_instrument: keys_mode,
             event_color: true,
             object_lines: true,
             playhead: true,
             studio_switch: false,
         },
         WorkspacePreset::Focus => RibbonVisibility {
-            drum_instrument: (drums_view && !keys_mode) || force_open_picker,
+            drum_instrument: !keys_mode && (drums_view || force_open_picker),
+            keysound_instrument: keys_mode,
             event_color: false,
             object_lines: false,
             playhead: false,
@@ -200,27 +205,37 @@ mod tests {
         // Focus on Hitsounds hides Event Color, Object lines, Playhead, and Drum VST3 even if loaded.
         let focus_hs = ribbon_visibility(WorkspacePreset::Focus, false, false, true, false);
         assert!(!focus_hs.drum_instrument);
+        assert!(!focus_hs.keysound_instrument);
         assert!(!focus_hs.event_color);
         assert!(!focus_hs.object_lines);
         assert!(!focus_hs.playhead);
         assert!(focus_hs.studio_switch);
 
-        // Focus on Drums tab shows Drum VST3 slot; Keysounds keeps drum_instrument hidden.
+        // Focus on Drums tab shows Drum VST3 slot; Keysounds swaps to Keysounds instrument well.
         let focus_drums = ribbon_visibility(WorkspacePreset::Focus, true, false, false, false);
         assert!(focus_drums.drum_instrument);
+        assert!(!focus_drums.keysound_instrument);
         assert!(focus_drums.studio_switch);
 
         let focus_keys = ribbon_visibility(WorkspacePreset::Focus, true, true, true, false);
         assert!(!focus_keys.drum_instrument);
+        assert!(focus_keys.keysound_instrument);
         assert!(focus_keys.studio_switch);
 
-        // Studio keeps all wells active and hides the Studio switch pill.
+        // Studio keeps all wells active on Hitsounds and hides the Studio switch pill.
         let studio_hs = ribbon_visibility(WorkspacePreset::Studio, false, false, true, false);
         assert!(studio_hs.drum_instrument);
+        assert!(!studio_hs.keysound_instrument);
         assert!(studio_hs.event_color);
         assert!(studio_hs.object_lines);
         assert!(studio_hs.playhead);
         assert!(!studio_hs.studio_switch);
+
+        // Studio in Keysounds mode swaps Drum VST3 out and shows the Keysounds instrument well even with Drum VST loaded.
+        let studio_keys = ribbon_visibility(WorkspacePreset::Studio, true, true, true, true);
+        assert!(!studio_keys.drum_instrument);
+        assert!(studio_keys.keysound_instrument);
+        assert!(!studio_keys.studio_switch);
     }
 
     #[test]

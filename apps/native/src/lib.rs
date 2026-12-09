@@ -638,6 +638,7 @@ impl Native {
             let _ = self.transport.take_jumped_ms();
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
+            self.roll.piano_mouse_pitch = None;
             self.color_popover.close();
             self.drum_ui.clear_for_map_change(&mut self.app);
             // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
@@ -737,7 +738,10 @@ impl Native {
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (Export, a menu) belong to it,
         // not the timeline behind it; Space still plays.
-        let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background);
+        let over_graph = ctx
+            .input(|i| i.pointer.hover_pos())
+            .and_then(|p| ctx.layer_id_at(p))
+            .is_some_and(|layer| layer.order != egui::Order::Background && !(self.keys_mode && layer.id == roll::piano_window_id()));
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
         // A menu, window or the loss of focus ends a held tool key (Tauri `quasimode.cancel`).
         if self.quasimode.is_active() && (!keys_free || !ctx.input(|i| i.focused)) {
@@ -1434,6 +1438,7 @@ impl Native {
         self.prompt_open = prompts::show(&ctx, &mut self.app, &mut self.prompt_cache);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
+            roll::piano_window(&ctx, &mut self.app, &mut self.roll);
         }
         color_popover::show_popover(
             &ctx,
