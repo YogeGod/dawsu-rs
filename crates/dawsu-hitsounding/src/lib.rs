@@ -23,6 +23,7 @@ pub mod mania_import;
 pub mod model;
 pub mod playfield;
 pub mod rules;
+pub mod slider_end_mute;
 pub mod sound_sets;
 pub mod tick_render;
 pub mod verify;

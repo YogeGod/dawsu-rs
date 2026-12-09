@@ -1,5 +1,5 @@
 use super::{Application, Document, PlatformRequest};
-use dawsu_editor::commands::{CommandCatalog, CommandDefinition, CommandRegistry, MouseAction, areas};
+use dawsu_editor::commands::{CommandCatalog, CommandDefinition, CommandRegistry, areas};
 use dawsu_editor::editing_commands as kernel;
 use dawsu_editor::keys::{Key, KeyCombination as K, Mods};
 use dawsu_editor::{tempo::SnapMode, tools::ToolKind};
@@ -711,85 +711,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         },
         Some(|app| app.document.is_some() && !app.busy),
     );
-    for tool in ToolKind::ALL {
-        let handler: dawsu_editor::commands::RunFn<Application> = match tool {
-            ToolKind::Select => |a| {
-                a.set_tool(ToolKind::Select);
-                Ok(())
-            },
-            ToolKind::Grab => |a| {
-                a.set_tool(ToolKind::Grab);
-                Ok(())
-            },
-            ToolKind::Range => |a| {
-                a.set_tool(ToolKind::Range);
-                Ok(())
-            },
-            ToolKind::Draw => |a| {
-                a.set_tool(ToolKind::Draw);
-                Ok(())
-            },
-            ToolKind::Erase => |a| {
-                a.set_tool(ToolKind::Erase);
-                Ok(())
-            },
-            ToolKind::Mute => |a| {
-                a.set_tool(ToolKind::Mute);
-                Ok(())
-            },
-            ToolKind::Ramp => |a| {
-                a.set_tool(ToolKind::Ramp);
-                Ok(())
-            },
-        };
-        registry.bind(&tool.command(), areas::HS_HIT_EDITING, handler, None);
-        registry.mouse(areas::HS_HIT_EDITING, tool.mouse_actions());
-    }
-    registry.mouse(
-        areas::HS_TIMELINE,
-        &[
-            MouseAction { gesture: "Click or drag the overview", description: "Center the timeline on that part of the song." },
-            MouseAction {
-                gesture: "Wheel without modifiers",
-                description: "Scroll lanes in DAW-like, or seek one grid line over the timeline in osu!. The lane header area scrolls lanes in either preset.",
-            },
-            MouseAction { gesture: "Sideways wheel or trackpad swipe", description: "Scroll horizontally through the timeline." },
-            MouseAction { gesture: "Click the ruler or waveform", description: "Move the playhead. Click near a bookmark flag to land exactly on it." },
-            MouseAction { gesture: "Ctrl+click / Alt+click the ruler", description: "Place the left / right locator at a snapped time." },
-            MouseAction {
-                gesture: "Drag the upper ruler",
-                description: "Draw a cycle range outside the band. Drag within it to move it or drag an end to resize.",
-            },
-            MouseAction { gesture: "Click inside the cycle band", description: "Toggle cycling." },
-            MouseAction { gesture: "Drag / double-click under the waveform", description: "Resize the waveform or reset its height." },
-            MouseAction {
-                gesture: "Click / double-click a gameplay object on the waveform",
-                description: "Select the object's hits and move the playhead. Double-click also auditions those hits.",
-            },
-            MouseAction { gesture: "Ctrl+wheel (DAW-like) / Alt+wheel (osu!)", description: "Zoom time around the pointer." },
-            MouseAction { gesture: "Alt+wheel (DAW-like) / Ctrl+wheel (osu!)", description: "Change snap spacing." },
-            MouseAction { gesture: "Shift+wheel", description: "Scroll in time in DAW-like, or seek four grid lines in osu!." },
-        ],
-    );
-    registry.mouse(areas::HS_LANES, &[
-        MouseAction { gesture: "Drag a sample-set folder header", description: "Reorder the Normal, Soft and Drum folders." },
-        MouseAction { gesture: "Click a collapsed hit preview", description: "Expand the folder or numbered sample family and reveal that hit's lane." },
-        MouseAction { gesture: "Ctrl+Shift+wheel", description: "Change lane height around the pointer." },
-        MouseAction { gesture: "Right-click a lane name", description: "Rename, move, replace, color or delete a lane." },
-        MouseAction { gesture: "Click / Ctrl+click / Shift+click a lane name", description: "Select and audition a lane, toggle it in the lane selection, or select a range of lanes. Mute and Solo apply to the selected lanes when you click one of them." },
-    ]);
-    registry.mouse(
-        areas::HS_VOLUME,
-        &[
-            MouseAction { gesture: "Drag a bar", description: "Change its volume. Selected bars move together, keeping their differences." },
-            MouseAction {
-                gesture: "Ctrl+drag a selected bar",
-                description: "Drag up to spread the selected gains or down to bring them toward their average.",
-            },
-            MouseAction { gesture: "Alt+drag in the volume lane", description: "Paint volumes." },
-            MouseAction { gesture: "Shift+drag in the volume lane", description: "Draw a volume ramp." },
-        ],
-    );
+    crate::commands_catalogue::bind_navigation_and_tools(&mut registry);
     registry.bind(
         &kernel::toggle_group_editing(),
         areas::HS_VOLUME,

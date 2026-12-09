@@ -125,6 +125,7 @@ pub struct ExportOszDialog {
     pub open: bool,
     source: PathBuf,
     pending_after_save: Option<(PathBuf, PathBuf)>,
+    budget_probe: crate::budget_bar::MapsetBytesProbe,
 }
 
 impl ExportOszDialog {
@@ -180,15 +181,25 @@ impl ExportOszDialog {
             return;
         }
         let beatmap_dirty = app.has_dirty_beatmap();
+        let probed_bytes = self.budget_probe.poll(ctx, self.source.parent(), app.document_generation());
+        let bancho_limit = app.bancho_osz_limit_bytes();
         let (picked, _) = modal_sized(
             ctx,
             "Unsaved changes before exporting .osz",
             540.0,
-            260.0,
+            320.0,
             |ui| {
                 ui.label(if beatmap_dirty { "This difficulty has unsaved changes." } else { "Your Keysound project has unsaved changes." });
                 ui.add_space(4.0);
                 ui.label("Save your changes before exporting the .osz archive, or export the files currently saved on disk.");
+                ui.add_space(8.0);
+                crate::budget_bar::show_bancho_budget_bar(
+                    ui,
+                    "Mapset size (est. uncompressed)",
+                    probed_bytes,
+                    bancho_limit,
+                    Some("Final .osz is ZIP-compressed on export."),
+                );
             },
             &["Cancel", "Export saved files as-is…", "Save & Export…"],
         );

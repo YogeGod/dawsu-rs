@@ -1,7 +1,53 @@
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
-use dawsu_hitsounding::{Hitsounds, Place};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_hitsounding::{Hitsounds, LaneSource, Place, SetMergeGroup, SetMergeInfo, rules};
 use serde::Serialize;
 use std::collections::HashSet;
+
+const MAX_RESOLVED_SOUNDS: usize = 8;
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Where a resolved osu! hitsound sample comes from at playback time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SoundOrigin {
+    /// Custom `.wav`/`.ogg`/`.mp3` file in the mapset folder.
+    Custom,
+    /// Built-in osu! skin sound (or forced by `Skin sounds only`).
+    Skin,
+    /// Missing custom sample or numbered index that osu! falls back to a skin default for.
+    AutoFallback,
+}
+
+/// One resolved sound playing at the inspected moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedSoundSummary {
+    pub name: String,
+    pub origin: SoundOrigin,
+    pub volume: i32,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub muted_by_mixer: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vst_note: Option<u8>,
+}
+
+/// Compact "What plays here?" snapshot for the earliest selected moment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MomentPlaybackSummary {
+    pub time_ms: i64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sounds: Vec<ResolvedSoundSummary>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub overflow_count: usize,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub extra_moments: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub set_merge_note: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +69,8 @@ pub struct SelectionSummary {
     pub sample_set: Option<&'static str>,
     #[serde(rename = "sliderBody", skip_serializing_if = "Option::is_none")]
     pub slider_body: Option<SliderBodySelection>,
+    #[serde(rename = "playbackSummary", skip_serializing_if = "Option::is_none")]
+    pub playback_summary: Option<MomentPlaybackSummary>,
     pub start: f64,
 }
 
@@ -117,5 +165,139 @@ pub fn summary<'a>(hits: &Hitsounds, selection: impl Iterator<Item = (usize, &'a
         }
         count => format!("{count} object moments"),
     };
-    Some(SelectionSummary { count, object, slider_body: None, start, sample_set, additions, has_custom_file })
+    Some(SelectionSummary { count, object, slider_body: None, playback_summary: None, start, sample_set, additions, has_custom_file })
+}
+
+fn standard_skin_name(set: SampleSet, sound: Sound) -> String {
+    rules::sample_file_name(set, sound, CustomIndex::new(1)).unwrap_or_else(|| "normal-hitnormal.wav".into())
+}
+
+/// Resolves what osu! plays (and what a live Drum VST3 overrides, if active) at the earliest
+/// selected moment in `selection`. Reuses `dawsu_hitsounding::rules::played_volume` and cached
+/// `SetMergeInfo` rather than duplicating sample-set resolution.
+pub fn resolve_moment_playback<'a>(
+    hits: &Hitsounds,
+    selection: impl Iterator<Item = (usize, &'a SampleIdentity)>,
+    muted: &[SampleIdentity],
+    solo: &[SampleIdentity],
+    skin_sounds_only: bool,
+    routed_vst_note: impl Fn(&SampleIdentity) -> Option<u8>,
+    set_merges: &[SetMergeInfo],
+) -> Option<MomentPlaybackSummary> {
+    let mut selected_moments: Vec<(usize, f64)> = Vec::new();
+    let mut seen = HashSet::new();
+    for (idx, lane) in selection {
+        if let Some(moment) = hits.moments().get(idx).filter(|m| m.has_hit(lane))
+            && seen.insert(idx)
+        {
+            selected_moments.push((idx, moment.time().ms()));
+        }
+    }
+    if selected_moments.is_empty() {
+        return None;
+    }
+    selected_moments.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+    let (first_idx, first_ms) = selected_moments[0];
+    let extra_moments = selected_moments.len().saturating_sub(1);
+    let moment = &hits.moments()[first_idx];
+
+    let mut sounds = Vec::new();
+    let mut overflow_count = 0usize;
+    for lane_id in moment.hits() {
+        if sounds.len() >= MAX_RESOLVED_SOUNDS {
+            overflow_count += 1;
+            continue;
+        }
+        let lane = hits.lane(lane_id);
+        let (name, origin) = match (skin_sounds_only, lane.map(|l| &l.source), lane_id) {
+            (true, _, SampleIdentity::Standard { set, sound, .. }) => (standard_skin_name(*set, *sound), SoundOrigin::Skin),
+            (true, _, SampleIdentity::File(_)) => (standard_skin_name(SampleSet::Normal, Sound::Hit(Hitsound::Normal)), SoundOrigin::Skin),
+            (false, Some(LaneSource::File(file)), _) => (file.clone(), SoundOrigin::Custom),
+            (false, Some(LaneSource::Skin), SampleIdentity::Standard { set, sound, index }) => {
+                let origin = if index.get() == 0 { SoundOrigin::Skin } else { SoundOrigin::AutoFallback };
+                (standard_skin_name(*set, *sound), origin)
+            }
+            (false, Some(LaneSource::Skin), SampleIdentity::File(_)) => {
+                (standard_skin_name(SampleSet::Normal, Sound::Hit(Hitsound::Normal)), SoundOrigin::AutoFallback)
+            }
+            (false, None, SampleIdentity::Standard { set, sound, .. }) => (standard_skin_name(*set, *sound), SoundOrigin::Skin),
+            (false, None, SampleIdentity::File(file)) => (file.clone(), SoundOrigin::Custom),
+        };
+        let volume = rules::played_volume(moment.hit_volume(lane_id));
+        let muted_by_mixer = muted.contains(lane_id) || (!solo.is_empty() && !solo.contains(lane_id));
+        let vst_note = routed_vst_note(lane_id);
+        sounds.push(ResolvedSoundSummary { name, origin, volume, muted_by_mixer, vst_note });
+    }
+
+    let merge = set_merges.iter().find(|m| (m.time_ms - first_ms).abs() < 1e-3);
+    let set_merge_note = merge.map(|m| {
+        let group = match m.group {
+            SetMergeGroup::Normal => "hitnormals",
+            SetMergeGroup::Additions => "additions",
+        };
+        format!("Mixed sample sets ({group}) — needs mix on Save")
+    });
+
+    Some(MomentPlaybackSummary { time_ms: first_ms.round() as i64, sounds, overflow_count, extra_moments, set_merge_note })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_foundation::SongTime;
+    use dawsu_hitsounding::{Decompiled, decompile};
+    use dawsu_osu_format::OsuFile;
+
+    fn demo_hits(extra_files: &[&str]) -> Hitsounds {
+        let raw = "osu file format v14\n\n[General]\nMode: 0\nSampleSet: Normal\n\n[TimingPoints]\n0,500,4,1,0,80,1,0\n\n[HitObjects]\n256,192,1000,1,8,3:2:1:90:\n256,192,1500,1,0,1:0:2:70:\n";
+        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let files: Vec<String> = extra_files.iter().map(|s| (*s).to_string()).collect();
+        match decompile(&file, &files, &|| false, &mut |_, _| {}) {
+            Decompiled::Done(hits) => hits,
+            other => panic!("expected Done, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn resolves_custom_skin_fallback_mixer_mute_vst3_and_set_merges() {
+        let mut hits = demo_hits(&["drum-hitnormal.wav"]);
+        // Moment 0 at 1000 ms: Drum hitnormal (custom file) + Soft hitclap (index 1 missing -> AutoFallback).
+        let m0 = hits.moments()[0].clone();
+        let l_normal = m0.hits().find(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap().clone();
+        let l_clap = m0.hits().find(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })).unwrap().clone();
+        // Add a Drum whistle at moment 0 to trigger an Additions set-merge conflict.
+        let l_whistle = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
+        hits.add_hit_with_volume(dawsu_hitsounding::MomentId(0), l_whistle.clone(), 60);
+
+        let merges = dawsu_hitsounding::detect_set_merges(&hits);
+        let muted = vec![l_clap.clone()];
+        let solo: Vec<SampleIdentity> = Vec::new();
+        let sel = [(0usize, &l_normal), (1usize, hits.moments()[1].hits().next().unwrap())];
+
+        let summary = resolve_moment_playback(&hits, sel.into_iter(), &muted, &solo, false, |lane| if *lane == l_normal { Some(36) } else { None }, &merges)
+            .expect("playback summary");
+
+        assert_eq!(summary.time_ms, 1000);
+        assert_eq!(summary.extra_moments, 1);
+        assert!(summary.set_merge_note.as_deref().is_some_and(|n| n.contains("needs mix on Save")));
+
+        let kick = summary.sounds.iter().find(|s| s.name == "drum-hitnormal.wav").expect("custom drum normal");
+        assert_eq!(kick.origin, SoundOrigin::Custom);
+        assert_eq!(kick.volume, 90);
+        assert_eq!(kick.vst_note, Some(36));
+        assert!(!kick.muted_by_mixer);
+
+        let clap = summary.sounds.iter().find(|s| s.name == "soft-hitclap.wav").expect("fallback clap");
+        assert_eq!(clap.origin, SoundOrigin::AutoFallback);
+        assert!(clap.muted_by_mixer);
+
+        let whistle = summary.sounds.iter().find(|s| s.name == "drum-hitwhistle.wav").expect("skin whistle");
+        assert_eq!(whistle.origin, SoundOrigin::Skin);
+        assert_eq!(whistle.volume, 60);
+
+        // Skin-sounds-only reports skin origin even for custom mapset files.
+        let skin_only = resolve_moment_playback(&hits, [(0usize, &l_normal)].into_iter(), &[], &[], true, |_| None, &[]).unwrap();
+        assert!(skin_only.sounds.iter().all(|s| s.origin == SoundOrigin::Skin));
+        let _ = SongTime::from_ms(1000.0);
+    }
 }

@@ -287,6 +287,8 @@ pub struct TargetPlan {
     pub merged: usize,
     /// Slider and spinner ends muted.
     pub muted: usize,
+    /// Unmuted empty slider (and optional spinner) ends eligible for muting under `slider_end_mute`.
+    pub mute_candidates: usize,
     /// Unmatched target gameplay object edges given the optional fallback sound.
     pub fallback_applied: usize,
     /// Intended post-Copy hitsound state used for pre-write read-back verification.
@@ -659,8 +661,21 @@ fn plan_target(
         }
     }
 
+    let matched_indices: HashSet<usize> = matched.keys().copied().collect();
+    let mute_candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
+        &to,
+        target,
+        &target_cp,
+        target_offset,
+        &matched_indices,
+        &options.slider_end_mute,
+        options.muted_sample_set,
+        options.muted_index,
+        true,
+    )
+    .len();
     let (muted, muted_indices) = if options.slider_end_mute.enabled || options.mute_slider_ends {
-        mute_ends(&mut to, target, &target_cp, target_offset, &matched, options, &mut changed, &mut changed_moments)
+        mute_ends(&mut to, target, &target_cp, target_offset, &matched_indices, options, &mut changed, &mut changed_moments)
     } else {
         (0, HashSet::new())
     };
@@ -709,6 +724,7 @@ fn plan_target(
         matched: matched_count,
         changed,
         muted,
+        mute_candidates,
         kept_from_silent,
         merged,
         fallback_applied,
@@ -742,11 +758,33 @@ fn mute_ends(
     target: &OsuFile,
     cp: &ControlPoints,
     offset: f64,
-    matched: &HashMap<usize, Vec<usize>>,
+    matched: &HashSet<usize>,
     o: &CopyOptions,
     changed: &mut usize,
     changed_moments: &mut HashSet<usize>,
 ) -> (usize, HashSet<usize>) {
+    if o.slider_end_mute.enabled {
+        let candidates = crate::slider_end_mute::find_slider_end_mute_candidates(
+            to,
+            target,
+            cp,
+            offset,
+            matched,
+            &o.slider_end_mute,
+            o.muted_sample_set,
+            o.muted_index,
+            false,
+        );
+        let mut muted_indices = HashSet::with_capacity(candidates.len());
+        for c in &candidates {
+            muted_indices.insert(c.moment_index);
+            if set_moment(to, MomentId(c.moment_index), &[hitnormal(c.set, c.index)], MINIMUM_PLAYED_VOLUME) && changed_moments.insert(c.moment_index) {
+                *changed += 1;
+            }
+        }
+        return (candidates.len(), muted_indices);
+    }
+
     let starts: HashMap<ObjectId, f64> = target.hit_objects().iter().map(|h| (ObjectId(h.line()), h.time() + offset)).collect();
     let mut last_node: HashMap<ObjectId, usize> = HashMap::new();
     for m in to.moments() {
@@ -755,67 +793,48 @@ fn mute_ends(
             *e = (*e).max(node);
         }
     }
-    let structured = o.slider_end_mute.enabled;
     let mut muted = 0;
     let mut muted_indices = HashSet::new();
     for i in 0..to.moments().len() {
         let m = to.moments()[i].clone();
         let (object, is_spinner) = match m.place() {
-            Place::SliderNode { object, node } if structured && node >= 1 && last_node.get(&object) == Some(&node) => (object, false),
-            Place::SliderNode { object, node: 1 } if !structured && last_node.get(&object) == Some(&1) => (object, false),
-            Place::SpinnerEnd(object) if !structured || o.slider_end_mute.mute_spinner_ends => (object, true),
+            Place::SliderNode { object, node: 1 } if last_node.get(&object) == Some(&1) => (object, false),
+            Place::SpinnerEnd(object) => (object, true),
             _ => continue,
         };
         // Crucial rule: never mute an end that already has a matched source hitsound.
-        if matched.contains_key(&i) {
+        if matched.contains(&i) {
             continue;
         }
         let has_placed_hitsound = m.hits().any(|l| match l {
             SampleIdentity::Standard { sound: Sound::Hit(h), .. } => *h != Hitsound::Normal,
             _ => true,
         });
-        if (!structured || o.slider_end_mute.only_unhit) && has_placed_hitsound {
+        if has_placed_hitsound {
             continue;
         }
         let time = m.time().ms();
-        let min_beats = if structured { o.slider_end_mute.min_beats } else { o.min_length };
-        if !is_spinner || !structured {
-            if !cp.timing.iter().any(|t| t.time <= time - 1.0) {
-                continue;
-            }
-            let red = cp.timing_point_at(time - 1.0);
-            if red.beat_length <= 0.0 {
-                continue;
-            }
-            if !is_spinner && time - starts.get(&object).copied().unwrap_or(time) < min_beats * red.beat_length - 1e-6 {
-                continue;
-            }
-            if structured {
-                if !o.slider_end_mute.divisors.is_empty() && !matches_beat_divisor(time, red.time, red.beat_length, &o.slider_end_mute.divisors) {
-                    continue;
-                }
-            } else {
-                let all: Vec<f64> = o.beat_divisors.iter().chain(&o.muted_divisors).map(|d| f64::from(*d)).collect();
-                let snapped = all
-                    .iter()
-                    .map(|d| red.time + ((time - red.time) / (red.beat_length / d)).round_ties_even() * (red.beat_length / d))
-                    .fold((f64::INFINITY, 0.0), |best, t| if (t - time).abs() < best.0 { ((t - time).abs(), t) } else { best })
-                    .1;
-                let beats = (snapped - red.time) / red.beat_length;
-                let on = |d: f64| ((beats * d) - (beats * d).round_ties_even()).abs() < 1e-6;
-                let Some(first) = all.iter().copied().find(|d| on(*d)) else { continue };
-                if !o.muted_divisors.iter().any(|d| f64::from(*d) == first) {
-                    continue;
-                }
-            }
-        } else if !o.slider_end_mute.divisors.is_empty() {
-            if !cp.timing.iter().any(|t| t.time <= time - 1.0) {
-                continue;
-            }
-            let red = cp.timing_point_at(time - 1.0);
-            if red.beat_length <= 0.0 || !matches_beat_divisor(time, red.time, red.beat_length, &o.slider_end_mute.divisors) {
-                continue;
-            }
+        if !cp.timing.iter().any(|t| t.time <= time - 1.0) {
+            continue;
+        }
+        let red = cp.timing_point_at(time - 1.0);
+        if red.beat_length <= 0.0 {
+            continue;
+        }
+        if !is_spinner && time - starts.get(&object).copied().unwrap_or(time) < o.min_length * red.beat_length - 1e-6 {
+            continue;
+        }
+        let all: Vec<f64> = o.beat_divisors.iter().chain(&o.muted_divisors).map(|d| f64::from(*d)).collect();
+        let snapped = all
+            .iter()
+            .map(|d| red.time + ((time - red.time) / (red.beat_length / d)).round_ties_even() * (red.beat_length / d))
+            .fold((f64::INFINITY, 0.0), |best, t| if (t - time).abs() < best.0 { ((t - time).abs(), t) } else { best })
+            .1;
+        let beats = (snapped - red.time) / red.beat_length;
+        let on = |d: f64| ((beats * d) - (beats * d).round_ties_even()).abs() < 1e-6;
+        let Some(first) = all.iter().copied().find(|d| on(*d)) else { continue };
+        if !o.muted_divisors.iter().any(|d| f64::from(*d) == first) {
+            continue;
         }
         let normal = m.hits().find_map(|l| match l {
             SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index } => Some((*set, index.get())),
@@ -831,33 +850,6 @@ fn mute_ends(
         }
     }
     (muted, muted_indices)
-}
-
-/// Returns true if `time` snaps coarsest to one of `divisors` under the active red timing point.
-fn matches_beat_divisor(time: f64, red_time: f64, beat_length: f64, divisors: &[u32]) -> bool {
-    let mut priority: Vec<u32> = vec![1, 2, 4, 3, 8, 6, 16, 12];
-    for &d in divisors {
-        if !priority.contains(&d) {
-            priority.push(d);
-        }
-    }
-    let snapped = priority
-        .iter()
-        .map(|&d| {
-            let step = beat_length / f64::from(d);
-            red_time + ((time - red_time) / step).round_ties_even() * step
-        })
-        .fold((f64::INFINITY, 0.0), |best, t| if (t - time).abs() < best.0 { ((t - time).abs(), t) } else { best })
-        .1;
-    let beats = (snapped - red_time) / beat_length;
-    let on = |d: u32| {
-        let scaled = beats * f64::from(d);
-        (scaled - scaled.round_ties_even()).abs() < 1e-6
-    };
-    let Some(first) = priority.into_iter().find(|&d| on(d)) else {
-        return false;
-    };
-    divisors.contains(&first)
 }
 
 /// Slider bodies (plan decision B): a target slider whose head took a source slider head's sounds

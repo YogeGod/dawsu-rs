@@ -236,6 +236,8 @@ pub struct Export {
     diff_section: HashMap<PathBuf, String>,
     /// The per-moment review rows, built once per preview.
     moments: review_list::ReviewList,
+    /// Non-blocking mapset byte probe for the Bancho `.osz` budget bar.
+    budget_probe: crate::budget_bar::MapsetBytesProbe,
 }
 
 fn name_of(path: &Path) -> String {
@@ -413,6 +415,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
         export.open_base_diff = false;
         export.open_diffs.clear();
         export.diff_section.clear();
+        export.budget_probe.clear();
         if export.listening_target.take().is_some() {
             app.stop_export_listen();
             export.listen_saw_playing = false;
@@ -645,7 +648,19 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                         ui.spacing_mut().item_spacing.y = 10.0;
 
                         // 1. Source & Matching/Output Options card (strictly bounded inside col_w).
-                        draw_options_card(ui, c, &source_name, source_lanes, source_hits, col_w, &places.folder);
+                        let mute_candidates = active_plan.map(|_| summary.mute_candidates);
+                        draw_options_card(
+                            ui,
+                            c,
+                            options_card::OptionsCardInputs {
+                                source_name: &source_name,
+                                lanes: source_lanes,
+                                hits: source_hits,
+                                mute_candidates,
+                                col_w,
+                                folder: &places.folder,
+                            },
+                        );
 
                         // 2. Per-target review cards (Base + every sibling difficulty).
                         ui.label(RichText::new("Difficulties").size(13.0).family(crate::theme::semi_family()));
@@ -684,8 +699,27 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                         let pane_w = (ui.available_width() - 4.0).max(200.0);
                         ui.set_max_width(pane_w);
                         ui.spacing_mut().item_spacing.y = 10.0;
-                        let inputs =
-                            ReviewPaneInputs { c, preview: active_preview, summary: &summary, diff_totals: diff_totals.as_ref(), places: &places, pane_w };
+                        let bancho_limit = app.bancho_osz_limit_bytes();
+                        let probe_rev = app.document_generation().wrapping_mul(31).wrapping_add(active_preview.map_or(0, |p| p.id));
+                        let mapset_bytes = export.budget_probe.poll(ctx, path.as_deref().and_then(Path::parent), probe_rev);
+                        let projected = mapset_bytes.map(|cur| {
+                            if c.write_mode == ExportWriteMode::Direct
+                                && let Some(pr) = active_preview
+                            {
+                                dawsu_application::osz_budget::projected_export_bytes(cur, pr.plan.staged_new_bytes(), pr.stale_archive_bytes)
+                            } else {
+                                cur
+                            }
+                        });
+                        let inputs = ReviewPaneInputs {
+                            c,
+                            preview: active_preview,
+                            summary: &summary,
+                            diff_totals: diff_totals.as_ref(),
+                            places: &places,
+                            bancho_budget: Some((projected, bancho_limit)),
+                            pane_w,
+                        };
                         jump_to = draw_review_pane(ui, inputs, &mut export.moments);
                         if let Some(pr) = active_preview {
                             cleanup_section(ui, &pr.stale_cleanup);
@@ -1204,7 +1238,17 @@ mod tests {
     use dawsu_foundation::{Hitsound, SampleSet};
 
     fn sample_counts(path: &str, matched: usize, unmatched: usize, changed: usize) -> TargetCounts {
-        TargetCounts { path: PathBuf::from(path), matched, unmatched, changed, collisions: 0, kept_from_silent: 0, muted: 0, fallback_applied: 0 }
+        TargetCounts {
+            path: PathBuf::from(path),
+            matched,
+            unmatched,
+            changed,
+            collisions: 0,
+            kept_from_silent: 0,
+            muted: 0,
+            mute_candidates: 0,
+            fallback_applied: 0,
+        }
     }
 
     /// `divisorPresetFrom` and `divisorsFromPreset`: a list reads as its preset, any other as Any beat;
@@ -1285,15 +1329,15 @@ mod tests {
         ];
         // No preview yet still reports included count (2 targets + base = 3).
         let before = export_summary_from_counts(None, &targets, &Choices { base: true, ..Choices::default() });
-        assert_eq!(before, ExportSummary { count: 3, matched: 0, unmatched: 0, changed: 0, coverage_pct: None });
+        assert_eq!(before, ExportSummary { count: 3, matched: 0, unmatched: 0, changed: 0, mute_candidates: 0, coverage_pct: None });
 
         // With preview and both included: 18 matched, 2 unmatched -> 90%, 16 changed.
         let both = export_summary_from_counts(Some(&rows), &targets, &Choices::default());
-        assert_eq!(both, ExportSummary { count: 2, matched: 18, unmatched: 2, changed: 16, coverage_pct: Some(90) });
+        assert_eq!(both, ExportSummary { count: 2, matched: 18, unmatched: 2, changed: 16, mute_candidates: 0, coverage_pct: Some(90) });
 
         // Leaving Easy out counts only Hard (100% covered).
         let hard_only = export_summary_from_counts(Some(&rows), &targets, &Choices { left_out: vec!["Song [Easy].osu".into()], ..Choices::default() });
-        assert_eq!(hard_only, ExportSummary { count: 1, matched: 10, unmatched: 0, changed: 9, coverage_pct: Some(100) });
+        assert_eq!(hard_only, ExportSummary { count: 1, matched: 10, unmatched: 0, changed: 9, mute_candidates: 0, coverage_pct: Some(100) });
 
         // Target count items hide zeros and keep Tauri order.
         let items = target_count_items(&rows[0]);
@@ -1417,7 +1461,18 @@ mod tests {
             let p = crate::theme::palette();
             let resp = ui.allocate_ui_with_layout(vec2(col_w, 600.0), egui::Layout::top_down(egui::Align::LEFT), |ui| {
                 ui.set_max_width(col_w);
-                draw_options_card(ui, &mut choices, "Very Long Source Difficulty Name For Testing", 12, 420, col_w, "exports/m-hitsound-only");
+                draw_options_card(
+                    ui,
+                    &mut choices,
+                    options_card::OptionsCardInputs {
+                        source_name: "Very Long Source Difficulty Name For Testing",
+                        lanes: 12,
+                        hits: 420,
+                        mute_candidates: Some(3),
+                        col_w,
+                        folder: "exports/m-hitsound-only",
+                    },
+                );
                 draw_target_card(ui, &long_target, &mut choices, None, false, col_w, false, &mut toggle_listen, &mut open_diffs, &mut diff_section);
                 // Verify worst-case populated top row (long pill + Switch + Check failed + No .osu changes + Listen) never overlaps.
                 let inner = col_w - 24.0;

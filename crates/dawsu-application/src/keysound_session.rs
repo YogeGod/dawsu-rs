@@ -1236,15 +1236,7 @@ fn export_settings_from_payload(payload: &Value) -> ExportSettings {
 }
 
 fn mapset_disk_bytes(folder: &Path) -> u64 {
-    std::fs::read_dir(folder)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| std::fs::metadata(e.path()).ok())
-        .map(|m| m.len())
-        .fold(0u64, u64::saturating_add)
+    crate::osz_budget::mapset_osz_uncompressed_bytes(folder)
 }
 
 fn encode_clip_wav(clip: &AudioClip) -> Vec<u8> {

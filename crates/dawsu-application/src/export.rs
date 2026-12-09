@@ -183,9 +183,11 @@ pub struct ExportPreview {
     held_copies: Vec<crate::mixes::StagedMix>,
     /// What the Direct write's clean-up will move out of the mapset. Empty when off.
     pub stale_cleanup: export_manifest::StaleCleanupPlan,
+    /// Total uncompressed bytes of files in `stale_cleanup` that Direct Export will archive out.
+    pub stale_archive_bytes: u64,
 }
 
-type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>, export_manifest::StaleCleanupPlan);
+type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>, export_manifest::StaleCleanupPlan, u64);
 type PreviewResult = (Result<Previewed, String>, Vec<OutputProblem>);
 
 struct Running {
@@ -702,7 +704,7 @@ impl Application {
                     self.export.running = None;
                     self.export.problems = problems;
                     match result {
-                        Ok((plan, default_copies, held_copies, stale_cleanup)) => {
+                        Ok((plan, default_copies, held_copies, stale_cleanup, stale_archive_bytes)) => {
                             self.export.preview = Some(ExportPreview {
                                 id,
                                 origin: PreviewOrigin::Export,
@@ -716,6 +718,7 @@ impl Application {
                                 default_copies,
                                 held_copies,
                                 stale_cleanup,
+                                stale_archive_bytes,
                             });
                         }
                         Err(error) => self.export.error = Some(error),
@@ -944,11 +947,16 @@ impl Application {
                 }
                 let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
                 let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
-                let cleanup = cleanup_keeps.map(|(keeps, data_root, keep)| {
-                    let take_over = thread_options.take_over_samples;
-                    export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over, &keep)
+                let cleanup = cleanup_keeps
+                    .map(|(keeps, data_root, keep)| {
+                        let take_over = thread_options.take_over_samples;
+                        export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over, &keep)
+                    })
+                    .unwrap_or_default();
+                let stale_archive_bytes = source.path.parent().map_or(0, |root| {
+                    crate::osz_budget::sum_named_files_bytes(root, cleanup.stale_mixes.iter().chain(&cleanup.mapper_samples).map(String::as_str))
                 });
-                Ok((plan, copies, held, cleanup.unwrap_or_default()))
+                Ok((plan, copies, held, cleanup, stale_archive_bytes))
             });
             let _ = send.send((result, problems));
         });

@@ -105,6 +105,8 @@ pub struct Inspector {
     history_seen: Option<usize>,
     /// The sections' order and the floating ones.
     dock: crate::dock::Dock,
+    /// Cached unmuted empty slider-end count for the Difficulty tab action (O(1) per frame).
+    slider_mute_cache: crate::inspector_playback_summary::SliderMuteCache,
     /// The objects' times and the timeline's start and width (ms), for the problem strip.
     pub objects: Vec<f64>,
     /// Strict per-mode state (`Hitsounds | Drums | Keysounds`) so cards never leak across modes.
@@ -628,6 +630,8 @@ pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Opt
                 asked = Some(Ask::MergeSettings);
             }
         });
+        ui.add_space(4.0);
+        crate::inspector_playback_summary::show_difficulty_mute_slider_ends(ui, app, &mut state.slider_mute_cache, ready);
         ui.add_space(6.0);
         for difficulty in &scene.difficulties {
             let name = difficulty.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();

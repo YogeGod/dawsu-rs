@@ -43,21 +43,19 @@ pub fn dedup_percent(source_notes: f64, unique: f64) -> i64 {
     ((((total - unique) / total) * 100.0 + 0.5).floor()).max(0.0) as i64
 }
 
-/// The .osz size estimate and its bar (`OszBudgetGauge`).
-fn gauge(ui: &mut egui::Ui, base: f64, bounced: f64) {
-    let p = &crate::theme::palette();
-    let total = base + bounced;
-    let tone = budget_tone(total, OSZ_LIMIT_BYTES);
-    let (label, colour) = match tone {
-        "over" => ("Over 10.0 MB ranking ceiling", p.error),
-        "caution" => ("Near 10.0 MB ceiling", p.warning),
-        _ => ("Ranking safe", p.play),
-    };
-    ui.horizontal(|ui| {
-        ui.label(format!(".osz size estimate: {} / {}", format_megabytes(total), format_megabytes(OSZ_LIMIT_BYTES)));
-        ui.label(RichText::new(label).small().color(colour));
+/// The .osz size estimate and its bar (`OszBudgetGauge`), scaled to Bancho's length-based limit
+/// (`5 MB + 10 MB/min`, cap `100 MB`) with an optional secondary 10 MB target for bounced drum kits.
+fn gauge(ui: &mut egui::Ui, base: f64, bounced: f64, bancho_limit_bytes: u64, show_drum_target: bool) {
+    let total_bytes = (base + bounced).max(0.0).round() as u64;
+    let secondary = show_drum_target.then(|| {
+        let drum_tone = match budget_tone(bounced, OSZ_LIMIT_BYTES) {
+            "over" => "over 10 MB target",
+            "caution" => "near 10 MB target",
+            _ => "within 10 MB target",
+        };
+        format!("Drum kit: {} / {} ({drum_tone})", format_megabytes(bounced), format_megabytes(OSZ_LIMIT_BYTES))
     });
-    ui.add(egui::ProgressBar::new(((total / OSZ_LIMIT_BYTES).min(1.0)) as f32).fill(colour).desired_height(6.0));
+    crate::budget_bar::show_bancho_budget_bar(ui, ".osz size estimate (uncompressed)", Some(total_bytes), bancho_limit_bytes, secondary.as_deref());
 }
 
 /// The rendered samples, each with ▶ to audition it (`BounceSampleBank`). Returns the one to play.
@@ -338,7 +336,7 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
             if stale {
                 stale_note(ui);
             }
-            gauge(ui, state.base, state.bounced);
+            gauge(ui, state.base, state.bounced, app.bancho_osz_limit_bytes(), true);
             if let Some(sample) = sample_bank(ui, &state.samples)
                 && let Some(vst) = app.drum_vst()
             {
@@ -582,7 +580,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
             if let Some((text, colour)) = note {
                 ui.label(RichText::new(text).small().color(colour));
             }
-            gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0));
+            gauge(ui, preview["baseBytes"].as_f64().unwrap_or(0.0), preview["bouncedBytes"].as_f64().unwrap_or(0.0), app.bancho_osz_limit_bytes(), false);
             if let Some(sample) = sample_bank(ui, samples) {
                 let pitches: Vec<u8> =
                     sample["pitches"].as_array().map(|a| a.iter().filter_map(Value::as_u64).map(|p| p.min(127) as u8).collect()).unwrap_or_else(|| vec![60]);

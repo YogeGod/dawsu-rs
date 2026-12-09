@@ -122,10 +122,32 @@ const INVALID_TIME_HINT: &str = "Type a time such as 01:54.385, 01:54:385 or 114
 #[derive(Default)]
 pub struct Transport {
     typing: Option<String>,
+    /// One-shot flag to request focus on the frame the jump-to-time input opens.
+    focus_needed: bool,
+    /// One-shot flag to select all characters in the clock `TextEdit` when opened (`Ctrl+G` or click).
+    select_all_on_open: bool,
+    /// Last timestamp jumped to via Enter in the clock box so the timeline pans it into view.
+    jumped_ms: Option<f64>,
     /// Enter was pressed on a time that does not read: the field stays open and says what to type.
     invalid: bool,
     /// The ◂ tab folded the go-to-start and go-to-end buttons away (Tauri's `collapsed`).
     collapsed: bool,
+}
+
+impl Transport {
+    /// Opens the transport clock input pre-filled with `position_ms` and selects all text so
+    /// typing or pasting an osu! timestamp (`01:23:456 (1,2) -`) replaces immediately (`Ctrl+G`).
+    pub fn open_jump(&mut self, position_ms: f64) {
+        self.typing = Some(clock(position_ms));
+        self.focus_needed = true;
+        self.select_all_on_open = true;
+        self.invalid = false;
+    }
+
+    /// Takes any timestamp jumped to on the previous frame so the editor can pan the playhead into view.
+    pub fn take_jumped_ms(&mut self) -> Option<f64> {
+        self.jumped_ms.take()
+    }
 }
 
 /// The transport as Tauri draws it (`TransportBar.svelte`): on a panel-coloured 40 px plate, a black
@@ -232,17 +254,37 @@ pub fn show(
                             let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family()))
                                 .frame(false)
                                 .min_size(egui::vec2(113.0, 34.0));
-                            if ui.add_enabled(has_map, label).on_hover_text("Click and type a time, such as 01:54:385, to go there").clicked() {
-                                state.typing = Some(clock(position));
+                            if ui.add_enabled(has_map, label).on_hover_text("Click or press Ctrl+G to jump to a time (e.g. 01:54:385)").clicked() {
+                                state.open_jump(position);
                             }
                         }
                         Some(text) => {
-                            let mut field = egui::TextEdit::singleline(text).desired_width(105.0).font(egui::FontId::proportional(18.0)).return_key(None);
+                            let edit_id = ui.make_persistent_id("transport-clock-edit");
+                            let mut field =
+                                egui::TextEdit::singleline(text).id(edit_id).desired_width(105.0).font(egui::FontId::proportional(18.0)).return_key(None);
                             if state.invalid {
                                 field = field.text_color(p.error);
                             }
                             let edit = ui.add(field);
-                            edit.request_focus();
+                            edit.widget_info(|| {
+                                let mut info = egui::WidgetInfo::text_edit(true, text.as_str(), text.as_str(), "01:54:385");
+                                info.label = Some("Jump to time".into());
+                                info
+                            });
+                            if std::mem::take(&mut state.focus_needed) {
+                                edit.request_focus();
+                            }
+                            if state.select_all_on_open
+                                && (edit.gained_focus() || edit.has_focus())
+                                && let Some(mut edit_state) = egui::TextEdit::load_state(ui.ctx(), edit_id)
+                            {
+                                state.select_all_on_open = false;
+                                let len = text.chars().count();
+                                edit_state
+                                    .cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
+                                edit_state.store(ui.ctx(), edit_id);
+                            }
                             if edit.changed() {
                                 state.invalid = false;
                             }
@@ -256,6 +298,7 @@ pub fn show(
                                 match parse_time(text) {
                                     Some(ms) => {
                                         app.seek(ms);
+                                        state.jumped_ms = Some(ms);
                                         state.typing = None;
                                     }
                                     None => state.invalid = true,

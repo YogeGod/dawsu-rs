@@ -393,6 +393,9 @@ pub fn show(
             let sounds = selected_sounds(lanes);
             let meta = if sounds.is_empty() { format!("On object: {}", selection.object) } else { format!("{sounds} · {}", selection.object) };
             ui.add(egui::Label::new(RichText::new(&meta).size(11.5).color(p.secondary)).truncate()).on_hover_text(meta);
+            if let Some(playback) = selection.playback_summary.as_ref() {
+                crate::inspector_playback_summary::show_playback_summary(ui, playback);
+            }
 
             // Start timestamp + Move.
             let start_key = (path.clone(), selection.start.to_bits());

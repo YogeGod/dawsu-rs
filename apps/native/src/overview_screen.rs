@@ -273,11 +273,9 @@ impl Native {
                 v.set_zoom(v.zoom * factor);
                 continue;
             }
-            let safe = self
-                .app
-                .keymap()
-                .commands_for(chord.combination())
-                .any(|id| matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "exportOsz" | "toggleGroupEditing"));
+            let safe = self.app.keymap().commands_for(chord.combination()).any(|id| {
+                matches!(id, "play" | "stop" | "save" | "open" | "help" | "importOsz" | "exportOsz" | "toggleGroupEditing" | "jumpToTime" | "copyOsuTimestamp")
+            });
             if safe {
                 self.app.key(chord);
             }

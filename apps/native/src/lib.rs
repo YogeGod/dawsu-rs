@@ -12,6 +12,7 @@ mod browser;
 mod browser_filters;
 mod browser_preview;
 mod browser_table;
+mod budget_bar;
 mod chrome;
 mod closing;
 mod color_popover;
@@ -45,6 +46,7 @@ mod input;
 mod inspector;
 mod inspector_chrome;
 mod inspector_entry;
+mod inspector_playback_summary;
 mod inspector_selection;
 mod inspector_track_header;
 mod keysound_keys;
@@ -786,7 +788,25 @@ impl Native {
             {
                 self.app.set_error(Some(error));
             }
-            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+            // Allow `jumpToTime` (Ctrl+G) and `copyOsuTimestamp` (Ctrl+Shift+C) inside Keysounds too.
+            let nav_cmd: Option<&'static str> = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                        let chord = input::chord(*key, *modifiers)?;
+                        self.app.keymap().commands_for(chord.combination()).find_map(|id| match id {
+                            "jumpToTime" => Some("jumpToTime"),
+                            "copyOsuTimestamp" => Some("copyOsuTimestamp"),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+            });
+            if let Some(cmd) = nav_cmd {
+                self.app.command(cmd);
+            } else {
+                keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+            }
             // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
             if copies && !self.roll.clipboard.is_empty() {
                 ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
@@ -1283,6 +1303,19 @@ impl Native {
             Some("exportOsz") => {
                 self.app.take_requested_edit();
                 self.export_osz.open(&mut self.app);
+            }
+            Some("jumpToTime") => {
+                self.app.take_requested_edit();
+                self.transport.open_jump(self.app.visual_position_ms());
+                ctx.request_repaint();
+            }
+            Some("copyOsuTimestamp") => {
+                self.app.take_requested_edit();
+                let stamp = dawsu_application::presentation::selection_timestamp(&self.app)
+                    .unwrap_or_else(|| dawsu_application::presentation::modding_timestamp(self.app.position_ms(), &[]));
+                ctx.copy_text(stamp.clone());
+                self.app.set_status(format!("Copied {stamp}"));
+                toasts::show(toasts::Input { tone: "info", title: "Copied osu! timestamp".into(), body: stamp, ..Default::default() });
             }
             Some("reviewOutput") => {
                 self.app.take_requested_edit();

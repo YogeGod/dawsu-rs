@@ -80,10 +80,12 @@ const DOCUMENT_ROWS: [&str; 13] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 27] = [
+const KEYSOUNDS_SAFE: [&str; 29] = [
     "openFolder",
     "save",
     "startScreen",
+    "jumpToTime",
+    "copyOsuTimestamp",
     "play",
     "stop",
     "goToStart",
@@ -306,6 +308,9 @@ const OVERVIEW_ON: &[&str] = &[
     "startScreen",
     "folders",
     "preferences",
+    // Edit (navigation / read-only copy)
+    "jumpToTime",
+    "copyOsuTimestamp",
     // Playback
     "play",
     "stop",
@@ -686,6 +691,8 @@ mod tests {
             "startScreen",
             "folders",
             "preferences",
+            "jumpToTime",
+            "copyOsuTimestamp",
             "play",
             "stop",
             "goToStart",

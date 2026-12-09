@@ -41,7 +41,19 @@ fn tick_policy_label(policy: TickPolicy) -> &'static str {
     }
 }
 
-pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name: &str, lanes: usize, hits: usize, col_w: f32, folder: &str) {
+/// Read-only metadata passed to [`draw_options_card`] alongside mutable [`Choices`].
+#[derive(Clone, Copy)]
+pub(super) struct OptionsCardInputs<'a> {
+    pub source_name: &'a str,
+    pub lanes: usize,
+    pub hits: usize,
+    pub mute_candidates: Option<usize>,
+    pub col_w: f32,
+    pub folder: &'a str,
+}
+
+pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: OptionsCardInputs<'_>) {
+    let OptionsCardInputs { source_name, lanes, hits, mute_candidates, col_w, folder } = inputs;
     let p = crate::theme::palette();
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 15))
@@ -104,6 +116,15 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
                 ui.spacing_mut().item_spacing = vec2(10.0, 6.0);
                 ui.checkbox(&mut c.slider_end_mute.enabled, crate::hs_labels::EXPORT_MUTE_UNMATCHED)
                     .on_hover_text("Set unmatched slider ends to 5% volume. Ends with a matched hitsound are never muted.");
+                if let Some(n) = mute_candidates {
+                    let badge = match n {
+                        0 => "0 unaccented tails".to_string(),
+                        1 => "Affects 1 unaccented tail".to_string(),
+                        n => format!("Affects {n} unaccented tails"),
+                    };
+                    let colour = if n > 0 && c.slider_end_mute.enabled { p.accent_text_on(p.panel) } else { p.muted };
+                    ui.label(RichText::new(badge).size(11.0).color(colour));
+                }
                 ui.label(RichText::new("Fallback").color(p.secondary));
                 let sets = [(None, "Off"), (Some(SampleSet::Normal), "Normal"), (Some(SampleSet::Soft), "Soft"), (Some(SampleSet::Drum), "Drum")];
                 let now = c.fallback_sound.as_ref().map(|f| f.set);
@@ -127,32 +148,37 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, source_name:
             });
 
             if c.slider_end_mute.enabled {
-                egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 8)).show(
-                    ui,
-                    |ui| {
-                        let sub_w = (inner - 20.0).max(140.0);
-                        ui.set_width(sub_w);
-                        ui.set_max_width(sub_w);
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
-                            ui.label("Min length");
-                            ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
-                            egui::ComboBox::from_id_salt("export-mute-snap").width(136.0).selected_text(divisor_preset(&c.slider_end_mute.divisors)).show_ui(
-                                ui,
-                                |ui| {
-                                    for (name, divisors) in DIVISOR_PRESETS {
-                                        if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
-                                            c.slider_end_mute.divisors = divisors.to_vec();
-                                        }
-                                    }
-                                },
-                            );
-                            ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "Spinner ends");
-                            ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only unmatched ends");
-                            ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
-                        });
-                    },
-                );
+                egui::CollapsingHeader::new(RichText::new("Divisors & min length…").size(11.5).color(p.secondary))
+                    .id_salt("export-mute-details")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 8)).show(
+                            ui,
+                            |ui| {
+                                let sub_w = (inner - 24.0).max(140.0);
+                                ui.set_width(sub_w);
+                                ui.set_max_width(sub_w);
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+                                    ui.label("Min length");
+                                    ui.add(egui::DragValue::new(&mut c.slider_end_mute.min_beats).range(0.0..=64.0).speed(0.05).suffix(" beats"));
+                                    egui::ComboBox::from_id_salt("export-mute-snap")
+                                        .width(136.0)
+                                        .selected_text(divisor_preset(&c.slider_end_mute.divisors))
+                                        .show_ui(ui, |ui| {
+                                            for (name, divisors) in DIVISOR_PRESETS {
+                                                if ui.selectable_label(divisor_preset(&c.slider_end_mute.divisors) == name, name).clicked() {
+                                                    c.slider_end_mute.divisors = divisors.to_vec();
+                                                }
+                                            }
+                                        });
+                                    ui.checkbox(&mut c.slider_end_mute.mute_spinner_ends, "Spinner ends");
+                                    ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only unmatched ends");
+                                    ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
+                                });
+                            },
+                        );
+                    });
             }
 
             egui::CollapsingHeader::new(RichText::new("Advanced output options").size(12.0).color(p.secondary)).id_salt("export-advanced-opts").show(

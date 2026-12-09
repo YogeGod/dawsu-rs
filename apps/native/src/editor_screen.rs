@@ -149,8 +149,8 @@ impl Native {
                 self.view.start_ms = scroll;
                 self.view.clamp_start(self.song.duration_ms, width_px);
             }
-            // A row opened from the Overview: the playhead goes to its time, centred (P3-02b M2).
-            if let Some(ms) = self.overview.centre.take() {
+            // A row opened from the Overview, or a `Ctrl+G` jump from the transport clock: centre the playhead.
+            if let Some(ms) = self.overview.centre.take().or_else(|| self.transport.take_jumped_ms()) {
                 self.app.seek(ms);
                 self.view.start_ms = ms - f64::from(width_px) * self.view.ms_per_px / 2.0;
                 self.view.clamp_start(self.song.duration_ms, width_px);
