@@ -925,6 +925,7 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.open_mapset_in_overview = in_overview);
         app.save_preferences();
     }
+    crate::workspace_preset::prefs_section(ui, app);
 }
 
 /// `scanSummary`: what a VST3 scan found, in one line.

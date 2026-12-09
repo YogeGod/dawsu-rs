@@ -183,7 +183,7 @@ pub fn show_setup_window(
     let max_height = 640.0f32.min((screen.height() - 36.0).max(400.0));
     let mut open = true;
     // Escape or a click outside closes only a child dialog drawn on top of Drum Map Setup.
-    let child_open = state.setup_ui.defaults.open || state.setup_ui.presets.pack.is_some() || state.rebuild.is_open();
+    let child_open = state.setup_ui.defaults.open || state.pack.is_some() || state.rebuild.is_open();
     let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", width);
     spec.radius = 10;
     spec.backdrop_alpha = 166;
@@ -211,7 +211,6 @@ pub fn show_setup_window(
         }
     });
     drum_defaults::show(ctx, app, drums, &mut state.setup_ui.defaults);
-    drum_setup_presets::show_pack_dialog(ctx, app, drums, &mut state.setup_ui.presets);
     open |= child_open;
     if !open {
         state.setup_ui.drag_from = None;
@@ -317,7 +316,7 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(4.0);
-                drum_setup_presets::presets_section(ui, app, drums, &mut state.setup_ui.presets);
+                drum_setup_presets::presets_section(ui, app, drums, &mut state.setup_ui.presets, &mut state.pack);
                 ui.add_space(6.0);
                 ui.separator();
                 ui.add_space(4.0);

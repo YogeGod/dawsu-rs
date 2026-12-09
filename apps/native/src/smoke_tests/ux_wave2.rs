@@ -7,8 +7,8 @@
 //! - Dirty `Export .osz…` prompt Bancho budget bar + clean 1-click `.osz` export reporting Bancho limit.
 
 use super::{
-    CTRL, Scratch, build_harness, click_menu_item, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map, open_copied_map_to_overview,
-    replace_focused_text, step_until,
+    CTRL, Scratch, build_harness, click_menu_item, click_submenu_item, copy_fixture_map, copy_synthetic_multi_diff, open_copied_map,
+    open_copied_map_to_overview, replace_focused_text, step_until,
 };
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -235,7 +235,7 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
     let lane_count = harness.state().scene.as_ref().expect("scene").lanes.len();
     assert!((0..lane_count).any(|row| harness.state_mut().app.toggle_step_hit(row, 1000.0)));
     harness.run_steps(2);
-    click_menu_item(&mut harness, "File", "Export .osz…");
+    click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     while std::time::Instant::now() < deadline {
         harness.step();
@@ -254,7 +254,7 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
     harness.run_steps(2);
     assert!(!harness.state().app.is_dirty());
     crate::prompts::EXPORT_OSZ_PICK_FOR_TEST.with(|slot| *slot.borrow_mut() = Some(target.clone()));
-    click_menu_item(&mut harness, "File", "Export .osz…");
+    click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
     step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && target.is_file());
     assert!(!harness.state().export_osz.open, "clean export stays 1-click");
     assert!(

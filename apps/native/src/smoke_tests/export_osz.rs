@@ -1,7 +1,7 @@
 //! Headless `egui_kittest` journeys for `File > Export .osz…`, Command Palette `exportOsz`,
 //! and the unsaved-edits confirmation prompt (`Save & Export…`, `Export saved files as-is…`, `Cancel`).
 
-use super::{CTRL, Scratch, build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, open_menu, replace_focused_text, step_until};
+use super::{CTRL, Scratch, build_harness, click_submenu_item, copy_synthetic_multi_diff, open_copied_map, open_submenu, replace_focused_text, step_until};
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
@@ -26,18 +26,18 @@ fn file_menu_export_osz_is_disabled_without_map_and_exports_clean_map() {
     let mut harness = build_harness(&scratch);
     harness.run_steps(2);
 
-    // Without a map open, File > Export .osz… must be disabled.
-    open_menu(&mut harness, "File");
+    // Without a map open, File > Export more > Export .osz… must be disabled.
+    open_submenu(&mut harness, "File", "Export more");
     let item = harness.get_by_label("Export .osz…");
     assert!(item.accesskit_node().is_disabled(), "Export .osz… must be disabled with no map open");
     harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
 
-    // Open a mapset: File > Export .osz… is now enabled and exports immediately when clean.
+    // Open a mapset: File > Export more > Export .osz… is now enabled and exports immediately when clean.
     open_copied_map(&mut harness, source);
     assert!(!harness.state().app.is_dirty());
 
-    open_menu(&mut harness, "File");
+    open_submenu(&mut harness, "File", "Export more");
     let item = harness.get_by_label("Export .osz…");
     assert!(!item.accesskit_node().is_disabled(), "Export .osz… must be enabled with a map open");
     queue_export_target(target.clone());
@@ -73,8 +73,8 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     harness.run_steps(2);
     assert!(harness.state().app.is_dirty());
 
-    // 1. File > Export .osz… opens the unsaved-edits prompt with all three actions.
-    click_menu_item(&mut harness, "File", "Export .osz…");
+    // 1. File > Export more > Export .osz… opens the unsaved-edits prompt with all three actions.
+    click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
     harness.run_steps(2);
     assert!(harness.state().export_osz.open, "dirty map must open unsaved-edits prompt");
     assert!(harness.query_by_label("Unsaved changes before exporting .osz").is_some());
@@ -112,7 +112,7 @@ fn dirty_map_export_osz_prompt_supports_cancel_as_is_and_save_and_export_and_pal
     assert!(as_is_bytes.starts_with(b"PK\x03\x04"));
 
     // 3. Open prompt again and choose "Save & Export…" -> saves edits first, then exports updated mapset.
-    click_menu_item(&mut harness, "File", "Export .osz…");
+    click_submenu_item(&mut harness, "File", "Export more", "Export .osz…");
     harness.run_steps(2);
     assert!(harness.state().export_osz.open);
 

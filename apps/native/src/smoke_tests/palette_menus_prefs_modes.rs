@@ -321,14 +321,22 @@ fn phase3_palette_prefs_mixer_and_keysounds_fit_cramped_viewport() {
 
 #[test]
 fn user_facing_strings_have_no_jargon() {
-    let mut labels: Vec<&str> = crate::menus_data::MENUS
-        .iter()
-        .flat_map(|(_, rows)| rows.iter())
-        .filter_map(|row| match row {
-            crate::menus_data::Row::Item { label, .. } => Some(*label),
-            crate::menus_data::Row::Separator => None,
-        })
-        .collect();
+    fn collect_labels(rows: &'static [crate::menus_data::Row], out: &mut Vec<&'static str>) {
+        for row in rows {
+            match *row {
+                crate::menus_data::Row::Separator => {}
+                crate::menus_data::Row::Item { label, .. } => out.push(label),
+                crate::menus_data::Row::Submenu { label, rows } => {
+                    out.push(label);
+                    collect_labels(rows, out);
+                }
+            }
+        }
+    }
+    let mut labels: Vec<&str> = Vec::new();
+    for (_, rows) in crate::menus_data::MENUS.iter() {
+        collect_labels(rows, &mut labels);
+    }
     labels.extend(crate::prefs::TABS.iter().map(|(_, label)| *label));
     labels.extend(crate::lane_menu::Item::ALL.iter().map(|item| item.label()));
     for label in labels {
@@ -342,14 +350,8 @@ fn user_facing_strings_have_no_jargon() {
 
 #[test]
 fn menus_have_no_detection_or_graph_items() {
-    let rows: Vec<(&str, &str)> = crate::menus_data::MENUS
-        .iter()
-        .flat_map(|(_, rows)| rows.iter())
-        .filter_map(|row| match row {
-            crate::menus_data::Row::Item { id, label, .. } => Some((*id, *label)),
-            crate::menus_data::Row::Separator => None,
-        })
-        .collect();
+    let rows: Vec<(&str, &str)> =
+        crate::menus_data::MENUS.iter().flat_map(|(_, rows)| crate::menus_data::iter_items(rows)).map(|item| (item.id, item.label)).collect();
     for (id, label) in &rows {
         let lower = label.to_lowercase();
         assert!(!lower.contains("node graph") && !lower.contains("detection"), "removed feature still in a menu: {label}");
@@ -367,10 +369,8 @@ fn menus_have_no_detection_or_graph_items() {
 #[test]
 fn menus_have_no_pattern_stamp() {
     for (_, rows) in crate::menus_data::MENUS.iter() {
-        for row in rows.iter() {
-            if let crate::menus_data::Row::Item { id, label, .. } = row {
-                assert!(*id != "patternStamp" && !label.to_lowercase().contains("pattern stamp"), "Pattern Stamp still in a menu: {label}");
-            }
+        for item in crate::menus_data::iter_items(rows) {
+            assert!(item.id != "patternStamp" && !item.label.to_lowercase().contains("pattern stamp"), "Pattern Stamp still in a menu: {}", item.label);
         }
     }
     let scratch = dawsu_test_support::Scratch::new("no-pattern-stamp");

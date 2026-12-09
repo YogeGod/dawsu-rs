@@ -3,6 +3,26 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// Top workspace ribbon complexity preset: `Focus` hides secondary Hitsounds-tab controls while
+/// keeping every menu, shortcut, and `Ctrl+K` command active; `Studio` shows the full DAW bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspacePreset {
+    Focus,
+    #[default]
+    Studio,
+}
+
+impl WorkspacePreset {
+    pub const fn studio() -> Self {
+        Self::Studio
+    }
+
+    pub const fn is_focus(self) -> bool {
+        matches!(self, Self::Focus)
+    }
+}
+
 /// Valid persisted Right Zone tab IDs (`Media | History | Bookmarks | Difficulty`).
 pub const DEFAULT_RIGHT_ZONE_TAB: &str = "media";
 
@@ -124,6 +144,9 @@ pub struct Preferences {
     /// Show inline amber markers where multiple sample sets merge into one osu! sound (default `false`).
     #[serde(default)]
     pub show_set_merges: bool,
+    /// Workspace toolbar density preset (`Focus` or `Studio`; existing installs default to `Studio`).
+    #[serde(default = "WorkspacePreset::studio")]
+    pub workspace_preset: WorkspacePreset,
 }
 
 /// A keysound VST3 instrument remembered across maps and restarts.
@@ -253,6 +276,7 @@ impl Default for Preferences {
             last_vst3_instrument: None,
             drum_sound_defaults: Default::default(),
             show_set_merges: false,
+            workspace_preset: WorkspacePreset::Studio,
         }
     }
 }
@@ -289,6 +313,15 @@ impl crate::Application {
         app
     }
 
+    /// Headless persistent application that preserves `first_launch` when `preferences.json` does
+    /// not yet exist in `data_root` (no audio device, no `%LOCALAPPDATA%` reads).
+    pub fn headless_first_launch(data_root: PathBuf) -> Self {
+        let (preferences, first_launch) = load(&data_root.join("preferences.json"), None);
+        let mut app = Self::create(preferences, first_launch, None, None, true, data_root.clone());
+        app.project_root = Some(data_root.join("projects"));
+        app
+    }
+
     /// Persists whether the top workspace ribbon renders in compact icon-only mode.
     pub fn set_compact_toolbar(&mut self, compact: bool) {
         if self.preferences.compact_toolbar == compact {
@@ -297,6 +330,27 @@ impl crate::Application {
         self.preferences.compact_toolbar = compact;
         self.bump_view_revision();
         self.save_preferences();
+    }
+
+    /// Persists the active workspace toolbar preset (`Focus` or `Studio`).
+    pub fn set_workspace_preset(&mut self, preset: WorkspacePreset) {
+        if self.preferences.workspace_preset == preset {
+            return;
+        }
+        self.preferences.workspace_preset = preset;
+        self.bump_view_revision();
+        self.save_preferences();
+    }
+
+    /// Atomically saves both first-launch onboarding choices (keyboard preset and workspace mode)
+    /// and clears the `first_launch` flag.
+    pub fn complete_first_launch(&mut self, key_preset: &str, workspace_preset: WorkspacePreset) {
+        self.preferences.key_preset = key_preset.into();
+        self.preferences.workspace_preset = workspace_preset;
+        self.keymap = shortcuts::keymap(self.catalogue.definitions(), &self.preferences);
+        self.first_launch = false;
+        self.save_preferences();
+        self.bump_view_revision();
     }
 
     /// The user's drum sound defaults as stored (only the changed sounds).
@@ -759,5 +813,37 @@ mod tests {
 
         let reloaded = crate::Application::headless_persistent(root);
         assert!(reloaded.preferences().show_set_merges);
+    }
+
+    #[test]
+    fn workspace_preset_defaults_studio_deserializes_legacy_json_and_roundtrips() {
+        assert_eq!(Preferences::default().workspace_preset, WorkspacePreset::Studio);
+        let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+        assert_eq!(old.workspace_preset, WorkspacePreset::Studio, "existing installs must default to Studio");
+
+        let fixture = Scratch::new("prefs_workspace_preset");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert_eq!(app.preferences().workspace_preset, WorkspacePreset::Studio);
+
+        let token_before = app.view_state_token();
+        app.set_workspace_preset(WorkspacePreset::Focus);
+        assert_eq!(app.preferences().workspace_preset, WorkspacePreset::Focus);
+        assert_ne!(app.view_state_token(), token_before);
+
+        let reloaded = crate::Application::headless_persistent(root.clone());
+        assert_eq!(reloaded.preferences().workspace_preset, WorkspacePreset::Focus);
+
+        // Atomic first-launch commit sets both key preset and workspace mode independently.
+        let mut fresh = crate::Application::create(Preferences::default(), false, None, None, true, root.clone());
+        fresh.first_launch = true;
+        fresh.complete_first_launch("osu!", WorkspacePreset::Focus);
+        assert!(!fresh.first_launch());
+        assert_eq!(fresh.preferences().key_preset, "osu!");
+        assert_eq!(fresh.preferences().workspace_preset, WorkspacePreset::Focus);
+        let reloaded2 = crate::Application::headless_persistent(root);
+        assert_eq!(reloaded2.preferences().key_preset, "osu!");
+        assert_eq!(reloaded2.preferences().workspace_preset, WorkspacePreset::Focus);
     }
 }

@@ -123,10 +123,7 @@ pub fn entries(app: &Application) -> Vec<Entry> {
     app.shortcuts()
         .into_iter()
         .map(|(id, label, keys)| {
-            let group = crate::menus_data::MENUS
-                .iter()
-                .find(|(_, rows)| rows.iter().any(|row| matches!(row, crate::menus_data::Row::Item { command: Some(c), .. } if *c == id)))
-                .map_or("Commands", |(title, _)| title);
+            let group = crate::menus_data::MENUS.iter().find(|(_, rows)| crate::menus_data::contains_command(rows, id)).map_or("Commands", |(title, _)| title);
             Entry { id: id.to_string(), label: label.to_string(), group: group.to_string(), keys }
         })
         .collect()

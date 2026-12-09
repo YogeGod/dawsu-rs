@@ -6,9 +6,9 @@
 //! - **Pinned Right** (outside horizontal scroll): `Compact toolbar` (`30×30`) + `4 px` gap +
 //!   3-zone switches well (`Left Inspector`, `Volume and Mixer`, `Right Zone`).
 
-use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools};
+use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools, workspace_preset};
 use dawsu_application::{
-    Application,
+    Application, WorkspacePreset,
     drum_view::{DrumView, DrumViewSnapshot},
     view::SceneSnapshot,
 };
@@ -81,9 +81,18 @@ pub fn show(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
 /// Renders the 3-region ribbon inside an already-allocated `row_rect` (used by [`show`] and unit tests).
 pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
     let compact = ctx.app.preferences().compact_toolbar;
+    let preset = ctx.app.preferences().workspace_preset;
+    let vis = workspace_preset::ribbon_visibility(
+        preset,
+        ctx.drum_view.is_some_and(|v| v.enabled),
+        *ctx.keys_mode,
+        ctx.app.drum_vst().is_some(),
+        ctx.drum_ui.force_open_picker,
+    );
+    let right_w = workspace_preset::right_group_width(preset, RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
     let gap = if compact { 4.0 } else { 6.0 };
     let row_rect = ui.max_rect();
-    let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, RIGHT_GROUP_WIDTH, gap);
+    let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
 
     let mut ask = RibbonAsk::default();
     let mut measured_left_w = 0.0;
@@ -104,7 +113,7 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
         measured_left_w = left_out.inner.1;
     }
 
-    let (_left_rect, center_rect, right_rect) = partition_ribbon_rects(row_rect, measured_left_w, RIGHT_GROUP_WIDTH, gap);
+    let (_left_rect, center_rect, right_rect) = partition_ribbon_rects(row_rect, measured_left_w, right_w, gap);
 
     // 2. Center: Horizontally scrollable toolbar strip strictly clamped between Left and Right.
     if center_rect.width() > 1.0 {
@@ -120,12 +129,14 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
                     ui.set_min_height(center_rect.height());
                     ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
-                        if drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
+                        if vis.drum_instrument && drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
                             ui.add_space(gap);
                         }
-                        color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact);
-                        ui.add_space(gap);
-                        if tools::show_compact(ui, ctx.app, ctx.scene, *ctx.keys_mode, ctx.snap_group, ctx.lanes, ctx.lane_options, ctx.follow, compact) {
+                        if vis.event_color {
+                            color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact);
+                            ui.add_space(gap);
+                        }
+                        if tools::show_compact(ui, ctx.app, ctx.scene, *ctx.keys_mode, ctx.snap_group, ctx.lanes, ctx.lane_options, ctx.follow, compact, vis) {
                             ask.lanes_changed = true;
                         }
                         if *ctx.keys_mode {
@@ -137,12 +148,18 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
         });
     }
 
-    // 3. Pinned Right: Compact toolbar toggle + 3-zone switches well (OUTSIDE horizontal scroll).
+    // 3. Pinned Right: optional Studio ▸ switch (Focus mode) + Compact toggle + 3-zone switches well.
     if right_rect.width() > 1.0 {
         ui.scope_builder(egui::UiBuilder::new().id_salt("ribbon-right").max_rect(right_rect), |ui| {
             ui.set_clip_rect(right_rect);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
+                if vis.studio_switch {
+                    if workspace_preset::studio_switch_pill(ui).clicked() {
+                        ctx.app.set_workspace_preset(WorkspacePreset::Studio);
+                    }
+                    ui.add_space(RIGHT_INNER_GAP);
+                }
                 if compact_toggle_button(ui, compact).clicked() {
                     ctx.app.set_compact_toolbar(!compact);
                 }
