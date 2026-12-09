@@ -45,8 +45,20 @@ impl Default for LaneDropGeometry {
 /// Result of hit-testing a drop coordinate against the visible timeline lanes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DropTarget {
-    ReplaceRow { lane_idx: usize, scene_row: usize, band: Rect },
-    AddNewLane { band: Rect },
+    ReplaceRow {
+        lane_idx: usize,
+        scene_row: usize,
+        band: Rect,
+    },
+    /// Dropping OS audio onto an unmapped `HeaderRow::Drum` binds a new sample lane to that drum row.
+    ReplaceDrumRow {
+        header_slot: usize,
+        drum_row_index: usize,
+        band: Rect,
+    },
+    AddNewLane {
+        band: Rect,
+    },
 }
 
 /// Hit-tests `pos` against visible timeline lane rows (both header column and grid).
@@ -76,7 +88,16 @@ pub fn hit_test_lane_drop(geom: &LaneDropGeometry, lanes: &Lanes, pos: Pos2, all
                     Some(DropTarget::ReplaceRow { lane_idx: *i, scene_row: lanes.rows[*i].scene_row, band })
                 }
                 HeaderRow::Lane(_) => None,
-                HeaderRow::Folder { .. } | HeaderRow::Drum { .. } => allow_add_new.then(|| add_new_lane_target(geom, lanes)),
+                HeaderRow::Drum { index: Some(drum_row_index), .. } => {
+                    let band = Rect::from_min_max(
+                        Pos2::new(geom.outer.left(), geom.rows_top + slot_f * geom.row_h),
+                        Pos2::new(geom.outer.right(), geom.rows_top + (slot_f + 1.0) * geom.row_h),
+                    )
+                    .intersect(geom.outer);
+                    Some(DropTarget::ReplaceDrumRow { header_slot: slot, drum_row_index: *drum_row_index, band })
+                }
+                HeaderRow::Drum { index: None, .. } => None,
+                HeaderRow::Folder { .. } => allow_add_new.then(|| add_new_lane_target(geom, lanes)),
             };
         }
     }
@@ -105,6 +126,11 @@ fn paint_drop_band(ui: &egui::Ui, band: Rect, label: &str, accent: Color32) {
     painter.text(badge.center(), Align2::CENTER_CENTER, label, FontId::proportional(11.0), p.text);
 }
 
+fn is_drums_lane_list(lanes: &Lanes) -> bool {
+    lanes.header.iter().any(|h| matches!(h, HeaderRow::Drum { .. }))
+        || (!lanes.rows.is_empty() && lanes.rows.iter().all(|r| r.family.is_none() && r.remove.is_none() && !r.can_add_layer))
+}
+
 /// Paints hover highlight for OS audio files dragged over the timeline lanes.
 pub fn paint_os_audio_hover(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lanes) {
     let has_audio = ui.input(|i| i.raw.hovered_files.iter().any(|f| f.path.as_deref().is_some_and(is_audio_file)));
@@ -118,10 +144,18 @@ pub fn paint_os_audio_hover(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lane
         return;
     }
     let p = crate::theme::palette();
-    if let Some(target) = hit_test_lane_drop(geom, lanes, pos, true) {
+    let allow_add_new = !is_drums_lane_list(lanes);
+    if let Some(target) = hit_test_lane_drop(geom, lanes, pos, allow_add_new) {
         match target {
             DropTarget::ReplaceRow { lane_idx, band, .. } => {
                 paint_drop_band(ui, band, &format!("Replace {}", lanes.rows[lane_idx].name), p.accent);
+            }
+            DropTarget::ReplaceDrumRow { header_slot, band, .. } => {
+                let name = match lanes.header.get(header_slot) {
+                    Some(HeaderRow::Drum { name, .. }) if !name.is_empty() => name.as_str(),
+                    _ => "drum row",
+                };
+                paint_drop_band(ui, band, &format!("Assign to {name}"), p.accent);
             }
             DropTarget::AddNewLane { band } => {
                 paint_drop_band(ui, band, "+ Add as new lane", p.accent);
@@ -159,6 +193,7 @@ pub fn handle_browser_sample_drop(ui: &egui::Ui, geom: &LaneDropGeometry, lanes:
                 actions.push(Action::DropSample { row: scene_row, drag: (*drag).clone() });
             }
         }
+        DropTarget::ReplaceDrumRow { .. } => {}
         DropTarget::AddNewLane { band } => {
             paint_drop_band(ui, band, "+ Add as new lane", p.accent);
             if ui.input(|i| i.pointer.primary_released())
@@ -419,18 +454,72 @@ pub fn drum_row_move(
     (to != from).then_some((from, to))
 }
 
+/// Surfaces the osu! Ranking Criteria warning for any dropped `.mp3` hitsound sample
+/// (matching `inspector_track_header::replace_active_lane_sample`).
+fn warn_mp3_drops(app: &mut dawsu_application::Application, files: &[PathBuf]) {
+    for file in files {
+        if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) {
+            let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
+            app.push_warning(dawsu_application::SampleHealthIssue::Mp3ActiveHitsound.plain_english(&name));
+        }
+    }
+}
+
+/// Posts a clear status + toast when a sample was assigned/replaced while an active Drum VST3
+/// still overrides live playback.
+fn notify_drum_vst_override(app: &mut dawsu_application::Application) {
+    const MSG: &str = "Sample replaced on lane; Drum VST3 still overrides live playback until bounced or bypassed.";
+    app.set_status(MSG);
+    crate::toasts::show(crate::toasts::Input { tone: "info", title: "Drum VST3 active".into(), body: MSG.into(), ..Default::default() });
+}
+
 /// Handles OS audio files (`.wav`/`.ogg`/`.mp3`/`.flac`) dropped onto the timeline lanes or empty space.
 /// When a pointer position is known (`Some`), drops outside the timeline lane area or onto a
-/// non-replaceable lane are ignored instead of silently adding a new lane.
-pub fn apply_os_audio_drop(app: &mut dawsu_application::Application, geom: &LaneDropGeometry, lanes: &Lanes, files: &[PathBuf], drop_pos: Option<Pos2>) {
+/// non-replaceable lane are ignored instead of silently adding a new lane. In Drums view, drops
+/// onto an unmapped `HeaderRow::Drum` create and bind a lane to that drum row in 1 Undo step.
+pub fn apply_os_audio_drop(
+    app: &mut dawsu_application::Application,
+    drums: &mut dawsu_application::drum_view::DrumView,
+    geom: &LaneDropGeometry,
+    lanes: &Lanes,
+    drums_mode: bool,
+    files: &[PathBuf],
+    drop_pos: Option<Pos2>,
+) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
+    let allow_add_new = !drums_mode;
     let target = match drop_pos {
-        Some(p) => match hit_test_lane_drop(geom, lanes, p, true) {
+        Some(p) => match hit_test_lane_drop(geom, lanes, p, allow_add_new) {
             Some(t) => Some(t),
             None => return,
         },
+        None if drums_mode => return,
         None => None,
     };
+
+    if let Some(DropTarget::ReplaceDrumRow { drum_row_index, .. }) = target {
+        let Some(first) = files.first() else { return };
+        match app.add_lane_from_file(&map, first) {
+            Ok(identity) => {
+                let key = dawsu_application::presentation::scene_lane_key(&identity);
+                if let Err(error) = drums.apply_action_and_sync(
+                    app,
+                    &map,
+                    dawsu_application::drum_view::DrumMapAction::AssignRow { row_index: drum_row_index, lane_key: Some(key) },
+                ) {
+                    app.set_error(Some(error));
+                    return;
+                }
+                warn_mp3_drops(app, std::slice::from_ref(first));
+                if app.drum_vst().is_some_and(|v| v.is_enabled()) {
+                    notify_drum_vst_override(app);
+                }
+            }
+            Err(error) => app.set_error(Some(error)),
+        }
+        return;
+    }
+
     // The first file replaces the lane under the pointer; all files land as one undo step (P2-04).
     let replace = match target {
         Some(DropTarget::ReplaceRow { scene_row, .. }) => {
@@ -439,8 +528,15 @@ pub fn apply_os_audio_drop(app: &mut dawsu_application::Application, geom: &Lane
         }
         _ => None,
     };
-    if let Err(error) = app.drop_samples(&map, replace, files) {
-        app.set_error(Some(error));
+    let replaced = replace.is_some();
+    match app.drop_samples(&map, replace, files) {
+        Ok(()) => {
+            warn_mp3_drops(app, files);
+            if replaced && app.drum_vst().is_some_and(|v| v.is_enabled()) {
+                notify_drum_vst_override(app);
+            }
+        }
+        Err(error) => app.set_error(Some(error)),
     }
 }
 
@@ -513,6 +609,32 @@ mod tests {
         // Lower timeline area below lanes (e.g. volume lane when lanes fill viewport) returns AddNewLane when allowed.
         assert!(matches!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 560.0), true), Some(DropTarget::AddNewLane { .. })));
         assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 560.0), false), None);
+    }
+
+    #[test]
+    fn hit_test_targets_unmapped_drum_rows_instead_of_adding_unrelated_lanes() {
+        let geom = LaneDropGeometry {
+            timeline: Rect::from_min_max(Pos2::new(100.0, 80.0), Pos2::new(900.0, 700.0)),
+            outer: Rect::from_min_max(Pos2::new(100.0, 200.0), Pos2::new(900.0, 500.0)),
+            time_left: 340.0,
+            rows_top: 200.0,
+            row_h: 40.0,
+            first_slot: 0,
+            last_slot: 1,
+        };
+        let lanes = Lanes {
+            rows: vec![sample_row(true)],
+            header: vec![HeaderRow::Lane(0), HeaderRow::Drum { name: "Crash".into(), index: Some(4) }],
+            overview: Vec::new(),
+            hidden_skin: 0,
+        };
+        assert!(matches!(
+            hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 260.0), false),
+            Some(DropTarget::ReplaceDrumRow { header_slot: 1, drum_row_index: 4, .. })
+        ));
+        assert!(matches!(hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 220.0), false), Some(DropTarget::ReplaceRow { lane_idx: 0, .. })));
+        // Empty space below drum rows does not add unrelated lanes when allow_add_new is false.
+        assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 320.0), false), None);
     }
 
     #[test]

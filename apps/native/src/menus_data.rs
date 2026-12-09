@@ -71,7 +71,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "stop", label: "Stop", command: Some("stop") },
             Row::Item { id: "goToStart", label: "Go to start", command: Some("start") },
             Row::Item { id: "goToEnd", label: "Go to end", command: None },
-            Row::Item { id: "tapRecord", label: "Tap record (A–L / Numpad 1–9)", command: None },
+            Row::Item { id: "tapRecord", label: "Tap record (A–;)", command: None },
             Row::Separator,
             Row::Item { id: "playbackStart", label: "Start playing from", command: None },
             Row::Separator,

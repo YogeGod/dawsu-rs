@@ -24,21 +24,92 @@ pub fn centered_offset(slot_left: f32, slot_width: f32, width: f32, center_x: f3
     (center_x - width / 2.0 - slot_left).clamp(0.0, (slot_width - width).max(0.0))
 }
 
-/// The map name's width cap: 120-290 px, shrinking so the transport can sit on `center_x` and
-/// still leave ~208 px for Export/Save. The menus left of it do not shrink, so on narrow windows
-/// the transport sits as near the centre as they allow.
-pub fn chip_max(ui: &egui::Ui, center_x: f32) -> f32 {
-    let width = last_transport_rect(ui.ctx()).map_or(FIRST_FRAME_WIDTH, |r| r.width());
-    let room = ui.available_width() - 208.0 - width - 24.0;
-    let centred = center_x - width / 2.0 - CHIP_GAP - ui.cursor().left();
-    room.min(centred).clamp(120.0, 290.0)
-}
-
 /// Space between the map name and the transport's slot.
 const CHIP_GAP: f32 = 16.0;
 
-/// The map name's narrowest width (`chip_max`'s floor).
+/// The map name's narrowest width (`chip_and_search`'s floor).
 const CHIP_FLOOR: f32 = 120.0;
+
+/// Gap before the top-bar Command Palette Search trigger and its icon / full pill widths.
+pub const SEARCH_GAP: f32 = 8.0;
+pub const SEARCH_ICON_W: f32 = 30.0;
+pub const SEARCH_FULL_W: f32 = 136.0;
+const FULL_SEARCH_CHIP_MIN: f32 = 160.0;
+
+/// Visual mode of the top-bar `Ctrl+K` Search trigger derived from actual available space.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchPillMode {
+    Hidden,
+    Icon,
+    Full,
+}
+
+/// Computes `(search_mode, chip_max)` from the available width between `map_chip` and the
+/// centered transport without ever shrinking `map_chip` below `CHIP_FLOOR` or forcing menu folds.
+pub fn search_pill_layout(avail: f32, editor: bool) -> (SearchPillMode, f32) {
+    if !editor {
+        return (SearchPillMode::Hidden, avail.clamp(CHIP_FLOOR, 290.0));
+    }
+    if avail >= FULL_SEARCH_CHIP_MIN + SEARCH_GAP + SEARCH_FULL_W {
+        (SearchPillMode::Full, (avail - SEARCH_GAP - SEARCH_FULL_W).clamp(CHIP_FLOOR, 290.0))
+    } else if avail >= CHIP_FLOOR + SEARCH_GAP + SEARCH_ICON_W {
+        (SearchPillMode::Icon, (avail - SEARCH_GAP - SEARCH_ICON_W).clamp(CHIP_FLOOR, 290.0))
+    } else {
+        (SearchPillMode::Hidden, avail.clamp(CHIP_FLOOR, 290.0))
+    }
+}
+
+/// Computes both the `Search` trigger mode and the map chip's `max_width` jointly from the real
+/// remaining width before the centered transport.
+pub fn chip_and_search(ui: &egui::Ui, center_x: f32, editor: bool) -> (f32, SearchPillMode) {
+    let width = last_transport_rect(ui.ctx()).map_or(FIRST_FRAME_WIDTH, |r| r.width());
+    let room = ui.available_width() - 208.0 - width - 24.0;
+    let centred = center_x - width / 2.0 - CHIP_GAP - ui.cursor().left();
+    let avail = room.min(centred);
+    let (mode, chip) = search_pill_layout(avail, editor);
+    (chip, mode)
+}
+
+/// Draws the top-bar `Ctrl+K` Search button when space permits. Returns `true` when clicked.
+pub fn search_button(ui: &mut egui::Ui, mode: SearchPillMode) -> bool {
+    if mode == SearchPillMode::Hidden {
+        return false;
+    }
+    ui.add_space(SEARCH_GAP);
+    let p = crate::theme::palette();
+    let size = match mode {
+        SearchPillMode::Full => egui::vec2(SEARCH_FULL_W, 32.0),
+        SearchPillMode::Icon => egui::vec2(SEARCH_ICON_W, 32.0),
+        SearchPillMode::Hidden => return false,
+    };
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let fill = if response.hovered() { p.control } else { crate::chrome::WELL };
+    ui.painter().rect(rect, egui::CornerRadius::same(6), fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    let icon_tint = if response.hovered() { p.text } else { p.secondary };
+    match mode {
+        SearchPillMode::Icon => {
+            if let Some(tex) = crate::chrome::icon(ui.ctx(), "Search") {
+                let r = Rect::from_center_size(rect.center(), egui::vec2(14.0, 14.0));
+                ui.painter().image(tex.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), icon_tint);
+            } else {
+                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "?", crate::theme::semibold(13.0), icon_tint);
+            }
+        }
+        SearchPillMode::Full => {
+            let mut x = rect.left() + 10.0;
+            if let Some(tex) = crate::chrome::icon(ui.ctx(), "Search") {
+                let r = Rect::from_min_size(egui::pos2(x, rect.center().y - 6.5), egui::vec2(13.0, 13.0));
+                ui.painter().image(tex.id(), r, Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), icon_tint);
+                x += 18.0;
+            }
+            ui.painter().text(egui::pos2(x, rect.center().y), egui::Align2::LEFT_CENTER, "Search…", egui::FontId::proportional(12.0), icon_tint);
+            ui.painter().text(egui::pos2(rect.right() - 8.0, rect.center().y), egui::Align2::RIGHT_CENTER, "Ctrl+K", egui::FontId::proportional(10.5), p.muted);
+        }
+        SearchPillMode::Hidden => return false,
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Search commands"));
+    response.on_hover_text("Search commands (Ctrl+K)").clicked()
+}
 
 /// The menu row's frame padding on each side, and the gap after it before the map name.
 const MENU_PAD: f32 = 12.0;
@@ -136,7 +207,7 @@ pub fn centered_in_slot(ui: &mut egui::Ui, slot: Rect, center_x: f32, add: impl 
 
 #[cfg(test)]
 mod tests {
-    use super::{centered_offset, fold_menus};
+    use super::{CHIP_FLOOR, SEARCH_FULL_W, SEARCH_GAP, SEARCH_ICON_W, SearchPillMode, centered_offset, fold_menus, search_pill_layout};
 
     #[test]
     fn menus_fold_when_they_would_push_the_transport_off_centre_with_hysteresis() {
@@ -161,5 +232,23 @@ mod tests {
         assert_eq!(centered_offset(300.0, 400.0, 528.0, 960.0), 0.0);
         // Centre past the slot's right side: the transport ends at the slot's right edge.
         assert_eq!(centered_offset(0.0, 600.0, 528.0, 900.0), 72.0);
+    }
+
+    #[test]
+    fn search_pill_shrinks_and_hides_before_squeezing_map_chip_below_floor() {
+        // Overview (non-editor) always hides the command palette trigger.
+        assert_eq!(search_pill_layout(500.0, false), (SearchPillMode::Hidden, 290.0));
+        // Wide gap: full Search… Ctrl+K pill + generous map chip.
+        let (mode, chip) = search_pill_layout(340.0, true);
+        assert_eq!(mode, SearchPillMode::Full);
+        assert!(chip >= 160.0 && chip + SEARCH_GAP + SEARCH_FULL_W <= 340.0 + 0.5);
+        // Medium gap: icon-only button + map chip >= CHIP_FLOOR.
+        let (mode, chip) = search_pill_layout(210.0, true);
+        assert_eq!(mode, SearchPillMode::Icon);
+        assert!(chip >= CHIP_FLOOR && chip + SEARCH_GAP + SEARCH_ICON_W <= 210.0 + 0.5);
+        // Tight gap: hides before map chip would drop under CHIP_FLOOR.
+        let (mode, chip) = search_pill_layout(140.0, true);
+        assert_eq!(mode, SearchPillMode::Hidden);
+        assert_eq!(chip, 140.0);
     }
 }

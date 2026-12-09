@@ -810,6 +810,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
             });
         });
     });
+    crate::start_drop::paint_overlay(ui.ctx(), busy);
     match action {
         Some("open") => {
             if let Some(path) = rfd::FileDialog::new().add_filter("osu! difficulty or mapset", &["osu", "osz"]).pick_file() {

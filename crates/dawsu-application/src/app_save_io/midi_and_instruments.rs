@@ -251,7 +251,7 @@ impl Application {
         self.tap_recorded_hits.clear();
         self.status = match &port_name {
             Some(name) => format!("MIDI recording armed ({name}). Press Space to play and record."),
-            None => "Tap recording armed. Press Space and tap A–L or Numpad 1–9.".into(),
+            None => "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).".into(),
         };
         self.bump_view_revision();
         Ok(midi_record::MidiRecordStatus { armed: true, port_name, buffered_notes: 0, committed_notes: 0 })
@@ -260,6 +260,11 @@ impl Application {
     /// True while live keyboard tap-recording (or MIDI recording) is armed.
     pub fn tap_recording_armed(&self) -> bool {
         self.tap_recording_armed || self.midi_recorder.armed
+    }
+
+    /// Active hardware MIDI input port name while hardware MIDI recording is armed, else `None`.
+    pub fn midi_recording_port_name(&self) -> Option<&str> {
+        self.midi_recorder.armed.then_some(self.midi_recorder.port_name.as_deref()).flatten()
     }
 
     /// Number of buffered keyboard lane taps waiting to be committed on disarm.
@@ -352,7 +357,7 @@ impl Application {
         }
         self.tap_recording_armed = true;
         self.tap_recorded_hits.clear();
-        self.status = "Tap recording armed. Press Space and tap A–L or Numpad 1–9.".into();
+        self.status = "Tap recording armed. Press Space and tap A–; (Esc or Stop to finish).".into();
         self.bump_view_revision();
         Ok(midi_record::TapRecordStatus { armed: true, buffered_taps: 0, committed_taps: 0 })
     }

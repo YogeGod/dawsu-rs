@@ -352,13 +352,22 @@ impl Native {
                         menus::set_toggle(&mut self.app, id, !on);
                     }
                     timeline::Action::SongSolo(on) => self.app.set_song_solo(on),
-                    timeline::Action::StemButton => {
-                        if self.app.has_drum_stem() {
-                            self.app.toggle_monitor_stem();
-                        } else {
-                            self.stem_window.show();
+                    timeline::Action::Stem(action) => match action {
+                        timeline_ux::StemAction::Toggle => {
+                            if self.app.has_drum_stem() {
+                                self.app.toggle_monitor_stem();
+                            } else {
+                                self.stem_window.show();
+                            }
                         }
-                    }
+                        timeline_ux::StemAction::Monitor(on) => {
+                            if self.app.has_drum_stem() && self.app.is_monitoring_stem() != on {
+                                self.app.toggle_monitor_stem();
+                            }
+                        }
+                        timeline_ux::StemAction::OpenSeparateWindow => self.stem_window.show(),
+                        timeline_ux::StemAction::AttachFile => self.pick_and_attach_drum_stem(),
+                    },
                     timeline::Action::DropSample { row, drag } => {
                         let lane = self.scene.as_ref().and_then(|s| s.lanes.get(row)).map(|l| (l.source_key.clone(), l.can_replace));
                         let map = self.app.document().map(|d| d.path.clone());

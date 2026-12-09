@@ -720,8 +720,8 @@ pub enum Action {
     Toggle(&'static str),
     /// The song row's S button: solo the song.
     SongSolo(bool),
-    /// The song row's stem button: toggle monitoring the drum stem, or open Separate drums (AI).
-    StemButton,
+    /// The song row's stem control: toggle/set drum stem monitoring, open AI separation, or attach a file.
+    Stem(crate::timeline_ux::StemAction),
     /// The volume panel's curve shape for the Ramp tool and Shift+drag.
     RampShape(dawsu_editor::volume_ramp::RampShape),
     /// A sample-set folder's fold button.

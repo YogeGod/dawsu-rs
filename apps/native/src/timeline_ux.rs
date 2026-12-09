@@ -13,6 +13,50 @@ pub const SONG_H_DEFAULT: f32 = 84.0;
 pub const SONG_H_MIN: f32 = 44.0;
 pub const SONG_H_MAX: f32 = 220.0;
 
+/// Actions emitted by the Song row header's stem control.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StemAction {
+    /// Flip between Song and attached drum stem.
+    Toggle,
+    /// Explicitly switch monitoring to drum stem (`true`) or full song (`false`).
+    Monitor(bool),
+    /// Open the AI drum separation window.
+    OpenSeparateWindow,
+    /// Open the native file picker to attach a local drum stem file.
+    AttachFile,
+}
+
+/// Geometry of the title-row stem pill inside the Song header cell.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SongHeaderStemLayout {
+    pub title_max_x: f32,
+    pub pill: Rect,
+    pub segmented: bool,
+}
+
+/// Computes non-overlapping placement for the title-row `Song | Drums` pill inside `song_head`
+/// across all valid header widths (`170..=250 px`) and heights (`44..=220 px`).
+pub fn song_stem_pill_layout(song_head: Rect, has_stem: bool, running: bool) -> SongHeaderStemLayout {
+    let compact = song_head.height() < 68.0;
+    let title_y = if compact { song_head.top() + 11.0 } else { (song_head.center().y - 16.0).max(song_head.top() + 18.0) };
+    let pill_h = if compact { 18.0 } else { 20.0 };
+    let segmented = !running && song_head.width() >= 190.0;
+    let pill_w = if running {
+        72.0_f32.min((song_head.width() - 78.0).max(52.0))
+    } else if segmented {
+        86.0
+    } else if has_stem {
+        52.0
+    } else {
+        50.0
+    };
+    let pill_right = (song_head.right() - 6.0).max(song_head.left() + 34.0);
+    let pill_left = (pill_right - pill_w).max(song_head.left() + 34.0);
+    let pill = Rect::from_min_max(Pos2::new(pill_left, (title_y - pill_h * 0.5).max(song_head.top() + 1.0)), Pos2::new(pill_right, title_y + pill_h * 0.5));
+    let title_max_x = (pill_left - 6.0).max(song_head.left() + 34.0);
+    SongHeaderStemLayout { title_max_x, pill, segmented }
+}
+
 /// Sanitizes and clamps a persisted or dragged Song bar height into `44..=220 px`.
 pub fn clamp_song_height(height: f32) -> f32 {
     if height.is_finite() { height.clamp(SONG_H_MIN, SONG_H_MAX) } else { SONG_H_DEFAULT }
@@ -99,9 +143,28 @@ pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appli
     let compact = song_head.height() < 68.0;
     let title_y = if compact { song_head.top() + 11.0 } else { (song_head.center().y - 16.0).max(song_head.top() + 18.0) };
     let btn_h = if compact { 20.0 } else { 25.0 };
-    let btn_y = if compact { (song_head.bottom() - btn_h - 3.0).max(song_head.top() + 20.0) } else { title_y + 14.0 };
+    let btn_y = if compact { (song_head.bottom() - btn_h - 3.0).max(song_head.top() + 21.0) } else { title_y + 14.0 };
     let title_size = if compact { 11.5 } else { 13.0 };
-    head_painter.text(Pos2::new(song_head.left() + 34.0, title_y), Align2::LEFT_CENTER, "Song · objects", crate::theme::semibold(title_size), p.text);
+
+    let has_stem = app.has_drum_stem();
+    let job_progress = app.stem_separation_job_progress();
+    let stem_loading = !has_stem && app.is_drum_stem_loading();
+    let stem_running = job_progress.is_some() || stem_loading;
+    let stem_layout = song_stem_pill_layout(song_head, has_stem, stem_running);
+
+    let title_avail = stem_layout.title_max_x - (song_head.left() + 34.0);
+    let title_text = if title_avail >= 86.0 { "Song · objects" } else { "Song" };
+    let title_clip = Rect::from_min_max(Pos2::new(song_head.left() + 30.0, song_head.top()), Pos2::new(stem_layout.title_max_x, song_head.bottom()));
+    head_painter.with_clip_rect(title_clip).text(
+        Pos2::new(song_head.left() + 34.0, title_y),
+        Align2::LEFT_CENTER,
+        title_text,
+        crate::theme::semibold(title_size),
+        p.text,
+    );
+
+    paint_song_stem_control(ui, &head_painter, app, stem_layout, has_stem, job_progress, stem_loading, compact, p, actions);
+
     let song_muted = app.preferences().song_muted;
     let small = |ui: &mut egui::Ui, x: f32, w: f32, text: &str, on: bool, enabled: bool, tip: &str| {
         let r = Rect::from_min_size(Pos2::new(song_head.left() + x, btn_y), egui::vec2(w, btn_h));
@@ -139,41 +202,156 @@ pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appli
     if small(ui, 118.0, 24.0, "Music", view.sound_first, true, "Sound-first · hide missing-object warnings") {
         view.sound_first = !view.sound_first;
     }
-    let has_stem = app.has_drum_stem();
-    let monitoring_stem = has_stem && app.is_monitoring_stem();
-    let stem_label = if !has_stem {
-        "+ Stem"
-    } else if monitoring_stem {
-        "Drums"
-    } else {
-        "Song"
-    };
-    let stem = Rect::from_min_size(Pos2::new(song_head.left() + 146.0, btn_y), egui::vec2(46.0, btn_h));
-    let stem_resp = ui.interact(stem, ui.scope_id().with("song-stem"), Sense::click());
-    let stem_fill = if monitoring_stem {
-        p.teal
-    } else if stem_resp.hovered() {
-        p.hover
-    } else {
-        Color32::from_black_alpha(89)
-    };
-    head_painter.rect(stem, 4.0, stem_fill, Stroke::new(1.0, if has_stem { p.teal } else { p.border }), egui::StrokeKind::Inside);
-    head_painter.text(
-        stem.center(),
-        Align2::CENTER_CENTER,
-        stem_label,
-        crate::theme::semibold(if compact { 10.0 } else { 11.0 }),
-        if monitoring_stem {
-            Color32::BLACK
-        } else if has_stem {
-            p.teal
-        } else {
-            p.secondary
-        },
-    );
-    if stem_resp.on_hover_text(if has_stem { "Switch between full song and separated drum stem" } else { "Separate or attach a drum stem" }).clicked() {
-        actions.push(Action::StemButton);
+}
+
+#[expect(clippy::too_many_arguments, reason = "renders the Song title-row stem control from precomputed layout")]
+fn paint_song_stem_control(
+    ui: &mut egui::Ui,
+    head_painter: &egui::Painter,
+    app: &Application,
+    layout: SongHeaderStemLayout,
+    has_stem: bool,
+    job_progress: Option<(dawsu_application::stem_separation::StemSeparationJobState, Option<f32>)>,
+    stem_loading: bool,
+    compact: bool,
+    p: &Palette,
+    actions: &mut Vec<Action>,
+) {
+    let font = crate::theme::semibold(if compact { 10.0 } else { 10.5 });
+    let pill = layout.pill;
+
+    if let Some((job_state, frac)) = job_progress {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(400));
+        let label = match frac {
+            Some(f) => format!("Drums {}%", (f * 100.0).round() as u32),
+            None => "Drums…".to_string(),
+        };
+        let resp = ui.interact(pill, ui.scope_id().with("song-stem-progress"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Drum stem progress: {label}")));
+        let fill = if resp.hovered() { p.hover } else { Color32::from_black_alpha(110) };
+        head_painter.rect(pill, 4.0, fill, Stroke::new(1.0, p.warning), egui::StrokeKind::Inside);
+        if let Some(f) = frac {
+            let bar_w = (pill.width() - 2.0) * f.clamp(0.0, 1.0);
+            if bar_w > 1.0 {
+                let prog = Rect::from_min_size(Pos2::new(pill.left() + 1.0, pill.bottom() - 2.5), egui::vec2(bar_w, 1.5));
+                head_painter.rect_filled(prog, 0.0, p.warning);
+            }
+        }
+        head_painter.text(pill.center(), Align2::CENTER_CENTER, &label, font, p.warning);
+        let tip = crate::stems::format_job_status(Some(&job_state), true);
+        let tip = if tip.is_empty() { "Separating drum stem… click to open progress window".to_string() } else { format!("{tip} (click for details)") };
+        if resp.on_hover_text(tip).clicked() {
+            actions.push(Action::Stem(StemAction::OpenSeparateWindow));
+        }
+        return;
     }
+
+    if stem_loading {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
+        let resp = ui.interact(pill, ui.scope_id().with("song-stem-loading"), Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, "Drums…"));
+        head_painter.rect(pill, 4.0, Color32::from_black_alpha(110), Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
+        head_painter.text(pill.center(), Align2::CENTER_CENTER, "Drums…", font, p.teal);
+        resp.on_hover_text("Loading drum stem audio…");
+        return;
+    }
+
+    if has_stem {
+        let monitoring_stem = app.is_monitoring_stem();
+        let stem_tip = match app.drum_stem_name() {
+            Some(name) => format!("Switch between full song and drum stem ({name}, T)"),
+            None => "Switch between full song and separated drum stem (T)".to_string(),
+        };
+        if layout.segmented {
+            let split_x = (pill.left() + pill.width() * 0.46).round();
+            let song_rect = Rect::from_min_max(pill.min, Pos2::new(split_x, pill.bottom()));
+            let drums_rect = Rect::from_min_max(Pos2::new(split_x, pill.top()), pill.max);
+            let song_resp = ui.interact(song_rect, ui.scope_id().with("song-stem-song"), Sense::click());
+            let drums_resp = ui.interact(drums_rect, ui.scope_id().with("song-stem-drums"), Sense::click());
+            song_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, !monitoring_stem, "Monitor song"));
+            drums_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, monitoring_stem, "Monitor drum stem"));
+
+            head_painter.rect_filled(pill, 4.0, Color32::from_black_alpha(89));
+            let active_rect = if monitoring_stem { drums_rect } else { song_rect };
+            head_painter.rect_filled(active_rect, 3.0, p.teal);
+            if !monitoring_stem && drums_resp.hovered() {
+                head_painter.rect_filled(drums_rect, 3.0, p.hover);
+            } else if monitoring_stem && song_resp.hovered() {
+                head_painter.rect_filled(song_rect, 3.0, p.hover);
+            }
+            head_painter.rect_stroke(pill, 4.0, Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
+            head_painter.text(song_rect.center(), Align2::CENTER_CENTER, "Song", font.clone(), if !monitoring_stem { Color32::BLACK } else { p.secondary });
+            head_painter.text(drums_rect.center(), Align2::CENTER_CENTER, "Drums", font, if monitoring_stem { Color32::BLACK } else { p.teal });
+
+            if song_resp.on_hover_text(&stem_tip).clicked() {
+                actions.push(Action::Stem(StemAction::Monitor(false)));
+            }
+            if drums_resp.on_hover_text(&stem_tip).clicked() {
+                actions.push(Action::Stem(StemAction::Monitor(true)));
+            }
+        } else {
+            let label = if monitoring_stem { "Drums" } else { "Song" };
+            let resp = ui.interact(pill, ui.scope_id().with("song-stem-toggle"), Sense::click());
+            let a11y_label = if monitoring_stem { "Monitor drum stem" } else { "Monitor song" };
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, monitoring_stem, a11y_label));
+            let fill = if monitoring_stem {
+                p.teal
+            } else if resp.hovered() {
+                p.hover
+            } else {
+                Color32::from_black_alpha(89)
+            };
+            head_painter.rect(pill, 4.0, fill, Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
+            head_painter.text(pill.center(), Align2::CENTER_CENTER, label, font, if monitoring_stem { Color32::BLACK } else { p.teal });
+            if resp.on_hover_text(stem_tip).clicked() {
+                actions.push(Action::Stem(StemAction::Toggle));
+            }
+        }
+        return;
+    }
+
+    // No drum stem attached yet: show segmented `Song | Drums` (or compact `+ Stem`) with a 2-option setup popup.
+    let popup_anchor = if layout.segmented {
+        let split_x = (pill.left() + pill.width() * 0.46).round();
+        let song_rect = Rect::from_min_max(pill.min, Pos2::new(split_x, pill.bottom()));
+        let drums_rect = Rect::from_min_max(Pos2::new(split_x, pill.top()), pill.max);
+        let song_resp = ui.interact(song_rect, ui.scope_id().with("song-stem-song-idle"), Sense::hover());
+        let drums_resp = ui.interact(drums_rect, ui.scope_id().with("song-stem-drums-setup"), Sense::click());
+        drums_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
+
+        head_painter.rect_filled(pill, 4.0, Color32::from_black_alpha(89));
+        head_painter.rect_filled(song_rect, 3.0, p.selected);
+        if drums_resp.hovered() {
+            head_painter.rect_filled(drums_rect, 3.0, p.hover);
+        }
+        head_painter.rect_stroke(pill, 4.0, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        head_painter.text(song_rect.center(), Align2::CENTER_CENTER, "Song", font.clone(), p.text);
+        head_painter.text(drums_rect.center(), Align2::CENTER_CENTER, "Drums", font, if drums_resp.hovered() { p.text } else { p.secondary });
+        song_resp.on_hover_text("Playing full song — click Drums to separate or attach a drum stem");
+        drums_resp.on_hover_text("No drum stem yet — click to separate with AI or attach a file")
+    } else {
+        let resp = ui.interact(pill, ui.scope_id().with("song-stem-setup"), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
+        let fill = if resp.hovered() { p.hover } else { Color32::from_black_alpha(89) };
+        head_painter.rect(pill, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        head_painter.text(pill.center(), Align2::CENTER_CENTER, "+ Stem", font, if resp.hovered() { p.text } else { p.secondary });
+        resp.on_hover_text("Separate or attach a drum stem")
+    };
+
+    egui::Popup::menu(&popup_anchor).show(|ui| {
+        let sep_supported = dawsu_application::stem_separation::STEM_SEPARATION_SUPPORTED;
+        let sep_btn = ui
+            .add_enabled(sep_supported, egui::Button::new("Separate drums with AI…"))
+            .on_disabled_hover_text("AI drum separation is not included in this build.");
+        if sep_btn.clicked() {
+            actions.push(Action::Stem(StemAction::OpenSeparateWindow));
+            ui.close();
+        }
+        if ui.button("Attach stem file…").clicked() {
+            actions.push(Action::Stem(StemAction::AttachFile));
+            ui.close();
+        }
+    });
 }
 
 /// Pro Tools-style Return-to-Playback anchor alpha at `time_sec`:
@@ -460,6 +638,26 @@ mod tests {
         for tool in ToolKind::ALL {
             assert!(!tool_icon_name(tool).is_empty());
             let _ = tool_cursor_icon(tool);
+        }
+    }
+
+    #[test]
+    fn song_stem_pill_fits_inside_header_without_overlapping_buttons_across_all_sizes() {
+        for width in [170.0_f32, 184.0, 190.0, 205.0, 250.0] {
+            for height in [44.0_f32, 68.0, 84.0, 220.0] {
+                let head = Rect::from_min_size(Pos2::new(0.0, 100.0), egui::vec2(width, height));
+                let compact = height < 68.0;
+                let title_y = if compact { head.top() + 11.0 } else { (head.center().y - 16.0).max(head.top() + 18.0) };
+                let btn_h = if compact { 20.0 } else { 25.0 };
+                let btn_y = if compact { (head.bottom() - btn_h - 3.0).max(head.top() + 21.0) } else { title_y + 14.0 };
+                for (has_stem, running) in [(false, false), (true, false), (false, true)] {
+                    let layout = song_stem_pill_layout(head, has_stem, running);
+                    assert!(head.contains_rect(layout.pill), "w={width} h={height} pill {:?} escapes {head:?}", layout.pill);
+                    assert!(layout.pill.bottom() <= btn_y, "w={width} h={height} pill bottom {} overlaps buttons at {btn_y}", layout.pill.bottom());
+                    assert!(layout.title_max_x >= head.left() + 34.0);
+                    assert_eq!(layout.segmented, !running && width >= 190.0);
+                }
+            }
         }
     }
 }

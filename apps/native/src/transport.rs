@@ -356,7 +356,7 @@ pub fn typing(state: &Transport) -> bool {
 pub fn record_toast(status: &dawsu_application::MidiRecordStatus) -> (&'static str, &'static str, String) {
     if status.armed {
         return match &status.port_name {
-            None => ("info", "Tap recording armed", "Press Space to play and tap A–L or Numpad 1–9. Click Record again to commit as one Undo step.".into()),
+            None => ("info", "Tap recording armed", "Press Space to play and tap A–;. Press Esc or click Record again to commit as one Undo step.".into()),
             Some(port) => ("info", "MIDI recording armed", format!("Listening on {port}. Press Space to play and record.")),
         };
     }

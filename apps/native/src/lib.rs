@@ -81,6 +81,7 @@ mod song_cull;
 mod sound_sets;
 mod spectrum;
 mod start;
+mod start_drop;
 mod status;
 mod stems;
 mod strip;
@@ -96,6 +97,7 @@ mod toasts;
 mod tools;
 mod top_bar;
 mod transport;
+mod ux_hints;
 mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
@@ -263,6 +265,8 @@ pub struct Native {
     pub(crate) import_osz_dialog_requests: usize,
     #[cfg(test)]
     pub(crate) open_keysound_dialog_requests: usize,
+    #[cfg(test)]
+    pub(crate) attach_stem_dialog_requests: usize,
 }
 
 impl Native {
@@ -353,6 +357,8 @@ impl Native {
             import_osz_dialog_requests: 0,
             #[cfg(test)]
             open_keysound_dialog_requests: 0,
+            #[cfg(test)]
+            attach_stem_dialog_requests: 0,
         }
     }
 
@@ -379,6 +385,17 @@ impl Native {
             self.app.request_open(path);
             self.overview.arm_origin();
             self.start.home = false;
+        }
+    }
+
+    pub(crate) fn pick_and_attach_drum_stem(&mut self) {
+        #[cfg(test)]
+        {
+            self.attach_stem_dialog_requests += 1;
+        }
+        #[cfg(not(test))]
+        if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
+            self.app.load_drum_stem(file);
         }
     }
 
@@ -661,7 +678,8 @@ impl Native {
         if !pending_audio_drop.is_empty() && !other_modal && !self.palette.is_open() && !self.app.is_stroke_open() {
             let drop_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
             if drop_pos.is_none_or(|p| ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
-                timeline_dnd::apply_os_audio_drop(&mut self.app, &self.view.drop_geom, &self.lanes, &pending_audio_drop, drop_pos);
+                let drums_mode = self.drum_view.as_ref().is_some_and(|v| v.enabled);
+                timeline_dnd::apply_os_audio_drop(&mut self.app, &mut self.drums, &self.view.drop_geom, &self.lanes, drums_mode, &pending_audio_drop, drop_pos);
             }
         }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
@@ -815,6 +833,17 @@ impl Native {
                         self.lane_menu.open = Some((lane_menu::Target { map, source_key: self.lanes.rows[row].source_key.clone() }, rect.left_bottom()));
                     }
                 }
+                // Escape disarms & commits tap/MIDI recording before falling through to deselect.
+                if !over_graph
+                    && !browser_keys
+                    && !self.app.is_busy()
+                    && !self.app.is_stroke_open()
+                    && self.app.tap_recording_armed()
+                    && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    && let Err(error) = self.app.toggle_tap_recording()
+                {
+                    self.app.set_error(Some(error));
+                }
                 // Set again by their parts this frame when they still have the keyboard.
                 let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
                 let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
@@ -943,6 +972,7 @@ impl Native {
         };
         let selection_time = self.selection_stamp.clone();
         let mut header_right = header::Right::default();
+        let mut open_palette_from_bar = false;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
             .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
@@ -957,8 +987,11 @@ impl Native {
                         let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
                         if !showing_start {
                             ui.add_space(12.0);
-                            let chip_max = top_bar::chip_max(ui, bar_rect.center().x);
+                            let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
                             header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                            if top_bar::search_button(ui, search_mode) {
+                                open_palette_from_bar = true;
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode);
                                 ui.add_space(8.0);
@@ -984,6 +1017,9 @@ impl Native {
                 asked
             })
             .inner;
+        if open_palette_from_bar && editor {
+            self.palette.open();
+        }
         if header_right.export {
             self.export.open = true;
         }
@@ -1072,11 +1108,7 @@ impl Native {
                         self.app.set_error(Some(format!("Undo revert: {error}")));
                     }
                 }
-                Some(menus::Ask::Window("attachDrumStem")) => {
-                    if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
-                        self.app.load_drum_stem(file);
-                    }
-                }
+                Some(menus::Ask::Window("attachDrumStem")) => self.pick_and_attach_drum_stem(),
                 Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),
                 Some(menus::Ask::Window("songWaveform")) => self.view.show_waveform = !self.view.show_waveform,
                 Some(menus::Ask::Window("soundFirst")) => self.view.sound_first = !self.view.sound_first,

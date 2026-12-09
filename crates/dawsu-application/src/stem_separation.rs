@@ -33,9 +33,24 @@ pub enum StemSeparationJobState {
     },
 }
 
+/// Whether this build includes local AI drum stem separation (`dawsu-stems`).
+pub const STEM_SEPARATION_SUPPORTED: bool = cfg!(feature = "stem-separation");
+
 impl StemSeparationJobState {
     pub fn is_running(&self) -> bool {
         matches!(self, Self::DownloadingRuntime { .. } | Self::DownloadingModel { .. } | Self::Separating { .. })
+    }
+
+    /// Fractional progress in `0.0..=1.0` for running states with a known total, else `None`.
+    pub fn progress_fraction(&self) -> Option<f32> {
+        match *self {
+            Self::DownloadingRuntime { downloaded_bytes, total_bytes } | Self::DownloadingModel { downloaded_bytes, total_bytes } => {
+                let total = total_bytes.filter(|&t| t > 0)?;
+                Some((downloaded_bytes as f32 / total as f32).clamp(0.0, 1.0))
+            }
+            Self::Separating { chunk, total_chunks } if total_chunks > 0 => Some(((chunk.saturating_sub(1)) as f32 / total_chunks as f32).clamp(0.0, 0.99)),
+            _ => None,
+        }
     }
 }
 
@@ -94,6 +109,8 @@ mod enabled {
         cancel: Arc<AtomicBool>,
         generation: u64,
         song_path: Option<PathBuf>,
+        /// Pure in-memory `(mapset_dir, AudioFilename)` key for zero-I/O 60 Hz UI progress checks.
+        song_key: Option<(PathBuf, String)>,
     }
 
     #[derive(Debug, Clone)]
@@ -189,11 +206,37 @@ mod enabled {
     }
 
     impl Application {
+        /// Pure in-memory key for the open difficulty's song (`(mapset_dir, AudioFilename)`).
+        /// Performs zero filesystem I/O so it is safe to call from 60 Hz UI draw loops.
+        fn open_song_key(&self) -> Option<(PathBuf, String)> {
+            let document = self.document.as_ref()?;
+            let folder = document.path.parent()?.to_path_buf();
+            let name = document.file.general("AudioFilename")?;
+            Some((folder, name))
+        }
+
         fn open_song_path(&self) -> Option<PathBuf> {
             let document = self.document.as_ref()?;
             let folder = document.path.parent()?;
             let name = document.file.general("AudioFilename")?;
             crate::safe_child(folder, &name).ok()
+        }
+
+        /// Zero-disk-I/O read-only snapshot of an actively running stem separation job for the
+        /// currently open song. Returns `None` when idle, done, cancelled, failed, or running for
+        /// a different song. Safe to call every frame from the 60 Hz UI thread.
+        pub fn stem_separation_job_progress(&self) -> Option<(StemSeparationJobState, Option<f32>)> {
+            let job = self.stem_separation.active.as_ref()?;
+            let current_key = self.open_song_key()?;
+            if job.song_key.as_ref() != Some(&current_key) {
+                return None;
+            }
+            let state = job.state.lock().ok()?.clone();
+            if !state.is_running() {
+                return None;
+            }
+            let fraction = state.progress_fraction();
+            Some((state, fraction))
         }
 
         fn cached_stem_for_open_song(&self) -> Option<PathBuf> {
@@ -262,6 +305,7 @@ mod enabled {
             let song_hash = self.stem_separation.song_sha256_hex(&song_path)?;
             let out_stem_path = stem_cache_path(&self.data_root, &song_hash);
 
+            let song_key = self.open_song_key();
             if !options.force_rerun && out_stem_path.is_file() {
                 self.stem_separation.generation += 1;
                 let generation = self.stem_separation.generation;
@@ -271,6 +315,7 @@ mod enabled {
                     cancel: Arc::new(AtomicBool::new(false)),
                     generation,
                     song_path: Some(song_path),
+                    song_key,
                 }));
                 self.load_drum_stem(out_stem_path);
                 return Ok(self.build_stem_separation_status());
@@ -292,6 +337,7 @@ mod enabled {
                 cancel: cancel.clone(),
                 generation,
                 song_path: Some(song_path),
+                song_key,
             });
             self.stem_separation.active = Some(job.clone());
 
@@ -403,6 +449,7 @@ mod enabled {
                 cancel: cancel.clone(),
                 generation: 1,
                 song_path: None,
+                song_key: None,
             });
             mgr.generation = 1;
             mgr.active = Some(job);
@@ -475,12 +522,62 @@ mod enabled {
         /// What the separation thread leaves behind: a `Done` job nobody has applied yet.
         fn finish_job(app: &mut Application, song_path: Option<PathBuf>, stem_path: &Path) {
             app.stem_separation.generation += 1;
+            let song_key = song_path.as_deref().and_then(|p| Some((p.parent()?.to_path_buf(), p.file_name()?.to_string_lossy().into_owned())));
             app.stem_separation.active = Some(Arc::new(SharedJob {
                 state: Mutex::new(StemSeparationJobState::Done { stem_path: stem_path.to_string_lossy().into_owned() }),
                 cancel: Arc::new(AtomicBool::new(false)),
                 generation: app.stem_separation.generation,
                 song_path,
+                song_key,
             }));
+        }
+
+        #[test]
+        fn stem_separation_job_progress_tracks_running_states_and_ignores_terminal_or_other_songs() {
+            let scratch = Scratch::new("stem-job-progress");
+            let mut app = open_map_with_song(&scratch);
+            assert!(app.stem_separation_job_progress().is_none(), "idle returns None");
+
+            let key = app.open_song_key();
+            assert!(key.is_some());
+
+            let set_state = |app: &mut Application, song_key: Option<(PathBuf, String)>, state: StemSeparationJobState| {
+                app.stem_separation.generation += 1;
+                app.stem_separation.active = Some(Arc::new(SharedJob {
+                    state: Mutex::new(state),
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    generation: app.stem_separation.generation,
+                    song_path: None,
+                    song_key,
+                }));
+            };
+
+            set_state(&mut app, key.clone(), StemSeparationJobState::DownloadingModel { downloaded_bytes: 50, total_bytes: Some(200) });
+            let (st, pct) = app.stem_separation_job_progress().expect("downloading progress");
+            assert!(st.is_running());
+            assert!((pct.unwrap() - 0.25).abs() < 1e-4);
+
+            set_state(&mut app, key.clone(), StemSeparationJobState::Separating { chunk: 3, total_chunks: 4 });
+            let (_, pct) = app.stem_separation_job_progress().expect("separating progress");
+            assert!((pct.unwrap() - 0.5).abs() < 1e-4);
+
+            set_state(&mut app, key.clone(), StemSeparationJobState::DownloadingRuntime { downloaded_bytes: 0, total_bytes: None });
+            let (_, pct) = app.stem_separation_job_progress().expect("indeterminate download");
+            assert!(pct.is_none());
+
+            // Terminal states revert cleanly to None.
+            for terminal in [
+                StemSeparationJobState::Cancelled,
+                StemSeparationJobState::Failed { message: "boom".into() },
+                StemSeparationJobState::Done { stem_path: "drums.wav".into() },
+            ] {
+                set_state(&mut app, key.clone(), terminal);
+                assert!(app.stem_separation_job_progress().is_none());
+            }
+
+            // Running job for a different song does not leak into the open map.
+            set_state(&mut app, Some((scratch.path("other"), "other.wav".into())), StemSeparationJobState::Separating { chunk: 2, total_chunks: 4 });
+            assert!(app.stem_separation_job_progress().is_none());
         }
 
         #[test]
@@ -622,6 +719,11 @@ mod disabled {
     impl Application {
         /// Nothing to apply: this build never separates drums.
         pub(crate) fn poll_stem_separation(&mut self) {}
+
+        /// Zero-I/O read-only stem separation progress: always `None` when disabled.
+        pub fn stem_separation_job_progress(&self) -> Option<(StemSeparationJobState, Option<f32>)> {
+            None
+        }
 
         /// Returns stem separation status when built without the `stem-separation` feature.
         pub fn stem_separation_status(&mut self) -> StemSeparationStatus {
