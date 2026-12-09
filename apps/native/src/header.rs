@@ -99,7 +99,6 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     let mut asked = Right::default();
     let open = app.document().is_some();
     let dirty = open && app.is_dirty();
-    let diff_name = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy().into_owned());
     ui.add_enabled_ui(open, |ui| {
         let save_label = if dirty { "Save •" } else { "Save" };
         let save = chrome::pill(
@@ -109,6 +108,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
         let save = save
             .on_hover_ui(|ui| {
                 let prefix = if dirty { "Save unsaved changes (Ctrl+S): " } else { "Save (Ctrl+S): " };
+                let diff_name = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy());
                 let target = diff_name.as_deref().unwrap_or("the open .osu file");
                 ui.label(format!("{prefix}writes into {target} only. Other difficulties stay unchanged."));
             })

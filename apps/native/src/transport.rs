@@ -32,7 +32,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
             ui.label(RichText::new("Playhead").font(crate::theme::medium(13.0)).color(p.secondary));
             ui.add_space(4.0);
         }
-        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str| {
+        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str, disabled_tip: &str| {
             ui.add_enabled_ui(enabled, |ui| {
                 let btn = crate::chrome::icon_button(
                     ui,
@@ -45,23 +45,34 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
                     if on { p.accent_ink } else { p.secondary },
                 );
                 btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label));
-                btn.on_hover_text(tip).on_disabled_hover_text(tip).clicked()
+                btn.on_hover_text(tip).on_disabled_hover_text(disabled_tip).clicked()
             })
             .inner
         };
+        let busy_tip = if app.document().is_none() { "Open a map difficulty first." } else { "Wait for the current background operation to finish." };
         let follow_fill = if suspended { p.warning } else { p.accent };
         let follow_tip = if suspended {
             "Follow suspended during timeline interaction — click to resume following (stopping also resumes)"
         } else {
             "Follow: scroll the timeline to keep the playhead visible"
         };
-        if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip) {
+        if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip, busy_tip) {
             follow.on_follow_clicked(app);
         }
-        if toggle(ui, ready && follow_lit, "Crosshair", "Center", follow.centre, p.accent, "Center: keep the playhead in the middle while following") {
+        let center_disabled_tip = if !ready { busy_tip } else { "Turn on Follow first to center the playhead." };
+        if toggle(
+            ui,
+            ready && follow_lit,
+            "Crosshair",
+            "Center",
+            follow.centre,
+            p.accent,
+            "Center: keep the playhead in the middle while following",
+            center_disabled_tip,
+        ) {
             follow.on_centre_clicked();
         }
-        if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping") {
+        if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping", busy_tip) {
             crate::menus::set_toggle(app, "returnOnStop", !returns);
         }
     });

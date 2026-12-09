@@ -79,7 +79,15 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
                 None
             }
         }
-        "soundSetPlacement" if !ctx.rules.placement => Some("Place a sound set on the timeline first."),
+        "soundSetPlacement" => {
+            if ctx.rules.keys_mode {
+                Some("Switch out of Keysounds mode to edit sound set placements.")
+            } else if !ctx.rules.placement {
+                Some("Place a sound set on the timeline first.")
+            } else {
+                None
+            }
+        }
         "undo" => Some("Nothing to undo yet."),
         "redo" => Some("Nothing to redo."),
         "deleteActiveLane" => {
@@ -91,8 +99,24 @@ pub fn disabled_reason(id: &str, ctx: &HintContext<'_>) -> Option<&'static str> 
                 None
             }
         }
-        "revertOriginal" if !ctx.rules.original_snapshot => Some("No original backup yet — one is saved automatically on your first save or export."),
-        "undoRevert" if !ctx.rules.undo_revert => Some("Only available right after reverting a mapset."),
+        "revertOriginal" => {
+            if ctx.rules.keys_mode {
+                Some("Switch out of Keysounds mode to revert the mapset.")
+            } else if !ctx.rules.original_snapshot {
+                Some("No original backup yet — one is saved automatically on your first save or export.")
+            } else {
+                None
+            }
+        }
+        "undoRevert" => {
+            if ctx.rules.keys_mode {
+                Some("Switch out of Keysounds mode to undo a mapset revert.")
+            } else if !ctx.rules.undo_revert {
+                Some("Only available right after reverting a mapset.")
+            } else {
+                None
+            }
+        }
         "mapsetOverview" | "sharedBase" if ctx.rules.keys_mode => Some("Exit Keysounds mode first."),
         _ if ctx.rules.keys_mode => Some("Unavailable in Keysounds mode — switch back to Hitsounds or Drums."),
         _ => None,
@@ -201,5 +225,8 @@ mod tests {
 
         let keys = Rules { keys_mode: true, selection: 2, ..idle };
         assert!(disabled_reason("copy", &ctx(true, None, &keys)).unwrap().contains("Keysounds"));
+        assert!(disabled_reason("soundSetPlacement", &ctx(true, None, &keys)).unwrap().contains("Keysounds"));
+        assert!(disabled_reason("revertOriginal", &ctx(true, None, &keys)).unwrap().contains("Keysounds"));
+        assert!(disabled_reason("undoRevert", &ctx(true, None, &keys)).unwrap().contains("Keysounds"));
     }
 }

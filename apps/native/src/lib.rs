@@ -776,6 +776,16 @@ impl Native {
                     }
                 }
             });
+            if !browser_keys
+                && !self.app.is_busy()
+                && !self.roll.has_active_stroke()
+                && !self.roll.chords_open
+                && self.app.tap_recording_armed()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                && let Err(error) = status::disarm_recording(&mut self.app)
+            {
+                self.app.set_error(Some(error));
+            }
             keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
             // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
             if copies && !self.roll.clipboard.is_empty() {
@@ -840,7 +850,7 @@ impl Native {
                     && !self.app.is_stroke_open()
                     && self.app.tap_recording_armed()
                     && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
-                    && let Err(error) = self.app.toggle_tap_recording()
+                    && let Err(error) = status::disarm_recording(&mut self.app)
                 {
                     self.app.set_error(Some(error));
                 }
@@ -1017,7 +1027,9 @@ impl Native {
                 asked
             })
             .inner;
-        if open_palette_from_bar && editor {
+        if open_palette_from_bar && editor && !other_modal {
+            self.lane_menu.open = None;
+            self.tool_picker = None;
             self.palette.open();
         }
         if header_right.export {

@@ -126,13 +126,8 @@ fn paint_drop_band(ui: &egui::Ui, band: Rect, label: &str, accent: Color32) {
     painter.text(badge.center(), Align2::CENTER_CENTER, label, FontId::proportional(11.0), p.text);
 }
 
-fn is_drums_lane_list(lanes: &Lanes) -> bool {
-    lanes.header.iter().any(|h| matches!(h, HeaderRow::Drum { .. }))
-        || (!lanes.rows.is_empty() && lanes.rows.iter().all(|r| r.family.is_none() && r.remove.is_none() && !r.can_add_layer))
-}
-
 /// Paints hover highlight for OS audio files dragged over the timeline lanes.
-pub fn paint_os_audio_hover(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lanes) {
+pub fn paint_os_audio_hover(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lanes, drums_mode: bool) {
     let has_audio = ui.input(|i| i.raw.hovered_files.iter().any(|f| f.path.as_deref().is_some_and(is_audio_file)));
     if !has_audio {
         return;
@@ -144,7 +139,7 @@ pub fn paint_os_audio_hover(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lane
         return;
     }
     let p = crate::theme::palette();
-    let allow_add_new = !is_drums_lane_list(lanes);
+    let allow_add_new = !drums_mode;
     if let Some(target) = hit_test_lane_drop(geom, lanes, pos, allow_add_new) {
         match target {
             DropTarget::ReplaceRow { lane_idx, band, .. } => {
@@ -454,22 +449,31 @@ pub fn drum_row_move(
     (to != from).then_some((from, to))
 }
 
-/// Surfaces the osu! Ranking Criteria warning for any dropped `.mp3` hitsound sample
-/// (matching `inspector_track_header::replace_active_lane_sample`).
-fn warn_mp3_drops(app: &mut dawsu_application::Application, files: &[PathBuf]) {
+/// Surfaces the osu! Ranking Criteria warning for dropped `.mp3` hitsound samples that succeeded
+/// (matching `inspector_track_header::replace_active_lane_sample`). Files listed in `failed_tail`
+/// (from `drop_samples`' `"Not added: ..."` suffix) were rejected and must not warn.
+fn warn_mp3_drops(app: &mut dawsu_application::Application, files: &[PathBuf], failed_tail: &str) {
     for file in files {
         if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) {
             let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
+            if !failed_tail.is_empty() && failed_tail.contains(&format!("{name} (")) {
+                continue;
+            }
             app.push_warning(dawsu_application::SampleHealthIssue::Mp3ActiveHitsound.plain_english(&name));
         }
     }
 }
 
-/// Posts a clear status + toast when a sample was assigned/replaced while an active Drum VST3
-/// still overrides live playback.
-fn notify_drum_vst_override(app: &mut dawsu_application::Application) {
+/// Appends a clear status notice and shows a toast when a sample was assigned/replaced while an
+/// active Drum VST3 still overrides live playback.
+fn append_drum_vst_override(app: &mut dawsu_application::Application) {
     const MSG: &str = "Sample replaced on lane; Drum VST3 still overrides live playback until bounced or bypassed.";
-    app.set_status(MSG);
+    let current = app.status().trim().to_string();
+    if current.is_empty() {
+        app.set_status(MSG);
+    } else if !current.contains(MSG) {
+        app.set_status(format!("{current} {MSG}"));
+    }
     crate::toasts::show(crate::toasts::Input { tone: "info", title: "Drum VST3 active".into(), body: MSG.into(), ..Default::default() });
 }
 
@@ -510,9 +514,9 @@ pub fn apply_os_audio_drop(
                     app.set_error(Some(error));
                     return;
                 }
-                warn_mp3_drops(app, std::slice::from_ref(first));
+                warn_mp3_drops(app, std::slice::from_ref(first), "");
                 if app.drum_vst().is_some_and(|v| v.is_enabled()) {
-                    notify_drum_vst_override(app);
+                    append_drum_vst_override(app);
                 }
             }
             Err(error) => app.set_error(Some(error)),
@@ -520,6 +524,14 @@ pub fn apply_os_audio_drop(
         return;
     }
 
+    // In Drums mode, dropping onto a mapped drum row replaces only that row (never adding unrelated lanes).
+    let drop_files = if drums_mode { &files[..1.min(files.len())] } else { files };
+    let merged_row = match target {
+        Some(DropTarget::ReplaceRow { lane_idx, .. }) if drums_mode && lanes.rows[lane_idx].members.len() > 1 => {
+            Some((lanes.rows[lane_idx].name.clone(), lanes.rows[lane_idx].members.len()))
+        }
+        _ => None,
+    };
     // The first file replaces the lane under the pointer; all files land as one undo step (P2-04).
     let replace = match target {
         Some(DropTarget::ReplaceRow { scene_row, .. }) => {
@@ -529,11 +541,21 @@ pub fn apply_os_audio_drop(
         _ => None,
     };
     let replaced = replace.is_some();
-    match app.drop_samples(&map, replace, files) {
+    let version_before = app.document().map(|d| d.composer.history.version());
+    match app.drop_samples(&map, replace, drop_files) {
         Ok(()) => {
-            warn_mp3_drops(app, files);
-            if replaced && app.drum_vst().is_some_and(|v| v.is_enabled()) {
-                notify_drum_vst_override(app);
+            let changed = app.document().map(|d| d.composer.history.version()) != version_before;
+            let failed_tail = app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
+            if changed {
+                warn_mp3_drops(app, drop_files, &failed_tail);
+                if let Some((name, count)) = merged_row
+                    && failed_tail.is_empty()
+                {
+                    app.set_status(format!("Replaced {name} ({count} merged lanes consolidated)."));
+                }
+                if replaced && app.drum_vst().is_some_and(|v| v.is_enabled()) {
+                    append_drum_vst_override(app);
+                }
             }
         }
         Err(error) => app.set_error(Some(error)),

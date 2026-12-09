@@ -185,6 +185,17 @@ fn start_screen_drop_overlay_is_non_blocking_and_ignores_non_map_drops() {
     harness.run_steps(2);
     assert!(harness.state().app.document().is_none(), "non-map drop must leave Start screen open");
     assert_eq!(harness.state().app.error(), None);
+
+    // Dropping a real .osu beatmap through the Start overlay opens it cleanly.
+    let (map_path, _) = copy_synthetic_multi_diff(&scratch);
+    harness.input_mut().hovered_files.push(egui::HoveredFile { path: Some(map_path.clone()), mime: String::new() });
+    harness.run_steps(2);
+    harness.input_mut().hovered_files.clear();
+    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(map_path)));
+    harness.run_steps(2);
+    harness.input_mut().dropped_files.clear();
+    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document().is_some());
+    assert_eq!(harness.state().app.error(), None);
 }
 
 #[test]
@@ -270,6 +281,11 @@ fn drum_lane_audio_drop_replaces_mapped_binds_unmapped_and_warns_vst3() {
     assert_eq!(harness.state().app.error(), None, "unmapped drum drop must succeed");
     assert!(harness.state().lanes.rows.len() > drum_rows_before, "unmapped drum row must now be bound to a mapped lane");
 
+    // Ctrl+Z undoes the unmapped drum row bind cleanly in 1 Undo step.
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(3);
+    assert_eq!(harness.state().lanes.rows.len(), drum_rows_before, "Undo must unbind/hide the dropped unmapped drum lane");
+
     // 4. With an active Drum VST3 loaded, replacing a drum lane sample surfaces the VST3 override notice.
     {
         let native = harness.state_mut();
@@ -326,4 +342,158 @@ fn tap_record_status_pill_shows_accurate_keys_and_disarms_via_escape_and_click()
     harness.get_by_label_contains("Recording taps · Press A–;").click();
     harness.run_steps(3);
     assert!(!harness.state().app.tap_recording_armed(), "clicking Tap-Record pill must disarm recording");
+}
+
+#[test]
+fn top_bar_search_button_keeps_transport_centered_with_long_map_name() {
+    let long_ver = "An Extremely Long Difficulty Name That Keeps Going On And On";
+    for width in [1920.0_f32, 1600.0, 1440.0, 1280.0, 1024.0] {
+        let scratch = Scratch::new(&format!("kittest-w1-search-long-{width}"));
+        let map = scratch.path(&format!("Artist - Very Long Song Title (Me) [{long_ver}].osu"));
+        std::fs::write(
+            &map,
+            format!(
+                "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nTitle:Very Long Song Title\nArtist:Artist\nCreator:Me\nVersion:{long_ver}\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"
+            ),
+        )
+        .unwrap();
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(width, 900.0));
+        open_copied_map(&mut harness, map);
+        harness.run_steps(4);
+
+        let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
+        let chip = harness.get_by_label(&format!("Very Long Song Title [{long_ver}]")).rect();
+        assert!(chip.right() <= transport.left() + 0.5, "{width}px: long map chip {chip:?} overlaps transport {transport:?}");
+        if let Some(search_btn) = harness.query_by_label("Search commands") {
+            let sr = search_btn.rect();
+            assert!(chip.right() <= sr.left() + 0.5, "{width}px: Search {sr:?} overlaps chip {chip:?}");
+            assert!(sr.right() <= transport.left() + 0.5, "{width}px: Search {sr:?} overlaps transport {transport:?}");
+        }
+        if width >= 1280.0 {
+            let window_center = harness.ctx.content_rect().center().x;
+            assert!(
+                (transport.center().x - window_center).abs() <= 1.0,
+                "{width}px: transport center {} drifted from window center {window_center} (chip={chip:?}, transport={transport:?})",
+                transport.center().x
+            );
+        }
+    }
+}
+
+#[test]
+fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidation() {
+    let scratch = Scratch::new("kittest-w1-drum-drop-edge");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    write_pcm_wav(&folder.join("kick_a.wav"), 4_000);
+    write_pcm_wav(&folder.join("kick_b.wav"), 4_000);
+    let replacement = scratch.path("tight_kick.wav");
+    write_pcm_wav(&replacement, 20_000);
+    let corrupt_wav = scratch.path("corrupt_drop.wav");
+    let corrupt_mp3 = scratch.path("corrupt_drop.mp3");
+    std::fs::write(&corrupt_wav, b"not valid wav").unwrap();
+    std::fs::write(&corrupt_mp3, b"not valid mp3").unwrap();
+
+    let map_path = folder.join("dawsu! - Merged Drop (Tests) [Test].osu");
+    std::fs::write(
+        &map_path,
+        "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nArtist:dawsu!\nTitle:Merged Drop\nCreator:Tests\nVersion:Test\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:kick_a.wav\n256,192,1500,1,0,0:0:0:0:kick_b.wav\n",
+    )
+    .unwrap();
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "entering Drums mode on merged map");
+
+    // Assign kick_a.wav to row 0 so identical-audio kick_b.wav merges into row 0 (members.len() == 2)
+    // and attach an enabled Drum VST3.
+    {
+        let native = harness.state_mut();
+        let canonical = native.app.document().unwrap().path.clone();
+        native.drums.apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::NewMap).unwrap();
+        native
+            .drums
+            .apply_action_and_sync(&mut native.app, &canonical, DrumMapAction::AssignRow { row_index: 0, lane_key: Some("BeatmapFile|kick_a.wav".into()) })
+            .unwrap();
+        let (handle, _src) =
+            DrumVstLiveHandle::new("vst-corrupt-test".into(), "Test Kit".into(), "TestKit.vst3".into(), None, true, Box::new(SilentDrumProcessor));
+        native.app.install_drum_vst_for_test(handle);
+    }
+    harness.run_steps(3);
+
+    let (lane_idx, header_rect) = *harness
+        .state()
+        .view
+        .header_rects
+        .iter()
+        .find(|(idx, _)| harness.state().lanes.rows[*idx].members.len() >= 2)
+        .expect("merged drum row header");
+    assert_eq!(harness.state().lanes.rows[lane_idx].members.len(), 2);
+    let drop_pt = header_rect.center();
+
+    // 1. Corrupt WAV drop with active Drum VST3 must keep "Not added" status and NOT claim replacement/VST3 override.
+    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
+    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(corrupt_wav)));
+    harness.run_steps(3);
+    harness.input_mut().dropped_files.clear();
+    harness.run_steps(2);
+    assert!(
+        harness.state().app.status().contains("Not added"),
+        "corrupt WAV with active VST3 must keep Not added status, got: {}",
+        harness.state().app.status()
+    );
+    assert!(
+        !harness.state().app.status().contains("Sample replaced on lane"),
+        "corrupt WAV must NOT claim replacement, got: {}",
+        harness.state().app.status()
+    );
+
+    // 2. Corrupt MP3 drop must NOT push a spurious MP3 hitsound health warning.
+    let warnings_before = harness.state().app.warnings().len();
+    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
+    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(corrupt_mp3)));
+    harness.run_steps(3);
+    harness.input_mut().dropped_files.clear();
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().app.warnings().len(),
+        warnings_before,
+        "corrupt MP3 that failed to decode must not push an MP3 health warning: {:?}",
+        harness.state().app.warnings()
+    );
+
+    // 3. Valid WAV drop on merged multi-lane row consolidates lanes, notes merged consolidation,
+    //    AND appends the Drum VST3 override notice without losing the merged status.
+    harness.input_mut().events.push(egui::Event::PointerMoved(drop_pt));
+    harness.input_mut().dropped_files.push(Arc::new(TestDroppedFile(replacement)));
+    harness.run_steps(3);
+    harness.input_mut().dropped_files.clear();
+    harness.run_steps(2);
+    let status = harness.state().app.status().to_string();
+    assert!(status.contains("merged"), "expected merged-row status clarity, got: {status}");
+    assert!(status.contains("Drum VST3 still overrides live playback"), "expected appended VST3 override notice, got: {status}");
+}
+
+#[test]
+fn tap_record_escape_disarms_in_keysounds_mode() {
+    let scratch = Scratch::new("kittest-w1-tap-keysounds-esc");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness_with_size(&scratch, CRAMPED_SIZE);
+    open_copied_map(&mut harness, source);
+    harness.run_steps(2);
+
+    harness.get_by_label("Keysounds").click();
+    harness.run_steps(3);
+    assert!(harness.state().keys_mode);
+
+    harness.state_mut().app.toggle_tap_recording().unwrap();
+    harness.run_steps(3);
+    assert!(harness.state().app.tap_recording_armed());
+    assert!(harness.query_by_label_contains("Recording taps").is_some(), "pill visible in Keysounds mode");
+
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+    assert!(!harness.state().app.tap_recording_armed(), "Escape must disarm tap recording in Keysounds mode too");
 }

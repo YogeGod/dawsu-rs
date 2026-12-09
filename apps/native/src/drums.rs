@@ -447,6 +447,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         if ui
             .add_enabled(live.is_some(), egui::Button::new("Rebuild from instrument"))
             .on_hover_text("Rebuild rows and MIDI notes from the loaded drum VST3")
+            .on_disabled_hover_text("Load a Drum VST3 instrument first.")
             .clicked()
         {
             state.rebuild.open(app, drums);
@@ -479,7 +480,13 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             crate::chrome::icon_button(ui, "EditInstrument", egui::vec2(31.0, 26.0), 13.0, egui::Color32::TRANSPARENT, p.selected, false, p.text)
         })
         .inner;
-    let edit = edit.on_hover_text(loaded.as_ref().map_or("Load a VST3 instrument first".into(), |n| format!("Open {n}'s window")));
+    let edit = edit
+        .on_hover_ui(|ui| {
+            if let Some(name) = loaded.as_deref() {
+                ui.label(format!("Open {name}'s window"));
+            }
+        })
+        .on_disabled_hover_text("Load a VST3 instrument first.");
     if edit.clicked() {
         let result = app.open_drum_vst_editor();
         report(app, result);

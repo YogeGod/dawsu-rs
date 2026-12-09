@@ -1393,7 +1393,7 @@ pub fn show(
     if keys.is_none() {
         let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
         crate::timeline_dnd::handle_browser_sample_drop(ui, &view.drop_geom, lanes_data, &mut actions);
-        crate::timeline_dnd::paint_os_audio_hover(ui, &view.drop_geom, lanes_data);
+        crate::timeline_dnd::paint_os_audio_hover(ui, &view.drop_geom, lanes_data, app.drum_row_groups().is_some());
         crate::timeline_dnd::handle_lane_reorder(
             ui,
             &view.drop_geom,

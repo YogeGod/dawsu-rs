@@ -75,7 +75,10 @@ pub fn search_button(ui: &mut egui::Ui, mode: SearchPillMode) -> bool {
     if mode == SearchPillMode::Hidden {
         return false;
     }
-    ui.add_space(SEARCH_GAP);
+    let extra_gap = (SEARCH_GAP - ui.spacing().item_spacing.x).max(0.0);
+    if extra_gap > 0.0 {
+        ui.add_space(extra_gap);
+    }
     let p = crate::theme::palette();
     let size = match mode {
         SearchPillMode::Full => egui::vec2(SEARCH_FULL_W, 32.0),

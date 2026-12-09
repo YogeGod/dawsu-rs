@@ -127,8 +127,22 @@ pub enum Ask {
 /// Label for the non-clipped status-bar Tap-Record pill while recording is armed.
 pub fn tap_record_pill_label(midi_port: Option<&str>) -> String {
     match midi_port {
-        Some(port) => format!("Recording MIDI ({port}) · Esc or Click to stop"),
+        Some(port) => {
+            let short = if port.chars().count() > 28 { format!("{}…", port.chars().take(27).collect::<String>()) } else { port.to_string() };
+            format!("Recording MIDI ({short}) · Esc or Click to stop")
+        }
         None => "Recording taps · Press A–; while playing · Esc or Click to stop".into(),
+    }
+}
+
+/// Disarms and commits active recording (routing hardware MIDI through `toggle_midi_recording`
+/// with the open difficulty's snap divisor, and keyboard tap-record through `toggle_tap_recording`).
+pub(crate) fn disarm_recording(app: &mut Application) -> Result<(), String> {
+    if app.midi_recording_port_name().is_some() {
+        let divisor = app.document().map(|d| d.composer.spacing.divisions());
+        app.toggle_midi_recording(None, None, divisor).map(|_| ())
+    } else {
+        app.toggle_tap_recording().map(|_| ())
     }
 }
 
@@ -176,10 +190,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         .stroke(egui::Stroke::new(1.0, p.warning))
                         .corner_radius(4)
                         .min_size(egui::vec2(0.0, 22.0));
-                    let resp = ui.add(rec_btn);
-                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &pill_text));
-                    if resp.on_hover_text(tip).clicked()
-                        && let Err(error) = app.toggle_tap_recording()
+                    let resp = ui.add_enabled(!busy, rec_btn);
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &pill_text));
+                    if resp
+                        .on_hover_text(tip)
+                        .on_disabled_hover_text("Wait for the current background operation to finish.")
+                        .clicked()
+                        && let Err(error) = disarm_recording(app)
                     {
                         app.set_error(Some(error));
                     }
@@ -342,5 +359,8 @@ mod tests {
 
         let midi = tap_record_pill_label(Some("TD-17"));
         assert!(midi.contains("TD-17") && midi.contains("MIDI"), "expected MIDI port in {midi}");
+
+        let long_midi = tap_record_pill_label(Some("USB MIDI Interface Port With A Very Long Driver Name"));
+        assert!(long_midi.contains('…') && long_midi.chars().count() < 80, "long port name must truncate cleanly: {long_midi}");
     }
 }
