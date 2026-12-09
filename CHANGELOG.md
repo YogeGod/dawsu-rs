@@ -4,7 +4,21 @@
 
 ## Unreleased
 
-Nothing yet.
+### Added
+- **UX polish (Waves 1–3):** `Focus` and `Studio` workspace toolbar presets, grouped menus and `Kit` menu on the Drum VST3 slot, top-bar Search button (`Ctrl+K`), `+ Stem` and tap-record pills, `Ctrl+G` jump to timestamp, **What plays here?** Inspector summary, Bancho `.osz` upload-size budget bar, 1-click **Mute empty slider ends**, OS drag-and-drop onto Start screen and timeline, and refreshed Quick Start.
+- **File › Export .osz…** with unsaved-changes confirmation.
+- **Drum kit rebuild & Sample Editor:** Live Cradle/GGD state parser and interactive **Rebuild from instrument** checklist modal, **Make hitsound pack** from a Drum VST3 kit with a two-pane Sample Editor (per-instrument gain, trim/fades, normalization, non-blocking preview), and customizable **Drum sound defaults**.
+- **Shared Base upgrades:** Background scan cache, Reference Guide overlay, and Sets-merged timeline markers.
+- **Single-plugin VST3 picker & remembered instruments:** Pick and scan one `.vst3` file directly, remember Keysounds VST3 instruments and state across reopen, and offer the last used instrument on empty tracks.
+
+### Changed
+- **60 Hz UI responsiveness:** Cached Media Pool queries and direct native scene snapshots eliminate per-frame sorting and disk reads on play/pause.
+- **Mixer usability:** Typed volume entry, `Shift+click` to reset to `0 dB`, scrollable FX menus, and adaptive spectrum sizing.
+- **Drum VST3 routing & Generate:** Drum VST3 rows route directly onto standard osu! hitsound lanes and name bounced files accordingly; `Generate hitsound difficulty` copies saved hitsounds cleanly without unnecessary mix files.
+
+### Fixed
+- **VST3 UI deadlock & offline bounce:** Eliminated the Windows cross-process window-owner deadlock (`SHOW`/`HIDE` 15 s timeout), enforced `kOffline` processing mode with peak-relative tail trim for offline renders, synchronized latency/tail reads, and sanitized non-finite bypass audio.
+- **Safety & reliability:** Guarded non-ASCII skin parsing and `HitCirclePrefix` path traversal, fixed `Ctrl+V` pasting when the system clipboard holds an image, fixed `Skin sounds only` with Drum VST3 lanes, and enabled Inspector sample replacement for drum lanes.
 
 ## 1.8.0-alpha.2 (2026-12-08)
 
