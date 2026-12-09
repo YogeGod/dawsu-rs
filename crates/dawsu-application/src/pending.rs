@@ -6,8 +6,7 @@
 
 use dawsu_foundation::SampleIdentity;
 use dawsu_foundation::{digest::sha256_hex, safe_write};
-use dawsu_hitsounding::rules::read_sample_file_name;
-use dawsu_hitsounding::rules::{Answer, Plays, Sample, answer};
+use dawsu_hitsounding::rules::{Plays, Sample, object_samples, played_beatmap_files, read_sample_file_name};
 use dawsu_hitsounding::{Hitsounds, LaneSource};
 use dawsu_osu_format::{OsuFile, list_folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -238,30 +237,12 @@ pub(crate) struct PendingSample {
 
 /// Every sample of every object of `file`, in lazer's order.
 fn samples(file: &OsuFile, folder: &[String]) -> Vec<Sample> {
-    let Answer::Objects(objects) = answer(file, folder) else { return Vec::new() };
-    let mut out = Vec::new();
-    for object in objects {
-        out.extend(object.samples);
-        if let Some(slider) = object.slider {
-            for part in slider.parts {
-                out.extend(part.samples);
-            }
-            out.extend(slider.tail_samples.into_iter().chain(slider.sliding_samples));
-            out.push(slider.whistle_sample);
-        }
-    }
-    out
+    object_samples(file, folder)
 }
 
 /// The folder files the samples of `file` play.
 pub(crate) fn played_names(file: &OsuFile, folder: &[String]) -> BTreeSet<String> {
-    plays(file, folder)
-        .into_iter()
-        .filter_map(|plays| match plays {
-            Plays::BeatmapFile(name) => Some(name),
-            Plays::Skin { .. } => None,
-        })
-        .collect()
+    played_beatmap_files(file, folder)
 }
 
 /// What plays for every sample of every object of `file`, in lazer's order.

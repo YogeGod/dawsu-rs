@@ -29,16 +29,18 @@ pub fn query_media_pool(entries: &[MediaSampleEntry], query: &MediaQuery, finger
 
     let mut rows: Vec<MediaQueryRow> = matching_media_entries(entries, query, now_ms)
         .filter_map(|(idx, entry)| {
-            let tag = fingerprints
-                .and_then(|fp| fp.entry(&entry.rel_path))
-                .map(|f| f.tag.clone())
-                .unwrap_or_else(|| classify_sample_tag(&entry.rel_path, None).to_owned());
-
-            if let Some(wanted) = tag_wanted
-                && !tag.eq_ignore_ascii_case(wanted)
-            {
-                return None;
-            }
+            let tag = if let Some(wanted) = tag_wanted {
+                let resolved = fingerprints
+                    .and_then(|fp| fp.entry(&entry.rel_path))
+                    .map(|f| f.tag.clone())
+                    .unwrap_or_else(|| classify_sample_tag(&entry.rel_path, None).to_owned());
+                if !resolved.eq_ignore_ascii_case(wanted) {
+                    return None;
+                }
+                resolved
+            } else {
+                String::new()
+            };
 
             let similarity = if let Some(anchor_rel) = anchor { fingerprints?.similarity_between(anchor_rel, &entry.rel_path) } else { None };
             if anchor.is_some() && similarity.is_none() {
@@ -181,5 +183,17 @@ mod tests {
         let elapsed = t0.elapsed();
         assert_eq!(res.total_matched, 500);
         assert!(elapsed.as_millis() < 25, "4000-entry query took {:?}", elapsed);
+    }
+
+    #[test]
+    fn skips_tag_classification_when_no_tag_filter_active() {
+        let entries = [sample("drums/snare_tight.wav", 48_000, Some(24), 2, 300.0, 100_000, 0, AudioCodec::Wav)];
+        let plain = query_media_pool(&entries, &MediaQuery::default(), None, 0);
+        assert_eq!(plain.total_matched, 1);
+        assert!(plain.rows[0].tag.is_empty(), "must skip tag classification/allocation when query.tag is None");
+
+        let tagged = query_media_pool(&entries, &MediaQuery { tag: Some("Snare".into()), ..Default::default() }, None, 0);
+        assert_eq!(tagged.total_matched, 1);
+        assert_eq!(tagged.rows[0].tag, "Snare");
     }
 }

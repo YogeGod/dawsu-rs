@@ -95,10 +95,11 @@ if (-not (Test-Path $AppExe)) {
 
 # Locate optional VST3 sidecar host next to target binary or in native/vst3-host build dirs.
 $Vst3HostCandidates = @(
+    (Join-Path $TargetDir "$Profile\dawsu_vst3_host.exe"),
     (Join-Path $RepoRoot "target\$Profile\dawsu_vst3_host.exe"),
     (Join-Path $RepoRoot "native\vst3-host\build\Release\dawsu_vst3_host.exe"),
     (Join-Path $RepoRoot "native\vst3-host\build\dawsu_vst3_host.exe")
-)
+) | Select-Object -Unique
 $Vst3HostExe = $Vst3HostCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
 
 # Prepare clean staging directory

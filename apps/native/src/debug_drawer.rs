@@ -12,8 +12,8 @@ pub struct DebugDrawer {
     was_focused: Option<bool>,
 }
 
-/// Captures the Win32 main-window `HWND` from `eframe::CreationContext` so floating VST3
-/// plugin editors are owner-parented via `GWLP_HWNDPARENT` (`FIX-10`).
+/// Retained startup hook for the Win32 main-window `HWND` (`set_owner_hwnd` is a no-op because
+/// cross-process `GWLP_HWNDPARENT` links Win32 input queues and deadlocks synchronous commands).
 #[cfg(target_os = "windows")]
 pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};

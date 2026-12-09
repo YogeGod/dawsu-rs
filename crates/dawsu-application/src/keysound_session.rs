@@ -405,10 +405,7 @@ pub(crate) fn commit_staged_keysounds(app: &mut Application, stage: StagedKeysou
     };
     guard.keep();
     if let Some(doc) = app.document.as_mut() {
-        if !doc.difficulties.iter().any(|p| p == &out_path) {
-            doc.difficulties.push(out_path.clone());
-            doc.difficulties.sort();
-        }
+        doc.add_difficulty(out_path.clone());
         if !written_names.is_empty() {
             doc.files.extend(written_names);
             doc.files.sort();
@@ -1164,10 +1161,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             };
             guard.keep();
             if let Some(doc) = app.document.as_mut() {
-                if !doc.difficulties.iter().any(|p| p == &out_path) {
-                    doc.difficulties.push(out_path.clone());
-                    doc.difficulties.sort();
-                }
+                doc.add_difficulty(out_path.clone());
                 if !written_names.is_empty() {
                     doc.files.extend(written_names);
                     doc.files.sort();

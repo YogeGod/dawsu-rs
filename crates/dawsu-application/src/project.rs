@@ -1,11 +1,9 @@
 use dawsu_editor::tempo::SnapMode;
-use dawsu_foundation::{CustomIndex, SampleIdentity, SampleSet};
+use dawsu_foundation::{SampleIdentity, SampleSet};
 use dawsu_foundation::{
     digest::sha256_hex,
     safe_write::{self, BackupPolicy, WriteOutcome},
 };
-use dawsu_hitsounding::rules::read_sample_file_name;
-use dawsu_osu_format::check_map_path;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{
@@ -276,27 +274,11 @@ impl LaneLayout {
 }
 
 pub fn lane_key(lane: &SampleIdentity) -> String {
-    match lane {
-        SampleIdentity::File(name) => format!("File|{name}"),
-        SampleIdentity::Standard { index, .. } if index.get() == 0 => {
-            format!("Skin|{}", super::lane_name(lane))
-        }
-        _ => format!("Standard|{}.wav", super::lane_name(lane)),
-    }
+    dawsu_hitsounding::rules::project_lane_key(lane)
 }
 
 pub(crate) fn lane_identity(key: &str) -> Option<SampleIdentity> {
-    let (kind, name) = key.split_once('|')?;
-    match kind {
-        "Skin" => match read_sample_file_name(&format!("{name}.wav"))? {
-            SampleIdentity::Standard { set, sound, .. } => Some(SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) }),
-            _ => None,
-        },
-        "BeatmapFile" if check_map_path(name).is_ok() => Some(read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.into()))),
-        "File" if check_map_path(name).is_ok() => Some(SampleIdentity::File(name.into())),
-        "Standard" if check_map_path(name).is_ok() => read_sample_file_name(name),
-        _ => None,
-    }
+    dawsu_hitsounding::rules::lane_identity(key)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

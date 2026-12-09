@@ -1,7 +1,13 @@
-//! Output encoding and isolated Hitsound-only folder export.
+//! Output encoding, offline mixdown, index allocation, `.osu` diffing, read-back verification,
+//! and isolated Hitsound-only folder export.
 
 mod hitsound_only;
+pub mod mix_index;
+pub mod mixdown;
+pub mod osu_diff;
+pub mod verify;
 mod vorbis;
 
 pub use hitsound_only::{HitsoundOnlyExportResult, write_hitsound_only_directory};
+pub use mixdown::MixFormat;
 pub use vorbis::{encode_mix_ogg, encode_vorbis_ogg};

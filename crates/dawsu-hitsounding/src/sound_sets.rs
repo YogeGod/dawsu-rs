@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeSet, HashSet};
 use std::fmt;
 
+/// The member id of the moment's own hitnormal that an additions-only set moved to its index (D6b).
+pub const MOMENT_HITNORMAL: &str = "moment-hitnormal";
+
 /// A sound set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SoundSet {

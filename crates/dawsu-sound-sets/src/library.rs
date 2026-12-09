@@ -1,8 +1,11 @@
 //! The hitsound library's "Sound sets" folder: reading set files, the index of what they hold,
 //! the library list, where a picked set is copied, library file names and new set ids.
 
+use crate::snapshot::SnapshotEntry;
 use dawsu_foundation::{digest::sha256_hex, safe_write};
-use dawsu_hitsounding::sound_sets::{SoundSet, read_dawsuset};
+use dawsu_hitsounding::Hitsounds;
+use dawsu_hitsounding::sound_sets::{SoundSet, SoundSetPlacement, read_dawsuset};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The folder in the hitsound library that holds sound set files.
@@ -428,6 +431,103 @@ pub fn look_up(library: Option<&Path>, ids: &[String]) -> Vec<(String, InLibrary
         .collect()
 }
 
+/// Resolves the one library `.dawsuset` file matching `id`, refusing while the library index is
+/// still scanning, when missing, or when duplicate files hold the same id (M10).
+pub fn resolve_library_set_path(library: &Path, id: &str) -> Result<PathBuf, String> {
+    let (listed, _, reading) = library_listing(library);
+    if reading {
+        return Err(READING_TRY_AGAIN.into());
+    }
+    let found: Vec<_> = listed.into_iter().filter(|(_, set)| set.id == id).collect();
+    match found.as_slice() {
+        [] => Err("That sound set is no longer in the library.".into()),
+        [(path, _)] => Ok(path.clone()),
+        [(_, set), ..] => Err(duplicate_refusal(found.len(), &set.name)),
+    }
+}
+
+/// Reads the current library version of `set_id` and its file SHA-256 digest, or returns why its
+/// placements are frozen.
+pub fn read_library_version(library: Option<&Path>, set_id: &str) -> Result<(SoundSet, String), String> {
+    match look_up(library, &[set_id.to_string()]).pop().map(|(_, s)| s) {
+        Some(InLibrary::Found { path, .. }) => {
+            let (bytes, set) = read_set_file(&path)?;
+            Ok((set, sha256_hex(&bytes)))
+        }
+        Some(InLibrary::Unsure(why)) => Err(why),
+        _ => Err("Not in library".into()),
+    }
+}
+
+/// Builds the Sound set placement dialog's view of one placement from the library index.
+pub fn build_placement_view(library: Option<&Path>, placement: &SoundSetPlacement, edited: usize, sounds: usize) -> PlacementView {
+    let state = look_up(library, std::slice::from_ref(&placement.set_id)).pop().map(|(_, s)| s);
+    let (name, frozen, newer) = match state {
+        Some(InLibrary::Found { name, digest, .. }) if digest == placement.set_digest => (Some(name), None, false),
+        Some(InLibrary::Found { name, .. }) => (Some(name), Some("The library has another version of this set.".to_string()), true),
+        Some(InLibrary::Unsure(why)) => (None, Some(why), false),
+        _ => (None, Some("Not in library".to_string()), false),
+    };
+    PlacementView { id: placement.id, set_id: placement.set_id.clone(), name, edited, sounds, gain: placement.gain, frozen, newer }
+}
+
+/// Result of checking placed sound sets against the library index for open-time update prompts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PromptCheck {
+    /// Library files are still being indexed in the background; retry on a later poll.
+    StillReading,
+    /// Check finished with zero or more update prompts to show.
+    Ready(Vec<SetUpdatePrompt>),
+}
+
+/// Evaluates open-time update prompts (M9) for `hits`. `load_entries` is invoked lazily only after
+/// the library scan has finished and at least one placed set has an unaccepted newer version, so
+/// 60 Hz polling never reads snapshot JSON from disk while the library is still scanning.
+pub fn compute_update_prompts(
+    library: Option<&Path>,
+    hits: &Hitsounds,
+    accepted: Option<&BTreeMap<String, String>>,
+    load_entries: impl FnOnce() -> Vec<SnapshotEntry>,
+) -> PromptCheck {
+    let ids = crate::links::placed_set_ids(hits);
+    if ids.is_empty() {
+        return PromptCheck::Ready(Vec::new());
+    }
+    let found = look_up(library, &ids);
+    if found.iter().any(|(_, state)| matches!(state, InLibrary::Unsure(why) if why == READING)) {
+        return PromptCheck::StillReading;
+    }
+    let mut candidates = Vec::new();
+    for (id, state) in found {
+        let InLibrary::Found { name, digest, audio, .. } = state else { continue };
+        if accepted.is_some_and(|a| a.get(&id) == Some(&digest)) {
+            continue;
+        }
+        let placements: Vec<_> = hits
+            .placements()
+            .iter()
+            .filter(|p| p.set_id == id && hits.is_placement_live(p) && p.set_digest != digest && p.accepted_digest.as_deref() != Some(digest.as_str()))
+            .collect();
+        if !placements.is_empty() {
+            candidates.push((id, name, digest, audio, placements));
+        }
+    }
+    if candidates.is_empty() {
+        return PromptCheck::Ready(Vec::new());
+    }
+    let entries = load_entries();
+    let prompts = candidates
+        .into_iter()
+        .map(|(id, name, digest, audio, placements)| {
+            let new_files = !entries.iter().any(|e| e.done && e.set_id == id && e.audio == audio);
+            let edited_keep_files =
+                if new_files { placements.iter().map(|p| p.applied.iter().filter(|a| hits.is_member_edited(p, a)).count()).sum() } else { 0 };
+            SetUpdatePrompt { set_id: id, name, digest, placements: placements.len(), edited_keep_files }
+        })
+        .collect();
+    PromptCheck::Ready(prompts)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -496,5 +596,62 @@ mod tests {
         assert!(stamp_of(error(), 10).is_some(), "a stamp the index can match");
         assert_eq!(stamp_of(error(), 10), stamp_of(error(), 10));
         assert_ne!(stamp_of(error(), 10), stamp_of(Ok(std::time::UNIX_EPOCH), 10));
+    }
+
+    #[test]
+    fn compute_update_prompts_skips_snapshot_load_while_scanning_or_up_to_date() {
+        let scratch = Scratch::new("prompt-lazy-load");
+        let library = scratch.path("lib");
+        let folder = library.join(LIBRARY_FOLDER);
+        std::fs::create_dir_all(&folder).unwrap();
+        let text = set_text("Kick", &[("drum-hitnormal.wav", 100)]);
+        let set_path = folder.join("Kick.dawsuset");
+        std::fs::write(&set_path, &text).unwrap();
+        let current_digest = sha256_hex(text.as_bytes());
+
+        let osu = dawsu_osu_format::OsuFile::read(
+            b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n".to_vec(),
+        )
+        .file;
+        let dawsu_hitsounding::Decompiled::Done(mut hits) = dawsu_hitsounding::decompile(&osu, &[], &|| false, &mut |_, _| {}) else {
+            panic!("decompile");
+        };
+        let lane = dawsu_foundation::SampleIdentity::Standard {
+            set: dawsu_foundation::SampleSet::Drum,
+            sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Normal),
+            index: dawsu_foundation::CustomIndex::new(2),
+        };
+        hits.place_sound_set(dawsu_hitsounding::MomentId(0), SET_ID, "old-digest", 100, &[("m1".into(), lane.clone(), 60)]);
+
+        // First call before background index finishes: returns StillReading without calling load_entries.
+        let mut calls = 0usize;
+        let check = compute_update_prompts(Some(&library), &hits, None, || {
+            calls += 1;
+            Vec::new()
+        });
+        assert_eq!(check, PromptCheck::StillReading);
+        assert_eq!(calls, 0, "must not read snapshot record while library scan is in flight");
+
+        // Index the file directly so the check completes.
+        index_written(&set_path, text.as_bytes());
+        let mut accepted = BTreeMap::new();
+        accepted.insert(SET_ID.to_string(), current_digest.clone());
+        let check = compute_update_prompts(Some(&library), &hits, Some(&accepted), || {
+            calls += 1;
+            Vec::new()
+        });
+        assert_eq!(check, PromptCheck::Ready(Vec::new()));
+        assert_eq!(calls, 0, "must not read snapshot record when newer digest was already accepted");
+
+        // Without acceptance, load_entries runs exactly once and yields one prompt.
+        let check = compute_update_prompts(Some(&library), &hits, None, || {
+            calls += 1;
+            Vec::new()
+        });
+        assert_eq!(calls, 1);
+        let PromptCheck::Ready(prompts) = check else { panic!("expected Ready") };
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].set_id, SET_ID);
+        assert_eq!(prompts[0].digest, current_digest);
     }
 }

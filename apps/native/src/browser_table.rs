@@ -5,26 +5,28 @@
 //! never drops at scroll edges, and `SampleDrag` drag-and-drop onto timeline lanes.
 
 use crate::browser::SampleDrag;
-use dawsu_application::media_pool::AudioCodec;
-use dawsu_application::media_pool_query::{MediaQuery, SortColumn, SortDirection, top_folder};
+use dawsu_application::media_pool::{AudioCodec, MediaSampleEntry};
+use dawsu_application::media_pool_query::{MediaQuery, MediaQueryRow, SortColumn, SortDirection, top_folder};
 use eframe::egui::{self, CornerRadius, FontId, RichText, Sense, Stroke};
+use std::path::Path;
 
 pub const ROW_HEIGHT: f32 = 28.0;
 const LENGTH_COL_W: f32 = 44.0;
 /// The Folder column (P2-02 S4): the sample's top folder under the library.
 const FOLDER_COL_W: f32 = 84.0;
 
-pub struct TableRow<'a> {
-    pub key: &'a str,
-    pub name: &'a str,
-    pub duration_ms: f64,
-    pub sample_rate: u32,
-    pub bit_depth: Option<u16>,
-    pub channels: u16,
-    pub codec: AudioCodec,
-    pub lane_row: Option<usize>,
-    pub drag: SampleDrag,
-    pub similarity: Option<f32>,
+#[derive(Clone, Copy)]
+pub struct DragContext<'a> {
+    pub is_external: bool,
+    pub root: Option<&'a Path>,
+}
+
+struct TableRow<'a> {
+    key: &'a str,
+    name: &'a str,
+    duration_ms: f64,
+    codec: AudioCodec,
+    similarity: Option<f32>,
 }
 
 pub enum TableEvent {
@@ -36,6 +38,7 @@ pub enum TableEvent {
 
 pub struct TableState<'a> {
     pub selected_key: Option<&'a str>,
+    pub drag_ctx: DragContext<'a>,
     pub focus_next: &'a mut Option<String>,
     pub scroll_to_row: &'a mut Option<usize>,
     pub scroll_offset_y: &'a mut f32,
@@ -56,7 +59,14 @@ pub fn format_compact_duration(ms: f64) -> String {
 }
 
 /// Renders sticky `Name | Folder | Length` column headers + virtualized result rows.
-pub fn show(ui: &mut egui::Ui, rows: &[TableRow<'_>], query: &mut MediaQuery, max_height: f32, state: TableState<'_>) -> Option<TableEvent> {
+pub fn show(
+    ui: &mut egui::Ui,
+    entries: &[MediaSampleEntry],
+    rows: &[MediaQueryRow],
+    query: &mut MediaQuery,
+    max_height: f32,
+    state: TableState<'_>,
+) -> Option<TableEvent> {
     let p = crate::theme::palette();
     let table_id = ui.scope_id();
     let mut event = None;
@@ -107,11 +117,24 @@ pub fn show(ui: &mut egui::Ui, rows: &[TableRow<'_>], query: &mut MediaQuery, ma
             ui.spacing_mut().item_spacing.y = 0.0;
             scroll.show_rows(ui, ROW_HEIGHT, rows.len(), |ui, row_range| {
                 for idx in row_range {
-                    let item = &rows[idx];
+                    let row = &rows[idx];
+                    let entry = &entries[row.entry_index];
+                    let item = TableRow {
+                        key: &entry.rel_path,
+                        name: &entry.file_name,
+                        duration_ms: entry.duration_ms,
+                        codec: entry.codec,
+                        similarity: row.similarity,
+                    };
                     let selected = state.selected_key == Some(item.key);
                     let want_focus = state.focus_next.as_deref() == Some(item.key);
-                    let resp = sample_table_row(ui, table_id, item, name_w, selected);
-                    resp.dnd_set_drag_payload(item.drag.clone());
+                    let resp = sample_table_row(ui, table_id, &item, name_w, selected);
+                    let drag = SampleDrag {
+                        path: entry.rel_path.clone(),
+                        library: state.drag_ctx.is_external,
+                        root: state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten(),
+                    };
+                    resp.dnd_set_drag_payload(drag);
                     if resp.dragged()
                         && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
                     {
@@ -165,16 +188,18 @@ pub fn show(ui: &mut egui::Ui, rows: &[TableRow<'_>], query: &mut MediaQuery, ma
                 event = Some(TableEvent::TogglePlay);
             } else if down_hit && at + 1 < rows.len() {
                 let next = at + 1;
-                let next_id = row_id(table_id, rows[next].key);
+                let next_key = entries[rows[next].entry_index].rel_path.as_str();
+                let next_id = row_id(table_id, next_key);
                 ui.memory_mut(|m| m.request_focus(next_id));
-                *state.focus_next = Some(rows[next].key.to_string());
+                *state.focus_next = Some(next_key.to_string());
                 *state.scroll_to_row = Some(next);
                 event = Some(TableEvent::MoveFocus(next));
             } else if up_hit && at > 0 {
                 let prev = at - 1;
-                let prev_id = row_id(table_id, rows[prev].key);
+                let prev_key = entries[rows[prev].entry_index].rel_path.as_str();
+                let prev_id = row_id(table_id, prev_key);
                 ui.memory_mut(|m| m.request_focus(prev_id));
-                *state.focus_next = Some(rows[prev].key.to_string());
+                *state.focus_next = Some(prev_key.to_string());
                 *state.scroll_to_row = Some(prev);
                 event = Some(TableEvent::MoveFocus(prev));
             }

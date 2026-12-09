@@ -2,7 +2,12 @@
 //! something, and small placement helpers.
 
 use dawsu_foundation::{SampleIdentity, digest::sha256_hex};
+use dawsu_hitsounding::rules::{MINIMUM_PLAYED_VOLUME, lane_identity, project_lane_key};
+use dawsu_hitsounding::sound_sets::{Applied, SoundSetPlacement};
+use dawsu_hitsounding::{Hitsounds, Moment, MomentId};
+use dawsu_osu_format::{LineId, OsuFile};
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 
 // ---------------------------------------------------------------- the links in the project
 
@@ -85,6 +90,20 @@ impl Links {
         self.pending = None;
         self.before = None;
     }
+
+    /// Notes that the mapper chose Keep for `set_id` at `digest` on every stored link record.
+    pub fn accept_version(&mut self, set_id: &str, digest: &str) {
+        for record in self.current.iter_mut().chain(self.pending.iter_mut()) {
+            accept_placement_records(&mut record.placements, set_id, digest);
+        }
+    }
+}
+
+/// Marks every placement record of `set_id` as accepting library version `digest`.
+pub fn accept_placement_records(records: &mut [PlacementRecord], set_id: &str, digest: &str) {
+    for r in records.iter_mut().filter(|r| r.set_id == set_id) {
+        r.accepted_digest = Some(digest.to_string());
+    }
 }
 
 impl LinkRecord {
@@ -130,4 +149,195 @@ pub fn is_hitnormal(lane: &SampleIdentity) -> bool {
 pub fn clock(ms: f64) -> String {
     let rounded = ms.round().max(0.0) as u64;
     format!("{:02}:{:02}.{:03}", rounded / 60_000, rounded % 60_000 / 1000, rounded % 1000)
+}
+
+/// Sorted, deduplicated set ids that have at least one live placement in `hits`.
+pub fn placed_set_ids(hits: &Hitsounds) -> Vec<String> {
+    let mut ids: Vec<String> = hits.placements().iter().filter(|p| hits.is_placement_live(p)).map(|p| p.set_id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    ids
+}
+
+/// Validates a sound-set placement volume percentage (5–100%).
+pub fn validate_placement_gain(gain: i32) -> Result<(), String> {
+    if gain < MINIMUM_PLAYED_VOLUME {
+        return Err(format!("Volume must be at least {MINIMUM_PLAYED_VOLUME}%."));
+    }
+    if gain > 100 {
+        return Err("Volume can be at most 100%.".into());
+    }
+    Ok(())
+}
+
+/// The record of `drawn`'s placements for `out`, the file this Save writes from `base`. In HS mode
+/// a moment with no object is bound to the circle its group became (`circles`, by group time).
+pub fn build_links(
+    drawn: &Hitsounds,
+    base: &OsuFile,
+    out: &OsuFile,
+    circles: &BTreeMap<i64, LineId>,
+    hs: bool,
+    kept: &[PlacementRecord],
+    accepted: &BTreeMap<String, String>,
+) -> LinkRecord {
+    let ordinals: HashMap<_, _> = out.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
+    let placements = drawn
+        .placements()
+        .iter()
+        .filter(|p| placement_is_live(drawn, p))
+        .map(|p| {
+            let moment = drawn.moment(p.moment);
+            let bound = location(moment.place())
+                .or_else(|| if hs { circles.get(&dawsu_hitsounding::hs::hs_group_time(base, moment.time())).map(|line| (*line, None)) } else { None })
+                .and_then(|(line, node)| Some((*ordinals.get(&line)?, node)));
+            PlacementRecord {
+                id: p.id,
+                set_id: p.set_id.clone(),
+                set_digest: p.set_digest.clone(),
+                // Keep this session, unless the placement has since been updated to that version.
+                accepted_digest: accepted.get(&p.set_id).filter(|d| **d != p.set_digest).cloned().or_else(|| p.accepted_digest.clone()),
+                gain: p.gain,
+                object: bound.map(|b| b.0),
+                node: bound.and_then(|b| b.1),
+                time_bits: moment.time().ms().to_bits(),
+                applied: p
+                    .applied
+                    .iter()
+                    .map(|a| AppliedRecord { member_id: a.member_id.clone(), lane: project_lane_key(&a.lane), volume: a.volume, added: a.added })
+                    .collect(),
+            }
+        })
+        .chain(kept.iter().cloned())
+        .collect();
+    LinkRecord { map_digest: sha256_hex(&out.to_bytes()), placements }
+}
+
+/// Outcome of matching saved project links against a reopened difficulty.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RestoredLinks {
+    /// Restored placements to apply when the map digest matched; `None` when the file changed
+    /// outside dawsu! so the caller leaves existing placements untouched.
+    pub placements: Option<Vec<SoundSetPlacement>>,
+    /// Placements that could not be restored and stay kept in the project for future Saves (M3).
+    pub kept: Vec<PlacementRecord>,
+    /// User-facing warning when the map changed externally or some links could not be restored.
+    pub warning: Option<String>,
+}
+
+/// Matches the project's saved link record against `file` and `hits` without mutating editor state.
+pub fn restore_links(file: &OsuFile, hits: &Hitsounds, links: &Links) -> RestoredLinks {
+    let digest = sha256_hex(file.original_bytes());
+    let Some(record) = links.for_digest(&digest) else {
+        let kept = links.current.as_ref().or(links.pending.as_ref()).map(|r| r.placements.clone()).unwrap_or_default();
+        let warning = (!kept.is_empty()).then(|| {
+            "The difficulty changed outside dawsu!, so its sound set links were not restored. The hits stay; the project keeps the links.".to_string()
+        });
+        return RestoredLinks { placements: None, kept, warning };
+    };
+    let objects = file.hit_objects();
+    let mut restored: Vec<SoundSetPlacement> = Vec::new();
+    let mut kept = Vec::new();
+    let mut missing = Vec::new();
+    for saved in &record.placements {
+        let time = f64::from_bits(saved.time_bits);
+        let applied = saved
+            .applied
+            .iter()
+            .map(|a| Some(Applied { member_id: a.member_id.clone(), lane: lane_identity(&a.lane)?, volume: a.volume, added: a.added }))
+            .collect::<Option<Vec<_>>>();
+        let holds = |m: &Moment, applied: &[Applied]| {
+            let mut added = applied.iter().filter(|a| a.added).peekable();
+            added.peek().is_none() || added.any(|a| m.has_hit(&a.lane))
+        };
+        let found = applied.and_then(|applied| {
+            let moment = match saved.object {
+                Some(ordinal) => {
+                    let line = objects.get(ordinal)?.line();
+                    // A kept record's ordinal may name another object now, so the time must match too.
+                    hits.moments()
+                        .iter()
+                        .position(|m| location(m.place()) == Some((line, saved.node)) && (m.time().ms() - time).abs() < 1.0 && holds(m, &applied))
+                }
+                None => hits
+                    .moments()
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| (m.time().ms() - time).abs() < 1.0 && holds(m, &applied))
+                    .min_by(|(_, a), (_, b)| (a.time().ms() - time).abs().total_cmp(&(b.time().ms() - time).abs()))
+                    .map(|(i, _)| i),
+            }?;
+            // Records kept from an earlier open may share an id with a newer placement.
+            let id = if restored.iter().any(|p| p.id == saved.id) { restored.iter().map(|p| p.id).max().unwrap_or(0) + 1 } else { saved.id };
+            Some(SoundSetPlacement {
+                id,
+                set_id: saved.set_id.clone(),
+                set_digest: saved.set_digest.clone(),
+                accepted_digest: saved.accepted_digest.clone(),
+                moment: MomentId(moment),
+                gain: saved.gain,
+                applied,
+            })
+        });
+        match found {
+            Some(placement) => restored.push(placement),
+            None => {
+                missing.push(clock(time));
+                kept.push(saved.clone());
+            }
+        }
+    }
+    let warning = (!missing.is_empty())
+        .then(|| format!("Link not restored for the sound set placed at {}: its hits changed. The hits stay; the project keeps the link.", missing.join(", ")));
+    RestoredLinks { placements: Some(restored), kept, warning }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+
+    #[test]
+    fn validate_placement_gain_checks_bounds() {
+        assert!(validate_placement_gain(4).is_err());
+        assert!(validate_placement_gain(5).is_ok());
+        assert!(validate_placement_gain(100).is_ok());
+        assert!(validate_placement_gain(101).is_err());
+    }
+
+    #[test]
+    fn build_and_restore_links_handles_match_and_external_edit_mismatch() {
+        let raw = b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,8,3:0:2:60:\n";
+        let file = OsuFile::read(raw.to_vec()).file;
+        let folder = vec!["drum-hitnormal2.wav".to_string(), "drum-hitclap2.wav".to_string()];
+        let dawsu_hitsounding::Decompiled::Done(mut hits) = dawsu_hitsounding::decompile(&file, &folder, &|| false, &mut |_, _| {}) else {
+            panic!("decompile");
+        };
+        let clap = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(2) };
+        hits.place_sound_set(MomentId(0), "set-1", "digest-1", 100, &[("m1".into(), clap.clone(), 60)]);
+
+        let record = build_links(&hits, &file, &file, &BTreeMap::new(), false, &[], &BTreeMap::new());
+        assert_eq!(record.placements.len(), 1);
+        assert_eq!(record.placements[0].applied[0].lane, "Standard|drum-hitclap2.wav");
+
+        let mut links = Links::default();
+        links.set_current(record);
+        let restored = restore_links(&file, &hits, &links);
+        assert_eq!(restored.placements.as_ref().map(Vec::len), Some(1));
+        assert!(restored.kept.is_empty());
+        assert!(restored.warning.is_none());
+
+        // External edit changes file bytes: placements is None, links stay kept, warning emitted.
+        let mut modified_bytes = raw.to_vec();
+        modified_bytes.extend_from_slice(b"// external\n");
+        let modified = OsuFile::read(modified_bytes).file;
+        let mismatch = restore_links(&modified, &hits, &links);
+        assert!(mismatch.placements.is_none());
+        assert_eq!(mismatch.kept.len(), 1);
+        assert!(mismatch.warning.as_deref().is_some_and(|w| w.contains("changed outside dawsu!")));
+
+        // Accepting a version updates both current and pending records.
+        links.accept_version("set-1", "digest-2");
+        assert_eq!(links.current.as_ref().unwrap().placements[0].accepted_digest.as_deref(), Some("digest-2"));
+    }
 }

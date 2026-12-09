@@ -28,7 +28,7 @@ pub(crate) fn cycle_step(position_ms: f64, cycle: Option<(f64, f64)>, ms_per_fra
 impl super::Mixer {
     /// Applies the cycle at the current position (jumping to L when due) and returns
     /// `sub_frames` capped at the next cycle boundary, so the block ends exactly on it.
-    pub(super) fn apply_cycle(&mut self, sub_frames: usize, ms_per_frame: f64) -> usize {
+    pub(crate) fn apply_cycle(&mut self, sub_frames: usize, ms_per_frame: f64) -> usize {
         if !self.playing {
             return sub_frames;
         }

@@ -4,8 +4,7 @@ use super::{Composer, HitKey, destination_at, nearest_moment};
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
 use dawsu_hitsounding::MomentId;
 
-/// The member id of the moment's own hitnormal that an additions-only set moved to its index (D6b).
-pub const MOMENT_HITNORMAL: &str = "moment-hitnormal";
+pub use dawsu_hitsounding::sound_sets::MOMENT_HITNORMAL;
 
 /// What placing a set does to the hitnormal the moment already has (D6, D6b). An object plays one
 /// custom index for its hitnormal and additions, so the moment's own hitnormal can't stay as it is.

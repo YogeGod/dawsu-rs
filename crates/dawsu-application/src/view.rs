@@ -541,192 +541,205 @@ pub fn snapshot_view(app: &Application, include_scene: bool) -> ViewSnapshot {
     snapshot_with_static(app, include_scene, true)
 }
 
+/// Builds only the [`SceneSnapshot`] without allocating the rest of [`ViewSnapshot`].
+pub fn snapshot_scene(app: &Application, include_static: bool) -> Option<SceneSnapshot> {
+    build_scene(app, include_static, include_static, true)
+}
+
+/// Fast native desktop scene projection: includes timing `sections` (used by Keysounds),
+/// uses cached `hs_difficulties` (zero sibling `.osu` disk I/O), and skips unused legacy
+/// `combos`/`gameplay` overlays and the rest of [`ViewSnapshot`].
+pub fn snapshot_native_scene(app: &Application) -> Option<SceneSnapshot> {
+    build_scene(app, true, false, false)
+}
+
 pub use crate::presentation::musical_position_text;
+
+fn build_scene(app: &Application, include_sections: bool, include_overlays: bool, include_hs_gameplay: bool) -> Option<SceneSnapshot> {
+    let document = app.document();
+    document.map(|d| {
+        let c = &d.composer;
+        let model = c.hitsounds();
+        let row_by_lane: std::collections::HashMap<_, _> = c.lanes.iter().enumerate().map(|(row, lane)| (lane, row)).collect();
+        let mut hit_counts = std::collections::HashMap::new();
+        for lane in model.moments().iter().flat_map(|moment| moment.hits()) {
+            *hit_counts.entry(lane).or_insert(0) += 1;
+        }
+        let (lane_order, backing_slots) = lane_header_rows(d, &|lane| hit_counts.contains_key(lane));
+        let lanes = c
+            .lanes
+            .iter()
+            .enumerate()
+            .map(|(row, lane)| {
+                let slot = backing_slots.get(&row).copied().unwrap_or(lane);
+                let (family, index, group) = match slot {
+                    SampleIdentity::Standard { set, sound, index } => {
+                        let family = lane_name(&SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
+                        (Some(family), Some(index.get()), Some(sample_set_name(*set)))
+                    }
+                    SampleIdentity::File(_) => (None, None, None),
+                };
+                let sample = model.lane(lane).and_then(|lane| match &lane.source {
+                    LaneSource::File(name) => Some(name.clone()),
+                    LaneSource::Skin => None,
+                });
+                let hit_count = hit_counts.get(lane).copied().unwrap_or(0);
+                let read_only = matches!(slot, SampleIdentity::Standard { sound: Sound::Slider(_), .. });
+                let protected = c.protect_normals
+                    && hit_count > 0
+                    && matches!(slot, SampleIdentity::Standard { sound: Sound::Hit(dawsu_foundation::Hitsound::Normal), .. });
+                let plays_as = model.lane(lane).map(|m| m.plays_as()).unwrap_or_else(|| lane.clone());
+                let (vst_routed, vst_bypassed) = match app.drum_vst() {
+                    Some(vst) if vst.is_enabled() => {
+                        let has_note = vst.routed_notes().contains_key(lane);
+                        let bypassed = has_note && vst.is_lane_vst_muted(lane);
+                        (Some(has_note && !bypassed), Some(bypassed))
+                    }
+                    Some(_) => (Some(false), Some(false)),
+                    None => (None, None),
+                };
+                SceneLane {
+                    can_add_layer: index.is_some(),
+                    can_delete: !read_only && !protected,
+                    can_replace: !matches!(lane, SampleIdentity::Standard { sound: Sound::Slider(_), .. }),
+                    colour_key: crate::lane_layout_key(slot),
+                    family,
+                    fx_key: format!("lane:{}", crate::lane_layout_key(&plays_as)),
+                    gain: f64::from(app.lane_gain(&plays_as)),
+                    group,
+                    hit_count,
+                    index,
+                    key: scene_lane_key(slot),
+                    muted: app.is_muted(lane),
+                    name: lane_name(slot),
+                    sample,
+                    solo: app.is_solo(lane),
+                    source_key: scene_lane_key(lane),
+                    vst_bypassed,
+                    vst_routed,
+                }
+            })
+            .collect::<Vec<_>>();
+        let has_selected = !c.selected.items().is_empty();
+        let selected: std::collections::HashSet<_> =
+            if has_selected { c.selected.items().iter().map(|key| (key.moment, &key.lane)).collect() } else { std::collections::HashSet::new() };
+        let has_listen_muted = !c.listen_muted.is_empty();
+        let listen_muted: std::collections::HashSet<_> =
+            if has_listen_muted { c.listen_muted.iter().map(|key| (key.moment, &key.lane)).collect() } else { std::collections::HashSet::new() };
+        let source_moments = c.hitsounds().moments();
+        let mut moment_entries = Vec::with_capacity(source_moments.len());
+        let mut hit_entries = Vec::with_capacity(source_moments.len());
+        for (i, moment) in source_moments.iter().enumerate() {
+            let hits_start = hit_entries.len();
+            let moment_vol = moment.reference_volume();
+            for lane in moment.hits() {
+                let Some(&row) = row_by_lane.get(lane) else { continue };
+                let is_selected = has_selected && selected.contains(&(i, lane));
+                let muted = has_listen_muted && listen_muted.contains(&(i, lane));
+                let gain = moment.hit_volume(lane);
+                hit_entries.push(SceneHit {
+                    row,
+                    selected: is_selected,
+                    muted,
+                    gain: (gain != moment_vol).then_some(gain),
+                    color: moment.hit_color(lane).and_then(dawsu_hitsounding::colors::parse_hex_rgb),
+                });
+            }
+            moment_entries.push(SceneMomentEntry {
+                time: moment.time().ms(),
+                volume: moment.reference_volume(),
+                on_object: moment.place() != Place::NoObject,
+                hits_start,
+                hits_end: hit_entries.len(),
+            });
+        }
+        moment_entries.sort_by(|a, b| a.time.total_cmp(&b.time));
+        let moments = SceneMoments { moments: moment_entries, hits: hit_entries };
+        let sections = include_sections.then(|| c.tempo.sections().iter().map(|s| (s.start.ms(), s.beat_length_ms, s.beats_per_bar)).collect::<Vec<_>>());
+        let ramp_preview = match c.preview {
+            ToolPreview::RampLine { from, to, shape } => {
+                let (from, to) = if from.0 > to.0 { (to, from) } else { (from, to) };
+                Some(
+                    (0..=16)
+                        .map(|sample| {
+                            let fraction = sample as f64 / 16.0;
+                            let time = from.0.ms() + (to.0.ms() - from.0.ms()) * fraction;
+                            (time, ramp_at(shape, fraction, from.1, to.1))
+                        })
+                        .collect::<Vec<_>>(),
+                )
+            }
+            _ => None,
+        };
+        let mut selection = selection::summary(model, selected.iter().copied());
+        if let Some(selection) = selection.as_mut() {
+            selection.playback_summary = selection::moment_playback_for_app(app, model, selected.iter().copied(), &listen_muted);
+            if let Some(index) = d.selected_slider_body_index() {
+                let body = &model.bodies()[index];
+                selection.slider_body = Some(selection::SliderBodySelection {
+                    index,
+                    set: body.set().map(sample_set_name),
+                    start: body.start().ms(),
+                    volume: body.volume(),
+                    whistle: body.whistle(),
+                    whistle_set: body.whistle_set().map_or("auto", sample_set_name),
+                });
+            }
+        }
+        SceneSnapshot {
+            beats: c.spacing.beats(),
+            bookmarks: d.bookmarks().iter().map(|b| SceneBookmark { label: b.label.clone(), time: b.time.ms() }).collect(),
+            combos: include_overlays.then(|| combo_overlay(d)),
+            coverage: d.coverage_summary(),
+            difficulties: d.difficulties.clone(),
+            divisor: c.spacing.divisions(),
+            drum_rows: None,
+            editor_bars: d.editor_bars().iter().map(Into::into).collect(),
+            gameplay: (include_overlays || (include_hs_gameplay && d.hs_mode)).then(|| gameplay_overlay(d)),
+            history: c.history.steps().into_iter().map(str::to_owned).collect(),
+            history_position: c.history.position(),
+            hs: d.hs_mode,
+            hs_difficulties: d.hs_difficulties.clone(),
+            insert_volume: c.insert_volume,
+            lane_layout: d.lane_layout().map(Into::into),
+            lane_order,
+            lane_revision: c.history.version(),
+            lanes,
+            map_title: d.map_title(),
+            moments,
+            orphaned_hits: crate::orphaned_hit_times(model, d.hs_mode),
+            path: d.path.clone(),
+            placement: c.selected_placement(),
+            // The map preview asks for its objects again when this changes (map_preview).
+            preview_key: app.document_generation(),
+            protect: c.protect_normals,
+            ramp_preview,
+            range: c.range.map(|r| [r.from.ms(), r.to.ms()]),
+            repeat_gap: app.requested_edit().filter(|&id| id == "repeat").and_then(|_| c.repeat_gap()),
+            row_height: f64::from(app.row_height()),
+            sections,
+            selection,
+            snap: c.snap_enabled,
+            snap_mode: match c.snap_mode {
+                SnapMode::Grid => "grid",
+                SnapMode::GridRelative => "relative",
+                SnapMode::Objects => "objects",
+            },
+            starter_mode: d.starter_mode.map(crate::HsStarterMode::as_str),
+            time_signatures: d.time_signatures().iter().map(Into::into).collect(),
+            title: d.title.clone(),
+            version: d.version(),
+            view_start: c.view_start,
+            zoom: app.zoom(),
+        }
+    })
+}
 
 pub fn snapshot_with_static(app: &Application, include_scene: bool, include_static: bool) -> ViewSnapshot {
     let document = app.document();
     let position = app.position_ms();
     let musical_position = musical_position_text(app, position);
-    let scene = if include_scene {
-        document.map(|d| {
-            let c = &d.composer;
-            let model = c.hitsounds();
-            let row_by_lane: std::collections::HashMap<_, _> = c.lanes.iter().enumerate().map(|(row, lane)| (lane, row)).collect();
-            let mut hit_counts = std::collections::HashMap::new();
-            for lane in model.moments().iter().flat_map(|moment| moment.hits()) {
-                *hit_counts.entry(lane).or_insert(0) += 1;
-            }
-            let (lane_order, backing_slots) = lane_header_rows(d, &|lane| hit_counts.contains_key(lane));
-            let lanes = c
-                .lanes
-                .iter()
-                .enumerate()
-                .map(|(row, lane)| {
-                    let slot = backing_slots.get(&row).copied().unwrap_or(lane);
-                    let (family, index, group) = match slot {
-                        SampleIdentity::Standard { set, sound, index } => {
-                            let family = lane_name(&SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
-                            (Some(family), Some(index.get()), Some(sample_set_name(*set)))
-                        }
-                        SampleIdentity::File(_) => (None, None, None),
-                    };
-                    let sample = model.lane(lane).and_then(|lane| match &lane.source {
-                        LaneSource::File(name) => Some(name.clone()),
-                        LaneSource::Skin => None,
-                    });
-                    let hit_count = hit_counts.get(lane).copied().unwrap_or(0);
-                    let read_only = matches!(slot, SampleIdentity::Standard { sound: Sound::Slider(_), .. });
-                    let protected = c.protect_normals
-                        && hit_count > 0
-                        && matches!(slot, SampleIdentity::Standard { sound: Sound::Hit(dawsu_foundation::Hitsound::Normal), .. });
-                    let plays_as = model.lane(lane).map(|m| m.plays_as()).unwrap_or_else(|| lane.clone());
-                    let (vst_routed, vst_bypassed) = match app.drum_vst() {
-                        Some(vst) if vst.is_enabled() => {
-                            let has_note = vst.routed_notes().contains_key(lane);
-                            let bypassed = has_note && vst.is_lane_vst_muted(lane);
-                            (Some(has_note && !bypassed), Some(bypassed))
-                        }
-                        Some(_) => (Some(false), Some(false)),
-                        None => (None, None),
-                    };
-                    SceneLane {
-                        can_add_layer: index.is_some(),
-                        can_delete: !read_only && !protected,
-                        can_replace: !matches!(lane, SampleIdentity::Standard { sound: Sound::Slider(_), .. }),
-                        colour_key: crate::lane_layout_key(slot),
-                        family,
-                        fx_key: format!("lane:{}", crate::lane_layout_key(&plays_as)),
-                        gain: f64::from(app.lane_gain(&plays_as)),
-                        group,
-                        hit_count,
-                        index,
-                        key: scene_lane_key(slot),
-                        muted: app.is_muted(lane),
-                        name: lane_name(slot),
-                        sample,
-                        solo: app.is_solo(lane),
-                        source_key: scene_lane_key(lane),
-                        vst_bypassed,
-                        vst_routed,
-                    }
-                })
-                .collect::<Vec<_>>();
-            let has_selected = !c.selected.items().is_empty();
-            let selected: std::collections::HashSet<_> =
-                if has_selected { c.selected.items().iter().map(|key| (key.moment, &key.lane)).collect() } else { std::collections::HashSet::new() };
-            let has_listen_muted = !c.listen_muted.is_empty();
-            let listen_muted: std::collections::HashSet<_> =
-                if has_listen_muted { c.listen_muted.iter().map(|key| (key.moment, &key.lane)).collect() } else { std::collections::HashSet::new() };
-            let source_moments = c.hitsounds().moments();
-            let mut moment_entries = Vec::with_capacity(source_moments.len());
-            let mut hit_entries = Vec::with_capacity(source_moments.len());
-            for (i, moment) in source_moments.iter().enumerate() {
-                let hits_start = hit_entries.len();
-                let moment_vol = moment.reference_volume();
-                for lane in moment.hits() {
-                    let Some(&row) = row_by_lane.get(lane) else { continue };
-                    let is_selected = has_selected && selected.contains(&(i, lane));
-                    let muted = has_listen_muted && listen_muted.contains(&(i, lane));
-                    let gain = moment.hit_volume(lane);
-                    hit_entries.push(SceneHit {
-                        row,
-                        selected: is_selected,
-                        muted,
-                        gain: (gain != moment_vol).then_some(gain),
-                        color: moment.hit_color(lane).and_then(dawsu_hitsounding::colors::parse_hex_rgb),
-                    });
-                }
-                moment_entries.push(SceneMomentEntry {
-                    time: moment.time().ms(),
-                    volume: moment.reference_volume(),
-                    on_object: moment.place() != Place::NoObject,
-                    hits_start,
-                    hits_end: hit_entries.len(),
-                });
-            }
-            moment_entries.sort_by(|a, b| a.time.total_cmp(&b.time));
-            let moments = SceneMoments { moments: moment_entries, hits: hit_entries };
-            let sections = include_static.then(|| c.tempo.sections().iter().map(|s| (s.start.ms(), s.beat_length_ms, s.beats_per_bar)).collect::<Vec<_>>());
-            let ramp_preview = match c.preview {
-                ToolPreview::RampLine { from, to, shape } => {
-                    let (from, to) = if from.0 > to.0 { (to, from) } else { (from, to) };
-                    Some(
-                        (0..=16)
-                            .map(|sample| {
-                                let fraction = sample as f64 / 16.0;
-                                let time = from.0.ms() + (to.0.ms() - from.0.ms()) * fraction;
-                                (time, ramp_at(shape, fraction, from.1, to.1))
-                            })
-                            .collect::<Vec<_>>(),
-                    )
-                }
-                _ => None,
-            };
-            let mut selection = selection::summary(model, selected.iter().copied());
-            if let Some(selection) = selection.as_mut() {
-                selection.playback_summary = selection::moment_playback_for_app(app, model, selected.iter().copied(), &listen_muted);
-                if let Some(index) = d.selected_slider_body_index() {
-                    let body = &model.bodies()[index];
-                    selection.slider_body = Some(selection::SliderBodySelection {
-                        index,
-                        set: body.set().map(sample_set_name),
-                        start: body.start().ms(),
-                        volume: body.volume(),
-                        whistle: body.whistle(),
-                        whistle_set: body.whistle_set().map_or("auto", sample_set_name),
-                    });
-                }
-            }
-            SceneSnapshot {
-                beats: c.spacing.beats(),
-                bookmarks: d.bookmarks().iter().map(|b| SceneBookmark { label: b.label.clone(), time: b.time.ms() }).collect(),
-                combos: include_static.then(|| combo_overlay(d)),
-                coverage: d.coverage_summary(),
-                difficulties: d.difficulties.clone(),
-                divisor: c.spacing.divisions(),
-                drum_rows: None,
-                editor_bars: d.editor_bars().iter().map(Into::into).collect(),
-                gameplay: (include_static || d.hs_mode).then(|| gameplay_overlay(d)),
-                history: c.history.steps().into_iter().map(str::to_owned).collect(),
-                history_position: c.history.position(),
-                hs: d.hs_mode,
-                hs_difficulties: d.difficulties.iter().filter(|p| is_osu_hs_diff(p)).cloned().collect(),
-                insert_volume: c.insert_volume,
-                lane_layout: d.lane_layout().map(Into::into),
-                lane_order,
-                lane_revision: c.history.version(),
-                lanes,
-                map_title: d.map_title(),
-                moments,
-                orphaned_hits: crate::orphaned_hit_times(model, d.hs_mode),
-                path: d.path.clone(),
-                placement: c.selected_placement(),
-                // The map preview asks for its objects again when this changes (map_preview).
-                preview_key: app.document_generation(),
-                protect: c.protect_normals,
-                ramp_preview,
-                range: c.range.map(|r| [r.from.ms(), r.to.ms()]),
-                repeat_gap: app.requested_edit().filter(|&id| id == "repeat").and_then(|_| c.repeat_gap()),
-                row_height: f64::from(app.row_height()),
-                sections,
-                selection,
-                snap: c.snap_enabled,
-                snap_mode: match c.snap_mode {
-                    SnapMode::Grid => "grid",
-                    SnapMode::GridRelative => "relative",
-                    SnapMode::Objects => "objects",
-                },
-                starter_mode: d.starter_mode.map(crate::HsStarterMode::as_str),
-                time_signatures: d.time_signatures().iter().map(Into::into).collect(),
-                title: d.title.clone(),
-                version: d.version(),
-                view_start: c.view_start,
-                zoom: app.zoom(),
-            }
-        })
-    } else {
-        None
-    };
+    let scene = if include_scene { snapshot_scene(app, include_static) } else { None };
     let review = app.output_review().map(|plan| {
         let files = plan
             .files

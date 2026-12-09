@@ -292,14 +292,14 @@ public:
 };
 
 HWND editorWindow = nullptr;
-HWND ownerWindow = nullptr;
 bool alwaysOnTop = false;
 
 void ApplyWindowZOrder(HWND hwnd)
 {
     if (!hwnd) return;
-    HWND validOwner = (ownerWindow && IsWindow(ownerWindow)) ? ownerWindow : nullptr;
-    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(validOwner));
+    // Never attach a cross-process Win32 owner window: Windows implicitly links both processes'
+    // input queues, so ShowWindow/SetWindowPos/SetForegroundWindow synchronously SendMessage to
+    // the parent's UI thread while it waits on stdout (15s deadlock) and breaks process isolation.
     SetWindowPos(hwnd, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
@@ -596,7 +596,7 @@ std::string ShowEditor()
         }
     }
     ApplyWindowZOrder(editorWindow);
-    ShowWindow(editorWindow, SW_SHOW);
+    ShowWindow(editorWindow, IsIconic(editorWindow) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(editorWindow);
     return "OK";
 }
@@ -643,13 +643,7 @@ std::string Run(const std::string& line)
         return "OK";
     }
     if (line.rfind("OWNER\t", 0) == 0) {
-        try {
-            unsigned long long raw = std::stoull(line.substr(6));
-            ownerWindow = reinterpret_cast<HWND>(static_cast<uintptr_t>(raw));
-        } catch (...) {
-            ownerWindow = nullptr;
-        }
-        ApplyWindowZOrder(editorWindow);
+        // Accepted as a protocol v4 no-op; see ApplyWindowZOrder for why cross-process ownership is avoided.
         return "OK";
     }
     if (line.rfind("TOPMOST\t", 0) == 0) {
@@ -836,11 +830,17 @@ struct Block
     {
         if (hardBypassFallback)
         {
-            if (inLeft) memcpy(left, inLeft, frames * sizeof(float));
-            else memset(left, 0, frames * sizeof(float));
-            if (inRight) memcpy(right, inRight, frames * sizeof(float));
-            else if (inLeft) memcpy(right, inLeft, frames * sizeof(float));
-            else memset(right, 0, frames * sizeof(float));
+            auto copySanitized = [](float* dst, const float* src, int n) {
+                if (!src)
+                {
+                    memset(dst, 0, n * sizeof(float));
+                    return;
+                }
+                for (int i = 0; i < n; i++)
+                    dst[i] = std::isfinite(src[i]) ? src[i] : 0.0f;
+            };
+            copySanitized(left, inLeft, frames);
+            copySanitized(right, inRight ? inRight : inLeft, frames);
             context.projectTimeSamples += frames;
             return true;
         }
@@ -922,6 +922,7 @@ struct Block
             memset(right, 0, frames * sizeof(float));
         }
         context.projectTimeSamples += frames;
+        RefreshLatencyAndTail();
         return ok;
     }
 };
@@ -1064,6 +1065,7 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
     {
         DWORD w = WaitForMultipleObjects(2, waits, FALSE, 500);
         if (w == WAIT_OBJECT_0 + 1) ExitProcess(0);
+        if (quitting) break;
         if (w != WAIT_OBJECT_0) continue;
 
         uint32_t reqSeq = shm->requestSeq.load(std::memory_order_acquire);
@@ -1121,7 +1123,6 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
         bool hardBypass = bypassed && (bypassParamId == kNoParamId);
         uint32_t status = 1;
         if (frames > 0 && block.Process(frames, inL, inR, shm->left, shm->right, hardBypass)) status = 0;
-        RefreshLatencyAndTail();
         shm->status.store(status, std::memory_order_release);
         shm->doneSeq.store(reqSeq, std::memory_order_release);
         SetEvent(done);
@@ -1219,6 +1220,7 @@ int wmain(int argc, wchar_t** argv)
     }
 
     quitting = true;
+    SetEvent(req);
     audio.join();
     reader.detach();
     globalShm = nullptr;
