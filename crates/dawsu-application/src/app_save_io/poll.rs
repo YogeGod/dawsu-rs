@@ -425,11 +425,13 @@ impl Application {
                                 d.export_index_schema.extend(index_schema);
                             }
                             if let Ok(entries) = std::fs::read_dir(d.path.parent().unwrap()) {
-                                d.difficulties = entries
+                                let difficulties: Vec<PathBuf> = entries
                                     .filter_map(Result::ok)
                                     .map(|e| e.path())
                                     .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
                                     .collect();
+                                let hs_difficulties = difficulties.iter().filter(|p| crate::desktop_services::is_osu_hs_diff(p)).cloned().collect();
+                                d.set_difficulties(difficulties, hs_difficulties);
                             }
                         }
                     }

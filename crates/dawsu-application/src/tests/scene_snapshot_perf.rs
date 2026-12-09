@@ -1,0 +1,60 @@
+use super::*;
+use crate::view::{snapshot_native_scene, snapshot_view};
+
+const HS_SIBLING_MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Metadata]\r\nTitle:Song\r\nArtist:Art\r\nVersion:Hitsounds\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n";
+
+#[test]
+fn snapshot_native_scene_matches_scene_without_overlays_or_disk_reads() {
+    let scratch = Scratch::new("native-scene-perf");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let main_osu = folder.join("main.osu");
+    let hs_osu = folder.join("hs.osu");
+    std::fs::write(&main_osu, SLIDER_MAP).unwrap();
+    std::fs::write(&hs_osu, HS_SIBLING_MAP).unwrap();
+
+    let mut app = Application::headless();
+    open(&mut app, main_osu);
+
+    let full = snapshot_view(&app, true).scene.expect("full scene");
+    let native = snapshot_native_scene(&app).expect("native scene");
+
+    assert_eq!(native.path, full.path);
+    assert_eq!(native.lanes.len(), full.lanes.len());
+    assert_eq!(native.lane_order, full.lane_order);
+    assert_eq!(native.sections, full.sections, "native Keysounds still consumes scene.sections");
+    assert_eq!(native.hs_difficulties, vec![hs_osu.canonicalize().unwrap_or_else(|_| hs_osu.clone())]);
+    assert!(native.combos.is_none(), "native scene must skip unused combo overlay");
+    assert!(native.gameplay.is_none(), "native scene must skip unused gameplay overlay");
+
+    // Deleting the sibling .osu file after open proves snapshot_native_scene and snapshot_view
+    // read cached hs_difficulties rather than performing synchronous fs::read_to_string per frame.
+    std::fs::remove_file(&hs_osu).unwrap();
+    let native_after = snapshot_native_scene(&app).expect("native scene after sibling removal");
+    assert_eq!(native_after.hs_difficulties.len(), 1, "must use cached hs_difficulties without disk reads");
+}
+
+#[test]
+fn view_state_token_without_transport_ignores_playing_toggle_only() {
+    let scratch = Scratch::new("token-transport-split");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let main_osu = folder.join("main.osu");
+    std::fs::write(&main_osu, SLIDER_MAP).unwrap();
+
+    let mut app = Application::headless();
+    open(&mut app, main_osu);
+
+    let t_stopped = app.view_state_token();
+    let s_stopped = t_stopped.without_transport();
+
+    // Toggling playing changes full token while scene token stays equal.
+    app.simulated_playing = Some(true);
+    let t_playing = app.view_state_token();
+    assert_ne!(t_stopped, t_playing);
+    assert_eq!(s_stopped, t_playing.without_transport(), "playing toggle alone must not invalidate scene cache");
+
+    // Non-transport mutations (e.g., view_revision bump) still invalidate scene token.
+    app.bump_view_revision();
+    assert_ne!(s_stopped, app.view_state_token().without_transport());
+}

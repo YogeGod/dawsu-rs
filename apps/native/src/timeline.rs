@@ -84,10 +84,10 @@ type OverviewBin = (usize, f32);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RenderCache {
-    node_radii: Option<(dawsu_application::ViewStateToken, u32, Vec<NodeRadius>)>,
+    node_radii: Option<(u64, u32, Vec<NodeRadius>)>,
     volume_bars: Option<(dawsu_application::ViewStateToken, usize, Vec<VolumeBar>)>,
     overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, Vec<OverviewDot>)>,
-    overview_bins: Option<(dawsu_application::ViewStateToken, u64, Vec<OverviewBin>)>,
+    overview_bins: Option<(u64, u64, Vec<OverviewBin>)>,
     wave_mipmap: Option<(usize, usize, u64, crate::wave::WaveMipmap)>,
     set_merges: Option<(dawsu_application::ViewStateToken, bool, crate::timeline_merges::SetMergeOverlay)>,
 }
@@ -137,7 +137,9 @@ impl View {
     }
     pub fn clear_cache(&mut self) {
         let wave_mipmap = self.cache.wave_mipmap.take();
-        self.cache = RenderCache { wave_mipmap, ..RenderCache::default() };
+        let node_radii = self.cache.node_radii.take();
+        let overview_bins = self.cache.overview_bins.take();
+        self.cache = RenderCache { wave_mipmap, node_radii, overview_bins, ..RenderCache::default() };
     }
     pub fn x_of(&self, ms: f64) -> f32 {
         ((ms - self.start_ms) / self.ms_per_px) as f32
@@ -561,10 +563,17 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
             }
         })
         .collect();
+    let mut row_by_scene_row = vec![None; scene.lanes.len()];
+    for (idx, row) in rows.iter().enumerate() {
+        if let Some(slot) = row_by_scene_row.get_mut(row.scene_row) {
+            *slot = Some(idx);
+        }
+    }
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
         for hit in hits {
             // A hit on a hidden lane has no row.
-            let Some(row) = rows.iter_mut().find(|r| r.scene_row == hit.row) else { continue };
+            let Some(row_idx) = row_by_scene_row.get(hit.row).and_then(|&idx| idx) else { continue };
+            let row = &mut rows[row_idx];
             row.hits_ms.push(time);
             row.volumes.push((!hit.muted).then_some(hit.gain.unwrap_or(volume)));
             row.gains.push(hit.gain.unwrap_or(volume));
@@ -1177,7 +1186,7 @@ pub fn show(
     }
 
     // Populate volume bar cache before pointer handling so smart handles can hit-test (C4).
-    let (vtok, vlane) = (app.view_state_token(), app.active_lane());
+    let (vtok, vlane) = (app.view_state_token().without_transport(), app.active_lane());
     let show_merges = app.preferences().show_set_merges;
     if keys.is_none() && !view.cache.set_merges.as_ref().is_some_and(|(t, s, _)| *t == vtok && *s == show_merges) {
         view.cache.set_merges = Some((vtok, show_merges, crate::timeline_merges::SetMergeOverlay::build(app)));
@@ -1556,11 +1565,11 @@ pub fn show(
                 );
             }
         }
-        let token = app.view_state_token();
+        let doc_gen = app.document_generation();
         let diam_bits = diameter.to_bits();
-        let radii_cached = view.cache.node_radii.as_ref().is_some_and(|(t, d, _)| *t == token && *d == diam_bits);
+        let radii_cached = view.cache.node_radii.as_ref().is_some_and(|(g, d, _)| *g == doc_gen && *d == diam_bits);
         if !radii_cached {
-            view.cache.node_radii = Some((token, diam_bits, crate::wave::node_radii(&song.points, diameter)));
+            view.cache.node_radii = Some((doc_gen, diam_bits, crate::wave::node_radii(&song.points, diameter)));
         }
         let radii = &view.cache.node_radii.as_ref().expect("populated above").2;
         let digit = (diameter * 0.47).round().max(8.0);
@@ -2191,7 +2200,8 @@ pub fn show(
     let strip_w = (overview.right() - 8.0 - time_left).max(0.0);
     let columns = OVERVIEW_COLUMNS.min((strip_w / 3.0) as usize).max(1);
     if song.duration_ms > 0.0 {
-        let token = app.view_state_token();
+        let token = app.view_state_token().without_transport();
+        let doc_gen = app.document_generation();
         let dur_bits = song.duration_ms.to_bits();
         if overview.height() >= 28.0 {
             let dots_cached = view.cache.overview_dots.as_ref().is_some_and(|(t, c, d, _)| *t == token && *c == columns && *d == dur_bits);
@@ -2199,9 +2209,9 @@ pub fn show(
                 view.cache.overview_dots = Some((token, columns, dur_bits, overview_dots(&lanes_data.overview, song.duration_ms, columns)));
             }
         }
-        let bins_cached = view.cache.overview_bins.as_ref().is_some_and(|(t, d, _)| *t == token && *d == dur_bits);
+        let bins_cached = view.cache.overview_bins.as_ref().is_some_and(|(g, d, _)| *g == doc_gen && *d == dur_bits);
         if !bins_cached {
-            view.cache.overview_bins = Some((token, dur_bits, overview_bins(&song.points, song.duration_ms)));
+            view.cache.overview_bins = Some((doc_gen, dur_bits, overview_bins(&song.points, song.duration_ms)));
         }
     }
     let dots: &[OverviewDot] =
@@ -2881,5 +2891,40 @@ Version:Hard
         assert_eq!(volume_rows(&lanes, 0), vec![0, 1]);
         // Tauri's pointer scale, `(height - y) / (height - 3)`: 3 px from the top is 100, the bottom the floor of 5.
         assert_eq!((volume_at(3.0, 0.0, 103.0), volume_at(53.0, 0.0, 103.0), volume_at(103.0, 0.0, 103.0)), (100, 50, 5));
+    }
+
+    #[test]
+    fn lane_rows_maps_hits_by_scene_row_with_reordered_and_hidden_lanes() {
+        let (_scratch, app) = opened("native-lane-rows-index", "256,192,1000,1,2,0:0:0:0:\n256,192,2000,1,8,0:0:0:0:\n");
+        let mut scene = dawsu_application::view::snapshot_native_scene(&app).expect("native scene");
+        // Keep only the clap and whistle rows in reversed order (dropping hitnormal row 0).
+        let clap_row = scene.lanes.iter().position(|l| l.colour_key == "Skin|normal-hitclap").unwrap();
+        let whistle_row = scene.lanes.iter().position(|l| l.colour_key == "Skin|normal-hitwhistle").unwrap();
+        scene.lane_order = vec![clap_row, whistle_row];
+
+        let rows = lane_rows(&scene, true);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].scene_row, clap_row);
+        assert_eq!(rows[0].hits_ms, vec![2000.0]);
+        assert_eq!(rows[1].scene_row, whistle_row);
+        assert_eq!(rows[1].hits_ms, vec![1000.0]);
+
+        // Also confirm RenderCache keeps node_radii and overview_bins across clear_cache().
+        let mut view = View::default();
+        let mut skin = crate::skin::Skin::default();
+        let lanes_data = lanes_with(&scene, &crate::popovers::LaneOptions::default());
+        let song_data = song(&app);
+        let ctx = egui::Context::default();
+        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() };
+        ctx.run_ui(raw(), |ui| {
+            let _ = show(ui, &app, &lanes_data, &song_data, &mut view, 0.0, None, &mut skin);
+        })
+        .textures_delta
+        .clear();
+        assert!(view.cache.node_radii.is_some());
+        assert!(view.cache.overview_bins.is_some());
+        view.clear_cache();
+        assert!(view.cache.node_radii.is_some(), "clear_cache must preserve document-generation-keyed node_radii");
+        assert!(view.cache.overview_bins.is_some(), "clear_cache must preserve document-generation-keyed overview_bins");
     }
 }

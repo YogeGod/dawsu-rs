@@ -539,10 +539,10 @@ impl Native {
         // The scene (lanes, selection, snap, coverage) is built once per view state and shared.
         // A new map or an edit can change the drum rows (Tauri `sync_on_document_open` each tick).
         self.drums.sync_on_document_open(&mut self.app);
-        let token = self.app.view_state_token();
-        if self.token != Some(token) || self.drum_rev != self.drums.revision() {
+        let scene_token = self.app.view_state_token().without_transport();
+        if self.token != Some(scene_token) || self.drum_rev != self.drums.revision() {
             self.drum_rev = self.drums.revision();
-            self.scene = dawsu_application::view::snapshot_view(&self.app, true).scene;
+            self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
             self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
             // The drum rows decorate the scene as the Tauri `DrumView::decorate` does.
             let keys: Vec<(String, String)> =
@@ -583,7 +583,7 @@ impl Native {
         } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() && self.overview.is_editor() {
             pending_audio_drop = timeline_dnd::audio_files_in(&dropped);
         }
-        self.token = Some(token);
+        self.token = Some(scene_token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
         let saved_now = self.writes.frame(announce::View {
             status: self.app.status().to_string(),

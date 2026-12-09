@@ -6,17 +6,20 @@
 //! sortable results (`browser_table`), and docked waveform preview (`browser_preview`).
 
 use crate::browser_preview::{PreviewAction, PreviewFooterState};
-use crate::browser_table::{TableEvent, TableRow, TableState};
+use crate::browser_table::{DragContext, TableEvent, TableState};
 use dawsu_application::desktop_services::SampleFingerprintCache;
 use dawsu_application::media_pool::{
-    AudioCodec, AudioFileMetadata, MediaLocation, MediaPoolCache, MediaSampleEntry, resolve_importable_sample, resolve_location_root, resolve_media_path,
+    AudioCodec, AudioFileMetadata, MediaLocation, MediaPoolCache, MediaPoolIndex, MediaSampleEntry, resolve_importable_sample, resolve_location_root,
+    resolve_media_path,
 };
-use dawsu_application::media_pool_query::{MediaQuery, query_media_pool};
+use dawsu_application::media_pool_query::{DateFilter, MediaQuery, MediaQueryResult, query_media_pool};
+use dawsu_application::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_application::{Application, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// `BROWSER_TAGS`: the instrument tag chips.
@@ -113,6 +116,47 @@ pub fn outline_bars(peaks: &[f64]) -> Vec<(f64, f64, f64, f64)> {
         .collect()
 }
 
+#[derive(PartialEq)]
+struct BrowserCacheKey {
+    location: MediaLocation,
+    active_root: Option<PathBuf>,
+    index_ptr: usize,
+    fp_ptr: usize,
+    mapset_token: Option<dawsu_application::ViewStateToken>,
+    query: MediaQuery,
+    date_bucket: i64,
+}
+
+enum CachedEntries {
+    Index(Arc<MediaPoolIndex>),
+    Owned { entries: Vec<MediaSampleEntry>, by_path: HashMap<String, usize> },
+}
+
+impl CachedEntries {
+    fn as_slice(&self) -> &[MediaSampleEntry] {
+        match self {
+            Self::Index(idx) => idx.entries(),
+            Self::Owned { entries, .. } => entries.as_slice(),
+        }
+    }
+
+    fn entry(&self, rel_path: &str) -> Option<&MediaSampleEntry> {
+        match self {
+            Self::Index(idx) => idx.entry(rel_path),
+            Self::Owned { entries, by_path } => by_path.get(rel_path).and_then(|&i| entries.get(i)),
+        }
+    }
+}
+
+struct BrowserQueryCache {
+    key: BrowserCacheKey,
+    _index_hold: Option<Arc<MediaPoolIndex>>,
+    _fp_hold: Option<Arc<SampleFingerprintIndex>>,
+    entries: CachedEntries,
+    lane_rows: HashMap<String, usize>,
+    result: MediaQueryResult,
+}
+
 #[derive(Default)]
 pub struct Browser {
     pub location: MediaLocation,
@@ -124,6 +168,9 @@ pub struct Browser {
     watch: dawsu_application::media_pool::FolderWatch,
     fingerprints: Option<SampleFingerprintCache>,
     last_mapset_stamp: Option<(PathBuf, u64)>,
+    query_cache: Option<BrowserQueryCache>,
+    #[cfg(test)]
+    cache_rebuilds: u64,
     focus_next: Option<String>,
     scroll_to_row: Option<usize>,
     scroll_offset_y: f32,
@@ -136,12 +183,23 @@ impl Browser {
         self.location = next;
         self.selected_key = None;
         self.query.similar_to = None;
+        self.query_cache = None;
         self.scroll_offset_y = 0.0;
     }
 
     #[cfg(test)]
     pub fn selected_key(&self) -> Option<&str> {
         self.selected_key.as_deref()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cache_rebuilds(&self) -> u64 {
+        self.cache_rebuilds
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_row_count(&self) -> usize {
+        self.query_cache.as_ref().map_or(0, |c| c.result.rows.len())
     }
 }
 
@@ -182,9 +240,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         crate::browser_filters::show(ui, &mut state.query);
     }
 
-    // 4. Resolve location entries (non-blocking background scan + mapset pending merge)
+    // 4. Resolve location entries (non-blocking background scan + memoized query/sort cache)
     let active_root = resolve_location_root(app, &state.location).ok();
-    let (merged_entries, lane_rows, scanning, scanned_count, scan_error) = match &active_root {
+    let (snap_index, scanning, scanned_count, scan_error) = match &active_root {
         Some(root) => {
             pool_cache.ensure_scan(root.clone());
             if state.watch.poll(root, std::time::Instant::now()) {
@@ -195,10 +253,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             if snap.scanning {
                 ui.ctx().request_repaint_after(Duration::from_millis(150));
             }
-            let (entries, lane_map) = build_location_entries(app, scene, &state.location, snap.index.as_deref().map(|i| i.entries()).unwrap_or(&[]));
-            (entries, lane_map, snap.scanning, snap.scanned_count, snap.error)
+            (snap.index, snap.scanning, snap.scanned_count, snap.error)
         }
-        None => (Vec::new(), HashMap::new(), false, 0, None),
+        None => (None, false, 0, None),
     };
 
     let (fp_index, fp_scanning) = if let Some(root) = &active_root
@@ -215,29 +272,41 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     };
 
     let now_ms = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i128);
-    let result = query_media_pool(&merged_entries, &state.query, fp_index.as_deref(), now_ms);
+    let date_bucket = if state.query.date == DateFilter::Any { 0 } else { (now_ms / 60_000) as i64 };
+    let mapset_token = matches!(state.location, MediaLocation::Mapset).then(|| app.view_state_token().without_transport());
+    let cache_key = BrowserCacheKey {
+        location: state.location.clone(),
+        active_root: active_root.clone(),
+        index_ptr: snap_index.as_ref().map_or(0, |arc| Arc::as_ptr(arc) as usize),
+        fp_ptr: fp_index.as_ref().map_or(0, |arc| Arc::as_ptr(arc) as usize),
+        mapset_token,
+        query: state.query.clone(),
+        date_bucket,
+    };
+
+    if state.query_cache.as_ref().is_none_or(|c| c.key != cache_key) {
+        let index_hold = snap_index.clone();
+        let (entries, lane_rows) = match (&state.location, snap_index) {
+            (MediaLocation::Mapset, idx) => {
+                let (merged, lane_map) = build_location_entries(app, scene, &state.location, idx.as_deref().map_or(&[], MediaPoolIndex::entries));
+                let by_path = merged.iter().enumerate().map(|(i, e)| (e.rel_path.clone(), i)).collect();
+                (CachedEntries::Owned { entries: merged, by_path }, lane_map)
+            }
+            (_, Some(idx)) => (CachedEntries::Index(idx), HashMap::new()),
+            (_, None) => (CachedEntries::Owned { entries: Vec::new(), by_path: HashMap::new() }, HashMap::new()),
+        };
+        let result = query_media_pool(entries.as_slice(), &state.query, fp_index.as_deref(), now_ms);
+        state.query_cache = Some(BrowserQueryCache { key: cache_key, _index_hold: index_hold, _fp_hold: fp_index, entries, lane_rows, result });
+        #[cfg(test)]
+        {
+            state.cache_rebuilds = state.cache_rebuilds.saturating_add(1);
+        }
+    }
 
     let is_external = !matches!(state.location, MediaLocation::Mapset);
-    let table_rows: Vec<TableRow<'_>> = result
-        .rows
-        .iter()
-        .map(|row| {
-            let e = &merged_entries[row.entry_index];
-            let drag = SampleDrag { path: e.rel_path.clone(), library: is_external, root: is_external.then(|| active_root.clone()).flatten() };
-            TableRow {
-                key: &e.rel_path,
-                name: &e.file_name,
-                duration_ms: e.duration_ms,
-                sample_rate: e.sample_rate,
-                bit_depth: e.bit_depth,
-                channels: e.channels,
-                codec: e.codec,
-                lane_row: lane_rows.get(&e.rel_path).copied(),
-                drag,
-                similarity: row.similarity,
-            }
-        })
-        .collect();
+    let cache = state.query_cache.as_ref().expect("populated above");
+    let entries_slice = cache.entries.as_slice();
+    let result_rows = cache.result.rows.as_slice();
 
     // 5. Sortable virtualized result list (leaves space for docked bottom Previewer)
     let list_budget = (ui.available_height() - PREVIEW_CARD_RESERVE_H).max(92.0);
@@ -250,14 +319,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.allocate_ui(egui::vec2(ui.available_width(), list_budget), |ui| {
             ui.label(RichText::new(err).size(11.5).color(p.error));
         });
-    } else if table_rows.is_empty() {
+    } else if result_rows.is_empty() {
         state.row_focused = false;
         ui.allocate_ui(egui::vec2(ui.available_width(), list_budget), |ui| {
             let msg = if scanning {
                 format!("Indexing samples… ({scanned_count})")
             } else if fp_scanning {
                 "Analyzing audio similarity…".into()
-            } else if merged_entries.is_empty() {
+            } else if entries_slice.is_empty() {
                 "No audio samples in this folder.".into()
             } else {
                 "No matching samples.".into()
@@ -265,7 +334,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             ui.label(RichText::new(msg).size(11.5).color(p.muted));
             if !scanning
                 && !fp_scanning
-                && !merged_entries.is_empty()
+                && !entries_slice.is_empty()
                 && (state.query.active_filter_count() > 0 || !state.query.search.trim().is_empty())
                 && ui.button("Clear filters").clicked()
             {
@@ -276,11 +345,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     } else {
         table_event = crate::browser_table::show(
             ui,
-            &table_rows,
+            entries_slice,
+            result_rows,
             &mut state.query,
             list_budget,
             TableState {
                 selected_key: state.selected_key.as_deref(),
+                drag_ctx: DragContext { is_external, root: active_root.as_deref() },
                 focus_next: &mut state.focus_next,
                 scroll_to_row: &mut state.scroll_to_row,
                 scroll_offset_y: &mut state.scroll_offset_y,
@@ -298,23 +369,24 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     if let Some(ev) = table_event {
         match ev {
             TableEvent::Pick(idx) | TableEvent::MoveFocus(idx) => {
-                if let Some(row) = table_rows.get(idx) {
-                    state.selected_key = Some(row.key.to_string());
-                    trigger_preview(app, &active_root, row, auto_play);
+                if let Some(entry) = result_rows.get(idx).and_then(|r| entries_slice.get(r.entry_index)) {
+                    let lane_row = cache.lane_rows.get(&entry.rel_path).copied();
+                    state.selected_key = Some(entry.rel_path.clone());
+                    trigger_preview(app, &active_root, entry, lane_row, auto_play);
                 }
             }
             TableEvent::TogglePlay => app.toggle_media_preview_playback(),
             TableEvent::Assign(idx) => {
-                if let Some(row) = table_rows.get(idx) {
-                    state.selected_key = Some(row.key.to_string());
-                    assign_selected_to_active_lane(app, scene, &state.location, row.key);
+                if let Some(entry) = result_rows.get(idx).and_then(|r| entries_slice.get(r.entry_index)) {
+                    state.selected_key = Some(entry.rel_path.clone());
+                    assign_selected_to_active_lane(app, scene, &state.location, &entry.rel_path);
                 }
             }
         }
     }
 
     // 6. Docked bottom Previewer card
-    let selected_entry = state.selected_key.as_deref().and_then(|k| merged_entries.iter().find(|e| e.rel_path == k));
+    let selected_entry = state.selected_key.as_deref().and_then(|k| cache.entries.entry(k));
     let selected_is_flac = selected_entry.is_some_and(|e| e.codec == AudioCodec::Flac);
     let busy = app.is_busy();
     let has_map = app.document().is_some();
@@ -419,21 +491,21 @@ fn build_location_entries(
     (entries, lane_rows)
 }
 
-fn trigger_preview(app: &mut Application, active_root: &Option<PathBuf>, row: &TableRow<'_>, auto_play: bool) {
+fn trigger_preview(app: &mut Application, active_root: &Option<PathBuf>, entry: &MediaSampleEntry, lane_row: Option<usize>, auto_play: bool) {
     let meta = Some(AudioFileMetadata {
-        duration_ms: row.duration_ms,
-        sample_rate: row.sample_rate,
-        channels: row.channels,
-        bit_depth: row.bit_depth,
-        codec: row.codec,
+        duration_ms: entry.duration_ms,
+        sample_rate: entry.sample_rate,
+        channels: entry.channels,
+        bit_depth: entry.bit_depth,
+        codec: entry.codec,
     });
-    if let Some(lane_row) = row.lane_row {
-        app.request_media_preview_lane(row.key.to_string(), row.name.to_string(), lane_row, meta, auto_play);
+    if let Some(lane_row) = lane_row {
+        app.request_media_preview_lane(entry.rel_path.clone(), entry.file_name.clone(), lane_row, meta, auto_play);
         return;
     }
     if let Some(root) = active_root {
-        match resolve_media_path(root, row.key) {
-            Ok(path) => app.request_media_preview_file(row.key.to_string(), row.name.to_string(), path, meta, auto_play),
+        match resolve_media_path(root, &entry.rel_path) {
+            Ok(path) => app.request_media_preview_file(entry.rel_path.clone(), entry.file_name.clone(), path, meta, auto_play),
             Err(err) => app.set_error(Some(err)),
         }
     }
@@ -523,5 +595,56 @@ mod tests {
         got.reverse();
         got.sort_by(|a, b| compare_entries((a, folder(a)), (b, folder(b))));
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn query_cache_reuses_sorted_rows_across_repeated_frames_and_invalidates_on_change() {
+        let scratch = dawsu_test_support::Scratch::new("browser-query-cache");
+        let lib = scratch.path("library");
+        std::fs::create_dir_all(&lib).unwrap();
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+        for name in ["kick.wav", "snare_tight.wav", "clap.wav"] {
+            std::fs::write(lib.join(name), wav).unwrap();
+        }
+
+        let mut app = Application::with_data_root(scratch.path("data"));
+        app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
+        let mut browser = Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() };
+        let ctx = egui::Context::default();
+        let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0))), ..Default::default() };
+
+        // Wait for initial background scan to land.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            ctx.run_ui(input(), |ui| {
+                show(ui, &mut app, None, &mut browser);
+            })
+            .textures_delta
+            .clear();
+            if browser.cached_row_count() == 3 {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "media scan did not populate 3 rows");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let rebuilds_after_scan = browser.cache_rebuilds();
+        for _ in 0..5 {
+            ctx.run_ui(input(), |ui| {
+                show(ui, &mut app, None, &mut browser);
+            })
+            .textures_delta
+            .clear();
+        }
+        assert_eq!(browser.cache_rebuilds(), rebuilds_after_scan, "repeated unchanged frames must reuse memoized MediaQueryResult without re-sorting");
+
+        browser.query.search = "*snare*".into();
+        ctx.run_ui(input(), |ui| {
+            show(ui, &mut app, None, &mut browser);
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(browser.cache_rebuilds(), rebuilds_after_scan + 1);
+        assert_eq!(browser.cached_row_count(), 1);
     }
 }
