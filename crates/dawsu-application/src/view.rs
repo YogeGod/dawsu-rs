@@ -671,21 +671,7 @@ fn build_scene(app: &Application, include_sections: bool, include_overlays: bool
             }
             _ => None,
         };
-        let mut selection = selection::summary(model, selected.iter().copied());
-        if let Some(selection) = selection.as_mut() {
-            selection.playback_summary = selection::moment_playback_for_app(app, model, selected.iter().copied(), &listen_muted);
-            if let Some(index) = d.selected_slider_body_index() {
-                let body = &model.bodies()[index];
-                selection.slider_body = Some(selection::SliderBodySelection {
-                    index,
-                    set: body.set().map(sample_set_name),
-                    start: body.start().ms(),
-                    volume: body.volume(),
-                    whistle: body.whistle(),
-                    whistle_set: body.whistle_set().map_or("auto", sample_set_name),
-                });
-            }
-        }
+        let selection = selection::build_view_selection(app, d, model, &selected, &listen_muted);
         SceneSnapshot {
             beats: c.spacing.beats(),
             bookmarks: d.bookmarks().iter().map(|b| SceneBookmark { label: b.label.clone(), time: b.time.ms() }).collect(),

@@ -172,6 +172,39 @@ fn standard_skin_name(set: SampleSet, sound: Sound) -> String {
     rules::sample_file_name(set, sound, CustomIndex::new(1)).unwrap_or_else(|| "normal-hitnormal.wav".into())
 }
 
+fn sample_set_label(set: SampleSet) -> &'static str {
+    match set {
+        SampleSet::Normal => "normal",
+        SampleSet::Soft => "soft",
+        SampleSet::Drum => "drum",
+    }
+}
+
+/// Builds the full [`SelectionSummary`] for `SceneSnapshot`, including `"What plays here?"`
+/// live playback resolution and any selected slider-body state.
+pub(crate) fn build_view_selection<'a>(
+    app: &crate::Application,
+    doc: &crate::Document,
+    hits: &Hitsounds,
+    selected: &HashSet<(usize, &'a SampleIdentity)>,
+    listen_muted: &HashSet<(usize, &'a SampleIdentity)>,
+) -> Option<SelectionSummary> {
+    let mut selection = summary(hits, selected.iter().copied())?;
+    selection.playback_summary = moment_playback_for_app(app, hits, selected.iter().copied(), listen_muted);
+    if let Some(index) = doc.selected_slider_body_index() {
+        let body = &hits.bodies()[index];
+        selection.slider_body = Some(SliderBodySelection {
+            index,
+            set: body.set().map(sample_set_label),
+            start: body.start().ms(),
+            volume: body.volume(),
+            whistle: body.whistle(),
+            whistle_set: body.whistle_set().map_or("auto", sample_set_label),
+        });
+    }
+    Some(selection)
+}
+
 /// Resolves what osu! plays (and what a live Drum VST3 overrides, if active) at the earliest
 /// selected moment in `selection`, matching `cue_schedule::build_cues` live playback truth.
 pub(crate) fn moment_playback_for_app<'a>(
