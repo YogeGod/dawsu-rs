@@ -114,6 +114,12 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 </tr>
 </table>
 
+<p align="center">
+<img src="docs/screenshots/readme/overview.jpg" alt="The Mapset Overview showing three difficulties colored by star rating, with kiai section bands and per-difficulty volume tiers" width="100%">
+<br>
+<sub>Mapset Overview (<code>F2</code>): every difficulty colored by star rating, with section bands and per-diff volume tiers.</sub>
+</p>
+
 ### One set of hitsounds for the whole spread
 
 <table>
@@ -147,11 +153,20 @@ Hitting **Export…** shows you the whole plan before anything touches disk.
 
 ### Keysounds in a piano roll
 
-<p align="center">
-<img src="docs/screenshots/keysounds.png" alt="The Keysounding piano roll, with a melody track over the hit objects and a velocity lane underneath" width="100%">
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/screenshots/readme/keysounds-roll.jpg" alt="The Keysounds piano roll aligned under hit objects, with velocity bars underneath and scale controls on the left" width="100%">
 <br>
-<sub>Piano roll locked to your hit objects, with velocity editing underneath.</sub>
-</p>
+<sub>Piano roll locked to your hit objects, with velocity editing and scale controls.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/screenshots/readme/keysounds-vst3.jpg" alt="The Keysounds piano roll hosting a live Hive 2 VST3 synth window inside dawsu!" width="100%">
+<br>
+<sub>Load any VST3 synth (like Hive 2) and audition notes live on the piano roll.</sub>
+</td>
+</tr>
+</table>
 
 Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit objects.
 
@@ -162,11 +177,38 @@ Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit
 
 ### Drum kits
 
+<p align="center">
+<img src="docs/screenshots/readme/drums-mixer.jpg" alt="Drums mode timeline with Kick, Snare, Clap, Tom, and Hat lanes above the live Mixer console and peak meters" width="100%">
+<br>
+<sub>Drums view with named kit lanes, the Inspector, and live Mixer meters underneath.</sub>
+</p>
+
 Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sample filenames.
 
 - Pick from 11 built-in drum maps (including the default osu! kit and Net0 hitsound kit), or import `.drm`, `.nka`, and `.dawsudrum` maps.
 - Load a VST3 drum plugin, play it live on your lanes, then bounce velocity tiers into osu!-ready samples.
 - Click **+ Stem** to split the drums out of the song locally on your CPU (downloads a ~287 MB SHA-256-verified model once; nothing leaves your PC), then press <kbd>T</kbd> to flip between the song and isolated drums.
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+<img src="docs/screenshots/readme/drum-map-setup.jpg" alt="Drum Map Setup dialog mapping MIDI notes to named drum instruments, samples, osu! lanes, and colors" width="100%">
+<br>
+<sub><b>Drum Map Setup:</b> map MIDI pitches to named kit pieces, osu! lanes, and reusable sample presets.</sub>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="docs/screenshots/readme/make-hitsound-pack.jpg" alt="Make hitsound pack from kit dialog with per-instrument waveform preview, gain, normalization, trim, and fades" width="100%">
+<br>
+<sub><b>Make hitsound pack:</b> preview, normalize, trim, and fade each drum piece before bouncing a pack.</sub>
+</td>
+</tr>
+</table>
+
+<p align="center">
+<img src="docs/screenshots/readme/drum-sound-defaults.jpg" alt="Drum sound defaults dialog choosing which osu! hitsound each drum family uses automatically" width="85%">
+<br>
+<sub><b>Drum sound defaults:</b> pick which osu! hitsound each drum family uses when rebuilding or creating drum maps.</sub>
+</p>
 
 > [!IMPORTANT]
 > **dawsu! never places hits for you.** The drum stem only helps you hear buried percussion — every hit in your map is still placed by hand. The osu! Ranking Criteria forbid automated hitsound placement, and dawsu! respects that line.
