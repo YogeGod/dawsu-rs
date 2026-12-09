@@ -100,6 +100,7 @@ pub fn show_bancho_budget_bar(ui: &mut egui::Ui, heading: &str, total_bytes: Opt
         }
         None => {
             ui.label(RichText::new(format!("{heading}: scanning mapset… (limit {})", format_mb(limit))).size(11.5).color(p.muted));
+            ui.add(egui::ProgressBar::new(0.0).fill(p.border).desired_height(6.0));
         }
     }
     if let Some(note) = secondary_note {
