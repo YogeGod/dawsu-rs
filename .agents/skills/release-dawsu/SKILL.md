@@ -68,7 +68,7 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
 2. Pushing `v*` triggers `.github/workflows/release.yml` on `windows-latest`:
    - Clones/caches VST3 SDK `v3.8.1_build_84` and builds `native/vst3-host/build/Release/dawsu_vst3_host.exe`.
    - Installs Inno Setup 6, runs `cargo test -p dawsu-native -p dawsu-updater --locked`, builds `dawsu-native` in Release, and packages with `-Version <semver> -SkipBuild -RequireVst3Host`.
-   - Publishes a GitHub Release (`prerelease: true` automatically whenever the tag contains `-`) attaching `*-setup.exe`, `*-portable.zip`, and `SHA256SUMS.txt`.
+   - Publishes a GitHub Release (`prerelease: true` only for `-alpha` tags; `-beta`, `-rc`, and stable publish as full official Latest releases) attaching `*-setup.exe`, `*-portable.zip`, `*-macos-*.tar.gz`, `*-linux-*.tar.gz`, and `SHA256SUMS.txt`.
    - For dry-run CI packaging without publishing a release, trigger `workflow_dispatch` with the optional `version` input.
 3. Verify the published run and release:
    ```powershell
