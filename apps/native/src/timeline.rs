@@ -84,10 +84,10 @@ type OverviewBin = (usize, f32);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct RenderCache {
-    node_radii: Option<(u64, u32, Vec<NodeRadius>)>,
+    node_radii: Option<(u64, usize, u64, u32, Vec<NodeRadius>)>,
     volume_bars: Option<(dawsu_application::ViewStateToken, usize, Vec<VolumeBar>)>,
     overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, Vec<OverviewDot>)>,
-    overview_bins: Option<(u64, u64, Vec<OverviewBin>)>,
+    overview_bins: Option<(u64, usize, u64, u64, Vec<OverviewBin>)>,
     wave_mipmap: Option<(usize, usize, u64, crate::wave::WaveMipmap)>,
     set_merges: Option<(dawsu_application::ViewStateToken, bool, crate::timeline_merges::SetMergeOverlay)>,
 }
@@ -566,7 +566,7 @@ fn lane_rows(scene: &SceneSnapshot, visible: bool) -> Vec<Row> {
     let mut row_by_scene_row = vec![None; scene.lanes.len()];
     for (idx, row) in rows.iter().enumerate() {
         if let Some(slot) = row_by_scene_row.get_mut(row.scene_row) {
-            *slot = Some(idx);
+            slot.get_or_insert(idx);
         }
     }
     for ((time, volume, hits), (_, on_object)) in scene.moments.hits_by_time().zip(scene.moments.times()) {
@@ -1565,13 +1565,12 @@ pub fn show(
                 );
             }
         }
-        let doc_gen = app.document_generation();
-        let diam_bits = diameter.to_bits();
-        let radii_cached = view.cache.node_radii.as_ref().is_some_and(|(g, d, _)| *g == doc_gen && *d == diam_bits);
-        if !radii_cached {
-            view.cache.node_radii = Some((doc_gen, diam_bits, crate::wave::node_radii(&song.points, diameter)));
+        let (doc_gen, pts_len, pts_fp, diam_bits) =
+            (app.document_generation(), song.points.len(), crate::wave::points_fingerprint(&song.points), diameter.to_bits());
+        if !view.cache.node_radii.as_ref().is_some_and(|(g, l, fp, d, _)| (*g, *l, *fp, *d) == (doc_gen, pts_len, pts_fp, diam_bits)) {
+            view.cache.node_radii = Some((doc_gen, pts_len, pts_fp, diam_bits, crate::wave::node_radii(&song.points, diameter)));
         }
-        let radii = &view.cache.node_radii.as_ref().expect("populated above").2;
+        let radii = &view.cache.node_radii.as_ref().expect("populated above").4;
         let digit = (diameter * 0.47).round().max(8.0);
         let shown = crate::song_cull::point_range(|i| song.points[i].1, song.points.len(), view_lo, view_hi);
         for (at, &(_, time, object)) in song.points.iter().enumerate().take(shown.end).skip(shown.start) {
@@ -2201,22 +2200,21 @@ pub fn show(
     let columns = OVERVIEW_COLUMNS.min((strip_w / 3.0) as usize).max(1);
     if song.duration_ms > 0.0 {
         let token = app.view_state_token().without_transport();
-        let doc_gen = app.document_generation();
-        let dur_bits = song.duration_ms.to_bits();
+        let (doc_gen, pts_len, pts_fp, dur_bits) =
+            (app.document_generation(), song.points.len(), crate::wave::points_fingerprint(&song.points), song.duration_ms.to_bits());
         if overview.height() >= 28.0 {
             let dots_cached = view.cache.overview_dots.as_ref().is_some_and(|(t, c, d, _)| *t == token && *c == columns && *d == dur_bits);
             if !dots_cached {
                 view.cache.overview_dots = Some((token, columns, dur_bits, overview_dots(&lanes_data.overview, song.duration_ms, columns)));
             }
         }
-        let bins_cached = view.cache.overview_bins.as_ref().is_some_and(|(g, d, _)| *g == doc_gen && *d == dur_bits);
-        if !bins_cached {
-            view.cache.overview_bins = Some((doc_gen, dur_bits, overview_bins(&song.points, song.duration_ms)));
+        if !view.cache.overview_bins.as_ref().is_some_and(|(g, l, fp, d, _)| (*g, *l, *fp, *d) == (doc_gen, pts_len, pts_fp, dur_bits)) {
+            view.cache.overview_bins = Some((doc_gen, pts_len, pts_fp, dur_bits, overview_bins(&song.points, song.duration_ms)));
         }
     }
     let dots: &[OverviewDot] =
         if song.duration_ms > 0.0 && overview.height() >= 28.0 { view.cache.overview_dots.as_ref().map_or(&[], |c| c.3.as_slice()) } else { &[] };
-    let bins: &[OverviewBin] = if song.duration_ms > 0.0 { view.cache.overview_bins.as_ref().map_or(&[], |c| c.2.as_slice()) } else { &[] };
+    let bins: &[OverviewBin] = if song.duration_ms > 0.0 { view.cache.overview_bins.as_ref().map_or(&[], |c| c.4.as_slice()) } else { &[] };
     crate::timeline_ux::paint_overview_strip(
         &painter,
         overview,
@@ -2926,5 +2924,46 @@ Version:Hard
         view.clear_cache();
         assert!(view.cache.node_radii.is_some(), "clear_cache must preserve document-generation-keyed node_radii");
         assert!(view.cache.overview_bins.is_some(), "clear_cache must preserve document-generation-keyed overview_bins");
+    }
+
+    #[test]
+    fn node_radii_and_overview_bins_invalidate_when_song_points_grow_within_same_doc_gen() {
+        let (_scratch, mut app) = opened("native-hs-points-growth", "256,192,1000,1,2,0:0:0:0:\n");
+        app.set_hs_mode(true);
+        let doc_gen = app.document_generation();
+
+        let scene = dawsu_application::view::snapshot_native_scene(&app).expect("native scene");
+        let lanes_data = lanes_with(&scene, &crate::popovers::LaneOptions::default());
+        let mut song_before = song(&app);
+        song_before.duration_ms = 60_000.0;
+        assert_eq!(song_before.points.len(), 1);
+
+        let mut view = View::default();
+        let mut skin = crate::skin::Skin::default();
+        let ctx = egui::Context::default();
+        let raw = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1280.0, 720.0))), ..Default::default() };
+        ctx.run_ui(raw(), |ui| {
+            let _ = show(ui, &app, &lanes_data, &song_before, &mut view, 0.0, None, &mut skin);
+        })
+        .textures_delta
+        .clear();
+        let bins_before = view.cache.overview_bins.as_ref().unwrap().4.clone();
+
+        // Draw a new HS hit at an empty time (same document_generation and same audio duration),
+        // then rebuild Song as happens when async song/stem waveform arrives.
+        assert!(app.toggle_step_hit(0, 20_000.0));
+        assert_eq!(app.document_generation(), doc_gen);
+        let mut song_after = song(&app);
+        song_after.duration_ms = 60_000.0;
+        assert_eq!(song_after.points.len(), 2, "HS mode adds a point for the drawn hit");
+
+        view.clear_cache();
+        ctx.run_ui(raw(), |ui| {
+            let _ = show(ui, &app, &lanes_data, &song_after, &mut view, 0.0, None, &mut skin);
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(view.cache.node_radii.as_ref().unwrap().4.len(), 2);
+        assert_ne!(view.cache.overview_bins.as_ref().unwrap().4, bins_before, "overview_bins must update when song.points changes at same duration");
     }
 }

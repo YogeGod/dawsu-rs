@@ -176,9 +176,13 @@ impl Document {
             self.difficulties.push(path.clone());
             self.difficulties.sort();
         }
-        if crate::desktop_services::is_osu_hs_diff(&path) && !self.hs_difficulties.iter().any(|p| p == &path) {
-            self.hs_difficulties.push(path);
-            self.hs_difficulties.sort();
+        if crate::desktop_services::is_osu_hs_diff(&path) {
+            if !self.hs_difficulties.iter().any(|p| p == &path) {
+                self.hs_difficulties.push(path);
+                self.hs_difficulties.sort();
+            }
+        } else {
+            self.hs_difficulties.retain(|p| p != &path);
         }
     }
     pub fn time_signatures(&self) -> &[EditorTimeSignature] {

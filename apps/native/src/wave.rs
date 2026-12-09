@@ -300,6 +300,29 @@ pub fn wave_fingerprint(bins: &[WaveBin]) -> u64 {
     h
 }
 
+/// Fast O(1) content fingerprint over `Song::points` (length + up to 16 evenly-spaced entries)
+/// so `RenderCache` invalidates `node_radii` and `overview_bins` if `song.points` changes within
+/// the same `document_generation` (for example HS-mode edits rebuilt when async audio arrives).
+pub fn points_fingerprint(points: &[(&'static str, f64, usize)]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ (points.len() as u64);
+    let mix = |h: &mut u64, v: u64| {
+        *h ^= v;
+        *h = h.wrapping_mul(0x0100_0000_01b3);
+    };
+    if !points.is_empty() {
+        let samples = points.len().min(16);
+        let last = points.len() - 1;
+        for i in 0..samples {
+            let idx = if samples <= 1 { 0 } else { i * last / (samples - 1) };
+            let (kind, time, object) = points[idx];
+            mix(&mut h, u64::from(kind.as_bytes().first().copied().unwrap_or(0)));
+            mix(&mut h, time.to_bits());
+            mix(&mut h, object as u64);
+        }
+    }
+    h
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,5 +394,16 @@ mod tests {
         let b = vec![bin(0.8, 0.0, 1.0, 0.0); 128];
         assert_ne!(wave_fingerprint(&a), wave_fingerprint(&b));
         assert_eq!(wave_fingerprint(&a), wave_fingerprint(&a));
+    }
+
+    #[test]
+    fn points_fingerprint_distinguishes_length_kind_and_time_changes() {
+        let a = [("circle", 1000.0, 0), ("slider", 2000.0, 1)];
+        let b = [("circle", 1000.0, 0), ("circle", 2000.0, 1)];
+        let c = [("circle", 1000.0, 0), ("slider", 2500.0, 1)];
+        assert_eq!(points_fingerprint(&a), points_fingerprint(&a));
+        assert_ne!(points_fingerprint(&a), points_fingerprint(&b));
+        assert_ne!(points_fingerprint(&a), points_fingerprint(&c));
+        assert_ne!(points_fingerprint(&a), points_fingerprint(&a[..1]));
     }
 }
