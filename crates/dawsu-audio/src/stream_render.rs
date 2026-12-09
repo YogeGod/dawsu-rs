@@ -35,7 +35,7 @@ pub(crate) enum Command {
     Seek(f64, u64),
     Audition(Arc<AudioClip>, f32),
     StopAuditions,
-    Listen(Option<Arc<AudioClip>>, u64),
+    Listen(Option<Arc<AudioClip>>, f64, bool, u64),
     Gains(f32, f32),
     HitsoundGain(f32),
     Cycle(Option<(f64, f64)>),
@@ -259,9 +259,9 @@ impl StreamRender {
                 }
                 Command::Audition(clip, gain) => self.mixer.audition(clip, gain),
                 Command::StopAuditions => self.mixer.stop_auditions(),
-                Command::Listen(clip, seq) => {
+                Command::Listen(clip, start_frame, looping, seq) => {
                     self.applied_listen_seq = self.applied_listen_seq.max(seq);
-                    self.mixer.listen(clip);
+                    self.mixer.listen_from(clip, start_frame, looping);
                 }
                 Command::Gains(song, master) => {
                     self.mixer.song_gain = song;
@@ -430,7 +430,7 @@ impl RtBenchHarness {
         let initial = clip.as_ref().map_or(LISTEN_PROGRESS_IDLE, |c| pack_listen_progress(0.0, c.duration_ms()));
         let seq = self.handles.telemetry.listen_seq.fetch_add(1, Ordering::AcqRel) + 1;
         self.handles.telemetry.listen_progress.store(initial, Ordering::Release);
-        let _ = self.handles.cmd_tx.try_push(Command::Listen(clip, seq));
+        let _ = self.handles.cmd_tx.try_push(Command::Listen(clip, 0.0, false, seq));
     }
 
     pub fn listen_progress(&self) -> Option<(f64, f64)> {

@@ -18,6 +18,7 @@ pub(crate) struct Voice {
     pub(crate) clip: Arc<AudioClip>,
     pub(crate) frame: f64,
     gain: f32,
+    looping: bool,
 }
 
 // The maximum end time in each subtree lets a seek skip whole blocks of
@@ -265,7 +266,7 @@ impl Mixer {
 
     pub fn audition(&mut self, clip: Arc<AudioClip>, gain: f32) {
         if self.voices.len() < 32 {
-            self.voices.push(Voice { clip, frame: 0.0, gain });
+            self.voices.push(Voice { clip, frame: 0.0, gain, looping: false });
         }
     }
 
@@ -277,7 +278,19 @@ impl Mixer {
     /// Plays `clip` in place of the current Listen clip, or stops Listen with `None`. Lane
     /// auditions keep playing either way.
     pub fn listen(&mut self, clip: Option<Arc<AudioClip>>) {
-        self.listen = clip.map(|clip| Voice { clip, frame: 0.0, gain: 1.0 });
+        self.listen_from(clip, 0.0, false);
+    }
+
+    /// Plays `clip` starting at `start_frame` with optional looping, or stops Listen with `None`.
+    pub fn listen_from(&mut self, clip: Option<Arc<AudioClip>>, start_frame: f64, looping: bool) {
+        self.listen = clip.and_then(|clip| {
+            let len = clip.samples.len() / clip.channels.max(1);
+            if len == 0 {
+                return None;
+            }
+            let frame = if start_frame.is_finite() { start_frame.clamp(0.0, (len.saturating_sub(1)) as f64) } else { 0.0 };
+            Some(Voice { clip, frame, gain: 1.0, looping })
+        });
     }
 
     pub fn render(&mut self, out: &mut [f32], channels: usize) {
@@ -389,8 +402,17 @@ impl Mixer {
                         voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
                     }
                     self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
-                    if self.listen.as_ref().is_some_and(|v| v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64) {
-                        self.listen = None;
+                    if let Some(v) = self.listen.as_mut() {
+                        let len = v.clip.samples.len() / v.clip.channels.max(1);
+                        if len == 0 {
+                            self.listen = None;
+                        } else if v.frame >= len as f64 {
+                            if v.looping {
+                                v.frame %= len as f64;
+                            } else {
+                                self.listen = None;
+                            }
+                        }
                     }
                     if self.playing {
                         self.position_ms += block_speed * 1000.0 / self.sample_rate.max(1) as f64;
@@ -544,8 +566,17 @@ impl Mixer {
                     voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
                 }
                 self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
-                if self.listen.as_ref().is_some_and(|v| v.frame >= (v.clip.samples.len() / v.clip.channels.max(1)) as f64) {
-                    self.listen = None;
+                if let Some(v) = self.listen.as_mut() {
+                    let len = v.clip.samples.len() / v.clip.channels.max(1);
+                    if len == 0 {
+                        self.listen = None;
+                    } else if v.frame >= len as f64 {
+                        if v.looping {
+                            v.frame %= len as f64;
+                        } else {
+                            self.listen = None;
+                        }
+                    }
                 }
                 if self.playing {
                     self.position_ms += block_speed * 1000.0 / self.sample_rate.max(1) as f64;
@@ -949,5 +980,54 @@ mod tests {
         fx_mixer.render(&mut out, 2);
         assert!((fx_mixer.position_ms - 10.0).abs() < 1e-6, "expected FX NaN fallback 1.0x advance (10.0 ms), got {}", fx_mixer.position_ms);
         assert!(out.iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn listen_from_supports_start_frame_and_looping_in_direct_and_fx_paths() {
+        let sr = 48_000u32;
+        let clip = Arc::new(AudioClip { samples: vec![0.1, 0.2, 0.3, 0.4], channels: 1, sample_rate: sr });
+
+        // Direct path: start at frame 2, looping across 6 output frames -> [0.3, 0.4, 0.1, 0.2, 0.3, 0.4].
+        let mut direct = Mixer::new(sr);
+        direct.limiter_enabled = false;
+        direct.listen_from(Some(clip.clone()), 2.0, true);
+        let mut out = vec![0.0_f32; 6];
+        direct.render(&mut out, 1);
+        let expected = [0.3, 0.4, 0.1, 0.2, 0.3, 0.4];
+        for (i, (&got, &exp)) in out.iter().zip(expected.iter()).enumerate() {
+            assert!((got - exp).abs() < 1e-5, "direct frame {i}: got {got}, expected {exp}");
+        }
+        assert!(direct.listen.is_some(), "looping listen voice should remain active");
+
+        // Non-looping ends cleanly after remaining frames.
+        direct.listen_from(Some(clip.clone()), 2.0, false);
+        let mut one_shot = vec![0.0_f32; 4];
+        direct.render(&mut one_shot, 1);
+        assert!((one_shot[0] - 0.3).abs() < 1e-5);
+        assert!((one_shot[1] - 0.4).abs() < 1e-5);
+        assert!(one_shot[2].abs() < 1e-5);
+        assert!(direct.listen.is_none(), "non-looping listen voice should clear at end");
+
+        // FX-graph path: same start-frame + looping behavior.
+        let graph = MixerFxGraph::new(
+            sr,
+            vec![
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+            ],
+        )
+        .unwrap();
+        let mut fx_mixer = Mixer::new(sr);
+        fx_mixer.limiter_enabled = false;
+        fx_mixer.set_fx_graph(Some(Box::new(graph)));
+        fx_mixer.listen_from(Some(clip), 2.0, true);
+        let mut fx_out = vec![0.0_f32; 6];
+        fx_mixer.render(&mut fx_out, 1);
+        for (i, (&got, &exp)) in fx_out.iter().zip(expected.iter()).enumerate() {
+            assert!((got - exp).abs() < 1e-5, "fx frame {i}: got {got}, expected {exp}");
+        }
+        assert!(fx_mixer.listen.is_some(), "fx looping listen voice should remain active");
     }
 }

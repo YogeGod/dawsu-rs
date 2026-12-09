@@ -8,7 +8,7 @@
 //!    mipmap pyramid pooling so transients survive across all zoom levels.
 //! 4. Track-wide normalization by `low_max`, `mid_max`, `high_max`.
 use dawsu_audio::AudioClip;
-use std::sync::OnceLock;
+pub(crate) use dawsu_audio::true_peak_4x_interleaved;
 
 const FFT_SIZE: usize = 1024;
 const FFT_BINS: usize = FFT_SIZE / 2;
@@ -17,120 +17,9 @@ const MID_MIN_HZ: f32 = 100.0;
 const HIGH_MIN_HZ: f32 = 2000.0;
 const HIGH_MAX_HZ: f32 = 12000.0;
 const MAX_BINS: usize = 45_000;
-/// Gate 4x BS.1770 FIR evaluation to windows whose sample peak can exceed -0.3 dBTP (~-3.7 dBFS).
 const TRUE_PEAK_GATE: f32 = 0.65;
-const FIR_TAPS: usize = 12;
-const FIR_CENTER: isize = 5;
 const PYRAMID_MIN_BINS: usize = 256;
 const PYRAMID_MAX_LEVELS: usize = 8;
-
-fn bessel_i0(x: f64) -> f64 {
-    let mut sum = 1.0_f64;
-    let mut term = 1.0_f64;
-    let half_x = x * 0.5;
-    for k in 1..=25 {
-        let kf = k as f64;
-        term *= (half_x / kf) * (half_x / kf);
-        sum += term;
-        if term < 1e-16 * sum {
-            break;
-        }
-    }
-    sum
-}
-
-/// Three polyphase fractional-delay kernels (phases 0.25, 0.50, 0.75) of a 48-tap
-/// 4x oversampling Kaiser-windowed sinc filter modeled after ITU-R BS.1770-4.
-fn true_peak_fir_phases() -> &'static [[f32; FIR_TAPS]; 3] {
-    static PHASES: OnceLock<[[f32; FIR_TAPS]; 3]> = OnceLock::new();
-    PHASES.get_or_init(|| {
-        const BETA: f64 = 5.5;
-        const HALF_WIDTH: f64 = 6.0;
-        let i0_beta = bessel_i0(BETA);
-        let mut table = [[0.0_f32; FIR_TAPS]; 3];
-        for (phase_idx, row) in table.iter_mut().enumerate() {
-            let frac = (phase_idx + 1) as f64 * 0.25;
-            let mut weights = [0.0_f64; FIR_TAPS];
-            let mut sum = 0.0_f64;
-            for (k, slot) in weights.iter_mut().enumerate() {
-                let x = (k as f64 - FIR_CENTER as f64) - frac;
-                let sinc = if x.abs() < 1e-12 {
-                    1.0
-                } else {
-                    let pi_x = std::f64::consts::PI * x;
-                    pi_x.sin() / pi_x
-                };
-                let ratio = (x / HALF_WIDTH).abs().min(1.0);
-                let win = bessel_i0(BETA * (1.0 - ratio * ratio).sqrt()) / i0_beta;
-                let w = sinc * win;
-                *slot = w;
-                sum += w;
-            }
-            for (dst, &w) in row.iter_mut().zip(weights.iter()) {
-                *dst = (w / sum) as f32;
-            }
-        }
-        table
-    })
-}
-
-/// Computes the 4x oversampled BS.1770 true-peak linear magnitude across `start_frame..end_frame`
-/// in interleaved `samples`, gating polyphase FIR evaluation on segments whose sample peak >= 0.65.
-pub(crate) fn true_peak_4x_interleaved(samples: &[f32], channels: usize, start_frame: usize, end_frame: usize) -> f32 {
-    if channels == 0 || start_frame >= end_frame {
-        return 0.0;
-    }
-    let total_frames = samples.len() / channels;
-    let end = end_frame.min(total_frames);
-    if start_frame >= end {
-        return 0.0;
-    }
-
-    let mut max_peak = 0.0_f32;
-    for f in start_frame..end {
-        let base = f * channels;
-        for ch in 0..channels {
-            let v = samples[base + ch];
-            if v.is_finite() {
-                max_peak = max_peak.max(v.abs());
-            }
-        }
-    }
-    if max_peak < TRUE_PEAK_GATE {
-        return max_peak;
-    }
-
-    let phases = true_peak_fir_phases();
-    for f in start_frame..end {
-        for ch in 0..channels {
-            if f >= FIR_CENTER as usize && f + FIR_TAPS - FIR_CENTER as usize <= total_frames {
-                let base_start = (f - FIR_CENTER as usize) * channels + ch;
-                for phase in phases {
-                    let mut acc = 0.0_f32;
-                    for (k, &coef) in phase.iter().enumerate() {
-                        acc += samples[base_start + k * channels] * coef;
-                    }
-                    max_peak = max_peak.max(acc.abs());
-                }
-            } else {
-                for phase in phases {
-                    let mut acc = 0.0_f32;
-                    for (k, &coef) in phase.iter().enumerate() {
-                        let idx = f as isize + (k as isize - FIR_CENTER);
-                        if idx >= 0 && (idx as usize) < total_frames {
-                            let s = samples[idx as usize * channels + ch];
-                            if s.is_finite() {
-                                acc += s * coef;
-                            }
-                        }
-                    }
-                    max_peak = max_peak.max(acc.abs());
-                }
-            }
-        }
-    }
-    max_peak
-}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct WaveBin {
@@ -506,23 +395,6 @@ mod tests {
         let long_bins = analyse(&long);
         assert_eq!(long_bins.len(), MAX_BINS);
         assert!((long_bins[MAX_BINS / 2].peak - 0.5).abs() < 0.02);
-    }
-
-    #[test]
-    fn true_peak_fir_phases_have_unit_dc_and_symmetry() {
-        let phases = true_peak_fir_phases();
-        for (idx, phase) in phases.iter().enumerate() {
-            let sum: f32 = phase.iter().sum();
-            assert!((sum - 1.0).abs() < 1e-5, "phase {idx} DC sum = {sum}");
-        }
-        for k in 0..FIR_TAPS {
-            assert!(
-                (phases[0][k] - phases[2][FIR_TAPS - 1 - k]).abs() < 1e-5,
-                "phase asymmetry at tap {k}: {} vs {}",
-                phases[0][k],
-                phases[2][FIR_TAPS - 1 - k]
-            );
-        }
     }
 
     #[test]

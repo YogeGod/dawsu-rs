@@ -15,6 +15,7 @@ members = [
     "crates/dawsu-media-pool",
     "crates/dawsu-sound-sets",
     "crates/dawsu-sample-analysis",
+    "crates/dawsu-sample-editor",
     "crates/dawsu-export",
     "crates/dawsu-updater",
     "crates/dawsu-application",

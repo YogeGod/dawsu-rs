@@ -73,6 +73,7 @@ mod revert;
 mod ribbon;
 mod roll;
 mod roll_tracks;
+mod sample_editor;
 pub mod schemes;
 mod shared_base;
 mod skin;
@@ -260,6 +261,7 @@ pub struct Native {
     osu_link_rx: Option<std::sync::mpsc::Receiver<osu_link_ui::OsuLinkDone>>,
     /// `F12` runtime debug drawer (`DebugOptions` + live theme tokens).
     debug_drawer: debug_drawer::DebugDrawer,
+    sample_editor_ui: sample_editor::SampleEditorUiState,
     /// The Overview screen (P3-02b): which screen shows, its selection and a pending open.
     pub(crate) overview: overview_screen::State,
     #[cfg(test)]
@@ -353,6 +355,7 @@ impl Native {
             last_zoom: initial_zoom,
             osu_link_rx: None,
             debug_drawer: debug_drawer::DebugDrawer::default(),
+            sample_editor_ui: sample_editor::SampleEditorUiState::default(),
             overview: overview_screen::State::default(),
             #[cfg(test)]
             open_map_dialog_requests: 0,
@@ -492,6 +495,7 @@ impl Native {
                 }
                 Ok(())
             }
+            Item::EditSample => self.app.open_sample_editor_for_lane(lane.scene_row),
             Item::ReplaceSample => {
                 // `replace_lane_sample` works on the active lane.
                 self.app.set_active_lane(lane.scene_row);
@@ -713,7 +717,9 @@ impl Native {
         {
             self.overview.screen = if editor { overview_screen::Screen::Overview } else { overview_screen::Screen::Editor };
         }
+        let sample_editor_keys = !other_modal && !self.palette.is_open() && sample_editor::handle_keyboard(&ctx, &mut self.app, &mut self.sample_editor_ui);
         let keys_free = self.app.document().is_some()
+            && !sample_editor_keys
             && !transport::typing(&self.transport)
             && !self.palette.is_open()
             && !other_modal
@@ -1344,6 +1350,7 @@ impl Native {
             self.generate.show(&ctx, &mut self.app);
             sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
         }
+        sample_editor::show(&ctx, &mut self.app, &mut self.sample_editor_ui);
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.
         if self.preview_window && self.map_preview {
             let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
