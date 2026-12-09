@@ -124,8 +124,8 @@ pub fn run_app() -> eframe::Result {
         app.request_open(PathBuf::from(map));
     }
     let mut viewport = egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")) {
-        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    if let Some(icon) = chrome::window_icon() {
+        viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, wgpu_options: gpu_memory::wgpu_options(), ..Default::default() };
     let update_state = std::sync::Arc::new(updater::StagedUpdate::default());
@@ -1358,7 +1358,10 @@ impl Native {
         sample_editor::show(&ctx, &mut self.app, &mut self.sample_editor_ui);
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.
         if self.preview_window && self.map_preview {
-            let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
+            let mut builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
+            if let Some(icon) = chrome::window_icon() {
+                builder = builder.with_icon(icon);
+            }
             let (app, state) = (&self.app, &mut self.preview);
             let mut picked_skin = None;
             let closed = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("map-preview"), builder, |ui, _| {

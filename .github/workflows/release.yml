@@ -1,4 +1,4 @@
-name: Release (Windows)
+name: Release
 
 on:
   push:
@@ -14,13 +14,15 @@ on:
 permissions:
   contents: write
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
   package-windows:
     name: Build & package Windows release
     runs-on: windows-latest
     timeout-minutes: 90
     env:
-      CARGO_TERM_COLOR: always
       # signalsmith-stretch needs libclang; the Windows runner ships LLVM here.
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       # Pinned Steinberg VST 3 SDK release (MIT since 3.8). Matches E:\dawsu-source-cache\vst3sdk.
@@ -80,9 +82,10 @@ jobs:
         run: |
           $ver = $env:INPUT_VERSION
           if (-not $ver -and $env:REF_TYPE -eq "tag") {
-            $ver = $env:REF_NAME.TrimStart('v', 'V')
+            $ver = $env:REF_NAME
           }
           if ($ver) {
+            $ver = $ver.Trim().TrimStart('v', 'V')
             if ($ver -notmatch '\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z') {
               throw "Refusing invalid release version string: '$ver'"
             }
@@ -91,14 +94,186 @@ jobs:
             powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -SkipBuild -RequireVst3Host
           }
 
-      - name: Upload release artifacts
+      - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4
         with:
           name: dawsu-windows-release
           path: dist/release/*
 
+  package-macos:
+    name: Build & package macOS release (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            os: macos-latest
+          - arch: x64
+            os: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check macOS build prerequisites
+        shell: bash
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          dev_dir="$(xcode-select -p)"
+          libclang_dir=""
+          for candidate in \
+            "$dev_dir/usr/lib" \
+            "$dev_dir/Toolchains/XcodeDefault.xctoolchain/usr/lib" \
+            "/Library/Developer/CommandLineTools/usr/lib" \
+            "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"; do
+            if [ -f "$candidate/libclang.dylib" ]; then
+              libclang_dir="$candidate"
+              break
+            fi
+          done
+          if [ -z "$libclang_dir" ] && command -v brew >/dev/null 2>&1; then
+            brew_llvm="$(brew --prefix llvm 2>/dev/null || true)"
+            if [ -n "$brew_llvm" ] && [ -f "$brew_llvm/lib/libclang.dylib" ]; then
+              libclang_dir="$brew_llvm/lib"
+            fi
+          fi
+          if [ -z "$libclang_dir" ]; then
+            echo "Could not locate libclang.dylib (checked Xcode CLT/Xcode toolchain paths and Homebrew llvm)" >&2
+            exit 1
+          fi
+          echo "LIBCLANG_PATH=$libclang_dir" >> "$GITHUB_ENV"
+
+      - name: Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run native app and updater tests
+        run: cargo test -p dawsu-native -p dawsu-updater --locked
+
+      - name: Build release binary
+        run: cargo build --release -p dawsu-native --locked
+
+      - name: Package macOS .app bundle (.tar.gz)
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          ver="$INPUT_VERSION"
+          if [ -z "$ver" ] && [ "$REF_TYPE" = "tag" ]; then
+            ver="${REF_NAME#v}"
+            ver="${ver#V}"
+          fi
+          if [ -n "$ver" ]; then
+            bash tools/package-macos.sh --version "$ver" --arch "${{ matrix.arch }}"
+          else
+            bash tools/package-macos.sh --arch "${{ matrix.arch }}"
+          fi
+
+      - name: Upload macOS release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dawsu-macos-${{ matrix.arch }}-release
+          path: dist/release/*.tar.gz
+
+  package-linux:
+    name: Build & package Linux release (x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Linux system libraries
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libxrandr-dev \
+            libclang-dev \
+            clang \
+            cmake
+          libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang.so' 2>/dev/null | head -n1)"
+          if [ -z "$libclang_path" ]; then
+            libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang*.so*' 2>/dev/null | head -n1)"
+          fi
+          if [ -z "$libclang_path" ]; then
+            echo "Could not locate libclang shared library" >&2
+            exit 1
+          fi
+          echo "LIBCLANG_PATH=$(dirname "$libclang_path")" >> "$GITHUB_ENV"
+
+      - name: Rust toolchain
+        run: rustup toolchain install --profile minimal
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run native app and updater tests
+        run: cargo test -p dawsu-native -p dawsu-updater --locked
+
+      - name: Build release binary
+        run: cargo build --release -p dawsu-native --locked
+
+      - name: Package Linux bundle (.tar.gz)
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          ver="$INPUT_VERSION"
+          if [ -z "$ver" ] && [ "$REF_TYPE" = "tag" ]; then
+            ver="${REF_NAME#v}"
+            ver="${ver#V}"
+          fi
+          if [ -n "$ver" ]; then
+            bash tools/package-linux.sh --version "$ver" --arch x64
+          else
+            bash tools/package-linux.sh --arch x64
+          fi
+
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dawsu-linux-x64-release
+          path: dist/release/*.tar.gz
+
+  publish:
+    name: Publish GitHub Release
+    needs: [package-windows, package-macos, package-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dawsu-*-release
+          path: dist/release
+          merge-multiple: true
+
+      - name: Generate combined SHA256SUMS.txt
+        shell: bash
+        run: |
+          rm -f dist/release/SHA256SUMS.txt
+          (
+            cd dist/release
+            LC_ALL=C sha256sum dawsu-v* > SHA256SUMS.txt
+          )
+          cat dist/release/SHA256SUMS.txt
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
@@ -106,4 +281,6 @@ jobs:
           files: |
             dist/release/*-setup.exe
             dist/release/*-portable.zip
+            dist/release/*-macos-*.tar.gz
+            dist/release/*-linux-*.tar.gz
             dist/release/SHA256SUMS.txt

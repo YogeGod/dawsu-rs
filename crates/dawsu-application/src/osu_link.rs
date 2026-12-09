@@ -26,6 +26,7 @@ pub fn find_open_osu_map(songs_folder: Option<&Path>) -> Result<PathBuf, String>
     Err("No open osu! map found. Open a map in un!stable or osu!stable's editor, or use File → Edit externally in osu!lazer.".into())
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 fn candidate_songs_folders(songs_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(s) = songs_folder
@@ -434,8 +435,11 @@ pub fn reload_osu_editor(saved_path: &Path, identity: &SavedMapIdentity) -> OsuR
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 const VK_CONTROL: u16 = 0x11;
+#[cfg_attr(not(windows), allow(dead_code))]
 const VK_L: u16 = 0x4C;
+#[cfg_attr(not(windows), allow(dead_code))]
 const VK_RETURN: u16 = 0x0D;
 
 /// The window reads and key sends the osu!stable reload needs, so tests can fake them.
