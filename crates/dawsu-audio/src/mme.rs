@@ -1,6 +1,6 @@
 //! Windows MME playback using a three-buffer WinMM queue.
 
-use crate::{NATIVE_SAMPLE_RATE, NativeStream, OutputDevice};
+use crate::output::{NATIVE_SAMPLE_RATE, NativeStream, OutputDevice};
 use std::cell::UnsafeCell;
 use std::sync::{
     Arc,

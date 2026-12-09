@@ -46,7 +46,6 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/view.rs", 933),
     ("crates/dawsu-application/src/vst3.rs", 1099),
     ("crates/dawsu-audio-instruments/src/sfz.rs", 764),
-    ("crates/dawsu-audio/src/lib.rs", 2330),
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
     ("crates/dawsu-editor/src/tools.rs", 706),
     ("crates/dawsu-foundation/src/midi.rs", 827),

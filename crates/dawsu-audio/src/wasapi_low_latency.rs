@@ -30,7 +30,9 @@ use windows::Win32::{
 };
 use windows::core::{HSTRING, PWSTR};
 
-use crate::{AudioTelemetry, NativeStream, StreamRender};
+use crate::output::NativeStream;
+use crate::stream_render::StreamRender;
+use crate::telemetry::AudioTelemetry;
 
 pub(super) struct WasapiLowLatencyOpen<T> {
     pub stream: NativeStream,
