@@ -340,7 +340,7 @@ pub(crate) fn poll_scan(app: &mut Application, state: &mut DrumUi) {
     }
 }
 
-fn set_view(app: &mut Application, drums: &mut DrumView, on: bool) {
+pub(crate) fn set_view(app: &mut Application, drums: &mut DrumView, on: bool) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     let result = drums.open_or_toggle_and_sync(app, &map, None, on);
     report(app, result);
@@ -350,59 +350,6 @@ pub(crate) fn act(app: &mut Application, drums: &mut DrumView, action: DrumMapAc
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     let result = drums.apply_action_and_sync(app, &map, action);
     report(app, result);
-}
-
-/// The Hitsounds / Drums / Keysounds switch (pinned Left Modes well in `ribbon.rs`).
-/// When `compact` is `true`, renders icon-only pills while preserving tooltips and AccessKit labels.
-/// True when Keysounds mode was just entered.
-pub fn mode_bar_compact(
-    ui: &mut egui::Ui,
-    app: &mut Application,
-    drums: &mut DrumView,
-    view: Option<&DrumViewSnapshot>,
-    state: &mut DrumUi,
-    keys: &mut bool,
-    compact: bool,
-) -> bool {
-    if state.scanning {
-        poll_scan(app, state);
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
-    }
-    let enabled = view.is_some_and(|v| v.enabled);
-    let open = app.document().is_some();
-    let pill = |ui: &mut egui::Ui, icon: &str, text: &str, on: bool| {
-        ui.add_enabled_ui(open, |ui| {
-            crate::chrome::pill_compact(ui, crate::chrome::Pill { font: 12.0, icon_size: 13.0, ..crate::chrome::Pill::new(Some(icon), text, on) }, compact)
-        })
-        .inner
-    };
-    let hs_tip = if compact { "Hitsounds — the hitsound lanes" } else { "The hitsound lanes" };
-    if pill(ui, "ModeHitsounds", "Hitsounds", !enabled && !*keys).on_hover_text(hs_tip).clicked() {
-        *keys = false;
-        if enabled {
-            set_view(app, drums, false);
-        }
-    }
-    let hint = match (compact, enabled) {
-        (true, true) => "Drums — Drum Map Setup: which lane each drum plays",
-        (true, false) => "Drums — show the lanes as drum rows",
-        (false, true) => "Drum Map Setup: which lane each drum plays",
-        (false, false) => "Show the lanes as drum rows",
-    };
-    if pill(ui, "ModeDrums", "Drums", enabled && !*keys).on_hover_text(hint).clicked() {
-        if enabled && !*keys {
-            state.setup = true;
-        } else if !enabled {
-            set_view(app, drums, true);
-        }
-        *keys = false;
-    }
-    let ks_tip = if compact { "Keysounds — Melodic Keysounding (Piano Roll)" } else { "Melodic Keysounding (Piano Roll)" };
-    let entered = pill(ui, "ModeKeysounds", "Keysounds", *keys).on_hover_text(ks_tip).clicked() && !*keys;
-    if entered {
-        *keys = true;
-    }
-    entered
 }
 
 /// Conditional Drum VST3 instrument slot + Edit instrument icon in its own well, rendered at the
@@ -479,12 +426,19 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         if plugins.is_empty() {
             ui.label(RichText::new(if state.scanning { "Scanning…" } else { "None found: Scan VST3" }).weak());
         }
+        let query = if plugins.is_empty() { String::new() } else { crate::list_filter::bar(ui, "drum-instruments-filter", "Type to filter instruments…") };
+        let label_of = |c: &Choice| if c.vendor.is_empty() { c.name.clone() } else { format!("{} · {}", c.name, c.vendor) };
+        let matches = crate::list_filter::filter_indices(&plugins, &query, label_of);
         // A long list scrolls, so Scan, Drum Map and Bounce stay at the bottom edge (as in Tauri).
         egui::ScrollArea::vertical().id_salt("drum-instruments").max_height(320.0).show(ui, |ui| {
-            for choice in plugins {
+            if !plugins.is_empty() && matches.is_empty() {
+                crate::list_filter::empty_notice(ui, &query);
+            }
+            for idx in matches {
+                let choice = &plugins[idx];
                 let choice_path = choice.path.to_string_lossy();
                 let on = active.is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
-                let label = if choice.vendor.is_empty() { choice.name.clone() } else { format!("{} · {}", choice.name, choice.vendor) };
+                let label = label_of(choice);
                 if ui.add(egui::Button::selectable(on, label)).clicked() {
                     let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
                     if same {
@@ -549,33 +503,6 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     if edit.clicked() {
         let result = app.open_drum_vst_editor();
         report(app, result);
-    }
-    if loaded.is_some() {
-        let kit_btn = egui::Button::new(RichText::new("Kit ▾").size(12.0).color(p.text))
-            .fill(egui::Color32::TRANSPARENT)
-            .corner_radius(4)
-            .min_size(egui::vec2(0.0, 26.0));
-        let (kit_resp, _) = egui::containers::menu::MenuButton::from_button(kit_btn).ui(ui, |ui| {
-            if ui.button("Rebuild from instrument…").clicked() {
-                state.open_rebuild_dialog(app, drums);
-                ui.close();
-            }
-            if ui.button("Make hitsound pack from kit…").clicked() {
-                state.open_pack_dialog(app, drums);
-                ui.close();
-            }
-            ui.separator();
-            if ui.button("Drum Map Setup…").clicked() {
-                state.setup = true;
-                ui.close();
-            }
-            if ui.button("Open plugin editor").clicked() {
-                let result = app.open_drum_vst_editor();
-                report(app, result);
-                ui.close();
-            }
-        });
-        kit_resp.on_hover_text("Kit actions for the loaded Drum VST3");
     }
 }
 
@@ -677,21 +604,33 @@ fn preset_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView,
     let custom = !view.presets.contains(&view.name.as_str());
     let shown = if custom { format!("{} (custom file)", view.name) } else { view.name.clone() };
     egui::ComboBox::from_id_salt(("drum-preset", grouped)).selected_text(shown).width(300.0).show_ui(ui, |ui| {
+        let query =
+            if view.presets.len() > 4 { crate::list_filter::chip(ui, ("drum-preset-filter", grouped), "Type to filter presets…") } else { String::new() };
         let groups = if grouped {
             let (free, pro) = group_drum_presets(&view.presets);
             vec![("Free & Standard", free), ("GGD & Pro", pro)]
         } else {
             vec![("", view.presets.clone())]
         };
+        let mut total_shown = 0usize;
         for (title, presets) in groups {
-            if !title.is_empty() && !presets.is_empty() {
+            let matches = crate::list_filter::filter_indices(&presets, &query, |name| (*name).to_string());
+            if matches.is_empty() {
+                continue;
+            }
+            if !title.is_empty() {
                 ui.label(RichText::new(title).weak().small());
             }
-            for name in presets {
+            for idx in matches {
+                let name = presets[idx];
+                total_shown += 1;
                 if ui.selectable_label(name == view.name, name).clicked() && name != view.name {
                     act(app, drums, DrumMapAction::LoadBuiltin { name: name.to_string() });
                 }
             }
+        }
+        if total_shown == 0 && !query.is_empty() {
+            crate::list_filter::empty_notice(ui, &query);
         }
     });
 }

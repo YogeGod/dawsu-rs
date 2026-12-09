@@ -54,10 +54,12 @@ mod keysounds;
 mod lane_menu;
 mod lane_select;
 mod lanes;
+mod list_filter;
 mod menus;
 mod menus_data;
 mod midi_import;
 mod mixer;
+mod mode_tabs;
 mod osu_link_ui;
 mod overview_screen;
 mod palette;
@@ -736,6 +738,7 @@ impl Native {
             && self.lane_menu.open.is_none()
             && self.tool_picker.is_none()
             && !self.color_popover.is_open()
+            && !list_filter::is_active(&ctx)
             && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (Export, a menu) belong to it,
@@ -998,6 +1001,7 @@ impl Native {
             && !transport::typing(&self.transport)
             && !self.palette.is_open()
             && !other_modal
+            && !list_filter::is_active(&ctx)
             && !ctx.egui_wants_keyboard_input()
         {
             // The Overview's own keys (plan § 8.1 C1): rows, open, play, Save, Open, Help.
@@ -1060,6 +1064,7 @@ impl Native {
         let selection_time = self.selection_stamp.clone();
         let mut header_right = header::Right::default();
         let mut open_palette_from_bar = false;
+        let mut go_home = false;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
             .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
@@ -1067,7 +1072,9 @@ impl Native {
                 let bar_rect = ui.max_rect();
                 let asked = ui
                     .horizontal_centered(|ui| {
-                        header::brand(ui);
+                        if header::brand(ui, !showing_start) {
+                            go_home = true;
+                        }
                         ui.add_space(12.0);
                         chrome::divider(ui);
                         ui.add_space(12.0);
@@ -1104,6 +1111,12 @@ impl Native {
                 asked
             })
             .inner;
+        if go_home && !other_modal {
+            self.lane_menu.open = None;
+            self.tool_picker = None;
+            self.palette.close();
+            self.start.home = true;
+        }
         if open_palette_from_bar && editor && !other_modal {
             self.lane_menu.open = None;
             self.tool_picker = None;

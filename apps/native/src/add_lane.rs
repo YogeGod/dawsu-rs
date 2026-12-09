@@ -47,7 +47,17 @@ impl AddLane {
                     ui.label("Sample");
                     let shown = self.candidates.get(self.picked).map_or("", |c| c.1.as_str()).to_string();
                     egui::ComboBox::from_id_salt("add-lane-sample").selected_text(shown).width(300.0).show_ui(ui, |ui| {
-                        for (i, (_, name)) in self.candidates.iter().enumerate() {
+                        let query = if self.candidates.len() > 6 {
+                            crate::list_filter::chip(ui, "add-lane-sample-filter", "Type to filter samples…")
+                        } else {
+                            String::new()
+                        };
+                        let matches = crate::list_filter::filter_indices(&self.candidates, &query, |(_, name)| name.clone());
+                        if matches.is_empty() {
+                            crate::list_filter::empty_notice(ui, &query);
+                        }
+                        for i in matches {
+                            let name = &self.candidates[i].1;
                             ui.selectable_value(&mut self.picked, i, name);
                         }
                     });

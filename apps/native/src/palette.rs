@@ -188,6 +188,9 @@ impl Palette {
     pub fn open(&mut self) {
         *self = Palette { open: true, recent: read_recent(), ..Palette::default() };
     }
+    pub fn close(&mut self) {
+        self.open = false;
+    }
 }
 
 /// Draws the palette while it is open; Enter runs the chosen command, Esc closes it.

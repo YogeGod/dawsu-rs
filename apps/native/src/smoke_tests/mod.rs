@@ -42,6 +42,7 @@ mod start_prefs;
 mod start_songs_height;
 mod timeline_inspector_edit;
 mod track_event_colors;
+mod ui_polish_palette_c;
 mod ux_wave1;
 mod ux_wave2;
 mod ux_wave3;

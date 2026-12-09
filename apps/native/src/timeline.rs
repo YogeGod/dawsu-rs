@@ -1625,6 +1625,7 @@ pub fn show(
         }
     }
 
+    let reduced_motion = app.preferences().reduced_motion || ui.style().animation_time == 0.0;
     if let Some(keys) = keys.as_mut() {
         // Keysounds mode: the track list and keys, the roll and the velocity lane.
         let objects: Vec<f64> = song.objects.iter().map(|o| o.1).collect();
@@ -1647,6 +1648,8 @@ pub fn show(
             objects: &objects,
             snap: keys.snap,
             playhead_ms,
+            playing: app.is_playing(),
+            reduced_motion,
             draw_key: keys.draw_key,
             roll_tool: keys.roll.tool,
             audition: app.preferences().audition,
@@ -1703,6 +1706,7 @@ pub fn show(
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
     let mut merge_underlines: Vec<(f32, f32, f32, f32)> = Vec::new();
     let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
+    let hit_lighting = crate::hit_paint::HitLighting { playhead_ms, playing: app.is_playing(), reduced_motion };
     let picked_rows = crate::lane_select::selected_rows(app);
     // Rows partly scrolled off are drawn, clipped to the lanes (header column included), so they
     // never paint or take clicks over the song row, the ruler or the volume lane.
@@ -1975,6 +1979,7 @@ pub fn show(
             ROW_H,
             &problem_times,
             row_merges.as_ref().map(|m| &m.rounded_times),
+            hit_lighting,
         );
     }
     let lanes_painter = painter.with_clip_rect(lanes);
@@ -2265,7 +2270,6 @@ pub fn show(
     }
 
     crate::timeline_ux::paint_song_bar_splitter(&painter, song_row.bottom(), rect.left(), rect.right(), song_splitter_active, p);
-    let reduced_motion = app.preferences().reduced_motion || ui.style().animation_time == 0.0;
     crate::timeline_ux::paint_playheads(
         &painter,
         main,

@@ -673,6 +673,8 @@ pub struct Frame<'a> {
     pub objects: &'a [f64],
     pub snap: &'a SnapScene,
     pub playhead_ms: f64,
+    pub playing: bool,
+    pub reduced_motion: bool,
     pub draw_key: Option<&'a str>,
     pub roll_tool: crate::tools::KeysoundTool,
     pub audition: bool,
@@ -966,7 +968,14 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             crate::inspector::field_row(ui, "Preset", 30.0, |ui| {
                 let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
                 egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).width(128.0).truncate().show_ui(ui, |ui| {
-                    for (i, preset) in t.soundfont_presets.iter().enumerate() {
+                    let query =
+                        if t.soundfont_presets.len() > 6 { crate::list_filter::chip(ui, "ks-sf-preset-filter", "Type to filter…") } else { String::new() };
+                    let matches = crate::list_filter::filter_indices(&t.soundfont_presets, &query, Clone::clone);
+                    if matches.is_empty() {
+                        crate::list_filter::empty_notice(ui, &query);
+                    }
+                    for i in matches {
+                        let preset = &t.soundfont_presets[i];
                         if ui.selectable_label(i == t.soundfont_preset, preset).clicked() && i != t.soundfont_preset {
                             asks.push(Ask::Send(json!({ "kind": "set_soundfont_preset", "trackId": t.id, "presetIndex": i })));
                         }
@@ -1087,7 +1096,13 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         crate::inspector::field_row(ui, "Scale", 30.0, |ui| {
             let label = roll.scale_display_name();
             egui::ComboBox::from_id_salt("ks-scale").selected_text(label).width(128.0).truncate().show_ui(ui, |ui| {
-                for (id, name, _) in ks::SCALES {
+                let query = if ks::SCALES.len() > 6 { crate::list_filter::chip(ui, "ks-scale-filter", "Type to filter scales…") } else { String::new() };
+                let matches = crate::list_filter::filter_indices(ks::SCALES.as_slice(), &query, |entry| entry.1.to_string());
+                if matches.is_empty() {
+                    crate::list_filter::empty_notice(ui, &query);
+                }
+                for idx in matches {
+                    let &(id, name, _) = &ks::SCALES[idx];
                     if ui.selectable_label(roll.custom_scale_mask.is_none() && roll.scale == id, name).clicked() {
                         roll.scale = id;
                         roll.custom_scale_mask = None;

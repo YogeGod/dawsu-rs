@@ -176,7 +176,7 @@ pub struct Mixer {
     /// The spectrum panel beside the master strip.
     pub spectrum: crate::spectrum::Spectrum,
     /// The FX state, read again when the mixer opens and for another map.
-    fx: Option<MixerFxSnapshot>,
+    pub(crate) fx: Option<MixerFxSnapshot>,
     fx_for: Option<std::path::PathBuf>,
     fx_error: Option<String>,
 }

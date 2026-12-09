@@ -169,7 +169,13 @@ pub(super) fn paint_roll(
             continue;
         }
         let state = if !track_audible { 0 } else { note_state(note) };
-        let (tone, custom_fill) = crate::event_color::resolve_keysound_fill(state, drawn.velocity, track_color, note.color.as_deref());
+        let (base_tone, custom_fill) = crate::event_color::resolve_keysound_fill(state, drawn.velocity, track_color, note.color.as_deref());
+        let light = if state != 0 {
+            crate::hit_paint::note_light_intensity(frame.playhead_ms, drawn.start_ms, drawn.end_ms, frame.playing, frame.reduced_motion)
+        } else {
+            0.0
+        };
+        let tone = if light > 0.01 { crate::hit_paint::brighten_for_hit(base_tone, light) } else { base_tone };
         if state != 1 {
             area_painter.rect_filled(b, 0.0, tone);
             if custom_fill {
@@ -180,6 +186,8 @@ pub(super) fn paint_roll(
             Color32::WHITE
         } else if state == 1 {
             tone
+        } else if light > 0.01 {
+            Color32::from_white_alpha((115.0 + light * 125.0).round() as u8)
         } else {
             Color32::from_black_alpha(115)
         };

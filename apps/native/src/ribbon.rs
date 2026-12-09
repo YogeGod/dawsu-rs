@@ -97,7 +97,9 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
             ui.set_clip_rect(left_cap);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let entered = chrome::well(ui, 32.0, |ui| drums::mode_bar_compact(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, ctx.keys_mode, compact));
+                let entered = chrome::well(ui, 32.0, |ui| {
+                    crate::mode_tabs::mode_bar_compact(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, ctx.keys_mode, preset, compact)
+                });
                 (entered, (ui.min_rect().right() - row_rect.left()).max(0.0))
             })
             .inner

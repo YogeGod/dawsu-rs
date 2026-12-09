@@ -232,15 +232,25 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             Err(error) => app.set_error(Some(error)),
         }
     }
-    egui::Popup::menu(&presets_btn).show(|ui| {
+    egui::Popup::menu(&presets_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_min_width(188.0);
         if let Some(ref t) = track
             && t.is_soundfont
             && t.soundfont_presets.len() > 1
         {
             ui.label(RichText::new("SoundFont presets").small().strong());
+            let query = if t.soundfont_presets.len() > 6 {
+                crate::list_filter::bar(ui, "track-hdr-sf-presets-filter", "Type to filter presets…")
+            } else {
+                String::new()
+            };
+            let matches = crate::list_filter::filter_indices(&t.soundfont_presets, &query, Clone::clone);
             egui::ScrollArea::vertical().id_salt("track-hdr-sf-presets").max_height(180.0).show(ui, |ui| {
-                for (i, preset) in t.soundfont_presets.iter().enumerate() {
+                if matches.is_empty() {
+                    crate::list_filter::empty_notice(ui, &query);
+                }
+                for i in matches {
+                    let preset = &t.soundfont_presets[i];
                     if ui.selectable_label(i == t.soundfont_preset, preset).clicked() && i != t.soundfont_preset {
                         asks.push(roll::Ask::Send(json!({ "kind": "set_soundfont_preset", "trackId": t.id, "presetIndex": i })));
                         ui.close();

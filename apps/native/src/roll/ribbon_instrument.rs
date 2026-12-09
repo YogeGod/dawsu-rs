@@ -93,10 +93,17 @@ pub(super) fn show_instrument_picker_menu(
     if choices.is_empty() {
         ui.label(RichText::new(if roll.scanning { "Scanning…" } else { "None found: Scan VST3" }).weak());
     }
+    let query = if choices.is_empty() { String::new() } else { crate::list_filter::bar(ui, (id_salt, "filter"), "Type to filter instruments…") };
+    let label_of = |p: &&ks::Plugin| if p.vendor.is_empty() { p.name.clone() } else { format!("{} · {}", p.name, p.vendor) };
+    let matches = crate::list_filter::filter_indices(&choices, &query, label_of);
     egui::ScrollArea::vertical().id_salt(id_salt).max_height(320.0).show(ui, |ui| {
-        for plugin in &choices {
+        if !choices.is_empty() && matches.is_empty() {
+            crate::list_filter::empty_notice(ui, &query);
+        }
+        for idx in matches {
+            let plugin = choices[idx];
             let active = ks::is_track_vst3_active(track, &plugin.id, &plugin.path, "");
-            let label = if plugin.vendor.is_empty() { plugin.name.clone() } else { format!("{} · {}", plugin.name, plugin.vendor) };
+            let label = label_of(&plugin);
             if ui.add_enabled(summary.sidecar_available, egui::Button::selectable(active, label)).clicked() {
                 if !active
                     && !roll.loading_vst3
