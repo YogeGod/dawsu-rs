@@ -85,6 +85,7 @@ pub(crate) struct SharedBaseScanOutcome {
     doc_generation: u64,
     mapset_root: PathBuf,
     discovered_difficulties: Vec<PathBuf>,
+    discovered_hs_difficulties: Vec<PathBuf>,
     reused_paths: Vec<PathBuf>,
     updated_entries: Vec<SiblingCacheEntry>,
     skipped_large_paths: Vec<PathBuf>,
@@ -261,6 +262,7 @@ fn scan_siblings_worker(
             doc_generation,
             mapset_root,
             discovered_difficulties,
+            discovered_hs_difficulties: Vec::new(),
             reused_paths: Vec::new(),
             updated_entries: Vec::new(),
             skipped_large_paths: Vec::new(),
@@ -322,7 +324,17 @@ fn scan_siblings_worker(
         updated_entries.push(SiblingCacheEntry { path: path.clone(), file_len, modified, version, index, guide_objects, is_hs });
     }
 
-    SharedBaseScanOutcome { doc_generation, mapset_root, discovered_difficulties, reused_paths, updated_entries, skipped_large_paths }
+    let discovered_hs_difficulties = discovered_difficulties.iter().filter(|p| crate::desktop_services::is_osu_hs_diff(p)).cloned().collect();
+
+    SharedBaseScanOutcome {
+        doc_generation,
+        mapset_root,
+        discovered_difficulties,
+        discovered_hs_difficulties,
+        reused_paths,
+        updated_entries,
+        skipped_large_paths,
+    }
 }
 
 impl Application {
@@ -420,9 +432,9 @@ impl Application {
                     scan.sibling_cache.skipped_large_paths = outcome.skipped_large_paths.into_iter().collect();
                     if let Some(doc) = self.document.as_mut()
                         && !outcome.discovered_difficulties.is_empty()
-                        && doc.difficulties != outcome.discovered_difficulties
+                        && (doc.difficulties != outcome.discovered_difficulties || doc.hs_difficulties != outcome.discovered_hs_difficulties)
                     {
-                        doc.difficulties = outcome.discovered_difficulties;
+                        doc.set_difficulties(outcome.discovered_difficulties, outcome.discovered_hs_difficulties);
                     }
                     self.recompute_scan_cache();
                     self.bump_view_revision();

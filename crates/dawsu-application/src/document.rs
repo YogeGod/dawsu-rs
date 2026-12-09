@@ -33,6 +33,7 @@ pub struct Document {
     pub title: String,
     pub files: Vec<String>,
     pub difficulties: Vec<PathBuf>,
+    pub(crate) hs_difficulties: Vec<PathBuf>,
     pub hs_mode: bool,
     pub starter_mode: Option<crate::HsStarterMode>,
     pub(crate) compile_base: OsuFile,
@@ -122,12 +123,13 @@ impl Document {
             read.file.value("Metadata", "Title").unwrap_or_default(),
             read.file.value("Metadata", "Version").unwrap_or_default()
         );
-        let difficulties = std::fs::read_dir(root)
+        let difficulties: Vec<PathBuf> = std::fs::read_dir(root)
             .map_err(|e| e.to_string())?
             .filter_map(Result::ok)
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|s| s.eq_ignore_ascii_case("osu")))
             .collect();
+        let hs_difficulties = difficulties.iter().filter(|p| crate::desktop_services::is_osu_hs_diff(p)).cloned().collect();
         let written = h.clone();
         let mut composer = Composer::new(h);
         composer.tempo = TempoMap::new(sections);
@@ -145,6 +147,7 @@ impl Document {
             title,
             files,
             difficulties,
+            hs_difficulties,
             hs_mode: false,
             starter_mode: None,
             lane_layout: None,
@@ -163,6 +166,20 @@ impl Document {
     }
     pub fn lane_layout(&self) -> Option<&LaneLayout> {
         self.lane_layout.as_ref()
+    }
+    pub(crate) fn set_difficulties(&mut self, difficulties: Vec<PathBuf>, hs_difficulties: Vec<PathBuf>) {
+        self.difficulties = difficulties;
+        self.hs_difficulties = hs_difficulties;
+    }
+    pub(crate) fn add_difficulty(&mut self, path: PathBuf) {
+        if !self.difficulties.iter().any(|p| p == &path) {
+            self.difficulties.push(path.clone());
+            self.difficulties.sort();
+        }
+        if crate::desktop_services::is_osu_hs_diff(&path) && !self.hs_difficulties.iter().any(|p| p == &path) {
+            self.hs_difficulties.push(path);
+            self.hs_difficulties.sort();
+        }
     }
     pub fn time_signatures(&self) -> &[EditorTimeSignature] {
         &self.time_signatures

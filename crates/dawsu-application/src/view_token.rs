@@ -1,0 +1,87 @@
+use crate::Application;
+
+/// O(1) snapshot token of UI-visible state observed by the desktop view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewStateToken {
+    view_revision: u64,
+    document_generation: u64,
+    history_version: u64,
+    listen_version: u64,
+    waveform_revision: u64,
+    waveform_len: usize,
+    duration_bits: u64,
+    playing: bool,
+    busy: bool,
+    song_loading: bool,
+    drum_stem_loading: bool,
+    has_drum_stem: bool,
+    monitoring_stem: bool,
+    drum_vst_loading: bool,
+    drum_vst_state: Option<(bool, usize, usize)>,
+    external_osu_changed: bool,
+    has_original_snapshot: bool,
+    can_undo_revert: bool,
+    tap_recording_armed: bool,
+    tap_recorded_count: usize,
+    output_problems_len: usize,
+    output_problem_revision: Option<(u64, bool)>,
+    save_problem_review: bool,
+    save_review_pending: bool,
+    has_output_review: bool,
+    sound_set_prompts_len: usize,
+    sound_set_prompt_open: u64,
+    has_document: bool,
+    hs_mode: bool,
+    dirty: bool,
+    mixer_fx_revision: u64,
+    keysound_history_revision: u64,
+}
+
+impl ViewStateToken {
+    /// Strips transport-only playback state (`playing`) so Spacebar play/pause never forces
+    /// full scene snapshot rebuilds or static timeline cache invalidation.
+    pub const fn without_transport(mut self) -> Self {
+        self.playing = false;
+        self
+    }
+}
+
+impl Application {
+    pub fn view_state_token(&self) -> ViewStateToken {
+        let doc = self.document.as_ref();
+        ViewStateToken {
+            view_revision: self.view_revision,
+            document_generation: self.document_generation,
+            history_version: doc.map_or(0, |d| d.composer.history.version()),
+            listen_version: doc.map_or(0, |d| d.composer.listen_version),
+            waveform_revision: self.waveform_revision,
+            waveform_len: self.active_waveform().len(),
+            duration_bits: self.duration_ms().to_bits(),
+            playing: self.is_playing(),
+            busy: self.busy,
+            song_loading: self.song_loading,
+            drum_stem_loading: self.drum_stem_loading,
+            has_drum_stem: self.has_drum_stem(),
+            monitoring_stem: self.is_monitoring_stem(),
+            drum_vst_loading: self.drum_vst_loading,
+            drum_vst_state: self.drum_vst.as_ref().map(|v| (v.is_enabled(), v.routed_notes().len(), v.muted_vst_lanes().len())),
+            external_osu_changed: self.external_osu_changed,
+            has_original_snapshot: self.has_original_snapshot(),
+            can_undo_revert: self.can_undo_revert(),
+            tap_recording_armed: self.tap_recording_armed(),
+            tap_recorded_count: self.tap_recorded_hits.len(),
+            output_problems_len: self.output_problems.len(),
+            output_problem_revision: self.output_problem_revision,
+            save_problem_review: self.save_problem_review,
+            save_review_pending: self.save_review_pending(),
+            has_output_review: self.output_review.is_some(),
+            sound_set_prompts_len: self.sound_set_prompts.len(),
+            sound_set_prompt_open: self.sound_set_prompt_open(),
+            has_document: doc.is_some(),
+            hs_mode: doc.is_some_and(|d| d.hs_mode),
+            dirty: self.is_dirty(),
+            mixer_fx_revision: self.mixer_fx_revision(),
+            keysound_history_revision: self.keysound_history.revision,
+        }
+    }
+}

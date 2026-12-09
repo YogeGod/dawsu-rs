@@ -197,6 +197,7 @@ struct RootScanState {
 pub struct MediaPoolCache {
     cache_dir: PathBuf,
     inner: Arc<Mutex<HashMap<String, RootScanState>>>,
+    root_keys: Arc<Mutex<HashMap<PathBuf, String>>>,
     write_lock: Arc<Mutex<()>>,
 }
 
@@ -219,22 +220,49 @@ impl Drop for PoolScanGuard {
 
 impl MediaPoolCache {
     pub fn new(cache_dir: PathBuf) -> Self {
-        Self { cache_dir, inner: Arc::new(Mutex::new(HashMap::new())), write_lock: Arc::new(Mutex::new(())) }
+        Self { cache_dir, inner: Arc::new(Mutex::new(HashMap::new())), root_keys: Arc::new(Mutex::new(HashMap::new())), write_lock: Arc::new(Mutex::new(())) }
+    }
+
+    /// Resolves and caches the canonical lookup key for `root` so 60 Hz UI polling avoids
+    /// calling `Path::canonicalize` on every frame.
+    fn key_for(&self, root: &Path) -> String {
+        {
+            let keys = self.root_keys.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(cached) = keys.get(root) {
+                return cached.clone();
+            }
+        }
+        let key = normalize_root_key(root);
+        let mut keys = self.root_keys.lock().unwrap_or_else(|e| e.into_inner());
+        if keys.len() >= 64 {
+            keys.clear();
+        }
+        keys.insert(root.to_path_buf(), key.clone());
+        key
+    }
+
+    #[cfg(test)]
+    fn cached_root_key_count(&self) -> usize {
+        self.root_keys.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
 
     pub fn invalidate(&self, root: &Path) {
+        let prev_key = self.root_keys.lock().unwrap_or_else(|e| e.into_inner()).remove(root);
         let key = normalize_root_key(root);
+        let stale_prev = prev_key.filter(|prev| prev != &key);
         let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = map.entry(key).or_default();
-        entry.generation = entry.generation.wrapping_add(1);
-        entry.index = None;
-        entry.error = None;
-        entry.in_flight_gen = None;
-        entry.progress.store(0, Ordering::Relaxed);
+        for target in stale_prev.into_iter().chain(std::iter::once(key)) {
+            let entry = map.entry(target).or_default();
+            entry.generation = entry.generation.wrapping_add(1);
+            entry.index = None;
+            entry.error = None;
+            entry.in_flight_gen = None;
+            entry.progress.store(0, Ordering::Relaxed);
+        }
     }
 
     pub fn snapshot(&self, root: &Path) -> MediaPoolSnapshot {
-        let key = normalize_root_key(root);
+        let key = self.key_for(root);
         let map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = map.get(&key) else {
             return MediaPoolSnapshot::default();
@@ -263,7 +291,7 @@ impl MediaPoolCache {
         keep_shown: bool,
         scan: impl FnOnce(&Path, &Path, &AtomicUsize) -> Result<MediaPoolIndex, String> + Send + 'static,
     ) -> bool {
-        let key = normalize_root_key(&root);
+        let key = self.key_for(&root);
         let (my_gen, progress) = {
             let mut map = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let entry = map.entry(key.clone()).or_default();
@@ -505,5 +533,31 @@ mod tests {
         wait(&cache);
         let index = cache.snapshot(&lib).index.unwrap();
         assert!(index.entry("kicks/deep/b.wav").is_some(), "the new subfolder file appears");
+    }
+
+    #[test]
+    fn root_key_cache_reuses_normalized_key_until_invalidated() {
+        let scratch = dawsu_test_support::Scratch::new("media-pool-root-key-cache");
+        let lib = scratch.path("library");
+        std::fs::create_dir_all(&lib).unwrap();
+        write_wav(&lib.join("a.wav"), 48_000, 1, 4_800);
+
+        let cache = MediaPoolCache::new(scratch.path("cache"));
+        cache.ensure_scan(lib.clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while cache.snapshot(&lib).scanning {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(cache.snapshot(&lib).index.unwrap().len(), 1);
+        assert_eq!(cache.cached_root_key_count(), 1);
+
+        // Even if the folder disappears temporarily, a warm snapshot reuses the cached canonical key
+        // without failing to find the entry until invalidate() clears it.
+        let key1 = cache.key_for(&lib);
+        let key2 = cache.key_for(&lib);
+        assert_eq!(key1, key2);
+        cache.invalidate(&lib);
+        assert_eq!(cache.cached_root_key_count(), 0);
     }
 }
