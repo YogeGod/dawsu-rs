@@ -403,7 +403,6 @@ pub struct Vst3Manager {
     instances: BTreeMap<String, LoadedInstance>,
     next_instance_id: u64,
     next_shm_seq: u64,
-    owner_hwnd: Option<u64>,
     always_on_top: bool,
 }
 
@@ -445,7 +444,6 @@ impl Vst3Manager {
             instances: BTreeMap::new(),
             next_instance_id: 1,
             next_shm_seq: 1,
-            owner_hwnd: None,
             always_on_top: false,
         }
     }
@@ -675,24 +673,18 @@ impl Vst3Manager {
 
     /// Opens the plug-in's native VST3 editor window via the sidecar.
     pub fn open_editor(&mut self, instance_id: &str) -> Result<(), Vst3Error> {
-        let (owner, top) = (self.owner_hwnd, self.always_on_top);
+        let top = self.always_on_top;
         let instance = self.instances.get_mut(instance_id).ok_or_else(|| Vst3Error::PluginNotFound(instance_id.to_string()))?;
-        if let Some(hwnd) = owner {
-            let _ = instance.session.set_owner(hwnd);
+        if let Err(err @ HostError::Crashed(_)) = instance.session.set_topmost(top) {
+            return Err(err.into());
         }
-        let _ = instance.session.set_topmost(top);
         instance.session.show()?;
         instance.editor_open = true;
         Ok(())
     }
-    pub fn set_owner_hwnd(&mut self, hwnd: u64) {
-        self.owner_hwnd = (hwnd != 0).then_some(hwnd);
-        for inst in self.instances.values_mut() {
-            if !inst.session.is_crashed() {
-                let _ = inst.session.set_owner(hwnd);
-            }
-        }
-    }
+    /// Retained as a no-op: cross-process Win32 owner attachment (`GWLP_HWNDPARENT`) links input
+    /// queues and deadlocks synchronous editor commands, so `OWNER` is never sent to the sidecar.
+    pub fn set_owner_hwnd(&mut self, _hwnd: u64) {}
     pub fn set_always_on_top(&mut self, enabled: bool) {
         self.always_on_top = enabled;
         for inst in self.instances.values_mut() {
@@ -1553,6 +1545,86 @@ mod tests {
         assert!(retried.blocked.is_empty());
         assert!(Vst3Blacklist::load(&blacklist_file).entries.is_empty());
 
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn open_editor_never_sends_owner_and_preserves_topmost_crash_error() {
+        let root = make_temp_dir("open-editor-no-owner");
+
+        #[cfg(windows)]
+        let (ok_host, crash_host) = {
+            let ok_script = root.join("fake_ok.cmd");
+            let ok_body = "@echo off\r\n\
+                powershell -NoProfile -Command \"[Console]::Out.WriteLine('READY' + [char]9 + 'FakePlug' + [char]9 + '4'); [Console]::Out.Flush(); while ($null -ne ($line = [Console]::In.ReadLine())) { Add-Content -LiteralPath '%~dp0commands.log' -Value $line; $parts = $line.Split([char]9, 2); if ($parts[1] -eq 'QUIT') { break }; [Console]::Out.WriteLine($parts[0] + [char]9 + 'OK'); [Console]::Out.Flush() }\"\r\n";
+            fs::write(&ok_script, ok_body).unwrap();
+
+            let crash_script = root.join("fake_crash_topmost.cmd");
+            let crash_body = "@echo off\r\n\
+                powershell -NoProfile -Command \"[Console]::Out.WriteLine('READY' + [char]9 + 'CrashPlug' + [char]9 + '4'); [Console]::Out.Flush(); $null = [Console]::In.ReadLine(); exit 1\"\r\n";
+            fs::write(&crash_script, crash_body).unwrap();
+            (ok_script, crash_script)
+        };
+        #[cfg(unix)]
+        let (ok_host, crash_host) = {
+            use std::os::unix::fs::PermissionsExt;
+            let ok_script = root.join("fake_ok.sh");
+            let ok_body = "#!/bin/sh\n\
+                printf 'READY\\tFakePlug\\t4\\n'\n\
+                while IFS= read -r line; do\n\
+                    printf '%s\\n' \"$line\" >> \"$(dirname \"$0\")/commands.log\"\n\
+                    id=\"${line%%\t*}\"\n\
+                    cmd=\"${line#*\t}\"\n\
+                    [ \"$cmd\" = \"QUIT\" ] && break\n\
+                    printf '%s\\tOK\\n' \"$id\"\n\
+                done\n";
+            fs::write(&ok_script, ok_body).unwrap();
+            fs::set_permissions(&ok_script, fs::Permissions::from_mode(0o755)).unwrap();
+
+            let crash_script = root.join("fake_crash_topmost.sh");
+            let crash_body = "#!/bin/sh\n\
+                printf 'READY\\tCrashPlug\\t4\\n'\n\
+                IFS= read -r _\n\
+                exit 1\n";
+            fs::write(&crash_script, crash_body).unwrap();
+            fs::set_permissions(&crash_script, fs::Permissions::from_mode(0o755)).unwrap();
+            (ok_script, crash_script)
+        };
+
+        let make_session = |exe: PathBuf| {
+            let cfg = Vst3HostConfig {
+                host_executable: exe,
+                shm_name: "dawsu_test_unused".into(),
+                parent_pid: std::process::id(),
+                plugin_path: PathBuf::from("Fake.vst3"),
+                plugin_uid: None,
+                offline: false,
+                sample_rate_hz: 44_100,
+            };
+            let transport = ProcessTransport::spawn(&cfg).unwrap();
+            HostSession::from_transport(transport).unwrap()
+        };
+
+        // Case 1: set_owner_hwnd + open_editor must never send cross-process OWNER commands.
+        let mut manager = Vst3Manager::with_search_dirs(Vec::new());
+        manager.set_owner_hwnd(0x1234);
+        let ok_loaded = manager.insert_loaded_session("Fake.vst3", None, PluginRole::Instrument, make_session(ok_host));
+        manager.set_owner_hwnd(0x5678);
+        manager.open_editor(&ok_loaded.id).unwrap();
+        let log = fs::read_to_string(root.join("commands.log")).unwrap();
+        let sent: Vec<&str> = log.lines().collect();
+        assert_eq!(sent, vec!["1\tTOPMOST\t0", "2\tSHOW"], "Vst3Manager must not send OWNER to the sidecar");
+        let _ = manager.unload_plugin(&ok_loaded.id);
+
+        // Case 2: a crash/timeout during TOPMOST must surface directly instead of being masked by
+        // `show()` returning `"host previously crashed"`.
+        let crash_loaded = manager.insert_loaded_session("Crash.vst3", None, PluginRole::Instrument, make_session(crash_host));
+        let err = manager.open_editor(&crash_loaded.id).unwrap_err();
+        assert!(
+            matches!(err, Vst3Error::Host(HostError::Crashed(ref msg)) if msg.contains("closed stdout before replying")),
+            "expected TOPMOST crash cause to surface directly, got {err:?}"
+        );
+        let _ = manager.unload_plugin(&crash_loaded.id);
         let _ = fs::remove_dir_all(&root);
     }
 }

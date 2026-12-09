@@ -292,14 +292,14 @@ public:
 };
 
 HWND editorWindow = nullptr;
-HWND ownerWindow = nullptr;
 bool alwaysOnTop = false;
 
 void ApplyWindowZOrder(HWND hwnd)
 {
     if (!hwnd) return;
-    HWND validOwner = (ownerWindow && IsWindow(ownerWindow)) ? ownerWindow : nullptr;
-    SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(validOwner));
+    // Never attach a cross-process Win32 owner window: Windows implicitly links both processes'
+    // input queues, so ShowWindow/SetWindowPos/SetForegroundWindow synchronously SendMessage to
+    // the parent's UI thread while it waits on stdout (15s deadlock) and breaks process isolation.
     SetWindowPos(hwnd, alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
@@ -596,7 +596,7 @@ std::string ShowEditor()
         }
     }
     ApplyWindowZOrder(editorWindow);
-    ShowWindow(editorWindow, SW_SHOW);
+    ShowWindow(editorWindow, IsIconic(editorWindow) ? SW_RESTORE : SW_SHOW);
     SetForegroundWindow(editorWindow);
     return "OK";
 }
@@ -643,13 +643,7 @@ std::string Run(const std::string& line)
         return "OK";
     }
     if (line.rfind("OWNER\t", 0) == 0) {
-        try {
-            unsigned long long raw = std::stoull(line.substr(6));
-            ownerWindow = reinterpret_cast<HWND>(static_cast<uintptr_t>(raw));
-        } catch (...) {
-            ownerWindow = nullptr;
-        }
-        ApplyWindowZOrder(editorWindow);
+        // Accepted as a protocol v4 no-op; see ApplyWindowZOrder for why cross-process ownership is avoided.
         return "OK";
     }
     if (line.rfind("TOPMOST\t", 0) == 0) {
