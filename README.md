@@ -1,61 +1,181 @@
-# dawsu!
+<div align="center">
 
-A desktop hitsound and keysound editor built for osu! mappers. **dawsu!** turns every sample in your mapset into a timeline lane right under the song waveform and gameplay objects so you can draw, balance, share across difficulties, and export safely.
+<img src="docs/screenshots/readme/logo.png" alt="dawsu! logo" width="96" height="96">
 
-> [!NOTE]
-> **v1.8.0-alpha.2** — Alpha, Windows 10/11 (x64). Download the Setup installer or Portable ZIP from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify it against `SHA256SUMS.txt`. To build from source instead: `cargo run -p dawsu-native --release` (prerequisites: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)).
+<h1>dawsu!</h1>
 
-![dawsu! hitsound timeline editor](docs/screenshots/timeline-editor.png)
+<p><b>A hitsound and keysound editor for osu! mappers.</b></p>
 
-## Quick Start
+<p>
+Your samples become lanes under the song. Draw hits on them, copy the result to every diff,<br>
+and see exactly what will change before anything is saved.
+</p>
 
-1. Download the Setup installer or Portable ZIP from the [Releases page](https://github.com/YogeGod/dawsu-rs/releases), or build from source (see the note above).
-2. Complete the **Ready** checklist on the Start screen (**Audio**, **Songs folder**, **Shortcuts** — pick **osu! editor controls** or **DAW-like keys** — and **First map**).
-3. Click **Try practice mapset** to explore a built-in 2-difficulty sandbox without touching any of your maps, or pick any mapset from your **Songs folder** search.
+<p>
+<a href="https://github.com/YogeGod/dawsu-rs/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/YogeGod/dawsu-rs?include_prereleases&amp;label=download&amp;color=ff66aa&amp;labelColor=1b1b1e"></a>
+<img alt="Windows 10 and 11, 64-bit" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-4fc3f7?labelColor=1b1b1e">
+<img alt="For osu!stable and osu!lazer" src="https://img.shields.io/badge/osu!-stable%20%2B%20lazer-ff66aa?labelColor=1b1b1e">
+<a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-4fc3f7?labelColor=1b1b1e"></a>
+</p>
 
-New to dawsu!? Read [Setting Up](docs/wiki/Setting-Up.md) and walk through [First Project](docs/wiki/First-Project.md).
+<p>
+<a href="https://github.com/YogeGod/dawsu-rs/releases"><b>Download</b></a> ·
+<a href="docs/wiki/First-Project.md">First project</a> ·
+<a href="docs/wiki/FAQ.md">FAQ</a> ·
+<a href="docs/wiki/Reporting-Bugs.md">Report a bug</a>
+</p>
 
-## What You Can Do
+<img src="docs/screenshots/timeline-editor.png" alt="The dawsu! timeline: hit objects over the song waveform, with one lane per hitsound sample and a volume lane underneath" width="100%">
 
-- **Start fast with 3 mapset paths:** Search your osu! Songs folder right from the Start screen, drag and drop a `.osu`, `.osz`, or mapset folder, use **Open from osu!**, or click **Try practice mapset**. Start a blank `[Hitsounds]` difficulty with **Custom samples only** or **12 osu! default lanes**, or edit any difficulty directly.
-- **Hitsound timeline editing:** Draw, select, erase, mute, grab, range-edit, and ramp hits across real sample lanes synced to the song waveform and gameplay objects. Switch between **Grid**, **Grid relative**, and **Objects** snap, or tap hits live with `Numpad 1–9` or `A–L`.
-- **Volume, Mixer & playback speed:** Shape per-hit loudness in the **Volume** lane, balance individual lanes in the **Mixer**, audition or solo lanes, loop between L/R locators, and change playback speed from **25%** to **150%** with pitch preservation.
-- **Shared Base Layer across difficulties:** Capture a difficulty as the mapset's **Shared Base** and project it across your spread with live `matched`, `empty`, and `orphaned` counts, non-destructive per-difficulty **Lane rules**, and green-line-only **Volume curves** that create zero extra sample mixes.
-- **Drums, AI Drum Stems & Keysounding:**
-  - Switch to **Drums** mode with 11 built-in drum map presets, host Drum VST3 instruments, and bounce kits with a `.osz` 10 MB ranking-size gauge.
-  - Optionally isolate drums locally on your CPU with **Separate drums (AI)…** (`T` flips between Song and Drums; no audio is ever uploaded). It is a listening aid only; it never places hits.
-  - Compose melodic keysounds in the inline **Keysounding Piano Roll** using the built-in `.sf2` / `.sfz` sampler, VST3 instruments, musical typing (`Alt+K`), live MIDI recording, MIDI import/export, mania hitsound import, and deduplicated bouncing.
-- **Verified Save & Export Review:** Untouched `.osu` lines stay byte-identical on **Save** (`Ctrl+S`), backups are saved outside your mapset folder (with **Revert mapset to original…** and **Undo revert**), and **Export…** gives you target coverage bars, **▶ Listen** auditioning, line-by-line `.osu` diffs, Ranking Criteria sample auto-fix, and a 4-part pre-write read-back check.
+</div>
 
-![dawsu! Export review](docs/screenshots/export-review.png)
+> **v1.8.0-alpha.2** — Alpha for Windows 10/11 (x64). It's early, so expect rough edges, and please [report anything odd](docs/wiki/Reporting-Bugs.md).
 
-- **osu! integration & auto-updates:** Open your active map with **Open from osu!**, keep edits safe when osu! saves externally, reload osu!stable (`Ctrl+L`) or osu!lazer after saving, and update safely with `SHA256SUMS.txt` verification.
+## Why use it
 
-## Guides & Documentation
+In the osu! editor, hitsounding means clicking objects one by one while keeping track of samplesets, additions, custom sample indexes and green lines. dawsu! shows the same thing as a timeline, the way a DAW shows a drum track: one lane per sample, and a hit wherever that sample plays.
+
+| In the osu! editor | In dawsu! |
+| --- | --- |
+| Pick a sampleset and additions for each object | Draw hits on a lane that's named after its sample |
+| Keep a hitsound diff and run a copier to spread it | Copy to the whole spread from one window, and see how many hits matched on each diff |
+| Add green lines by hand to change the volume | Draw a volume curve and let dawsu! write the green lines |
+| Open the `.osu` in a text editor to see what a save changed | Read the `.osu` diff and listen to each diff before you export |
+
+## Your maps are safe
+
+- Opening a mapset doesn't change it. Nothing is written until you save or export.
+- Saving only rewrites the lines you edited. Everything else in the `.osu` stays byte-for-byte the same.
+- Every file is backed up before it's overwritten. Backups go in `%LOCALAPPDATA%\dawsu-rs`, not your Songs folder, so the mapset folder stays clean.
+- You can roll a whole mapset back with **File → Revert mapset to original…**, which restores every `.osu` to how it was when you first opened it.
+- If you'd rather not touch a real map yet, **Try practice mapset** on the Start screen opens a built-in two-diff sandbox.
+
+## Features
+
+### Hitsounding on a timeline
+
+Every sample in the mapset gets a lane, grouped by Normal, Soft and Drum set. Your circles and sliders sit on the waveform above the lanes, so you can always see what you're hitsounding.
+
+- There are seven tools: Select, Draw, Erase, Mute, Grab, Range and Ramp.
+- Hits snap to the beat grid or directly to hit objects, at any divisor from `1/1` to `1/16`. You can also type your own.
+- Arm **Tap record** and tap hits in with <kbd>A</kbd>–<kbd>L</kbd> while the song plays. The whole take undoes in one step.
+- Drag the bars in the Volume lane to set hit volumes, or use the Ramp tool to draw a fade across a section.
+- Mute, solo and balance lanes in the Mixer.
+- Loop a section and slow it down to 25% without changing the pitch.
+- Turn on **Skin sounds only** to hear the map the way players who ignore beatmap hitsounds will.
+- Click the selection readout to copy a modding timestamp like `00:42:123 (1,2) -`.
+
+Press <kbd>F2</kbd> for the **Overview**. It shows every diff in the mapset as a row under the song, colored by star rating, with its hitsounds drawn inside. You can listen to any diff from there, and double-click one to open it in the editor.
+
+### One set of hitsounds for the whole spread
+
+<p align="center">
+<img src="docs/screenshots/readme/shared-base.png" alt="The Shared Base layer window, showing matched, empty and orphaned counts for the Hard and Normal difficulties" width="600">
+</p>
+
+Hitsound one diff, then capture it as the **Shared Base**. dawsu! lines it up against every other diff and tells you how many hits matched, how many objects were left empty, and how many hits had no object to land on.
+
+- Lane rules let you fix up a single diff without touching the others. A rule can mute or swap a lane, or add and remove single hits, across the whole diff or just one section.
+- Section volume is done with green lines only, so it doesn't add sample files to the mapset.
+
+### A review before every export
+
+<p align="center">
+<img src="docs/screenshots/readme/export-review.png" alt="The Export review window, with a coverage bar, a Listen button, the .osu diff count and a passed read-back check" width="100%">
+</p>
+
+**Export…** doesn't write anything until you've seen what it will do.
+
+- Each diff gets a coverage bar, a **Listen** button and a line-by-line `.osu` diff.
+- Before writing, dawsu! reads its own output back and checks the `.osu` file, the objects and red lines, the hitsounds and volumes, and the sample files. If a check fails, the export is blocked.
+- **Auto-fix samples** trims leading silence and pads samples shorter than 25 ms. dawsu! also flags MP3 hitsounds and sample rates above 48 kHz.
+- You can export straight into the mapset or into a separate hitsound-only folder, as 16-bit WAV, 32-bit float WAV or Ogg Vorbis.
+- Leftover sample files are listed first, then moved to a folder outside the mapset instead of being deleted.
+
+### Keysounds in a piano roll
+
+<p align="center">
+<img src="docs/screenshots/keysounds.png" alt="The Keysounding piano roll, with a melody track over the hit objects and a velocity lane underneath" width="100%">
+</p>
+
+Switch to **Keysounds** and the lanes become a piano roll on the same timeline as your objects.
+
+- Play notes with the built-in `.sf2` and `.sfz` sampler, or with any VST3 instrument.
+- Click notes in, play them on your computer keyboard (<kbd>Alt</kbd>+<kbd>K</kbd>), record a MIDI keyboard, import a `.mid`, or pull the keysounds out of an osu!mania diff.
+- When you bounce, identical notes are merged into one sample, and a gauge shows how big the `.osz` is getting.
+- A chord that lands on a single object can be flattened into one sample or reduced to its top note.
+
+### Drum kits
+
+Switch to **Drums** to work with drum names instead of sample filenames.
+
+- Start from one of 11 built-in drum maps, or import a Cubase `.drm`.
+- Load a VST3 drum plugin, play it live on your lanes, then bounce the kit into samples osu! can use.
+- Click **+ Stem** to separate the drums from the song on your own CPU, and press <kbd>T</kbd> to switch between the song and the drums. Nothing is uploaded.
+
+> [!IMPORTANT]
+> **dawsu! never places hits for you.** The drum stem only helps you hear the drums, and every hit in your map is one you put there. That's deliberate: the Ranking Criteria have rules about automated tools.
+
+### Works with osu!
+
+- **Open from osu!** picks up the map you have open in the osu!stable editor, or the one you sent out of osu!lazer with **Edit externally**.
+- If you save in osu! while the same map is open in dawsu!, your work isn't overwritten. dawsu! reloads when you have no unsaved edits, and asks you which version to keep when you do.
+- After a save, dawsu! can reload the osu!stable editor for you.
+- Use osu! editor shortcuts or DAW-style ones. Everything can be rebound, and <kbd>Ctrl</kbd>+<kbd>K</kbd> searches every command.
+
+## Install
+
+<p align="center">
+<img src="docs/screenshots/readme/start-screen.png" alt="The dawsu! Start screen, with cards to open a map, start a new hitsound difficulty, open from osu! or try the practice mapset" width="100%">
+</p>
+
+1. Download the Setup installer or the Portable ZIP from the [Releases page](https://github.com/YogeGod/dawsu-rs/releases).
+2. Run it. Alpha builds aren't code-signed yet, so Windows SmartScreen may warn you. Click **More info → Run anyway**. If you want to be sure the download is genuine, check it against `SHA256SUMS.txt` on the same page first.
+3. On the Start screen, work through the **Ready** bar: pick your audio output, your osu! Songs folder and your shortcut style.
+4. Click **Try practice mapset** to get a feel for the editor. When you're ready, open one of your own maps and either edit a diff directly or start a blank `[Hitsounds]` diff.
+
+## Guides
 
 | Guide | What it covers |
 | --- | --- |
-| [Setting Up](docs/wiki/Setting-Up.md) | Installing on Windows, audio output, Songs folder, shortcuts, and connecting with osu! |
-| [First Project](docs/wiki/First-Project.md) | Using the built-in practice mapset, navigating the timeline, placing hits, and saving |
-| [Shared Base & Export](docs/wiki/Shared-Base-and-Export.md) | Multi-difficulty Shared Base, Lane rules, green-line Volume curves, and Export Review |
-| [Drums, Stems & Keysounds](docs/wiki/Drums-Stems-and-Keysounds.md) | Drum VST3 kits, AI drum stems, Piano Roll, and MIDI |
-| [FAQ](docs/wiki/FAQ.md) | File safety, backups, osu!lazer/osu!stable rules, updates, and common questions |
-| [Reporting Bugs](docs/wiki/Reporting-Bugs.md) | Finding crash logs, writing clear bug reports, and requesting features |
+| [Setting Up](docs/wiki/Setting-Up.md) | Installing, audio output, Songs folder, shortcuts and connecting with osu! |
+| [First Project](docs/wiki/First-Project.md) | The timeline, placing and tapping hits, volumes and saving |
+| [Shared Base & Export](docs/wiki/Shared-Base-and-Export.md) | Sharing hitsounds across diffs, lane rules, volume curves and the Export review |
+| [Drums, Stems & Keysounds](docs/wiki/Drums-Stems-and-Keysounds.md) | Drum maps, VST3 kits, drum stems, the piano roll and MIDI |
+| [FAQ](docs/wiki/FAQ.md) | File safety, backups, osu!stable and osu!lazer, updates |
+| [Reporting Bugs](docs/wiki/Reporting-Bugs.md) | Where the crash logs are and what makes a useful report |
 
-## Platform Support & Alpha Status
+## What to expect
 
-- **Windows 10/11 (x64):** Supported today (build from source until the next release; then Setup installer and Portable ZIP).
-- **macOS & Linux:** Planned; builds and runtime checks are not yet available.
+- dawsu! is an alpha. Use the practice mapset or a copy of your map until you trust it, especially with a set you're about to submit.
+- Editing is for osu!standard diffs. osu!mania diffs can be imported as keysounds.
+- It runs on Windows only for now. macOS and Linux are planned.
+- There's no account and no telemetry. dawsu! only goes online to check GitHub for updates and, if you ask for drum stems, to download the separation model once. [PRIVACY.md](PRIVACY.md) has the details.
+- Updates are checked against `SHA256SUMS.txt` before they're installed.
 
-See [docs/FEATURE-COVERAGE.md](docs/FEATURE-COVERAGE.md) for the detailed capability and verification status of every feature.
+## Feedback
 
-## Your Files, Licensing & Credits
+If something breaks, or just doesn't fit how you hitsound, please [open an issue](https://github.com/YogeGod/dawsu-rs/issues). The [Reporting Bugs](docs/wiki/Reporting-Bugs.md) guide shows where the crash logs are.
 
-- **Mapset safety:** Opening a mapset never edits its files. Backups, Shared Base data, cached stems, projects, and crash logs are stored in `%LOCALAPPDATA%\dawsu-rs`, outside your osu! Songs folder.
-- **Privacy:** dawsu! has no telemetry, accounts or cloud services. It only goes online for the GitHub update check and the optional + Stem model download. See [PRIVACY.md](PRIVACY.md) for what is sent, to whom, and how to delete your local data.
-- **Source code license:** dawsu!'s source code is licensed under [GPL-3.0-or-later](LICENSE).
-- **Optional default sounds bundle:** Standard builds enable the `bundle-osu-defaults` Cargo feature to bundle osu!'s 21 default hit and slider sounds unchanged from `ppy/osu-resources` under the **CC BY-NC 4.0** licence (non-commercial — isolated in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/) with its own [LICENSE.txt](assets/osu-defaults-cc-by-nc/LICENSE.txt); any build bundling them must not be sold). Building with `--no-default-features` omits those assets and uses lightweight synthesized fallbacks. See [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+## License and credits
 
----
+- dawsu!'s code is licensed under [GPL-3.0-or-later](LICENSE).
+- Standard builds include osu!'s 21 default hit and slider sounds, unchanged from `ppy/osu-resources`, under **CC BY-NC 4.0**. They're kept apart in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/) with their own [LICENSE.txt](assets/osu-defaults-cc-by-nc/LICENSE.txt), and a build that includes them must not be sold.
+- Everything else is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-*Building from source or contributing? See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).*
+dawsu! is a community tool. It isn't affiliated with or endorsed by ppy Pty Ltd.
+
+<details>
+<summary><b>Building from source</b></summary>
+
+<br>
+
+You need [Rust](https://rustup.rs) (the pinned version installs itself), the MSVC C++ build tools, and LLVM for `libclang`.
+
+```powershell
+cargo run -p dawsu-native --release --locked
+```
+
+Add `--no-default-features` to build without the CC BY-NC default sounds and the drum-stem feature. VST3 hosting also needs the helper in `native/vst3-host`, built with CMake and the Steinberg VST 3 SDK.
+
+</details>
