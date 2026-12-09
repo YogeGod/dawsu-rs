@@ -1,5 +1,7 @@
 # Changelog
 
+[← README](README.md) &nbsp;|&nbsp; [GitHub Releases](https://github.com/YogeGod/dawsu-rs/releases)
+
 ## Unreleased
 
 Nothing yet.
@@ -132,7 +134,6 @@ Nothing yet.
   ignored and left out on the next Save.
 - Existing `.dawsugraph` recipe files are no longer read. dawsu! does not delete them; remove them by hand if
   you want.
-
 - **Pattern stamp…** (`Edit` menu) and the Inspector's **Rhythm Gallery** are gone. Use **Repeat…** or
   copy and paste to repeat a groove.
 

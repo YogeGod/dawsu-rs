@@ -1,6 +1,8 @@
 # Third-party notices
 
-dawsu!'s source code is licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`; see [LICENSE](LICENSE)). Some of its code is ported from projects under the MIT Licence and keeps their notices (ADR 0027). When compiled with the default `bundle-osu-defaults` Cargo feature, it also bundles osu!'s default sounds under **CC BY-NC 4.0** (isolated in `assets/osu-defaults-cc-by-nc/`; see the last section). Building with `--no-default-features` excludes those CC BY-NC assets and uses lightweight synthesized fallbacks instead.
+[← README](README.md) &nbsp;|&nbsp; [LICENSE](LICENSE) · [PRIVACY.md](PRIVACY.md)
+
+dawsu!'s source code is licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`; see [LICENSE](LICENSE)). Some of its code is ported from projects under the MIT Licence and keeps their notices (ADR 0027). When compiled with the default `bundle-osu-defaults` Cargo feature, it also bundles osu!'s default sounds under **CC BY-NC 4.0** (isolated in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/); see the last section). Building with `--no-default-features` excludes those CC BY-NC assets and uses lightweight synthesized fallbacks instead.
 
 ## osu!lazer (ppy/osu)
 
@@ -88,7 +90,7 @@ Used to read and write `.osz` archives (ADR 0048). Each is used under its MIT Li
 - hashbrown 0.17.1: Copyright (c) 2016 Amanieu d'Antras
 - indexmap 2.14.2 and equivalent 1.0.3: the indexmap authors (licence files without a name)
 - typed-path 0.13.0: Chip Senkbeil (no copyright line in the licence file)
-- zeroize 1.9.1 and zeroize_derive 1.5.0: Copyright (c) 2018-2026 The RustCrypto Project Developers
+- zeroize 1.9.2 and zeroize_derive 1.5.0: Copyright (c) 2018-2026 The RustCrypto Project Developers
 - getrandom 0.4.3: Copyright (c) 2018-2026 The rust-random Project Developers
 - windows-sys 0.61.2 and windows-link 0.2.1 (Windows only): Copyright (c) Microsoft Corporation
 - constant_time_eq 0.6.1: used under MIT-0, which asks for no notice; listed for completeness
@@ -136,13 +138,13 @@ THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH RE
 
 ## Downloaded only when the user asks for drum separation (not shipped)
 
-dawsu! does not include these files. Playback › Separate drums (AI)… downloads them into dawsu!'s app data folder, and `crates/dawsu-application/src/stem_separation.rs` refuses any file whose SHA-256 differs from the pinned one.
+dawsu! does not include these files. **Playback → Separate drums (AI)…** downloads them into dawsu!'s app data folder, and `crates/dawsu-stems/src/lib.rs` / `crates/dawsu-stems/src/download.rs` (invoked from `crates/dawsu-application/src/stem_separation.rs`) refuse any file whose SHA-256 differs from the pinned one.
 
 - **ONNX Runtime 1.22.0** (Microsoft, MIT Licence), from the official `Microsoft.ML.OnnxRuntime` NuGet package.
 - **HT-Demucs ONNX model** `htdemucs_fp16weights.onnx`, from the Hugging Face repository `StemSplitio/htdemucs-onnx` at revision `d54ed9eb60e258ea82131c6ee14578628816456a`. That repository is marked MIT. It converts Meta's Demucs (facebookresearch/demucs, MIT code), whose README says the licence of the trained weights is not clear.
 
 ## osu! default sounds (ppy/osu-resources, optional `bundle-osu-defaults` feature)
 
-When compiled with the default `bundle-osu-defaults` Cargo feature, dawsu! bundles 21 of osu!'s default sounds, unchanged: hitnormal, hitwhistle, hitfinish, hitclap, sliderslide, slidertick and sliderwhistle for the normal, soft and drum sets. They are isolated in `assets/osu-defaults-cc-by-nc/`, copied from [`osu.Game.Resources/Skins/Legacy/`](https://github.com/ppy/osu-resources/tree/46d344264e5938e168cfbbd2c8fab5f572ebeda4/osu.Game.Resources/Skins/Legacy) at tag `2026.1021.0` (commit `46d344264e5938e168cfbbd2c8fab5f572ebeda4`).
+When compiled with the default `bundle-osu-defaults` Cargo feature, dawsu! bundles 21 of osu!'s default sounds, unchanged: hitnormal, hitwhistle, hitfinish, hitclap, sliderslide, slidertick and sliderwhistle for the normal, soft and drum sets. They are isolated in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/), copied from [`osu.Game.Resources/Skins/Legacy/`](https://github.com/ppy/osu-resources/tree/46d344264e5938e168cfbbd2c8fab5f572ebeda4/osu.Game.Resources/Skins/Legacy) at tag `2026.1021.0` (commit `46d344264e5938e168cfbbd2c8fab5f572ebeda4`).
 
-Copyright (c) ppy Pty Ltd and osu-resources contributors. Licensed under the [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/) licence; the full text is in `assets/osu-defaults-cc-by-nc/LICENSE.txt`. They are provided as-is, with no warranty. These audio assets are licensed separately from dawsu!'s `GPL-3.0-or-later` source code and may be shared for non-commercial purposes only, so any build compiled with `bundle-osu-defaults` must not be sold. Build with `--no-default-features` to omit them and use synthesized in-memory fallbacks. This is not an endorsement by ppy.
+Copyright (c) ppy Pty Ltd and osu-resources contributors. Licensed under the [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/) licence; the full text is in [assets/osu-defaults-cc-by-nc/LICENSE.txt](assets/osu-defaults-cc-by-nc/LICENSE.txt). They are provided as-is, with no warranty. These audio assets are licensed separately from dawsu!'s `GPL-3.0-or-later` source code and may be shared for non-commercial purposes only, so any build compiled with `bundle-osu-defaults` must not be sold. Build with `--no-default-features` to omit them and use synthesized in-memory fallbacks. This is not an endorsement by ppy.
