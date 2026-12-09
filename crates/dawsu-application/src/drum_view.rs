@@ -56,21 +56,24 @@ pub enum DrumMapAction {
 
 pub type SceneLaneKeys<'a> = (&'a [usize], &'a [(String, String)]);
 
-struct Kit {
-    preset: DrumMap,
-    enabled: bool,
-    auto_detected: bool,
+#[derive(Clone)]
+pub(crate) struct Kit {
+    pub(crate) preset: DrumMap,
+    pub(crate) enabled: bool,
+    pub(crate) auto_detected: bool,
 }
 
 pub struct DrumView {
     mapsets: HashMap<PathBuf, Kit>,
     /// Per-difficulty auto-activated kits (e.g. Path 2 `Default osu! kit`, VST3 kits), kept
     /// separate from mapset-wide user presets so they never bleed into sibling gameplay diffs.
-    per_diff: HashMap<PathBuf, Kit>,
+    pub(crate) per_diff: HashMap<PathBuf, Kit>,
     library: DrumMapLibrary,
     last_generation: u64,
     last_history_version: u64,
     last_drum_vst_id: Option<String>,
+    pub(crate) last_default_hitsound_mode: bool,
+    pub(crate) default_mode_saved_kit: HashMap<PathBuf, Option<Kit>>,
     auto_detect: bool,
     hide_unassigned: bool,
     revision: u64,
@@ -85,6 +88,8 @@ impl Default for DrumView {
             last_generation: 0,
             last_history_version: 0,
             last_drum_vst_id: None,
+            last_default_hitsound_mode: false,
+            default_mode_saved_kit: HashMap::new(),
             auto_detect: true,
             hide_unassigned: false,
             revision: 0,
@@ -102,6 +107,8 @@ impl DrumView {
             last_generation: 0,
             last_history_version: 0,
             last_drum_vst_id: None,
+            last_default_hitsound_mode: false,
+            default_mode_saved_kit: HashMap::new(),
             auto_detect: true,
             hide_unassigned: true,
             revision: 0,
@@ -112,7 +119,7 @@ impl DrumView {
         self.revision
     }
 
-    fn bump_revision(&mut self) {
+    pub(crate) fn bump_revision(&mut self) {
         self.revision = self.revision.wrapping_add(1);
     }
 
@@ -249,6 +256,9 @@ impl DrumView {
                     changed = true;
                 }
             }
+            if self.sync_default_hitsound_mode(app) {
+                changed = true;
+            }
             if changed {
                 self.bump_revision();
             }
@@ -277,11 +287,27 @@ impl DrumView {
                 && let Ok(mut preset) = read_dawsudrum(text)
             {
                 preset.audio = Vec::new();
-                self.per_diff.insert(path, Kit { preset, enabled: true, auto_detected: false });
+                self.per_diff.insert(path.clone(), Kit { preset, enabled: true, auto_detected: false });
             }
-            self.show_active_row_lanes(app);
-            self.sync_app(app);
-            self.bump_revision();
+            if app.default_hitsound_mode() {
+                self.last_default_hitsound_mode = false;
+                self.sync_default_hitsound_mode(app);
+            } else {
+                self.last_default_hitsound_mode = false;
+                if let Some(saved) = self.default_mode_saved_kit.remove(&path) {
+                    match saved {
+                        Some(kit) => {
+                            self.per_diff.insert(path, kit);
+                        }
+                        None => {
+                            self.per_diff.remove(&path);
+                        }
+                    }
+                }
+                self.show_active_row_lanes(app);
+                self.sync_app(app);
+                self.bump_revision();
+            }
             return true;
         }
         false

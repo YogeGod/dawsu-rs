@@ -1,0 +1,374 @@
+//! Default Hitsounding mode constraint engine: keeps interactive edits within osu!stable-native
+//! default skin combinations (zero custom sample mixes, zero per-hit volume overrides).
+//!
+//! Rules enforced on every edited moment when `Composer::default_hitsound_mode` is enabled:
+//! - Only default skin hit lanes (`Standard { set, sound: Sound::Hit(_), index: 0 }`, or
+//!   unshadowed skin index `1` canonicalized to `0`) may be placed.
+//! - At most one `hitnormal` bank per moment: placing a different `hitnormal` smart-swaps the old
+//!   one (even when `protect_normals == true`, since a `hitnormal` stays on the moment).
+//! - At most one addition bank shared across `hitwhistle`, `hitfinish`, and `hitclap` on a moment:
+//!   placing an addition from bank `S` re-banks any existing additions on that moment to `S`, and
+//!   ensures a default `hitnormal` exists (using `fallback_normal_set`, i.e., `S`) so
+//!   `MixReason::NoHitnormal` cannot occur.
+//! - One uniform volume per moment via `Hitsounds::set_volume(id, target_volume)` so
+//!   `MixReason::VolumesDiffer` cannot occur.
+
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_hitsounding::{Hitsounds, LaneSource, MomentId};
+
+/// All 12 canonical default osu! skin hit lanes (`Normal`, `Soft`, `Drum` × `Normal`, `Whistle`, `Finish`, `Clap`).
+pub fn canonical_default_lanes() -> Vec<SampleIdentity> {
+    let mut out = Vec::with_capacity(12);
+    for set in [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum] {
+        for sound in [Hitsound::Normal, Hitsound::Whistle, Hitsound::Finish, Hitsound::Clap] {
+            out.push(canonical_default_lane(set, sound));
+        }
+    }
+    out
+}
+
+/// Canonical default skin hit lane (`index = 0`).
+pub fn canonical_default_lane(set: SampleSet, sound: Hitsound) -> SampleIdentity {
+    SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
+}
+
+/// Returns `true` when `lane` is a default osu! skin hit lane (index 0, or index 1 backed by
+/// `LaneSource::Skin`).
+pub fn is_default_skin_lane(hits: &Hitsounds, lane: &SampleIdentity) -> bool {
+    match lane {
+        SampleIdentity::Standard { sound: Sound::Hit(_), index, .. } => {
+            index.get() == 0 || (index.get() == 1 && hits.lane(lane).is_some_and(|l| matches!(l.source, LaneSource::Skin)))
+        }
+        _ => false,
+    }
+}
+
+/// Resolves the unified moment volume to use when inserting in Default mode: inherits an existing
+/// occupied moment's reference volume so adding a sound never splits volume or silently jumps an
+/// already-tuned beat; falls back to `fallback` (clamped to `[5, 100]`) for empty/new moments.
+pub fn insert_volume_for(hits: &Hitsounds, existing: Option<MomentId>, fallback: i32) -> i32 {
+    let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
+    if let Some(id) = existing {
+        let m = hits.moment(id);
+        if m.hits().next().is_some() {
+            return m.reference_volume().clamp(floor, 100);
+        }
+    }
+    fallback.clamp(floor, 100)
+}
+
+/// Inserts `lane` on moment `id` under osu!stable Default Hitsounding smart-swap rules.
+/// Returns the canonical `SampleIdentity` placed, or `None` if `lane` is not a default skin hit.
+pub fn apply_default_insert(
+    hits: &mut Hitsounds,
+    id: MomentId,
+    lane: &SampleIdentity,
+    fallback_normal_set: SampleSet,
+    target_volume: i32,
+) -> Option<SampleIdentity> {
+    if !is_default_skin_lane(hits, lane) {
+        return None;
+    }
+    let SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } = *lane else {
+        return None;
+    };
+    let canonical = canonical_default_lane(set, role);
+    let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
+    let vol = target_volume.clamp(floor, 100);
+
+    // Strip non-default / custom / slider hits on this edited moment only.
+    let stale: Vec<SampleIdentity> = hits.moment(id).hits().filter(|h| !is_default_skin_lane(hits, h)).cloned().collect();
+    for h in stale {
+        hits.remove_hit(id, &h);
+    }
+
+    // Canonicalize any existing index-1 skin hits on this moment to index 0.
+    let idx1_skin: Vec<(SampleIdentity, SampleIdentity)> = hits
+        .moment(id)
+        .hits()
+        .filter_map(|h| match *h {
+            SampleIdentity::Standard { set: s, sound: Sound::Hit(r), index } if index.get() == 1 => Some((h.clone(), canonical_default_lane(s, r))),
+            _ => None,
+        })
+        .collect();
+    for (old, canon) in idx1_skin {
+        hits.remove_hit(id, &old);
+        hits.add_hit_with_volume(id, canon, vol);
+    }
+
+    match role {
+        Hitsound::Normal => {
+            // Smart-swap any existing hitnormal from another bank.
+            let other_normals: Vec<SampleIdentity> = hits
+                .moment(id)
+                .hits()
+                .filter(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }) && *h != &canonical)
+                .cloned()
+                .collect();
+            for old in other_normals {
+                hits.remove_hit(id, &old);
+            }
+            hits.add_hit_with_volume(id, canonical.clone(), vol);
+        }
+        Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap => {
+            // Re-bank any existing additions from another bank onto `set`.
+            let other_additions: Vec<(SampleIdentity, Hitsound)> = hits
+                .moment(id)
+                .hits()
+                .filter_map(|h| match *h {
+                    SampleIdentity::Standard { set: s, sound: Sound::Hit(r @ (Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap)), .. } if s != set => {
+                        Some((h.clone(), r))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for (old, r) in other_additions {
+                hits.remove_hit(id, &old);
+                hits.add_hit_with_volume(id, canonical_default_lane(set, r), vol);
+            }
+            hits.add_hit_with_volume(id, canonical.clone(), vol);
+
+            // Ensure a default hitnormal exists so `MixReason::NoHitnormal` cannot occur.
+            let has_normal = hits.moment(id).hits().any(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
+            if !has_normal {
+                hits.add_hit_with_volume(id, canonical_default_lane(fallback_normal_set, Hitsound::Normal), vol);
+            }
+        }
+    }
+
+    // Unify moment volume unconditionally so `has_hit_volume_overrides()` is always false.
+    hits.set_volume(id, vol);
+    Some(canonical)
+}
+
+/// Places `lane` on `id` either via osu!stable Default mode smart-swap (`default_mode = true`)
+/// or standard `add_hit_with_volume_and_color` (`default_mode = false`).
+pub fn place_hit(hits: &mut Hitsounds, id: MomentId, lane: SampleIdentity, volume: i32, color: Option<&str>, default_mode: bool) -> Option<SampleIdentity> {
+    if !default_mode {
+        hits.add_hit_with_volume_and_color(id, lane.clone(), volume, color);
+        return Some(lane);
+    }
+    let fallback_set = match lane {
+        SampleIdentity::Standard { set, .. } => set,
+        _ => SampleSet::Normal,
+    };
+    let placed = apply_default_insert(hits, id, &lane, fallback_set, volume)?;
+    if let Some(c) = color {
+        hits.set_hit_color(id, &placed, Some(c));
+    }
+    Some(placed)
+}
+
+/// Normalizes an already-populated moment after move, paste, duplicate, or repeat so it conforms
+/// to osu!stable Default Hitsounding rules (at most 1 default hitnormal, at most 1 addition bank,
+/// hitnormal present whenever additions exist, and 1 uniform volume).
+pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addition_set: Option<SampleSet>, target_volume: i32) {
+    let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
+    let vol = target_volume.clamp(floor, 100);
+    let existing: Vec<SampleIdentity> = hits.moment(id).hits().cloned().collect();
+    if existing.is_empty() {
+        return;
+    }
+
+    let mut chosen_normal: Option<SampleSet> = None;
+    let mut chosen_add_set: Option<SampleSet> = preferred_addition_set;
+    let mut add_roles: Vec<Hitsound> = Vec::new();
+
+    for lane in &existing {
+        if !is_default_skin_lane(hits, lane) {
+            continue;
+        }
+        if let SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } = *lane {
+            match role {
+                Hitsound::Normal => chosen_normal = Some(set),
+                Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap => {
+                    if chosen_add_set.is_none() {
+                        chosen_add_set = Some(set);
+                    }
+                    if !add_roles.contains(&role) {
+                        add_roles.push(role);
+                    }
+                }
+            }
+        }
+    }
+
+    for lane in existing {
+        hits.remove_hit(id, &lane);
+    }
+
+    if chosen_normal.is_none() && !add_roles.is_empty() {
+        chosen_normal = chosen_add_set;
+    }
+    if let Some(nset) = chosen_normal {
+        hits.add_hit_with_volume(id, canonical_default_lane(nset, Hitsound::Normal), vol);
+    }
+    if let Some(aset) = chosen_add_set {
+        for role in add_roles {
+            hits.add_hit_with_volume(id, canonical_default_lane(aset, role), vol);
+        }
+    }
+    hits.set_volume(id, vol);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Composer;
+    use dawsu_editor::tools::ToolTarget;
+    use dawsu_foundation::SongTime;
+    use dawsu_hitsounding::compile::mix_reason;
+    use dawsu_hitsounding::decompile::{Decompiled, decompile};
+    use dawsu_osu_format::OsuFile;
+
+    fn test_composer() -> Composer {
+        let raw = concat!(
+            "osu file format v14\r\n",
+            "[General]\r\nMode:0\r\n",
+            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+            "[TimingPoints]\r\n0,500,4,1,0,60,1,0\r\n",
+            "[HitObjects]\r\n",
+            "256,192,1000,1,0,0:0:0:0:\r\n",
+            "256,192,1500,1,0,0:0:0:0:\r\n",
+            "256,192,2000,1,0,0:0:0:0:\r\n",
+        );
+        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let Decompiled::Done(mut hits) = decompile(&file, &[], &|| false, &mut |_, _| {}) else {
+            panic!("decompile");
+        };
+        for lane in canonical_default_lanes() {
+            hits.ensure_virtual_lane(&lane);
+        }
+        let mut c = Composer::new(hits);
+        c.default_hitsound_mode = true;
+        c
+    }
+
+    fn assert_moment_zero_mix(hits: &Hitsounds, moment_idx: usize) {
+        let m = &hits.moments()[moment_idx];
+        assert!(!m.has_hit_volume_overrides(), "default mode must never leave per-hit volume overrides");
+        let layers: Vec<(SampleIdentity, i32)> = m.hits().map(|l| (l.clone(), m.hit_volume(l))).collect();
+        if !layers.is_empty() {
+            assert_eq!(mix_reason(&layers), None, "expected zero MixReason, got layers={layers:?}");
+        }
+    }
+
+    fn row_of(c: &Composer, set: SampleSet, sound: Hitsound) -> usize {
+        let target = canonical_default_lane(set, sound);
+        c.lanes.iter().position(|l| l == &target).expect("default lane present")
+    }
+
+    #[test]
+    fn default_mode_smart_swaps_hitnormal_and_addition_banks_with_zero_mix() {
+        let mut c = test_composer();
+        c.protect_normals = true;
+        c.insert_volume = 100;
+
+        // Moment 0 starts with normal-hitnormal @ 60%. Placing drum-hitnormal smart-swaps even with protect_normals = true.
+        let drum_norm = row_of(&c, SampleSet::Drum, Hitsound::Normal);
+        c.begin("Insert drum normal");
+        let placed = c.insert(SongTime::from_ms(1000.0), drum_norm as i32).expect("placed");
+        c.commit();
+        assert_eq!(placed.lane, canonical_default_lane(SampleSet::Drum, Hitsound::Normal));
+        assert!(!c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Normal, Hitsound::Normal)));
+        assert_eq!(c.hitsounds().moments()[0].volume(), 60, "inherits existing moment volume");
+        assert_moment_zero_mix(c.hitsounds(), 0);
+
+        // Add drum-whistle then soft-clap on moment 0 -> whistle re-banks to soft-whistle alongside soft-clap.
+        let drum_whistle = row_of(&c, SampleSet::Drum, Hitsound::Whistle);
+        let soft_clap = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Add whistle");
+        c.insert(SongTime::from_ms(1000.0), drum_whistle as i32);
+        c.commit();
+        c.begin("Swap additions to soft");
+        c.insert(SongTime::from_ms(1000.0), soft_clap as i32);
+        c.commit();
+
+        let m0 = &c.hitsounds().moments()[0];
+        assert!(m0.has_hit(&canonical_default_lane(SampleSet::Drum, Hitsound::Normal)));
+        assert!(m0.has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Whistle)));
+        assert!(m0.has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)));
+        assert!(!m0.has_hit(&canonical_default_lane(SampleSet::Drum, Hitsound::Whistle)));
+        assert_moment_zero_mix(c.hitsounds(), 0);
+
+        // Single undo restores drum-whistle and removes soft-clap.
+        c.undo();
+        let m0 = &c.hitsounds().moments()[0];
+        assert!(m0.has_hit(&canonical_default_lane(SampleSet::Drum, Hitsound::Whistle)));
+        assert!(!m0.has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)));
+    }
+
+    #[test]
+    fn default_mode_paint_step_toggle_and_volume_edits_keep_zero_mix_and_uniform_volume() {
+        let mut c = test_composer();
+        let soft_clap = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        let drum_finish = row_of(&c, SampleSet::Drum, Hitsound::Finish);
+
+        // Paint stroke across 1000..=2000 places soft-clap on all 3 moments.
+        let count = c.paint_hits_on_lane(soft_clap, 1000.0, 2000.0);
+        assert!(count >= 3);
+        // Step-toggle drum-finish onto 1500 re-banks soft-clap to drum-clap on that moment.
+        assert!(c.toggle_step_hit(drum_finish, 1500.0));
+        let m1 = &c.hitsounds().moments()[1];
+        assert!(m1.has_hit(&canonical_default_lane(SampleSet::Drum, Hitsound::Finish)));
+        assert!(m1.has_hit(&canonical_default_lane(SampleSet::Drum, Hitsound::Clap)));
+        assert!(!m1.has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)));
+        for i in 0..3 {
+            assert_moment_zero_mix(c.hitsounds(), i);
+        }
+
+        // Per-hit volume edit in default mode unifies the whole moment instead of splitting volumes.
+        let key = crate::HitKey { moment: 1, lane: canonical_default_lane(SampleSet::Drum, Hitsound::Finish) };
+        c.selected.replace([key.clone()]);
+        assert!(c.volume_for_selected_hits(85, false));
+        assert_eq!(c.hitsounds().moments()[1].volume(), 85);
+        assert_moment_zero_mix(c.hitsounds(), 1);
+
+        c.begin("Ramp hit value");
+        c.set_hit_values(&[(key, 40)]);
+        c.commit();
+        assert_eq!(c.hitsounds().moments()[1].volume(), 40);
+        assert_moment_zero_mix(c.hitsounds(), 1);
+    }
+
+    #[test]
+    fn default_mode_addition_on_empty_moment_creates_matching_hitnormal() {
+        let mut c = test_composer();
+        let soft_clap = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert on fresh time");
+        let placed = c.insert(SongTime::from_ms(3000.0), soft_clap as i32).expect("placed");
+        c.commit();
+        let m = &c.hitsounds().moments()[placed.moment];
+        assert!(m.has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Normal)));
+        assert!(m.has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)));
+        assert_moment_zero_mix(c.hitsounds(), placed.moment);
+    }
+
+    #[test]
+    fn default_mode_changing_only_hitnormal_set_preserves_unselected_addition_bank_and_rejects_custom_paint() {
+        let mut c = test_composer();
+        let soft_clap = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Add soft clap");
+        c.insert(SongTime::from_ms(1000.0), soft_clap as i32).unwrap();
+        c.commit();
+
+        // Moment 0 now has normal-hitnormal + soft-hitclap. Select only normal-hitnormal and switch to Drum.
+        c.selected.replace([crate::HitKey { moment: 0, lane: canonical_default_lane(SampleSet::Normal, Hitsound::Normal) }]);
+        assert!(c.set_selection_sample_set(SampleSet::Drum));
+        let m = &c.hitsounds().moments()[0];
+        assert!(m.has_hit(&canonical_default_lane(SampleSet::Drum, Hitsound::Normal)));
+        assert!(m.has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)), "unselected addition bank must stay Soft");
+        assert_moment_zero_mix(c.hitsounds(), 0);
+
+        // Painting or step-toggling a non-default custom lane must not create empty moments or undo steps.
+        let custom = SampleIdentity::File("custom-snare.wav".to_owned());
+        c.lanes.push(custom);
+        let custom_row = c.lanes.len() - 1;
+        let moments_before = c.hitsounds().moments().len();
+        let pos_before = c.history.position();
+        assert_eq!(c.paint_hits_on_lane(custom_row, 4000.0, 4500.0), 0);
+        assert!(!c.toggle_step_hit(custom_row, 4250.0));
+        assert_eq!(c.hitsounds().moments().len(), moments_before);
+        assert_eq!(c.history.position(), pos_before);
+    }
+}

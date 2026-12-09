@@ -35,6 +35,7 @@ pub const CUBASE_SWATCHES: [(&str, &str, Color32); 16] = [
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ColorTarget {
     HitsoundTracks { keys: Vec<String>, label: String, current: Option<String> },
+    SampleFolder { group: String, label: String, current: Option<String> },
     HitsoundEvents { count: usize, current: Option<String> },
     KeysoundTrack { track_id: u64, label: String, current: Option<String> },
     KeysoundNotes { track_id: u64, indices: Vec<usize>, current: Option<String> },
@@ -42,7 +43,7 @@ pub enum ColorTarget {
 
 impl ColorTarget {
     fn is_track(&self) -> bool {
-        matches!(self, Self::HitsoundTracks { .. } | Self::KeysoundTrack { .. })
+        matches!(self, Self::HitsoundTracks { .. } | Self::SampleFolder { .. } | Self::KeysoundTrack { .. })
     }
 
     fn is_keysounds(&self) -> bool {
@@ -52,6 +53,7 @@ impl ColorTarget {
     fn current_hex(&self) -> Option<&str> {
         match self {
             Self::HitsoundTracks { current, .. }
+            | Self::SampleFolder { current, .. }
             | Self::HitsoundEvents { current, .. }
             | Self::KeysoundTrack { current, .. }
             | Self::KeysoundNotes { current, .. } => current.as_deref(),
@@ -59,11 +61,16 @@ impl ColorTarget {
     }
 
     fn heading(&self) -> &'static str {
-        if self.is_track() { "Choose Track Color" } else { "Choose Event Color" }
+        match self {
+            Self::SampleFolder { .. } => "Choose Folder Color",
+            _ if self.is_track() => "Choose Track Color",
+            _ => "Choose Event Color",
+        }
     }
 
     fn badge(&self) -> String {
         match self {
+            Self::SampleFolder { label, .. } => label.clone(),
             Self::HitsoundTracks { .. } | Self::KeysoundTrack { .. } => "Alt-click".into(),
             Self::HitsoundEvents { count, .. } => format!("{count} sel"),
             Self::KeysoundNotes { indices, .. } => format!("{} sel", indices.len()),
@@ -71,7 +78,11 @@ impl ColorTarget {
     }
 
     fn footer_hint(&self) -> &'static str {
-        if self.is_track() { "Propagates to non-overridden notes" } else { "Overrides track color for selected" }
+        match self {
+            Self::SampleFolder { .. } => "Colors this sample-set folder header",
+            _ if self.is_track() => "Propagates to non-overridden notes",
+            _ => "Overrides track color for selected",
+        }
     }
 }
 
@@ -128,7 +139,7 @@ pub fn toolbar_event_color_well(
     let enabled = target_opt.is_some() && !app.is_busy() && !app.is_stroke_open();
     let active = popover.open.as_ref().is_some_and(|(_, t, _)| !t.is_track());
 
-    crate::chrome::well(ui, 32.0, |ui| {
+    let draw_btn = |ui: &mut egui::Ui| {
         let swatch_only = compact || ui.ctx().content_rect().width() < 1680.0;
         let label = "Color";
         let font = if active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) };
@@ -140,7 +151,7 @@ pub fn toolbar_event_color_well(
             p.text
         };
         let galley = (!swatch_only).then(|| ui.painter().layout_no_wrap(label.into(), font, ink));
-        let total_w = galley.as_ref().map_or(26.0, |g| g.size().x + 36.0);
+        let total_w = galley.as_ref().map_or(if compact { 24.0 } else { 26.0 }, |g| g.size().x + 36.0);
         let (rect, resp) = ui.allocate_exact_size(vec2(total_w, 26.0), if enabled { Sense::click() } else { Sense::hover() });
         let visible = rect.intersect(ui.clip_rect());
         popover.toolbar_rect = visible.is_positive().then_some(visible);
@@ -149,14 +160,23 @@ pub fn toolbar_event_color_well(
             p.selected
         } else if enabled && resp.hovered() {
             p.hover
+        } else if compact {
+            p.control
         } else {
             Color32::TRANSPARENT
         };
         if fill != Color32::TRANSPARENT {
             ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
         }
-        if active {
-            ui.painter().rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+        let stroke = if active {
+            Stroke::new(1.0, p.accent)
+        } else if compact {
+            Stroke::new(1.0, p.border)
+        } else {
+            Stroke::NONE
+        };
+        if stroke != Stroke::NONE {
+            ui.painter().rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
         }
 
         // Swatch preview chip (centered in compact/narrow mode, left of label on wide viewports).
@@ -191,7 +211,12 @@ pub fn toolbar_event_color_well(
                 popover.open_at(ui.ctx(), Pos2::new(rect.left(), rect.bottom() + 4.0), target);
             }
         }
-    });
+    };
+    if compact {
+        draw_btn(ui);
+    } else {
+        crate::chrome::well(ui, 32.0, draw_btn);
+    }
 }
 
 /// Reusable Cubase 8×2 swatch grid + `Reset to Default` action.
@@ -326,6 +351,11 @@ fn dispatch_choice(app: &mut Application, roll: &mut crate::roll::Roll, target: 
     match target {
         ColorTarget::HitsoundTracks { keys, .. } => {
             if let Err(err) = app.set_lanes_color(keys, choice.as_deref()) {
+                app.set_error(Some(err));
+            }
+        }
+        ColorTarget::SampleFolder { group, .. } => {
+            if let Err(err) = app.set_folder_color(group, choice.as_deref()) {
                 app.set_error(Some(err));
             }
         }

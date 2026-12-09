@@ -234,6 +234,7 @@ impl Application {
                     }
                     self.samples = loaded.samples;
                     self.warnings = loaded.warnings;
+                    self.sync_default_hitsound_mode_on_document();
                     if preserve.is_none() {
                         self.playback_speed = 1.0;
                         self.muted.clear();

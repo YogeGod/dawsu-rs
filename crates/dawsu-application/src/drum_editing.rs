@@ -3,7 +3,6 @@
 
 use crate::drum_view::DrumRowGroups;
 use dawsu_editor::Selection;
-use dawsu_editor::tempo::SnapMode;
 use dawsu_editor::tools::{PointerInput, PointerSurface, TimeRange, ToolPreview, ToolTarget};
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
@@ -328,17 +327,28 @@ impl ToolTarget for DrumRowTarget<'_> {
         {
             return Some(HitKey { moment: id.0, lane: occupied.clone() });
         }
-        let volume = self.composer.effective_insert_volume(existing);
+        let default_mode = self.composer.default_hitsound_mode;
+        let volume = if default_mode {
+            dawsu_editor_composer::default_mode::insert_volume_for(self.composer.hitsounds(), existing, self.composer.insert_volume)
+        } else {
+            self.composer.effective_insert_volume(existing)
+        };
         let chosen = choose_member_lane(self.composer.hitsounds(), self.file, at.ms(), lanes, None);
-        let mut moment = 0;
+        if default_mode && !dawsu_editor_composer::default_mode::is_default_skin_lane(self.composer.hitsounds(), &chosen) {
+            return None;
+        }
+        let mut placed_key = None;
         let _ = self.composer.history.edit(true, |h| {
             let id = existing.unwrap_or_else(|| h.add_moment(at, volume));
-            h.add_hit_with_volume(id, chosen.clone(), volume);
-            moment = id.0;
+            if let Some(placed) = dawsu_editor_composer::default_mode::place_hit(h, id, chosen.clone(), volume, None, default_mode) {
+                placed_key = Some(HitKey { moment: id.0, lane: placed });
+            }
             Ok::<_, Infallible>(())
         });
-        self.composer.audition_requests.push(chosen.clone());
-        Some(HitKey { moment, lane: chosen })
+        if let Some(ref key) = placed_key {
+            self.composer.audition_requests.push(key.lane.clone());
+        }
+        placed_key
     }
 
     fn delete(&mut self, items: &[HitKey]) {
@@ -403,6 +413,7 @@ impl ToolTarget for DrumRowTarget<'_> {
         let snapshot_values = values.clone();
         let applied_delta = *total_delta;
         let applied_rows = *total_rows;
+        let default_mode = self.composer.default_hitsound_mode;
         let mut new = Vec::new();
         let _ = self.composer.history.edit(true, |h| {
             *h = base_snapshot;
@@ -437,8 +448,10 @@ impl ToolTarget for DrumRowTarget<'_> {
                 let preferred = (applied_rows == 0).then_some(&k.lane);
                 let lane = choose_member_lane(h, self.file, dest_ms, dest_members, preferred);
                 let moment = nearest_moment(h, dest_ms, 5.0).unwrap_or_else(|| h.add_moment(SongTime::from_ms(dest_ms), v));
-                h.add_hit_with_volume_and_color(moment, lane.clone(), v, color.as_deref());
-                new.push(HitKey { moment: moment.0, lane });
+                let vol = if default_mode { dawsu_editor_composer::default_mode::insert_volume_for(h, Some(moment), v) } else { v };
+                if let Some(placed) = dawsu_editor_composer::default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
+                    new.push(HitKey { moment: moment.0, lane: placed });
+                }
             }
             Ok::<_, Infallible>(())
         });
@@ -524,100 +537,7 @@ impl ToolTarget for DrumRowTarget<'_> {
     }
 }
 
-pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, member_rows: &[usize], start_ms: f64, end_ms: f64) -> usize {
-    let members: Vec<SampleIdentity> = member_rows.iter().filter_map(|&r| composer.lanes.get(r).cloned()).collect();
-    if members.is_empty() {
-        return 0;
-    }
-    let steps = composer.paint_stroke_steps(start_ms, end_ms);
-    if steps.is_empty() {
-        return 0;
-    }
-    let mut to_place: Vec<SongTime> = Vec::with_capacity(steps.len());
-    for at in steps {
-        if to_place.iter().any(|prev| (prev.ms() - at.ms()).abs() < 5.0) {
-            continue;
-        }
-        if let Some(id) = nearest_moment(composer.hitsounds(), at.ms(), 5.0)
-            && members.iter().any(|m| composer.hitsounds().moments()[id.0].has_hit(m))
-        {
-            continue;
-        }
-        to_place.push(at);
-    }
-    if to_place.is_empty() {
-        return 0;
-    }
-    let (inherit, fallback) = (composer.inherit_moment_volume, composer.insert_volume);
-    let mut placed = 0usize;
-    composer.history.begin("Paint draw stroke");
-    let _ = composer.history.edit(true, |h| {
-        for at in &to_place {
-            let existing = nearest_moment(h, at.ms(), 5.0);
-            if let Some(id) = existing
-                && members.iter().any(|m| h.moments()[id.0].has_hit(m))
-            {
-                continue;
-            }
-            let lane = choose_member_lane(h, file, at.ms(), &members, None);
-            let volume = Composer::resolve_insert_volume(h, existing, inherit, fallback);
-            let id = existing.unwrap_or_else(|| h.add_moment(*at, volume));
-            h.add_hit_with_volume(id, lane, volume);
-            placed += 1;
-        }
-        Ok::<_, Infallible>(())
-    });
-    composer.history.commit();
-    if placed > 0 {
-        composer.audition_requests.push(members[0].clone());
-    }
-    placed
-}
-
-pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, member_rows: &[usize], ms: f64) -> bool {
-    if !ms.is_finite() || ms < 0.0 {
-        return false;
-    }
-    let members: Vec<SampleIdentity> = member_rows.iter().filter_map(|&r| composer.lanes.get(r).cloned()).collect();
-    if members.is_empty() {
-        return false;
-    }
-    if let Some(id) = nearest_moment(composer.hitsounds(), ms, 4.0) {
-        let present: Vec<SampleIdentity> = members.iter().filter(|m| composer.hitsounds().moments()[id.0].has_hit(m)).cloned().collect();
-        if !present.is_empty() {
-            composer.history.begin("Remove step hit");
-            let _ = composer.history.edit(true, |h| {
-                for lane in &present {
-                    h.remove_hit(id, lane);
-                }
-                Ok::<_, Infallible>(())
-            });
-            composer.history.commit();
-            for lane in present {
-                composer.selected.remove(&HitKey { moment: id.0, lane });
-            }
-            return true;
-        }
-    }
-    let target = if composer.snap_mode == SnapMode::Objects { SongTime::from_ms(ms) } else { composer.snap(SongTime::from_ms(ms)) };
-    let (inherit, fallback) = (composer.inherit_moment_volume, composer.insert_volume);
-    let mut audition_lane = None;
-    composer.history.begin("Add step hit");
-    let _ = composer.history.edit(true, |h| {
-        let existing = nearest_moment(h, target.ms(), 4.0).or_else(|| nearest_moment(h, ms, 4.0));
-        let volume = Composer::resolve_insert_volume(h, existing, inherit, fallback);
-        let id = existing.unwrap_or_else(|| h.add_moment(target, volume));
-        let lane = choose_member_lane(h, file, h.moments()[id.0].time().ms(), &members, None);
-        h.add_hit_with_volume(id, lane.clone(), volume);
-        audition_lane = Some(lane);
-        Ok::<_, Infallible>(())
-    });
-    composer.history.commit();
-    if let Some(lane) = audition_lane {
-        composer.audition_requests.push(lane);
-    }
-    true
-}
+pub(crate) use crate::drum_paint::{paint_hits_on_group, toggle_step_hit_group};
 
 pub(crate) fn select_across_drum_groups(composer: &mut Composer, rows: &[usize], groups: &DrumRowGroups, direction: isize, max_distance: f64) {
     let mut keys: Vec<HitKey> = composer.selected.items().iter().cloned().collect();
@@ -1047,7 +967,7 @@ mod tests {
         assert!(toggle_step_hit_group(&mut composer, &file, &[0, 1], 1002.0));
         assert!(!has(&composer, 1000.0, &kick_a()));
 
-        composer.snap_mode = SnapMode::Objects;
+        composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
         assert!(toggle_step_hit_group(&mut composer, &file, &[2], 1010.0));
         assert!(has(&composer, 1010.0, &snare()), "object snap keeps the raw time");
 

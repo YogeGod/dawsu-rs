@@ -266,6 +266,33 @@ impl Native {
                             self.app.set_error(Some(error));
                         }
                     }
+                    timeline::Action::FolderColor { group, at } => {
+                        if !other_modal && !self.app.is_busy() && !self.app.is_stroke_open() {
+                            self.color_popover.open_at(
+                                ctx,
+                                at,
+                                color_popover::ColorTarget::SampleFolder {
+                                    label: lanes::folder_name(&group).to_owned(),
+                                    current: self.lanes.folder_colours.get(&group).cloned(),
+                                    group,
+                                },
+                            );
+                        }
+                    }
+                    timeline::Action::FolderMenu { group, at } => {
+                        if !other_modal && !self.app.is_busy() && !self.app.is_stroke_open() {
+                            self.folder_menu.open_at(ctx, group, at);
+                        }
+                    }
+                    timeline::Action::OpenSliderBodyPopover { object, at } => {
+                        if !other_modal
+                            && !self.app.is_busy()
+                            && !self.app.is_stroke_open()
+                            && let Some(body_index) = self.app.slider_body_for_object(object)
+                        {
+                            self.slider_popover.open_at(ctx, body_index, at, self.app.document_generation());
+                        }
+                    }
                     timeline::Action::ToggleFamily(family) => {
                         // The fold is kept with the lane layout, as Tauri's `saveLaneLayout` keeps it.
                         let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();

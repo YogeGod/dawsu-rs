@@ -79,6 +79,7 @@ mod sample_editor;
 pub mod schemes;
 mod shared_base;
 mod skin;
+mod slider_popover;
 #[cfg(test)]
 mod smoke_tests;
 mod snap;
@@ -189,6 +190,10 @@ pub struct Native {
     tool_picker: Option<egui::Pos2>,
     /// Floating Cubase 8x2 Track/Event color swatch popover.
     color_popover: color_popover::ColorPopoverState,
+    /// Floating Song-bar slider body/whistle/tick popover.
+    slider_popover: slider_popover::SliderPopoverState,
+    /// Floating sample-set folder right-click context menu.
+    folder_menu: folder_dnd::FolderMenuState,
     /// The Export window.
     export: export::Export,
     /// Playback › Separate drums (AI)….
@@ -318,6 +323,8 @@ impl Native {
             prompt_cache: prompts::PromptCache::default(),
             tool_picker: None,
             color_popover: color_popover::ColorPopoverState::default(),
+            slider_popover: slider_popover::SliderPopoverState::default(),
+            folder_menu: folder_dnd::FolderMenuState::default(),
             export: export::Export::default(),
             stem_window: stems::StemWindow::default(),
             kit_bounce: bounce::KitBounce::default(),
@@ -741,6 +748,8 @@ impl Native {
             && self.lane_menu.open.is_none()
             && self.tool_picker.is_none()
             && !self.color_popover.is_open()
+            && !self.slider_popover.is_open()
+            && !self.folder_menu.is_open()
             && !list_filter::is_active(&ctx)
             && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
@@ -1526,6 +1535,15 @@ impl Native {
             &mut self.roll,
             showing_start || other_modal || self.palette.is_open(),
             self.keys_mode,
+        );
+        slider_popover::show_popover(&ctx, &mut self.app, &mut self.slider_popover, showing_start || other_modal || self.palette.is_open());
+        folder_dnd::show_folder_menu(
+            &ctx,
+            &mut self.app,
+            &self.lanes,
+            &mut self.folder_menu,
+            &mut self.color_popover,
+            showing_start || other_modal || self.palette.is_open() || self.keys_mode,
         );
         palette::show(&ctx, &mut self.app, &mut self.palette);
         self.debug_drawer.show(&ctx);

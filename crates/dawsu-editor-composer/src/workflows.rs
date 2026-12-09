@@ -78,6 +78,7 @@ impl Composer {
         if !values.iter().any(|(_, moved)| moved.is_some()) {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         self.apply("Quantize hits", |hits| {
             for (key, moved) in &values {
                 if moved.is_some() {
@@ -85,13 +86,23 @@ impl Composer {
                 }
             }
             let mut destinations = Destinations::new(hits);
+            let mut touched = BTreeSet::new();
             for (key, moved) in &mut values {
                 if let Some((time, volume, color)) = moved {
                     key.moment = destinations.place(hits, *time, key.lane.clone(), *volume, color.as_deref(), 0.0).0;
+                    touched.insert((key.moment, *volume));
+                }
+            }
+            if default_mode {
+                for (m_idx, vol) in touched {
+                    crate::default_mode::enforce_default_moment(hits, MomentId(m_idx), None, vol);
                 }
             }
         });
         self.selected.replace(values.into_iter().map(|(key, _)| key));
+        if default_mode {
+            self.prune_selection();
+        }
         true
     }
 
@@ -132,18 +143,29 @@ impl Composer {
         if originals.iter().all(|(time, ..)| (time - target).abs() < 0.5) {
             return Ok(false);
         }
+        let default_mode = self.default_hitsound_mode;
         let mut selected = Vec::new();
         self.apply("Move selection to", |hits| {
             for (.., key) in &originals {
                 hits.remove_hit(MomentId(key.moment), &key.lane);
             }
             let mut destinations = Destinations::new(hits);
+            let mut touched = BTreeSet::new();
             for (_, volume, color, key) in &originals {
                 let moment = destinations.place(hits, target, key.lane.clone(), *volume, color.as_deref(), 5.0).0;
+                touched.insert((moment, *volume));
                 selected.push(HitKey { moment, lane: key.lane.clone() });
+            }
+            if default_mode {
+                for (m_idx, vol) in touched {
+                    crate::default_mode::enforce_default_moment(hits, MomentId(m_idx), None, vol);
+                }
             }
         });
         self.selected.replace(selected);
+        if default_mode {
+            self.prune_selection();
+        }
         Ok(true)
     }
 
@@ -290,6 +312,7 @@ impl Composer {
         if originals.is_empty() || shifts.iter().all(|shift| shift.abs() < 1e-6) {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         let mut selected = Vec::new();
         self.apply(label, |hits| {
             if remove {
@@ -298,15 +321,25 @@ impl Composer {
                 }
             }
             let mut destinations = Destinations::new(hits);
+            let mut touched = BTreeSet::new();
             for shift in shifts {
                 for (key, time, volume, color) in &originals {
                     let lane = key.lane.clone();
                     let moment = destinations.place(hits, (time + shift).max(0.0), lane.clone(), *volume, color.as_deref(), 5.0).0;
+                    touched.insert((moment, *volume));
                     selected.push(HitKey { moment, lane });
+                }
+            }
+            if default_mode {
+                for (m_idx, vol) in touched {
+                    crate::default_mode::enforce_default_moment(hits, MomentId(m_idx), None, vol);
                 }
             }
         });
         self.selected.replace(selected);
+        if default_mode {
+            self.prune_selection();
+        }
         true
     }
 
@@ -356,8 +389,16 @@ impl Composer {
         if changes.is_empty() {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         self.apply("Scale by volume", |hits| {
             for (id, volume, gains) in changes {
+                if default_mode {
+                    let target = volume.or_else(|| gains.first().map(|(_, g)| *g));
+                    if let Some(v) = target {
+                        hits.set_volume(id, v);
+                    }
+                    continue;
+                }
                 if let Some(volume) = volume {
                     hits.set_volume(id, volume);
                 }
@@ -401,11 +442,16 @@ impl Composer {
         if updates.is_empty() {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         self.apply("Scale volume", |hits| {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
-                hits.set_hit_volume(*moment, lane, *target);
-                touched.insert(moment.0);
+                if default_mode {
+                    hits.set_volume(*moment, *target);
+                } else {
+                    hits.set_hit_volume(*moment, lane, *target);
+                    touched.insert(moment.0);
+                }
             }
             for idx in touched {
                 collapse_uniform_moment_volume(hits, MomentId(idx));
@@ -451,11 +497,16 @@ impl Composer {
         if updates.is_empty() {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         self.apply("Scale volume", |hits| {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
-                hits.set_hit_volume(*moment, lane, *target);
-                touched.insert(moment.0);
+                if default_mode {
+                    hits.set_volume(*moment, *target);
+                } else {
+                    hits.set_hit_volume(*moment, lane, *target);
+                    touched.insert(moment.0);
+                }
             }
             for idx in touched {
                 collapse_uniform_moment_volume(hits, MomentId(idx));

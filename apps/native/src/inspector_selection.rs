@@ -14,7 +14,7 @@ use crate::inspector_chrome::{SectionHeaderSpec, cubase_section, volume_gradient
 use crate::theme;
 use crate::timeline::Lanes;
 use crate::transport::clock;
-use dawsu_application::{Application, SelectionVolumeScope, TimelineEdit, selection::SliderBodySelection, view::SceneSnapshot};
+use dawsu_application::{Application, SelectionVolumeScope, TimelineEdit, view::SceneSnapshot};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
 use eframe::egui::{self, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, vec2};
 use std::collections::BTreeSet;
@@ -118,21 +118,6 @@ impl Default for ChangeVolumeState {
     }
 }
 
-/// Draft fields for the Slider body sounds form, re-seeded only when the difficulty or body changes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SliderBodyDraft {
-    pub set: Option<SampleSet>,
-    pub whistle: bool,
-    pub whistle_set: Option<SampleSet>,
-    pub volume: i32,
-}
-
-impl SliderBodyDraft {
-    pub fn from_selection(body: &SliderBodySelection) -> Self {
-        Self { set: body.set.and_then(sample_set_from_str), whistle: body.whistle, whistle_set: sample_set_from_str(body.whistle_set), volume: body.volume }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SliderKey {
     pub count: usize,
@@ -151,36 +136,7 @@ pub struct SelectionState {
     pub(crate) vol_text: Option<String>,
     pub(crate) vol_key: Option<SliderKey>,
     pub(crate) change_volume: ChangeVolumeState,
-    pub(crate) slider_body_key: Option<(Option<PathBuf>, SliderBodySelection)>,
-    pub(crate) slider_body: Option<SliderBodyDraft>,
-}
-
-/// Parses `"normal"`, `"soft"`, `"drum"` to `SampleSet` (returns `None` for `"auto"` or empty).
-pub fn sample_set_from_str(name: &str) -> Option<SampleSet> {
-    match name {
-        "normal" => Some(SampleSet::Normal),
-        "soft" => Some(SampleSet::Soft),
-        "drum" => Some(SampleSet::Drum),
-        _ => None,
-    }
-}
-
-pub fn sample_set_label(set: Option<SampleSet>) -> &'static str {
-    match set {
-        Some(SampleSet::Normal) => "Normal",
-        Some(SampleSet::Soft) => "Soft",
-        Some(SampleSet::Drum) => "Drum",
-        None => "Current sample",
-    }
-}
-
-pub fn whistle_set_label(set: Option<SampleSet>) -> &'static str {
-    match set {
-        Some(SampleSet::Normal) => "Normal",
-        Some(SampleSet::Soft) => "Soft",
-        Some(SampleSet::Drum) => "Drum",
-        None => "Auto",
-    }
+    pub(crate) slider_body_vol_draft: Option<(usize, i32)>,
 }
 
 /// Tauri `parseClock`: reads an osu! editor timestamp (`01:45.263` or `01:45:263`) or plain milliseconds.
@@ -384,8 +340,7 @@ pub fn show(
                 state.start_key = None;
                 state.slider_draft = None;
                 state.slider_key = None;
-                state.slider_body_key = None;
-                state.slider_body = None;
+                state.slider_body_vol_draft = None;
                 ui.label(RichText::new("Nothing selected").size(12.0).color(p.secondary));
                 return;
             };
@@ -533,59 +488,15 @@ pub fn show(
                 }
             });
 
-            // Conditional Slider body sounds editor.
-            if let Some(body) = selection.slider_body.as_ref() {
-                let body_key = (path.clone(), body.clone());
-                if state.slider_body_key.as_ref() != Some(&body_key) {
-                    state.slider_body_key = Some(body_key);
-                    state.slider_body = Some(SliderBodyDraft::from_selection(body));
-                }
-                if let Some(draft) = state.slider_body.as_mut() {
-                    ui.add_space(2.0);
-                    summary(ui, RichText::new("Slider body sounds").size(12.0).family(theme::semi_family()).color(p.secondary));
-                    field_row(ui, "Slide & tick set", 28.0, |ui| {
-                        ui.add_enabled_ui(!busy && body.set.is_some(), |ui| {
-                            egui::ComboBox::from_id_salt("insp-body-set").width(96.0).selected_text(sample_set_label(draft.set)).show_ui(ui, |ui| {
-                                for set in [SampleSet::Normal, SampleSet::Soft, SampleSet::Drum] {
-                                    ui.selectable_value(&mut draft.set, Some(set), sample_set_label(Some(set)));
-                                }
-                            });
-                        });
-                    });
-                    let mut whistle_clicked = false;
-                    field_row(ui, "Whistle on slide", 28.0, |ui| {
-                        ui.add_enabled_ui(!busy, |ui| {
-                            whistle_clicked = crate::chrome::switch(ui, draft.whistle).clicked();
-                        });
-                    });
-                    if whistle_clicked {
-                        draft.whistle = !draft.whistle;
-                    }
-                    field_row(ui, "Whistle set", 28.0, |ui| {
-                        ui.add_enabled_ui(!busy, |ui| {
-                            egui::ComboBox::from_id_salt("insp-body-whistle-set").width(96.0).selected_text(whistle_set_label(draft.whistle_set)).show_ui(
-                                ui,
-                                |ui| {
-                                    for choice in [None, Some(SampleSet::Normal), Some(SampleSet::Soft), Some(SampleSet::Drum)] {
-                                        ui.selectable_value(&mut draft.whistle_set, choice, whistle_set_label(choice));
-                                    }
-                                },
-                            );
-                        });
-                    });
-                    field_row(ui, "Body volume", 28.0, |ui| {
-                        ui.label(RichText::new("%").size(11.0));
-                        ui.add_enabled(!busy, egui::DragValue::new(&mut draft.volume).range(5..=100));
-                    });
-                    if button(ui, !busy, "Apply body").clicked()
-                        && let Err(error) = app.edit_slider_body(body.index, draft.set, Some(draft.whistle_set), draft.whistle, draft.volume)
-                    {
-                        app.set_error(Some(error));
-                    }
-                }
+            // Conditional Slider body sounds editor (shared instant controls with Song-bar popover).
+            if let Some(body) = selection.slider_body.as_ref()
+                && let Some(info) = app.slider_body_info(body.index)
+            {
+                ui.add_space(2.0);
+                summary(ui, RichText::new("Slider body sounds").size(12.0).family(theme::semi_family()).color(p.secondary));
+                crate::slider_popover::show_controls(ui, app, &info, &mut state.slider_body_vol_draft, busy);
             } else {
-                state.slider_body_key = None;
-                state.slider_body = None;
+                state.slider_body_vol_draft = None;
             }
         },
     );

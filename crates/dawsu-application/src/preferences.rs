@@ -150,6 +150,9 @@ pub struct Preferences {
     /// Bottom volume controller lane mode (`false` = per-note bars, `true` = continuous volume line).
     #[serde(default)]
     pub volume_lane_line_mode: bool,
+    /// Default Hitsounding mode (`true` = restrict interactive edits to osu!stable's 12 built-in skin lanes).
+    #[serde(default)]
+    pub default_hitsound_mode: bool,
 }
 
 /// A keysound VST3 instrument remembered across maps and restarts.
@@ -281,6 +284,7 @@ impl Default for Preferences {
             show_set_merges: false,
             workspace_preset: WorkspacePreset::Studio,
             volume_lane_line_mode: false,
+            default_hitsound_mode: false,
         }
     }
 }

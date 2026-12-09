@@ -103,7 +103,7 @@ pub fn show_compact(
     vis: crate::workspace_preset::RibbonVisibility,
 ) -> bool {
     let mut lanes_changed = false;
-    let gap = if compact { if keys { 2.0 } else { 4.0 } } else { 6.0 };
+    let gap = if compact { 1.5 } else { 6.0 };
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         if keys {
             crate::chrome::well(ui, 32.0, |ui| {

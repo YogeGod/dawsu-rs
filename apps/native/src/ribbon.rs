@@ -83,7 +83,7 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
     let compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
     let right_w = workspace_preset::right_group_width(preset, RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
-    let gap = if compact { if *ctx.keys_mode { 2.0 } else { 4.0 } } else { 6.0 };
+    let gap = if compact { 1.5 } else { 6.0 };
     let row_rect = ui.max_rect();
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
 
@@ -135,7 +135,11 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
                         if vis.keysound_instrument {
                             roll::show_instrument_well(ui, ctx.app, ctx.roll, compact);
                             ui.add_space(gap);
-                        } else if vis.drum_instrument && drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
+                        } else {
+                            if vis.drum_instrument && drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
+                                ui.add_space(gap);
+                            }
+                            default_hitsound_mode_well(ui, ctx.app, compact);
                             ui.add_space(gap);
                         }
                         if vis.event_color {
@@ -190,6 +194,75 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
     }
 
     ask
+}
+
+fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact: bool) {
+    let p = theme::palette();
+    let on = app.default_hitsound_mode();
+    let busy = app.is_busy() || app.is_stroke_open();
+    let narrow = compact || ui.ctx().content_rect().width() < 1200.0;
+    let mut draw_btn = |ui: &mut egui::Ui| {
+        let label = "Default";
+        let font = if on { theme::semibold(12.0) } else { egui::FontId::proportional(12.0) };
+        let ink = if busy {
+            p.disabled
+        } else if on {
+            p.accent_text_on(p.selected)
+        } else {
+            p.text
+        };
+        let galley = (!narrow).then(|| ui.painter().layout_no_wrap(label.into(), font, ink));
+        let total_w = galley.as_ref().map_or(24.0, |g| g.size().x + 32.0);
+        let (rect, resp) = ui.allocate_exact_size(vec2(total_w, 26.0), if busy { Sense::hover() } else { Sense::click() });
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, !busy, on, "Default hitsounding"));
+        let fill = if on {
+            p.selected
+        } else if !busy && resp.hovered() {
+            p.hover
+        } else if narrow {
+            p.control
+        } else {
+            Color32::TRANSPARENT
+        };
+        if fill != Color32::TRANSPARENT {
+            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+        }
+        let stroke = if on {
+            Stroke::new(1.0, p.accent)
+        } else if narrow {
+            Stroke::new(1.0, p.border)
+        } else {
+            Stroke::NONE
+        };
+        if stroke != Stroke::NONE {
+            ui.painter().rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+        }
+        let icon_center = if narrow { rect.center() } else { pos2(rect.left() + 13.0, rect.center().y) };
+        if let Some(tex) = chrome::icon(ui.ctx(), "Layers") {
+            ui.painter().image(
+                tex.id(),
+                Rect::from_center_size(icon_center, Vec2::splat(14.0)),
+                Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                if on { p.accent } else { ink },
+            );
+        }
+        if let Some(g) = galley {
+            ui.painter().galley(pos2(rect.left() + 24.0, rect.center().y - g.size().y * 0.5), g, ink);
+        }
+        let tip = if on {
+            "Default hitsounding (ON) — restricts edits to osu!'s 12 built-in skin sounds with zero custom sample mixes, and switches Volume to Line mode"
+        } else {
+            "Default hitsounding — restrict edits to osu!'s 12 built-in skin sounds (zero custom sample mixes) and auto-switch Volume to Line mode"
+        };
+        if resp.on_hover_text(tip).clicked() && !busy {
+            app.set_default_hitsound_mode(!on);
+        }
+    };
+    if narrow {
+        draw_btn(ui);
+    } else {
+        chrome::well(ui, 32.0, draw_btn);
+    }
 }
 
 fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
@@ -429,6 +502,7 @@ mod tests {
             "Hitsounds",
             "Drums",
             "Keysounds",
+            "Default hitsounding",
             "Event Color",
             "Select",
             "Draw",

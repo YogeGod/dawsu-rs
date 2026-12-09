@@ -15,12 +15,14 @@ mod commands_catalogue;
 mod controller;
 mod controller_transform;
 mod default_copies;
+mod default_hitsound_mode;
 mod default_sounds;
 pub mod desktop_services;
 mod document;
 pub mod drum_classify;
 mod drum_editing;
 pub mod drum_library;
+mod drum_paint;
 mod drum_preset_jobs;
 mod drum_sample_presets;
 pub mod drum_view;
@@ -104,6 +106,7 @@ use document::{PrepareSaveInput, compile_for_save, prepare_save, unfinished_reco
 pub use export_manifest::{ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat, StaleCleanupReport};
 pub use midi_import::{MidiImportOptions, MidiImportOutcome, MidiInspectResult, MidiTrackSummary, apply_midi_import, export_midi_file, inspect_midi_file};
 pub use project::lane_key as lane_layout_key;
+pub use slider_body::{SliderBodyInfo, SliderBodyPreview};
 pub use stem_separation::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
 pub use view_token::ViewStateToken;
 
@@ -533,6 +536,7 @@ pub struct Application {
     pub(crate) media_preview: media_preview::MediaPreviewState,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
     editor_volume_line: Option<(u64, u64, VolumeEnvelope)>,
+    prev_volume_line_mode: Option<bool>,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
 }
@@ -767,6 +771,7 @@ impl Application {
             media_preview: Default::default(),
             sample_editor: Default::default(),
             editor_volume_line: None,
+            prev_volume_line_mode: None,
             #[cfg(test)]
             drum_vst_restore_hold: None,
         }

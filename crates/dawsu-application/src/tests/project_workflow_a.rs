@@ -1508,6 +1508,7 @@ fn lane_layout_is_read_per_difficulty_without_writing_the_map() {
         collapsed_folders: ["drum".into()].into(),
         collapsed_families: ["normal-hitfinish".into()].into(),
         lane_colours: [("Skin|normal-hitclap".into(), "#e65420".into())].into(),
+        folder_colours: Default::default(),
         lane_names: [("Skin|normal-hitclap".into(), "Backup snare".into())].into(),
         lane_order: vec!["Skin|normal-hitclap".into(), "Skin|normal-hitnormal".into()],
         plain_list: false,

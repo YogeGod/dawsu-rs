@@ -227,6 +227,8 @@ pub struct SceneLaneLayout {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     lane_colours: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    folder_colours: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     lane_names: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     lane_order: Vec<String>,
@@ -246,6 +248,10 @@ impl SceneLaneLayout {
     /// The colour the mapper picked for a lane (`#rrggbb`), by `SceneLane::colour_key`.
     pub fn lane_colour(&self, colour_key: &str) -> Option<&str> {
         self.lane_colours.get(colour_key).map(String::as_str)
+    }
+    /// The colour the mapper picked for a sample-set folder (`normal`, `soft`, `drum`), as `#rrggbb`.
+    pub fn folder_colour(&self, group: &str) -> Option<&str> {
+        self.folder_colours.get(group).map(String::as_str)
     }
     /// The mapper's lane order (lane moves), by `SceneLane::colour_key`; empty when never moved.
     pub fn lane_order(&self) -> &[String] {
@@ -272,6 +278,7 @@ impl From<&LaneLayout> for SceneLaneLayout {
             collapsed_folders: layout.collapsed_folders.clone(),
             folder_order: layout.folder_order.clone(),
             lane_colours: layout.lane_colours.clone(),
+            folder_colours: layout.folder_colours.clone(),
             lane_names: layout.lane_names.clone(),
             lane_order: layout.lane_order.clone(),
             plain_list: layout.plain_list,

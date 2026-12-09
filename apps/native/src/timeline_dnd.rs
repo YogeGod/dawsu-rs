@@ -751,6 +751,7 @@ mod tests {
             header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1)],
             overview: Vec::new(),
             hidden_skin: 0,
+            folder_colours: Default::default(),
         };
         // Non-replaceable row (e.g. slider slide) returns None even with allow_add_new=true.
         assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 220.0), true), None);
@@ -781,6 +782,7 @@ mod tests {
             header: vec![HeaderRow::Lane(0), HeaderRow::Drum { name: "Crash".into(), index: Some(4) }],
             overview: Vec::new(),
             hidden_skin: 0,
+            folder_colours: Default::default(),
         };
         assert!(matches!(
             hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 260.0), false),
@@ -861,6 +863,7 @@ mod tests {
             header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1), HeaderRow::Lane(2), HeaderRow::Lane(3)],
             overview: Vec::new(),
             hidden_skin: 0,
+            folder_colours: Default::default(),
         };
 
         // Contiguous block [a, b]: dropping above a, between a/b, or before c is a no-op; before d or after d moves.

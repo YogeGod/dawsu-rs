@@ -232,6 +232,8 @@ pub struct LaneLayout {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub lane_colours: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub folder_colours: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub lane_names: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lane_order: Vec<String>,
@@ -245,6 +247,9 @@ impl LaneLayout {
     pub(crate) fn normalise(&mut self) {
         self.lane_colours.retain(|key, colour| {
             lane_identity(key).is_some() && colour.len() == 7 && colour.starts_with('#') && colour.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+        });
+        self.folder_colours.retain(|group, colour| {
+            SAMPLE_FOLDERS.contains(&group.as_str()) && colour.len() == 7 && colour.starts_with('#') && colour.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
         });
         self.lane_names = std::mem::take(&mut self.lane_names)
             .into_iter()

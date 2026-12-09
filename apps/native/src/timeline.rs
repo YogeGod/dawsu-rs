@@ -224,6 +224,8 @@ pub struct Lanes {
     pub header: Vec<HeaderRow>,
     /// The default skin lanes the map hides (Tauri `hiddenSkinCount`): 'Show N default lanes'.
     pub hidden_skin: usize,
+    /// Custom sample-set folder header colours (`normal`, `soft`, `drum` -> `#rrggbb`).
+    pub folder_colours: std::collections::BTreeMap<String, String>,
     /// Each moment's time, volume and the scene rows of its hits, for the overview's lane dots.
     pub overview: Vec<(f64, i32, Vec<usize>)>,
 }
@@ -320,9 +322,11 @@ fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     } else {
         scene.lanes.iter().enumerate().filter(|(i, l)| !scene.lane_order.contains(i) && l.index == Some(0) && l.group.is_some()).count()
     };
+    let folder_colours: std::collections::BTreeMap<String, String> =
+        ["normal", "soft", "drum"].into_iter().filter_map(|g| layout.and_then(|l| l.folder_colour(g)).map(|c| (g.to_owned(), c.to_owned()))).collect();
     if layout.is_some_and(|l| l.plain_list()) {
         let header = (0..rows.len()).map(HeaderRow::Lane).collect();
-        return Lanes { rows, header, hidden_skin, overview: overview_moments(scene) };
+        return Lanes { rows, header, hidden_skin, folder_colours, overview: overview_moments(scene) };
     }
     let default_order = ["normal", "soft", "drum"].map(String::from);
     let order: Vec<&str> = layout.map_or(&default_order[..], |l| l.folder_order()).iter().map(String::as_str).collect();
@@ -330,7 +334,7 @@ fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let mut header = header_rows(&groups, &order);
     // A folded folder keeps its row and hides its lanes (Tauri `collapsedFolders`).
     header.retain(|h| !matches!(h, HeaderRow::Lane(i) if rows[*i].group.is_some_and(|g| layout.is_some_and(|l| l.folder_collapsed(g)))));
-    Lanes { rows, header, hidden_skin, overview: overview_moments(scene) }
+    Lanes { rows, header, hidden_skin, folder_colours, overview: overview_moments(scene) }
 }
 
 /// The Drums view's rows, as the backend's drum view decided them (`SceneSnapshot::drum_rows`):
@@ -398,7 +402,7 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
         header.push(HeaderRow::Lane(rows.len()));
         rows.push(row);
     }
-    Lanes { rows, header, hidden_skin: 0, overview: overview_moments(scene) }
+    Lanes { rows, header, hidden_skin: 0, folder_colours: Default::default(), overview: overview_moments(scene) }
 }
 
 /// `familyMains`: each family's main lane among `lanes` (family, index): its lane 1, else its first
@@ -743,6 +747,21 @@ pub enum Action {
     ApplyVolumeLine(dawsu_application::VolumeEnvelope),
     /// A sample-set folder's fold button.
     ToggleFolder(String),
+    /// Alt-click on a sample-set folder header to tint it.
+    FolderColor {
+        group: String,
+        at: Pos2,
+    },
+    /// Right-click on a sample-set folder header to open its context menu.
+    FolderMenu {
+        group: String,
+        at: Pos2,
+    },
+    /// Right-click on a slider span in the Song objects bar to edit its body/whistle/tick sounds.
+    OpenSliderBodyPopover {
+        object: usize,
+        at: Pos2,
+    },
     /// A Browser sample let go on a lane row (its scene row).
     DropSample {
         row: usize,
@@ -888,6 +907,8 @@ pub struct Song {
     pub gameplay_spans: Vec<(&'static str, f64, f64, usize)>,
     /// The longest span, for culling the time-sorted `gameplay_spans` (P2-05).
     pub max_span_ms: f64,
+    /// Cached slider tick timestamps (ms) keyed by hit-object index (computed once in `song()`).
+    pub slider_ticks: std::collections::HashMap<usize, Vec<f64>>,
 }
 
 pub fn song(app: &Application) -> Song {
@@ -897,6 +918,14 @@ pub fn song(app: &Application) -> Song {
     // Sliders come before spinners in the overlay; sort by start so the row can cull (P2-05).
     let mut gameplay_spans = overlay.spans.clone();
     gameplay_spans.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let index_by_line: std::collections::HashMap<_, _> = document.file.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
+    let slider_ticks = document
+        .composer
+        .hitsounds()
+        .bodies()
+        .iter()
+        .filter_map(|b| Some((*index_by_line.get(&b.object().line())?, b.ticks().iter().map(|t| t.ms()).collect())))
+        .collect();
     Song {
         duration_ms: app.duration_ms().max(document.duration_ms()),
         peaks: app.active_waveform().iter().map(|bin| bin.peak).collect(),
@@ -912,6 +941,7 @@ pub fn song(app: &Application) -> Song {
             .collect(),
         max_span_ms: gameplay_spans.iter().map(|s| s.2 - s.1).fold(0.0, f64::max),
         gameplay_spans,
+        slider_ticks,
     }
 }
 
@@ -1566,7 +1596,7 @@ pub fn show(
         let reach_ms = f64::from(reach) * view.ms_per_px;
         let (view_lo, view_hi) = (view.start_ms - reach_ms, view.ms_of(main.right() - time_left) + reach_ms);
         let spans = crate::song_cull::span_range(|i| song.gameplay_spans[i].1, song.gameplay_spans.len(), song.max_span_ms, view_lo, view_hi);
-        for &(kind, start, end, object) in &song.gameplay_spans[spans] {
+        for &(kind, start, end, object) in &song.gameplay_spans[spans.clone()] {
             let (left, right) = (time_left + view.x_of(start), time_left + view.x_of(end));
             if right < time_left - reach || left > main.right() + reach {
                 continue;
@@ -1593,6 +1623,19 @@ pub fn show(
                 );
             }
         }
+        crate::slider_popover::paint_song_slider_ticks_and_hit_test(
+            ui,
+            &objects_painter,
+            song_row,
+            time_left,
+            view,
+            song,
+            spans,
+            object_y,
+            diameter,
+            !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy(),
+            &mut actions,
+        );
         let (doc_gen, pts_len, pts_fp, diam_bits) =
             (app.document_generation(), song.points.len(), crate::wave::points_fingerprint(&song.points), diameter.to_bits());
         if !view.cache.node_radii.as_ref().is_some_and(|(g, l, fp, d, _)| (*g, *l, *fp, *d) == (doc_gen, pts_len, pts_fp, diam_bits)) {
@@ -1734,53 +1777,7 @@ pub fn show(
         let lane_index;
         let row = match header_row {
             HeaderRow::Folder { group, count } => {
-                // A sample-set folder as Tauri's: the grey fold button with the folder icon, M and S for
-                // all its lanes, the name, and how many lanes it holds in a chip.
-                let head = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H - 1.0));
-                painter.rect_filled(head, 0.0, p.control);
-                let folded = !lanes_data.header.iter().any(|h| matches!(h, HeaderRow::Lane(j) if lanes_data.rows[*j].group == Some(group.as_str())));
-                let fold = Rect::from_min_size(head.min, egui::vec2(30.0, ROW_H - 1.0));
-                let response = ui.interact(fold, ui.scope_id().with(("fold", group.as_str())), Sense::click());
-                painter.rect_filled(fold, 0.0, if response.hovered() { p.muted } else { p.disabled });
-                if let Some(t) = crate::chrome::icon(ui.ctx(), if folded { "Folder" } else { "FolderOpen" }) {
-                    painter.image(
-                        t.id(),
-                        Rect::from_center_size(fold.center(), egui::vec2(15.0, 15.0)),
-                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                        egui::Color32::BLACK,
-                    );
-                }
-                if response.on_hover_text(format!("{} {}", if folded { "Show" } else { "Hide" }, crate::lanes::folder_name(group))).clicked() {
-                    actions.push(Action::ToggleFolder(group.clone()));
-                }
-                let keys: Vec<String> = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).flat_map(|r| r.keys.clone()).collect();
-                let all_muted = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).all(|r| r.muted);
-                let all_solo = lanes_data.rows.iter().filter(|r| r.group == Some(group.as_str())).all(|r| r.solo);
-                if header_layout::mute_solo(
-                    ui,
-                    Pos2::new(rect.left() + 34.0, mid),
-                    header_layout::mute_solo_side(ROW_H),
-                    "M",
-                    all_muted,
-                    p.accent,
-                    &format!("Mute {}", crate::lanes::folder_name(group)),
-                    ("folder", group.as_str()),
-                ) {
-                    actions.push(Action::Mute(keys.clone()));
-                }
-                if header_layout::mute_solo(
-                    ui,
-                    Pos2::new(rect.left() + 62.0, mid),
-                    header_layout::mute_solo_side(ROW_H),
-                    "S",
-                    all_solo,
-                    p.warning,
-                    &format!("Solo {}", crate::lanes::folder_name(group)),
-                    ("folder", group.as_str()),
-                ) {
-                    actions.push(Action::Solo(keys));
-                }
-                header_layout::paint_folder_label(&painter, rect.left(), time_left, mid, crate::lanes::folder_name(group), *count);
+                crate::folder_dnd::paint_folder_header(ui, &painter, rect.left(), time_left, top, ROW_H, lanes_data, group, *count, &mut actions);
                 continue;
             }
             HeaderRow::Drum { name, index } => {
@@ -2026,6 +2023,7 @@ pub fn show(
     };
     if keys.is_none()
         && lanes_data.hidden_skin > 0
+        && !app.default_hitsound_mode()
         && show_top + ROW_H > lanes.top()
         && show_top < lanes.bottom()
         && row_button(ui, show_top, &header_layout::show_default_lanes_label(lanes_data.hidden_skin), "Reveal osu!'s default skin lanes in one undoable step")

@@ -9,8 +9,7 @@ use crate::inspector_chrome::{SectionHeaderSpec, cubase_section};
 use crate::inspector_selection::SelectionState;
 #[cfg(test)]
 pub use crate::inspector_selection::{
-    ChangeVolumeState, SliderBodyDraft, VolumeChangeMode, VolumeScopeMode, parse_clock, parse_move_start, sample_set_label, selected_sounds,
-    selected_volume_range, whistle_set_label,
+    ChangeVolumeState, VolumeChangeMode, VolumeScopeMode, parse_clock, parse_move_start, selected_sounds, selected_volume_range,
 };
 use crate::timeline::Lanes;
 use crate::transport::clock;
@@ -862,8 +861,6 @@ pub fn history_rows(steps: &[String], position: usize) -> Vec<HistoryRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dawsu_application::selection::SliderBodySelection;
-    use dawsu_foundation::SampleSet;
 
     /// Tauri's inspector-v2 cases: a mixed volume sits at its middle; custom-file-only selections
     /// cannot take a sample set; a mixed set marks every pill.
@@ -935,16 +932,29 @@ mod tests {
             ],
             header: Vec::new(),
             hidden_skin: 0,
+            folder_colours: Default::default(),
             overview: Vec::new(),
         };
         // The muted hit (None) counts for no volume; the unselected 100% and 40% stay out.
         assert_eq!(selected_volume_range(&lanes), Some((60, 80)));
         assert_eq!(selected_sounds(&lanes), "Clap (Soft) +1");
-        let none = Lanes { rows: vec![row("Clap", "Soft", &[Some(60)], &[false])], header: Vec::new(), hidden_skin: 0, overview: Vec::new() };
+        let none = Lanes {
+            rows: vec![row("Clap", "Soft", &[Some(60)], &[false])],
+            header: Vec::new(),
+            hidden_skin: 0,
+            folder_colours: Default::default(),
+            overview: Vec::new(),
+        };
         assert_eq!(selected_volume_range(&none), None);
         assert_eq!(selected_sounds(&none), "");
         // A drum row has no set.
-        let drum = Lanes { rows: vec![row("Snare 2", "", &[Some(100)], &[true])], header: Vec::new(), hidden_skin: 0, overview: Vec::new() };
+        let drum = Lanes {
+            rows: vec![row("Snare 2", "", &[Some(100)], &[true])],
+            header: Vec::new(),
+            hidden_skin: 0,
+            folder_colours: Default::default(),
+            overview: Vec::new(),
+        };
         assert_eq!(selected_sounds(&drum), "Snare 2");
     }
 
@@ -995,21 +1005,6 @@ mod tests {
         assert_eq!(parse_move_start("3000", 1250.0), Some(3000.0));
         assert_eq!(parse_move_start("3000.5", 1250.0), Some(3000.5));
         assert_eq!(parse_move_start("not a time", 1250.0), None);
-    }
-
-    #[test]
-    fn slider_body_draft_maps_sets_and_labels() {
-        let body = SliderBodySelection { index: 2, set: Some("soft"), start: 1000.0, volume: 75, whistle: true, whistle_set: "drum" };
-        let draft = SliderBodyDraft::from_selection(&body);
-        assert_eq!(draft, SliderBodyDraft { set: Some(SampleSet::Soft), whistle: true, whistle_set: Some(SampleSet::Drum), volume: 75 });
-        assert_eq!(sample_set_label(None), "Current sample");
-        assert_eq!(sample_set_label(Some(SampleSet::Normal)), "Normal");
-        assert_eq!(whistle_set_label(None), "Auto");
-        assert_eq!(whistle_set_label(Some(SampleSet::Drum)), "Drum");
-
-        let custom_body = SliderBodySelection { index: 0, set: None, start: 0.0, volume: 100, whistle: false, whistle_set: "auto" };
-        let custom = SliderBodyDraft::from_selection(&custom_body);
-        assert_eq!((custom.set, custom.whistle_set), (None, None));
     }
 
     #[test]

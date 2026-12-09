@@ -46,7 +46,10 @@ pub fn contains_command(rows: &[Row], command_id: &str) -> bool {
 }
 
 /// Hover text for rows whose label alone does not say enough.
-pub const HOVER: [(&str, &str); 1] = [("skinSoundsOnly", "Plays default skin sounds, like osu!'s 'Ignore beatmap hitsounds'. Saved files do not change.")];
+pub const HOVER: [(&str, &str); 2] = [
+    ("skinSoundsOnly", "Plays default skin sounds, like osu!'s 'Ignore beatmap hitsounds'. Saved files do not change."),
+    ("defaultHitsoundMode", "Restricts editing to osu!'s 12 built-in skin sounds with zero custom mixes, and switches Volume to Line mode."),
+];
 
 pub const MENUS: [(&str, &[Row]); 6] = [
     (
@@ -115,6 +118,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "saveSoundSet", label: "Save selection as sound set…", command: None },
             Row::Item { id: "soundSetPlacement", label: "Sound set placement…", command: None },
             Row::Separator,
+            Row::Item { id: "defaultHitsoundMode", label: "Default hitsounding", command: None },
             Row::Item { id: "protect", label: "Protect hitnormals from deletion", command: None },
             Row::Item { id: "audition", label: "Audition when placing hits", command: None },
         ],
