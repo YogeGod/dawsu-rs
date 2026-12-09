@@ -413,4 +413,83 @@ impl Native {
             }
         });
     }
+
+    /// Dispatches `Ctrl+K` VST3 kit modals (`makeHitsoundPack` / `rebuildFromInstrument`) with
+    /// Editor-mode and loaded-VST3 guards.
+    pub(crate) fn open_vst3_kit_modal(&mut self, editing: bool, pack: bool) {
+        if !editing || self.keys_mode {
+            let what = if pack { "making a hitsound pack" } else { "rebuilding the drum map" };
+            self.app.set_status(format!("Switch to the hitsound editor before {what}."));
+            toasts::show(toasts::Input {
+                tone: "warning",
+                title: "Switch to the editor first".into(),
+                body: format!("Leave Overview or Keysounds mode before {what}."),
+                ..Default::default()
+            });
+            return;
+        }
+        if pack {
+            self.drum_ui.open_pack_dialog(&mut self.app, &mut self.drums);
+        } else {
+            self.drum_ui.open_rebuild_dialog(&mut self.app, &mut self.drums);
+        }
+    }
+
+    /// Handles a Quick Start "Show me" click: leaves Overview/Keysounds, opens the target panel or
+    /// tool, and pans/seeks cleanly to a real object or problem.
+    pub(crate) fn apply_quick_start_ask(&mut self, ctx: &egui::Context, ask: quick_start::QuickStartAsk) {
+        if self.app.document().is_none() {
+            return;
+        }
+        self.start.home = false;
+        self.overview.screen = overview_screen::Screen::Editor;
+        self.keys_mode = false;
+        let seek_and_center = |this: &mut Self, ms: f64| {
+            this.app.seek(ms);
+            this.overview.centre = Some(ms);
+            let total = ctx.content_rect().width();
+            let prefs = this.app.preferences();
+            let width_px = (total
+                - timeline::header_width(total)
+                - if prefs.show_inspector { workspace_zones::LEFT_INSPECTOR_W } else { 0.0 }
+                - if prefs.show_browser { workspace_zones::RIGHT_ZONE_W } else { 0.0 })
+            .max(200.0);
+            this.view.start_ms = ms - f64::from(width_px) * this.view.ms_per_px / 2.0;
+            this.view.clamp_start(this.song.duration_ms, width_px);
+            ctx.request_repaint();
+        };
+        match ask {
+            quick_start::QuickStartAsk::OpenMediaPanel => {
+                self.app.update_preferences(|p| {
+                    p.show_browser = true;
+                    p.right_zone_tab = "media".into();
+                });
+                self.app.save_preferences();
+            }
+            quick_start::QuickStartAsk::SelectDrawTool => {
+                self.app.set_tool(dawsu_editor::tools::ToolKind::Draw);
+                if let Some(ms) = quick_start::first_object_target_ms(&self.song) {
+                    seek_and_center(self, ms);
+                }
+            }
+            quick_start::QuickStartAsk::OpenMixer => {
+                self.app.update_preferences(|p| p.show_controller = true);
+                self.app.save_preferences();
+                self.mixer.open();
+            }
+            quick_start::QuickStartAsk::OpenDifficultyTab => {
+                self.app.update_preferences(|p| {
+                    p.show_browser = true;
+                    p.right_zone_tab = "difficulty".into();
+                });
+                self.app.save_preferences();
+                if let Some(ms) = quick_start::difficulty_target_ms(&self.app, self.scene.as_ref(), &self.song) {
+                    seek_and_center(self, ms);
+                }
+            }
+            quick_start::QuickStartAsk::OpenExport => {
+                self.export.open = true;
+            }
+        }
+    }
 }

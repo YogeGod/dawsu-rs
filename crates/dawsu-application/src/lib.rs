@@ -187,7 +187,7 @@ use std::sync::{Arc, Mutex, mpsc};
 pub const MIN_ZOOM: f64 = 0.0005;
 pub const DEFAULT_SONG_OFFSET_MS: f64 = -22.0;
 
-pub use preferences::{ColorSchemePreference, Preferences, WindowPlace, normalize_right_zone_tab};
+pub use preferences::{ColorSchemePreference, Preferences, WindowPlace, WorkspacePreset, normalize_right_zone_tab};
 
 fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<u32>) -> Result<AudioEngine, String> {
     match (preferences.audio_backend, preferences.audio_device_id.as_deref(), preferences.device.as_deref()) {

@@ -38,8 +38,6 @@ pub struct PresetsUi {
     /// preset"); `None` saves the drum map without samples.
     pub export_samples: Option<String>,
     fitting: Option<((u64, ViewStateToken), Vec<SamplePresetItem>)>,
-    /// "Make hitsound pack from kit", open while a Drum VST3 kit is saved as a preset.
-    pub pack: Option<vst3_pack_dialog::PackDialog>,
 }
 
 impl PresetsUi {
@@ -52,7 +50,6 @@ impl PresetsUi {
         self.confirm_delete = None;
         self.fitting = None;
         self.status = None;
-        self.pack = None;
     }
 }
 
@@ -118,7 +115,7 @@ pub fn export_samples_picker(ui: &mut egui::Ui, app: &Application, drums: &DrumV
         });
 }
 
-pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut PresetsUi) {
+pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut PresetsUi, pack: &mut Option<vst3_pack_dialog::PackDialog>) {
     let p = crate::theme::palette();
     let running = app.sample_preset_job_running();
     if !state.refreshed && !running {
@@ -192,7 +189,7 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
                 .clicked()
             {
                 if let Some((name, rows)) = app.vst3_pack_rows(drums).filter(|_| kit) {
-                    state.pack = Some(vst3_pack_dialog::PackDialog::new(&name, rows));
+                    *pack = Some(vst3_pack_dialog::PackDialog::new(&name, rows));
                 } else {
                     state.save_name = Some(String::new());
                     state.focus_name = true;
@@ -241,11 +238,15 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
     }
 }
 
-/// Draws "Make hitsound pack from kit" above Drum Map Setup's own modal so it sits on top.
-pub fn show_pack_dialog(ctx: &egui::Context, app: &mut Application, drums: &DrumView, state: &mut PresetsUi) {
-    if let Some(status) = vst3_pack_dialog::show(ctx, app, drums, &mut state.pack) {
-        state.status = Some(status);
-    }
+/// Draws "Make hitsound pack from kit" above Drum Map Setup's own modal (or standalone when
+/// opened via `Kit ▾` / `Ctrl+K`).
+pub fn show_pack_dialog(
+    ctx: &egui::Context,
+    app: &mut Application,
+    drums: &DrumView,
+    pack: &mut Option<vst3_pack_dialog::PackDialog>,
+) -> Option<Result<String, String>> {
+    vst3_pack_dialog::show(ctx, app, drums, pack)
 }
 
 #[cfg(test)]

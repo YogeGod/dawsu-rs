@@ -375,6 +375,7 @@ fn draw_output_review(
 #[derive(Default)]
 pub struct PromptCache {
     review: Option<(dawsu_application::ViewStateToken, serde_json::Value)>,
+    first_launch: crate::workspace_preset::FirstLaunchState,
 }
 
 /// Shows the question the editor is waiting on, if any. True while one is open (the timeline's
@@ -544,21 +545,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         return true;
     }
     if app.first_launch() {
-        let summary = crate::status::preset_summary;
-        match modal(
-            ctx,
-            "Choose your keyboard preset",
-            |ui| {
-                ui.label(summary("osu!"));
-                ui.add_space(4.0);
-                ui.label(summary("DAW"));
-            },
-            &["DAW-like", "osu! Editor"],
-        ) {
-            Some(1) => app.choose_key_preset("osu!"),
-            Some(_) => app.choose_key_preset("DAW"),
-            None => {}
-        }
+        crate::workspace_preset::show_first_launch(ctx, app, &mut cache.first_launch);
         return true;
     }
     false

@@ -104,6 +104,7 @@ mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
 mod wave;
+mod workspace_preset;
 mod workspace_zones;
 mod zoom_sliders;
 
@@ -629,6 +630,7 @@ impl Native {
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
             self.color_popover.close();
+            self.drum_ui.clear_for_map_change();
             // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
             // snapshot of the last one's lanes); the rows are built again on the next frame.
             if self.lane_options != popovers::LaneOptions::default() {
@@ -1325,6 +1327,14 @@ impl Native {
                 self.app.take_requested_edit();
                 self.export.open = true;
             }
+            Some("makeHitsoundPack") => {
+                self.app.take_requested_edit();
+                self.open_vst3_kit_modal(editing, true);
+            }
+            Some("rebuildFromInstrument") => {
+                self.app.take_requested_edit();
+                self.open_vst3_kit_modal(editing, false);
+            }
             _ => {}
         }
         if editing {
@@ -1363,7 +1373,9 @@ impl Native {
         self.shared_base.show(&ctx, &mut self.app, &lane_names);
         let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
         let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
-        quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick);
+        if let Some(ask) = quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick) {
+            self.apply_quick_start_ask(&ctx, ask);
+        }
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
         let just_opened_picker = self.app.take_tool_picker_request();
         if just_opened_picker {

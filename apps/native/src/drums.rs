@@ -186,6 +186,10 @@ pub struct DrumUi {
     pub(crate) setup_ui: crate::drum_setup::SetupState,
     /// Interactive "Rebuild from instrument" checklist modal state.
     pub(crate) rebuild: crate::drum_rebuild_dialog::RebuildDialogState,
+    /// Hoisted "Make hitsound pack from kit" modal state (reachable from Drum Map Setup, `Kit ▾`, and `Ctrl+K`).
+    pub pack: Option<crate::drum_setup::drum_setup_presets::vst3_pack_dialog::PackDialog>,
+    /// True while a hitsound pack render launched outside Drum Map Setup is running.
+    standalone_pack_job: bool,
     /// The VST3 the instrument slot or Drum Map Setup's Output asked to load.
     pub(crate) load: DrumVstLoad,
 }
@@ -248,7 +252,35 @@ impl DrumVstLoad {
 impl DrumUi {
     /// A drum window is open: the timeline's keys wait (Tauri `setModalOpen("drum-studio")`).
     pub fn modal(&self) -> bool {
-        self.setup || self.editor || self.rebuild.is_open()
+        self.setup || self.editor || self.rebuild.is_open() || self.pack.is_some()
+    }
+
+    /// Clears map-scoped VST3 modals when the open difficulty changes or closes.
+    pub fn clear_for_map_change(&mut self) {
+        self.pack = None;
+        self.rebuild.close();
+    }
+
+    /// Opens "Make hitsound pack from kit" when a Drum VST3 is loaded, initializing `drums` if
+    /// Drums view has never been opened yet.
+    pub fn open_pack_dialog(&mut self, app: &mut Application, drums: &mut DrumView) {
+        if !prepare_drum_vst_modal(app, drums, "making a hitsound pack") {
+            return;
+        }
+        if let Some((name, rows)) = app.vst3_pack_rows(drums) {
+            self.pack = Some(crate::drum_setup::drum_setup_presets::vst3_pack_dialog::PackDialog::new(&name, rows));
+        } else {
+            toast_need_drum_vst(app, "making a hitsound pack");
+        }
+    }
+
+    /// Opens "Rebuild from instrument" when a Drum VST3 is loaded, initializing `drums` if Drums
+    /// view has never been opened yet.
+    pub fn open_rebuild_dialog(&mut self, app: &mut Application, drums: &mut DrumView) {
+        if !prepare_drum_vst_modal(app, drums, "rebuilding the drum map") {
+            return;
+        }
+        self.rebuild.open(app, drums);
     }
 
     pub(crate) fn scanned_plugins(&self) -> &[Choice] {
@@ -260,6 +292,31 @@ pub(crate) fn report(app: &mut Application, result: Result<(), String>) {
     if let Err(error) = result {
         app.set_error(Some(error));
     }
+}
+
+fn toast_need_drum_vst(app: &mut Application, action: &str) {
+    app.set_status("Load a Drum VST3 instrument first.".to_string());
+    crate::toasts::show(crate::toasts::Input {
+        tone: "warning",
+        title: "Load a Drum VST3 instrument first".into(),
+        body: format!("Pick a Drum VST3 in Drums mode before {action}."),
+        ..Default::default()
+    });
+}
+
+fn prepare_drum_vst_modal(app: &mut Application, drums: &mut DrumView, action: &str) -> bool {
+    let Some(map) = app.document().map(|d| d.path.clone()) else {
+        return false;
+    };
+    if app.drum_vst().is_none() {
+        toast_need_drum_vst(app, action);
+        return false;
+    }
+    if let Err(err) = drums.ensure_initialized(app, &map) {
+        app.set_error(Some(err));
+        return false;
+    }
+    true
 }
 
 /// Reads the VST3 scan: the running scan's result, or the plug-ins the last scan cached.
@@ -491,6 +548,33 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         let result = app.open_drum_vst_editor();
         report(app, result);
     }
+    if loaded.is_some() {
+        let kit_btn = egui::Button::new(RichText::new("Kit ▾").size(12.0).color(p.text))
+            .fill(egui::Color32::TRANSPARENT)
+            .corner_radius(4)
+            .min_size(egui::vec2(0.0, 26.0));
+        let (kit_resp, _) = egui::containers::menu::MenuButton::from_button(kit_btn).ui(ui, |ui| {
+            if ui.button("Rebuild from instrument…").clicked() {
+                state.open_rebuild_dialog(app, drums);
+                ui.close();
+            }
+            if ui.button("Make hitsound pack from kit…").clicked() {
+                state.open_pack_dialog(app, drums);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Drum Map Setup…").clicked() {
+                state.setup = true;
+                ui.close();
+            }
+            if ui.button("Open plugin editor").clicked() {
+                let result = app.open_drum_vst_editor();
+                report(app, result);
+                ui.close();
+            }
+        });
+        kit_resp.on_hover_text("Kit actions for the loaded Drum VST3");
+    }
 }
 
 /// Drum Map Setup and the Drum Map Editor, when open.
@@ -509,6 +593,7 @@ pub fn windows(
         ctx.request_repaint_after(std::time::Duration::from_millis(100));
     }
     let rebuild_was_open = state.rebuild.is_open();
+    let pack_was_open = state.pack.is_some();
     crate::drum_setup::show_setup_window(ctx, app, drums, view, scene, state);
     if let Some(view) = view {
         if state.editor {
@@ -517,8 +602,8 @@ pub fn windows(
             spec.radius = 12;
             spec.backdrop_alpha = 166;
             spec.max_height = 640.0;
-            spec.close_on_escape = !rebuild_was_open;
-            spec.close_on_backdrop = !rebuild_was_open;
+            spec.close_on_escape = !rebuild_was_open && !pack_was_open;
+            spec.close_on_backdrop = !rebuild_was_open && !pack_was_open;
             let mut open_rebuild = false;
             crate::chrome::modal_frame(ctx, spec, &mut editor, |m| {
                 m.body(|ui| {
@@ -538,13 +623,50 @@ pub fn windows(
                     m.close();
                 }
             });
-            state.editor = editor || rebuild_was_open;
+            state.editor = editor || rebuild_was_open || pack_was_open;
             if open_rebuild {
                 state.rebuild.open(app, drums);
             }
         }
     } else {
         state.editor = false;
+    }
+    let was_running_preset_job = app.sample_preset_job_running();
+    if let Some(status) = crate::drum_setup::drum_setup_presets::show_pack_dialog(ctx, app, drums, &mut state.pack) {
+        if state.setup {
+            state.setup_ui.presets.status = Some(status);
+        } else {
+            match status {
+                Ok(msg) => {
+                    app.set_status(msg.clone());
+                    crate::toasts::show(crate::toasts::Input { tone: "success", title: "Hitsound pack".into(), body: msg, ..Default::default() });
+                }
+                Err(err) => app.set_error(Some(err)),
+            }
+        }
+    }
+    if state.setup {
+        state.standalone_pack_job = false;
+    } else {
+        if !was_running_preset_job && app.sample_preset_job_running() {
+            state.standalone_pack_job = true;
+        }
+        if state.standalone_pack_job {
+            if let Some(result) = app.take_sample_preset_result() {
+                state.standalone_pack_job = false;
+                match result {
+                    Ok(msg) => {
+                        app.set_status(msg.clone());
+                        crate::toasts::show(crate::toasts::Input { tone: "success", title: "Hitsound pack ready".into(), body: msg, ..Default::default() });
+                    }
+                    Err(err) => app.set_error(Some(err)),
+                }
+            } else if app.sample_preset_job_running() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(150));
+            } else {
+                state.standalone_pack_job = false;
+            }
+        }
     }
     crate::drum_rebuild_dialog::show(ctx, app, drums, &mut state.rebuild);
 }

@@ -40,6 +40,7 @@ mod timeline_inspector_edit;
 mod track_event_colors;
 mod ux_wave1;
 mod ux_wave2;
+mod ux_wave3;
 mod volume_handles;
 mod wave1_bugs;
 mod wave2_layout;
@@ -390,6 +391,74 @@ pub(crate) fn click_menu_item(harness: &mut Harness<'_, Native>, menu: &str, ite
     let target = dropdown.into_iter().min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
     target.click();
     // 2 steps complete pointer down+up; 3rd step lets newly opened centered Areas settle.
+    harness.run_steps(3);
+}
+
+/// Opens a top-level menu (`File`, `View`, etc.) and opens a nested submenu (`Import`,
+/// `Export more`, `Backups & Revert`, `Lanes`, `Workspace`) inside it. Works both unfolded
+/// (`1920x1080`) and folded into `"Menus"` (`1600x900`, `1280x720`, `1024x720`).
+pub(crate) fn open_submenu(harness: &mut Harness<'_, Native>, menu: &str, submenu: &str) -> egui::Rect {
+    let (menu_rect, folded) = open_menu(harness, menu);
+    let find_sub_rect = |h: &Harness<'_, Native>| -> egui::Rect {
+        let mut matches: Vec<_> = h
+            .query_all_by_label_contains(submenu)
+            .filter(|n| {
+                n.accesskit_node().label().is_some_and(|lbl| {
+                    lbl == submenu || lbl.strip_prefix(submenu).is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('\n') || rest.starts_with('\t'))
+                })
+            })
+            .filter(|n| {
+                if folded {
+                    (n.rect().left() - menu_rect.right()).abs() < 50.0
+                } else {
+                    n.rect().top() >= menu_rect.bottom() - 2.0 && (n.rect().left() - menu_rect.left()).abs() < 120.0
+                }
+            })
+            .collect();
+        matches.sort_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+        matches.first().unwrap_or_else(|| panic!("menu {menu:?} (rect={menu_rect:?}) -> submenu {submenu:?}: not found")).rect()
+    };
+    let sub_rect = find_sub_rect(harness);
+    harness.input_mut().events.push(egui::Event::PointerMoved(sub_rect.center()));
+    harness.run_steps(2);
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: sub_rect.center(),
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: sub_rect.center(),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+    sub_rect
+}
+
+/// Opens `menu -> submenu` and clicks a leaf `item` inside that submenu.
+pub(crate) fn click_submenu_item(harness: &mut Harness<'_, Native>, menu: &str, submenu: &str, item: &str) {
+    let sub_rect = open_submenu(harness, menu, submenu);
+    let matches: Vec<_> = harness
+        .query_all_by_label_contains(item)
+        .filter(|n| {
+            n.accesskit_node().label().is_some_and(|lbl| {
+                lbl == item || lbl.strip_prefix(item).is_some_and(|rest| rest.starts_with(' ') || rest.starts_with('\n') || rest.starts_with('\t'))
+            })
+        })
+        .collect();
+    assert!(!matches.is_empty(), "menu {menu:?} -> {submenu:?} (rect={sub_rect:?}) -> {item:?}: no matching AccessKit item found");
+    let rects: Vec<(String, egui::Rect)> = matches.iter().map(|n| (n.accesskit_node().label().unwrap_or_default().to_string(), n.rect())).collect();
+    let dropdown: Vec<_> =
+        matches.into_iter().filter(|n| (n.rect().left() - sub_rect.right()).abs() < 60.0 || (sub_rect.left() - n.rect().right()).abs() < 60.0).collect();
+    assert!(
+        !dropdown.is_empty(),
+        "menu {menu:?} -> {submenu:?} (rect={sub_rect:?}) -> {item:?}: submenu popup did not contain item (all matches={rects:?}, popup_open={})",
+        egui::Popup::is_any_open(&harness.ctx),
+    );
+    let target = dropdown.into_iter().min_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap();
+    target.click();
     harness.run_steps(3);
 }
 

@@ -29,6 +29,10 @@ impl RebuildDialogState {
         self.active.is_some()
     }
 
+    pub fn close(&mut self) {
+        self.active = None;
+    }
+
     /// Queries live VST3 note names / Cradle state (or preset fallback) and opens the checklist modal.
     pub fn open(&mut self, app: &mut Application, drums: &mut DrumView) {
         let Some(map) = app.document().map(|d| d.path.clone()) else {

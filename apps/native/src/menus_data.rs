@@ -1,11 +1,48 @@
 // Generated from apps/tauri/ui/src/lib/commands.js (menuBar, menus, items) by recording it with Node
 // (rust/MAP.md W2-3); regenerate when that file changes until the Tauri app is retired.
 
-/// One menu row: a separator, or an item with the catalogue command it runs when it names one.
+/// One menu row: a separator, an item (optionally naming a catalogue command), or a nested submenu.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Row {
     Separator,
     Item { id: &'static str, label: &'static str, command: Option<&'static str> },
+    Submenu { label: &'static str, rows: &'static [Row] },
+}
+
+/// Flattened leaf menu item returned by [`iter_items`].
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MenuItem {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub command: Option<&'static str>,
+}
+
+/// Recursively collects every leaf `Row::Item` under `rows`, descending through `Row::Submenu`.
+#[cfg(test)]
+pub fn iter_items(rows: &'static [Row]) -> Vec<MenuItem> {
+    fn walk(rows: &'static [Row], out: &mut Vec<MenuItem>) {
+        for row in rows {
+            match *row {
+                Row::Separator => {}
+                Row::Item { id, label, command } => out.push(MenuItem { id, label, command }),
+                Row::Submenu { rows, .. } => walk(rows, out),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(rows, &mut out);
+    out
+}
+
+/// Recursively checks whether `rows` (including nested submenus) contains a leaf bound to `command_id`.
+pub fn contains_command(rows: &[Row], command_id: &str) -> bool {
+    rows.iter().any(|row| match *row {
+        Row::Separator => false,
+        Row::Item { command: Some(c), .. } => c == command_id,
+        Row::Item { command: None, .. } => false,
+        Row::Submenu { rows, .. } => contains_command(rows, command_id),
+    })
 }
 
 /// Hover text for rows whose label alone does not say enough.
@@ -17,21 +54,36 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         &[
             Row::Item { id: "openMap", label: "Open map…", command: Some("open") },
             Row::Item { id: "openFromOsu", label: "Open from osu!", command: None },
-            Row::Item { id: "importOsz", label: "Import .osz…", command: Some("importOsz") },
-            Row::Item { id: "importMidi", label: "Import MIDI…", command: None },
-            Row::Item { id: "importManiaHitsounds", label: "Import mania hitsounds…", command: None },
-            Row::Item { id: "openKeysoundProject", label: "Open keysound project…", command: None },
+            Row::Submenu {
+                label: "Import",
+                rows: &[
+                    Row::Item { id: "importOsz", label: "Import .osz…", command: Some("importOsz") },
+                    Row::Item { id: "importMidi", label: "Import MIDI…", command: None },
+                    Row::Item { id: "importManiaHitsounds", label: "Import mania hitsounds…", command: None },
+                    Row::Item { id: "openKeysoundProject", label: "Open keysound project…", command: None },
+                ],
+            },
             Row::Item { id: "openFolder", label: "Open map folder", command: Some("openFolder") },
             Row::Separator,
             Row::Item { id: "save", label: "Save", command: Some("save") },
             Row::Item { id: "saveKeysoundProject", label: "Save keysound project", command: None },
             Row::Item { id: "reloadInOsu", label: "Reload in osu!", command: None },
-            Row::Item { id: "revert", label: "Revert to saved…", command: Some("revert") },
-            Row::Item { id: "revertOriginal", label: "Revert mapset to original…", command: None },
-            Row::Item { id: "undoRevert", label: "Undo revert", command: None },
             Row::Item { id: "export", label: "Export…", command: None },
-            Row::Item { id: "exportOsz", label: "Export .osz…", command: Some("exportOsz") },
-            Row::Item { id: "exportMidi", label: "Export MIDI…", command: None },
+            Row::Submenu {
+                label: "Export more",
+                rows: &[
+                    Row::Item { id: "exportOsz", label: "Export .osz…", command: Some("exportOsz") },
+                    Row::Item { id: "exportMidi", label: "Export MIDI…", command: None },
+                ],
+            },
+            Row::Submenu {
+                label: "Backups & Revert",
+                rows: &[
+                    Row::Item { id: "revert", label: "Revert to saved…", command: Some("revert") },
+                    Row::Item { id: "revertOriginal", label: "Revert mapset to original…", command: None },
+                    Row::Item { id: "undoRevert", label: "Undo revert", command: None },
+                ],
+            },
             Row::Separator,
             Row::Item { id: "startScreen", label: "Start screen", command: None },
             Row::Item { id: "folders", label: "Folders…", command: None },
@@ -134,11 +186,23 @@ pub const MENUS: [(&str, &[Row]); 6] = [
             Row::Item { id: "soundFirst", label: "Sound-first · hide missing-object warnings", command: None },
             Row::Item { id: "objectLines", label: "Object lines", command: None },
             Row::Item { id: "showSetMerges", label: "Show sample set merges", command: None },
-            Row::Item { id: "usedOnly", label: "Used lanes only", command: None },
-            Row::Item { id: "collapseLayers", label: "Collapse sample layers", command: None },
-            Row::Item { id: "filterLanes", label: "Filter lanes…", command: Some("filter") },
-            Row::Item { id: "tallerLanes", label: "Taller lanes", command: Some("rowsIn") },
-            Row::Item { id: "shorterLanes", label: "Shorter lanes", command: Some("rowsOut") },
+            Row::Submenu {
+                label: "Lanes",
+                rows: &[
+                    Row::Item { id: "usedOnly", label: "Used lanes only", command: None },
+                    Row::Item { id: "collapseLayers", label: "Collapse sample layers", command: None },
+                    Row::Item { id: "filterLanes", label: "Filter lanes…", command: Some("filter") },
+                    Row::Item { id: "tallerLanes", label: "Taller lanes", command: Some("rowsIn") },
+                    Row::Item { id: "shorterLanes", label: "Shorter lanes", command: Some("rowsOut") },
+                ],
+            },
+            Row::Submenu {
+                label: "Workspace",
+                rows: &[
+                    Row::Item { id: "workspaceFocus", label: "Focus mode", command: None },
+                    Row::Item { id: "workspaceStudio", label: "Studio mode", command: None },
+                ],
+            },
             Row::Separator,
             Row::Item { id: "zoomIn", label: "Zoom in", command: Some("zoomIn") },
             Row::Item { id: "zoomOut", label: "Zoom out", command: Some("zoomOut") },

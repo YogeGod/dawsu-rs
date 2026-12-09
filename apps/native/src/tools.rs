@@ -56,6 +56,7 @@ pub fn show_compact(
     lane_options: &mut crate::popovers::LaneOptions,
     follow: &mut crate::follow_ui::FollowState,
     compact: bool,
+    vis: crate::workspace_preset::RibbonVisibility,
 ) -> bool {
     let mut lanes_changed = false;
     let gap = if compact { 4.0 } else { 6.0 };
@@ -114,13 +115,16 @@ pub fn show_compact(
             insert_volume_well(ui, app, s.insert_volume, compact);
         }
         ui.add_space(gap);
-        // Audition and Object lines stay unified across Hitsounds, Drums, and Keysounds modes.
+        // Audition (always shown) and Object lines (hidden in Focus mode).
         crate::chrome::well(ui, 32.0, |ui| {
-            let items: &[(&str, &str, &str, &str)] = &[
-                ("audition", "Audition", "Audition", "Audition when placing hits"),
-                ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects"),
+            let items: &[(&str, &str, &str, &str, bool)] = &[
+                ("audition", "Audition", "Audition", "Audition when placing hits", true),
+                ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects", vis.object_lines),
             ];
-            for &(id, label, icon, tip) in items {
+            for &(id, label, icon, tip, shown) in items {
+                if !shown {
+                    continue;
+                }
                 let on = crate::menus::toggle(app, id).unwrap_or(false);
                 if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact).on_hover_text(tip).clicked() {
                     crate::menus::set_toggle(app, id, !on);
@@ -128,8 +132,10 @@ pub fn show_compact(
             }
         });
         ui.add_space(gap);
-        crate::transport::playhead_group_compact(ui, app, follow, compact);
-        ui.add_space(gap);
+        if vis.playhead {
+            crate::transport::playhead_group_compact(ui, app, follow, compact);
+            ui.add_space(gap);
+        }
         let Some(scene) = scene else { return };
         let mode = match scene.snap_mode {
             "objects" => SnapMode::Objects,

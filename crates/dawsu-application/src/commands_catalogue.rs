@@ -27,6 +27,24 @@ pub(crate) fn bind_navigation_and_tools(registry: &mut CommandRegistry<Applicati
         },
         Some(|app| app.document.is_some()),
     );
+    registry.bind(
+        &CommandDefinition::new("makeHitsoundPack", "Make hitsound pack from kit…"),
+        areas::HS_LANES,
+        |app| {
+            app.edit_dialog = Some("makeHitsoundPack");
+            Ok(())
+        },
+        Some(|app| app.document.is_some()),
+    );
+    registry.bind(
+        &CommandDefinition::new("rebuildFromInstrument", "Rebuild drum map from instrument…"),
+        areas::HS_LANES,
+        |app| {
+            app.edit_dialog = Some("rebuildFromInstrument");
+            Ok(())
+        },
+        Some(|app| app.document.is_some()),
+    );
 
     for tool in ToolKind::ALL {
         let handler: dawsu_editor::commands::RunFn<Application> = match tool {

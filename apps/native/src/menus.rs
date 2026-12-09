@@ -5,7 +5,7 @@
 
 use crate::menus_data::{MENUS, Row};
 use crate::ux_hints::{self, HintContext};
-use dawsu_application::Application;
+use dawsu_application::{Application, WorkspacePreset};
 use eframe::egui;
 
 /// What a menu asks of the app beyond running a command.
@@ -59,8 +59,21 @@ pub const WINDOWS: [&str; 35] = [
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
-const WITHOUT_MAP: [&str; 11] =
-    ["preferences", "folders", "quickStart", "openFromOsu", "openCrashLogs", "helpWiki", "helpFaq", "helpBugReport", "audioOutput", "importOsz", "shortcuts"];
+const WITHOUT_MAP: [&str; 13] = [
+    "preferences",
+    "folders",
+    "quickStart",
+    "openFromOsu",
+    "openCrashLogs",
+    "helpWiki",
+    "helpFaq",
+    "helpBugReport",
+    "audioOutput",
+    "importOsz",
+    "shortcuts",
+    "workspaceFocus",
+    "workspaceStudio",
+];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
 const DOCUMENT_ROWS: [&str; 13] = [
@@ -80,7 +93,7 @@ const DOCUMENT_ROWS: [&str; 13] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 29] = [
+const KEYSOUNDS_SAFE: [&str; 31] = [
     "openFolder",
     "save",
     "startScreen",
@@ -106,6 +119,8 @@ const KEYSOUNDS_SAFE: [&str; 29] = [
     "compactToolbar",
     "songWaveform",
     "objectLines",
+    "workspaceFocus",
+    "workspaceStudio",
     "zoomIn",
     "zoomOut",
     "fit",
@@ -340,6 +355,8 @@ const OVERVIEW_ON: &[&str] = &[
     "soundFirst",
     "objectLines",
     "usedOnly",
+    "workspaceFocus",
+    "workspaceStudio",
     "viewSettings",
     // Help
     "quickStart",
@@ -368,175 +385,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
     let mut ask = None;
     let keys: std::collections::HashMap<String, String> =
         app.shortcuts().into_iter().filter_map(|(id, _, keys)| keys.into_iter().next().map(|k| (id.to_string(), k))).collect();
-    let p = crate::theme::palette();
     let has_map = app.document().is_some();
     let diff_label = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy().into_owned());
     let hints = HintContext { has_map, diff_label: diff_label.as_deref(), rules: &checks.rules };
     for (title, rows) in MENUS {
         ui.menu_button(egui::RichText::new(title).size(13.0), |ui| {
-            ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
-            ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
-            ui.visuals_mut().widgets.hovered.bg_fill = p.control;
-            ui.visuals_mut().widgets.hovered.weak_bg_fill = p.control;
-            ui.visuals_mut().widgets.hovered.fg_stroke.color = p.text;
-            for row in rows {
-                match *row {
-                    Row::Separator => {
-                        ui.separator();
-                    }
-                    // Open map… is the native file dialog here (keeps its catalogue shortcut text).
-                    Row::Item { id: "openMap", label, command } => {
-                        let allow = enabled("openMap", has_map, &checks.rules);
-                        let shortcut = command.and_then(|c| keys.get(c)).map(String::as_str).unwrap_or("");
-                        let mut button = egui::Button::new(label);
-                        if !shortcut.is_empty() {
-                            button = button.shortcut_text(shortcut);
-                        }
-                        if ux_hints::attach(ui.add_enabled(allow, button), "openMap", allow, &hints).clicked() {
-                            ask = Some(Ask::OpenMap);
-                            ui.close();
-                        }
-                    }
-                    Row::Item { id, label, command: Some(command) } => {
-                        let allow = enabled(id, has_map, &checks.rules);
-                        let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
-                        let mut button = egui::Button::new(label);
-                        if !shortcut.is_empty() {
-                            button = button.shortcut_text(shortcut);
-                        }
-                        if ux_hints::attach(ui.add_enabled(allow, button), id, allow, &hints).clicked() {
-                            if matches!(id, "importOsz" | "exportOsz" | "shortcuts" | "generate") {
-                                ask = Some(Ask::Window(id));
-                            } else if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
-                                ask = Some(Ask::KeysHistory(id == "undo"));
-                            } else {
-                                crate::input::run_command_with_clipboard(ui.ctx(), app, command);
-                            }
-                            ui.close();
-                        }
-                    }
-                    Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
-                        let allow = enabled(id, has_map, &checks.rules);
-                        let mut button = egui::Button::new(label);
-                        if id == "mapsetOverview" {
-                            button = button.shortcut_text("F2");
-                        }
-                        if ux_hints::attach(ui.add_enabled(allow, button), id, allow, &hints).clicked() {
-                            ask = Some(Ask::Window(id));
-                            ui.close();
-                        }
-                    }
-                    // View › Map preview, Used lanes only, Collapse sample layers, Song waveform and Sound-first.
-                    Row::Item { id: id @ ("mapPreview" | "usedOnly" | "collapseLayers" | "songWaveform" | "soundFirst"), label, .. } => {
-                        let allow = enabled(id, has_map, &checks.rules);
-                        let resp = match id {
-                            "mapPreview" => {
-                                let mut on = checks.map_preview;
-                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
-                            }
-                            "usedOnly" => {
-                                let mut on = checks.used_only;
-                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
-                            }
-                            "songWaveform" => {
-                                let mut on = checks.show_waveform;
-                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
-                            }
-                            "soundFirst" => {
-                                let mut on = checks.sound_first;
-                                ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
-                            }
-                            _ => ui.add_enabled(allow, egui::Button::new(label)),
-                        };
-                        if ux_hints::attach(resp, id, allow, &hints).clicked() {
-                            ask = Some(Ask::Window(id));
-                            ui.close();
-                        }
-                    }
-                    Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
-                        let allow = enabled(id, has_map, &checks.rules);
-                        let mut on = toggle(app, id).unwrap_or(false);
-                        let row = ux_hints::attach(ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)), id, allow, &hints);
-                        if row.clicked() {
-                            set_toggle(app, id, on);
-                        }
-                    }
-                    Row::Item { id: "playbackStart", label, .. } => {
-                        use dawsu_application::presentation::PlaybackStart;
-                        let allow = enabled("playbackStart", has_map, &checks.rules);
-                        let resp = ui
-                            .add_enabled_ui(allow, |ui| {
-                                ui.menu_button(label, |ui| {
-                                    for (mode, text) in [
-                                        (PlaybackStart::Cursor, "Playhead"),
-                                        (PlaybackStart::Left, "Left locator (L)"),
-                                        (PlaybackStart::Selection, "Selection start"),
-                                        (PlaybackStart::SelectionOrLeft, "Selection, else left locator"),
-                                    ] {
-                                        if ui.radio(checks.playback_start == mode, text).clicked() {
-                                            ask = Some(Ask::PlaybackStart(mode));
-                                            ui.close();
-                                        }
-                                    }
-                                })
-                                .response
-                            })
-                            .inner;
-                        ux_hints::attach(resp, "playbackStart", allow, &hints);
-                    }
-                    Row::Item { id: "speed", label, .. } => {
-                        let allow = enabled("speed", has_map, &checks.rules);
-                        let resp = ui
-                            .add_enabled_ui(allow, |ui| {
-                                ui.menu_button(label, |ui| {
-                                    let now = app.playback_speed();
-                                    for speed in SPEEDS {
-                                        if ui.radio(now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
-                                            app.set_speed(speed);
-                                            ui.close();
-                                        }
-                                    }
-                                })
-                                .response
-                            })
-                            .inner;
-                        ux_hints::attach(resp, "speed", allow, &hints);
-                    }
-                    // Difficulty: the mapset's difficulties, the open one ticked; a pick opens it.
-                    Row::Item { id: "difficulty", label, .. } => {
-                        let allow = enabled("difficulty", has_map, &checks.rules);
-                        let resp = ui
-                            .add_enabled_ui(allow, |ui| {
-                                ui.menu_button(label, |ui| {
-                                    let open = app.document().map(|d| d.path.clone());
-                                    let mut maps = app.document().map(|d| d.difficulties.clone()).unwrap_or_default();
-                                    maps.sort();
-                                    for map in maps {
-                                        let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                                        let version = name.rfind('[').map_or(name.clone(), |i| name[i..].to_string());
-                                        if ui.radio(open.as_ref() == Some(&map), version).clicked() {
-                                            app.request_open(map);
-                                            ui.close();
-                                        }
-                                    }
-                                })
-                                .response
-                            })
-                            .inner;
-                        ux_hints::attach(resp, "difficulty", allow, &hints);
-                    }
-                    Row::Item { id: "goToEnd", label, .. } => {
-                        let allow = enabled("goToEnd", has_map, &checks.rules);
-                        if ux_hints::attach(ui.add_enabled(allow, egui::Button::new(label)), "goToEnd", allow, &hints).clicked() {
-                            app.seek(app.duration_ms());
-                            ui.close();
-                        }
-                    }
-                    Row::Item { label, command: None, .. } => {
-                        ui.add_enabled(false, egui::Button::new(label)).on_disabled_hover_text("Not in the native app yet (rust/MAP.md)");
-                    }
-                }
-            }
+            style_menu_popup(ui);
+            render_rows(ui, rows, app, checks, &keys, &hints, has_map, &mut ask);
             if title == "View" {
                 ui.separator();
                 // The palette runs editor commands, so it is off on the Overview.
@@ -554,6 +409,204 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
     ask
 }
 
+fn style_menu_popup(ui: &mut egui::Ui) {
+    let p = crate::theme::palette();
+    ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
+    ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
+    ui.visuals_mut().widgets.hovered.bg_fill = p.control;
+    ui.visuals_mut().widgets.hovered.weak_bg_fill = p.control;
+    ui.visuals_mut().widgets.hovered.fg_stroke.color = p.text;
+}
+
+#[expect(clippy::too_many_arguments, reason = "recursive menu renderer shares per-frame menu lookup context")]
+fn render_rows(
+    ui: &mut egui::Ui,
+    rows: &[Row],
+    app: &mut Application,
+    checks: Checks,
+    keys: &std::collections::HashMap<String, String>,
+    hints: &HintContext<'_>,
+    has_map: bool,
+    ask: &mut Option<Ask>,
+) {
+    for row in rows {
+        match *row {
+            Row::Separator => {
+                ui.separator();
+            }
+            // Submenus stay openable even when all children are disabled so mappers can read
+            // why each child is currently unavailable on hover.
+            Row::Submenu { label, rows } => {
+                ui.menu_button(label, |ui| {
+                    style_menu_popup(ui);
+                    render_rows(ui, rows, app, checks, keys, hints, has_map, ask);
+                });
+            }
+            // Open map… is the native file dialog here (keeps its catalogue shortcut text).
+            Row::Item { id: "openMap", label, command } => {
+                let allow = enabled("openMap", has_map, &checks.rules);
+                let shortcut = command.and_then(|c| keys.get(c)).map(String::as_str).unwrap_or("");
+                let mut button = egui::Button::new(label);
+                if !shortcut.is_empty() {
+                    button = button.shortcut_text(shortcut);
+                }
+                if ux_hints::attach(ui.add_enabled(allow, button), "openMap", allow, hints).clicked() {
+                    *ask = Some(Ask::OpenMap);
+                    ui.close();
+                }
+            }
+            Row::Item { id, label, command: Some(command) } => {
+                let allow = enabled(id, has_map, &checks.rules);
+                let shortcut = keys.get(command).map(String::as_str).unwrap_or("");
+                let mut button = egui::Button::new(label);
+                if !shortcut.is_empty() {
+                    button = button.shortcut_text(shortcut);
+                }
+                if ux_hints::attach(ui.add_enabled(allow, button), id, allow, hints).clicked() {
+                    if matches!(id, "importOsz" | "exportOsz" | "shortcuts" | "generate") {
+                        *ask = Some(Ask::Window(id));
+                    } else if checks.rules.keys_mode && matches!(id, "undo" | "redo") {
+                        *ask = Some(Ask::KeysHistory(id == "undo"));
+                    } else {
+                        crate::input::run_command_with_clipboard(ui.ctx(), app, command);
+                    }
+                    ui.close();
+                }
+            }
+            Row::Item { id: id @ ("workspaceFocus" | "workspaceStudio"), label, .. } => {
+                let allow = enabled(id, has_map, &checks.rules);
+                let target = if id == "workspaceFocus" { WorkspacePreset::Focus } else { WorkspacePreset::Studio };
+                let selected = app.preferences().workspace_preset == target;
+                let resp = ux_hints::attach(ui.add_enabled(allow, egui::RadioButton::new(selected, label)), id, allow, hints);
+                if resp.clicked() {
+                    app.set_workspace_preset(target);
+                    ui.close();
+                }
+            }
+            Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
+                let allow = enabled(id, has_map, &checks.rules);
+                let mut button = egui::Button::new(label);
+                if id == "mapsetOverview" {
+                    button = button.shortcut_text("F2");
+                }
+                if ux_hints::attach(ui.add_enabled(allow, button), id, allow, hints).clicked() {
+                    *ask = Some(Ask::Window(id));
+                    ui.close();
+                }
+            }
+            // View › Map preview, Used lanes only, Collapse sample layers, Song waveform and Sound-first.
+            Row::Item { id: id @ ("mapPreview" | "usedOnly" | "collapseLayers" | "songWaveform" | "soundFirst"), label, .. } => {
+                let allow = enabled(id, has_map, &checks.rules);
+                let resp = match id {
+                    "mapPreview" => {
+                        let mut on = checks.map_preview;
+                        ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
+                    }
+                    "usedOnly" => {
+                        let mut on = checks.used_only;
+                        ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
+                    }
+                    "songWaveform" => {
+                        let mut on = checks.show_waveform;
+                        ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
+                    }
+                    "soundFirst" => {
+                        let mut on = checks.sound_first;
+                        ui.add_enabled(allow, egui::Checkbox::new(&mut on, label))
+                    }
+                    _ => ui.add_enabled(allow, egui::Button::new(label)),
+                };
+                if ux_hints::attach(resp, id, allow, hints).clicked() {
+                    *ask = Some(Ask::Window(id));
+                    ui.close();
+                }
+            }
+            Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
+                let allow = enabled(id, has_map, &checks.rules);
+                let mut on = toggle(app, id).unwrap_or(false);
+                let row = ux_hints::attach(ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)), id, allow, hints);
+                if row.clicked() {
+                    set_toggle(app, id, on);
+                }
+            }
+            Row::Item { id: "playbackStart", label, .. } => {
+                use dawsu_application::presentation::PlaybackStart;
+                let allow = enabled("playbackStart", has_map, &checks.rules);
+                let resp = ui
+                    .add_enabled_ui(allow, |ui| {
+                        ui.menu_button(label, |ui| {
+                            for (mode, text) in [
+                                (PlaybackStart::Cursor, "Playhead"),
+                                (PlaybackStart::Left, "Left locator (L)"),
+                                (PlaybackStart::Selection, "Selection start"),
+                                (PlaybackStart::SelectionOrLeft, "Selection, else left locator"),
+                            ] {
+                                if ui.radio(checks.playback_start == mode, text).clicked() {
+                                    *ask = Some(Ask::PlaybackStart(mode));
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                    })
+                    .inner;
+                ux_hints::attach(resp, "playbackStart", allow, hints);
+            }
+            Row::Item { id: "speed", label, .. } => {
+                let allow = enabled("speed", has_map, &checks.rules);
+                let resp = ui
+                    .add_enabled_ui(allow, |ui| {
+                        ui.menu_button(label, |ui| {
+                            let now = app.playback_speed();
+                            for speed in SPEEDS {
+                                if ui.radio(now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
+                                    app.set_speed(speed);
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                    })
+                    .inner;
+                ux_hints::attach(resp, "speed", allow, hints);
+            }
+            // Difficulty: the mapset's difficulties, the open one ticked; a pick opens it.
+            Row::Item { id: "difficulty", label, .. } => {
+                let allow = enabled("difficulty", has_map, &checks.rules);
+                let resp = ui
+                    .add_enabled_ui(allow, |ui| {
+                        ui.menu_button(label, |ui| {
+                            let open = app.document().map(|d| d.path.clone());
+                            let mut maps = app.document().map(|d| d.difficulties.clone()).unwrap_or_default();
+                            maps.sort();
+                            for map in maps {
+                                let name = map.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                                let version = name.rfind('[').map_or(name.clone(), |i| name[i..].to_string());
+                                if ui.radio(open.as_ref() == Some(&map), version).clicked() {
+                                    app.request_open(map);
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                    })
+                    .inner;
+                ux_hints::attach(resp, "difficulty", allow, hints);
+            }
+            Row::Item { id: "goToEnd", label, .. } => {
+                let allow = enabled("goToEnd", has_map, &checks.rules);
+                if ux_hints::attach(ui.add_enabled(allow, egui::Button::new(label)), "goToEnd", allow, hints).clicked() {
+                    app.seek(app.duration_ms());
+                    ui.close();
+                }
+            }
+            Row::Item { label, command: None, .. } => {
+                ui.add_enabled(false, egui::Button::new(label)).on_disabled_hover_text("Not in the native app yet (rust/MAP.md)");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,14 +620,7 @@ mod tests {
         let scratch = Scratch::new("native-menus");
         let app = Application::with_data_root(scratch.path("data"));
         let catalogue: Vec<String> = app.shortcuts().into_iter().map(|(id, _, _)| id.to_string()).collect();
-        let named: Vec<&str> = MENUS
-            .iter()
-            .flat_map(|(_, rows)| rows.iter())
-            .filter_map(|row| match row {
-                Row::Item { command: Some(c), .. } => Some(*c),
-                _ => None,
-            })
-            .collect();
+        let named: Vec<&str> = MENUS.iter().flat_map(|(_, rows)| crate::menus_data::iter_items(rows)).filter_map(|item| item.command).collect();
         assert!(named.len() > 20, "the menus name commands");
         for command in named {
             assert!(catalogue.iter().any(|id| id == command), "{command} is not in the catalogue");
@@ -586,10 +632,10 @@ mod tests {
     fn a_toggle_row_reads_back_what_it_sets() {
         let scratch = Scratch::new("native-menu-toggles");
         let mut app = Application::with_data_root(scratch.path("data"));
-        let ids = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
-            Row::Item { id, command: None, .. } if toggle(&app, id).is_some() && *id != "hsMode" && *id != "tapRecord" => Some(*id),
-            _ => None,
-        });
+        let ids = MENUS
+            .iter()
+            .flat_map(|(_, rows)| crate::menus_data::iter_items(rows))
+            .filter_map(|item| (item.command.is_none() && toggle(&app, item.id).is_some() && item.id != "hsMode" && item.id != "tapRecord").then_some(item.id));
         let ids: Vec<&str> = ids.collect();
         // 11: View › Overview became a command (P3-02b SCR-1a), no longer a toggle row.
         // 12: Playback › Skin sounds only (IDEA-7).
@@ -657,11 +703,8 @@ mod tests {
         assert!(!enabled("openMap", false, &Rules { busy: true, ..idle }), "idle row off while busy");
         assert!(!enabled("importOsz", false, &Rules { busy: true, ..idle }), "idle row off while busy");
         assert!(!enabled("play", false, &idle), "map row off with no map");
-        let rows = MENUS.iter().flat_map(|(_, rows)| rows.iter());
-        assert!(
-            !rows.into_iter().any(|row| matches!(row, Row::Item { id: "exportStyle", .. })),
-            "the dead \"Generate export style\" stub is gone from the Map menu (P3-01 S4)"
-        );
+        let rows = MENUS.iter().flat_map(|(_, rows)| crate::menus_data::iter_items(rows));
+        assert!(!rows.into_iter().any(|item| item.id == "exportStyle"), "the dead \"Generate export style\" stub is gone from the Map menu (P3-01 S4)");
         assert!(enabled("generate", true, &idle), "generate opens when map is open and idle");
         assert!(!enabled("generate", false, &idle), "generate off without map");
         assert!(!enabled("generate", true, &Rules { keys_mode: true, ..idle }), "generate off in Keysounds");
@@ -719,6 +762,8 @@ mod tests {
             "soundFirst",
             "objectLines",
             "usedOnly",
+            "workspaceFocus",
+            "workspaceStudio",
             "viewSettings",
             "quickStart",
             "shortcuts",
@@ -739,10 +784,7 @@ mod tests {
             undo_revert: true,
             ..Rules::default()
         };
-        let rows = MENUS.iter().flat_map(|(_, rows)| rows.iter()).filter_map(|row| match row {
-            Row::Item { id, .. } => Some(*id),
-            Row::Separator => None,
-        });
+        let rows = MENUS.iter().flat_map(|(_, rows)| crate::menus_data::iter_items(rows)).map(|item| item.id);
         for id in rows {
             let on = enabled(id, true, &Rules { overview: true, ..most });
             assert_eq!(on, allowed.contains(&id), "{id} on the Overview");
