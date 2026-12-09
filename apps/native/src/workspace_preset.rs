@@ -83,6 +83,8 @@ pub fn show_first_launch(ctx: &egui::Context, app: &mut Application, state: &mut
     let p = crate::theme::palette();
     let mut open = true;
     let mut confirm = false;
+    let mut picked = false;
+    let body_scroll_max = (ctx.content_rect().height() - 168.0).clamp(160.0, 480.0);
     let mut spec = crate::chrome::ModalSpec::new("first-launch-setup", "Welcome to dawsu!", 580.0);
     spec.max_height = 520.0;
     spec.close_on_backdrop = false;
@@ -91,37 +93,39 @@ pub fn show_first_launch(ctx: &egui::Context, app: &mut Application, state: &mut
 
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-            ui.label(
-                RichText::new("Pick how you want controls and the toolbar to start. You can change either anytime in Preferences or the View menu.")
-                    .color(p.secondary),
-            );
-            ui.add_space(10.0);
+            egui::ScrollArea::vertical().id_salt("first-launch-body").max_height(body_scroll_max).auto_shrink([false, true]).show(ui, |ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                ui.label(
+                    RichText::new("Pick how you want controls and the toolbar to start. You can change either anytime in Preferences or the View menu.")
+                        .color(p.secondary),
+                );
+                ui.add_space(10.0);
 
-            ui.label(RichText::new("1. Keyboard & wheel controls").strong());
-            ui.add_space(4.0);
-            choice_card(ui, state.key_preset == "osu!", "osu! Editor", &crate::status::preset_summary("osu!"), || state.key_preset = "osu!");
-            ui.add_space(6.0);
-            choice_card(ui, state.key_preset == "DAW", "DAW-like", &crate::status::preset_summary("DAW"), || state.key_preset = "DAW");
+                ui.label(RichText::new("1. Keyboard & wheel controls").strong());
+                ui.add_space(4.0);
+                picked |= choice_card(ui, state.key_preset == "osu!", "osu! Editor", &crate::status::preset_summary("osu!"), || state.key_preset = "osu!");
+                ui.add_space(6.0);
+                picked |= choice_card(ui, state.key_preset == "DAW", "DAW-like", &crate::status::preset_summary("DAW"), || state.key_preset = "DAW");
 
-            ui.add_space(12.0);
-            ui.label(RichText::new("2. Workspace toolbar").strong());
-            ui.add_space(4.0);
-            choice_card(
-                ui,
-                state.workspace_preset == WorkspacePreset::Focus,
-                "Focus mode",
-                "Clean hitsounding toolbar (Select, Draw, Erase, Vol, Audition, Snap & Grid). Switch to Studio anytime in one click.",
-                || state.workspace_preset = WorkspacePreset::Focus,
-            );
-            ui.add_space(6.0);
-            choice_card(
-                ui,
-                state.workspace_preset == WorkspacePreset::Studio,
-                "Studio mode",
-                "Full DAW toolbar with Event Color, Object lines, Playhead controls, and the Drum VST3 slot always visible.",
-                || state.workspace_preset = WorkspacePreset::Studio,
-            );
+                ui.add_space(12.0);
+                ui.label(RichText::new("2. Workspace toolbar").strong());
+                ui.add_space(4.0);
+                picked |= choice_card(
+                    ui,
+                    state.workspace_preset == WorkspacePreset::Focus,
+                    "Focus mode",
+                    "Clean hitsounding toolbar (Select, Draw, Erase, Vol, Audition, Snap & Grid). Switch to Studio anytime in one click.",
+                    || state.workspace_preset = WorkspacePreset::Focus,
+                );
+                ui.add_space(6.0);
+                picked |= choice_card(
+                    ui,
+                    state.workspace_preset == WorkspacePreset::Studio,
+                    "Studio mode",
+                    "Full DAW toolbar with Event Color, Object lines, Playhead controls, and the Drum VST3 slot always visible.",
+                    || state.workspace_preset = WorkspacePreset::Studio,
+                );
+            });
         });
         m.footer(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -132,7 +136,7 @@ pub fn show_first_launch(ctx: &egui::Context, app: &mut Application, state: &mut
         });
     });
 
-    if !confirm && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+    if !confirm && !picked && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
         confirm = true;
     }
     if confirm {
@@ -140,7 +144,7 @@ pub fn show_first_launch(ctx: &egui::Context, app: &mut Application, state: &mut
     }
 }
 
-fn choice_card(ui: &mut egui::Ui, selected: bool, title: &str, body: &str, on_pick: impl FnOnce()) {
+fn choice_card(ui: &mut egui::Ui, selected: bool, title: &str, body: &str, on_pick: impl FnOnce()) -> bool {
     let p = crate::theme::palette();
     let fill = if selected { p.selected } else { p.chrome };
     let stroke = Stroke::new(if selected { 1.5 } else { 1.0 }, if selected { p.accent } else { p.border });
@@ -162,6 +166,9 @@ fn choice_card(ui: &mut egui::Ui, selected: bool, title: &str, body: &str, on_pi
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
     if resp.clicked() {
         on_pick();
+        true
+    } else {
+        false
     }
 }
 

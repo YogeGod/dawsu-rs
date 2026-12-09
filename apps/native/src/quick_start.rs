@@ -224,6 +224,8 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                 if sm_enabled && show_me.clicked() {
                     show_me.surrender_focus();
                     asked = Some(ask_for_step(step));
+                } else if !sm_enabled {
+                    show_me.on_hover_text("Open a map first to try this step.");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let sg = ui.painter().layout_no_wrap("Skip tour".into(), egui::FontId::proportional(12.0), p.muted);

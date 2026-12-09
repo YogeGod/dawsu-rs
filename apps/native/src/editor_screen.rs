@@ -417,13 +417,13 @@ impl Native {
     /// Dispatches `Ctrl+K` VST3 kit modals (`makeHitsoundPack` / `rebuildFromInstrument`) with
     /// Editor-mode and loaded-VST3 guards.
     pub(crate) fn open_vst3_kit_modal(&mut self, editing: bool, pack: bool) {
-        if !editing || self.keys_mode {
+        if !editing || self.keys_mode || self.start.home {
             let what = if pack { "making a hitsound pack" } else { "rebuilding the drum map" };
             self.app.set_status(format!("Switch to the hitsound editor before {what}."));
             toasts::show(toasts::Input {
                 tone: "warning",
                 title: "Switch to the editor first".into(),
-                body: format!("Leave Overview or Keysounds mode before {what}."),
+                body: format!("Leave Start, Overview, or Keysounds mode before {what}."),
                 ..Default::default()
             });
             return;

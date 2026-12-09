@@ -111,11 +111,13 @@ fn grouped_file_and_view_menus_preserve_all_items_palette_groups_and_work_folded
         click_submenu_item(&mut harness, "File", "Import", "Import .osz…");
         assert_eq!(harness.state().import_osz_dialog_requests, before_imports + 1, "Import .osz… clicked at {size:?}");
 
-        // View -> Workspace -> Focus mode / Studio mode switches preset cleanly.
+        // View -> Workspace -> Focus mode / Studio mode switches preset cleanly and closes all menus.
         click_submenu_item(&mut harness, "View", "Workspace", "Focus mode");
         assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Focus, "Focus mode via View > Workspace at {size:?}");
+        assert!(!egui::Popup::is_any_open(&harness.ctx), "nested submenu pick must close ancestor menus at {size:?}");
         click_submenu_item(&mut harness, "View", "Workspace", "Studio mode");
         assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio, "Studio mode via View > Workspace at {size:?}");
+        assert!(!egui::Popup::is_any_open(&harness.ctx), "nested submenu pick must close ancestor menus at {size:?}");
     }
 }
 
@@ -431,16 +433,28 @@ fn interactive_quick_start_show_me_exits_overview_and_keysounds_and_seeks_with_p
         harness.state().app.position_ms()
     );
 
-    // Step 5: Show me opens Export dialog.
+    // Step 5: Show me opens Export dialog above Quick Start and accepts clicks cleanly.
     harness.get_by_label("Next").click();
     harness.run_steps(2);
     assert_eq!(harness.state().quick.step, 5);
     assert!(!harness.state().export.open);
     harness.get_by_label("Show me").click();
+    super::step_until(&mut harness, std::time::Duration::from_secs(5), |n| n.export.open && !n.app.is_busy());
     harness.run_steps(3);
     assert!(harness.state().export.open, "Step 5 Show me opens Export dialog");
-    harness.key_press(egui::Key::Escape);
-    harness.run_steps(2);
+    let close_btn = harness
+        .query_all_by_role_and_label(egui::accesskit::Role::Button, "Close")
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("Export footer Close button");
+    let close_rect = close_btn.rect();
+    assert_eq!(
+        harness.ctx.layer_id_at(close_rect.center()),
+        Some(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("export-window"))),
+        "Export modal must render on Foreground layer above Quick Start"
+    );
+    close_btn.click();
+    harness.run_steps(3);
+    assert!(!harness.state().export.open, "Export dialog must sit above Quick Start and accept pointer clicks");
 
     // Also verify Step 4 on a map WITH an empty object seeks straight to that empty object.
     let map_with_empty = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Empty Check (Tests) [Hard].osu");
@@ -452,4 +466,68 @@ fn interactive_quick_start_show_me_exits_overview_and_keysounds_and_seeks_with_p
     let empty_target = crate::quick_start::difficulty_target_ms(&harness.state().app, harness.state().scene.as_ref(), &harness.state().song);
     assert_eq!(empty_target, Some(first_obj_ms.max(0.0)), "Step 4 seeks directly to the first empty object when one exists");
     assert!(harness.state().app.error().is_none());
+}
+
+#[test]
+fn first_launch_fits_scaled_viewport_keyboard_enter_picks_card_and_start_screen_guards_kit_modals() {
+    let scratch = Scratch::new("kittest-w3-audit-regressions");
+    let data_root = scratch.path("first-launch-scaled");
+    std::fs::create_dir_all(&data_root).unwrap();
+
+    // 1. Short/scaled viewport (1280x720 at 150% UI scale => 853x480 logical): Continue button
+    //    must stay inside viewport rather than overflowing off-screen.
+    let fresh_app = Application::headless_first_launch(data_root);
+    let mut scaled = Harness::builder()
+        .with_size(egui::vec2(853.0, 480.0))
+        .with_step_dt(1.0 / 60.0)
+        .allow_missing_glyphs()
+        .with_context_setup(|ctx| {
+            theme::apply(ctx);
+            ctx.options_mut(|o| o.quit_shortcuts.clear());
+        })
+        .build_ui_state(
+            |ui, native: &mut Native| {
+                native.draw_ui(ui);
+            },
+            Native::new(fresh_app, Arc::new(updater::StagedUpdate::default()), 1.0),
+        );
+    scaled.run_steps(3);
+    let viewport = scaled.ctx.content_rect();
+    let continue_rect = scaled.get_by_role_and_label(egui::accesskit::Role::Button, "Continue").rect();
+    assert_rect_in_viewport(continue_rect, viewport, "First-launch Continue button at 853x480");
+
+    // 2. Keyboard activation (Enter on focused choice card) selects that card without prematurely
+    //    dismissing the first-launch modal before the user picks section 2.
+    for _ in 0..8 {
+        if scaled.get_by_role_and_label(egui::accesskit::Role::Button, "DAW-like").is_focused() {
+            break;
+        }
+        scaled.key_press(egui::Key::Tab);
+        scaled.run_steps(1);
+    }
+    assert!(scaled.get_by_role_and_label(egui::accesskit::Role::Button, "DAW-like").is_focused(), "Tab must reach DAW-like card");
+    scaled.key_press(egui::Key::Enter);
+    scaled.run_steps(2);
+    assert!(scaled.state().app.first_launch(), "Enter on focused choice card must not prematurely dismiss first-launch modal");
+    // Unfocused Enter (or clicking Continue) commits the modal with DAW-like selected.
+    scaled.get_by_role_and_label(egui::accesskit::Role::Button, "Continue").click();
+    scaled.run_steps(2);
+    assert!(!scaled.state().app.first_launch());
+    assert_eq!(scaled.state().app.preferences().key_preset, "DAW");
+    drop(scaled);
+
+    // 3. Start screen with a background map + Drum VST3 must refuse Ctrl+K VST3 kit modals.
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    install_silent_drum_vst(&mut harness.state_mut().app, true);
+    harness.run_steps(2);
+    click_menu_item(&mut harness, "File", "Start screen");
+    assert!(harness.state().start.home, "on Start screen");
+    harness.state_mut().app.command("makeHitsoundPack");
+    harness.run_steps(3);
+    assert!(harness.state().drum_ui.pack.is_none(), "Start screen must refuse makeHitsoundPack");
+    harness.state_mut().app.command("rebuildFromInstrument");
+    harness.run_steps(3);
+    assert!(!harness.state().drum_ui.rebuild.is_open(), "Start screen must refuse rebuildFromInstrument");
 }

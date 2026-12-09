@@ -630,7 +630,7 @@ impl Native {
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
             self.color_popover.close();
-            self.drum_ui.clear_for_map_change();
+            self.drum_ui.clear_for_map_change(&mut self.app);
             // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
             // snapshot of the last one's lanes); the rows are built again on the next frame.
             if self.lane_options != popovers::LaneOptions::default() {

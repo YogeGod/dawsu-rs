@@ -256,8 +256,10 @@ impl DrumUi {
     }
 
     /// Clears map-scoped VST3 modals when the open difficulty changes or closes.
-    pub fn clear_for_map_change(&mut self) {
-        self.pack = None;
+    pub fn clear_for_map_change(&mut self, app: &mut Application) {
+        if self.pack.take().is_some() {
+            app.cancel_vst3_pack_preview();
+        }
         self.rebuild.close();
     }
 
@@ -507,7 +509,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             .on_disabled_hover_text("Load a Drum VST3 instrument first.")
             .clicked()
         {
-            state.rebuild.open(app, drums);
+            state.open_rebuild_dialog(app, drums);
             ui.close();
         }
         if ui.button("Drum Map…").clicked() {
