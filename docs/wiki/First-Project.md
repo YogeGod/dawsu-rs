@@ -11,10 +11,10 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 1. Launch **dawsu!**.
 2. To experiment with zero risk, click **Try practice mapset** on the Start screen. This opens a temporary two-difficulty sandbox (`dawsu! Studio - dawsu! Demo Track [Hard]` and `[Normal]`) with a backing song and three samples (`drum-hitnormal.wav`, `drum-hitclap.wav`, `soft-hitwhistle.wav`) — it never touches your real maps, recent list, or backups.
 3. To work on your own mapset instead:
-   - Click any mapset in **Songs folder** on the Start screen to open the intake card, drag and drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open map…** / **Import .osz…** / **Open from osu!**.
-   - Choose one of the four intake paths:
+   - Click any mapset in **Songs folder** on the Start screen, drag and drop a `.osu`, `.osz`, or mapset folder anywhere onto the window, or use **Open map…** / **Import .osz…** / **Open from osu!**.
+   - Choose one of the four ways to open it:
 
-| Path | Starting state |
+| Option | Starting state |
 | :--- | :--- |
 | **Custom samples only** *(new `[Hitsounds]` diff)* | Starts blank with `0` lanes so you only see the `.wav` files you add or drop in. |
 | **12 osu! default lanes** *(new `[Hitsounds]` diff)* | Starts blank with osu!'s 12 default skin sounds pre-organized in Drum Map order. |
@@ -22,7 +22,7 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 | **Or edit a difficulty directly** | Opens an existing osu!standard difficulty with **Objects** snap and its existing sample lanes. |
 
 > [!TIP]
-> Need an interactive refresher inside the editor? Open **Help → Quick start tour** anytime for the 5-card walkthrough.
+> Need a quick refresher inside the editor? Open **Help → Quick start tour** anytime for the 5-step walkthrough.
 
 ---
 
@@ -39,7 +39,7 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 - **Slow down tricky passages:** Use the bottom-left speed buttons (**25%**, **50%**, **75%**, **100%**, **125%**, **150%**) to slow down or speed up playback. Keep **Pitch** on to preserve the song's original pitch.
 - **Object lines & Map preview:** The `Song · objects` row shows the song waveform with circles, sliders, and spinners directly over your lanes. In the left Inspector, **Map Preview** renders the beatmap in sync with the playhead (toggle via **View → Map preview** or pop it out with **Open in its own window**).
 - **Isolate drums while listening:** Click **+ Stem** on the `Song · objects` row (or **Playback → Separate drums (AI)…**) to generate a local CPU drum stem, then press <kbd>T</kbd> anytime to flip between the full song and isolated drums.
-- **Objects overview & snap:** Drag across the **Objects overview** strip at the bottom to jump anywhere in the song. On the top ribbon, the **Snap** slider steps through `1/1`, `1/2`, `1/3`, `1/4`, `1/6`, `1/8`, `1/12`, and `1/16`, and **Grid** / **Objects** switches between the beat grid and snapping directly onto hit objects. Open the `▾` menu beside it for **Snap mode** (**Grid**, **Grid relative**, **Objects**), custom divisors up to `64` on either side (such as `1/5`, `1/7`, or `2/1`), and **Triplets**.
+- **Objects overview & snap:** Drag across the **Objects overview** strip at the bottom to jump anywhere in the song. On the top toolbar, the **Snap** slider steps through `1/1`, `1/2`, `1/3`, `1/4`, `1/6`, `1/8`, `1/12`, and `1/16`, and **Grid** / **Objects** switches between the beat grid and snapping directly onto hit objects. Open the `▾` menu beside it for **Snap mode** (**Grid**, **Grid relative**, **Objects**), custom divisors up to `64` on either side (such as `1/5`, `1/7`, or `2/1`), and **Triplets**.
 
 ---
 

@@ -20,7 +20,7 @@ Download the latest Alpha build for **Windows 10 or Windows 11 (64-bit)** from t
 
 ---
 
-## 2. First Launch & the Ready Checklist
+## 2. First Launch & the Ready Bar
 
 When dawsu! opens for the first time, it asks you to pick a control style (**osu! editor controls** or **DAW-like keys**) — you can switch anytime in **Preferences**.
 
@@ -29,13 +29,13 @@ On the Start screen, the **Ready** bar tracks four quick setup steps:
 <p align="center">
 <img src="../screenshots/start-screen.png" alt="dawsu! Start screen" width="100%">
 <br>
-<sub>Start screen with quick-open cards and the Ready setup checklist.</sub>
+<sub>Start screen with map-open options and the Ready bar underneath.</sub>
 </p>
 
 1. **Audio:** Click **Audio** (or **Playback → Audio output…**, or the speaker button in the bottom-right status bar) to pick your output backend (**WASAPI**, **DirectSound**, or **MME**), audio device, and buffer size (up to `500` ms; minimum `2` ms on WASAPI and `10` ms on DirectSound and MME).
    - Lower buffers feel tighter when auditioning or tapping hits live; increase the buffer if you hear clicks or dropouts on a busy project.
    - Stop playback before applying a new output device.
-2. **Songs folder:** Click **Songs folder** (or the **Folders…** card on the Start screen) and point dawsu! to your osu! `Songs` directory.
+2. **Songs folder:** Click **Songs folder** (or **Folders…** on the Start screen) and point dawsu! to your osu! `Songs` directory.
    - dawsu! indexes your `osu!.db` / Songs folder locally so you can search thousands of mapsets by artist, title, mapper, difficulty, tags, or `BeatmapSetID` right on the Start screen.
    - In **Folders…** (or **Preferences → Folders**), you can also set a **Hitsound library** folder for your personal sample packs so they appear in the right-hand **Side Panel** (**View → Side Panel** → **Media** → **Hitsound Library**).
 3. **Shortcuts:** Confirm **osu! editor controls** (wheel scrolls time, <kbd>Alt</kbd>+wheel zooms, osu! editor shortcuts) or **DAW-like keys** (wheel scrolls lanes, <kbd>Ctrl</kbd>+wheel zooms in time, <kbd>1</kbd>–<kbd>4</kbd> pick tools).

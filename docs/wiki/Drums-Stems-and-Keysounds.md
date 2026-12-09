@@ -8,7 +8,7 @@ Beyond sample-lane editing, **dawsu!** includes drum kit mapping and VST3 hostin
 
 ## 1. Drums Mode & Drum VST3 Kits
 
-Switch the ribbon from **Hitsounds** to **Drums** to work in drum-kit rows instead of raw `.wav` filenames. Click **Drums** again (or **View → Open drum map…**) to open **Drum Map Setup**, where you pick which lane each drum plays:
+Switch the mode bar from **Hitsounds** to **Drums** to work in drum-kit rows instead of raw `.wav` filenames. Click **Drums** again (or **View → Open drum map…**) to open **Drum Map Setup**, where you pick which lane each drum plays:
 
 - **11 built-in drum map presets:** Includes `Default osu! kit (12 skin sounds)`, `Net0 hitsound kit`, `Full kit, all 12 samples`, and more. Columns default to **Mute**, **Listen**, **Sample**, and **osu! lane**; tick **Show MIDI columns** to reveal **In note**, **Out note**, and **Channel**.
 - **Import & save maps:** In the **Drum Map Editor** (**Drum Map…** in the drum instrument menu), **Import…** reads `.drm`, `.dawsudrum`, and `.nka` drum maps, **Save .dawsudrum…** saves yours, **▶ Test** previews any drum through a loaded VST3, and choke groups (**None**, **A**, **B**) handle hi-hat / cymbal chokes.
@@ -41,10 +41,10 @@ To make dense tracks easier to hear when mapping drums or percussion:
 <p align="center">
 <img src="../screenshots/keysounds.png" alt="dawsu! Keysounding Piano Roll" width="100%">
 <br>
-<sub>Inline piano roll aligned to your hit objects, with velocity editing underneath.</sub>
+<sub>Piano roll aligned to your hit objects, with velocity editing underneath.</sub>
 </p>
 
-Click **Keysounds** on the ribbon (or **Map → Keysounds & VST3…**) to swap the timeline into the inline **Keysounding Piano Roll** (click **Hitsounds** on the ribbon to return):
+Click **Keysounds** on the mode bar (or **Map → Keysounds & VST3…**) to swap the timeline into the **Keysounding Piano Roll** (click **Hitsounds** to return):
 
 - **Instruments without extra plugins:** Click **Load SFZ / SF2…** to load any `.sfz` or `.sf2` SoundFont directly using dawsu!'s built-in sampler (with preset selection), or open the track's instrument menu (`▾`) and pick a plugin under **VST3 instruments** (click **Scan VST3** first if the list is empty). You can also test `.sf2`/`.sfz` files in **Preferences → MIDI Input & VST3**.
 - **Composing, recording & importing:**
@@ -56,7 +56,7 @@ Click **Keysounds** on the ribbon (or **Map → Keysounds & VST3…**) to swap t
   - Save and reopen keysound sessions as `.dawsuks` projects.
 - **Track tools, chord check & Chord resolver:**
   - Mute (**M**) or Solo (**S**) tracks, toggle **Ghosts** (notes from audible sibling tracks) and **Object lines**, and use the Inspector's note tools: **Snap to grid**, **Trim overlaps**, **Strum**, **Humanize**, **Sync to objects**, and transpose (`+12`, `+1`, `−1`, `−12`).
-  - The footer banner flags notes 1–2 ms off snap, duplicate sounds inside one chord, and **N chords to resolve** where multiple notes land on one osu!standard hit object. Click it to open the **Chord resolver** (**Flatten Chord to 1 Polyphonic Sample (Recommended)** or **Top Note Only** — no `.osb` storyboard samples required).
+  - The footer banner flags notes 1–2 ms off snap, duplicate sounds inside one chord, and **N chords to resolve** where multiple notes land on one osu!standard hit object. Click it to open the **Chord resolver** (**Flatten Chord to 1 Polyphonic Sample (Recommended)** or **Top Note Only**) — avoiding storyboard hitsounds (SB-HS / Ghost Feedback).
 - **Bounce & Deduplicate… / Generate `[Keysounds]`:**
   - Set **Velocity buckets**, **Duration step (ms)**, **Flatten chords**, and **Format** (`Ogg Vorbis` or `16-bit WAV`).
   - Click **Render preview** to inspect deduplication savings (`N MIDI notes → M unique samples`) and the `.osz` `10.0 MB` budget gauge, audition individual rendered samples, then click **Commit N Keysounds to [Keysounds] →** (writes a separate `[Keysounds]` difficulty, backing up any existing one first). **Generate [Keysounds]** writes directly without the preview.
