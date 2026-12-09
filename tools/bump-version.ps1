@@ -144,7 +144,7 @@ if (Test-Path -LiteralPath $NativeCargoPath) {
 [void](Update-FilePatterns -RelativePath "docs\PRODUCT.md" -Rules @(
     @{
         Label = "docs/PRODUCT.md version"
-        Pattern = '(Shipped in `v)[^`]+(`:)'
+        Pattern = '(Shipped in `v)[^`]+(`)'
         Replacement = "`${1}$CleanVersion`${2}"
     }
 ))
