@@ -170,7 +170,9 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
                                     *preview_window = false;
                                 }
                             } else {
-                                preview::show(ui, app, preview, 176.0);
+                                if let Some(next_skin) = preview::show(ui, app, preview, 176.0) {
+                                    app.set_preview_skin_audio(next_skin);
+                                }
                                 if ui.add_sized([ui.available_width(), 26.0], egui::Button::new("Open in its own window")).clicked() {
                                     *preview_window = true;
                                 }

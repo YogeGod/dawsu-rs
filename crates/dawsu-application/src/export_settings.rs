@@ -234,7 +234,9 @@ mod tests {
     /// cannot change them (hash taken on e97f6b5, before the change). Retaken 2026-11-20: the
     /// 2000 ms moment has no hitnormal, so its silent soft-hitnormal6.wav is no longer written
     /// (Yoge's rule, as Save), and its circle keeps its own normal set, so the skin's hitnormal
-    /// plays as normal (line `2:0:6` became `0:2:6`). Every other file is unchanged.
+    /// plays as normal (line `2:0:6` became `0:2:6`). Retaken 2026-12-09: generated hitsound
+    /// diffs now set `StackLeniency: 0` in `[General]`; all 5 paired WAV digests and every other
+    /// `.osu` line remain byte-identical.
     #[test]
     fn export_pair_samples_output_is_unchanged() {
         use dawsu_foundation::{CustomIndex, digest::sha256_hex};
@@ -280,6 +282,6 @@ mod tests {
         let target = String::from_utf8(plan.files[0].file.to_bytes()).unwrap();
         let digest = sha256_hex(format!("{listing}{target}").as_bytes());
         eprintln!("{listing}{target}\n{digest}");
-        assert_eq!(digest, "ae70034a7ff92768e11f6d919b3b82b817a5e1c9f80f4344bb2101600d001a37");
+        assert_eq!(digest, "564b064304d2b548a4780d53fd754e881d8118e4e5c2f2b7edce95a96e0823d8");
     }
 }

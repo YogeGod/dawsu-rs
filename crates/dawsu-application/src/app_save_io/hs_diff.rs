@@ -367,7 +367,9 @@ mod tests {
         let times: Vec<f64> = file.hit_objects().iter().map(|o| o.time()).collect();
         assert_eq!(times, vec![3000.0, 4000.0, 4500.0, 5000.0, 5500.0, 6000.0, 6500.0, 8000.0, 8500.0, 9000.0, 9000.0]);
         let source_file = dawsu_osu_format::OsuFile::read(SLIDERS.as_bytes().to_vec()).file;
-        assert_eq!(file.timing_points(), source_file.timing_points(), "timing points are kept");
+        assert_eq!(file.value("General", "StackLeniency").as_deref(), Some("0"), "generated hitsound diff disables stacking");
+        let tp_lines = |f: &dawsu_osu_format::OsuFile| -> Vec<Option<String>> { f.timing_points().iter().map(|tp| f.line_text(tp.line())).collect() };
+        assert_eq!(tp_lines(&file), tp_lines(&source_file), "timing points are kept byte-for-byte");
 
         let folder_files = crate::pending::sample_folder(&folder);
         assert_eq!(played(&created, &folder_files), played(&source, &folder_files), "each moment plays the source's hits at its volume");

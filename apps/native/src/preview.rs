@@ -7,6 +7,8 @@
 //! Tauri's `clock` (which runs the time on between the editor's updates) is not ported: native
 //! reads the playback position every frame.
 
+pub mod slider_render;
+
 use dawsu_application::presentation::{MapPreviewData, MapPreviewResult};
 use eframe::egui::{self, Color32, Pos2, Stroke};
 
@@ -330,6 +332,7 @@ fn shown(answer: Result<MapPreviewResult, String>) -> Shown {
 pub struct Preview {
     model: Option<((std::path::PathBuf, u64), Shown)>,
     pub skin: crate::skin::Skin,
+    sliders: slider_render::SliderRenderCache,
 }
 
 fn colour(hex: &str, alpha: f64) -> Color32 {
@@ -341,85 +344,28 @@ fn white(alpha: f64) -> Color32 {
     Color32::from_white_alpha((alpha.clamp(0.0, 1.0) * 255.0) as u8)
 }
 
-/// Paints a slider body with rounded start/end caps, rounded sharp-angle joints, clamped inner
-/// track thickness (safe at tiny Inspector preview widths), and an explicit slider-end marker ring.
-pub fn paint_slider_body(painter: &egui::Painter, drawn: &[Pos2], r: f32, alpha: f64) {
-    if drawn.is_empty() || !r.is_finite() || r <= 0.0 || alpha <= 0.0 {
-        return;
-    }
-    let border = (r * 0.14).clamp(1.2, 3.0).min(r * 0.45);
-    let inner_r = (r - border).max(0.5);
-    let border_col = white(alpha * 0.9);
-    let body_col = Color32::from_black_alpha((alpha * 220.0) as u8);
-
-    // Identify sharp bends (> ~20 deg) so red-anchor corners receive rounded join circles.
-    let mut sharp_joints: Vec<Pos2> = Vec::new();
-    for win in drawn.windows(3) {
-        let a = win[1] - win[0];
-        let b = win[2] - win[1];
-        let la = a.length();
-        let lb = b.length();
-        if la > 1e-3 && lb > 1e-3 && (a.x * b.x + a.y * b.y) / (la * lb) < 0.94 {
-            sharp_joints.push(win[1]);
-        }
-    }
-
-    let first = drawn[0];
-    let last = *drawn.last().unwrap();
-
-    // Outer white border silhouette: polyline + rounded caps + rounded sharp joints.
-    if drawn.len() >= 2 {
-        painter.add(egui::Shape::line(drawn.to_vec(), Stroke::new(2.0 * r, border_col)));
-    }
-    painter.circle_filled(first, r, border_col);
-    if drawn.len() >= 2 {
-        painter.circle_filled(last, r, border_col);
-    }
-    for &pt in &sharp_joints {
-        painter.circle_filled(pt, r, border_col);
-    }
-
-    // Inner dark slider track body: inset polyline + inner rounded caps + inner sharp joints.
-    if drawn.len() >= 2 {
-        painter.add(egui::Shape::line(drawn.to_vec(), Stroke::new(2.0 * inner_r, body_col)));
-    }
-    painter.circle_filled(first, inner_r, body_col);
-    if drawn.len() >= 2 {
-        painter.circle_filled(last, inner_r, body_col);
-    }
-    for &pt in &sharp_joints {
-        painter.circle_filled(pt, inner_r, body_col);
-    }
-
-    // Explicit slider-end marker at the tail so slider ends stay crisp even over overlapping paths.
-    if drawn.len() >= 2 {
-        painter.circle_stroke(last, (r - border * 0.5).max(1.0), Stroke::new(border, white(alpha * 0.95)));
-        painter.circle_stroke(last, (inner_r * 0.62).max(1.0), Stroke::new(1.0, white(alpha * 0.35)));
-    }
-}
-
 /// Draws the preview into a 4:3 box the width of `ui`, at the playhead.
 /// `max_width` caps the playfield (Tauri's Inspector frame is at most 176 px wide; its own window
-/// is not capped). The skin row follows it.
-pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &mut Preview, max_width: f32) {
+/// is not capped). The skin row follows it; returns the newly selected skin ID when changed.
+pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &mut Preview, max_width: f32) -> Option<String> {
     let Some(path) = app.document().map(|d| d.path.clone()) else {
         ui.label(egui::RichText::new("Open a difficulty to see its objects").weak());
-        return;
+        return None;
     };
     let key = (path, app.document_generation());
     if preview.model.as_ref().is_none_or(|(k, _)| *k != key) {
         let shown = shown(dawsu_application::presentation::map_preview_data(app, &key.0));
         preview.model = Some((key, shown));
     }
-    let model = match &preview.model {
-        Some((_, Ok(Some(model)))) => model,
+    let (model_key, model) = match &preview.model {
+        Some((k, Ok(Some(model)))) => (k, model),
         Some((_, Ok(None))) | None => {
             ui.label(egui::RichText::new("The preview shows osu! standard maps only").weak());
-            return;
+            return None;
         }
         Some((_, Err(error))) => {
             ui.label(egui::RichText::new(format!("No preview: {error}")).weak());
-            return;
+            return None;
         }
     };
     let full = ui.available_width();
@@ -429,10 +375,13 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 4.0, Color32::from_gray(0x10));
     let (scale, left, top) = fit(f64::from(rect.width()), f64::from(rect.height()));
-    let at = |(x, y): (f64, f64)| Pos2::new(rect.left() + (left + x * scale) as f32, rect.top() + (top + y * scale) as f32);
+    let at_local = |(x, y): (f64, f64)| Pos2::new((left + x * scale) as f32, (top + y * scale) as f32);
+    let at = |(x, y): (f64, f64)| rect.min + at_local((x, y)).to_vec2();
     painter.rect_stroke(egui::Rect::from_min_max(at((0.0, 0.0)), at(PLAYFIELD)), 0.0, Stroke::new(1.0, Color32::from_gray(0x30)), egui::StrokeKind::Inside);
     let time = app.visual_position_ms();
     let r = (model.radius * scale) as f32;
+    let skin_slider_border = preview.skin.slider_border(ui.ctx());
+    let skin_slider_track = preview.skin.slider_track(ui.ctx());
 
     // Follow points between consecutive objects of a combo, from one's end to the next's start.
     let (start, end) = follow_point_range(&model.objects, time, model.preempt);
@@ -472,17 +421,34 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
             kind => {
                 if kind == "slider" {
                     let alpha = body_opacity(model, o, time);
-                    let drawn: Vec<Pos2> = path_to(o, snake(model, o, time) * path_length(o)).into_iter().map(at).collect();
-                    paint_slider_body(&painter, &drawn, r, alpha);
-                    for (x, y, since) in ticks_shown(model, o, time) {
-                        painter.circle_filled(at((x, y)), r * 0.2 * (0.5 + 0.5 * clamp01(since / 600.0)) as f32, white(alpha * clamp01(since / 150.0)));
-                    }
-                    for (x, y, angle, since, fade) in arrows_shown(model, o, time) {
-                        let tip = at((x, y));
-                        let a = clamp01(since / fade) * alpha;
-                        let (dx, dy) = (angle.cos() as f32, angle.sin() as f32);
-                        let points = vec![tip + egui::vec2(dx, dy) * r * 0.6, tip + egui::vec2(-dy, dx) * r * 0.4, tip + egui::vec2(dy, -dx) * r * 0.4];
-                        painter.add(egui::Shape::convex_polygon(points, white(a), Stroke::NONE));
+                    if alpha > 0.0 {
+                        let snaked = snake(model, o, time);
+                        let total_len = path_length(o);
+                        let drawn_local: Vec<Pos2> = path_to(o, snaked * total_len).into_iter().map(at_local).collect();
+                        let combo_col = colour(fill, 1.0);
+                        let style = slider_render::SliderStyle {
+                            border: skin_slider_border.unwrap_or(Color32::WHITE),
+                            track: skin_slider_track.unwrap_or_else(|| slider_render::default_track_colour(combo_col)),
+                        };
+                        preview.sliders.paint(&painter, model_key, index, rect, scale, &drawn_local, r, snaked, (total_len * scale) as f32, style, alpha);
+                        if snaked >= 0.999
+                            && let Some(&tail_local) = drawn_local.last()
+                        {
+                            let tail = rect.min + tail_local.to_vec2();
+                            preview.skin.slider_end(&painter, tail, r, combo_col, alpha as f32);
+                        }
+                        for (x, y, since) in ticks_shown(model, o, time) {
+                            painter.circle_filled(at((x, y)), r * 0.2 * (0.5 + 0.5 * clamp01(since / 600.0)) as f32, white(alpha * clamp01(since / 150.0)));
+                        }
+                        for (x, y, angle, since, fade) in arrows_shown(model, o, time) {
+                            let tip = at((x, y));
+                            let a = clamp01(since / fade) * alpha;
+                            if a > 0.0 && !preview.skin.reverse_arrow(&painter, tip, r, angle as f32, a as f32) {
+                                let (dx, dy) = (angle.cos() as f32, angle.sin() as f32);
+                                let points = vec![tip + egui::vec2(dx, dy) * r * 0.6, tip + egui::vec2(-dy, dx) * r * 0.4, tip + egui::vec2(dy, -dx) * r * 0.4];
+                                painter.add(egui::Shape::convex_polygon(points, white(a), Stroke::NONE));
+                            }
+                        }
                     }
                 }
                 // The head (a circle, or the slider's start), hit at its time.
@@ -509,7 +475,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
         }
     }
     ui.add_space(8.0);
-    preview.skin.picker(ui, app);
+    preview.skin.picker(ui, app)
     // No repaint request here: `repaint::repaint_policy` already paces playback (P2-05).
 }
 
@@ -529,7 +495,9 @@ mod tests {
     /// Draws the preview once and returns how many objects its model holds.
     fn objects_shown(app: &dawsu_application::Application, preview: &mut Preview) -> Option<usize> {
         let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| show(ui, app, preview, 176.0));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = show(ui, app, preview, 176.0);
+        });
         out.textures_delta.clear();
         match &preview.model {
             Some((_, Ok(Some(model)))) => Some(model.objects.len()),

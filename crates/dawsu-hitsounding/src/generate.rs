@@ -140,8 +140,8 @@ pub enum NewDiff {
 }
 
 /// Plans a new difficulty from `source`: every hit object removed, `Version:` set to `version`
-/// (trimmed) and `BeatmapID:` to 0, every other line kept. `folder` lists the folder's `.osu`
-/// files with their Versions, which the caller reads.
+/// (trimmed), `BeatmapID:` to 0, and `StackLeniency:` to 0, every other line kept. `folder` lists
+/// the folder's `.osu` files with their Versions, which the caller reads.
 pub fn new_hitsound_diff(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
     plan_named(source, source_file_name, version, folder, empty_copy)
 }
@@ -159,9 +159,9 @@ pub fn hitsound_diff_like_source(source: &OsuFile, source_file_name: &str, versi
 /// circle at the playfield centre (256,192, no new combo) per moment the source plays. A circle
 /// keeps its time and hit sample text; each slider edge (head, repeats, tail) becomes a circle at
 /// the edge time with that edge's edgeSound and edgeSet (or the slider's own sound and banks); a
-/// spinner becomes a circle at its end time with its sound and hit sample. Timing points and every
-/// other line are kept byte for byte, so the circles use the source's sample files and no mix or
-/// other sample file is needed. Slider body sounds (slide, whistle) and ticks have no circle form
+/// spinner becomes a circle at its end time with its sound and hit sample. `StackLeniency:` is set
+/// to 0 so centred circles never stack diagonally; timing points and every other line are kept byte
+/// for byte, so the circles use the source's sample files and no mix or other sample file is needed. Slider body sounds (slide, whistle) and ticks have no circle form
 /// and are left out; no hit the source does not play is added. Times are written as whole
 /// milliseconds, rounded half to even with the format-version offset taken off (as [`generate`]).
 pub fn hitsound_diff_circles(source: &OsuFile, source_file_name: &str, version: &str, folder: &[(String, Option<String>)]) -> NewDiff {
@@ -323,11 +323,12 @@ pub fn skin_index_timing(file: &mut OsuFile) {
     }
 }
 
-/// The source with no hit objects, the given Version and `BeatmapID:0`.
+/// The source with no hit objects, the given Version, `BeatmapID:0`, and `StackLeniency: 0`.
 fn empty_copy(source: &OsuFile, version: &str) -> OsuFile {
     let mut file = source.clone();
     file.remove_all_hit_objects();
     rename(&mut file, version);
+    let _ = file.set_value("General", "StackLeniency", "0");
     file
 }
 

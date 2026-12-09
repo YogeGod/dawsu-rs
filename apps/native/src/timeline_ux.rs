@@ -12,6 +12,8 @@ use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Shape, Stroke};
 pub const SONG_H_DEFAULT: f32 = 84.0;
 pub const SONG_H_MIN: f32 = 44.0;
 pub const SONG_H_MAX: f32 = 220.0;
+/// Share of the Song audio bar height used by gameplay hit circles (kept legible even when shrunk).
+pub const SONG_OBJECT_RATIO: f32 = 0.58;
 
 /// Actions emitted by the Song row header's stem control.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,13 +71,15 @@ pub fn effective_song_height(preferred: f32, timeline_height: f32, ruler_h: f32,
 }
 
 /// Scales Song-row gameplay object diameter proportionally with the resizable Song bar height
-/// while matching `crate::wave::OBJECT_SIZE` (34 px) exactly at the default `84 px` height.
+/// (`58%` of bar height, `24 px` floor at valid bar heights, capped at `96 px`) so hit circles
+/// stay clearly legible even when the Song bar is compact.
 pub fn song_object_diameter(song_height: f32) -> f32 {
     if !song_height.is_finite() {
-        return crate::wave::OBJECT_SIZE;
+        return SONG_H_DEFAULT * SONG_OBJECT_RATIO;
     }
-    let scaled = song_height * (crate::wave::OBJECT_SIZE / SONG_H_DEFAULT);
-    scaled.clamp(16.0, (song_height - 8.0).max(16.0))
+    let max_d = (song_height - 10.0).clamp(16.0, 96.0);
+    let min_d = 24.0_f32.min(max_d);
+    (song_height * SONG_OBJECT_RATIO).clamp(min_d, max_d)
 }
 
 /// Handles pointer hit-testing and vertical dragging on the bottom edge of the Song audio bar.
@@ -597,12 +601,15 @@ mod tests {
         let d84 = song_object_diameter(SONG_H_DEFAULT);
         let d160 = song_object_diameter(160.0);
         let d220 = song_object_diameter(SONG_H_MAX);
-        assert!((d84 - crate::wave::OBJECT_SIZE).abs() < 1e-3, "84 px must match OBJECT_SIZE (34 px), got {d84}");
+        assert!(d44 >= 24.0, "44 px min Song bar must keep circles >= 24 px, got {d44}");
+        assert!((d84 - SONG_H_DEFAULT * SONG_OBJECT_RATIO).abs() < 1e-3, "84 px must use 58% ratio (~48.7 px), got {d84}");
         assert!(d44 < d84 && d84 < d160 && d160 < d220, "diameter must grow monotonically: {d44}, {d84}, {d160}, {d220}");
+        assert_eq!(d220, 96.0, "tall Song bars cap hit circle diameter at 96 px");
         for (h, d) in [(44.0, d44), (84.0, d84), (160.0, d160), (220.0, d220)] {
-            assert!(d >= 16.0 && d <= h - 8.0, "diameter {d} must fit inside {h} px Song bar with padding");
+            assert!(d >= 24.0 && d <= h - 10.0, "diameter {d} must fit inside {h} px Song bar with padding");
         }
-        assert_eq!(song_object_diameter(f32::NAN), crate::wave::OBJECT_SIZE);
+        assert_eq!(song_object_diameter(20.0), 16.0, "synthetic tiny height never panics clamp");
+        assert!((song_object_diameter(f32::NAN) - d84).abs() < 1e-3, "non-finite height matches default 84 px diameter");
     }
 
     #[test]

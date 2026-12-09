@@ -337,6 +337,14 @@ fn rva_to_offset(sections: &[Section], rva: u32) -> Option<usize> {
 /// Parses a .NET PE assembly (`osu.Game.Resources.dll`) as data only and extracts the classic
 /// skin PNG resources under `osu.Game.Resources.Skins.Legacy.`.
 pub fn extract_legacy_pngs(bytes: &[u8]) -> Option<HashMap<String, Vec<u8>>> {
+    let owned: Vec<(String, &str)> = WANTED_CLASSIC_RESOURCES.iter().map(|&(short, key)| (format!("{LEGACY_PREFIX}{short}"), key)).collect();
+    let wanted: Vec<(&str, &str)> = owned.iter().map(|(full, key)| (full.as_str(), *key)).collect();
+    extract_lazer_resources(bytes, &wanted, |payload| payload.len() >= 8 && &payload[..8] == PNG_MAGIC)
+}
+
+/// Parses a .NET PE assembly (`osu.Game.Resources.dll`) as data only in a single pass, matching
+/// exact full ManifestResource names in `wanted` (`(full_name, output_key)`) that pass `validator`.
+pub(crate) fn extract_lazer_resources(bytes: &[u8], wanted: &[(&str, &str)], validator: fn(&[u8]) -> bool) -> Option<HashMap<String, Vec<u8>>> {
     if bytes.get(0..2) != Some(b"MZ") {
         return None;
     }
@@ -507,38 +515,41 @@ pub fn extract_legacy_pngs(bytes: &[u8]) -> Option<HashMap<String, Vec<u8>>> {
         pos = pos.checked_add((count as usize).checked_mul(row_size)?)?;
     }
 
-    let wanted_map: HashMap<&str, &str> = WANTED_CLASSIC_RESOURCES.iter().copied().collect();
+    let wanted_map: HashMap<&str, &str> = wanted.iter().copied().collect();
     let mut out = HashMap::new();
     let mr_row_size = 4 + 4 + s_idx + implementation;
 
     for i in 0..row_counts[0x28] as usize {
-        let row = pos + i * mr_row_size;
+        let row = pos.checked_add(i.checked_mul(mr_row_size)?)?;
         let offset = read_u32(bytes, row)? as usize;
-        let name_idx = read_index(bytes, row + 8, s_idx)?;
-        let impl_val = read_index(bytes, row + 8 + s_idx, implementation)?;
+        let name_idx = read_index(bytes, row.checked_add(8)?, s_idx)?;
+        let impl_val = read_index(bytes, row.checked_add(8)?.checked_add(s_idx)?, implementation)?;
         if impl_val != 0 || name_idx >= str_size {
             continue;
         }
-        let s_start = str_off + name_idx;
-        let s_end = bytes.get(s_start..str_off + str_size)?.iter().position(|&b| b == 0).map(|p| s_start + p)?;
+        let s_start = str_off.checked_add(name_idx)?;
+        let str_end_limit = str_off.checked_add(str_size)?;
+        let s_end = bytes.get(s_start..str_end_limit)?.iter().position(|&b| b == 0).and_then(|p| s_start.checked_add(p))?;
         let Ok(full_name) = std::str::from_utf8(bytes.get(s_start..s_end)?) else {
             continue;
         };
-        let Some(short_name) = full_name.strip_prefix(LEGACY_PREFIX) else {
+        let Some(&key) = wanted_map.get(full_name) else {
             continue;
         };
-        let Some(&key) = wanted_map.get(short_name) else {
-            continue;
+        let header_end = match offset.checked_add(4) {
+            Some(end) if end <= resources_size => end,
+            _ => continue,
         };
-        if offset + 4 > resources_size {
-            continue;
-        }
-        let len = read_u32(bytes, res_off + offset)? as usize;
-        if offset + 4 + len > resources_size {
-            continue;
-        }
-        let payload = bytes.get(res_off + offset + 4..res_off + offset + 4 + len)?;
-        if payload.len() >= 8 && &payload[..8] == PNG_MAGIC {
+        let len_off = res_off.checked_add(offset)?;
+        let len = read_u32(bytes, len_off)? as usize;
+        let payload_end = match header_end.checked_add(len) {
+            Some(end) if end <= resources_size => end,
+            _ => continue,
+        };
+        let p_start = res_off.checked_add(header_end)?;
+        let p_end = res_off.checked_add(payload_end)?;
+        let payload = bytes.get(p_start..p_end)?;
+        if validator(payload) {
             out.insert(key.to_string(), payload.to_vec());
         }
     }
