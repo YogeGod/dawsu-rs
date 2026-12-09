@@ -1,0 +1,80 @@
+//! Headless `egui_kittest` tests for the bottom Volume controller lane `Per-note | Line` toggle.
+
+use super::{CTRL, build_harness, open_copied_map};
+use dawsu_application::{CurveKind, VolumeEnvelope, VolumePoint};
+use dawsu_hitsounding::MomentId;
+use dawsu_test_support::Scratch;
+use eframe::egui;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
+use std::fs;
+use std::path::PathBuf;
+
+fn three_hit_map(scratch: &Scratch) -> PathBuf {
+    let dir = scratch.path("mapset");
+    fs::create_dir_all(&dir).unwrap();
+    let map = dir.join("Artist - Song (Tests) [Hard].osu");
+    let osu = "\
+osu file format v14\r\n\
+[General]\r\nAudioFilename: audio.mp3\r\nMode: 0\r\n\
+[Metadata]\r\nArtist:Artist\r\nTitle:Song\r\nCreator:Tests\r\nVersion:Hard\r\n\
+[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\
+[TimingPoints]\r\n0,500,4,1,1,80,1,0\r\n\
+[HitObjects]\r\n\
+256,192,1000,1,0,0:0:0:0:\r\n\
+256,192,2000,1,0,0:0:0:0:\r\n\
+256,192,3000,1,0,0:0:0:0:\r\n";
+    fs::write(&map, osu.as_bytes()).unwrap();
+    map
+}
+
+#[test]
+fn volume_controller_lane_toggles_between_per_note_and_line_and_edits_uniformly() {
+    let scratch = Scratch::new("kittest-volume-line-toggle");
+    let map = three_hit_map(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+
+    assert!(!harness.state().app.preferences().volume_lane_line_mode, "starts in Per-note mode");
+    let per_note_tab = harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Per-note");
+    assert_eq!(per_note_tab.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    let line_tab = harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Line");
+    assert_eq!(line_tab.accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
+
+    // Switch to Line mode via the real segmented tab.
+    line_tab.click();
+    harness.run_steps(3);
+    assert!(harness.state().app.preferences().volume_lane_line_mode);
+    assert_eq!(harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Line").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
+    assert_eq!(harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Per-note").accesskit_node().toggled(), Some(egui::accesskit::Toggled::False));
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Canvas, "Volume line editor").is_some());
+
+    // Drag/click or apply an envelope inside the Line editor updates all hits uniformly and undoes in 1 step.
+    let env = VolumeEnvelope::new(vec![
+        VolumePoint { time_ms: 1000, volume: 30, curve: CurveKind::Linear },
+        VolumePoint { time_ms: 3000, volume: 90, curve: CurveKind::Step },
+    ]);
+    assert!(harness.state_mut().app.apply_editor_volume_line(env, "Volume line"));
+    harness.run_steps(2);
+    {
+        let hits = harness.state().app.document().unwrap().composer.hitsounds();
+        assert_eq!(hits.moment(MomentId(0)).volume(), 30);
+        assert_eq!(hits.moment(MomentId(1)).volume(), 60);
+        assert_eq!(hits.moment(MomentId(2)).volume(), 90);
+    }
+
+    // Undo via real Ctrl+Z restores all 80% volumes cleanly.
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(3);
+    {
+        let hits = harness.state().app.document().unwrap().composer.hitsounds();
+        assert_eq!(hits.moment(MomentId(0)).volume(), 80);
+        assert_eq!(hits.moment(MomentId(1)).volume(), 80);
+        assert_eq!(hits.moment(MomentId(2)).volume(), 80);
+    }
+
+    // Toggle back to Per-note mode via the real segmented tab.
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Per-note").click();
+    harness.run_steps(3);
+    assert!(!harness.state().app.preferences().volume_lane_line_mode);
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Canvas, "Volume line editor").is_none());
+}

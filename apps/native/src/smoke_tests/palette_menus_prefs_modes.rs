@@ -132,8 +132,8 @@ fn menus_and_workspace_mode_switching_with_start_screen_shortcut_gating() {
     assert!(harness.state().keys_mode, "Clicking 'Keysounds' pill must enter Keysounds mode");
     assert!(harness.state().roll.summary.is_some(), "Keysounds mode must load the piano roll summary");
     assert!(
-        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Generate [Keysounds]").is_some(),
-        "Keysounds Inspector footer must render accessible 'Generate [Keysounds]' button"
+        harness.query_by_role_and_label(egui::accesskit::Role::Button, "Export to Hitsounds").is_some(),
+        "Keysounds Inspector footer must render accessible 'Export to Hitsounds' button"
     );
 
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").click();
@@ -308,7 +308,7 @@ fn phase3_palette_prefs_mixer_and_keysounds_fit_cramped_viewport() {
     // 4. Keysounds mode at 1024x640.
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
-    for label in ["Hitsounds", "Keysounds", "Generate [Keysounds]"] {
+    for label in ["Hitsounds", "Keysounds", "Export to Hitsounds"] {
         let r = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
         assert_rect_in_viewport(r, viewport, &format!("Keysounds {label} (1024x640)"));
     }

@@ -5,6 +5,7 @@ pub mod cleanup;
 pub mod colors;
 pub mod compile;
 pub mod compile_merges;
+mod compile_skin;
 pub mod copy;
 pub mod cues;
 pub mod decompile;

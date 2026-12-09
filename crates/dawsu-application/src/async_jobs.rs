@@ -3,9 +3,10 @@
 
 use crate::app_drum_vst::{DrumVstBounceOutcome, DrumVstProcessedSample, build_drum_vst_preview_json, decode_and_process_drum_outputs};
 use crate::bounce_plan::BounceAudioFormat;
+use crate::keysound_export::build_keysounds_preview_value;
 use crate::keysound_session::{
-    StagedKeysoundGenerate, build_keysounds_preview_value, commit_staged_keysounds, export_settings_from_payload_pub, mapset_disk_bytes_pub,
-    prepare_and_write_wavs_pub, prepare_keysound_render_job, render_manifest_clips_standalone, resolve_apply_batch_norm_pub, summary as keysounds_summary_json,
+    StagedKeysoundGenerate, commit_staged_keysounds, export_settings_from_payload_pub, mapset_disk_bytes_pub, prepare_and_write_wavs_pub,
+    prepare_keysound_render_job, render_manifest_clips_standalone, resolve_apply_batch_norm_pub, summary as keysounds_summary_json,
 };
 use crate::mixer_fx::{FxSlotConfig, MixerFxSession, MixerFxSnapshot};
 use crate::sound_sets::{SaveSetError, execute_save_sound_set};
@@ -50,9 +51,10 @@ struct KeysoundsVst3WorkerOutput {
 
 type KeysoundsBounceWorkerOutput = Result<KeysoundsBounceWorkerDone, String>;
 
-enum KeysoundsBounceWorkerDone {
+pub(crate) enum KeysoundsBounceWorkerDone {
     Preview { generation: u64, preview: Value, newly_loaded_sf: Vec<(PathBuf, Arc<SampleInstrument>)> },
     Generated(Box<StagedKeysoundGenerate>),
+    ExportedHitsounds(Box<crate::keysound_export::StagedHitsoundExport>),
 }
 
 struct MixerFxAddWorkerOutput {
@@ -84,8 +86,8 @@ pub(crate) struct AsyncJobsState {
     drum_vst_bounce_result: Option<Result<DrumVstBounceOutcome, String>>,
     keysounds_vst3_load: Option<mpsc::Receiver<KeysoundsVst3WorkerOutput>>,
     keysounds_vst3_load_result: Option<Result<Value, String>>,
-    keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
-    keysounds_bounce_result: Option<Result<Value, String>>,
+    pub(crate) keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
+    pub(crate) keysounds_bounce_result: Option<Result<Value, String>>,
     mixer_fx_add: Option<mpsc::Receiver<MixerFxAddWorkerOutput>>,
     mixer_fx_restore: Option<mpsc::Receiver<MixerFxRestoreWorkerOutput>>,
     mixer_fx_restore_seq: u64,
@@ -287,6 +289,9 @@ impl Application {
 
     pub fn spawn_keysounds_bounce(&mut self, payload: Value, preview_only: bool) -> Result<(), String> {
         self.async_jobs.refuse_second_bounce()?;
+        if payload.get("kind").and_then(|v| v.as_str()).is_some_and(crate::keysound_export::is_hitsound_export_kind) {
+            return crate::keysound_export::spawn_keysounds_hitsound_export(self, &payload, preview_only);
+        }
         if !preview_only {
             if self.busy || self.is_stroke_open() {
                 return Err("Finish the current operation before generating keysounds.".into());
@@ -597,6 +602,13 @@ impl Application {
                         Err("Render cancelled.".into())
                     } else {
                         commit_staged_keysounds(self, *stage)
+                    }
+                }
+                Ok(Ok(KeysoundsBounceWorkerDone::ExportedHitsounds(stage))) => {
+                    if self.bounce_cancel.is_cancelled() {
+                        Err("Render cancelled.".into())
+                    } else {
+                        crate::keysound_export::commit_staged_hitsound_export(self, *stage)
                     }
                 }
                 Ok(Err(err)) => Err(err),

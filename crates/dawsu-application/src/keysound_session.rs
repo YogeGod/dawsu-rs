@@ -1,7 +1,7 @@
 //! Keysounding Piano Roll editing, live note preview, VST3 instrument loading, and
 //! `[Keysounds]` difficulty generation.
 
-use crate::bounce_plan::{BounceAudioFormat, BounceCancelToken, calculate_osz_budget, encode_vorbis_ogg, uniform_batch_normalize};
+use crate::bounce_plan::{BounceAudioFormat, encode_vorbis_ogg, uniform_batch_normalize};
 use crate::pending::{Ledger, PendingSample};
 use crate::{Application, MidiPreviewNote};
 use dawsu_audio::AudioClip;
@@ -23,12 +23,12 @@ use std::sync::Arc;
 
 mod render;
 
-pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips_standalone, synth_note_clip};
-use render::{chord_midi_events, render_manifest_clips};
+use render::chord_midi_events;
+pub(crate) use render::{PreparedKeysoundRenderJob, prepare_keysound_render_job, render_manifest_clips, render_manifest_clips_standalone, synth_note_clip};
 
-const MAX_KEYSOUND_UNDO: usize = 100;
+pub(crate) const MAX_KEYSOUND_UNDO: usize = 100;
 const MAX_DAWSUKS_BYTES: u64 = 16 * 1024 * 1024;
-const KEYSOUND_RENDER_RATE: u32 = 48_000;
+pub(crate) const KEYSOUND_RENDER_RATE: u32 = 48_000;
 
 /// Bounded Undo/Redo, revision counter, dirty guard, and active-track scope for Keysounding.
 pub struct KeysoundUndoHistory {
@@ -158,11 +158,13 @@ fn default_dawsuks_path(app: &Application) -> Option<PathBuf> {
 }
 
 fn load_cached_soundfont(app: &mut Application, path: &Path) -> Result<Arc<SampleInstrument>, String> {
-    if let Some(cached) = app.keysound_history.soundfont_cache.get(path) {
-        return Ok(cached.clone());
+    if let Some(cached) = app.keysound_history.soundfont_cache.get(path).cloned() {
+        app.warm_keysound_live_clips(path, &cached);
+        return Ok(cached);
     }
     let loaded = Arc::new(SampleInstrument::load(path)?);
     app.keysound_history.soundfont_cache.insert(path.to_path_buf(), loaded.clone());
+    app.warm_keysound_live_clips(path, &loaded);
     Ok(loaded)
 }
 
@@ -307,67 +309,6 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
         KeysoundUndoHistory { project_path: Some(path.clone()), saved_bytes: Some(raw_bytes), active_track_id: first_id, ..KeysoundUndoHistory::default() };
     app.spawn_keysound_vst3_restore();
     Ok(path)
-}
-
-pub(crate) fn build_keysounds_preview_value(
-    plan: &GeneratePlan,
-    mut raw_clips: Vec<Vec<f32>>,
-    base_bytes: u64,
-    apply_batch_norm: bool,
-    is_ogg: bool,
-    cancel: &BounceCancelToken,
-) -> Result<Value, String> {
-    let target_dbfs = if is_ogg { BounceAudioFormat::OggVorbis.target_peak_dbfs() } else { BounceAudioFormat::Wav16.target_peak_dbfs() };
-    let silent_indices = if apply_batch_norm {
-        uniform_batch_normalize(&mut raw_clips, target_dbfs).silent_clip_indices
-    } else {
-        raw_clips
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.iter().fold(0.0f32, |a, &b| a.max(b.abs())) < crate::bounce_plan::SILENT_PEAK_THRESHOLD)
-            .map(|(i, _)| i)
-            .collect()
-    };
-    let mut bounced_bytes = 0u64;
-    let mut samples_json = Vec::with_capacity(plan.manifest.len());
-    let exact_ogg_preview = is_ogg && plan.manifest.len() <= 8;
-    for (idx, entry) in plan.manifest.iter().enumerate() {
-        if cancel.is_cancelled() {
-            return Err("Render cancelled.".into());
-        }
-        let bytes = if exact_ogg_preview {
-            encode_vorbis_ogg(&raw_clips[idx], KEYSOUND_RENDER_RATE).map(|b| b.len() as u64).unwrap_or(0)
-        } else if is_ogg {
-            let dur_sec = raw_clips[idx].len() as f64 / (2.0 * f64::from(KEYSOUND_RENDER_RATE));
-            (dur_sec * 16_000.0).round().max(1_400.0) as u64
-        } else {
-            44 + (raw_clips[idx].len() as u64) * 2
-        };
-        bounced_bytes = bounced_bytes.saturating_add(bytes);
-        let silent = silent_indices.contains(&idx);
-        let peak = raw_clips[idx].iter().fold(0.0f32, |a, &b| a.max(b.abs()));
-        let peak_dbfs = if peak > 1e-6 { 20.0 * peak.log10() } else { -99.0 };
-        let dur_ms = ((raw_clips[idx].len() as f64 / (2.0 * f64::from(KEYSOUND_RENDER_RATE))) * 1000.0).round() as u32;
-        samples_json.push(json!({
-            "filename": entry.filename,
-            "durationMs": dur_ms,
-            "peakDbfs": peak_dbfs,
-            "usageCount": entry.usage_count,
-            "silent": silent,
-            "bytes": bytes,
-            "pitches": entry.chord_pitches,
-        }));
-    }
-    let budget = calculate_osz_budget(base_bytes, bounced_bytes);
-    Ok(json!({
-        "sourceNotes": plan.sync.synced.len(),
-        "unsyncedNotes": plan.sync.unsynced.len(),
-        "baseBytes": base_bytes,
-        "bouncedBytes": bounced_bytes,
-        "budget": budget,
-        "samples": samples_json,
-        "normalized": apply_batch_norm,
-    }))
 }
 
 pub(crate) struct StagedKeysoundGenerate {
@@ -559,45 +500,50 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("view");
     let track_id = payload.get("trackId").and_then(|v| v.as_u64());
 
-    let mutating = matches!(
-        kind,
-        "add_track"
-            | "import_midi"
-            | "delete_track"
-            | "rename_track"
-            | "snap_notes_to_grid"
-            | "add_note"
-            | "add_notes"
-            | "move_note"
-            | "move_notes"
-            | "resize_note"
-            | "delete_note"
-            | "delete_notes"
-            | "set_velocity"
-            | "set_velocities"
-            | "quantize_notes"
-            | "transpose_notes"
-            | "strum_notes"
-            | "humanise_notes"
-            | "velocity_ramp"
-            | "trim_overlaps"
-            | "sync_to_objects"
-            | "toggle_mute"
-            | "toggle_solo"
-            | "set_track_color"
-            | "set_note_colors"
-            | "resolve_chord"
-            | "resolve_all_chords"
-            | "load_vst3"
-            | "load_soundfont"
-            | "set_soundfont_preset"
-            | "clear_instrument"
-    );
+    let mutating = crate::keysound_edit::is_edit_action(kind)
+        || matches!(
+            kind,
+            "add_track"
+                | "import_midi"
+                | "delete_track"
+                | "rename_track"
+                | "snap_notes_to_grid"
+                | "add_note"
+                | "add_notes"
+                | "move_note"
+                | "move_notes"
+                | "resize_note"
+                | "delete_note"
+                | "delete_notes"
+                | "set_velocity"
+                | "set_velocities"
+                | "quantize_notes"
+                | "transpose_notes"
+                | "strum_notes"
+                | "humanise_notes"
+                | "velocity_ramp"
+                | "trim_overlaps"
+                | "sync_to_objects"
+                | "toggle_mute"
+                | "toggle_solo"
+                | "set_track_color"
+                | "set_note_colors"
+                | "resolve_chord"
+                | "resolve_all_chords"
+                | "load_vst3"
+                | "load_soundfont"
+                | "set_soundfont_preset"
+                | "clear_instrument"
+        );
     let snapshot_before = mutating.then(|| app.keysounds.document.clone());
     let mut sync_result_json: Option<Value> = None;
 
     match kind {
         "view" => {}
+        "live_note_on" | "live_note_off" | "live_all_notes_off" => {
+            app.handle_live_action(kind, payload)?;
+            return Ok(json!({ "ok": true }));
+        }
         "cancel_bounce" => {
             app.bounce_cancel.cancel();
             return Ok(json!({ "cancelled": true }));
@@ -677,60 +623,11 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
                 (plan, base_bytes, is_ogg)
             };
-            let target_dbfs = if is_ogg { BounceAudioFormat::OggVorbis.target_peak_dbfs() } else { BounceAudioFormat::Wav16.target_peak_dbfs() };
             let apply_batch_norm = resolve_apply_batch_norm(payload);
-            let mut raw_clips = render_manifest_clips(app, &plan.manifest, &cancel)?;
-            let silent_indices = if apply_batch_norm {
-                uniform_batch_normalize(&mut raw_clips, target_dbfs).silent_clip_indices
-            } else {
-                raw_clips
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, c)| c.iter().fold(0.0f32, |a, &b| a.max(b.abs())) < crate::bounce_plan::SILENT_PEAK_THRESHOLD)
-                    .map(|(i, _)| i)
-                    .collect()
-            };
-            let mut bounced_bytes = 0u64;
-            let mut samples_json = Vec::with_capacity(plan.manifest.len());
-            let exact_ogg_preview = is_ogg && plan.manifest.len() <= 8;
-            for (idx, entry) in plan.manifest.iter().enumerate() {
-                if cancel.is_cancelled() {
-                    return Err("Render cancelled.".into());
-                }
-                let bytes = if exact_ogg_preview {
-                    encode_vorbis_ogg(&raw_clips[idx], KEYSOUND_RENDER_RATE).map(|b| b.len() as u64).unwrap_or(0)
-                } else if is_ogg {
-                    let dur_sec = raw_clips[idx].len() as f64 / (2.0 * f64::from(KEYSOUND_RENDER_RATE));
-                    (dur_sec * 16_000.0).round().max(1_400.0) as u64
-                } else {
-                    44 + (raw_clips[idx].len() as u64) * 2
-                };
-                bounced_bytes = bounced_bytes.saturating_add(bytes);
-                let silent = silent_indices.contains(&idx);
-                let peak = raw_clips[idx].iter().fold(0.0f32, |a, &b| a.max(b.abs()));
-                let peak_dbfs = if peak > 1e-6 { 20.0 * peak.log10() } else { -99.0 };
-                let dur_ms = ((raw_clips[idx].len() as f64 / (2.0 * f64::from(KEYSOUND_RENDER_RATE))) * 1000.0).round() as u32;
-                samples_json.push(json!({
-                    "filename": entry.filename,
-                    "durationMs": dur_ms,
-                    "peakDbfs": peak_dbfs,
-                    "usageCount": entry.usage_count,
-                    "silent": silent,
-                    "bytes": bytes,
-                    "pitches": entry.chord_pitches,
-                }));
-            }
-            let budget = calculate_osz_budget(base_bytes, bounced_bytes);
+            let raw_clips = render_manifest_clips(app, &plan.manifest, &cancel)?;
+            let preview = crate::keysound_export::build_keysounds_preview_value(&plan, raw_clips, base_bytes, apply_batch_norm, is_ogg, &cancel)?;
             let mut out = summary(app);
-            out["bouncePreview"] = json!({
-                "sourceNotes": plan.sync.synced.len(),
-                "unsyncedNotes": plan.sync.unsynced.len(),
-                "baseBytes": base_bytes,
-                "bouncedBytes": bounced_bytes,
-                "budget": budget,
-                "samples": samples_json,
-                "normalized": apply_batch_norm,
-            });
+            out["bouncePreview"] = preview;
             return Ok(out);
         }
         "add_track" => {
@@ -809,6 +706,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             track.sort_notes();
         }
         "add_notes" => crate::keysound_ops::add_notes(app, track_id, payload)?,
+        "split_notes" | "nudge_notes" | "nudge_note_edges" | "adjust_velocities" => {
+            crate::keysound_edit::handle_edit_action(app, kind, track_id, payload)?;
+        }
         "move_note" => {
             let id = track_id.ok_or("Missing trackId")?;
             let index = payload.get("noteIndex").and_then(|v| v.as_u64()).ok_or("Missing noteIndex")? as usize;
@@ -1199,6 +1099,9 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             app.bump_view_revision();
             return Ok(out);
         }
+        "preview_singular_bounce" | "export_keysounds_to_hitsounds" => {
+            return crate::keysound_export::handle_export_action(app, kind, payload);
+        }
         other => return Err(format!("Unknown keysounds action: {other}")),
     }
 
@@ -1253,7 +1156,7 @@ fn mapset_disk_bytes(folder: &Path) -> u64 {
     crate::osz_budget::mapset_osz_uncompressed_bytes(folder)
 }
 
-fn encode_clip_wav(clip: &AudioClip) -> Vec<u8> {
+pub(crate) fn encode_clip_wav(clip: &AudioClip) -> Vec<u8> {
     let channels = clip.channels.max(1) as u16;
     let sample_rate = clip.sample_rate.max(1);
     let data_bytes = (clip.samples.len() * 2) as u32;
@@ -1328,7 +1231,7 @@ impl Drop for CreatedKeysoundsGuard {
     }
 }
 
-fn numbered_sample_name(filename: &str, suffix: u32) -> String {
+pub(crate) fn numbered_sample_name(filename: &str, suffix: u32) -> String {
     if suffix <= 1 {
         return filename.to_string();
     }
@@ -1338,7 +1241,7 @@ fn numbered_sample_name(filename: &str, suffix: u32) -> String {
     }
 }
 
-fn candidate_stem_taken_elsewhere(candidate: &str, reserved_names: &BTreeSet<String>, disk_files: &[String]) -> bool {
+pub(crate) fn candidate_stem_taken_elsewhere(candidate: &str, reserved_names: &BTreeSet<String>, disk_files: &[String]) -> bool {
     let lower = candidate.to_ascii_lowercase();
     let (stem, current_ext) = lower.rsplit_once('.').unwrap_or((lower.as_str(), ""));
     ["wav", "ogg", "mp3"].iter().any(|ext| {

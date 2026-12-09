@@ -238,6 +238,7 @@ pub struct Native {
     edit_dialog: edit_dialogs::EditDialog,
     /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
     quasimode: quasimode::Quasimode,
+    keys_quasimode: quasimode::Quasimode<tools::KeysoundTool>,
     stroke: bool,
     /// Musical Typing (Alt+K) in Hitsounds/Drums: A to ; play the visible rows without Tap record armed.
     musical_typing: bool,
@@ -349,6 +350,7 @@ impl Native {
             time_sig: time_sig::TimeSignatures::default(),
             edit_dialog: edit_dialogs::EditDialog::default(),
             quasimode: quasimode::Quasimode::default(),
+            keys_quasimode: quasimode::Quasimode::default(),
             stroke: false,
             musical_typing: false,
             writes: announce::Seen::default(),
@@ -743,17 +745,47 @@ impl Native {
             .and_then(|p| ctx.layer_id_at(p))
             .is_some_and(|layer| layer.order != egui::Order::Background && !(self.keys_mode && layer.id == roll::piano_window_id()));
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
+        // Keep held Keysounds live voices and Tap Recording bars bounded to active Keysounds focus.
+        let window_focused = ctx.input(|i| i.focused);
+        self.roll.sync_live_taps_guard(&mut self.app, self.keys_mode && !other_modal && !self.start.home && editor, window_focused);
         // A menu, window or the loss of focus ends a held tool key (Tauri `quasimode.cancel`).
-        if self.quasimode.is_active() && (!keys_free || !ctx.input(|i| i.focused)) {
+        if self.quasimode.is_active() && (!keys_free || !window_focused) {
             self.quasimode.cancel(&mut quasimode::AppHost { app: &mut self.app, dragging: self.stroke }, true);
+        }
+        if self.keys_quasimode.is_active() && (!keys_free || !self.keys_mode || !window_focused) {
+            let roll_dragging = self.roll.has_active_stroke();
+            self.keys_quasimode.cancel(&mut quasimode::KeysoundHost { busy: self.app.is_busy(), tool: &mut self.roll.tool, dragging: roll_dragging }, true);
         }
         // Set again by Browser table this frame when a sample row still holds keyboard focus.
         let browser_keys = std::mem::take(&mut self.browser.row_focused);
-        if keys_free && self.keys_mode && !over_graph {
-            // Plain 1 to 4 are the tool quasimode here too (Tauri `keysoundsToolKey`); every other key
-            // stays with Keysounds mode.
+        if self.keys_mode && (!keys_free || over_graph) {
+            // Key-ups always end held typing notes and active tool quasimodes, even when hovering a tooltip/menu or modal opens.
             let now = ctx.input(|i| i.time) * 1000.0;
-            let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
+            let dragging = self.stroke || self.roll.has_active_stroke();
+            let mut host = quasimode::KeysoundHost { busy: self.app.is_busy(), tool: &mut self.roll.tool, dragging };
+            let digit_ups: Vec<egui::Key> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key { key: key @ (egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4), pressed: false, .. } => {
+                            Some(*key)
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for key in digit_ups {
+                if let Some(c) = quasimode::key_char(key) {
+                    self.keys_quasimode.key_up(&mut host, c, now);
+                }
+            }
+            self.keys_quasimode.tick(&mut host, now);
+            keysound_keys::release_key_ups(&ctx, &mut self.app, &mut self.roll);
+        } else if keys_free && self.keys_mode && !over_graph {
+            // Plain 1-4 in Keysounds map to Cubase Key Editor tools: 1 Select, 2 Scissor, 3 Draw (Pencil), 4 Erase.
+            let now = ctx.input(|i| i.time) * 1000.0;
+            let tool_keys =
+                [('1', tools::KeysoundTool::Select), ('2', tools::KeysoundTool::Split), ('3', tools::KeysoundTool::Draw), ('4', tools::KeysoundTool::Erase)];
             let digits: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
                 i.events
                     .iter()
@@ -771,17 +803,23 @@ impl Native {
                     })
                     .collect()
             });
-            let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke || self.roll.has_active_stroke() };
+            let dragging = self.stroke || self.roll.has_active_stroke();
+            let mut host = quasimode::KeysoundHost { busy: self.app.is_busy(), tool: &mut self.roll.tool, dragging };
+            if dragging {
+                self.keys_quasimode.stroke_start(&mut host);
+            } else {
+                self.keys_quasimode.stroke_end(&mut host);
+            }
             for (key, pressed, repeat, m) in digits {
                 let Some(c) = quasimode::key_char(key) else { continue };
                 if pressed {
-                    self.quasimode.key_down(&mut host, &tool_keys, c, m.ctrl || m.command, m.shift, m.alt, repeat, now);
+                    self.keys_quasimode.key_down_with_dual(&mut host, &tool_keys, None, c, m.ctrl || m.command, m.shift, m.alt, repeat, now);
                 } else {
-                    self.quasimode.key_up(&mut host, c, now);
+                    self.keys_quasimode.key_up(&mut host, c, now);
                 }
             }
-            self.quasimode.tick(&mut host, now);
-            if self.quasimode.is_active() {
+            self.keys_quasimode.tick(&mut host, now);
+            if self.keys_quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
             // Copy/Cut of picked notes also puts a short text line on the system clipboard, so the next
@@ -823,7 +861,8 @@ impl Native {
             if let Some(cmd) = nav_cmd {
                 self.app.command(cmd);
             } else {
-                keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+                let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
+                keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, &snap, self.scene.as_ref(), browser_keys);
             }
             // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
             if copies && nav_cmd.is_none() && !self.roll.clipboard.is_empty() {
@@ -1412,13 +1451,20 @@ impl Native {
                 let p = theme::palette();
                 egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
                     ui.set_min_width(120.0);
-                    let raw = self.app.tool();
-                    let main = [dawsu_editor::tools::ToolKind::Select, dawsu_editor::tools::ToolKind::Draw, dawsu_editor::tools::ToolKind::Erase];
-                    let current = if keys_mode && !main.contains(&raw) { dawsu_editor::tools::ToolKind::Select } else { raw };
-                    for (tool, label) in tools::pills().into_iter().filter(|(t, _)| !keys_mode || main.contains(t)) {
-                        if ui.selectable_label(current == tool, label).clicked() {
-                            self.app.set_tool(tool);
-                            close = true;
+                    if keys_mode {
+                        for tool in tools::KeysoundTool::ALL {
+                            if ui.selectable_label(self.roll.tool == tool, tool.label()).clicked() {
+                                self.roll.tool = tool;
+                                close = true;
+                            }
+                        }
+                    } else {
+                        let current = self.app.tool();
+                        for (tool, label) in tools::pills() {
+                            if ui.selectable_label(current == tool, label).clicked() {
+                                self.app.set_tool(tool);
+                                close = true;
+                            }
                         }
                     }
                 });

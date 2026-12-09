@@ -107,7 +107,9 @@ fn mini_btn(ui: &mut egui::Ui, label: &str, access_label: &str, w: f32) -> egui:
 /// Renders the compact floating `Alt+K` 1-octave piano window when Musical Typing is active.
 pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
     if !roll.typing.enabled {
-        roll.piano_mouse_pitch = None;
+        if let Some(pitch) = roll.piano_mouse_pitch.take() {
+            roll.release_live_source(app, super::HoldSource::PianoWindow(pitch));
+        }
         return;
     }
 
@@ -150,11 +152,13 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
 
                 ui.add_space(6.0);
                 if mini_btn(ui, "−", "Octave down", 20.0).on_hover_text("Octave down (Z)").clicked() {
+                    roll.release_typing_holds(app);
                     roll.typing.base_pitch = ks::clamp_base_pitch(f64::from(roll.typing.base_pitch) - 12.0);
                 }
                 let oct = ks::octave_label(f64::from(roll.typing.base_pitch));
                 ui.label(RichText::new(oct).size(11.5).family(crate::theme::semi_family()).color(Color32::from_rgb(0xd4, 0xdc, 0xe8)));
                 if mini_btn(ui, "+", "Octave up", 20.0).on_hover_text("Octave up (X)").clicked() {
+                    roll.release_typing_holds(app);
                     roll.typing.base_pitch = ks::clamp_base_pitch(f64::from(roll.typing.base_pitch) + 12.0);
                 }
 
@@ -180,21 +184,34 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
 
             match roll.piano_tab {
                 PianoTab::Play => {
-                    let primary_down = ui.input(|i| i.pointer.primary_down());
-                    if primary_down && (resp.is_pointer_button_down_on() || resp.dragged()) {
-                        if let Some(pc) = resp.interact_pointer_pos().and_then(|p| hit_key(canvas, p)) {
-                            let pitch = base.saturating_add(pc).min(127);
-                            if roll.piano_mouse_pitch != Some(pitch) {
-                                roll.piano_mouse_pitch = Some(pitch);
-                                roll.trigger_typed_note(app, pitch, roll.typing.velocity);
-                            }
-                        }
+                    let (primary_down, primary_pressed) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_pressed()));
+                    let hovered_pc = if primary_down && (resp.is_pointer_button_down_on() || resp.dragged()) {
+                        resp.interact_pointer_pos().and_then(|p| hit_key(canvas, p))
+                    } else if primary_pressed && resp.hovered() {
+                        resp.hover_pos().and_then(|p| hit_key(canvas, p))
                     } else {
-                        roll.piano_mouse_pitch = None;
+                        None
+                    };
+                    if let Some(pc) = hovered_pc {
+                        let pitch = base.saturating_add(pc).min(127);
+                        if roll.piano_mouse_pitch != Some(pitch) {
+                            if let Some(prev) = roll.piano_mouse_pitch.take() {
+                                roll.release_live_source(app, crate::roll::HoldSource::PianoWindow(prev));
+                            }
+                            roll.piano_mouse_pitch = Some(pitch);
+                            roll.press_live_note(app, crate::roll::HoldSource::PianoWindow(pitch), pitch, roll.typing.velocity);
+                        }
+                        if !primary_down && let Some(prev) = roll.piano_mouse_pitch.take() {
+                            roll.release_live_source(app, crate::roll::HoldSource::PianoWindow(prev));
+                        }
+                    } else if let Some(prev) = roll.piano_mouse_pitch.take() {
+                        roll.release_live_source(app, crate::roll::HoldSource::PianoWindow(prev));
                     }
                 }
                 PianoTab::Scale => {
-                    roll.piano_mouse_pitch = None;
+                    if let Some(prev) = roll.piano_mouse_pitch.take() {
+                        roll.release_live_source(app, crate::roll::HoldSource::PianoWindow(prev));
+                    }
                     if resp.clicked()
                         && let Some(pc) = resp.interact_pointer_pos().and_then(|p| hit_key(canvas, p))
                     {
@@ -224,7 +241,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 match roll.piano_tab {
                     PianoTab::Play => {
                         let pitch = base.saturating_add(pc).min(127);
-                        roll.piano_mouse_pitch == Some(pitch) || roll.held.iter().any(|code| ks::pitch_for_code(code, f64::from(base)) == Some(pitch))
+                        roll.piano_mouse_pitch == Some(pitch)
+                            || roll.is_pitch_held(pitch)
+                            || roll.held.iter().any(|code| ks::pitch_for_code(code, f64::from(base)) == Some(pitch))
                     }
                     PianoTab::Scale => (scale_mask >> pc) & 1 == 1,
                 }
@@ -353,9 +372,12 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
         });
 
     if close_now {
-        roll.typing.enabled = false;
-        roll.held.clear();
-        roll.piano_mouse_pitch = None;
+        if roll.typing.enabled {
+            roll.toggle_typing(app);
+        }
+        if let Some(prev) = roll.piano_mouse_pitch.take() {
+            roll.release_live_source(app, crate::roll::HoldSource::PianoWindow(prev));
+        }
     }
 }
 

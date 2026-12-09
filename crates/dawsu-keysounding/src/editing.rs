@@ -433,6 +433,174 @@ pub fn apply_velocity_ramp(notes: &[KeysoundNote], start_ms: f64, end_ms: f64, s
         .collect()
 }
 
+/// Splits all notes listed in `indices` that strictly span `split_ms` into two contiguous notes
+/// each, keeping at least `min_length_ms` on both halves and assigning a shared `split_group`.
+pub fn split_notes_at(notes: &[KeysoundNote], indices: &[usize], split_ms: f64, next_split_group: u64, min_length_ms: f64) -> Vec<KeysoundNote> {
+    if !split_ms.is_finite() {
+        return notes.to_vec();
+    }
+    let min_len = min_length_ms.max(1.0);
+    let selected: BTreeSet<usize> = indices.iter().copied().filter(|&i| i < notes.len()).collect();
+    if selected.is_empty() {
+        return notes.to_vec();
+    }
+
+    let mut next_group = next_split_group;
+    let mut out = Vec::with_capacity(notes.len() + selected.len());
+    let mut changed = false;
+
+    for (i, note) in notes.iter().enumerate() {
+        if selected.contains(&i) && split_ms >= note.start_ms + min_len && split_ms <= note.end_ms - min_len {
+            let group = note.split_group.unwrap_or_else(|| {
+                let g = next_group;
+                next_group = next_group.saturating_add(1);
+                g
+            });
+            let mut left = note.clone();
+            left.end_ms = split_ms;
+            left.split_group = Some(group);
+
+            let mut right = note.clone();
+            right.start_ms = split_ms;
+            right.split_group = Some(group);
+
+            out.push(left);
+            out.push(right);
+            changed = true;
+        } else {
+            out.push(note.clone());
+        }
+    }
+
+    if !changed {
+        return notes.to_vec();
+    }
+    sort_notes(&mut out);
+    out
+}
+
+/// Computes repeated cut timestamps spaced by `step_ms` across `[start_ms, end_ms]` such that every
+/// resulting piece has length at least `min_length_ms`.
+pub fn repeated_split_cuts(start_ms: f64, end_ms: f64, step_ms: f64, min_length_ms: f64) -> Vec<f64> {
+    let min_len = min_length_ms.max(1.0);
+    if !start_ms.is_finite() || !end_ms.is_finite() || !step_ms.is_finite() {
+        return Vec::new();
+    }
+    let step = step_ms.max(min_len);
+    let mut cuts = Vec::new();
+    let mut k = 1usize;
+    loop {
+        let cut = start_ms + (k as f64) * step;
+        if cut > end_ms - min_len + 1e-6 || k >= 512 {
+            break;
+        }
+        if cut >= start_ms + min_len - 1e-6 && cut <= end_ms - min_len + 1e-6 {
+            cuts.push(cut);
+        }
+        k += 1;
+    }
+    cuts
+}
+
+/// Splits all notes listed in `indices` repeatedly at intervals of `step_ms` (Cubase `Split` + `Alt`).
+pub fn split_notes_repeated(notes: &[KeysoundNote], indices: &[usize], step_ms: f64, next_split_group: u64, min_length_ms: f64) -> Vec<KeysoundNote> {
+    let min_len = min_length_ms.max(1.0);
+    let selected: BTreeSet<usize> = indices.iter().copied().filter(|&i| i < notes.len()).collect();
+    if selected.is_empty() || !step_ms.is_finite() {
+        return notes.to_vec();
+    }
+
+    let mut next_group = next_split_group;
+    let mut out = Vec::with_capacity(notes.len() + selected.len() * 2);
+    let mut changed = false;
+
+    for (i, note) in notes.iter().enumerate() {
+        if !selected.contains(&i) {
+            out.push(note.clone());
+            continue;
+        }
+        let cuts = repeated_split_cuts(note.start_ms, note.end_ms, step_ms, min_len);
+        if cuts.is_empty() {
+            out.push(note.clone());
+            continue;
+        }
+        changed = true;
+        let group = note.split_group.unwrap_or_else(|| {
+            let g = next_group;
+            next_group = next_group.saturating_add(1);
+            g
+        });
+        let mut cursor = note.start_ms;
+        for cut in cuts {
+            let mut slice = note.clone();
+            slice.start_ms = cursor;
+            slice.end_ms = cut;
+            slice.split_group = Some(group);
+            out.push(slice);
+            cursor = cut;
+        }
+        let mut tail = note.clone();
+        tail.start_ms = cursor;
+        tail.end_ms = note.end_ms;
+        tail.split_group = Some(group);
+        out.push(tail);
+    }
+
+    if !changed {
+        return notes.to_vec();
+    }
+    sort_notes(&mut out);
+    out
+}
+
+/// Nudges the start and/or end edges of selected notes while keeping lengths at least `min_length_ms`.
+pub fn nudge_note_edges(notes: &[KeysoundNote], indices: &[usize], delta_start_ms: f64, delta_end_ms: f64, min_length_ms: f64) -> Vec<KeysoundNote> {
+    let selected: BTreeSet<usize> = indices.iter().copied().filter(|&i| i < notes.len()).collect();
+    if selected.is_empty() {
+        return notes.to_vec();
+    }
+    let min_len = min_length_ms.max(1.0);
+    let mut out: Vec<KeysoundNote> = notes
+        .iter()
+        .enumerate()
+        .map(|(i, note)| {
+            if !selected.contains(&i) {
+                return note.clone();
+            }
+            let mut updated = note.clone();
+            if delta_start_ms.is_finite() && delta_start_ms != 0.0 {
+                let max_start = (updated.end_ms - min_len).max(0.0);
+                updated.start_ms = (updated.start_ms + delta_start_ms).clamp(0.0, max_start);
+            }
+            if delta_end_ms.is_finite() && delta_end_ms != 0.0 {
+                let min_end = updated.start_ms + min_len;
+                updated.end_ms = (updated.end_ms + delta_end_ms).max(min_end);
+            }
+            updated
+        })
+        .collect();
+    sort_notes(&mut out);
+    out
+}
+
+/// Adds signed `delta` to velocities of selected notes (or all notes when `indices` is `None`),
+/// clamping results to `1..=127`.
+pub fn adjust_velocities(notes: &[KeysoundNote], indices: Option<&[usize]>, delta: i16) -> Vec<KeysoundNote> {
+    let selected: Option<BTreeSet<usize>> = indices.map(|s| s.iter().copied().collect());
+    notes
+        .iter()
+        .enumerate()
+        .map(|(i, note)| {
+            if !selected.as_ref().is_none_or(|s| s.contains(&i)) {
+                return note.clone();
+            }
+            let mut updated = note.clone();
+            updated.velocity = (i16::from(note.velocity) + delta).clamp(1, 127) as u8;
+            updated
+        })
+        .collect()
+}
+
 fn sort_notes(notes: &mut [KeysoundNote]) {
     notes.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms).then_with(|| a.pitch.cmp(&b.pitch)).then_with(|| a.end_ms.total_cmp(&b.end_ms)));
 }
@@ -639,5 +807,30 @@ mod tests {
         let glued = glue_notes(&[split[0].clone(), second], &[0, 1]);
         assert_eq!(glued.len(), 1);
         assert_eq!(glued[0].color.as_deref(), Some("#f59e0b"));
+    }
+
+    #[test]
+    fn split_notes_at_repeated_edges_and_velocity_adjust_preserve_invariants() {
+        let mut a = note(100.0, 500.0, 60, 80);
+        a.color = Some("#ff5500".into());
+        let b = note(150.0, 550.0, 64, 125);
+        let split_both = split_notes_at(&[a.clone(), b.clone()], &[0, 1], 300.0, 7, 20.0);
+        assert_eq!(split_both.len(), 4);
+        assert_eq!(split_both[0].color.as_deref(), Some("#ff5500"));
+        assert_eq!(split_both[0].split_group, split_both[2].split_group, "note a halves share group");
+        assert_eq!(split_both[1].split_group, split_both[3].split_group, "note b halves share group");
+        assert_ne!(split_both[0].split_group, split_both[1].split_group);
+
+        let repeated = split_notes_repeated(&[a.clone()], &[0], 100.0, 9, 20.0);
+        assert_eq!(repeated.len(), 4);
+        assert_eq!((repeated[0].start_ms, repeated[0].end_ms), (100.0, 200.0));
+        assert_eq!((repeated[3].start_ms, repeated[3].end_ms), (400.0, 500.0));
+
+        let nudged = nudge_note_edges(&[a.clone()], &[0], 395.0, 0.0, 20.0);
+        assert_eq!((nudged[0].start_ms, nudged[0].end_ms), (480.0, 500.0));
+
+        let vel = adjust_velocities(&[a, b], Some(&[0, 1]), 5);
+        assert_eq!(vel[0].velocity, 85);
+        assert_eq!(vel[1].velocity, 127);
     }
 }

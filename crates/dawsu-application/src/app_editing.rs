@@ -437,6 +437,13 @@ impl Application {
         if let Some(d) = self.document.as_mut() {
             // New hits are never drawn under 5% (see `Composer::volume_for_lanes`).
             d.composer.insert_volume = v.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+            d.composer.inherit_moment_volume = false;
+            self.bump_view_revision();
+        }
+    }
+    pub fn set_insert_volume_match(&mut self, match_hit: bool) {
+        if let Some(d) = self.document.as_mut() {
+            d.composer.inherit_moment_volume = match_hit;
             self.bump_view_revision();
         }
     }

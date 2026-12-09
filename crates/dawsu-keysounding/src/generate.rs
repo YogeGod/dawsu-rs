@@ -263,6 +263,94 @@ struct SlotChordGroup {
     q_dur: u32,
 }
 
+/// Output of [`plan_export_singular_hitsounds`]: deduplicated single-note samples plus placements
+/// destined directly for open Hitsounds lanes without coalescing chords.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SingularExportPlan {
+    pub manifest: Vec<SampleManifestEntry>,
+    pub placements: Vec<SingularPlacement>,
+}
+
+/// One individual piano-roll note scheduled for placement inside the active Hitsounds tab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SingularPlacement {
+    pub track_id: u64,
+    pub note_index: usize,
+    pub time_ms: f64,
+    pub pitch: u8,
+    pub velocity: u8,
+    pub duration_ms: f64,
+    pub filename: String,
+}
+
+impl SingularExportPlan {
+    /// Updates manifest and placement filenames after collision resolution against mapset files.
+    pub fn remap_sample_filenames(&mut self, renames: &BTreeMap<String, String>) {
+        if renames.is_empty() {
+            return;
+        }
+        for entry in &mut self.manifest {
+            if let Some(new_name) = renames.get(&entry.filename) {
+                entry.filename = new_name.clone();
+            }
+        }
+        for placement in &mut self.placements {
+            if let Some(new_name) = renames.get(&placement.filename) {
+                placement.filename = new_name.clone();
+            }
+        }
+    }
+}
+
+/// Plans exporting every audible piano-roll note as a singular audio sample + placement for the
+/// currently open Hitsounds tab (including unsynced notes and keeping chord notes separate).
+pub fn plan_export_singular_hitsounds(doc: &KeysoundDocument, settings: &ExportSettings) -> SingularExportPlan {
+    let any_solo = doc.tracks.iter().any(|t| t.solo);
+    let mut raw: Vec<(&KeysoundTrack, usize, &KeysoundNote, f64)> = Vec::new();
+    for track in &doc.tracks {
+        if track.muted || (any_solo && !track.solo) {
+            continue;
+        }
+        let sounding_ends = track.sounding_ends_ms();
+        for (note_index, note) in track.notes.iter().enumerate() {
+            if note.muted || !note.start_ms.is_finite() || !note.end_ms.is_finite() {
+                continue;
+            }
+            let sounding_ms = sounding_ends.get(note_index).map_or_else(|| note.duration_ms(), |&end| (end - note.start_ms).max(0.0)).max(20.0);
+            raw.push((track, note_index, note, sounding_ms));
+        }
+    }
+    raw.sort_by(|a, b| a.2.start_ms.total_cmp(&b.2.start_ms).then_with(|| a.0.id.cmp(&b.0.id)).then_with(|| a.2.pitch.cmp(&b.2.pitch)));
+
+    let mut manifest_map: BTreeMap<String, SampleManifestEntry> = BTreeMap::new();
+    let mut placements = Vec::with_capacity(raw.len());
+    for (track, note_index, note, duration_ms) in raw {
+        let pitch = note.pitch.min(127);
+        let velocity = note.velocity.clamp(1, 127);
+        let (filename, q_vel, q_dur) = sample_filename(track.id, pitch, velocity, duration_ms, settings);
+        if let Some(entry) = manifest_map.get_mut(&filename) {
+            entry.usage_count += 1;
+        } else {
+            manifest_map.insert(
+                filename.clone(),
+                SampleManifestEntry {
+                    filename: filename.clone(),
+                    track_id: track.id,
+                    instrument: track.instrument.clone(),
+                    pitch,
+                    chord_pitches: vec![pitch],
+                    velocity: q_vel,
+                    duration_ms: f64::from(q_dur),
+                    usage_count: 1,
+                },
+            );
+        }
+        placements.push(SingularPlacement { track_id: track.id, note_index, time_ms: note.start_ms.max(0.0), pitch, velocity, duration_ms, filename });
+    }
+
+    SingularExportPlan { manifest: manifest_map.into_values().collect(), placements }
+}
+
 fn build_sync_and_groups(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &ExportSettings) -> (SyncPreview, BTreeMap<String, SlotChordGroup>) {
     let slots = extract_map_slots(reference_map);
     let (matches, _) = match_notes(doc, &slots, settings.sync_tolerance_ms.max(0.0), settings.flatten_chords);
@@ -970,5 +1058,26 @@ SliderMultiplier:1.4
         assert_eq!(plan.sync.unsynced.len(), 1);
         assert_eq!(plan.manifest.len(), 1);
         assert_eq!(plan.manifest[0].chord_pitches, vec![60]);
+    }
+
+    #[test]
+    fn singular_hitsound_export_keeps_chords_separate_includes_unsynced_and_honors_sustain() {
+        let mut doc = KeysoundDocument::default();
+        let active_id = doc.add_track("Lead", 0, false);
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1200.0, 60, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1200.0, 64, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(7777.0, 7977.0, 67, 90));
+        doc.tracks[0].sustain_spans.push(crate::model::SustainSpan { start_ms: 1000.0, end_ms: 1650.0 });
+        let muted_id = doc.add_track("Muted", 0, false);
+        doc.tracks[1].muted = true;
+        doc.tracks[1].notes.push(KeysoundNote::new(1000.0, 1200.0, 72, 100));
+        let _ = (active_id, muted_id);
+
+        let settings = ExportSettings { flatten_chords: true, ..ExportSettings::default() };
+        let plan = plan_export_singular_hitsounds(&doc, &settings);
+        assert_eq!(plan.placements.len(), 3, "unsynced notes must be included and muted track excluded");
+        assert_eq!(plan.manifest.len(), 3, "chords must produce separate singular files even when flatten_chords is true");
+        assert!(plan.manifest.iter().all(|e| e.chord_pitches.len() == 1));
+        assert_eq!(plan.manifest[0].duration_ms, 650.0, "sustain pedal must extend singular note duration");
     }
 }

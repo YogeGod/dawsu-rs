@@ -35,6 +35,7 @@ pub struct Composer {
     pub snap_mode: SnapMode,
     object_times: Vec<SongTime>,
     pub insert_volume: i32,
+    pub inherit_moment_volume: bool,
     pub protect_normals: bool,
     pub range: Option<TimeRange>,
     pub view_start: f64,
@@ -85,6 +86,7 @@ impl Composer {
             snap_mode: SnapMode::Grid,
             object_times,
             insert_volume: 100,
+            inherit_moment_volume: false,
             protect_normals: false,
             range: None,
             view_start: 0.0,
@@ -687,7 +689,7 @@ impl Composer {
         }
         if moment.place() != Place::NoObject && moment.hits().next().is_none() {
             let default_lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::default() };
-            let vol = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+            let vol = self.effective_insert_volume(Some(MomentId(target_idx)));
             self.apply("Add default hitnormal", |h| {
                 h.add_hit_with_volume(MomentId(target_idx), default_lane.clone(), vol);
             });
@@ -840,7 +842,7 @@ impl Composer {
         if to_place.is_empty() {
             return 0;
         }
-        let volume = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+        let (inherit, fallback) = (self.inherit_moment_volume, self.insert_volume);
         let mut placed = 0usize;
         self.history.begin("Paint draw stroke");
         let _ = self.history.edit(true, |h| {
@@ -851,6 +853,7 @@ impl Composer {
                 {
                     continue;
                 }
+                let volume = Self::resolve_insert_volume(h, existing, inherit, fallback);
                 let id = existing.unwrap_or_else(|| h.add_moment(*at, volume));
                 h.add_hit_with_volume(id, lane.clone(), volume);
                 placed += 1;
@@ -886,10 +889,12 @@ impl Composer {
             return true;
         }
         let target = if self.snap_mode == SnapMode::Objects { SongTime::from_ms(ms) } else { self.snap(SongTime::from_ms(ms)) };
-        let volume = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+        let (inherit, fallback) = (self.inherit_moment_volume, self.insert_volume);
         self.history.begin("Add step hit");
         let _ = self.history.edit(true, |h| {
-            let id = nearest_moment(h, target.ms(), 4.0).or_else(|| nearest_moment(h, ms, 4.0)).unwrap_or_else(|| h.add_moment(target, volume));
+            let existing = nearest_moment(h, target.ms(), 4.0).or_else(|| nearest_moment(h, ms, 4.0));
+            let volume = Self::resolve_insert_volume(h, existing, inherit, fallback);
+            let id = existing.unwrap_or_else(|| h.add_moment(target, volume));
             h.add_hit_with_volume(id, lane.clone(), volume);
             Ok::<_, Infallible>(())
         });
@@ -999,13 +1004,13 @@ impl ToolTarget for Composer {
     fn insert(&mut self, at: SongTime, row: i32) -> Option<HitKey> {
         self.move_stroke = None;
         let lane = self.lanes.get(row.max(0) as usize)?.clone();
-        let volume = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
         let existing = nearest_moment(self.hitsounds(), at.ms(), 5.0);
         if let Some(id) = existing
             && self.hitsounds().moments()[id.0].has_hit(&lane)
         {
             return Some(HitKey { moment: id.0, lane });
         }
+        let volume = self.effective_insert_volume(existing);
         let mut moment = 0;
         let _ = self.history.edit(true, |h| {
             let id = existing.unwrap_or_else(|| h.add_moment(at, volume));

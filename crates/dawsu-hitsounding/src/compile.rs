@@ -19,7 +19,7 @@ use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody, set_name};
 use crate::rules::{self, Answer, ObjectAnswer, saved_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_osu_format::number::try_parse_int;
-use dawsu_osu_format::{HitObject, HitSample, LineId, ObjectKind, OsuFile, SliderFields};
+use dawsu_osu_format::{FolderIndex, HitObject, HitSample, LineId, ObjectKind, OsuFile, SliderFields};
 use std::collections::{BTreeMap, HashMap};
 
 /// How compile places a moment (Responsibility 9a).
@@ -111,7 +111,7 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
             lookups.extend(s.node_lookup_times.iter().map(|t| (*t, a.line)));
         }
     }
-    let ctx = Context { offset: offset_for(file.format_version()), placement, lookups };
+    let ctx = Context { offset: offset_for(file.format_version()), placement, lookups, hitsounds, folder: FolderIndex::new(&hitsounds.folder_files) };
     let mut cp = ControlPoints::from_file(&out);
 
     let total = groups.len();
@@ -159,22 +159,24 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
     Compiled::Done { file: out, problems }
 }
 
-struct Context {
+struct Context<'a> {
     offset: f64,
     placement: Placement,
     lookups: Vec<(f64, LineId)>,
+    hitsounds: &'a Hitsounds,
+    folder: FolderIndex<'a>,
 }
 
 /// What the hits at a moment ask for, when they fit the native combination (Responsibility 10).
-struct Native {
-    slot: Slot,
-    additions: i32,
-    addition_set: Option<SampleSet>,
-    index: Option<u32>,
-    volume: i32,
+pub(crate) struct Native {
+    pub(crate) slot: Slot,
+    pub(crate) additions: i32,
+    pub(crate) addition_set: Option<SampleSet>,
+    pub(crate) index: Option<u32>,
+    pub(crate) volume: i32,
 }
 
-enum Slot {
+pub(crate) enum Slot {
     Normal(SampleSet),
     File(String),
 }
@@ -450,7 +452,7 @@ impl Green {
     }
 }
 
-impl Context {
+impl Context<'_> {
     fn needs_green(&self) -> Result<(), ProblemKind> {
         match self.placement {
             Placement::GreenLines => Ok(()),
@@ -469,14 +471,14 @@ impl Context {
         problems: &mut Vec<SaveProblem>,
     ) -> Result<bool, ()> {
         let problem = |problems: &mut Vec<SaveProblem>, kind| problems.push(SaveProblem { time: m.time(), place: m.place(), kind });
-        let want = match native(m) {
+        let point = Point(cp.sample_point_at(answer.lookup_time));
+        let want = match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, point.index(), m, native(m)) {
             Ok(w) => w,
             Err(kind) => {
                 problem(problems, kind);
                 return Ok(false);
             }
         };
-        let point = Point(cp.sample_point_at(answer.lookup_time));
         let raw = obj.hit_sample();
         let (n_raw, a_raw, i_raw, v_raw) = raw.map_or((0, 0, 0, 0), |h| (h.normal_set, h.addition_set, h.index, h.volume));
         let file_raw = raw.and_then(|h| h.filename.clone()).unwrap_or_default();
@@ -581,7 +583,7 @@ impl Context {
             let head_point = Point(cp.sample_point_at(head_lookup));
             let head_ok = match head_moment {
                 None => true,
-                Some(hm) => match native(hm) {
+                Some(hm) => match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, head_point.index(), hm, native(hm)) {
                     Ok(Native { slot: Slot::Normal(_), volume: v, index, .. }) => {
                         let (entry_index, entry_volume) = entries[0].map_or((0, 0), |h| (h.index, h.volume));
                         let eff_index = if entry_index > 0 { entry_index } else { head_point.index() };
@@ -613,7 +615,9 @@ impl Context {
                 problem(problems, kind.clone());
                 continue;
             }
-            let want = match native(m) {
+            let lookup = s.node_lookup_times[node];
+            let point = Point(cp.sample_point_at(lookup));
+            let want = match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, point.index(), m, native(m)) {
                 Ok(Native { slot: Slot::File(_), .. }) => {
                     problem(problems, mix_plan(m));
                     continue;
@@ -625,8 +629,6 @@ impl Context {
                 }
             };
             let Slot::Normal(set) = want.slot else { continue };
-            let lookup = s.node_lookup_times[node];
-            let point = Point(cp.sample_point_at(lookup));
             // The head's volume and index were placed with the body's green line.
             let placed_with_body = node == 0 && body_volume_placed;
             let node = file_node(node);

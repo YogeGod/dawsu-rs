@@ -10,10 +10,12 @@ use serde_json::{Value, json};
 
 mod chord_check;
 mod interaction;
+mod live_hold;
 mod paint;
 mod piano_window;
 mod ribbon_instrument;
 
+pub use live_hold::HoldSource;
 pub use piano_window::{PianoTab, piano_window_id, show as piano_window};
 pub use ribbon_instrument::show_instrument_well;
 
@@ -26,12 +28,19 @@ pub(crate) enum Drag {
         anchor: usize,
         indices: Vec<usize>,
         resize: bool,
+        copy: bool,
         x0: f32,
         y0: f32,
         moves: Vec<(usize, f64, u8)>,
         resize_payload: Option<Value>,
         last_preview_pitch: u8,
         collapse_on_click: bool,
+    },
+    Velocity {
+        anchor: usize,
+        notes: Vec<(usize, u8)>,
+        y0: f32,
+        delta: i32,
     },
     Marquee {
         start: Pos2,
@@ -68,8 +77,10 @@ pub struct Roll {
     pub scale: &'static str,
     pub custom_scale_mask: Option<u16>,
     pub fold: bool,
+    pub tool: crate::tools::KeysoundTool,
     pub piano_tab: PianoTab,
     pub(crate) piano_mouse_pitch: Option<u8>,
+    pub(crate) sidebar_mouse_pitch: Option<u8>,
     scroll_y: Option<f32>,
     row_height: f32,
     pub(crate) drag: Option<Drag>,
@@ -83,11 +94,14 @@ pub struct Roll {
     pub(crate) scanning: bool,
     /// A Keysounds VST3 instrument is loading on a background worker thread.
     loading_vst3: bool,
-    /// A direct Generate [Keysounds] bounce is running on a background worker thread.
+    /// A direct Generate [Keysounds] / Export to Hitsounds bounce is running on a background worker thread.
     generating: bool,
+    /// Title used if the active background bounce fails.
+    generating_title: &'static str,
     /// Musical Typing and the keys it holds down.
     pub typing: ks::Typing,
     pub held: Vec<String>,
+    pub(crate) live_holds: std::collections::BTreeMap<live_hold::HoldSource, live_hold::ActiveHold>,
     /// The chord check list popover is open.
     pub chords_open: bool,
     /// Bounce & Deduplicate… was picked (the app opens the dialog).
@@ -131,8 +145,10 @@ impl Default for Roll {
             scale: "chromatic",
             custom_scale_mask: None,
             fold: false,
+            tool: crate::tools::KeysoundTool::Select,
             piano_tab: PianoTab::Play,
             piano_mouse_pitch: None,
+            sidebar_mouse_pitch: None,
             scroll_y: None,
             row_height: 14.0,
             drag: None,
@@ -144,8 +160,10 @@ impl Default for Roll {
             scanning: false,
             loading_vst3: false,
             generating: false,
+            generating_title: "Export to Hitsounds",
             typing: ks::Typing::default(),
             held: Vec::new(),
+            live_holds: Default::default(),
             chords_open: false,
             bounce: false,
             sustain: Vec::new(),
@@ -163,8 +181,15 @@ pub enum Ask {
     Add { start: f64, length: f64, pitch: u8 },
     Moved { payload: Value, from_pitch: u8, velocity: u8 },
     MovedMany { track_id: u64, moves: Vec<(usize, f64, u8)> },
+    CopyMany { track_id: u64, notes: Vec<Value>, select: Vec<(f64, u8)> },
+    SplitAt { track_id: u64, note_indices: Vec<usize>, cut_ms: f64, repeated_step_ms: Option<f64> },
+    AdjustVelocities { track_id: u64, note_indices: Vec<usize>, delta: i32 },
     Delete(Vec<usize>),
     Preview(u8, u8),
+    SidebarPress(u8),
+    SidebarRelease,
+    SelectPitch { pitch: u8, additive: bool },
+    SelectLaterPitch { pitch: u8, from_ms: f64, additive: bool },
     SelectTrack(u64),
     AddTrack,
     ImportMidi,
@@ -201,11 +226,15 @@ impl Roll {
                 self.generating = false;
                 match outcome {
                     Ok(answer) => {
-                        crate::bounce::tell_generated(app, &answer["generated"]);
+                        if answer["exportedHitsounds"].is_object() {
+                            crate::bounce::tell_exported_hitsounds(app, &answer["exportedHitsounds"]);
+                        } else {
+                            crate::bounce::tell_generated(app, &answer["generated"]);
+                        }
                         self.take_answer(answer);
                     }
                     Err(error) => {
-                        crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() })
+                        crate::toasts::show(crate::toasts::Input { tone: "error", title: self.generating_title.into(), body: error, ..Default::default() })
                     }
                 }
             } else {
@@ -217,6 +246,11 @@ impl Roll {
     /// A ramp or velocity handle drag is active: lock timeline wheel zoom/pan/scroll (M5).
     pub fn wants_wheel(&self) -> bool {
         self.ramp.is_some() || self.vel_handles.is_active()
+    }
+
+    #[cfg(test)]
+    pub fn has_background_bounce(&self) -> bool {
+        self.generating
     }
 
     pub fn track_id(&self) -> Option<u64> {
@@ -346,22 +380,89 @@ impl Roll {
         let _ = ks::act(app, json!({ "kind": "preview_note", "trackId": self.track_id(), "pitch": pitch, "velocity": velocity, "durationMs": 200 }));
     }
 
-    /// Auditions a typed/clicked piano note and records it when Tap Record is armed and playing.
-    pub fn trigger_typed_note(&mut self, app: &mut Application, pitch: u8, velocity: u8) {
-        self.preview(app, pitch, velocity);
-        if ks::typed_note_records(app.tap_recording_armed(), app.is_playing(), self.track_id()) {
-            let start = app.position_ms().round().max(0.0);
-            self.send(
-                app,
-                json!({
-                    "kind": "add_note",
-                    "trackId": self.track_id(),
-                    "startMs": start,
-                    "endMs": start + 250.0,
-                    "pitch": pitch,
-                    "velocity": velocity
-                }),
-            );
+    pub fn is_pitch_held(&self, pitch: u8) -> bool {
+        live_hold::is_pitch_held(&self.live_holds, pitch)
+    }
+
+    pub fn active_tap_notes(&self, live_pos_ms: f64) -> Vec<(f64, f64, u8, u8)> {
+        live_hold::active_tap_notes(&self.live_holds, self.track_id(), live_pos_ms)
+    }
+
+    fn take_tap_commits(&mut self, commits: Vec<(Result<Value, String>, live_hold::CommitNote)>) {
+        for (answer, (tid, start_ms, pitch)) in commits {
+            if self.take(answer) && Some(tid) == self.track_id() {
+                let found = ks::find_note_index(self.notes(), start_ms, pitch);
+                self.set_single_selection(found);
+            }
+        }
+    }
+
+    pub fn press_live_note(&mut self, app: &mut Application, source: HoldSource, pitch: u8, velocity: u8) {
+        let Some(track_id) = self.track_id() else { return };
+        live_hold::press(app, &mut self.live_holds, source, track_id, pitch, velocity);
+    }
+
+    pub fn release_live_source(&mut self, app: &mut Application, source: HoldSource) {
+        if let Some(commit) = live_hold::release_source(app, &mut self.live_holds, source) {
+            self.take_tap_commits(vec![commit]);
+        }
+    }
+
+    pub fn release_typing_holds(&mut self, app: &mut Application) {
+        let commits = live_hold::release_matching(app, &mut self.live_holds, |s, _| matches!(s, HoldSource::Typing(_)));
+        self.take_tap_commits(commits);
+        self.held.clear();
+    }
+
+    pub fn toggle_typing(&mut self, app: &mut Application) {
+        self.typing.enabled = !self.typing.enabled;
+        if !self.typing.enabled {
+            self.release_typing_holds(app);
+            if let Some(pitch) = self.piano_mouse_pitch.take() {
+                self.release_live_source(app, HoldSource::PianoWindow(pitch));
+            }
+        }
+    }
+
+    pub fn sync_live_taps_guard(&mut self, app: &mut Application, keys_mode: bool, focused: bool) {
+        let (clear_ui, commits) = live_hold::sync_guard(app, &mut self.live_holds, keys_mode, focused);
+        if clear_ui {
+            self.held.clear();
+            self.piano_mouse_pitch = None;
+            self.sidebar_mouse_pitch = None;
+        }
+        self.take_tap_commits(commits);
+    }
+
+    pub fn zoom_rows(&mut self, delta: f32) {
+        self.row_height = (self.row_height + delta).clamp(ks::ROLL_ROW_MIN, ks::ROLL_ROW_MAX);
+    }
+
+    pub fn spawn_hitsound_export(&mut self, ui: &egui::Ui, app: &mut Application) {
+        if self.generating {
+            return;
+        }
+        match app.spawn_keysounds_bounce(json!({ "kind": "export_keysounds_to_hitsounds" }), false) {
+            Ok(()) => {
+                self.generating = true;
+                self.generating_title = "Export to Hitsounds";
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Export to Hitsounds".into(), body: error, ..Default::default() }),
+        }
+    }
+
+    pub fn spawn_generate_diff(&mut self, ui: &egui::Ui, app: &mut Application) {
+        if self.generating {
+            return;
+        }
+        match app.spawn_keysounds_bounce(json!({ "kind": "generate_keysounds" }), false) {
+            Ok(()) => {
+                self.generating = true;
+                self.generating_title = "Generate [Keysounds]";
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+            }
+            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
         }
     }
 
@@ -424,6 +525,53 @@ impl Roll {
                     self.selected = self.selected_notes.iter().next().copied();
                 }
             }
+            Ask::CopyMany { track_id, notes, select } => {
+                if self.send(app, json!({ "kind": "add_notes", "trackId": track_id, "notes": notes })) {
+                    crate::keysound_keys::select_matching_notes(self, &select);
+                    if app.preferences().audition
+                        && let Some(((_, pitch), vel)) = select.first().zip(self.notes().iter().find(|n| self.is_selected(n.index)).map(|n| n.velocity))
+                    {
+                        self.preview(app, *pitch, vel);
+                    }
+                }
+            }
+            Ask::SplitAt { track_id, note_indices, cut_ms, repeated_step_ms } => {
+                let before_selected: std::collections::BTreeSet<usize> = self.selected_note_indices().into_iter().collect();
+                let mut select_pairs: Vec<(f64, u8)> =
+                    self.notes().iter().filter(|n| before_selected.contains(&n.index)).map(|n| (n.start_ms, n.pitch)).collect();
+                let payload = if let Some(step) = repeated_step_ms {
+                    for idx in &note_indices {
+                        if let Some(n) = self.notes().iter().find(|n| n.index == *idx) {
+                            for c in ks::repeated_split_cuts(n.start_ms, n.end_ms, step) {
+                                if before_selected.contains(idx) {
+                                    select_pairs.push((c, n.pitch));
+                                }
+                            }
+                        }
+                    }
+                    json!({ "kind": "split_notes", "trackId": track_id, "noteIndices": note_indices, "repeatedStepMs": step })
+                } else {
+                    for idx in &note_indices {
+                        if before_selected.contains(idx)
+                            && let Some(n) = self.notes().iter().find(|n| n.index == *idx)
+                            && cut_ms > n.start_ms + ks::NOTE_FLOOR_MS - 1e-6
+                            && cut_ms < n.end_ms - ks::NOTE_FLOOR_MS + 1e-6
+                        {
+                            select_pairs.push((cut_ms, n.pitch));
+                        }
+                    }
+                    json!({ "kind": "split_notes", "trackId": track_id, "noteIndices": note_indices, "splitMs": cut_ms })
+                };
+                if self.send(app, payload) && !before_selected.is_empty() {
+                    crate::keysound_keys::select_matching_notes(self, &select_pairs);
+                }
+            }
+            Ask::AdjustVelocities { track_id, note_indices, delta } => {
+                let selected_pairs: Vec<(f64, u8)> = self.notes().iter().filter(|n| note_indices.contains(&n.index)).map(|n| (n.start_ms, n.pitch)).collect();
+                if self.send(app, json!({ "kind": "adjust_velocities", "trackId": track_id, "noteIndices": note_indices, "delta": delta })) {
+                    crate::keysound_keys::select_matching_notes(self, &selected_pairs);
+                }
+            }
             Ask::Delete(indices) => {
                 let Some(track) = track.filter(|_| !indices.is_empty()) else { return };
                 let next = ks::selection_after_delete(self.selected, &indices);
@@ -433,6 +581,64 @@ impl Roll {
                 }
             }
             Ask::Preview(pitch, velocity) => self.preview(app, pitch, velocity),
+            Ask::SidebarPress(pitch) => {
+                if let Some(prev) = self.sidebar_mouse_pitch.take()
+                    && prev != pitch
+                {
+                    self.release_live_source(app, HoldSource::SidebarKey(prev));
+                }
+                self.sidebar_mouse_pitch = Some(pitch);
+                self.press_live_note(app, HoldSource::SidebarKey(pitch), pitch, self.typing.velocity);
+            }
+            Ask::SidebarRelease => {
+                if let Some(prev) = self.sidebar_mouse_pitch.take() {
+                    self.release_live_source(app, HoldSource::SidebarKey(prev));
+                }
+            }
+            Ask::SelectPitch { pitch, additive } => {
+                let matching: Vec<(usize, u8)> = self.notes().iter().filter(|n| n.pitch == pitch).map(|n| (n.index, n.velocity)).collect();
+                if !additive {
+                    self.clear_selection();
+                    for &(idx, _) in &matching {
+                        self.selected_notes.insert(idx);
+                    }
+                    self.selected = self.selected_notes.iter().next().copied();
+                } else {
+                    let all_already = !matching.is_empty() && matching.iter().all(|(idx, _)| self.is_selected(*idx));
+                    for &(idx, _) in &matching {
+                        if all_already {
+                            self.selected_notes.remove(&idx);
+                            if self.selected == Some(idx) {
+                                self.selected = None;
+                            }
+                        } else {
+                            self.selected_notes.insert(idx);
+                        }
+                    }
+                    self.selected = self.selected.or_else(|| self.selected_notes.iter().next().copied());
+                }
+                if app.preferences().audition
+                    && let Some(&(_, vel)) = matching.first()
+                {
+                    self.preview(app, pitch, vel);
+                }
+            }
+            Ask::SelectLaterPitch { pitch, from_ms, additive } => {
+                let matching: Vec<(usize, u8)> =
+                    self.notes().iter().filter(|n| n.pitch == pitch && n.start_ms >= from_ms - 0.5).map(|n| (n.index, n.velocity)).collect();
+                if !additive {
+                    self.clear_selection();
+                }
+                for &(idx, _) in &matching {
+                    self.selected_notes.insert(idx);
+                }
+                self.selected = self.selected_notes.iter().next().copied();
+                if app.preferences().audition
+                    && let Some(&(_, vel)) = matching.first()
+                {
+                    self.preview(app, pitch, vel);
+                }
+            }
             Ask::SelectTrack(id) => {
                 if self.send(app, json!({ "kind": "select_track", "trackId": id })) {
                     self.clear_selection();
@@ -466,8 +672,9 @@ pub struct Frame<'a> {
     pub marks: &'a [crate::grid::Mark],
     pub objects: &'a [f64],
     pub snap: &'a SnapScene,
+    pub playhead_ms: f64,
     pub draw_key: Option<&'a str>,
-    pub tool: dawsu_editor::tools::ToolKind,
+    pub roll_tool: crate::tools::KeysoundTool,
     pub audition: bool,
 }
 
@@ -500,7 +707,7 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     let track = roll.summary.as_ref().and_then(Summary::active).cloned();
     let landing = interaction::handle_input(ui, roll, frame, view, &axis, &pitches, max, &notes, hovered, &mut asks);
     let painter = ui.painter_at(area.union(frame.side));
-    paint::paint_roll(ui, &painter, roll, frame, view, &axis, &pitches, &notes, track.as_ref(), landing);
+    paint::paint_roll(ui, &painter, roll, frame, view, &axis, &pitches, &notes, track.as_ref(), landing, hovered);
 
     crate::roll_tracks::show_side(ui, roll, frame, &axis, &mut asks);
     if frame.lower.height() > 0.0 {
@@ -538,7 +745,7 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
             ramp.curve = ks::ramp_bend(ramp.curve, f64::from(turn));
         }
     }
-    let draw_tool = frame.tool == dawsu_editor::tools::ToolKind::Draw;
+    let draw_tool = frame.roll_tool == crate::tools::KeysoundTool::Draw;
     let vh_suppressed = m.shift || draw_tool;
     if right_down && (roll.ramp.is_some() || roll.velocity.is_some() || roll.vel_paint.is_some()) {
         (roll.ramp, roll.velocity, roll.vel_paint) = (None, None, None);
@@ -927,7 +1134,8 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
     let (_, disabled) = ks::generate_footer(0, any_notes, roll.generating);
     roll.checks.update(app, summary.revision);
     let checks_banner = chord_check::banner("", roll.checks.rows.len());
-    let mut generate = false;
+    let mut export_to_hitsounds = false;
+    let mut generate_diff = false;
 
     let top_rect = ui.available_rect_before_wrap();
     ui.painter().hline(top_rect.left()..=top_rect.right(), top_rect.top() + 0.5, Stroke::new(1.0, p.border));
@@ -958,10 +1166,10 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         let more_r = Rect::from_min_max(Pos2::new(go_r.right(), cta_r.top()), cta_r.max);
         let go_sense = if disabled { egui::Sense::hover() } else { egui::Sense::click() };
         let go_resp = ui.interact(go_r, ui.scope_id().with("ks-gen-go"), go_sense);
-        go_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "Generate [Keysounds]"));
+        go_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "Export to Hitsounds"));
         let more_resp = ui.interact(more_r, ui.scope_id().with("ks-gen-more"), go_sense);
-        more_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "More Generate options"));
-        let more_resp = more_resp.on_hover_text("More Generate options");
+        more_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !disabled, "More Export options"));
+        let more_resp = more_resp.on_hover_text("More Export options");
 
         let gold = Color32::from_rgb(0xef, 0xc1, 0x6a);
         let gold_hover = Color32::from_rgb(0xf5, 0xce, 0x82);
@@ -985,19 +1193,23 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         let ink = if disabled { p.disabled } else { Color32::BLACK };
 
         ui.painter().rect_filled(go_r, egui::CornerRadius { nw: 5, ne: 0, sw: 5, se: 0 }, go_fill);
-        ui.painter().text(go_r.center(), Align2::CENTER_CENTER, "Generate [Keysounds]", crate::theme::semibold(12.0), ink);
+        ui.painter().text(go_r.center(), Align2::CENTER_CENTER, "Export to Hitsounds", crate::theme::semibold(12.0), ink);
         ui.painter().rect_filled(more_r, egui::CornerRadius { nw: 0, ne: 5, sw: 0, se: 5 }, more_fill);
         ui.painter().vline(more_r.left() + 0.5, more_r.top()..=more_r.bottom(), Stroke::new(1.0, Color32::from_black_alpha(89)));
         ui.painter().text(more_r.center(), Align2::CENTER_CENTER, "▾", crate::theme::semibold(12.0), ink);
 
         if !disabled && go_resp.clicked() {
-            generate = true;
+            export_to_hitsounds = true;
         }
         if !disabled {
             egui::Popup::menu(&more_resp).show(|ui| {
                 ui.set_min_width(180.0);
+                if ui.button("Export to Hitsounds").clicked() {
+                    export_to_hitsounds = true;
+                    ui.close();
+                }
                 if ui.button("Generate [Keysounds]").clicked() {
-                    generate = true;
+                    generate_diff = true;
                     ui.close();
                 }
                 if ui.button("Bounce & Deduplicate…").clicked() {
@@ -1008,14 +1220,11 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         }
     });
 
-    if generate && !roll.generating {
-        match app.spawn_keysounds_bounce(json!({ "kind": "generate_keysounds" }), false) {
-            Ok(()) => {
-                roll.generating = true;
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-            }
-            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
-        }
+    if export_to_hitsounds {
+        roll.spawn_hitsound_export(ui, app);
+    }
+    if generate_diff {
+        roll.spawn_generate_diff(ui, app);
     }
 }
 

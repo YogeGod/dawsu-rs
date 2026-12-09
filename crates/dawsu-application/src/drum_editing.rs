@@ -322,13 +322,13 @@ impl ToolTarget for DrumRowTarget<'_> {
         if lanes.is_empty() {
             return None;
         }
-        let volume = self.composer.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
         let existing = nearest_moment(self.composer.hitsounds(), at.ms(), 5.0);
         if let Some(id) = existing
             && let Some(occupied) = lanes.iter().find(|l| self.composer.hitsounds().moments()[id.0].has_hit(l))
         {
             return Some(HitKey { moment: id.0, lane: occupied.clone() });
         }
+        let volume = self.composer.effective_insert_volume(existing);
         let chosen = choose_member_lane(self.composer.hitsounds(), self.file, at.ms(), lanes, None);
         let mut moment = 0;
         let _ = self.composer.history.edit(true, |h| {
@@ -548,7 +548,7 @@ pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, membe
     if to_place.is_empty() {
         return 0;
     }
-    let volume = composer.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+    let (inherit, fallback) = (composer.inherit_moment_volume, composer.insert_volume);
     let mut placed = 0usize;
     composer.history.begin("Paint draw stroke");
     let _ = composer.history.edit(true, |h| {
@@ -560,6 +560,7 @@ pub(crate) fn paint_hits_on_group(composer: &mut Composer, file: &OsuFile, membe
                 continue;
             }
             let lane = choose_member_lane(h, file, at.ms(), &members, None);
+            let volume = Composer::resolve_insert_volume(h, existing, inherit, fallback);
             let id = existing.unwrap_or_else(|| h.add_moment(*at, volume));
             h.add_hit_with_volume(id, lane, volume);
             placed += 1;
@@ -599,11 +600,13 @@ pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, mem
         }
     }
     let target = if composer.snap_mode == SnapMode::Objects { SongTime::from_ms(ms) } else { composer.snap(SongTime::from_ms(ms)) };
-    let volume = composer.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+    let (inherit, fallback) = (composer.inherit_moment_volume, composer.insert_volume);
     let mut audition_lane = None;
     composer.history.begin("Add step hit");
     let _ = composer.history.edit(true, |h| {
-        let id = nearest_moment(h, target.ms(), 4.0).or_else(|| nearest_moment(h, ms, 4.0)).unwrap_or_else(|| h.add_moment(target, volume));
+        let existing = nearest_moment(h, target.ms(), 4.0).or_else(|| nearest_moment(h, ms, 4.0));
+        let volume = Composer::resolve_insert_volume(h, existing, inherit, fallback);
+        let id = existing.unwrap_or_else(|| h.add_moment(target, volume));
         let lane = choose_member_lane(h, file, h.moments()[id.0].time().ms(), &members, None);
         h.add_hit_with_volume(id, lane.clone(), volume);
         audition_lane = Some(lane);

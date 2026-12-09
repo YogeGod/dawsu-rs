@@ -175,6 +175,13 @@ fn resolve_in(sample: &LegacySample, folder: &FolderIndex) -> Sample {
     resolve_with(sample, |name| folder.find(name))
 }
 
+/// Returns true when the standard `(set, role)` at custom sample `index` resolves to the
+/// player's skin rather than any beatmap file in `folder`.
+pub(crate) fn standard_plays_skin(folder: &FolderIndex, set: SampleSet, role: Hitsound, index: i32) -> bool {
+    let sample = LegacySample::legacy(sound_word(Sound::Hit(role)), Some(set_word(set)), 100, false, index, false);
+    beatmap_file(&sample, |name| folder.find(name)).is_none()
+}
+
 fn resolve_with<'a>(sample: &LegacySample, find: impl Fn(&str) -> Option<&'a str>) -> Sample {
     let plays = beatmap_file(sample, find).map(Plays::BeatmapFile).unwrap_or_else(|| Plays::Skin { lookup_names: sample.legacy_lookup_names(false) });
     Sample { lazer: sample.clone(), lookup_names: sample.lookup_names(), plays, played_volume: played_volume(sample.volume) }

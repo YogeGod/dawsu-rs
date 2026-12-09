@@ -42,6 +42,7 @@ pub(super) fn paint_roll(
     notes: &[Note],
     track: Option<&ks::Track>,
     landing: Option<(f64, f64, u8)>,
+    hovered: bool,
 ) {
     let p = &crate::theme::palette();
     let area = frame.area;
@@ -125,9 +126,9 @@ pub(super) fn paint_roll(
         });
     }
 
-    // 5. Active track's notes (selected/dragged last); live preview for single or multi-note drag.
+    // 5. Active track's notes (selected/dragged last); live preview for single or multi-note drag/velocity.
     let shown = |note: &Note| -> Note {
-        if let Some(Drag::Note { anchor, moves, resize_payload, .. }) = &roll.drag {
+        if let Some(Drag::Note { anchor, copy: false, moves, resize_payload, .. }) = &roll.drag {
             if let Some(payload) = resize_payload
                 && *anchor == note.index
                 && let Some(end) = payload["endMs"].as_f64()
@@ -143,6 +144,13 @@ pub(super) fn paint_roll(
                 moved.pitch = new_pitch;
                 return moved;
             }
+        }
+        if let Some(Drag::Velocity { notes: targets, delta, .. }) = &roll.drag
+            && targets.iter().any(|&(idx, _)| idx == note.index)
+        {
+            let mut adj = note.clone();
+            adj.velocity = (i32::from(note.velocity) + *delta).clamp(1, 127) as u8;
+            return adj;
         }
         note.clone()
     };
@@ -188,6 +196,66 @@ pub(super) fn paint_roll(
         if erasing.contains(&note.index) {
             area_painter.rect_filled(b, 0.0, p.error.gamma_multiply(0.55));
             area_painter.rect_stroke(b, 0.0, Stroke::new(1.0, p.error), egui::StrokeKind::Inside);
+        }
+    }
+
+    // 5b. Ctrl+Alt copy-drag ghosts and Ctrl+Shift velocity delta readout.
+    if let Some(Drag::Note { copy: true, moves, .. }) = &roll.drag {
+        for &(idx, start_ms, pitch) in moves {
+            if let Some(orig) = notes.iter().find(|n| n.index == idx) {
+                let ghost = Note { start_ms, end_ms: start_ms + (orig.end_ms - orig.start_ms), pitch, velocity: orig.velocity, ..Note::default() };
+                if let Some(b) = rect_of(&ghost) {
+                    area_painter.rect_filled(b, 0.0, p.accent.gamma_multiply(0.45));
+                    area_painter.rect_stroke(b, 0.0, Stroke::new(1.0, Color32::WHITE), egui::StrokeKind::Inside);
+                }
+            }
+        }
+    }
+    if let Some(Drag::Velocity { anchor, delta, .. }) = &roll.drag
+        && let Some(orig) = notes.iter().find(|n| n.index == *anchor)
+        && let Some(b) = rect_of(orig)
+    {
+        let next_v = (i32::from(orig.velocity) + *delta).clamp(1, 127);
+        let txt = if *delta >= 0 { format!("vel {next_v} (+{delta})") } else { format!("vel {next_v} ({delta})") };
+        area_painter.text(Pos2::new(b.left(), (b.top() - 4.0).max(area.top() + 10.0)), Align2::LEFT_BOTTOM, txt, FontId::proportional(10.0), Color32::WHITE);
+    }
+
+    // 5c. Active growing Tap Recording preview bars while holding keys during playback.
+    for (start_ms, end_ms, pitch, velocity) in roll.active_tap_notes(frame.playhead_ms) {
+        let tap_note = Note { start_ms, end_ms, pitch, velocity, ..Note::default() };
+        if let Some(b) = rect_of(&tap_note) {
+            area_painter.rect_filled(b, 0.0, p.accent.gamma_multiply(0.75));
+            area_painter.rect_stroke(b, 0.0, Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Inside);
+            if roll.row_height >= 11.0 && b.width() >= 22.0 {
+                area_painter.text(Pos2::new(b.left() + 3.0, b.center().y), Align2::LEFT_CENTER, ks::pitch_name(pitch), FontId::proportional(9.0), p.accent_ink);
+            }
+        }
+    }
+
+    // 5d. Scissor cut guide line (+ Alt repeated split lines).
+    if hovered
+        && frame.roll_tool == crate::tools::KeysoundTool::Split
+        && let Some(q) = ui.input(|i| i.pointer.hover_pos())
+        && area.contains(q)
+    {
+        let (x, y) = (f64::from(q.x - area.left()), f64::from(q.y));
+        let raw_ms = ks::point_at(x, y, view, axis).0;
+        let cut_ms = frame.snap.nearest(raw_ms).round().max(0.0);
+        let cx = x_of(cut_ms).round() + 0.5;
+        if (area.left()..=area.right()).contains(&cx) {
+            area_painter.vline(cx, area.top()..=area.bottom(), Stroke::new(1.5, p.warning));
+        }
+        if ui.input(|i| i.modifiers.alt)
+            && let Some((idx, _)) = ks::hit_test(notes, x, y, view, axis)
+            && let Some(clicked) = notes.iter().find(|n| n.index == idx)
+        {
+            let step_ms = (cut_ms - clicked.start_ms).round().max(ks::NOTE_FLOOR_MS);
+            for repeat_ms in ks::repeated_split_cuts(clicked.start_ms, clicked.end_ms, step_ms) {
+                let rx = x_of(repeat_ms).round() + 0.5;
+                if (area.left()..=area.right()).contains(&rx) {
+                    area_painter.vline(rx, area.top()..=area.bottom(), Stroke::new(1.0, p.warning.gamma_multiply(0.55)));
+                }
+            }
         }
     }
 

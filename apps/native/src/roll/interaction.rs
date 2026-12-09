@@ -124,11 +124,8 @@ pub(super) fn handle_input(
     let shift = mods.shift;
     let alt = mods.alt;
     let local = |q: Pos2| (f64::from(q.x - area.left()), f64::from(q.y));
-    let tool = match frame.tool {
-        dawsu_editor::tools::ToolKind::Draw => "draw",
-        dawsu_editor::tools::ToolKind::Erase => "erase",
-        _ => "select",
-    };
+    let eff_tool = crate::timeline_ux::keysound_effective_tool(frame.roll_tool, alt && !ctrl && !shift);
+    let scissor_step_from = |clicked: &Note, cut_ms: f64| -> f64 { (cut_ms - clicked.start_ms).round().max(ks::NOTE_FLOOR_MS) };
 
     let mut landing = None;
     if let (Some(q), Some(track_id)) = (pos, roll.track_id()) {
@@ -141,14 +138,24 @@ pub(super) fn handle_input(
             (start, length, pitch)
         };
 
-        // Double-click on empty roll (add) or on an existing note (delete) in Select tool.
+        // Cubase double-click on existing note selects & previews (Shift extends later same pitch);
+        // double-click on empty roll still places a note in Select tool.
         let mut handled_double = false;
-        if on_roll && double && tool == "select" && !alt && !ctrl && !shift {
+        if on_roll && double && eff_tool == crate::tools::KeysoundTool::Select && !alt && !ctrl {
             if let Some((index, _)) = hit {
                 roll.drag = None;
-                asks.push(Ask::Delete(vec![index]));
+                if let Some(n) = notes.iter().find(|n| n.index == index) {
+                    if shift {
+                        asks.push(Ask::SelectLaterPitch { pitch: n.pitch, from_ms: n.start_ms, additive: false });
+                    } else {
+                        roll.set_single_selection(Some(index));
+                        if frame.audition {
+                            asks.push(Ask::Preview(n.pitch, n.velocity));
+                        }
+                    }
+                }
                 handled_double = true;
-            } else {
+            } else if !shift {
                 roll.drag = None;
                 let (start, length, pitch) = placed();
                 asks.push(Ask::Add { start, length, pitch });
@@ -160,11 +167,42 @@ pub(super) fn handle_input(
             let initial: Vec<usize> = hit.map(|h| vec![h.0]).unwrap_or_default();
             roll.drag = Some(Drag::Erase { indices: initial, last: (x, y), right_button: true, start_pos: q });
         } else if !handled_double && on_roll && primary_pressed && roll.drag.is_none() {
-            if tool == "erase" {
+            if eff_tool == crate::tools::KeysoundTool::Erase {
                 roll.drag = Some(Drag::Erase { indices: hit.map(|h| vec![h.0]).unwrap_or_default(), last: (x, y), right_button: false, start_pos: q });
+            } else if eff_tool == crate::tools::KeysoundTool::Split {
+                let raw_ms = ks::point_at(x, y, view, axis).0;
+                let cut_ms = frame.snap.nearest(raw_ms).round().max(0.0);
+                if let Some((index, _)) = hit {
+                    let note_indices =
+                        if roll.is_selected(index) && !roll.selected_note_indices().is_empty() { roll.selected_note_indices() } else { vec![index] };
+                    let repeated_step_ms = if alt { notes.iter().find(|n| n.index == index).map(|n| scissor_step_from(n, cut_ms)) } else { None };
+                    asks.push(Ask::SplitAt { track_id, note_indices, cut_ms, repeated_step_ms });
+                } else {
+                    let crossing: Vec<usize> = roll
+                        .selected_note_indices()
+                        .into_iter()
+                        .filter(|&idx| {
+                            notes
+                                .iter()
+                                .find(|n| n.index == idx)
+                                .is_some_and(|n| cut_ms > n.start_ms + ks::NOTE_FLOOR_MS - 1e-6 && cut_ms < n.end_ms - ks::NOTE_FLOOR_MS + 1e-6)
+                        })
+                        .collect();
+                    if !crossing.is_empty() {
+                        asks.push(Ask::SplitAt { track_id, note_indices: crossing, cut_ms, repeated_step_ms: None });
+                    }
+                }
             } else if let Some((index, edge)) = hit {
                 let clicked_note = notes.iter().find(|n| n.index == index);
-                if ctrl {
+                if ctrl && shift {
+                    let multi_preserved = roll.is_selected(index) && roll.selected_note_indices().len() > 1;
+                    if !multi_preserved {
+                        roll.set_single_selection(Some(index));
+                    }
+                    let target_notes: Vec<(usize, u8)> =
+                        roll.selected_note_indices().into_iter().filter_map(|idx| notes.iter().find(|n| n.index == idx).map(|n| (idx, n.velocity))).collect();
+                    roll.drag = Some(Drag::Velocity { anchor: index, notes: target_notes, y0: q.y, delta: 0 });
+                } else if ctrl && !alt {
                     roll.toggle_selection(index);
                     if frame.audition
                         && roll.is_selected(index)
@@ -194,6 +232,7 @@ pub(super) fn handle_input(
                         }
                     }
                 } else {
+                    let copy = ctrl && alt;
                     let multi_preserved = roll.is_selected(index) && roll.selected_note_indices().len() > 1;
                     if multi_preserved {
                         roll.selected = Some(index);
@@ -201,7 +240,7 @@ pub(super) fn handle_input(
                         roll.set_single_selection(Some(index));
                     }
                     let indices = roll.selected_note_indices();
-                    let can_resize = edge && indices.len() == 1;
+                    let can_resize = !copy && edge && indices.len() == 1;
                     let pitch = clicked_note.map_or(60, |n| n.pitch);
                     if frame.audition
                         && let Some(n) = clicked_note
@@ -212,15 +251,16 @@ pub(super) fn handle_input(
                         anchor: index,
                         indices,
                         resize: can_resize,
+                        copy,
                         x0: q.x,
                         y0: q.y,
                         moves: Vec::new(),
                         resize_payload: None,
                         last_preview_pitch: pitch,
-                        collapse_on_click: multi_preserved,
+                        collapse_on_click: !copy && multi_preserved,
                     });
                 }
-            } else if tool == "draw" || alt {
+            } else if eff_tool == crate::tools::KeysoundTool::Draw {
                 let (start, length, pitch) = placed();
                 roll.drag = Some(Drag::Draw { start, length, pitch, x0: q.x, end: start + length, dragged: false });
             } else {
@@ -246,7 +286,10 @@ pub(super) fn handle_input(
                 *dragged |= (q.x - *x0).abs() >= 2.0;
                 *end = frame.snap.draw_end(*start, *length, ks::point_at(x, y, view, axis).0, *dragged);
             }
-            Some(Drag::Note { anchor, indices, resize, x0, y0, moves, resize_payload, last_preview_pitch, .. }) => {
+            Some(Drag::Velocity { y0, delta, .. }) => {
+                *delta = f64::from(*y0 - q.y).div_euclid(1.5).round() as i32;
+            }
+            Some(Drag::Note { anchor, indices, resize, copy, x0, y0, moves, resize_payload, last_preview_pitch, .. }) => {
                 let (dx, dy) = (q.x - *x0, q.y - *y0);
                 if dx.abs() < 2.0 && dy.abs() < 2.0 {
                     moves.clear();
@@ -259,7 +302,8 @@ pub(super) fn handle_input(
                 } else {
                     *resize_payload = None;
                     *moves = compute_multi_moves(*anchor, indices, notes, f64::from(dx), f64::from(dy), pitches, view, axis, frame.snap);
-                    if let Some(&(_, _, new_pitch)) = moves.iter().find(|&&(idx, _, _)| idx == *anchor)
+                    if !*copy
+                        && let Some(&(_, _, new_pitch)) = moves.iter().find(|&&(idx, _, _)| idx == *anchor)
                         && new_pitch != *last_preview_pitch
                     {
                         *last_preview_pitch = new_pitch;
@@ -287,7 +331,7 @@ pub(super) fn handle_input(
                 }
             }
             None => {
-                if on_roll && hit.is_none() && (tool == "draw" || (tool == "select" && alt)) {
+                if on_roll && hit.is_none() && eff_tool == crate::tools::KeysoundTool::Draw {
                     let (start, length, pitch) = placed();
                     landing = Some((start, start + length, pitch));
                 }
@@ -310,10 +354,35 @@ pub(super) fn handle_input(
                     }
                 }
                 Drag::Draw { start, pitch, end, .. } => asks.push(Ask::Add { start, length: end - start, pitch }),
-                Drag::Note { anchor, moves, resize_payload, collapse_on_click, .. } => {
+                Drag::Velocity { notes: targets, delta, .. } => {
+                    if delta != 0 {
+                        let note_indices: Vec<usize> = targets.into_iter().map(|(idx, _)| idx).collect();
+                        asks.push(Ask::AdjustVelocities { track_id, note_indices, delta });
+                    }
+                }
+                Drag::Note { anchor, copy, moves, resize_payload, collapse_on_click, .. } => {
                     if let Some(payload) = resize_payload {
                         let note = notes.iter().find(|n| n.index == anchor);
                         asks.push(Ask::Moved { payload, from_pitch: note.map_or(0, |n| n.pitch), velocity: note.map_or(100, |n| n.velocity) });
+                    } else if copy && !moves.is_empty() {
+                        let mut copied_json = Vec::with_capacity(moves.len());
+                        let mut select = Vec::with_capacity(moves.len());
+                        for &(idx, start_ms, pitch) in &moves {
+                            if let Some(orig) = notes.iter().find(|n| n.index == idx) {
+                                let dur = (orig.end_ms - orig.start_ms).max(ks::NOTE_FLOOR_MS);
+                                copied_json.push(serde_json::json!({
+                                    "startMs": start_ms,
+                                    "endMs": (start_ms + dur).round(),
+                                    "pitch": pitch,
+                                    "velocity": orig.velocity,
+                                    "color": orig.color,
+                                }));
+                                select.push((start_ms, pitch));
+                            }
+                        }
+                        if !copied_json.is_empty() {
+                            asks.push(Ask::CopyMany { track_id, notes: copied_json, select });
+                        }
                     } else if !moves.is_empty() {
                         asks.push(Ask::MovedMany { track_id, moves });
                     } else if collapse_on_click {
@@ -335,24 +404,28 @@ pub(super) fn handle_input(
         }
 
         // Cursor icon + tool badge.
-        let roll_base = match tool {
-            "draw" => dawsu_editor::tools::ToolKind::Draw,
-            "erase" => dawsu_editor::tools::ToolKind::Erase,
-            _ => dawsu_editor::tools::ToolKind::Select,
-        };
-        let eff = crate::timeline_ux::effective_tool(roll_base, alt && roll_base == dawsu_editor::tools::ToolKind::Select);
-        let cursor = if eff == dawsu_editor::tools::ToolKind::Draw {
-            egui::CursorIcon::None
-        } else if eff == dawsu_editor::tools::ToolKind::Erase || landing.is_some() {
-            egui::CursorIcon::Crosshair
-        } else if let Some((_, edge)) = hit {
-            if edge { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grab }
+        let cursor = if matches!(roll.drag, Some(Drag::Velocity { .. })) {
+            egui::CursorIcon::ResizeVertical
+        } else if eff_tool == crate::tools::KeysoundTool::Select {
+            if landing.is_some() {
+                egui::CursorIcon::Crosshair
+            } else if let Some((_, edge)) = hit {
+                if edge { egui::CursorIcon::ResizeHorizontal } else { egui::CursorIcon::Grab }
+            } else {
+                crate::timeline_ux::keysound_tool_cursor_icon(eff_tool)
+            }
         } else {
-            egui::CursorIcon::Default
+            crate::timeline_ux::keysound_tool_cursor_icon(eff_tool)
         };
         if on_roll {
             ui.ctx().set_cursor_icon(cursor);
-            crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), q, eff, alt && roll_base == dawsu_editor::tools::ToolKind::Select, p);
+            crate::timeline_ux::paint_keysound_tool_cursor_badge(
+                ui.ctx(),
+                q,
+                eff_tool,
+                alt && !ctrl && !shift && frame.roll_tool == crate::tools::KeysoundTool::Select,
+                p,
+            );
         }
     } else if !any_down {
         roll.drag = None;

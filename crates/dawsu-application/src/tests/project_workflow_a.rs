@@ -210,7 +210,10 @@ fn hs_save_merges_per_role_on_a_circle_and_on_a_slider_head_through_a_green_line
     let mut diagnostics = Vec::new();
     let plan = prepare(&scratch, &document, &hits, Some(&project), &mut diagnostics).unwrap();
     let names: Vec<_> = plan.mix_files.staged.iter().map(|mix| mix.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+    #[cfg(feature = "bundle-osu-defaults")]
     assert_eq!(names, ["normal-hitnormal2.wav", "drum-hitfinish2.wav", "normal-hitnormal5.wav", "drum-hitfinish5.wav"]);
+    #[cfg(not(feature = "bundle-osu-defaults"))]
+    assert_eq!(names, ["normal-hitnormal2.wav", "drum-hitfinish2.wav", "drum-hitfinish5.wav"]);
     assert!((plan.mix_files.staged[0].clip().samples[0] - 0.25).abs() < 0.0001);
     assert!((plan.mix_files.staged[1].clip().samples[0] - (0.125 + 0.5 * 0.5)).abs() < 0.0001);
     let text = String::from_utf8(plan.out.to_bytes()).unwrap();

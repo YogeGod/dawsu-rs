@@ -83,7 +83,7 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
     let compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
     let right_w = workspace_preset::right_group_width(preset, RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
-    let gap = if compact { 4.0 } else { 6.0 };
+    let gap = if compact { if *ctx.keys_mode { 2.0 } else { 4.0 } } else { 6.0 };
     let row_rect = ui.max_rect();
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
 
@@ -140,12 +140,24 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
                             color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact);
                             ui.add_space(gap);
                         }
-                        if tools::show_compact(ui, ctx.app, ctx.scene, *ctx.keys_mode, ctx.snap_group, ctx.lanes, ctx.lane_options, ctx.follow, compact, vis) {
+                        if tools::show_compact(
+                            ui,
+                            ctx.app,
+                            ctx.scene,
+                            *ctx.keys_mode,
+                            &mut ctx.roll.tool,
+                            ctx.snap_group,
+                            ctx.lanes,
+                            ctx.lane_options,
+                            ctx.follow,
+                            compact,
+                            vis,
+                        ) {
                             ask.lanes_changed = true;
                         }
                         if *ctx.keys_mode {
                             ui.add_space(gap);
-                            keysounds_toggles_well(ui, ctx.roll, compact);
+                            keysounds_toggles_well(ui, ctx.app, ctx.roll, compact);
                         }
                     });
                 });
@@ -242,7 +254,7 @@ fn zone_switches_well(ui: &mut egui::Ui, app: &mut Application, mixer_active: bo
     toggle_mixer
 }
 
-fn keysounds_toggles_well(ui: &mut egui::Ui, roll: &mut roll::Roll, compact: bool) {
+fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut roll::Roll, compact: bool) {
     chrome::well(ui, 32.0, |ui| {
         let ghosts = chrome::pill_compact(
             ui,
@@ -264,8 +276,7 @@ fn keysounds_toggles_well(ui: &mut egui::Ui, roll: &mut roll::Roll, compact: boo
             compact,
         );
         if typing.on_hover_text(typing_tip).clicked() {
-            roll.typing.enabled = !roll.typing.enabled;
-            roll.held.clear();
+            roll.toggle_typing(app);
         }
     });
 }

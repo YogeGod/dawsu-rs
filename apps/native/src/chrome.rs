@@ -151,7 +151,8 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
     let gap = if p.icon.is_some() && galley.is_some() { 6.0 } else { 0.0 };
     let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
     let pad = if galley.is_some() { if p.font <= 12.0 { 9.0 } else { 12.0 } } else { (p.height - icon_w) / 2.0 };
-    let size = if compact { vec2(28.0, p.height) } else { vec2(pad * 2.0 + icon_w + gap + text_w, p.height) };
+    let compact_w = if p.icon_size <= 13.0 { 25.0 } else { 28.0 };
+    let size = if compact { vec2(compact_w, p.height) } else { vec2(pad * 2.0 + icon_w + gap + text_w, p.height) };
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let fill = if p.on {
         pal.selected

@@ -147,6 +147,9 @@ pub struct Preferences {
     /// Workspace toolbar density preset (`Focus` or `Studio`; existing installs default to `Studio`).
     #[serde(default = "WorkspacePreset::studio")]
     pub workspace_preset: WorkspacePreset,
+    /// Bottom volume controller lane mode (`false` = per-note bars, `true` = continuous volume line).
+    #[serde(default)]
+    pub volume_lane_line_mode: bool,
 }
 
 /// A keysound VST3 instrument remembered across maps and restarts.
@@ -277,6 +280,7 @@ impl Default for Preferences {
             drum_sound_defaults: Default::default(),
             show_set_merges: false,
             workspace_preset: WorkspacePreset::Studio,
+            volume_lane_line_mode: false,
         }
     }
 }

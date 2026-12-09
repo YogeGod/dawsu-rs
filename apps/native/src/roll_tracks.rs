@@ -27,23 +27,54 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
     let painter = ui.painter_at(frame.side);
     painter.rect_filled(frame.side, 0.0, p.panel);
     let (first, last) = ks::visible_rows(axis);
+    let (primary_down, primary_pressed, pointer_pos, modifiers) =
+        ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_pressed(), i.pointer.interact_pos().or_else(|| i.pointer.hover_pos()), i.modifiers));
+    let ctrl = modifiers.ctrl || modifiers.command;
+    let mut active_sidebar_pitch = None;
     for row in first..=last.max(0) as usize {
         let Some(&pitch) = axis.pitches.get(row) else { break };
         let y = keys.top() + row as f32 * roll.row_height() - axis.scroll_y as f32;
         let key = Rect::from_min_size(Pos2::new(keys.left(), y), egui::vec2(KEYS_W, roll.row_height() - 1.0));
-        painter.rect_filled(key, 1.0, if ks::is_black_key(pitch) { Color32::from_gray(30) } else { Color32::from_gray(200) });
+        let held = roll.is_pitch_held(pitch);
+        let fill = if held {
+            p.accent
+        } else if ks::is_black_key(pitch) {
+            Color32::from_gray(30)
+        } else {
+            Color32::from_gray(200)
+        };
+        painter.rect_filled(key, 1.0, fill);
         if pitch % 12 == 0 {
             painter.text(
                 Pos2::new(key.right() - 3.0, key.center().y),
                 Align2::RIGHT_CENTER,
                 ks::pitch_name(pitch),
                 FontId::proportional(9.0),
-                Color32::from_gray(40),
+                if held { Color32::WHITE } else { Color32::from_gray(40) },
             );
         }
-        if ui.interact(key, ui.scope_id().with(("ks-key", pitch)), egui::Sense::click()).on_hover_text(format!("Play {}", ks::pitch_name(pitch))).clicked() {
-            asks.push(Ask::Preview(pitch, 100));
+        let key_resp = ui
+            .interact(key, ui.scope_id().with(("ks-key", pitch)), egui::Sense::click_and_drag())
+            .on_hover_text(format!("Play {} (Ctrl+click selects all notes of pitch)", ks::pitch_name(pitch)));
+        if ctrl && key_resp.clicked() {
+            asks.push(Ask::SelectPitch { pitch, additive: modifiers.shift });
+        } else if !ctrl
+            && (key_resp.is_pointer_button_down_on()
+                || (primary_pressed && key_resp.hovered())
+                || (primary_down && roll.sidebar_mouse_pitch.is_some() && pointer_pos.is_some_and(|pt| key.contains(pt))))
+        {
+            active_sidebar_pitch = Some(pitch);
         }
+    }
+    if let Some(pitch) = active_sidebar_pitch {
+        if roll.sidebar_mouse_pitch != Some(pitch) {
+            asks.push(Ask::SidebarPress(pitch));
+        }
+        if !primary_down {
+            asks.push(Ask::SidebarRelease);
+        }
+    } else if roll.sidebar_mouse_pitch.is_some() && (!primary_down || ctrl || pointer_pos.is_none_or(|pt| !keys.contains(pt))) {
+        asks.push(Ask::SidebarRelease);
     }
     painter.vline(keys.left() - 0.5, frame.side.top()..=frame.side.bottom(), Stroke::new(1.0, p.canvas));
     let Some(summary) = &roll.summary else { return };

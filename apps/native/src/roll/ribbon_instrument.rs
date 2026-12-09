@@ -138,7 +138,6 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
     let loaded_vst3 = track.as_ref().is_some_and(|t| t.has_vst3);
     let full_name = clean_instrument_name(track.as_ref());
     let mut asks = Vec::new();
-    let mut generate = false;
 
     crate::chrome::well(ui, 32.0, |ui| {
         let p = crate::theme::palette();
@@ -221,11 +220,19 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 ui.close();
             }
             if ui
+                .add_enabled(any_notes && !roll.generating, egui::Button::new("Export to Hitsounds"))
+                .on_disabled_hover_text("Add notes on a keysound track first.")
+                .clicked()
+            {
+                roll.spawn_hitsound_export(ui, app);
+                ui.close();
+            }
+            if ui
                 .add_enabled(any_notes && !roll.generating, egui::Button::new("Generate [Keysounds]"))
                 .on_disabled_hover_text("Add notes on a keysound track first.")
                 .clicked()
             {
-                generate = true;
+                roll.spawn_generate_diff(ui, app);
                 ui.close();
             }
             ui.separator();
@@ -251,14 +258,5 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
 
     for ask in asks {
         roll.run(app, ask);
-    }
-    if generate && !roll.generating {
-        match app.spawn_keysounds_bounce(json!({ "kind": "generate_keysounds" }), false) {
-            Ok(()) => {
-                roll.generating = true;
-                ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
-            }
-            Err(error) => crate::toasts::show(crate::toasts::Input { tone: "error", title: "Generate [Keysounds]".into(), body: error, ..Default::default() }),
-        }
     }
 }

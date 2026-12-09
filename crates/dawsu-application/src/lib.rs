@@ -37,6 +37,9 @@ mod gain_recovery;
 mod generate_receipt;
 pub mod guide;
 mod keysound_color;
+mod keysound_edit;
+mod keysound_export;
+mod keysound_live;
 mod keysound_ops;
 mod keysound_session;
 pub(crate) mod keysound_vst;
@@ -78,6 +81,7 @@ mod tests;
 pub mod verdict;
 pub mod view;
 mod view_token;
+mod volume_line;
 pub mod vst3;
 pub use app_drum_vst::DrumVstBounceOutcome;
 #[cfg(test)]
@@ -507,6 +511,7 @@ pub struct Application {
     pub(crate) keysounds_playback: bool,
     /// Synth clips for live Keysounds cues, kept between `sync_audio` calls.
     pub(crate) keysound_cue_clips: std::sync::Mutex<keysound_ops::CueClipCache>,
+    pub(crate) keysound_live: keysound_live::KeysoundLiveHandle,
     pub(crate) keysound_vst: keysound_vst::KeysoundVstRackHandle,
     pub bounce_cancel: bounce_plan::BounceCancelToken,
     pub vst3: vst3::Vst3Manager,
@@ -524,6 +529,7 @@ pub struct Application {
     pub(crate) listen_owner: media_preview::ListenOwner,
     pub(crate) media_preview: media_preview::MediaPreviewState,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
+    editor_volume_line: Option<(u64, u64, VolumeEnvelope)>,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
 }
@@ -738,6 +744,7 @@ impl Application {
             keysound_history: keysound_session::KeysoundUndoHistory::default(),
             keysounds_playback: false,
             keysound_cue_clips: Default::default(),
+            keysound_live: Default::default(),
             keysound_vst: Default::default(),
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
@@ -756,6 +763,7 @@ impl Application {
             listen_owner: media_preview::ListenOwner::None,
             media_preview: Default::default(),
             sample_editor: Default::default(),
+            editor_volume_line: None,
             #[cfg(test)]
             drum_vst_restore_hold: None,
         }

@@ -568,3 +568,113 @@ fn the_map_chip_reads_the_title_and_version_from_the_osu_metadata() {
     assert_eq!(d.map_title(), "");
     assert_eq!(d.version(), "");
 }
+
+#[test]
+fn hitsounding_with_only_default_sounds_on_low_volume_and_index1_map_saves_zero_wav_files() {
+    let scratch = Scratch::new("application-save-defaults-no-wav");
+    // Real beatmap scenario: sampleIndex=1 on timing points, volumes 60% and 80%, zero custom WAVs.
+    let (root, path) = mapset(&scratch, "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n", "0,500,4,1,1,60,1,0\r\n2000,-100,4,1,1,80,0,0", &[]);
+    let mut d = Document::read(&path).unwrap();
+    let soft_clap = std_lane(SampleSet::Soft, Hitsound::Clap, 0);
+    let drum_whistle = std_lane(SampleSet::Drum, Hitsound::Whistle, 0);
+    let soft_clap_row = d.composer.lanes.iter().position(|lane| *lane == soft_clap).expect("soft clap lane");
+    let drum_whistle_row = d.composer.lanes.iter().position(|lane| *lane == drum_whistle).expect("drum whistle lane");
+
+    assert_eq!(d.composer.paint_hits_on_lane(soft_clap_row, 1000.0, 1000.0), 1);
+    assert!(d.composer.toggle_step_hit(drum_whistle_row, 2000.0));
+
+    let report = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(file_names(&root), ["test.osu"], "default hitsounds only must never export WAV copies");
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let reopened = Document::read(&path).unwrap();
+    let m0 = &reopened.composer.hitsounds().moments()[0];
+    let m1 = &reopened.composer.hitsounds().moments()[1];
+    assert_eq!(m0.volume(), 60, "circle 1 keeps native 60% volume:\n{text}");
+    assert_eq!(m1.volume(), 80, "circle 2 keeps native 80% volume:\n{text}");
+    assert!(m0.hits().any(|h| matches!(h, SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), .. })));
+    assert!(m1.hits().any(|h| matches!(h, SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Whistle), .. })));
+}
+
+#[test]
+fn save_never_writes_unmodified_default_sound_copies_on_role_mix() {
+    let scratch = Scratch::new("application-save-no-default-copies");
+    // 1000 ms has custom normal-hitnormal3.wav + default soft-hitclap (IndexesDiffer);
+    // 2000 ms has default normal-hitnormal + default soft-hitclap + default drum-hitwhistle (AdditionsDiffer).
+    let (root, path) =
+        mapset(&scratch, "256,192,1000,1,0,1:0:3:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n", "0,500,4,1,0,80,1,0", &[("normal-hitnormal3.wav", &[8192])]);
+    let mut d = Document::read(&path).unwrap();
+    set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Normal, Hitsound::Normal, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80)]);
+    set_hits(
+        &mut d,
+        2000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
+        ],
+    );
+    let report = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    let after = file_names(&root);
+    // Only the custom hitnormal mix `normal-hitnormal2.wav` should be written; zero default copies!
+    assert_eq!(after, ["normal-hitnormal2.wav", "normal-hitnormal3.wav", "test.osu"], "unexpected files exported: {after:?}");
+}
+
+#[test]
+fn restore_project_hits_preserves_inherit_moment_volume_so_default_hits_save_zero_wav_files() {
+    use dawsu_application::Application;
+    use std::time::{Duration, Instant};
+
+    let scratch = Scratch::new("application-reopen-project-inherit-vol");
+    let (root, path) = mapset(&scratch, "256,192,1000,1,0,0:0:0:0:\r\n", "0,500,4,1,1,70,1,0", &[]);
+
+    let wait_app = |app: &mut Application| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.is_busy() {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.error().is_none(), "{:?}", app.error());
+    };
+
+    let soft_clap = std_lane(SampleSet::Soft, Hitsound::Clap, 0);
+
+    // Save a project containing an unanchored/loose hit at 3000 ms (forces restore_project_hits on reopen).
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.request_open(path.clone());
+    wait_app(&mut app);
+    assert!(app.document().unwrap().composer.inherit_moment_volume);
+    let soft_clap_row = app.document().unwrap().composer.lanes.iter().position(|lane| *lane == soft_clap).expect("soft clap lane");
+    app.toggle_step_hit(soft_clap_row, 3000.0);
+    app.save();
+    wait_app(&mut app);
+    if app.save_problem_review() {
+        app.answer_save_review(true);
+        wait_app(&mut app);
+    }
+
+    // Reopen through a fresh Application so restore_project_hits runs.
+    let mut reopened = Application::headless_with_projects(scratch.path("data"));
+    reopened.request_open(path);
+    wait_app(&mut reopened);
+    assert!(reopened.document().unwrap().composer.inherit_moment_volume, "restore_project_hits must preserve inherit_moment_volume");
+
+    // Toggle a default Soft Clap onto the existing 70% circle at 1000 ms -> inherits 70% and saves zero WAVs.
+    let reopened_row = reopened.document().unwrap().composer.lanes.iter().position(|lane| *lane == soft_clap).expect("soft clap lane");
+    reopened.toggle_step_hit(reopened_row, 1000.0);
+    let hitsounds = reopened.document().unwrap().composer.hitsounds();
+    let moment_1000 = hitsounds.moments().iter().find(|m| (m.time().ms() - 1000.0).abs() <= 1.0).unwrap();
+    assert_eq!(moment_1000.hit_volume(&soft_clap), 70);
+    assert!(!moment_1000.has_hit_volume_overrides());
+    reopened.save();
+    wait_app(&mut reopened);
+    if reopened.save_problem_review() {
+        reopened.answer_save_review(true);
+        wait_app(&mut reopened);
+    }
+    assert_eq!(file_names(&root), ["test.osu"], "unexpected WAV exported after project reopen: {:?}", file_names(&root));
+}

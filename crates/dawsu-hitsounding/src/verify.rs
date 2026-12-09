@@ -3,7 +3,7 @@
 //! hitsound state before any bytes are committed to disk.
 
 use crate::decompile::{Decompiled, decompile};
-use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody};
+use crate::model::{Hitsounds, LaneSource, Moment, ObjectId, Place, SliderBody};
 use crate::rules::saved_volume;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 use dawsu_osu_format::OsuFile;
@@ -135,6 +135,23 @@ pub fn verify_envelope_preserved(pre: &Hitsounds, post: &Hitsounds) -> Result<()
     compare_hitsounds(pre, post, true)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum ComparableSample {
+    SkinStandard { set: SampleSet, sound: Sound },
+    Exact(SampleIdentity),
+}
+
+fn comparable_hits(hits: &Hitsounds, m: &Moment) -> BTreeSet<ComparableSample> {
+    m.hits()
+        .map(|s| match s {
+            SampleIdentity::Standard { set, sound, index } if index.get() <= 1 && hits.lane(s).is_some_and(|l| matches!(l.source, LaneSource::Skin)) => {
+                ComparableSample::SkinStandard { set: *set, sound: *sound }
+            }
+            _ => ComparableSample::Exact(s.clone()),
+        })
+        .collect()
+}
+
 fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_volume: bool) -> Result<(), VerificationMismatch> {
     let body_volume_overrides: HashMap<ObjectId, i32> =
         expected.bodies().iter().filter(|b| b.volume_changed()).map(|b| (b.object(), saved_volume(b.volume()))).collect();
@@ -163,7 +180,7 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
         }
         let exp_hits: BTreeSet<&SampleIdentity> = exp.hits().collect();
         let act_hits: BTreeSet<&SampleIdentity> = act.hits().collect();
-        if exp_hits != act_hits {
+        if comparable_hits(expected, exp) != comparable_hits(actual, act) {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.time().ms()),
                 detail: format!("expected samples [{}], but re-reading produced [{}]", format_samples(&exp_hits), format_samples(&act_hits),),

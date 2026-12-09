@@ -365,9 +365,18 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     }
 }
 
-/// Bounce & Deduplicate Keysounds (from Generate's ▾ in the Keysounds Inspector).
+/// Destination mode inside `Bounce & Deduplicate Keysounds`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportDestination {
+    #[default]
+    Hitsounds,
+    KeysoundsDiff,
+}
+
+/// Bounce & Deduplicate Keysounds (from Export's ▾ in the Keysounds Inspector).
 pub struct KeyBounce {
     pub open: bool,
+    pub destination: ExportDestination,
     velocity_buckets: u32,
     duration_ms: u32,
     flatten: bool,
@@ -394,13 +403,15 @@ enum Target {
     IsOpen,
 }
 
-/// The settings a keysound preview was rendered with: velocity buckets, duration step, flatten, format.
-type KeySettings = (u32, u32, bool, &'static str);
+/// The settings a keysound preview was rendered with: destination, velocity buckets, duration step,
+/// flatten, format.
+type KeySettings = (ExportDestination, u32, u32, bool, &'static str);
 
 impl Default for KeyBounce {
     fn default() -> Self {
         KeyBounce {
             open: false,
+            destination: ExportDestination::Hitsounds,
             velocity_buckets: 4,
             duration_ms: 50,
             flatten: true,
@@ -437,11 +448,24 @@ impl KeyBounce {
         self.job = Some((Job::Render, false));
     }
     fn settings(&self) -> KeySettings {
-        (self.velocity_buckets, self.duration_ms, self.flatten, self.format)
+        (self.destination, self.velocity_buckets, self.duration_ms, self.flatten, self.format)
     }
     fn options(&self, kind: &str) -> Value {
         json!({ "kind": kind, "velocityBuckets": self.velocity_buckets, "durationBucketMs": self.duration_ms, "flattenChords": self.flatten, "format": self.format })
     }
+}
+
+/// Toast + status summary after exporting Keysounds directly to the Hitsounds tab.
+pub fn tell_exported_hitsounds(app: &mut Application, exported: &Value) {
+    let files = exported["fileCount"].as_u64().unwrap_or(0);
+    let hits = exported["hitCount"].as_u64().unwrap_or(0);
+    let body = format!(
+        "Added {files} singular {} ({hits} {}) to the Hitsounds tab.",
+        if files == 1 { "file" } else { "files" },
+        if hits == 1 { "hit" } else { "hits" }
+    );
+    crate::toasts::show(crate::toasts::Input { tone: "success", title: "Exported to Hitsounds".into(), body: body.clone(), ..Default::default() });
+    app.set_status(body);
 }
 
 /// `generateToast`'s words, for the status line.
@@ -464,8 +488,14 @@ pub fn generated_text(generated: &Value) -> Option<String> {
     Some(format!("[Keysounds] generated: wrote {file} with {notes}{}", if unsynced > 0 { format!(" ({unsynced} not on an object).") } else { ".".into() }))
 }
 
-fn keys_error_title(job: Job) -> &'static str {
-    if job == Job::Render { "Render preview" } else { "Commit to [Keysounds]" }
+fn keys_error_title(job: Job, destination: ExportDestination) -> &'static str {
+    if job == Job::Render {
+        "Render preview"
+    } else if destination == ExportDestination::Hitsounds {
+        "Export to Hitsounds"
+    } else {
+        "Commit to [Keysounds]"
+    }
 }
 
 pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate::roll::Roll, state: &mut KeyBounce) {
@@ -474,7 +504,12 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     }
     match state.job {
         Some((job, false)) => {
-            let kind = if job == Job::Render { "preview_bounce" } else { "generate_keysounds" };
+            let kind = match (job, state.destination) {
+                (Job::Render, ExportDestination::Hitsounds) => "preview_singular_bounce",
+                (Job::Commit, ExportDestination::Hitsounds) => "export_keysounds_to_hitsounds",
+                (Job::Render, ExportDestination::KeysoundsDiff) => "preview_bounce",
+                (Job::Commit, ExportDestination::KeysoundsDiff) => "generate_keysounds",
+            };
             match app.spawn_keysounds_bounce(state.options(kind), job == Job::Render) {
                 Ok(()) => {
                     state.job = Some((job, true));
@@ -486,7 +521,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                         state.preview = None;
                         state.previewed = None;
                     }
-                    tell_bounce_error(keys_error_title(job), error, false);
+                    tell_bounce_error(keys_error_title(job, state.destination), error, false);
                 }
             }
         }
@@ -503,7 +538,11 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                                 state.last_target = Some(target);
                             }
                         } else {
-                            tell_generated(app, &answer["generated"]);
+                            if answer["exportedHitsounds"].is_object() {
+                                tell_exported_hitsounds(app, &answer["exportedHitsounds"]);
+                            } else {
+                                tell_generated(app, &answer["generated"]);
+                            }
                             state.open = false;
                         }
                         roll.take_answer(answer);
@@ -517,7 +556,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                             state.preview = None;
                             state.previewed = None;
                         }
-                        tell_bounce_error(keys_error_title(job), error, cancelled);
+                        tell_bounce_error(keys_error_title(job, state.destination), error, cancelled);
                     }
                 }
             } else {
@@ -535,7 +574,9 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     let target = keysounds_target(&preview).or_else(|| state.last_target.clone());
     let mut audition = Vec::new();
     let mut open = true;
-    let mut spec = crate::chrome::ModalSpec::new("bounce-keys", "Bounce & Deduplicate Keysounds", 620.0);
+    let is_hitsounds = state.destination == ExportDestination::Hitsounds;
+    let modal_title = if is_hitsounds { "Export Keysounds to Hitsounds" } else { "Bounce & Deduplicate Keysounds" };
+    let mut spec = crate::chrome::ModalSpec::new("bounce-keys", modal_title, 620.0);
     spec.radius = 12;
     spec.backdrop_alpha = 166;
     spec.close_on_escape = !busy;
@@ -543,8 +584,19 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     spec.show_close = !busy;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            let counts =
-                format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64));
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Destination");
+                    ui.selectable_value(&mut state.destination, ExportDestination::Hitsounds, "Hitsounds tab (singular files)");
+                    ui.selectable_value(&mut state.destination, ExportDestination::KeysoundsDiff, "[Keysounds] difficulty");
+                });
+            });
+            ui.add_space(4.0);
+            let counts = if is_hitsounds {
+                format!("{} placed notes → {} singular audio files staged into Hitsounds", source as i64, samples.len())
+            } else {
+                format!("{} MIDI notes → {} unique samples ({}% deduplicated)", source as i64, samples.len(), dedup_percent(source, samples.len() as f64))
+            };
             // After a setting changes these numbers are the old preview's: say so and dim them.
             if stale {
                 ui.label(RichText::new(format!("{counts} (last preview)")).color(crate::theme::palette().muted));
@@ -552,7 +604,7 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                 ui.label(counts);
             }
             ui.columns(2, |cols| {
-                cols[0].add_enabled_ui(!busy, |ui| {
+                cols[0].add_enabled_ui(!busy && !is_hitsounds, |ui| {
                     ui.horizontal(|ui| {
                         ui.label("Velocity buckets");
                         ui.add(egui::DragValue::new(&mut state.velocity_buckets).range(1..=16));
@@ -564,18 +616,29 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
                 });
                 format_choice(&mut cols[1], "bounce-keys-format", &mut state.format, !busy);
             });
-            let flat_label = format!("Flatten chords (uniform gain {})", target_dbfs(state.format));
+            let flat_label = if is_hitsounds {
+                format!("Normalize singular files ({})", target_dbfs(state.format))
+            } else {
+                format!("Flatten chords (uniform gain {})", target_dbfs(state.format))
+            };
             crate::chrome::switch_row(ui, &mut state.flatten, &flat_label, !busy);
             if stale {
                 stale_note(ui);
             }
-            // The file Commit writes, named in every state (a new file, one it replaces, or the open one).
+            // The file Commit writes, named in every state (or Hitsounds staging note).
             let warning = crate::theme::palette().warning;
-            let note = match &target {
-                Some((name, Target::New)) => Some((format!("Writes {name} (a new file)."), crate::theme::palette().muted)),
-                Some((name, Target::Replaces)) => Some((format!("{name} already exists: Commit replaces it (the old file is backed up)."), warning)),
-                Some((name, Target::IsOpen)) => Some((format!("{name} is the open difficulty: open another difficulty to commit."), warning)),
-                None => None,
+            let note = if is_hitsounds {
+                Some((
+                    "Stages each placed note as a singular sample lane + hit in Hitsounds (writes on Ctrl+S Save).".to_string(),
+                    crate::theme::palette().muted,
+                ))
+            } else {
+                match &target {
+                    Some((name, Target::New)) => Some((format!("Writes {name} (a new file)."), crate::theme::palette().muted)),
+                    Some((name, Target::Replaces)) => Some((format!("{name} already exists: Commit replaces it (the old file is backed up)."), warning)),
+                    Some((name, Target::IsOpen)) => Some((format!("{name} is the open difficulty: open another difficulty to commit."), warning)),
+                    None => None,
+                }
             };
             if let Some((text, colour)) = note {
                 ui.label(RichText::new(text).small().color(colour));
@@ -590,14 +653,20 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
         let mut close_now = false;
         m.footer(|ui| {
             let n = samples.len();
-            let label = format!("Commit {n} {} to [Keysounds] →", if n == 1 { "Keysound" } else { "Keysounds" });
-            let is_open = matches!(target, Some((_, Target::IsOpen)));
+            let (label, is_open, hover) = if is_hitsounds {
+                let lbl = format!("Export {n} {} to Hitsounds →", if n == 1 { "sample" } else { "samples" });
+                (lbl, false, Some("Stages singular audio files directly into the Hitsounds tab".to_string()))
+            } else {
+                let lbl = format!("Commit {n} {} to [Keysounds] →", if n == 1 { "Keysound" } else { "Keysounds" });
+                let open_conflict = matches!(target, Some((_, Target::IsOpen)));
+                let tip = target.as_ref().map(|(name, target)| match target {
+                    Target::New => format!("Writes {name}"),
+                    Target::Replaces => format!("Replaces {name}"),
+                    Target::IsOpen => format!("Commit is blocked: {name} is the open difficulty. Open another difficulty to commit."),
+                });
+                (lbl, open_conflict, tip)
+            };
             let can_commit = n > 0 && state.previewed == Some(state.settings()) && !is_open;
-            let hover = target.as_ref().map(|(name, target)| match target {
-                Target::New => format!("Writes {name}"),
-                Target::Replaces => format!("Replaces {name}"),
-                Target::IsOpen => format!("Commit is blocked: {name} is the open difficulty. Open another difficulty to commit."),
-            });
             match footer(ui, app, busy, &mut state.cancelling, &label, can_commit, hover.as_deref()) {
                 Some(Ask::Render) => state.job = Some((Job::Render, false)),
                 Some(Ask::Commit) => state.job = Some((Job::Commit, false)),
@@ -671,6 +740,7 @@ mod tests {
     /// Renders the Keysounds dialog's preview for real (so its `targetFile` is the application's),
     /// then puts two samples into it, as a finished Render preview of four notes has.
     fn put_keys_preview(harness: &mut Harness<'static, Native>) {
+        harness.state_mut().key_bounce.destination = ExportDestination::KeysoundsDiff;
         harness.state_mut().key_bounce.show();
         crate::smoke_tests::step_until(harness, std::time::Duration::from_secs(20), |n| n.key_bounce.job.is_none());
         let state = &mut harness.state_mut().key_bounce;
@@ -723,6 +793,7 @@ mod tests {
     fn kittest_keys_finished_preview_stands_for_its_settings() {
         let scratch = Scratch::new("bounce-keys-real-preview");
         let mut harness = harness_with_keysounds_diff(&scratch);
+        harness.state_mut().key_bounce.destination = ExportDestination::KeysoundsDiff;
         harness.state_mut().key_bounce.show();
         crate::smoke_tests::step_until(&mut harness, std::time::Duration::from_secs(20), |n| n.key_bounce.job.is_none());
         let state = &harness.state().key_bounce;

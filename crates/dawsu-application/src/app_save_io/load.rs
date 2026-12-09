@@ -442,8 +442,12 @@ pub(crate) fn restore_project_hits(composer: &mut Composer, saved: &[project::Pr
         hits.add_hit_with_volume(*moment, lane, volume);
     }
     let tempo = std::mem::take(&mut composer.tempo);
+    let inherit_moment_volume = composer.inherit_moment_volume;
+    let insert_volume = composer.insert_volume;
     *composer = Composer::new(hits);
     composer.tempo = tempo;
+    composer.inherit_moment_volume = inherit_moment_volume;
+    composer.insert_volume = insert_volume;
     Ok(())
 }
 

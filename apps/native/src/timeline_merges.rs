@@ -420,7 +420,7 @@ SliderTickRate:1
         harness.run_steps(2);
         assert!((harness.state().app.position_ms() - 2000.0).abs() < 1.0);
 
-        harness.get_by_label("Drum additions (Soft Clap + Drum Finish)    00:01.000").click();
+        harness.get_by_label("Soft additions (Soft Clap + Drum Finish)    00:01.000").click();
         harness.run_steps(2);
         assert!((harness.state().app.position_ms() - 1000.0).abs() < 1.0);
 

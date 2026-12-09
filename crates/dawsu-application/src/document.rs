@@ -131,7 +131,7 @@ impl Document {
             .collect();
         let hs_difficulties = difficulties.iter().filter(|p| crate::desktop_services::is_osu_hs_diff(p)).cloned().collect();
         let written = h.clone();
-        let mut composer = Composer::new(h);
+        let mut composer = Composer::new(h).with_inherit_moment_volume();
         composer.tempo = TempoMap::new(sections);
         let bookmarks = bookmarks::import(&read.file);
         Ok(Self {
@@ -511,6 +511,7 @@ pub(crate) fn prepare_save(
         0
     };
     let written = effective.clone();
+    mix_files.staged.retain(|mix| !crate::default_copies::is_held(mix));
     // The pending files the written difficulty plays go into the mapset with its mixes; the
     // project keeps the others the drawn hits still play.
     let mix_names: Vec<String> = mix_files.staged.iter().filter_map(|mix| mix.path.file_name()?.to_str().map(str::to_owned)).collect();

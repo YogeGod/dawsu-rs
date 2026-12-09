@@ -178,7 +178,7 @@ fn file_name(mix: &StagedMix) -> String {
 }
 
 /// A marked file Export would write (files already on disk with the same bytes are not written).
-fn is_held(mix: &StagedMix) -> bool {
+pub(crate) fn is_held(mix: &StagedMix) -> bool {
     mix.default_copy.is_some() && !mix.is_reused()
 }
 

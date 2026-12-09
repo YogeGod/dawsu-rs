@@ -52,6 +52,7 @@ pub(crate) fn is_track_audible(doc: &KeysoundDocument, track_id: u64) -> bool {
 pub(crate) fn on_document_changed(app: &mut Application, stop_voices: bool) {
     if stop_voices {
         app.async_jobs.keysounds_preview_rx = None;
+        app.live_keysound_all_notes_off();
         if let Some(audio) = app.audio.as_ref() {
             audio.stop_auditions();
         }

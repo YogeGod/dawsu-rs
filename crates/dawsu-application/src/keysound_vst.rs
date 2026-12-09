@@ -30,6 +30,15 @@ pub struct KeysoundMidiCue {
     pub velocity: u8,
 }
 
+/// Live SPSC preview command sent from the UI/MIDI thread to one VST3 slot on the audio thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LivePreviewCmd {
+    NoteOn { pitch: u8, velocity: u8 },
+    NoteOff { pitch: u8 },
+    Timed { pitch: u8, velocity: u8, dur_ms: u32 },
+    AllNotesOff,
+}
+
 #[derive(Debug)]
 struct KeysoundTrackControl {
     #[allow(dead_code)]
@@ -37,13 +46,15 @@ struct KeysoundTrackControl {
     audible: Arc<AtomicBool>,
     channel: Arc<AtomicU8>,
     schedule: Arc<RwLock<Vec<KeysoundMidiCue>>>,
-    preview_tx: Mutex<SpscProducer<(u8, u8, u32), PREVIEW_RING_CAPACITY>>,
+    preview_tx: Mutex<SpscProducer<LivePreviewCmd, PREVIEW_RING_CAPACITY>>,
 }
 
 struct SlotPlaybackState {
     events: Vec<ShmEvent>,
     /// `(midi_pitch, frames_remaining_until_note_off)` — polyphonic, up to 128 pitches.
     active_releases: Vec<(u8, usize)>,
+    /// Pitches currently held via live `NoteOn` (waiting for explicit `NoteOff`).
+    held_notes: [bool; 128],
     midi_state: MidiStateTracker,
     was_audible: bool,
     was_playback_active: bool,
@@ -57,6 +68,7 @@ impl SlotPlaybackState {
         Self {
             events: Vec::with_capacity(MAX_EVENTS),
             active_releases: Vec::with_capacity(MAX_ACTIVE_RELEASES),
+            held_notes: [false; 128],
             midi_state: MidiStateTracker::new(),
             was_audible: audible,
             was_playback_active: false,
@@ -80,13 +92,52 @@ impl SlotPlaybackState {
         let velocity = velocity.clamp(1, 127);
         let note_off = 0x80 | ch;
         let note_on = 0x90 | ch;
+        self.held_notes[usize::from(pitch)] = false;
         if let Some(existing) = self.active_releases.iter_mut().find(|(p, _)| *p == pitch) {
             existing.1 = offset + release_frames;
             self.push_event(offset, note_off, pitch, 0);
-        } else if self.active_releases.len() < self.active_releases.capacity() {
-            self.active_releases.push((pitch, offset + release_frames));
+        } else {
+            if self.midi_state.is_note_active(ch, pitch) {
+                self.push_event(offset, note_off, pitch, 0);
+            }
+            if self.active_releases.len() < self.active_releases.capacity() {
+                self.active_releases.push((pitch, offset + release_frames));
+            }
         }
         self.push_event(offset, note_on, pitch, velocity);
+    }
+
+    fn handle_live_cmd(&mut self, ch: u8, cmd: LivePreviewCmd, rate: f64) {
+        match cmd {
+            LivePreviewCmd::NoteOn { pitch, velocity } => {
+                let p = pitch & 0x7F;
+                let vel = velocity.clamp(1, 127);
+                self.active_releases.retain(|(rp, _)| *rp != p);
+                if self.held_notes[usize::from(p)] || self.midi_state.is_note_active(ch, p) {
+                    self.push_event(0, 0x80 | ch, p, 0);
+                }
+                self.held_notes[usize::from(p)] = true;
+                self.push_event(0, 0x90 | ch, p, vel);
+            }
+            LivePreviewCmd::NoteOff { pitch } => {
+                let p = pitch & 0x7F;
+                let active = self.held_notes[usize::from(p)] || self.active_releases.iter().any(|(rp, _)| *rp == p) || self.midi_state.is_note_active(ch, p);
+                self.held_notes[usize::from(p)] = false;
+                self.active_releases.retain(|(rp, _)| *rp != p);
+                if active {
+                    self.push_event(0, 0x80 | ch, p, 0);
+                }
+            }
+            LivePreviewCmd::Timed { pitch, velocity, dur_ms } => {
+                let release_frames = ((f64::from(dur_ms.clamp(20, 4000)) * rate / 1000.0).round() as usize).max(1);
+                self.trigger_note(0, ch, pitch, velocity, release_frames);
+            }
+            LivePreviewCmd::AllNotesOff => {
+                self.held_notes.fill(false);
+                self.active_releases.clear();
+                self.midi_state.flush_channel(ch, 0, &mut self.events, MAX_EVENTS);
+            }
+        }
     }
 }
 
@@ -97,7 +148,7 @@ pub struct KeysoundVstTrackSlot {
     audible: Arc<AtomicBool>,
     channel: Arc<AtomicU8>,
     schedule: Arc<RwLock<Vec<KeysoundMidiCue>>>,
-    preview_rx: SpscConsumer<(u8, u8, u32), PREVIEW_RING_CAPACITY>,
+    preview_rx: SpscConsumer<LivePreviewCmd, PREVIEW_RING_CAPACITY>,
     state: SlotPlaybackState,
 }
 
@@ -108,7 +159,7 @@ impl KeysoundVstTrackSlot {
         audible: Arc<AtomicBool>,
         channel: Arc<AtomicU8>,
         schedule: Arc<RwLock<Vec<KeysoundMidiCue>>>,
-        preview_rx: SpscConsumer<(u8, u8, u32), PREVIEW_RING_CAPACITY>,
+        preview_rx: SpscConsumer<LivePreviewCmd, PREVIEW_RING_CAPACITY>,
     ) -> Self {
         let initially_audible = audible.load(Ordering::Relaxed);
         Self { track_id, processor, audible, channel, schedule, preview_rx, state: SlotPlaybackState::new(initially_audible) }
@@ -143,6 +194,7 @@ impl KeysoundVstTrackSlot {
                 }
             }
             self.state.active_releases.clear();
+            self.state.held_notes.fill(false);
             self.state.needs_reset = false;
             self.state.was_playback_active = false;
             self.state.last_block_end_ms = None;
@@ -161,6 +213,7 @@ impl KeysoundVstTrackSlot {
             }
             self.state.needs_reset = false;
             self.state.active_releases.clear();
+            self.state.held_notes.fill(false);
             self.state.last_block_end_ms = None;
             self.state.midi_state.flush_channel(ch, 0, &mut self.state.events, MAX_EVENTS);
         }
@@ -180,10 +233,9 @@ impl KeysoundVstTrackSlot {
             }
         }
 
-        // Live preview / audition notes (work both while playing and while stopped).
-        while let Some((pitch, velocity, dur_ms)) = self.preview_rx.try_pop() {
-            let release_frames = ((f64::from(dur_ms.clamp(20, 4000)) * rate / 1000.0).round() as usize).max(1);
-            self.state.trigger_note(0, ch, pitch, velocity, release_frames);
+        // Live preview / sustained audition notes (work both while playing and while stopped).
+        while let Some(cmd) = self.preview_rx.try_pop() {
+            self.state.handle_live_cmd(ch, cmd, rate);
         }
 
         // Timeline playback cues inside `[window_start, window_end)`, shifted early by plug-in latency.
@@ -275,35 +327,10 @@ impl KeysoundVstRackSource {
             }
         }
     }
-}
-
-impl Drop for KeysoundVstRackSource {
-    fn drop(&mut self) {
-        // Off-thread drop (e.g. audio output device switch): hand remaining live slots back so
-        // they can be re-attached to the new `AudioEngine` without restarting VST3 sidecars.
-        self.drain_commands();
-        if !self.slots.is_empty()
-            && let Ok(mut bin) = self.reclaim.lock()
-        {
-            bin.extend(self.slots.drain(..));
-        }
-    }
-}
-
-impl LiveAudioSource for KeysoundVstRackSource {
-    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool) {
-        self.process_timeline_block(left, right, sample_rate, is_playing, 0.0, 1.0);
-    }
-
-    fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, position_ms: f64, speed: f64) {
+    pub(crate) fn mix_into_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, position_ms: f64, speed: f64) {
         self.drain_commands();
         let total = left.len().min(right.len());
-        if total == 0 {
-            return;
-        }
-        left[..total].fill(0.0);
-        right[..total].fill(0.0);
-        if self.slots.is_empty() {
+        if total == 0 || self.slots.is_empty() {
             return;
         }
         let playback_active = self.playback_active.load(Ordering::Relaxed);
@@ -330,6 +357,36 @@ impl LiveAudioSource for KeysoundVstRackSource {
             offset += chunk;
         }
     }
+}
+
+impl Drop for KeysoundVstRackSource {
+    fn drop(&mut self) {
+        // Off-thread drop (e.g. audio output device switch): hand remaining live slots back so
+        // they can be re-attached to the new `AudioEngine` without restarting VST3 sidecars.
+        self.drain_commands();
+        if !self.slots.is_empty()
+            && let Ok(mut bin) = self.reclaim.lock()
+        {
+            bin.extend(self.slots.drain(..));
+        }
+    }
+}
+
+impl LiveAudioSource for KeysoundVstRackSource {
+    fn process_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool) {
+        self.process_timeline_block(left, right, sample_rate, is_playing, 0.0, 1.0);
+    }
+
+    fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], sample_rate: u32, is_playing: bool, position_ms: f64, speed: f64) {
+        let total = left.len().min(right.len());
+        if total == 0 {
+            self.drain_commands();
+            return;
+        }
+        left[..total].fill(0.0);
+        right[..total].fill(0.0);
+        self.mix_into_timeline_block(left, right, sample_rate, is_playing, position_ms, speed);
+    }
 
     fn reset(&mut self) {
         for slot in &mut self.slots {
@@ -343,7 +400,7 @@ impl LiveAudioSource for KeysoundVstRackSource {
 pub(crate) struct KeysoundVstRackHandle {
     tracks: BTreeMap<u64, KeysoundTrackControl>,
     playback_active: Arc<AtomicBool>,
-    attached: bool,
+    pub(crate) attached: bool,
     cmd_tx: Option<Mutex<SpscProducer<KeysoundRackCmd, RACK_CMD_CAPACITY>>>,
     retire_rx: Option<Mutex<SpscConsumer<Box<KeysoundVstTrackSlot>, RACK_CMD_CAPACITY>>>,
     reclaim: Arc<Mutex<Vec<Box<KeysoundVstTrackSlot>>>>,
@@ -382,7 +439,11 @@ impl KeysoundVstRackHandle {
         count
     }
 
-    fn build_rack_source(&mut self, initial_slots: Vec<Box<KeysoundVstTrackSlot>>) -> KeysoundVstRackSource {
+    pub(crate) fn take_headless_slots(&mut self) -> Vec<Box<KeysoundVstTrackSlot>> {
+        if self.headless_slots.is_empty() { Vec::new() } else { std::mem::take(&mut self.headless_slots).into_values().collect() }
+    }
+
+    pub(crate) fn build_rack_source(&mut self, initial_slots: Vec<Box<KeysoundVstTrackSlot>>) -> KeysoundVstRackSource {
         let (cmd_tx, cmd_rx) = spsc_ring::<KeysoundRackCmd, RACK_CMD_CAPACITY>();
         let (retire_tx, retire_rx) = spsc_ring::<Box<KeysoundVstTrackSlot>, RACK_CMD_CAPACITY>();
         self.cmd_tx = Some(Mutex::new(cmd_tx));
@@ -407,7 +468,7 @@ impl KeysoundVstRackHandle {
         let audible_flag = Arc::new(AtomicBool::new(audible));
         let channel_flag = Arc::new(AtomicU8::new(channel & 0x0F));
         let schedule = Arc::new(RwLock::new(Vec::new()));
-        let (preview_tx, preview_rx) = spsc_ring::<(u8, u8, u32), PREVIEW_RING_CAPACITY>();
+        let (preview_tx, preview_rx) = spsc_ring::<LivePreviewCmd, PREVIEW_RING_CAPACITY>();
         let slot =
             Box::new(KeysoundVstTrackSlot::new(track_id, processor, Arc::clone(&audible_flag), Arc::clone(&channel_flag), Arc::clone(&schedule), preview_rx));
         self.tracks
@@ -439,17 +500,7 @@ impl Application {
 
     /// Attaches an arbitrary `DrumBlockProcessor` (real `ShmChannel` or mock in tests) for `track_id`.
     pub(crate) fn attach_keysound_vst_processor(&mut self, track_id: u64, instance_id: String, processor: Box<dyn DrumBlockProcessor>) {
-        if let Some(audio) = &self.audio
-            && !self.keysound_vst.attached
-        {
-            let pending: Vec<Box<KeysoundVstTrackSlot>> = if !self.keysound_vst.headless_slots.is_empty() {
-                std::mem::take(&mut self.keysound_vst.headless_slots).into_values().collect()
-            } else {
-                Vec::new()
-            };
-            let source = self.keysound_vst.build_rack_source(pending);
-            audio.set_keysounds_live_source(Some(Box::new(source)));
-        }
+        self.ensure_keysounds_live_source_attached();
         let channel = self.keysounds.document.tracks.iter().find(|t| t.id == track_id).map_or(0, |t| t.channel);
         let audible = crate::keysound_ops::is_track_audible(&self.keysounds.document, track_id);
         self.keysound_vst.attach_track_processor(track_id, instance_id, channel, audible, processor);
@@ -521,24 +572,19 @@ impl Application {
         self.keysound_vst.attached = false;
         self.keysound_vst.cmd_tx = None;
         self.keysound_vst.retire_rx = None;
+        self.keysound_live.attached = false;
         let mut slots: Vec<Box<KeysoundVstTrackSlot>> = Vec::new();
         if let Ok(mut bin) = self.keysound_vst.reclaim.lock() {
             slots.extend(bin.drain(..));
         }
         slots.extend(std::mem::take(&mut self.keysound_vst.headless_slots).into_values());
         // Keep only slots whose tracks are still registered.
-        slots.retain(|s| self.keysound_vst.tracks.contains_key(&s.track_id));
-        if slots.is_empty() {
-            return;
+        for slot in slots.into_iter().filter(|s| self.keysound_vst.tracks.contains_key(&s.track_id)) {
+            self.keysound_vst.headless_slots.insert(slot.track_id, slot);
         }
-        if let Some(audio) = &self.audio {
-            let source = self.keysound_vst.build_rack_source(slots);
-            audio.set_keysounds_live_source(Some(Box::new(source)));
+        if self.audio.is_some() && (!self.keysound_vst.headless_slots.is_empty() || !self.keysound_vst.tracks.is_empty()) {
+            self.ensure_keysounds_live_source_attached();
             self.sync_keysound_vst_schedules();
-        } else {
-            for slot in slots {
-                self.keysound_vst.headless_slots.insert(slot.track_id, slot);
-            }
         }
     }
 
@@ -585,8 +631,39 @@ impl Application {
         }
         let dur_ms = duration_ms.clamp(20.0, 4000.0).round() as u32;
         let mut tx = ctrl.preview_tx.lock().unwrap_or_else(|e| e.into_inner());
-        let _ = tx.try_push((pitch & 0x7F, velocity.clamp(1, 127), dur_ms));
+        let _ = tx.try_push(LivePreviewCmd::Timed { pitch: pitch & 0x7F, velocity: velocity.clamp(1, 127), dur_ms });
         true
+    }
+
+    /// Sends an indefinite sustained `NoteOn` to a track's live VST3 slot until `live_keysound_vst_note_off`.
+    pub(crate) fn live_keysound_vst_note_on(&self, track_id: u64, pitch: u8, velocity: u8) -> bool {
+        let Some(ctrl) = self.keysound_vst.tracks.get(&track_id) else {
+            return false;
+        };
+        if !ctrl.audible.load(Ordering::Relaxed) {
+            return true;
+        }
+        let mut tx = ctrl.preview_tx.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = tx.try_push(LivePreviewCmd::NoteOn { pitch: pitch & 0x7F, velocity: velocity.clamp(1, 127) });
+        true
+    }
+
+    /// Sends an explicit `NoteOff` to a track's live VST3 slot.
+    pub(crate) fn live_keysound_vst_note_off(&self, track_id: u64, pitch: u8) -> bool {
+        let Some(ctrl) = self.keysound_vst.tracks.get(&track_id) else {
+            return false;
+        };
+        let mut tx = ctrl.preview_tx.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = tx.try_push(LivePreviewCmd::NoteOff { pitch: pitch & 0x7F });
+        true
+    }
+
+    /// Flushes all held live notes on every live VST3 Keysounds track.
+    pub(crate) fn live_keysound_vst_all_notes_off(&self) {
+        for ctrl in self.keysound_vst.tracks.values() {
+            let mut tx = ctrl.preview_tx.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = tx.try_push(LivePreviewCmd::AllNotesOff);
+        }
     }
 }
 
@@ -664,7 +741,7 @@ mod tests {
         events.lock().unwrap().clear();
         {
             let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
-            tx.try_push((72, 110, 50)).unwrap();
+            tx.try_push(LivePreviewCmd::Timed { pitch: 72, velocity: 110, dur_ms: 50 }).unwrap();
         }
         source.process_timeline_block(&mut left, &mut right, sr, false, 0.0, 1.0);
         let preview_evs = events.lock().unwrap().clone();
@@ -677,6 +754,53 @@ mod tests {
         assert!(left.iter().all(|&s| s == 0.0));
         let flush_evs = events.lock().unwrap().clone();
         assert!(flush_evs.iter().flat_map(|(_, e)| e).any(|e| e.status == 0x80 && e.data1 == 72));
+    }
+
+    #[test]
+    fn live_vst3_held_note_sustains_beyond_four_seconds_and_releases_on_note_off() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let proc = RecordingProcessor { events: events.clone(), latency: 0, block_index: 0, out_gain: 0.25 };
+
+        let mut handle = KeysoundVstRackHandle::default();
+        let mut source = handle.build_rack_source(Vec::new());
+        handle.attach_track_processor(1, "vst3-1".into(), 0, true, Box::new(proc));
+
+        {
+            let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
+            tx.try_push(LivePreviewCmd::NoteOn { pitch: 64, velocity: 105 }).unwrap();
+        }
+        let mut left = vec![0.0_f32; 512];
+        let mut right = vec![0.0_f32; 512];
+        for _ in 0..470 {
+            source.process_timeline_block(&mut left, &mut right, 48_000, false, 0.0, 1.0);
+        }
+        {
+            let evs = events.lock().unwrap();
+            assert!(evs.iter().flat_map(|(_, e)| e).any(|e| e.status == 0x90 && e.data1 == 64 && e.data2 == 105));
+            assert!(!evs.iter().flat_map(|(_, e)| e).any(|e| e.status == 0x80 && e.data1 == 64), "held note must not auto-release");
+        }
+
+        // Retrigger sends NoteOff then NoteOn, then explicit NoteOff releases cleanly.
+        events.lock().unwrap().clear();
+        {
+            let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
+            tx.try_push(LivePreviewCmd::NoteOn { pitch: 64, velocity: 115 }).unwrap();
+        }
+        source.process_timeline_block(&mut left, &mut right, 48_000, false, 0.0, 1.0);
+        {
+            let evs: Vec<_> = events.lock().unwrap().iter().flat_map(|(_, e)| e.clone()).collect();
+            assert_eq!(evs.len(), 2);
+            assert_eq!((evs[0].status, evs[0].data1), (0x80, 64));
+            assert_eq!((evs[1].status, evs[1].data1, evs[1].data2), (0x90, 64, 115));
+        }
+
+        events.lock().unwrap().clear();
+        {
+            let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
+            tx.try_push(LivePreviewCmd::NoteOff { pitch: 64 }).unwrap();
+        }
+        source.process_timeline_block(&mut left, &mut right, 48_000, false, 0.0, 1.0);
+        assert!(events.lock().unwrap().iter().flat_map(|(_, e)| e).any(|e| e.status == 0x80 && e.data1 == 64));
     }
 
     #[test]

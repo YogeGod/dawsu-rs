@@ -402,7 +402,7 @@ pub struct SnapScene {
     pub moments: Vec<(f64, bool)>,
 }
 
-const NOTE_FLOOR_MS: f64 = 20.0;
+pub const NOTE_FLOOR_MS: f64 = 20.0;
 const FALLBACK_BEAT_MS: f64 = 500.0;
 
 fn whole_ms(ms: f64) -> f64 {
@@ -526,6 +526,24 @@ impl SnapScene {
         }
         click_end.max(self.nearest(ms))
     }
+
+    /// Active snapped step duration in ms at `ms`, or the floor duration when off.
+    pub fn step_ms(&self, ms: f64) -> f64 {
+        self.step_at(ms.max(0.0)).1
+    }
+}
+
+/// Computes split cut positions across `(start_ms, end_ms)` for Cubase Scissor `Alt+click`
+/// preview and cut-step calculation (`NOTE_FLOOR_MS` minimum segment spacing).
+pub fn repeated_split_cuts(start_ms: f64, end_ms: f64, step_ms: f64) -> Vec<f64> {
+    let step = step_ms.round().max(NOTE_FLOOR_MS);
+    let mut cuts = Vec::new();
+    let mut t = start_ms + step;
+    while t <= end_ms - NOTE_FLOOR_MS + 1e-6 && cuts.len() < 256 {
+        cuts.push(t.round());
+        t += step;
+    }
+    cuts
 }
 
 /// `noteDragPayload`: what a finished note drag sends (`move_note` or `resize_note`), or `None`

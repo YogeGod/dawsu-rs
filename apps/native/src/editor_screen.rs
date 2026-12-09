@@ -156,12 +156,7 @@ impl Native {
             }
             let prev_start_ms = self.view.start_ms;
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
-            let draw_key = if self.keys_mode {
-                let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
-                self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned())
-            } else {
-                None
-            };
+            let draw_key = self.keys_mode.then(|| "3".to_string());
             self.app.set_keysounds_playback(self.keys_mode);
             self.roll.object_lines = self.app.preferences().object_lines;
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
@@ -205,6 +200,10 @@ impl Native {
                     }
                     timeline::Action::CloseMixer => self.mixer.open = false,
                     timeline::Action::RampShape(shape) => self.app.set_ramp_shape(shape),
+                    timeline::Action::SetVolumeLaneLineMode(on) => self.app.set_volume_lane_line_mode(on),
+                    timeline::Action::ApplyVolumeLine(env) => {
+                        self.app.apply_editor_volume_line(env, "Volume line");
+                    }
                     timeline::Action::TimelineInteract => self.follow.suspend_if_playing(self.app.is_playing()),
                     timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
                     timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),

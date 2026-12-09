@@ -44,6 +44,18 @@ impl Sf2Zone {
     }
 }
 
+/// Resolved SoundFont 2 playback parameters for one sounding zone on `pitch` at `velocity`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sf2LiveZone {
+    pub sample_index: usize,
+    pub pitch_ratio: f64,
+    pub gain: f32,
+    pub pan: f32,
+    pub attack_sec: f32,
+    pub release_sec: f32,
+    pub loop_range: Option<(usize, usize)>,
+}
+
 /// One SoundFont 2 preset (`bank`:`program` + name + resolved sample zones).
 #[derive(Debug, Clone)]
 pub struct Sf2Preset {
@@ -253,20 +265,8 @@ impl Sf2Instrument {
             let Some(sh) = self.samples.get(item.zone.sample_index) else {
                 continue;
             };
-            if sh.end <= sh.start || sh.end > self.sample_pool.len() {
+            let Some((clip, live)) = self.resolve_zone(item.zone, sh, item.pitch, item.velocity) else {
                 continue;
-            }
-            let slice = &self.sample_pool[sh.start..sh.end];
-            let clip = SamplerClip { samples: slice.to_vec(), channels: 1, sample_rate: sh.sample_rate.max(8_000) };
-            let semitones = f64::from(item.pitch) - f64::from(item.zone.root_key) + (f64::from(item.zone.tune_cents) + f64::from(sh.pitch_correction)) / 100.0;
-            let pitch_ratio = 2.0_f64.powf(semitones / 12.0);
-            let vel_gain = (f32::from(item.velocity) / 127.0).powf(1.5);
-            let atten_gain = 10.0_f32.powf(-item.zone.attenuation_db / 20.0);
-            let gain = (vel_gain * atten_gain).clamp(0.0, 4.0);
-            let loop_range = if item.zone.loop_continuous && sh.end_loop > sh.start_loop && sh.start_loop >= sh.start && sh.end_loop <= sh.end {
-                Some((sh.start_loop - sh.start, sh.end_loop - sh.start))
-            } else {
-                None
             };
             mix_voice_into_stereo(
                 &mut out,
@@ -275,12 +275,12 @@ impl Sf2Instrument {
                 VoiceParams {
                     start_frame: item.start_frame,
                     end_frame: item.end_frame,
-                    pitch_ratio,
-                    gain,
-                    pan: item.zone.pan,
+                    pitch_ratio: live.pitch_ratio,
+                    gain: live.gain,
+                    pan: live.pan,
                     attack_frames: item.attack_frames,
                     release_frames: item.release_frames,
-                    loop_range,
+                    loop_range: live.loop_range,
                 },
             );
         }
@@ -290,6 +290,69 @@ impl Sf2Instrument {
         }
 
         Ok(SamplerAudio { samples: out, channels: 2, sample_rate: sr })
+    }
+
+    fn resolve_zone(&self, zone: &Sf2Zone, sh: &Sf2SampleHeader, pitch: u8, velocity: u8) -> Option<(SamplerClip, Sf2LiveZone)> {
+        let live = self.resolve_zone_params(zone, sh, pitch, velocity)?;
+        let clip = SamplerClip { samples: self.sample_pool[sh.start..sh.end].to_vec(), channels: 1, sample_rate: sh.sample_rate.max(8_000) };
+        Some((clip, live))
+    }
+
+    fn resolve_zone_params(&self, zone: &Sf2Zone, sh: &Sf2SampleHeader, pitch: u8, velocity: u8) -> Option<Sf2LiveZone> {
+        if sh.end <= sh.start || sh.end > self.sample_pool.len() {
+            return None;
+        }
+        let semitones = f64::from(pitch) - f64::from(zone.root_key) + (f64::from(zone.tune_cents) + f64::from(sh.pitch_correction)) / 100.0;
+        let pitch_ratio = 2.0_f64.powf(semitones / 12.0);
+        let vel_gain = (f32::from(velocity.clamp(1, 127)) / 127.0).powf(1.5);
+        let atten_gain = 10.0_f32.powf(-zone.attenuation_db / 20.0);
+        let gain = (vel_gain * atten_gain).clamp(0.0, 4.0);
+        let loop_range = if zone.loop_continuous && sh.end_loop > sh.start_loop && sh.start_loop >= sh.start && sh.end_loop <= sh.end {
+            Some((sh.start_loop - sh.start, sh.end_loop - sh.start))
+        } else {
+            None
+        };
+        Some(Sf2LiveZone {
+            sample_index: zone.sample_index,
+            pitch_ratio,
+            gain,
+            pan: zone.pan,
+            attack_sec: zone.attack_sec,
+            release_sec: zone.release_sec,
+            loop_range,
+        })
+    }
+
+    /// Decodes each unique SoundFont sample slice once as mono [`SamplerClip`] for lock-free live preview caching.
+    pub fn sample_clips(&self) -> Vec<Option<SamplerClip>> {
+        self.samples
+            .iter()
+            .map(|sh| {
+                (sh.end > sh.start && sh.end <= self.sample_pool.len()).then(|| SamplerClip {
+                    samples: self.sample_pool[sh.start..sh.end].to_vec(),
+                    channels: 1,
+                    sample_rate: sh.sample_rate.max(8_000),
+                })
+            })
+            .collect()
+    }
+
+    /// Resolves all matching zones for `(preset_index, pitch, velocity)` without cloning sample buffers.
+    pub fn live_zones(&self, preset_index: usize, pitch: u8, velocity: u8) -> Vec<Sf2LiveZone> {
+        if self.presets.is_empty() {
+            return Vec::new();
+        }
+        let preset = &self.presets[preset_index.min(self.presets.len() - 1)];
+        let vel = velocity.clamp(1, 127);
+        preset
+            .zones
+            .iter()
+            .filter(|z| z.matches(pitch, vel))
+            .filter_map(|zone| {
+                let sh = self.samples.get(zone.sample_index)?;
+                self.resolve_zone_params(zone, sh, pitch, vel)
+            })
+            .collect()
     }
 }
 

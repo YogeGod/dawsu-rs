@@ -10,6 +10,48 @@ use dawsu_editor::{
 use dawsu_foundation::SongTime;
 use eframe::egui;
 
+/// Active mouse/toolbar tool inside the Keysounds piano-roll tab (Cubase Key Editor layout:
+/// `1 Select`, `2 Scissor`, `3 Draw` with Pencil, `4 Erase`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum KeysoundTool {
+    #[default]
+    Select,
+    Split,
+    Draw,
+    Erase,
+}
+
+impl KeysoundTool {
+    pub const ALL: [Self; 4] = [Self::Select, Self::Split, Self::Draw, Self::Erase];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select",
+            Self::Split => "Scissor",
+            Self::Draw => "Draw",
+            Self::Erase => "Erase",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Select => "MousePointer2",
+            Self::Split => "Scissors",
+            Self::Draw => "Pencil",
+            Self::Erase => "Eraser",
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        match self {
+            Self::Select => "Select / move / resize notes (1, Alt draw, Ctrl+Alt copy-drag)",
+            Self::Split => "Split note at cursor / snap (2, Alt+click split repeated)",
+            Self::Draw => "Draw note with Pencil (3)",
+            Self::Erase => "Erase notes (4)",
+        }
+    }
+}
+
 /// A tool's name as its pill shows it.
 pub fn name(kind: ToolKind) -> &'static str {
     pills().into_iter().find(|(k, _)| *k == kind).map_or("Select", |(_, name)| name)
@@ -44,13 +86,15 @@ fn more_tools_tip(active_other: Option<&str>) -> String {
 
 /// The tool pills and Snap, with a `compact` icon-only mode for Tools, Audition/Object lines, and
 /// Playhead while keeping `Vol` (`insert_volume_well`, immediately after Tools per `M2`) and `Snap`
-/// full. In Keysounds mode only Select, Draw and Erase appear. Returns whether lane options changed.
+/// full. In Keysounds mode `1 Select | 2 Scissor | 3 Draw (Pencil) | 4 Erase` appear independently of
+/// Hitsounds/Drums tools. Returns whether lane options changed.
 #[expect(clippy::too_many_arguments, reason = "the ribbon's groups, each owned elsewhere")]
 pub fn show_compact(
     ui: &mut egui::Ui,
     app: &mut Application,
     scene: Option<&SceneSnapshot>,
     keys: bool,
+    keys_tool: &mut KeysoundTool,
     group: Option<crate::snap::Group>,
     lanes: &crate::timeline::Lanes,
     lane_options: &mut crate::popovers::LaneOptions,
@@ -59,41 +103,51 @@ pub fn show_compact(
     vis: crate::workspace_preset::RibbonVisibility,
 ) -> bool {
     let mut lanes_changed = false;
-    let gap = if compact { 4.0 } else { 6.0 };
+    let gap = if compact { if keys { 2.0 } else { 4.0 } } else { 6.0 };
     ui.add_enabled_ui(app.document().is_some(), |ui| {
-        let tool = app.tool();
-        // Each tool's description and key come from its catalogue command, so the key preset applies.
-        let shortcuts = app.shortcuts();
-        let hint = |kind: ToolKind| {
-            let id = kind.command().id;
-            shortcuts.iter().find(|(c, _, _)| *c == id).map(|(_, about, keys)| crate::status::tool_title(about, keys.first().map(String::as_str)))
-        };
-        let hints: Vec<(ToolKind, String)> = pills().iter().map(|(k, _)| (*k, hint(*k).unwrap_or_default())).collect();
-        drop(shortcuts);
-        let hint = |kind: ToolKind| hints.iter().find(|(k, _)| *k == kind).map(|(_, t)| t.clone());
-        // Tauri's tool well: Select, Draw and Erase, then ▾ for the others (the current one shown by
-        // its icon when it is one of them), in a black well of 26 px pills.
-        let icon_of = |kind: ToolKind| match kind {
-            ToolKind::Select => "MousePointer2",
-            ToolKind::Grab => "Hand",
-            ToolKind::Range => "Scan",
-            ToolKind::Draw => "Drumstick",
-            ToolKind::Erase => "Eraser",
-            ToolKind::Mute => "VolumeX",
-            ToolKind::Ramp => "TrendingUp",
-        };
-        let main = [ToolKind::Select, ToolKind::Draw, ToolKind::Erase];
-        let shown_tool = if keys && !main.contains(&tool) { ToolKind::Select } else { tool };
-        crate::chrome::well(ui, 32.0, |ui| {
-            for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
-                if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, shown_tool == kind), compact)
-                    .on_hover_text(hint(kind).unwrap_or_default())
-                    .clicked()
-                {
-                    app.set_tool(kind);
+        if keys {
+            crate::chrome::well(ui, 32.0, |ui| {
+                for kind in KeysoundTool::ALL {
+                    if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(kind.icon()), kind.label(), *keys_tool == kind), compact)
+                        .on_hover_text(kind.hint())
+                        .clicked()
+                    {
+                        *keys_tool = kind;
+                    }
                 }
-            }
-            if !keys {
+            });
+        } else {
+            let tool = app.tool();
+            // Each tool's description and key come from its catalogue command, so the key preset applies.
+            let shortcuts = app.shortcuts();
+            let hint = |kind: ToolKind| {
+                let id = kind.command().id;
+                shortcuts.iter().find(|(c, _, _)| *c == id).map(|(_, about, keys)| crate::status::tool_title(about, keys.first().map(String::as_str)))
+            };
+            let hints: Vec<(ToolKind, String)> = pills().iter().map(|(k, _)| (*k, hint(*k).unwrap_or_default())).collect();
+            drop(shortcuts);
+            let hint = |kind: ToolKind| hints.iter().find(|(k, _)| *k == kind).map(|(_, t)| t.clone());
+            // Tauri's tool well: Select, Draw and Erase, then ▾ for the others (the current one shown by
+            // its icon when it is one of them), in a black well of 26 px pills.
+            let icon_of = |kind: ToolKind| match kind {
+                ToolKind::Select => "MousePointer2",
+                ToolKind::Grab => "Hand",
+                ToolKind::Range => "Scan",
+                ToolKind::Draw => "Drumstick",
+                ToolKind::Erase => "Eraser",
+                ToolKind::Mute => "VolumeX",
+                ToolKind::Ramp => "TrendingUp",
+            };
+            let main = [ToolKind::Select, ToolKind::Draw, ToolKind::Erase];
+            crate::chrome::well(ui, 32.0, |ui| {
+                for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
+                    if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind), compact)
+                        .on_hover_text(hint(kind).unwrap_or_default())
+                        .clicked()
+                    {
+                        app.set_tool(kind);
+                    }
+                }
                 let other = !main.contains(&tool);
                 let tip = more_tools_tip(other.then(|| name(tool)));
                 let more_pill =
@@ -109,11 +163,11 @@ pub fn show_compact(
                         }
                     }
                 });
-            }
-        });
+            });
+        }
         if !keys && let Some(s) = scene {
             ui.add_space(if compact { 4.0 } else { 6.0 });
-            insert_volume_well(ui, app, s.insert_volume, compact);
+            insert_volume_well(ui, app, s.insert_volume, s.insert_volume_match, compact);
         }
         ui.add_space(gap);
         // Audition (always shown) and Object lines (hidden in Focus mode).
@@ -148,7 +202,7 @@ pub fn show_compact(
         // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
         let group = crate::snap::next_group(group, beats, scene.divisor);
         let picked = crate::chrome::well(ui, 32.0, |ui| {
-            ui.add_space(if compact { 2.0 } else { 6.0 });
+            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
             let p = crate::theme::palette();
             if ui
                 .add(egui::Label::new(egui::RichText::new("Snap").color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click()))
@@ -157,9 +211,9 @@ pub fn show_compact(
             {
                 on = !on;
             }
-            ui.add_space(if compact { 2.0 } else { 5.0 });
+            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 5.0 });
             let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
-            ui.add_space(if compact { 2.0 } else { 6.0 });
+            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
             let title = if objects {
                 "Snapping to beatmap objects — click to switch to beat grid"
             } else {
@@ -170,16 +224,13 @@ pub fn show_compact(
             let text = egui::RichText::new(pill).size(11.0).family(crate::theme::semi_family()).color(p.text);
             let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
             let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
-            if ui
-                .add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(if compact { 46.0 } else { 59.0 }, 28.0)))
-                .on_hover_text(title)
-                .clicked()
-            {
+            let mode_w = if compact { if keys { 40.0 } else { 46.0 } } else { 59.0 };
+            if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(mode_w, 28.0))).on_hover_text(title).clicked() {
                 objects = !objects;
             }
-            ui.add_space(if compact { 2.0 } else { 6.0 });
+            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
             crate::snap::chip(ui, beats, scene.divisor);
-            ui.add_space(if compact { 1.0 } else { 3.0 });
+            ui.add_space(if compact { if keys { 0.0 } else { 1.0 } } else { 3.0 });
             picked
         });
         let new_mode = if objects {
@@ -224,19 +275,26 @@ pub fn show_compact(
 
 /// Cubase Drum Editor Note Insert Velocity (`Insert Vol`) toolbar control: compact `5..=100%`
 /// numeric DragValue plus a preset dropdown synced with `scene.insert_volume` / `app.set_insert_volume`.
-fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, compact: bool) {
+/// Defaults to `Match hit (auto)` when opening a difficulty so drawing additions onto existing
+/// circles/sliders inherits their green-line volume instead of triggering `VolumesDiffer` WAV mixes.
+fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, match_hit: bool, compact: bool) {
     const PRESETS: [(i32, &str); 4] = [(35, "35% Ghost"), (70, "70% Mid"), (85, "85% Loud"), (100, "100% Hard")];
     let p = crate::theme::palette();
     let label = if !compact && ui.ctx().content_rect().width() >= 1680.0 { "Insert Vol" } else { "Vol" };
+    let tip = if match_hit {
+        "Insert volume: Auto-matching each hit's current volume (5–100% on empty slots) so Save writes no extra WAV mixes"
+    } else {
+        "Insert volume for new hits (5–100%)"
+    };
     let mut vol = current.clamp(5, 100);
     crate::chrome::well(ui, 32.0, |ui| {
         if compact {
             ui.spacing_mut().interact_size.x = 30.0;
         }
         ui.add_space(if compact { 3.0 } else { 5.0 });
-        ui.label(egui::RichText::new(label).size(11.5).color(p.secondary)).on_hover_text("Insert volume for new hits (5–100%)");
+        ui.label(egui::RichText::new(label).size(11.5).color(if match_hit { p.accent } else { p.secondary })).on_hover_text(tip);
         ui.add_space(if compact { 2.0 } else { 3.0 });
-        let drag = ui.add(egui::DragValue::new(&mut vol).range(5..=100).suffix("%").speed(0.5)).on_hover_text("Insert volume for new hits (5–100%)");
+        let drag = ui.add(egui::DragValue::new(&mut vol).range(5..=100).suffix("%").speed(0.5)).on_hover_text(tip);
         if vol != current {
             app.set_insert_volume(vol);
         }
@@ -245,8 +303,17 @@ fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, co
         more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Insert volume presets"));
         let more = more.on_hover_text("Insert volume presets");
         egui::Popup::menu(&more).show(|ui| {
+            if ui
+                .add(egui::Button::selectable(match_hit, "Match hit (auto)"))
+                .on_hover_text("Match each existing hit's volume when adding hitsounds (prevents extra WAV mixes)")
+                .clicked()
+            {
+                app.set_insert_volume_match(true);
+                ui.close();
+            }
+            ui.separator();
             for (preset, label) in PRESETS {
-                if ui.add(egui::Button::selectable(current == preset, label)).clicked() {
+                if ui.add(egui::Button::selectable(!match_hit && current == preset, label)).clicked() {
                     app.set_insert_volume(preset);
                     ui.close();
                 }

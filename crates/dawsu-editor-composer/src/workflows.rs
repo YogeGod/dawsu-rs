@@ -22,6 +22,29 @@ pub enum VolumeScope {
 }
 
 impl Composer {
+    /// Enables matching each target moment's existing volume when inserting new hits
+    /// (preventing accidental per-hit `VolumesDiffer` sample mixes on existing beatmap objects).
+    pub fn with_inherit_moment_volume(mut self) -> Self {
+        self.inherit_moment_volume = true;
+        self
+    }
+
+    /// Resolves the insert volume for `existing`: matches the moment's reference volume when
+    /// `inherit` is enabled and `existing` is `Some`, otherwise clamps `fallback` to `5..=100`.
+    pub fn resolve_insert_volume(hits: &Hitsounds, existing: Option<MomentId>, inherit: bool, fallback: i32) -> i32 {
+        let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
+        match existing {
+            Some(id) if inherit => hits.moment(id).reference_volume().clamp(floor, 100),
+            _ => fallback.clamp(floor, 100),
+        }
+    }
+
+    /// Returns the insert volume to apply when adding a hit at `existing` under the current
+    /// `inherit_moment_volume` setting.
+    pub fn effective_insert_volume(&self, existing: Option<MomentId>) -> i32 {
+        Self::resolve_insert_volume(self.hitsounds(), existing, self.inherit_moment_volume, self.insert_volume)
+    }
+
     pub(super) fn selected_keys_in_order(&self) -> Vec<HitKey> {
         let mut keys: Vec<_> = self.selected.items().iter().cloned().collect();
         let primary = self.selected.primary();
