@@ -192,10 +192,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         .min_size(egui::vec2(0.0, 22.0));
                     let resp = ui.add_enabled(!busy, rec_btn);
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &pill_text));
-                    if resp
-                        .on_hover_text(tip)
-                        .on_disabled_hover_text("Wait for the current background operation to finish.")
-                        .clicked()
+                    if resp.on_hover_text(tip).on_disabled_hover_text("Wait for the current background operation to finish.").clicked()
                         && let Err(error) = disarm_recording(app)
                     {
                         app.set_error(Some(error));

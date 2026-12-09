@@ -423,13 +423,8 @@ fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidatio
     }
     harness.run_steps(3);
 
-    let (lane_idx, header_rect) = *harness
-        .state()
-        .view
-        .header_rects
-        .iter()
-        .find(|(idx, _)| harness.state().lanes.rows[*idx].members.len() >= 2)
-        .expect("merged drum row header");
+    let (lane_idx, header_rect) =
+        *harness.state().view.header_rects.iter().find(|(idx, _)| harness.state().lanes.rows[*idx].members.len() >= 2).expect("merged drum row header");
     assert_eq!(harness.state().lanes.rows[lane_idx].members.len(), 2);
     let drop_pt = header_rect.center();
 
@@ -444,11 +439,7 @@ fn drum_drop_corrupt_files_do_not_false_warn_and_merged_row_reports_consolidatio
         "corrupt WAV with active VST3 must keep Not added status, got: {}",
         harness.state().app.status()
     );
-    assert!(
-        !harness.state().app.status().contains("Sample replaced on lane"),
-        "corrupt WAV must NOT claim replacement, got: {}",
-        harness.state().app.status()
-    );
+    assert!(!harness.state().app.status().contains("Sample replaced on lane"), "corrupt WAV must NOT claim replacement, got: {}", harness.state().app.status());
 
     // 2. Corrupt MP3 drop must NOT push a spurious MP3 hitsound health warning.
     let warnings_before = harness.state().app.warnings().len();
