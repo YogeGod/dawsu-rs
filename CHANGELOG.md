@@ -14,6 +14,8 @@ Nothing yet.
 - **Volume Controller `Per-note | Line` toggle:** Draw continuous green-line volume curves across the Hitsounds/Drums timeline velocity lane alongside per-hit editing.
 - **Palette C mode tabs & clickable Home logo:** Flat Coral/Amber/Teal mode highlights (`Hitsounds`, `Drums`, `Keysounds`) with a compact inline Kit trigger inside the `Drums` pill, plus clickable top-left musical-note `dawsu!` button returning to the Start screen without dropping unsaved edits.
 - **Playhead hit lighting & Type-to-Filter dropdowns:** Smooth playback highlight pulses on timeline diamonds and piano-roll notes (honoring **Reduce motion**), and zero-click type-to-filter + prefix-first sorting across Mixer **Add effect**, Drum/Keysounds VST3 pickers, SoundFont/Drum presets, Add Lane samples, and Map Preview skins.
+- **Multi-lane drag-to-reorder:** Select multiple lanes with `Ctrl`/`Shift` and drag any selected header to move the entire group together across Hitsounds (in one undo step) and Drums views.
+- **Multi-file selection across menus and file pickers:** `Ctrl`/`Shift` multi-select in the Media Browser with batch `+ Import (N)` and multi-sample drag-and-drop, multi-select checkboxes + multi-file `Browse files…` in **Add lane**, multi-select in **Place sound set**, and multi-file OS pickers for `.osz` import, sound sets, sample replacement, Keysounds MIDI import, and mania hitsound import.
 
 ### Fixed
 - **Default-hitsounds Save export:** Preserved inherited moment volumes across reopen and filtered default soundbank copies on Save so saving difficulties that use only osu! default hitsounds writes zero extra `.wav` files.

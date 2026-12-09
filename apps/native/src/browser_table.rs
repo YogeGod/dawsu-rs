@@ -4,7 +4,7 @@
 //! navigation (`ArrowUp`/`ArrowDown`/`Space`/`Enter`) with viewport scroll clamping so focus
 //! never drops at scroll edges, and `SampleDrag` drag-and-drop onto timeline lanes.
 
-use crate::browser::SampleDrag;
+use crate::browser::{SampleDrag, SampleDragBatch};
 use dawsu_application::media_pool::{AudioCodec, MediaSampleEntry};
 use dawsu_application::media_pool_query::{MediaQuery, MediaQueryRow, SortColumn, SortDirection, top_folder};
 use eframe::egui::{self, CornerRadius, FontId, RichText, Sense, Stroke};
@@ -30,7 +30,7 @@ struct TableRow<'a> {
 }
 
 pub enum TableEvent {
-    Pick(usize),
+    Pick { idx: usize, ctrl: bool, shift: bool },
     Assign(usize),
     TogglePlay,
     MoveFocus(usize),
@@ -38,6 +38,7 @@ pub enum TableEvent {
 
 pub struct TableState<'a> {
     pub selected_key: Option<&'a str>,
+    pub selected_keys: &'a [String],
     pub drag_ctx: DragContext<'a>,
     pub focus_next: &'a mut Option<String>,
     pub scroll_to_row: &'a mut Option<usize>,
@@ -126,24 +127,47 @@ pub fn show(
                         codec: entry.codec,
                         similarity: row.similarity,
                     };
-                    let selected = state.selected_key == Some(item.key);
+                    let selected = state.selected_keys.iter().any(|k| k == item.key) || state.selected_key == Some(item.key);
                     let want_focus = state.focus_next.as_deref() == Some(item.key);
                     let resp = sample_table_row(ui, table_id, &item, name_w, selected);
-                    let drag = SampleDrag {
-                        path: entry.rel_path.clone(),
-                        library: state.drag_ctx.is_external,
-                        root: state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten(),
+                    let multi_drag = state.selected_keys.len() > 1 && state.selected_keys.iter().any(|k| k == item.key);
+                    let root_buf = state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten();
+                    let batch_items: Vec<SampleDrag> = if multi_drag {
+                        rows.iter()
+                            .filter_map(|r| entries.get(r.entry_index))
+                            .filter(|e| state.selected_keys.iter().any(|k| k == &e.rel_path))
+                            .map(|e| SampleDrag { path: e.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf.clone() })
+                            .collect()
+                    } else {
+                        Vec::new()
                     };
-                    resp.dnd_set_drag_payload(drag);
-                    if resp.dragged()
-                        && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
-                    {
-                        let p = crate::theme::palette();
-                        let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, table_id.with("sample-drag-chip")));
-                        let galley = painter.layout_no_wrap(item.name.to_string(), egui::FontId::proportional(11.5), p.text);
-                        let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
-                        painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
-                        painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
+                    if batch_items.len() > 1 {
+                        let count = batch_items.len();
+                        resp.dnd_set_drag_payload(SampleDragBatch { items: batch_items });
+                        if resp.dragged()
+                            && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
+                        {
+                            let p = crate::theme::palette();
+                            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, table_id.with("sample-drag-chip")));
+                            let label = format!("{} (+{} more)", item.name, count - 1);
+                            let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.5), p.text);
+                            let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
+                            painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+                            painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
+                        }
+                    } else {
+                        let drag = SampleDrag { path: entry.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf };
+                        resp.dnd_set_drag_payload(drag);
+                        if resp.dragged()
+                            && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
+                        {
+                            let p = crate::theme::palette();
+                            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, table_id.with("sample-drag-chip")));
+                            let galley = painter.layout_no_wrap(item.name.to_string(), egui::FontId::proportional(11.5), p.text);
+                            let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
+                            painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+                            painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
+                        }
                     }
 
                     let primary_click = resp.clicked_by(egui::PointerButton::Primary) && !space_pressed && !enter_pressed;
@@ -159,7 +183,8 @@ pub fn show(
                     if resp.double_clicked() {
                         event = Some(TableEvent::Assign(idx));
                     } else if primary_click {
-                        event = Some(TableEvent::Pick(idx));
+                        let (ctrl, shift) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
+                        event = Some(TableEvent::Pick { idx, ctrl, shift });
                     }
                 }
             })

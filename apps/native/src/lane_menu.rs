@@ -103,16 +103,33 @@ pub fn adjacent_for_move(lanes: &Lanes, row: usize, dir: i32, drum_view: bool) -
     }
 }
 
-/// Tauri `moveLane`: the saved lane order after `moving` goes just before (`dir < 0`) or after
-/// (`dir > 0`) `adjacent`. `saved` is every shown lane's colour key in the saved order (not only the
-/// filtered rows), and keys the old order named that are not shown now keep their place at the end.
-pub fn move_order(saved: &[String], old: &[String], moving: &str, adjacent: &str, dir: i32) -> Option<Vec<String>> {
-    let mut keys: Vec<String> = saved.iter().filter(|k| *k != moving).cloned().collect();
+/// Saved lane order after `moving` (one or more sibling lanes in their current relative order)
+/// goes just before (`dir < 0`) or after (`dir > 0`) `adjacent`. `saved` is every shown lane's
+/// colour key in the saved order (not only the filtered rows), and keys the old order named that
+/// are not shown now keep their place at the end.
+pub fn move_group_order(saved: &[String], old: &[String], moving: &[String], adjacent: &str, dir: i32) -> Option<Vec<String>> {
+    let moving_set: std::collections::HashSet<&str> = moving.iter().map(String::as_str).collect();
+    if moving_set.is_empty() || moving_set.contains(adjacent) {
+        return None;
+    }
+    let block: Vec<String> = saved.iter().filter(|k| moving_set.contains(k.as_str())).cloned().collect();
+    if block.is_empty() {
+        return None;
+    }
+    let mut keys: Vec<String> = saved.iter().filter(|k| !moving_set.contains(k.as_str())).cloned().collect();
     let at = keys.iter().position(|k| k == adjacent)? + usize::from(dir > 0);
-    keys.insert(at, moving.to_string());
+    keys.splice(at..at, block);
     let present: std::collections::HashSet<String> = keys.iter().cloned().collect();
     keys.extend(old.iter().filter(|k| !present.contains(*k)).cloned());
     Some(keys)
+}
+
+/// Tauri `moveLane`: the saved lane order after `moving` goes just before (`dir < 0`) or after
+/// (`dir > 0`) `adjacent`. `saved` is every shown lane's colour key in the saved order (not only the
+/// filtered rows), and keys the old order named that are not shown now keep their place at the end.
+#[cfg(test)]
+pub fn move_order(saved: &[String], old: &[String], moving: &str, adjacent: &str, dir: i32) -> Option<Vec<String>> {
+    move_group_order(saved, old, &[moving.to_string()], adjacent, dir)
 }
 
 /// Tauri `renameLane`'s apply, with `LaneLayout::normalise`'s rules: the trimmed name without control
@@ -592,5 +609,24 @@ mod tests {
         .textures_delta
         .clear();
         assert!(!menu.modal(), "all lane modals must close on map switch");
+    }
+
+    #[test]
+    fn move_group_order_reorders_contiguous_and_non_contiguous_blocks() {
+        let s = |list: &[&str]| list.iter().map(|x| (*x).to_string()).collect::<Vec<_>>();
+        let saved = s(&["a", "b", "c", "d"]);
+        let old = s(&["a", "b", "c", "d", "hidden"]);
+
+        // Contiguous block [a, b] moved after d.
+        assert_eq!(move_group_order(&saved, &old, &s(&["a", "b"]), "d", 1), Some(s(&["c", "d", "a", "b", "hidden"])));
+        // Contiguous block [c, d] moved before a.
+        assert_eq!(move_group_order(&saved, &old, &s(&["c", "d"]), "a", -1), Some(s(&["c", "d", "a", "b", "hidden"])));
+        // Non-contiguous block [a, c] moved before d collapses in saved relative order.
+        assert_eq!(move_group_order(&saved, &old, &s(&["c", "a"]), "d", -1), Some(s(&["b", "a", "c", "d", "hidden"])));
+        // Non-contiguous block [a, c] moved before b.
+        assert_eq!(move_group_order(&saved, &old, &s(&["a", "c"]), "b", -1), Some(s(&["a", "c", "b", "d", "hidden"])));
+        // Target inside moving set or empty moving set is rejected.
+        assert_eq!(move_group_order(&saved, &old, &s(&["a", "b"]), "a", 1), None);
+        assert_eq!(move_group_order(&saved, &old, &[], "d", 1), None);
     }
 }

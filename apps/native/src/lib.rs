@@ -396,8 +396,10 @@ impl Native {
             self.import_osz_dialog_requests += 1;
         }
         #[cfg(not(test))]
-        if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
-            self.app.request_open(path);
+        if let Some(paths) = rfd::FileDialog::new().set_title("Import .osz archives").add_filter("osu! beatmap archive", &["osz"]).pick_files()
+            && !paths.is_empty()
+        {
+            self.app.request_open_many(paths);
             self.overview.arm_origin();
             self.start.home = false;
         }
@@ -509,10 +511,11 @@ impl Native {
                 // `replace_lane_sample` works on the active lane.
                 self.app.set_active_lane(lane.scene_row);
                 let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
-                if let Some(identity) = identity
-                    && let Some(file) = crate::inspector_track_header::pick_sample_file()
-                {
-                    crate::inspector_track_header::replace_active_lane_sample(&mut self.app, &map, &identity, &file);
+                if let Some(identity) = identity {
+                    let files = crate::inspector_track_header::pick_sample_files();
+                    if !files.is_empty() {
+                        crate::inspector_track_header::apply_picked_sample_files(&mut self.app, &map, Some(&identity), &files);
+                    }
                 }
                 Ok(())
             }
@@ -1250,17 +1253,31 @@ impl Native {
                     }
                 }
                 Some(menus::Ask::Window("importManiaHitsounds")) => {
-                    if let Some(path) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_file() {
-                        match self.app.import_mania_hitsound_diff(&path) {
-                            Ok(report) => toasts::show(toasts::Input {
+                    if let Some(paths) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_files()
+                        && !paths.is_empty()
+                    {
+                        let mut total_hits = 0usize;
+                        let mut total_lanes = 0usize;
+                        let mut last_err: Option<String> = None;
+                        for path in paths {
+                            match self.app.import_mania_hitsound_diff(&path) {
+                                Ok(report) => {
+                                    total_hits += report.hits_imported;
+                                    total_lanes += report.lanes_touched;
+                                }
+                                Err(error) => last_err = Some(error),
+                            }
+                        }
+                        if total_hits > 0 || last_err.is_none() {
+                            toasts::show(toasts::Input {
                                 tone: "success",
                                 title: "Mania hitsounds imported".into(),
-                                body: format!("Imported {} hits across {} lanes. Press Ctrl+Z to undo.", report.hits_imported, report.lanes_touched),
+                                body: format!("Imported {total_hits} hits across {total_lanes} lanes. Press Ctrl+Z to undo."),
                                 ..Default::default()
-                            }),
-                            Err(error) => {
-                                toasts::show(toasts::Input { tone: "error", title: "Import mania hitsounds failed".into(), body: error, ..Default::default() })
-                            }
+                            });
+                        }
+                        if let Some(error) = last_err {
+                            toasts::show(toasts::Input { tone: "error", title: "Import mania hitsounds failed".into(), body: error, ..Default::default() });
                         }
                     }
                 }

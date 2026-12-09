@@ -813,8 +813,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
     crate::start_drop::paint_overlay(ui.ctx(), busy);
     match action {
         Some("open") => {
-            if let Some(path) = rfd::FileDialog::new().add_filter("osu! difficulty or mapset", &["osu", "osz"]).pick_file() {
-                app.request_open(path);
+            if let Some(paths) = rfd::FileDialog::new().add_filter("osu! difficulty or mapset", &["osu", "osz"]).pick_files()
+                && !paths.is_empty()
+            {
+                app.request_open_many(paths);
                 start.home = false;
             }
         }
@@ -857,8 +859,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
             ui.ctx().request_repaint();
         }
         Some("importOsz") => {
-            if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
-                app.request_open(path);
+            if let Some(paths) = rfd::FileDialog::new().set_title("Import .osz archives").add_filter("osu! beatmap archive", &["osz"]).pick_files()
+                && !paths.is_empty()
+            {
+                app.request_open_many(paths);
                 start.home = false;
             }
         }

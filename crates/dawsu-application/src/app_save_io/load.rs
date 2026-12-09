@@ -291,7 +291,7 @@ pub(crate) fn load(
     warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
         report.issues.iter().filter(|issue| matches!(issue, Mp3ActiveHitsound | SampleRateTooHigh { .. })).map(|issue| issue.plain_english(&report.name))
     }));
-    Ok(Loaded { document, project, song_path, samples, warnings, recovery, outgoing_keep: None })
+    Ok(Loaded { document, project, song_path, samples, warnings, recovery, outgoing_keep: None, extra_imported: Vec::new() })
 }
 
 /// The pending files a record still lists for this mapset: the project of any of its

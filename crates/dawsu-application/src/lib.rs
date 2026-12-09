@@ -238,9 +238,12 @@ struct Loaded {
     recovery: Option<recovery::RecoveryCopy>,
     /// The pending names a record of the outgoing mapset still lists, read by the open job.
     outgoing_keep: Option<BTreeSet<String>>,
+    /// Additional difficulties imported in a multi-file `.osz`/map batch (added to Recent).
+    extra_imported: Vec<PathBuf>,
 }
 enum OpenSource {
     Map(PathBuf),
+    MapBatch(Vec<PathBuf>),
     Recovery(PathBuf),
     Practice,
 }

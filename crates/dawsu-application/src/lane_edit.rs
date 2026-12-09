@@ -55,6 +55,44 @@ impl Application {
         Ok(())
     }
 
+    /// Reveals one or more candidate/hidden lanes as one atomic undo step.
+    pub fn show_lanes(&mut self, expected_map: &Path, lanes: &[SampleIdentity]) -> Result<usize, String> {
+        if lanes.is_empty() {
+            return Ok(0);
+        }
+        if lanes.len() == 1 {
+            self.show_lane(expected_map, &lanes[0])?;
+            return Ok(1);
+        }
+        self.lane_edit_document(expected_map)?;
+        let label = format!("Add {} lanes", lanes.len());
+        self.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
+        let mut added = 0usize;
+        let mut failed = Vec::new();
+        for lane in lanes {
+            match self.show_lane(expected_map, lane) {
+                Ok(()) => added += 1,
+                Err(why) => failed.push(why),
+            }
+        }
+        if let Some(doc) = self.document.as_mut()
+            && doc.composer.history.is_transaction_open()
+        {
+            doc.composer.history.commit();
+        }
+        if added == 0 {
+            self.bump_view_revision();
+            return Err(failed.into_iter().next().unwrap_or_else(|| "No lanes were added.".into()));
+        }
+        if !failed.is_empty() {
+            self.status = format!("Added {added} of {} lanes ({} skipped).", lanes.len(), failed.len());
+        } else {
+            self.status = format!("Added {added} lanes.");
+        }
+        self.bump_view_revision();
+        Ok(added)
+    }
+
     /// Adds an external or mapset audio file as a visible lane without writing to the mapset
     /// folder until a hit on that lane is saved.
     ///
@@ -656,5 +694,38 @@ mod tests {
         );
         app.redo_with_layout().unwrap();
         assert_eq!(app.document().unwrap().lane_layout().unwrap().lane_order, reordered);
+    }
+
+    #[test]
+    fn show_lanes_reveals_multiple_hidden_lanes_in_one_undo_step() {
+        let scratch = Scratch::new("show-lanes-atomic");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(
+            &map,
+            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
+             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        let map = app.document().unwrap().path.clone();
+        let candidates = app.lane_add_candidates();
+        assert!(candidates.len() >= 2, "expected at least 2 hidden skin candidates");
+        let pick = vec![candidates[0].clone(), candidates[1].clone()];
+        let added = app.show_lanes(&map, &pick).unwrap();
+        assert_eq!(added, 2);
+        for lane in &pick {
+            assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(lane));
+        }
+        // Single Undo hides both lanes together.
+        app.undo_with_layout().unwrap();
+        for lane in &pick {
+            assert!(app.document().unwrap().composer.hitsounds().is_lane_hidden(lane));
+        }
     }
 }

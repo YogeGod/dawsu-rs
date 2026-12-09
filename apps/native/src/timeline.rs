@@ -752,9 +752,14 @@ pub enum Action {
     DropNewLaneSample {
         drag: crate::browser::SampleDrag,
     },
+    /// Multiple selected Browser samples dropped onto a lane or empty timeline space.
+    DropSamples {
+        replace_row: Option<usize>,
+        drags: Vec<crate::browser::SampleDrag>,
+    },
     /// Vertical drag-to-reorder on lane headers committed on release.
     ReorderLanes {
-        moving_key: String,
+        moving_keys: Vec<String>,
         target_key: String,
         after: bool,
     },
@@ -1414,6 +1419,7 @@ pub fn show(
         first_slot,
         last_slot,
     };
+    let picked_rows = crate::lane_select::selected_rows(app);
     if keys.is_none() {
         let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
         crate::timeline_dnd::handle_browser_sample_drop(ui, &view.drop_geom, lanes_data, &mut actions);
@@ -1425,6 +1431,7 @@ pub fn show(
             &mut view.lane_reorder,
             !song_splitter_active && !app.is_busy() && !view.pressing,
             app.drum_row_groups().is_some(),
+            &picked_rows,
             merge_overlay,
             &mut actions,
         );
@@ -1707,7 +1714,6 @@ pub fn show(
     let mut merge_underlines: Vec<(f32, f32, f32, f32)> = Vec::new();
     let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
     let hit_lighting = crate::hit_paint::HitLighting { playhead_ms, playing: app.is_playing(), reduced_motion };
-    let picked_rows = crate::lane_select::selected_rows(app);
     // Rows partly scrolled off are drawn, clipped to the lanes (header column included), so they
     // never paint or take clicks over the song row, the ruler or the volume lane.
     let rows_clip = Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), lanes.max);

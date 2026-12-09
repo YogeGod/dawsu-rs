@@ -590,9 +590,11 @@ fn section(
                     }
                     if button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked()
                         && let (Some(lane), Some(map)) = (lane, path.clone())
-                        && let Some(file) = crate::inspector_track_header::pick_sample_file()
                     {
-                        crate::inspector_track_header::replace_active_lane_sample(app, &map, &lane, &file);
+                        let files = crate::inspector_track_header::pick_sample_files();
+                        if !files.is_empty() {
+                            crate::inspector_track_header::apply_picked_sample_files(app, &map, Some(&lane), &files);
+                        }
                     }
                 },
             );

@@ -21,6 +21,28 @@ impl Application {
         self.open_now(OpenSource::Map(path));
     }
 
+    /// Opens the first difficulty/archive in `paths` and imports any additional `.osz` archives or
+    /// `.osu` files into the Recent list on the same background worker.
+    pub fn request_open_many(&mut self, mut paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        if paths.len() == 1 {
+            self.request_open(paths.remove(0));
+            return;
+        }
+        if self.is_mapset_busy() {
+            return;
+        }
+        if self.is_dirty() {
+            self.error = Some("Save or discard your changes before importing multiple maps.".into());
+            self.bump_view_revision();
+            return;
+        }
+        self.remember_vst3_instruments();
+        self.open_now(OpenSource::MapBatch(paths));
+    }
+
     /// Opens the bundled synthetic practice mapset inside an isolated temp directory without
     /// touching `preferences.recent` or user files.
     pub fn request_open_practice_mapset(&mut self) {
@@ -221,35 +243,64 @@ impl Application {
         self.bump_view_revision();
         std::thread::spawn(move || {
             let result = (|| {
-                let (path, recovery) = match source {
-                    OpenSource::Map(path) => (path, None),
+                let resolve_osz = |path: PathBuf| -> Result<PathBuf, String> {
+                    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osz")) {
+                        std::fs::create_dir_all(&imports).map_err(|e| e.to_string())?;
+                        match dawsu_osu_format::import_osz(&path, &imports, Default::default(), &|| cancel.load(Ordering::Relaxed), &mut |_, _| {})
+                            .map_err(|e| e.to_string())?
+                        {
+                            dawsu_osu_format::OszImport::Imported { folder } => std::fs::read_dir(folder)
+                                .map_err(|e| e.to_string())?
+                                .filter_map(Result::ok)
+                                .map(|e| e.path())
+                                .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
+                                .ok_or_else(|| "Archive contains no difficulty".to_string()),
+                            other => Err(refusals::import(&other)),
+                        }
+                    } else {
+                        Ok(path)
+                    }
+                };
+                let (path, recovery, extra_imported, batch_warnings) = match source {
+                    OpenSource::Map(path) => (resolve_osz(path)?, None, Vec::new(), Vec::new()),
+                    OpenSource::MapBatch(paths) => {
+                        let mut ok_paths = Vec::new();
+                        let mut batch_warnings = Vec::new();
+                        let mut first_err: Option<String> = None;
+                        for p in paths {
+                            if cancel.load(Ordering::Relaxed) {
+                                return Err("Open cancelled".into());
+                            }
+                            let label = p.file_name().map_or_else(|| p.display().to_string(), |n| n.to_string_lossy().into_owned());
+                            match resolve_osz(p) {
+                                Ok(resolved) => ok_paths.push(std::fs::canonicalize(&resolved).unwrap_or(resolved)),
+                                Err(err) => {
+                                    if first_err.is_none() {
+                                        first_err = Some(err.clone());
+                                    }
+                                    batch_warnings.push(format!("Could not import {label}: {err}"));
+                                }
+                            }
+                        }
+                        if ok_paths.is_empty() {
+                            return Err(first_err.unwrap_or_else(|| "No valid maps selected.".into()));
+                        }
+                        let first = ok_paths.remove(0);
+                        (first, None, ok_paths, batch_warnings)
+                    }
                     OpenSource::Recovery(path) => {
                         let copy = recovery::read_copy(&path)?;
-                        (copy.source().to_owned(), Some(copy))
+                        (resolve_osz(copy.source().to_owned())?, Some(copy), Vec::new(), Vec::new())
                     }
-                    OpenSource::Practice => (crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None),
-                };
-                let path = if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osz")) {
-                    std::fs::create_dir_all(&imports).map_err(|e| e.to_string())?;
-                    match dawsu_osu_format::import_osz(&path, &imports, Default::default(), &|| cancel.load(Ordering::Relaxed), &mut |_, _| {})
-                        .map_err(|e| e.to_string())?
-                    {
-                        dawsu_osu_format::OszImport::Imported { folder } => std::fs::read_dir(folder)
-                            .map_err(|e| e.to_string())?
-                            .filter_map(Result::ok)
-                            .map(|e| e.path())
-                            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
-                            .ok_or("Archive contains no difficulty")?,
-                        other => return Err(refusals::import(&other)),
-                    }
-                } else {
-                    path
+                    OpenSource::Practice => (crate::practice::materialize_practice_mapset(outgoing_mapset.as_deref())?, None, Vec::new(), Vec::new()),
                 };
                 let is_practice = crate::practice::is_practice_mapset_path(&path);
                 let practice_project_root = is_practice.then(|| crate::practice::practice_project_root_for(&path)).flatten();
                 let effective_project_root = if is_practice { practice_project_root.as_deref() } else { project_root.as_deref() };
                 let effective_legacy_root = if is_practice { None } else { legacy_root.as_deref() };
                 let mut loaded = load(&path, &defaults, &data_root, &cancel, effective_project_root, effective_legacy_root, recovery)?;
+                loaded.extra_imported = extra_imported;
+                loaded.warnings.extend(batch_warnings);
                 loaded.outgoing_keep = outgoing_mapset.filter(|_| !outgoing_had_autosave).and_then(|mapset| {
                     let outgoing_practice_root =
                         crate::practice::is_practice_mapset_path(&mapset).then(|| crate::practice::practice_project_root_for(&mapset)).flatten();
@@ -291,5 +342,41 @@ impl Application {
         self.job_progress = Some(progress.clone());
         self.bump_view_revision();
         progress
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+
+    #[test]
+    fn request_open_many_opens_first_and_records_rest_in_recent() {
+        let scratch = Scratch::new("open-many-batch");
+        let make_map = |name: &str| {
+            let path = scratch.path(name);
+            std::fs::write(
+                &path,
+                "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
+                 [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+            )
+            .unwrap();
+            path
+        };
+        let first = make_map("Artist - First (Me) [Hard].osu");
+        let second = make_map("Artist - Second (Me) [Hard].osu");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open_many(vec![first.clone(), second.clone()]);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        let first_canon = std::fs::canonicalize(&first).unwrap();
+        let second_canon = std::fs::canonicalize(&second).unwrap();
+        assert_eq!(app.document().map(|d| d.path.as_path()), Some(first_canon.as_path()));
+        let recent = &app.preferences().recent;
+        assert!(recent.iter().any(|p| p == &first_canon || p == &first), "opened map must be in Recent");
+        assert!(recent.iter().any(|p| p == &second_canon || p == &second), "extra imported map must be in Recent");
+        assert!(app.status().contains("Imported 2 maps"), "status should mention batch import, got: {}", app.status());
     }
 }

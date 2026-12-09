@@ -252,6 +252,9 @@ impl Application {
                         self.unload_all_mixer_fx();
                     }
                     if !is_practice {
+                        for extra in loaded.extra_imported.iter().rev() {
+                            crate::preferences::remember_recent(&mut self.preferences.recent, extra.clone());
+                        }
                         crate::preferences::remember_recent(&mut self.preferences.recent, path);
                     }
                     self.project = loaded.project;
@@ -276,12 +279,14 @@ impl Application {
                         self.set_playback_position(0.0);
                     }
                     self.cycle_changed();
-                    let base_status = if let Some(keep_view) = &preserve {
-                        keep_view.status_note
+                    let base_status: String = if let Some(keep_view) = &preserve {
+                        keep_view.status_note.to_string()
                     } else if restored_id.is_some() {
-                        "Recovery copy restored. Save the difficulty to clear the offer."
+                        "Recovery copy restored. Save the difficulty to clear the offer.".into()
+                    } else if !loaded.extra_imported.is_empty() {
+                        format!("Imported {} maps (others added to Recent)", loaded.extra_imported.len() + 1)
                     } else {
-                        "Difficulty loaded"
+                        "Difficulty loaded".into()
                     };
                     let mut vst_status_note: Option<String> = None;
                     if !keep_drum_vst {
@@ -320,7 +325,7 @@ impl Application {
                     }
                     self.status = match vst_status_note {
                         Some(note) => format!("{base_status} ({note})"),
-                        None => base_status.into(),
+                        None => base_status,
                     };
                     if self.sweep_detached {
                         self.status = sweep::with_note(&self.status, sweep::STILL_RUNNING);

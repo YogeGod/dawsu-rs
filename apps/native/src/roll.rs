@@ -653,8 +653,10 @@ impl Roll {
                 }
             }
             Ask::ImportMidi => {
-                if let Some(path) = rfd::FileDialog::new().set_title("Import MIDI").add_filter("MIDI", &["mid", "midi"]).pick_file() {
-                    self.send(app, json!({ "kind": "import_midi", "path": path.to_string_lossy() }));
+                if let Some(paths) = rfd::FileDialog::new().set_title("Import MIDI").add_filter("MIDI", &["mid", "midi"]).pick_files() {
+                    for path in paths {
+                        self.send(app, json!({ "kind": "import_midi", "path": path.to_string_lossy() }));
+                    }
                 }
             }
             Ask::TrackColor { .. } | Ask::ToolPicker(_) => {}
