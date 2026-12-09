@@ -1191,7 +1191,7 @@ pub fn lane_name(identity: &SampleIdentity) -> String {
         }
     }
 }
-fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn safe_child(root: &Path, name: &str) -> Result<PathBuf, String> {
     check_map_path(name).map_err(|e| refusals::file_name(&e))?;
     let root = root.canonicalize().map_err(|e| e.to_string())?;
     let child = root.join(name.replace('\\', "/")).canonicalize().map_err(|e| e.to_string())?;
