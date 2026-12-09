@@ -214,6 +214,14 @@ Grab a Windows (x64) build from the [**Releases page**](https://github.com/YogeG
 
 ---
 
+## Looking for something simpler?
+
+If you want a lighter, more stripped-back hitsound editor without the extra DAW side of things (VST3 plugins, live recording, drum-kit bounce, or full mixing tools), check out [**hitsounds-rs**](https://github.com/SEApodEErman/hitsounds-rs).
+
+It keeps the workflow focused on straightforward hitsounding for **osu!stable** (both standard and **osu!catch**): a simple channel grid with one base layer and per-diff overrides, optional local drum-stem playback, Mapping Tools-style sample merging and green lines, read-back checks, and automatic backups — without the full DAW learning curve.
+
+---
+
 ## Privacy, updates & feedback
 
 <table>
