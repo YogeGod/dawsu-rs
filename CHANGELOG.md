@@ -4,38 +4,36 @@
 
 ## Unreleased
 
+Nothing yet.
+
+## 1.8.0-alpha.2 (2026-12-09)
+
 ### Added
+- **Built-In Sample Editor (Phase 1):** Open any lane or Media Browser sample via **Inspector › Sample & Routing › Edit sample…**, lane right-click menu, or Media Browser preview (`Edit…`). Includes a zoomable waveform with draggable Start/End trim handles, zero-crossing snap, one-click remove leading silence, reverse, DC-offset removal, Fade-In/Fade-Out curves, gain, Peak and osu!-safe True-Peak (`-0.3 dBTP`) normalize, safety limiter, A/B Original/Edited auditioning, live osu! Ranking Criteria health badges, and Undo-backed **Bounce & Replace lane**, **Bounce to new lane**, and **Save WAV copy…**.
+- **Playback-only Map Preview skin hitsounds:** Switching the Map Preview skin (including built-in osu!lazer Argon or a custom skin) plays that skin's hitsound samples during playback without modifying beatmap files.
 - **UX polish (Waves 1–3):** `Focus` and `Studio` workspace toolbar presets, grouped menus and `Kit` menu on the Drum VST3 slot, top-bar Search button (`Ctrl+K`), `+ Stem` and tap-record pills, `Ctrl+G` jump to timestamp, **What plays here?** Inspector summary, Bancho `.osz` upload-size budget bar, 1-click **Mute empty slider ends**, OS drag-and-drop onto Start screen and timeline, and refreshed Quick Start.
 - **File › Export .osz…** with unsaved-changes confirmation.
-- **Drum kit rebuild & Sample Editor:** Live Cradle/GGD state parser and interactive **Rebuild from instrument** checklist modal, **Make hitsound pack** from a Drum VST3 kit with a two-pane Sample Editor (per-instrument gain, trim/fades, normalization, non-blocking preview), and customizable **Drum sound defaults**.
+- **Drum kit rebuild & pack maker:** Live Cradle/GGD state parser and interactive **Rebuild from instrument** checklist modal, **Make hitsound pack** from a Drum VST3 kit with per-instrument preview editor, and customizable **Drum sound defaults**.
 - **Shared Base upgrades:** Background scan cache, Reference Guide overlay, and Sets-merged timeline markers.
 - **Single-plugin VST3 picker & remembered instruments:** Pick and scan one `.vst3` file directly, remember Keysounds VST3 instruments and state across reopen, and offer the last used instrument on empty tracks.
-
-### Changed
-- **60 Hz UI responsiveness:** Cached Media Pool queries and direct native scene snapshots eliminate per-frame sorting and disk reads on play/pause.
-- **Mixer usability:** Typed volume entry, `Shift+click` to reset to `0 dB`, scrollable FX menus, and adaptive spectrum sizing.
-- **Drum VST3 routing & Generate:** Drum VST3 rows route directly onto standard osu! hitsound lanes and name bounced files accordingly; `Generate hitsound difficulty` copies saved hitsounds cleanly without unnecessary mix files.
-
-### Fixed
-- **VST3 UI deadlock & offline bounce:** Eliminated the Windows cross-process window-owner deadlock (`SHOW`/`HIDE` 15 s timeout), enforced `kOffline` processing mode with peak-relative tail trim for offline renders, synchronized latency/tail reads, and sanitized non-finite bypass audio.
-- **Safety & reliability:** Guarded non-ASCII skin parsing and `HitCirclePrefix` path traversal, fixed `Ctrl+V` pasting when the system clipboard holds an image, fixed `Skin sounds only` with Drum VST3 lanes, and enabled Inspector sample replacement for drum lanes.
-
-## 1.8.0-alpha.2 (2026-12-08)
-
-### Added
 - **Copy modding timestamps** now include combo numbers, like `00:42:123 (1,2) -`.
 - **Keysounds chord check** flags notes 1-2 ms off the snap and duplicate sounds inside one chord.
 - **Privacy note** (Preferences link and `PRIVACY.md`): what dawsu! sends, to whom, and where it keeps its data.
 
 ### Changed
-- The beat **Step pads** are gone from the lane header. Narrow lane headers shrink names to an ellipsis and keep
-  the folder name, lane count and remove button readable.
+- **Bigger Song-bar hit circles:** Hit circles on the Song waveform bar are larger and easier to read across zoom levels.
+- **Generated hitsound difficulties** now write `StackLeniency: 0` automatically.
+- **60 Hz UI responsiveness:** Cached Media Pool queries and direct native scene snapshots eliminate per-frame sorting and disk reads on play/pause.
+- **Mixer usability:** Typed volume entry, `Shift+click` to reset to `0 dB`, scrollable FX menus, larger M/S and FX buttons (24 px), and adaptive spectrum sizing.
+- **Drum VST3 routing & Generate:** Drum VST3 rows route directly onto standard osu! hitsound lanes and name bounced files accordingly; `Generate hitsound difficulty` copies saved hitsounds cleanly without unnecessary mix files.
+- The beat **Step pads** are gone from the lane header. Narrow lane headers shrink names to an ellipsis and keep the folder name, lane count and remove button readable.
 - Keysounds cue clips are built off the editor thread, so auditioning notes no longer stutters the editor.
-- Shared Base and sound-set dialogs say exactly what they will change and react to what you type.
-- Transport says **Center**; mixer M/S and FX buttons are larger (24 px).
-- README and wiki screenshots retaken from the current app; wiki labels match the app.
+- Shared Base and sound-set dialogs say exactly what they will change and react to what you type; Transport says **Center**; README and docs refreshed for the current pure-Rust app.
 
 ### Fixed
+- **Smooth Map Preview sliders:** Replaced jagged corner-clipped slider strokes with smooth rounded slider bodies matching in-game rendering.
+- **VST3 UI deadlock & offline bounce:** Eliminated the Windows cross-process window-owner deadlock (`SHOW`/`HIDE` 15 s timeout), enforced `kOffline` processing mode with peak-relative tail trim for offline renders, synchronized latency/tail reads, and sanitized non-finite bypass audio.
+- **Safety & reliability:** Guarded non-ASCII skin parsing and `HitCirclePrefix` path traversal, fixed `Ctrl+V` pasting when the system clipboard holds an image, fixed `Skin sounds only` with Drum VST3 lanes, and enabled Inspector sample replacement for drum lanes.
 - A wrong typed time or a failed bookmark no longer closes its dialog; the error stays visible.
 - Drum Map Setup shows the right preset status after you close and reopen it.
 - An FX tail keeps decaying across a difficulty switch.
