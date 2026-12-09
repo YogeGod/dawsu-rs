@@ -10,6 +10,7 @@ pub enum Item {
     Rename,
     MoveUp,
     MoveDown,
+    EditSample,
     ReplaceSample,
     Colour,
     AddLayer,
@@ -20,10 +21,11 @@ pub enum Item {
 }
 
 impl Item {
-    pub const ALL: [Item; 10] = [
+    pub const ALL: [Item; 11] = [
         Item::Rename,
         Item::MoveUp,
         Item::MoveDown,
+        Item::EditSample,
         Item::ReplaceSample,
         Item::Colour,
         Item::AddLayer,
@@ -38,6 +40,7 @@ impl Item {
             Item::Rename => "Rename…",
             Item::MoveUp => "Move up",
             Item::MoveDown => "Move down",
+            Item::EditSample => "Edit sample…",
             Item::ReplaceSample => "Replace sample…",
             Item::Colour => "Lane color…",
             Item::AddLayer => "Add numbered layer",
@@ -68,6 +71,7 @@ pub fn items(lanes: &Lanes, row: usize, ctx: &Ctx) -> Vec<(Item, bool)> {
                 Item::Rename => !lane.colour_key.is_empty() && !ctx.drum_view,
                 Item::MoveUp => adjacent_for_move(lanes, row, -1, ctx.drum_view).is_some(),
                 Item::MoveDown => adjacent_for_move(lanes, row, 1, ctx.drum_view).is_some(),
+                Item::EditSample => true,
                 Item::ReplaceSample => lane.can_replace,
                 Item::Clone => lane.can_replace && !ctx.drum_view,
                 Item::Colour => !lane.colour_key.is_empty(),
@@ -372,6 +376,7 @@ mod tests {
                 "Rename…",
                 "Move up",
                 "Move down",
+                "Edit sample…",
                 "Replace sample…",
                 "Lane color…",
                 "Add numbered layer",

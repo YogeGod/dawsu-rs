@@ -63,6 +63,7 @@ pub mod presentation;
 pub mod preview_diff;
 mod preview_skin_audio;
 mod project;
+pub mod sample_editor;
 pub mod selection;
 pub mod set_merges;
 pub mod skin_textures;
@@ -520,6 +521,7 @@ pub struct Application {
     async_jobs: async_jobs::AsyncJobsState,
     pub(crate) listen_owner: media_preview::ListenOwner,
     pub(crate) media_preview: media_preview::MediaPreviewState,
+    pub(crate) sample_editor: sample_editor::SampleEditorState,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
 }
@@ -750,6 +752,7 @@ impl Application {
             async_jobs: Default::default(),
             listen_owner: media_preview::ListenOwner::None,
             media_preview: Default::default(),
+            sample_editor: Default::default(),
             #[cfg(test)]
             drum_vst_restore_hold: None,
         }
@@ -799,6 +802,7 @@ impl Application {
             || self.autosave_job.is_some()
             || self.media_preview_has_active_work()
             || self.preview_skin_audio.is_active()
+            || self.sample_editor.is_rendering()
     }
 
     pub fn keymap(&self) -> &KeyMap {

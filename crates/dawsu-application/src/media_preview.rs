@@ -21,6 +21,7 @@ pub(crate) enum ListenOwner {
     #[default]
     None,
     MediaPreview,
+    SampleEditor,
 }
 
 #[derive(Clone, Debug, PartialEq)]

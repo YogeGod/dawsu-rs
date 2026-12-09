@@ -378,15 +378,28 @@ impl AudioEngine {
 
     /// Plays `clip` in place of the current Listen clip; `None` stops Listen.
     pub fn listen(&self, clip: Option<Arc<AudioClip>>) {
-        let dur_ms = clip.as_ref().map(|c| c.duration_ms());
+        self.listen_from(clip, 0.0, false);
+    }
+
+    /// Plays `clip` starting at `start_frame` with optional looping; `None` stops Listen.
+    pub fn listen_from(&self, clip: Option<Arc<AudioClip>>, start_frame: f64, looping: bool) {
+        let (clamped_start, initial) = match &clip {
+            Some(c) => {
+                let len = c.samples.len() / c.channels.max(1);
+                let frame = if start_frame.is_finite() && len > 0 { start_frame.clamp(0.0, (len.saturating_sub(1)) as f64) } else { 0.0 };
+                let dur_ms = c.duration_ms();
+                let start_ms = (frame * 1000.0 / c.sample_rate.max(1) as f64).clamp(0.0, dur_ms);
+                (frame, pack_listen_progress(start_ms, dur_ms))
+            }
+            None => (0.0, LISTEN_PROGRESS_IDLE),
+        };
         let clip = self.listen.start(clip);
-        let initial = dur_ms.map_or(LISTEN_PROGRESS_IDLE, |dur| pack_listen_progress(0.0, dur));
         let _ = send_sequenced_command_with_retry(
             &self.cmd_tx,
             &self.retired_live_sources,
             &self.retired_fx_graphs,
             &self.telemetry.listen_seq,
-            |seq| Command::Listen(clip.clone(), seq),
+            |seq| Command::Listen(clip.clone(), clamped_start, looping, seq),
             || self.telemetry.listen_progress.store(initial, Ordering::Release),
         );
     }

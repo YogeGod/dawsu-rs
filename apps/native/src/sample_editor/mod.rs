@@ -1,0 +1,280 @@
+//! Floating non-modal Sample Editor window (Phase D1).
+
+mod controls;
+mod waveform;
+
+use dawsu_application::Application;
+use dawsu_application::sample_editor::{SILENT_OUTPUT_CONFIRM_ERR, SampleEditRecipe, SampleEditorSnapshot};
+use eframe::egui::{self, Color32, CornerRadius, FontId, RichText, Stroke, vec2};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub enum PendingBounce {
+    ReplaceLane,
+    NewLane,
+    SaveWav(PathBuf),
+}
+
+#[derive(Default)]
+pub struct SampleEditorUiState {
+    pub(crate) dragging_handle: Option<waveform::TrimHandle>,
+    pub(crate) undo_drag_snapshot: Option<SampleEditRecipe>,
+    pub(crate) silent_confirm: Option<PendingBounce>,
+    pub has_focus_or_hover: bool,
+}
+
+/// Intercepts `Space`, `Ctrl+Z`, `Ctrl+Shift+Z`/`Ctrl+Y`, and `Escape` BEFORE main timeline chords
+/// whenever the Sample Editor window owns focus or is hovered. Returns `true` if editor chords should be suppressed.
+pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditorUiState) -> bool {
+    if !app.sample_editor_is_open() {
+        state.has_focus_or_hover = false;
+        state.silent_confirm = None;
+        return false;
+    }
+    if !state.has_focus_or_hover {
+        return false;
+    }
+
+    let wants_text = ctx.egui_wants_keyboard_input();
+    if !wants_text {
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+            app.sample_editor_toggle_play();
+        }
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, egui::Key::Z))
+            || ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Y))
+        {
+            app.sample_editor_redo();
+        } else if ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z)) {
+            app.sample_editor_undo();
+        }
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if state.silent_confirm.is_some() {
+            state.silent_confirm = None;
+        } else {
+            app.close_sample_editor();
+            state.has_focus_or_hover = false;
+        }
+    }
+    true
+}
+
+/// Renders the floating non-modal Sample Editor window when open.
+pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditorUiState) {
+    let Some(snap) = app.sample_editor_snapshot() else {
+        state.has_focus_or_hover = false;
+        return;
+    };
+
+    let mut open = true;
+    let window_id = egui::Id::unique("sample-editor-window");
+    let resp = egui::Window::new("Sample Editor")
+        .id(window_id)
+        .default_size([760.0, 520.0])
+        .min_size([620.0, 440.0])
+        .resizable(true)
+        .collapsible(false)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            show_toolbar(ui, app, &snap);
+            ui.add_space(6.0);
+            waveform::show(ui, app, &snap, state);
+            ui.add_space(6.0);
+            controls::show(ui, app, &snap, state);
+            ui.add_space(6.0);
+            show_health_strip(ui, &snap);
+            if let Some(err) = &snap.error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(err).color(crate::theme::palette().error));
+            }
+            if state.silent_confirm.is_some() {
+                ui.add_space(4.0);
+                show_silent_confirm_banner(ui, app, state);
+            }
+            ui.add_space(6.0);
+            show_bounce_bar(ui, app, &snap, state);
+        });
+
+    let hovered = resp.as_ref().is_some_and(|r| r.response.hovered() || r.response.contains_pointer());
+    let focused_top = ctx.top_layer_id() == resp.as_ref().map(|r| r.response.layer_id);
+    state.has_focus_or_hover = open && (hovered || focused_top);
+
+    if snap.is_playing || snap.rendering {
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
+
+    if !open {
+        state.silent_confirm = None;
+        state.has_focus_or_hover = false;
+        app.close_sample_editor();
+    }
+}
+
+fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot) {
+    let p = crate::theme::palette();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(&snap.target_label).strong().color(p.text));
+        ui.separator();
+
+        let play_label = if snap.is_playing { "Stop" } else { "Play" };
+        if ui.button(play_label).on_hover_text("Play or stop sample preview (Space)").clicked() {
+            app.sample_editor_toggle_play();
+        }
+        let mut looping = snap.looping;
+        if ui.toggle_value(&mut looping, "Loop").on_hover_text("Loop sample audition").clicked() {
+            app.sample_editor_set_looping(looping);
+        }
+
+        ui.separator();
+        let ab_label = if snap.ab_original { "A/B: Original" } else { "A/B: Edited" };
+        let mut orig = snap.ab_original;
+        if ui.toggle_value(&mut orig, ab_label).on_hover_text("Compare original vs edited sound").clicked() {
+            app.sample_editor_set_ab_original(orig);
+        }
+
+        ui.separator();
+        if ui.add_enabled(snap.can_undo, egui::Button::new("Undo")).on_hover_text("Undo sample edit (Ctrl+Z)").clicked() {
+            app.sample_editor_undo();
+        }
+        if ui.add_enabled(snap.can_redo, egui::Button::new("Redo")).on_hover_text("Redo sample edit (Ctrl+Shift+Z)").clicked() {
+            app.sample_editor_redo();
+        }
+        if ui.add_enabled(snap.is_dirty, egui::Button::new("Reset")).on_hover_text("Reset all sample edits").clicked() {
+            app.sample_editor_reset();
+        }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let span = (snap.view_end_frac - snap.view_start_frac).max(0.05);
+            if ui.small_button("+").on_hover_text("Zoom in waveform").clicked() {
+                let next = (span * 0.65).max(0.05);
+                let center = 0.5 * (snap.view_start_frac + snap.view_end_frac);
+                let s = (center - next * 0.5).clamp(0.0, 1.0 - next);
+                app.sample_editor_set_zoom(s, s + next);
+            }
+            if ui.small_button("100%").on_hover_text("Reset waveform zoom").clicked() {
+                app.sample_editor_set_zoom(0.0, 1.0);
+            }
+            if ui.small_button("-").on_hover_text("Zoom out waveform").clicked() {
+                let next = (span * 1.5).min(1.0);
+                let center = 0.5 * (snap.view_start_frac + snap.view_end_frac);
+                let s = (center - next * 0.5).clamp(0.0, 1.0 - next);
+                app.sample_editor_set_zoom(s, s + next);
+            }
+        });
+    });
+}
+
+fn show_health_strip(ui: &mut egui::Ui, snap: &SampleEditorSnapshot) {
+    let p = crate::theme::palette();
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 5)).show(
+        ui,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if let Some(m) = snap.metrics {
+                    let rate_khz = m.sample_rate as f32 / 1000.0;
+                    let ch_label = if m.channels == 1 { "Mono" } else { "Stereo" };
+                    ui.label(
+                        RichText::new(format!(
+                            "{:.0} ms · {:.1} kHz {} · Peak {:.1} dB · TP {:.1} dBTP · RMS {:.1} dB",
+                            m.duration_ms, rate_khz, ch_label, m.sample_peak_db, m.true_peak_dbtp, m.rms_db
+                        ))
+                        .font(FontId::monospace(10.5))
+                        .color(p.muted),
+                    );
+                    if m.was_downsampled {
+                        pill(ui, "Resampled -> 48 kHz", Color32::from_rgb(55, 85, 130));
+                    }
+                    if m.was_downmixed {
+                        pill(ui, "Downmixed -> Stereo", Color32::from_rgb(55, 85, 130));
+                    }
+                } else if snap.rendering {
+                    ui.label(RichText::new("Rendering preview…").size(11.0).color(p.muted));
+                }
+
+                if let Some(health) = &snap.health {
+                    if health.is_healthy() {
+                        pill(ui, "osu! RC: OK", Color32::from_rgb(35, 115, 65));
+                    } else {
+                        for warn in health.warnings().iter().take(3) {
+                            pill(ui, warn, Color32::from_rgb(160, 105, 30));
+                        }
+                    }
+                }
+            });
+        },
+    );
+}
+
+fn pill(ui: &mut egui::Ui, text: &str, fill: Color32) {
+    egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(7, 2)).show(ui, |ui| {
+        ui.label(RichText::new(text).size(10.5).color(Color32::WHITE));
+    });
+}
+
+fn show_silent_confirm_banner(ui: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState) {
+    let p = crate::theme::palette();
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(160, 105, 30, 45))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(190, 130, 40)))
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(egui::Margin::same(6))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Output is silent (below -90 dBFS). Bounce standard 44-byte silent WAV?").color(p.text));
+                if ui.button("Confirm silent WAV").clicked()
+                    && let Some(action) = state.silent_confirm.take()
+                {
+                    execute_bounce(app, action, true, state);
+                }
+                if ui.button("Cancel").clicked() {
+                    state.silent_confirm = None;
+                }
+            });
+        });
+}
+
+fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
+    let busy = app.is_busy() || app.is_stroke_open();
+    ui.horizontal(|ui| {
+        let replace_btn = ui
+            .add_enabled(snap.can_replace_lane && !busy, egui::Button::new("Bounce & Replace lane").min_size(vec2(150.0, 28.0)))
+            .on_disabled_hover_text("Unavailable for slider-body or standalone samples; use Bounce to new lane or Save WAV copy.");
+        if replace_btn.clicked() {
+            execute_bounce(app, PendingBounce::ReplaceLane, false, state);
+        }
+
+        let new_lane_btn = ui
+            .add_enabled(snap.can_bounce_new_lane && !busy, egui::Button::new("Bounce to new lane").min_size(vec2(140.0, 28.0)))
+            .on_disabled_hover_text("Open a difficulty to add a bounced lane.");
+        if new_lane_btn.clicked() {
+            execute_bounce(app, PendingBounce::NewLane, false, state);
+        }
+
+        let save_btn = ui.add_enabled(!busy, egui::Button::new("Save WAV copy…").min_size(vec2(120.0, 28.0)));
+        if save_btn.clicked()
+            && let Some(dest) = pick_save_wav_path(&snap.target_label)
+        {
+            execute_bounce(app, PendingBounce::SaveWav(dest), false, state);
+        }
+    });
+}
+
+fn execute_bounce(app: &mut Application, action: PendingBounce, allow_silent: bool, state: &mut SampleEditorUiState) {
+    let result = match &action {
+        PendingBounce::ReplaceLane => app.sample_editor_bounce_replace_lane(allow_silent).map(|_| ()),
+        PendingBounce::NewLane => app.sample_editor_bounce_to_new_lane(allow_silent).map(|_| ()),
+        PendingBounce::SaveWav(path) => app.sample_editor_bounce_save_wav(path, allow_silent),
+    };
+    if let Err(err) = result {
+        if err == SILENT_OUTPUT_CONFIRM_ERR && !allow_silent {
+            state.silent_confirm = Some(action);
+        } else {
+            app.set_error(Some(err));
+        }
+    }
+}
+
+fn pick_save_wav_path(target_label: &str) -> Option<PathBuf> {
+    let stem = std::path::Path::new(target_label).file_stem().and_then(|s| s.to_str()).unwrap_or("sample");
+    rfd::FileDialog::new().add_filter("WAV audio", &["wav"]).set_file_name(format!("{stem}_edit.wav")).save_file()
+}
