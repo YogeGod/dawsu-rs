@@ -836,11 +836,17 @@ struct Block
     {
         if (hardBypassFallback)
         {
-            if (inLeft) memcpy(left, inLeft, frames * sizeof(float));
-            else memset(left, 0, frames * sizeof(float));
-            if (inRight) memcpy(right, inRight, frames * sizeof(float));
-            else if (inLeft) memcpy(right, inLeft, frames * sizeof(float));
-            else memset(right, 0, frames * sizeof(float));
+            auto copySanitized = [](float* dst, const float* src, int n) {
+                if (!src)
+                {
+                    memset(dst, 0, n * sizeof(float));
+                    return;
+                }
+                for (int i = 0; i < n; i++)
+                    dst[i] = std::isfinite(src[i]) ? src[i] : 0.0f;
+            };
+            copySanitized(left, inLeft, frames);
+            copySanitized(right, inRight ? inRight : inLeft, frames);
             context.projectTimeSamples += frames;
             return true;
         }
@@ -922,6 +928,7 @@ struct Block
             memset(right, 0, frames * sizeof(float));
         }
         context.projectTimeSamples += frames;
+        RefreshLatencyAndTail();
         return ok;
     }
 };
@@ -1064,6 +1071,7 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
     {
         DWORD w = WaitForMultipleObjects(2, waits, FALSE, 500);
         if (w == WAIT_OBJECT_0 + 1) ExitProcess(0);
+        if (quitting) break;
         if (w != WAIT_OBJECT_0) continue;
 
         uint32_t reqSeq = shm->requestSeq.load(std::memory_order_acquire);
@@ -1121,7 +1129,6 @@ void AudioThread(Shm* shm, HANDLE req, HANDLE done, HANDLE parent)
         bool hardBypass = bypassed && (bypassParamId == kNoParamId);
         uint32_t status = 1;
         if (frames > 0 && block.Process(frames, inL, inR, shm->left, shm->right, hardBypass)) status = 0;
-        RefreshLatencyAndTail();
         shm->status.store(status, std::memory_order_release);
         shm->doneSeq.store(reqSeq, std::memory_order_release);
         SetEvent(done);
@@ -1219,6 +1226,7 @@ int wmain(int argc, wchar_t** argv)
     }
 
     quitting = true;
+    SetEvent(req);
     audio.join();
     reader.detach();
     globalShm = nullptr;

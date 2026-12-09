@@ -140,16 +140,7 @@ if (Test-Path -LiteralPath $NativeCargoPath) {
     }
 ))
 
-# 6. README.md release note banner
-[void](Update-FilePatterns -RelativePath "README.md" -Rules @(
-    @{
-        Label = "README release banner"
-        Pattern = '(>\s*\*\*v)[^*]+(\*\*\s*\u2014)'
-        Replacement = "`${1}$CleanVersion`${2}"
-    }
-))
-
-# 7. docs/PRODUCT.md shipped version heading
+# 6. docs/PRODUCT.md shipped version heading
 [void](Update-FilePatterns -RelativePath "docs\PRODUCT.md" -Rules @(
     @{
         Label = "docs/PRODUCT.md version"
@@ -158,7 +149,7 @@ if (Test-Path -LiteralPath $NativeCargoPath) {
     }
 ))
 
-# 8. docs/wiki/Reporting-Bugs.md example version
+# 7. docs/wiki/Reporting-Bugs.md example version
 [void](Update-FilePatterns -RelativePath "docs\wiki\Reporting-Bugs.md" -Rules @(
     @{
         Label = "docs/wiki/Reporting-Bugs.md example"
@@ -167,7 +158,7 @@ if (Test-Path -LiteralPath $NativeCargoPath) {
     }
 ))
 
-# 9. .github/ISSUE_TEMPLATE/bug_report.yml example & placeholder
+# 8. .github/ISSUE_TEMPLATE/bug_report.yml example & placeholder
 [void](Update-FilePatterns -RelativePath ".github\ISSUE_TEMPLATE\bug_report.yml" -Rules @(
     @{
         Label = "bug_report.yml example"
@@ -200,7 +191,7 @@ Write-Host ""
 Write-Host "==> Summary diff:"
 Push-Location $RepoRoot
 try {
-    & git diff --stat -- Cargo.toml Cargo.lock apps/native/Cargo.toml installer/dawsu.iss README.md docs/PRODUCT.md docs/wiki/Reporting-Bugs.md .github/ISSUE_TEMPLATE/bug_report.yml
+    & git diff --stat -- Cargo.toml Cargo.lock apps/native/Cargo.toml installer/dawsu.iss docs/PRODUCT.md docs/wiki/Reporting-Bugs.md .github/ISSUE_TEMPLATE/bug_report.yml
 } finally {
     Pop-Location
 }

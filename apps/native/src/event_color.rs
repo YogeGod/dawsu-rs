@@ -6,7 +6,7 @@ use eframe::egui::{self, Color32, Pos2, Rect};
 /// Parses a `#rrggbb` hex string into an opaque [`Color32`].
 pub fn parse_hex_color32(hex: &str) -> Option<Color32> {
     let s = hex.trim();
-    if s.len() != 7 || !s.starts_with('#') {
+    if s.len() != 7 || !s.is_ascii() || !s.starts_with('#') {
         return None;
     }
     let r = u8::from_str_radix(&s[1..3], 16).ok()?;
@@ -164,5 +164,13 @@ mod tests {
             assert!(track.bottom() <= row_top + row_h);
             assert!(fill.width() > 0.0 && fill.width() < track.width());
         }
+    }
+
+    #[test]
+    fn parse_hex_color32_rejects_7_byte_non_ascii_without_panicking() {
+        // "#" (1 byte) + "名前" (6 bytes) = 7 UTF-8 bytes; raw &s[1..3] panics if not ASCII-guarded.
+        assert_eq!(parse_hex_color32("#名前"), None);
+        assert_eq!(parse_hex_color32("#aあbc"), None);
+        assert_eq!(parse_hex_color32("#10b981"), Some(Color32::from_rgb(0x10, 0xb9, 0x81)));
     }
 }
