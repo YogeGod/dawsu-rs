@@ -121,6 +121,9 @@ pub struct Preferences {
     /// kept; an empty map is the dawsu! defaults.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub drum_sound_defaults: std::collections::BTreeMap<String, String>,
+    /// Show inline amber markers where multiple sample sets merge into one osu! sound (default `false`).
+    #[serde(default)]
+    pub show_set_merges: bool,
 }
 
 /// A keysound VST3 instrument remembered across maps and restarts.
@@ -249,6 +252,7 @@ impl Default for Preferences {
             open_mapset_in_overview: true,
             last_vst3_instrument: None,
             drum_sound_defaults: Default::default(),
+            show_set_merges: false,
         }
     }
 }
@@ -735,5 +739,25 @@ mod tests {
         app.save_preferences();
         let reloaded = crate::Application::headless_persistent(root);
         assert_eq!(reloaded.preferences().last_vst3_instrument, Some(last));
+    }
+
+    #[test]
+    fn show_set_merges_defaults_false_deserializes_from_legacy_json_and_roundtrips() {
+        assert!(!Preferences::default().show_set_merges);
+        let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+        assert!(!old.show_set_merges);
+
+        let fixture = Scratch::new("prefs_show_set_merges");
+        let root = fixture.path("data");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut app = crate::Application::headless_persistent(root.clone());
+        assert!(!app.preferences().show_set_merges);
+        let token_before = app.view_state_token();
+        app.set_show_set_merges(true);
+        assert!(app.preferences().show_set_merges);
+        assert_ne!(app.view_state_token(), token_before);
+
+        let reloaded = crate::Application::headless_persistent(root);
+        assert!(reloaded.preferences().show_set_merges);
     }
 }

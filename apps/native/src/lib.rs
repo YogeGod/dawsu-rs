@@ -88,6 +88,8 @@ pub mod theme;
 mod time_sig;
 mod timeline;
 mod timeline_dnd;
+mod timeline_guide;
+mod timeline_merges;
 mod timeline_paint;
 mod timeline_ux;
 mod toasts;
@@ -556,12 +558,11 @@ impl Native {
                 (Some(scene), None) => timeline::lanes_with(scene, &self.lane_options),
                 _ => timeline::Lanes::default(),
             };
-            self.strip_matched.clear();
-            if self.app.shared_base_enabled() {
-                for diff in self.app.shared_base_diff_projections(5.0) {
-                    self.strip_matched.insert(PathBuf::from(diff.path), diff.matched);
-                }
-            }
+            self.strip_matched = if self.app.shared_base_enabled() {
+                strip::matched_counts(&self.app.shared_base_diff_projections(5.0))
+            } else {
+                std::collections::HashMap::new()
+            };
             self.view.clear_cache();
         }
         // Persist interface scale whenever changed via Preferences or Ctrl+=/Ctrl+-/Ctrl+0.
@@ -574,9 +575,11 @@ impl Native {
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
         let mut pending_audio_drop = Vec::new();
         if let Some(file) = osu_link_ui::resolve_dropped_path(&dropped) {
-            self.app.request_open(file);
-            self.overview.arm_origin();
-            self.start.home = false;
+            if !self.app.is_busy() {
+                self.app.request_open(file);
+                self.overview.arm_origin();
+                self.start.home = false;
+            }
         } else if !dropped.is_empty() && !self.start.home && !self.keys_mode && !self.app.is_busy() && self.overview.is_editor() {
             pending_audio_drop = timeline_dnd::audio_files_in(&dropped);
         }
@@ -857,6 +860,9 @@ impl Native {
                     })
                 });
                 if let (Some(forward), Some(scene)) = (coverage_step, self.scene.as_ref()) {
+                    if !self.app.preferences().show_set_merges && self.inspector.coverage_filter == coverage::Filter::SetsMerged {
+                        self.inspector.coverage_filter = coverage::Filter::All;
+                    }
                     coverage::step_playhead(&mut self.app, scene, self.inspector.coverage_filter, forward);
                 }
                 // Copy/Cut of picked hits also puts a short text line on the system clipboard (see Keysounds above).
@@ -1263,6 +1269,11 @@ impl Native {
             if closed {
                 self.preview_window = false;
             }
+        }
+        if !self.shared_base.modal()
+            && let Some(result) = self.app.take_shared_base_apply_all_result()
+        {
+            toasts::show(shared_base::apply_all_toast(result));
         }
         self.toasts.ui(&ctx);
         revert::window(&ctx, &mut self.app, &mut self.revert);

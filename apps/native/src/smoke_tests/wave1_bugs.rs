@@ -413,15 +413,17 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     };
     let mut harness = make_persistent();
     open_copied_map(&mut harness, source.clone());
+    super::step_until(&mut harness, std::time::Duration::from_secs(5), |n| n.app.guide_objects().is_some());
     harness.run_steps(2);
 
-    // First visible row sits right below the Song bar (plus any folder row above it).
+    // First visible row sits right below the Song bar + Reference Guide strip (plus any folder row above it).
     let first_header_top = harness.state().view.header_rects.iter().map(|(_, r)| r.top()).fold(f32::INFINITY, f32::min);
     let row_h = harness.state().app.row_height();
-    // Folder row sits directly above the first lane row when folders are enabled; splitter sits at lanes.top().
-    let splitter_y = harness.state().view.drop_geom.outer.top();
+    let guide_h = crate::timeline_guide::height(&harness.state().app, false);
+    let lanes_top = harness.state().view.drop_geom.outer.top();
+    let splitter_y = lanes_top - guide_h;
     let splitter_x = harness.state().view.drop_geom.time_left + 120.0;
-    assert!(splitter_y > 0.0 && first_header_top >= splitter_y - 1.0);
+    assert!(splitter_y > 0.0 && first_header_top >= lanes_top - 1.0);
 
     // Drag the Song bar bottom edge down by +60 px -> lanes.top() must move down by ~60 px.
     let start = egui::pos2(splitter_x, splitter_y);
@@ -447,13 +449,13 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
 
     let after_grow = harness.state().view.drop_geom.outer.top();
     assert!(
-        (after_grow - (splitter_y + 60.0)).abs() <= 4.0,
-        "dragging Song bar splitter down by 60 px must move lanes top from {splitter_y} to ~{}, got {after_grow}",
-        splitter_y + 60.0
+        (after_grow - (lanes_top + 60.0)).abs() <= 4.0,
+        "dragging Song bar splitter down by 60 px must move lanes top from {lanes_top} to ~{}, got {after_grow}",
+        lanes_top + 60.0
     );
 
     // Drag far up -> must clamp to 44 px minimum (40 px shorter than default 84 px).
-    let up_start = egui::pos2(splitter_x, after_grow);
+    let up_start = egui::pos2(splitter_x, after_grow - guide_h);
     let up_end = egui::pos2(splitter_x, splitter_y - 200.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(up_start));
     harness.step();
@@ -474,10 +476,10 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     });
     harness.run_steps(2);
     let after_min = harness.state().view.drop_geom.outer.top();
-    assert!((after_min - (splitter_y - 40.0)).abs() <= 4.0, "Song bar must clamp to 44 px minimum (lanes top ~{}, got {after_min})", splitter_y - 40.0);
+    assert!((after_min - (lanes_top - 40.0)).abs() <= 4.0, "Song bar must clamp to 44 px minimum (lanes top ~{}, got {after_min})", lanes_top - 40.0);
 
     // Drag far down -> must clamp to 220 px maximum (+136 px over default 84 px).
-    let dn_start = egui::pos2(splitter_x, after_min);
+    let dn_start = egui::pos2(splitter_x, after_min - guide_h);
     let dn_end = egui::pos2(splitter_x, splitter_y + 400.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(dn_start));
     harness.input_mut().events.push(egui::Event::PointerButton {
@@ -497,7 +499,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     });
     harness.run_steps(2);
     let after_max = harness.state().view.drop_geom.outer.top();
-    assert!((after_max - (splitter_y + 136.0)).abs() <= 4.0, "Song bar must clamp to 220 px maximum (lanes top ~{}, got {after_max})", splitter_y + 136.0);
+    assert!((after_max - (lanes_top + 136.0)).abs() <= 4.0, "Song bar must clamp to 220 px maximum (lanes top ~{}, got {after_max})", lanes_top + 136.0);
     let _ = row_h;
 
     // Reload a fresh harness from the same data dir -> persisted 220 px height survives restart.
@@ -505,6 +507,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     drop(harness);
     let mut reopened = make_persistent();
     open_copied_map(&mut reopened, source);
+    super::step_until(&mut reopened, std::time::Duration::from_secs(5), |n| n.app.guide_objects().is_some());
     reopened.run_steps(2);
     let reloaded_top = reopened.state().view.drop_geom.outer.top();
     assert!((reloaded_top - after_max).abs() <= 2.0, "persisted Song bar height must reload across restart (expected {after_max}, got {reloaded_top})");

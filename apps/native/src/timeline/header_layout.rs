@@ -37,6 +37,33 @@ pub struct HeaderSlots {
     pub name_right: f32,
 }
 
+/// [`HeaderSlots`] plus an optional amber sample-set merge pill at the end of the name slot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HeaderSlotsWithMerge {
+    pub slots: HeaderSlots,
+    pub merge_badge: Option<(f32, f32)>,
+}
+
+/// Lays out the header including an optional amber merge count pill (`merge_count > 0`) right
+/// before end controls, yielding gracefully on narrow headers before M/S/VST or crushing the name.
+pub fn header_slots_with_merge(left: f32, time_left: f32, row: &Row, merge_count: usize) -> HeaderSlotsWithMerge {
+    let mut slots = header_slots(left, time_left, row);
+    if merge_count == 0 {
+        return HeaderSlotsWithMerge { slots, merge_badge: None };
+    }
+    let digits = merge_count.to_string().len() as f32;
+    let pill_w = (digits * 7.0 + 12.0).clamp(20.0, 44.0);
+    let gap = 4.0;
+    if slots.name_right - slots.name_left >= NAME_ONE_CHAR_W + pill_w + gap {
+        let badge_right = slots.name_right;
+        let badge_left = badge_right - pill_w;
+        slots.name_right = (badge_left - gap).max(slots.name_left);
+        HeaderSlotsWithMerge { slots, merge_badge: Some((badge_left, badge_right)) }
+    } else {
+        HeaderSlotsWithMerge { slots, merge_badge: None }
+    }
+}
+
 /// Lays out the header of `row` between `left` (the header's left edge) and `time_left` (where
 /// the timeline starts).
 ///
@@ -500,5 +527,17 @@ mod tests {
         assert_eq!(show_default_lanes_label(12), "Show 12 default lanes");
         assert_eq!(show_default_lanes_label(3), "Show 3 default lanes");
         assert_eq!(show_default_lanes_label(1), "Show 1 default lane");
+    }
+
+    #[test]
+    fn header_slots_with_merge_reserves_pill_when_room_exists_and_yields_when_narrow() {
+        let wide = header_slots_with_merge(0.0, 250.0, &row(true, true, false, false), 3);
+        let (bl, br) = wide.merge_badge.expect("pill fits on wide header");
+        assert!(bl >= wide.slots.name_right && br <= wide.slots.plus.unwrap());
+        assert_eq!(header_slots_with_merge(0.0, 250.0, &row(true, true, false, false), 0).merge_badge, None);
+
+        let cramped = header_slots_with_merge(0.0, 170.0, &row(true, true, true, true), 3);
+        assert_eq!(cramped.merge_badge, None, "pill yields on cramped VST+family head header");
+        assert!(cramped.slots.vst.is_some() && cramped.slots.arrow.is_some());
     }
 }

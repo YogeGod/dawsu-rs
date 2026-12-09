@@ -167,6 +167,7 @@ impl Application {
                         _ => None,
                     };
                     self.document = Some(loaded.document);
+                    self.base_layer.guide.on_mapset_open(path.parent().map(Path::to_path_buf));
                     self.sync_shared_base_track();
                     // Reviews of the outgoing load must not match this one: history versions restart.
                     self.document_generation += 1;
@@ -184,6 +185,7 @@ impl Application {
                     self.external_osu_changed = false;
                     self.sample_watch = sample_watch::Watch::default();
                     self.osu_watch.reset_for(&path);
+                    self.request_shared_base_scan(crate::base_layer::DEFAULT_LENIENCY_MS);
                     if let Some(d) = self.document.as_mut() {
                         d.composer.protect_normals = self.preferences.protect_hitnormals;
                         if let Some(keep_view) = &preserve {

@@ -18,9 +18,11 @@ pub struct Mark {
     pub rgb: Option<[u8; 3]>,
     pub selected: bool,
     pub problem: bool,
+    pub merged: bool,
 }
 
 /// The diamonds for hits `range` of a row: one per run of hits in the same pixel column.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn column_marks(
     hits_ms: &[f64],
     volumes: &[Option<i32>],
@@ -29,6 +31,20 @@ pub fn column_marks(
     range: std::ops::Range<usize>,
     ms_per_px: f64,
     problem: impl Fn(f64) -> bool,
+) -> Vec<Mark> {
+    column_marks_with_merges(hits_ms, volumes, selected, rgb, range, ms_per_px, problem, |_| false)
+}
+
+#[expect(clippy::too_many_arguments, reason = "column aggregation inputs from timeline row slices")]
+pub fn column_marks_with_merges(
+    hits_ms: &[f64],
+    volumes: &[Option<i32>],
+    selected: &[bool],
+    rgb: &[Option<[u8; 3]>],
+    range: std::ops::Range<usize>,
+    ms_per_px: f64,
+    problem: impl Fn(f64) -> bool,
+    merged: impl Fn(f64) -> bool,
 ) -> Vec<Mark> {
     let column = |ms: f64| (ms / ms_per_px.max(f64::EPSILON)).floor() as i64;
     let mut marks: Vec<(i64, Mark)> = Vec::new();
@@ -40,16 +56,18 @@ pub fn column_marks(
             rgb: rgb.get(i).copied().flatten(),
             selected: selected.get(i).copied().unwrap_or(false),
             problem: problem(ms),
+            merged: merged(ms),
         };
         match marks.last_mut() {
             Some((col, mark)) if *col == column(ms) => {
-                let (selected, problem) = (mark.selected || hit.selected, mark.problem || hit.problem);
+                let (selected, problem, merged) = (mark.selected || hit.selected, mark.problem || hit.problem, mark.merged || hit.merged);
                 // Option<i32> orders None (muted) lowest; `>=` lets the later hit win a tie.
                 if hit.volume >= mark.volume {
                     *mark = hit;
                 }
                 mark.selected = selected;
                 mark.problem = problem;
+                mark.merged = merged;
             }
             _ => marks.push((column(ms), hit)),
         }
@@ -57,11 +75,22 @@ pub fn column_marks(
     marks.into_iter().map(|(_, mark)| mark).collect()
 }
 
-/// Paints row `row`'s visible hits into `batch`, and queues the custom-fill volume bars.
+/// Clamped `[y0, y1]` for the 2 px amber merge underline strictly inside `[top, top + row_h]`.
+pub fn merge_underline_y_range(top: f32, row_h: f32, mid: f32, diamond_half_h: f32) -> (f32, f32) {
+    let bar_h = 2.0f32.min(row_h.max(0.0));
+    let min_y = top;
+    let max_y = (top + row_h - bar_h).max(min_y);
+    let y0 = (mid + diamond_half_h + 1.5).clamp(min_y, max_y);
+    (y0, (y0 + bar_h).min(top + row_h))
+}
+
+/// Paints row `row`'s visible hits into `batch`, and queues the custom-fill volume bars and amber
+/// sample-set merge underlines.
 #[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
 pub fn paint_row_hits(
     batch: &mut DiamondBatch,
     custom_vol_bars: &mut Vec<(f32, f32, f32, i32)>,
+    merge_underlines: &mut Vec<(f32, f32, f32, f32)>,
     row: &Row,
     view: &crate::timeline::View,
     time_left: f32,
@@ -70,14 +99,23 @@ pub fn paint_row_hits(
     top: f32,
     row_h: f32,
     problem_times: &std::collections::HashSet<i64>,
+    merge_times: Option<&std::collections::HashSet<i64>>,
 ) {
     let (radius, height) = diamond_size(view.ms_per_px, row_h);
     let vis_min_ms = view.ms_of(-radius);
     let vis_max_ms = view.ms_of(right - time_left + radius);
     let lo = row.hits_ms.partition_point(|&ms| ms < vis_min_ms);
     let hi = row.hits_ms.partition_point(|&ms| ms <= vis_max_ms);
-    let marks =
-        column_marks(&row.hits_ms, &row.volumes, &row.selected, &row.hit_colors, lo..hi, view.ms_per_px, |ms| problem_times.contains(&(ms.round() as i64)));
+    let marks = column_marks_with_merges(
+        &row.hits_ms,
+        &row.volumes,
+        &row.selected,
+        &row.hit_colors,
+        lo..hi,
+        view.ms_per_px,
+        |ms| problem_times.contains(&(ms.round() as i64)),
+        |ms| merge_times.is_some_and(|set| set.contains(&(ms.round() as i64))),
+    );
     for mark in marks {
         let x = time_left + view.x_of(mark.ms);
         let (colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
@@ -89,6 +127,10 @@ pub fn paint_row_hits(
         batch.push(x, mid, radius, height, colour, stroke);
         if custom_fill && let Some(vol) = mark.volume {
             custom_vol_bars.push((x, mid, top, vol));
+        }
+        if mark.merged {
+            let (y0, y1) = merge_underline_y_range(top, row_h, mid, height);
+            merge_underlines.push((x, radius.max(4.0), y0, y1));
         }
     }
 }
@@ -206,6 +248,21 @@ mod tests {
                 let x = (m.ms / ms_per_px) as f32;
                 let want = [Pos2::new(x, y - h), Pos2::new(x + r, y), Pos2::new(x, y + h), Pos2::new(x - r, y)];
                 assert_eq!(&corners[i * 4..i * 4 + 4], &want, "diamond {i} at {ms_per_px} ms/px");
+            }
+        }
+    }
+
+    #[test]
+    fn merge_underline_stays_clamped_inside_row_bounds_at_every_height() {
+        for row_h in [20.0_f32, 24.0, 30.0, 65.0] {
+            let top = 100.0_f32;
+            let mid = top + row_h / 2.0;
+            for ms_per_px in [200.0, 5.0, 1.0, 0.05] {
+                let (_, diamond_h) = diamond_size(ms_per_px, row_h);
+                let (y0, y1) = super::merge_underline_y_range(top, row_h, mid, diamond_h);
+                assert!(y0 >= top, "y0 {y0} < top {top} (row_h={row_h})");
+                assert!(y1 <= top + row_h, "y1 {y1} > bottom {} (row_h={row_h})", top + row_h);
+                assert!((y1 - y0 - 2.0).abs() < 1e-4, "expected 2 px height, got {}", y1 - y0);
             }
         }
     }

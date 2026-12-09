@@ -30,6 +30,7 @@ const NOT_IN_IS_BUSY: &[(&str, &str)] = &[
         "mapset_overview",
         "no mapset writes: reads .osu files and osu!.db; may refresh the Songs index cache (.sidx) in the data folder through an atomic safe_write, so an interrupted close loses nothing (P3-02 S1b)",
     ),
+    ("shared_base_scan", "read-only sibling object cache scanner; never writes files"),
 ];
 
 /// `is_busy` before the R-I129-S2 fix (commit 28af4b1): the reproduction the gate must catch.
@@ -131,7 +132,7 @@ fn every_job_slot_counts_in_async_jobs_is_active() {
 }
 
 /// Job slots that write files: the close guard must wait for each (PL-FINDING-11).
-const WRITES_FILES: &[&str] = &["drum_vst_bounce", "keysounds_bounce", "sound_set_save", "drum_presets"];
+const WRITES_FILES: &[&str] = &["drum_vst_bounce", "keysounds_bounce", "sound_set_save", "drum_presets", "shared_base_apply_all"];
 
 #[test]
 fn the_close_guard_waits_for_every_job_that_writes_files() {

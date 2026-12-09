@@ -4,6 +4,7 @@
 pub mod cleanup;
 pub mod colors;
 pub mod compile;
+pub mod compile_merges;
 pub mod copy;
 pub mod cues;
 pub mod decompile;
@@ -30,6 +31,7 @@ pub mod volume_group;
 pub mod volume_raster;
 
 pub use compile::{Compiled, Placement, ProblemKind, SaveProblem, compile};
+pub use compile_merges::{SetMergeGroup, SetMergeInfo, detect_set_merges};
 pub use cues::{cue_list, cue_list_filtered};
 pub use decompile::{Decompiled, decompile};
 pub use error::Error;

@@ -590,7 +590,7 @@ impl Application {
 
     /// Answers with the write's id, which the window matches against `write_id`.
     pub(crate) fn run_export_in(&mut self, preview_id: u64, backups: PathBuf) -> Result<u64, String> {
-        if self.busy || self.export.cleaning_up() {
+        if self.is_busy() {
             return Err("Wait for the current job to finish.".into());
         }
         if self.is_stroke_open() {

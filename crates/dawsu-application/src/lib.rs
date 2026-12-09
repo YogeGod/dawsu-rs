@@ -34,6 +34,7 @@ mod export_settings;
 pub mod folders;
 mod gain_recovery;
 mod generate_receipt;
+pub mod guide;
 mod keysound_color;
 mod keysound_ops;
 mod keysound_session;
@@ -60,6 +61,7 @@ pub mod presentation;
 pub mod preview_diff;
 mod project;
 pub mod selection;
+pub mod set_merges;
 pub mod skin_textures;
 mod slider_body;
 mod slider_export;
@@ -445,7 +447,7 @@ pub struct Application {
     pub(crate) row_height: f32,
     project_root: Option<PathBuf>,
     project: Option<project::Project>,
-    base_layer_track: Option<base_layer::BaseLayerTrack>,
+    pub(crate) base_layer: base_layer::SharedBaseRuntime,
     pub(crate) locator_left: f64,
     pub(crate) locator_right: f64,
     pub(crate) cycle: bool,
@@ -702,7 +704,7 @@ impl Application {
             mixer_fx: mixer_fx::MixerFxManager::default(),
             data_root,
             project: None,
-            base_layer_track: None,
+            base_layer: Default::default(),
             checkpoint: None,
             restored_recovery: None,
             autosave_job: None,
@@ -863,8 +865,11 @@ impl Application {
         self.revert_requested
     }
     pub fn is_busy(&self) -> bool {
-        // A sample preset job writes into the data folder: closing must wait for it too.
-        self.busy || self.async_jobs.drum_presets.is_active() || self.export.cleaning_up()
+        // Sample preset and shared base apply-all jobs write files: closing and editing must wait for them too.
+        self.busy || self.async_jobs.drum_presets.is_active() || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()
+    }
+    pub(crate) fn is_mapset_busy(&self) -> bool {
+        self.busy || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()
     }
     pub fn is_song_loading(&self) -> bool {
         self.song_loading

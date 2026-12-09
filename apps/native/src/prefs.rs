@@ -882,6 +882,12 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.object_lines = object_lines);
         app.save_preferences();
     }
+    let mut show_set_merges = app.preferences().show_set_merges;
+    let was_merges = show_set_merges;
+    crate::chrome::switch_row(ui, &mut show_set_merges, "Show sample set merges", true);
+    if show_set_merges != was_merges {
+        app.set_show_set_merges(show_set_merges);
+    }
     let mut reduced_motion = app.preferences().reduced_motion;
     let was_reduced_motion = reduced_motion;
     crate::chrome::switch_row(ui, &mut reduced_motion, "Reduce motion (keep Return-to-Playback anchor steady)", true);

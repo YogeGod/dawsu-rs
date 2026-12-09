@@ -3,7 +3,9 @@
 //! difficulty, and per difficulty keep lane rules and a volume envelope on top of it. Every change
 //! goes through the backend's `shared_base_*` calls; this file only words and lays it out.
 
-use dawsu_application::{Application, BaseRule, CurveKind, SharedBaseStatus, TimeRangeMs, VolumeEnvelope, VolumePoint};
+use dawsu_application::{
+    Application, BaseRule, CurveKind, DiffProjectionTab, SharedBaseApplyAllResult, SharedBaseStatus, TimeRangeMs, ViewStateToken, VolumeEnvelope, VolumePoint,
+};
 use eframe::egui::{self, RichText};
 
 pub const DEFAULT_LENIENCY_MS: f64 = 5.0;
@@ -62,6 +64,23 @@ pub fn apply_all_summary(updated: usize, moments: usize, skipped: usize, failed:
         parts.push(format!("{} skipped with issues", plural(failed, "diff")));
     }
     format!("{}.", parts.join(" · "))
+}
+
+pub fn format_apply_all_summary(r: &SharedBaseApplyAllResult) -> String {
+    let summary = apply_all_summary(r.updated_diffs, r.total_applied_moments, r.total_skipped_overrides, r.failed_diffs.len());
+    if r.failed_diffs.is_empty() { summary } else { format!("{summary} Not updated: {}", r.failed_diffs.join("; ")) }
+}
+
+pub fn apply_all_toast(result: Result<SharedBaseApplyAllResult, String>) -> crate::toasts::Input {
+    match result {
+        Ok(r) => crate::toasts::Input {
+            tone: if r.failed_diffs.is_empty() { "success" } else { "warning" },
+            title: "Shared Base".into(),
+            body: format_apply_all_summary(&r),
+            ..Default::default()
+        },
+        Err(err) => crate::toasts::Input { tone: "error", title: "Shared Base".into(), body: err, ..Default::default() },
+    }
 }
 
 /// A question asked before a step that writes or forgets something (Tauri's confirms).
@@ -132,6 +151,8 @@ pub struct SharedBase {
     rule_end: String,
     rule_time: String,
     rule_volume: String,
+    rule_sample_set: String,
+    rule_whistle: bool,
     point_volume: String,
     asking: Option<Ask>,
     /// The question last shown, so a new one scrolls into view once.
@@ -140,6 +161,9 @@ pub struct SharedBase {
     error: String,
     /// The error last shown, so a new one scrolls into view once.
     shown_error: String,
+    cached_key: Option<(ViewStateToken, u64)>,
+    cached_status: SharedBaseStatus,
+    cached_projections: Vec<DiffProjectionTab>,
 }
 
 impl SharedBase {
@@ -148,7 +172,14 @@ impl SharedBase {
     }
 
     pub fn show_window(&mut self) {
-        *self = SharedBase { open: true, leniency: "5".into(), rule_volume: "80".into(), point_volume: "100".into(), ..SharedBase::default() };
+        *self = SharedBase {
+            open: true,
+            leniency: "5".into(),
+            rule_volume: "80".into(),
+            rule_sample_set: "normal".into(),
+            point_volume: "100".into(),
+            ..SharedBase::default()
+        };
     }
 
     /// Opens the window on a question the strip's Capture or Apply all asks first.
@@ -158,6 +189,7 @@ impl SharedBase {
     }
 
     fn result<T>(&mut self, result: Result<T, String>, notice: impl FnOnce(&T) -> String) {
+        self.cached_key = None;
         match result {
             Ok(value) => {
                 self.notice = notice(&value);
@@ -175,6 +207,10 @@ impl SharedBase {
         if !self.open {
             return;
         }
+        app.set_shared_base_modal_open(true);
+        if let Some(done) = app.take_shared_base_apply_all_result() {
+            self.result(done, format_apply_all_summary);
+        }
         let mut open = true;
         let mut spec = crate::chrome::ModalSpec::new("shared-base", "Shared Base layer", 620.0);
         spec.max_height = 580.0;
@@ -187,10 +223,18 @@ impl SharedBase {
                 );
             });
             m.body(|ui| {
-                let status = app.shared_base_status();
                 let busy = app.is_busy();
+                let applying_all = app.is_shared_base_applying_all();
                 let leniency = clamp_leniency(&self.leniency);
-                let projections = app.shared_base_diff_projections(leniency);
+                let cache_key = (app.view_state_token(), leniency.to_bits());
+                if self.cached_key != Some(cache_key) {
+                    app.request_shared_base_scan(leniency);
+                    self.cached_status = app.shared_base_status();
+                    self.cached_projections = app.shared_base_diff_projections(leniency);
+                    self.cached_key = Some(cache_key);
+                }
+                let status = self.cached_status.clone();
+                let projections = self.cached_projections.clone();
                 let others = projections.iter().filter(|p| !p.is_active).count();
                 // The difficulty the Rules and Volume tabs are for: the open one unless another is picked.
                 ui.horizontal_wrapped(|ui| {
@@ -198,14 +242,18 @@ impl SharedBase {
                     let p = crate::theme::palette();
                     for tab in &projections {
                         let picked = self.diff_file.as_deref().map_or(tab.is_active, |f| f == tab.file);
-                        let tip = format!(
-                            "{} matched · {} empty · {} orphaned · {} · {}",
-                            tab.matched,
-                            tab.empty,
-                            tab.orphaned,
-                            plural(tab.rule_count, "rule"),
-                            if tab.has_volume_envelope { "volume curve" } else { "no volume curve" }
-                        );
+                        let tip = if tab.loading {
+                            format!("{} · Scanning… · {}", tab.version, plural(tab.rule_count, "rule"))
+                        } else {
+                            format!(
+                                "{} matched · {} empty · {} orphaned · {} · {}",
+                                tab.matched,
+                                tab.empty,
+                                tab.orphaned,
+                                plural(tab.rule_count, "rule"),
+                                if tab.has_volume_envelope { "volume curve" } else { "no volume curve" }
+                            )
+                        };
                         let g = ui.painter().layout_no_wrap(
                             tab.version.clone(),
                             if picked { crate::theme::semibold(12.0) } else { egui::FontId::proportional(12.0) },
@@ -247,13 +295,19 @@ impl SharedBase {
                             for tab in &projections {
                                 ui.horizontal(|ui| {
                                     ui.label(RichText::new(&tab.version).strong());
-                                    ui.label(
-                                        RichText::new(format!("{} matched · {} empty · {} orphaned", tab.matched, tab.empty, tab.orphaned)).small().weak(),
-                                    );
-                                    if !tab.is_active && ui.small_button("Open").clicked() {
+                                    let counts = if tab.loading {
+                                        "Scanning…".to_string()
+                                    } else {
+                                        format!("{} matched · {} empty · {} orphaned", tab.matched, tab.empty, tab.orphaned)
+                                    };
+                                    ui.label(RichText::new(counts).small().weak());
+                                    if !tab.is_active && ui.add_enabled(!busy, egui::Button::new("Open").small()).clicked() {
                                         app.request_open(std::path::PathBuf::from(&tab.path));
                                     }
                                 });
+                            }
+                            if applying_all {
+                                ui.label(RichText::new("Applying Shared Base across difficulties…").small().weak());
                             }
                             ui.separator();
                             if crate::chrome::primary_button(ui, "Capture this difficulty as the Base", !busy).clicked() {
@@ -309,13 +363,15 @@ impl SharedBase {
                                 self.result(r, |_| String::new());
                             }
                             ui.separator();
-                            let ops = ["Mute lane", "Replace lane", "Add hit", "Remove hit"];
-                            egui::ComboBox::from_label("Rule").selected_text(ops[self.rule_op]).show_ui(ui, |ui| {
+                            let ops = ["Mute lane", "Replace lane", "Add hit", "Remove hit", "Slider body"];
+                            egui::ComboBox::from_label("Rule").selected_text(ops[self.rule_op.min(4)]).show_ui(ui, |ui| {
                                 for (i, op) in ops.iter().enumerate() {
                                     ui.selectable_value(&mut self.rule_op, i, *op);
                                 }
                             });
-                            lane_pick(ui, "Lane", &mut self.rule_lane, lane_names);
+                            if self.rule_op != 4 {
+                                lane_pick(ui, "Lane", &mut self.rule_lane, lane_names);
+                            }
                             if self.rule_op == 1 {
                                 lane_pick(ui, "With", &mut self.rule_to, lane_names);
                             }
@@ -327,6 +383,20 @@ impl SharedBase {
                                     ui.add_enabled(self.rule_range, egui::TextEdit::singleline(&mut self.rule_end).desired_width(60.0));
                                     ui.label("ms");
                                 });
+                            } else if self.rule_op == 4 {
+                                ui.horizontal(|ui| {
+                                    ui.label("At (ms)");
+                                    ui.add(egui::TextEdit::singleline(&mut self.rule_time).desired_width(70.0));
+                                    if self.rule_sample_set.trim().is_empty() {
+                                        self.rule_sample_set = "normal".into();
+                                    }
+                                    egui::ComboBox::from_label("Sample set").selected_text(&self.rule_sample_set).show_ui(ui, |ui| {
+                                        for set in ["normal", "soft", "drum"] {
+                                            ui.selectable_value(&mut self.rule_sample_set, set.to_string(), set);
+                                        }
+                                    });
+                                    ui.checkbox(&mut self.rule_whistle, "Whistle");
+                                });
                             } else {
                                 ui.horizontal(|ui| {
                                     ui.label("At (ms)");
@@ -337,7 +407,8 @@ impl SharedBase {
                                     }
                                 });
                             }
-                            if crate::chrome::primary_button(ui, "Add rule", !busy && !self.rule_lane.trim().is_empty()).clicked() {
+                            let can_add_rule = !busy && (self.rule_op == 4 || !self.rule_lane.trim().is_empty());
+                            if crate::chrome::primary_button(ui, "Add rule", can_add_rule).clicked() {
                                 match self.rule() {
                                     Ok(rule) => {
                                         let r = app.shared_base_add_rule(diff.as_deref(), rule);
@@ -493,22 +564,17 @@ impl SharedBase {
                                             let r = app.shared_base_capture_current();
                                             self.result(r, status_line);
                                         }
-                                        Ask::ApplyAll => {
-                                            let r = app.shared_base_apply_to_all_diffs(leniency, self.overwrite);
-                                            self.result(r, |r| {
-                                                let summary = apply_all_summary(
-                                                    r.updated_diffs,
-                                                    r.total_applied_moments,
-                                                    r.total_skipped_overrides,
-                                                    r.failed_diffs.len(),
-                                                );
-                                                if r.failed_diffs.is_empty() {
-                                                    summary
-                                                } else {
-                                                    format!("{summary} Not updated: {}", r.failed_diffs.join("; "))
-                                                }
-                                            });
-                                        }
+                                        Ask::ApplyAll => match app.spawn_shared_base_apply_all(leniency, self.overwrite) {
+                                            Ok(()) => {
+                                                self.cached_key = None;
+                                                self.notice = "Applying Shared Base across difficulties…".into();
+                                                self.error.clear();
+                                            }
+                                            Err(error) => {
+                                                self.error = error;
+                                                self.shown_error.clear();
+                                            }
+                                        },
                                         Ask::ResetOverrides => {
                                             let r = app.shared_base_clear_current_overrides();
                                             self.result(r, |_| String::new());
@@ -544,6 +610,8 @@ impl SharedBase {
         if !open {
             self.open = false;
             self.asking = None;
+            self.cached_key = None;
+            app.set_shared_base_modal_open(false);
         }
     }
 
@@ -571,7 +639,12 @@ impl SharedBase {
                 let volume = self.rule_volume.trim().parse::<f64>().ok().filter(|v| v.is_finite()).ok_or("Type a volume from 5 to 100.")?;
                 BaseRule::AddHit { lane, time_ms: ms(&self.rule_time, "the time")?, volume: volume.round().clamp(5.0, 100.0) as u8 }
             }
-            _ => BaseRule::RemoveHit { lane, time_ms: ms(&self.rule_time, "the time")? },
+            3 => BaseRule::RemoveHit { lane, time_ms: ms(&self.rule_time, "the time")? },
+            _ => BaseRule::SliderBody {
+                slider_time_ms: ms(&self.rule_time, "the slider time")?,
+                sample_set: if self.rule_sample_set.trim().is_empty() { "normal".into() } else { self.rule_sample_set.clone() },
+                whistle: self.rule_whistle,
+            },
         })
     }
 }
@@ -685,6 +758,40 @@ mod tests {
         remove.rule_range = true;
         remove.rule_time = "400".into();
         assert_eq!(remove.rule().unwrap(), BaseRule::RemoveHit { lane: "soft-hitclap".into(), time_ms: 400 }, "a hidden range is not read");
+        let mut slider = SharedBase { rule_op: 4, rule_time: "1200".into(), rule_sample_set: "soft".into(), rule_whistle: true, ..SharedBase::default() };
+        assert_eq!(slider.rule().unwrap(), BaseRule::SliderBody { slider_time_ms: 1200, sample_set: "soft".into(), whistle: true });
+        slider.rule_time = "bad".into();
+        assert_eq!(slider.rule().unwrap_err(), "Type the slider time in ms, such as 1500.");
+    }
+
+    #[test]
+    fn kittest_slider_body_rule_form_adds_and_displays_rule_even_with_empty_lane() {
+        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-shared-base-slider-rule");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(1600.0, 620.0));
+        open_copied_map(&mut harness, source);
+        harness.state_mut().shared_base.show_window();
+        harness.run_steps(3);
+        harness.query_all_by_label("Rules").last().unwrap().click();
+        harness.run_steps(2);
+        {
+            let sb = &mut harness.state_mut().shared_base;
+            sb.rule_op = 4;
+            sb.rule_lane.clear();
+            sb.rule_time = "1000".into();
+            sb.rule_sample_set = "drum".into();
+            sb.rule_whistle = true;
+        }
+        harness.run_steps(2);
+        assert!(harness.query_by_label("Sample set").is_some());
+        assert!(harness.query_by_label("Whistle").is_some());
+        harness.query_all_by_label("Add rule").last().unwrap().click();
+        harness.run_steps(3);
+        let rules = harness.state().app.shared_base_rules(None);
+        assert_eq!(rules, vec![BaseRule::SliderBody { slider_time_ms: 1000, sample_set: "drum".into(), whistle: true }]);
+        assert!(harness.query_by_label("Slider body at 1000 ms: drum + whistle").is_some());
     }
 
     /// R-UX-SHAREDBASE-SETS L6 and L7 in the window: an empty With says so, and in a short window
@@ -719,5 +826,32 @@ mod tests {
         harness.run_steps(2);
         click(&mut harness, "Add rule");
         assert!(harness.query_by_label("Choose the lane to replace it with.").is_some(), "an empty With says what to fix");
+    }
+
+    #[test]
+    fn kittest_closing_modal_mid_apply_all_still_finalizes_and_fires_toast() {
+        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, step_until};
+        use egui_kittest::kittest::Queryable;
+        use std::time::Duration;
+        let scratch = dawsu_test_support::Scratch::new("kittest-shared-base-close-mid-apply");
+        let (source, target) = copy_synthetic_multi_diff(&scratch);
+        let target_before = std::fs::read(&target).unwrap();
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(1600.0, 620.0));
+        open_copied_map(&mut harness, source);
+        harness.state_mut().shared_base.show_window();
+        harness.run_steps(3);
+        harness.query_all_by_label("Capture this difficulty as the Base").last().unwrap().click();
+        harness.run_steps(2);
+        harness.query_all_by_label("Apply to all difficulties").last().unwrap().click();
+        harness.run_steps(2);
+        harness.query_all_by_label("Apply to all").last().unwrap().click();
+        harness.run_steps(1);
+        harness.query_all_by_label("Close").last().unwrap().click();
+        harness.run_steps(1);
+        assert!(!harness.state().shared_base.modal());
+        step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy());
+        harness.run_steps(2);
+        assert_ne!(std::fs::read(&target).unwrap(), target_before);
+        assert!(harness.query_by_label("Shared Base").is_some(), "toast fallback must appear when modal closed mid-apply");
     }
 }

@@ -77,7 +77,7 @@ impl Application {
     }
 
     pub fn answer_save_review(&mut self, apply: bool) {
-        if self.busy {
+        if self.is_busy() {
             return;
         }
         let Some(review) = self.pending_save_review.take() else {
@@ -131,7 +131,7 @@ impl Application {
     }
 
     pub(crate) fn begin_save(&mut self, backups: PathBuf, review: bool) {
-        if self.busy {
+        if self.is_busy() {
             return;
         }
         if self.is_stroke_open() {
@@ -257,7 +257,7 @@ impl Application {
         + Send
         + 'static,
     ) {
-        if self.busy {
+        if self.is_busy() {
             return;
         }
         if self.is_stroke_open() {
@@ -368,7 +368,7 @@ impl Application {
     }
 
     pub(crate) fn apply_output_in(&mut self, backups: PathBuf) {
-        if self.busy {
+        if self.is_busy() {
             return;
         }
         let Some(mut plan) = self.output_review.take() else {

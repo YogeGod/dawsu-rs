@@ -97,6 +97,9 @@ pub(crate) struct AsyncJobsState {
     pub(crate) vst3_pack_preview: crate::bounce_plan::vst3_pack::PackPreviewJobState,
     pub(crate) mapset_overview: crate::mapset_overview::OverviewJobs,
     pub(crate) keysound_vst3_restore: vst3_remember::KeysoundVst3Restore,
+    pub(crate) shared_base_scan: crate::base_layer::SharedBaseScanJobs,
+    pub(crate) shared_base_apply_all: Option<mpsc::Receiver<crate::base_layer::SharedBaseApplyAllJobOutput>>,
+    pub(crate) shared_base_apply_all_result: Option<Result<crate::base_layer::SharedBaseApplyAllResult, String>>,
 }
 
 impl AsyncJobsState {
@@ -113,11 +116,17 @@ impl AsyncJobsState {
             || self.vst3_pack_preview.is_active()
             || self.mapset_overview.is_active()
             || self.keysound_vst3_restore.is_active()
+            || self.shared_base_scan.is_active()
+            || self.shared_base_apply_all.is_some()
     }
 
-    /// Jobs that write files (bounces, sound set save, sample presets): closing waits for them.
+    /// Jobs that write files (bounces, sound set save, sample presets, shared base apply-all): closing waits for them.
     pub(crate) fn has_disk_write_in_flight(&self) -> bool {
-        self.drum_vst_bounce.is_some() || self.keysounds_bounce.is_some() || self.sound_set_save.is_some() || self.drum_presets.is_active()
+        self.drum_vst_bounce.is_some()
+            || self.keysounds_bounce.is_some()
+            || self.sound_set_save.is_some()
+            || self.drum_presets.is_active()
+            || self.shared_base_apply_all.is_some()
     }
 
     /// Both bounces share `Application::bounce_cancel`: a second one would reset a pending
@@ -476,6 +485,8 @@ impl Application {
         self.poll_drum_preset_jobs();
         self.poll_vst3_pack_preview_job();
         self.poll_mapset_overview();
+        self.poll_shared_base_apply_all();
+        self.poll_shared_base_scan();
         if let Some(Ok((track_id, clip, gain))) = try_take_channel(&mut self.async_jobs.keysounds_preview_rx)
             && track_id.is_none_or(|tid| crate::keysound_ops::is_track_audible(&self.keysounds.document, tid))
             && let Some(audio) = self.audio.as_ref()

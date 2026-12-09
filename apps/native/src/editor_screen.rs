@@ -220,6 +220,7 @@ impl Native {
                         self.app.update_preferences(|pr| pr.song_bar_height = clamped);
                         self.app.save_preferences();
                     }
+                    timeline::Action::SetGuideDifficulty(choice) => self.app.set_guide_choice(choice),
                     timeline::Action::AddLayer(row) => {
                         // As Tauri's lane `add_layer`: the lane becomes active, then Add numbered layer runs.
                         if !self.app.is_busy() {

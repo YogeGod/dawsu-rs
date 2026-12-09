@@ -608,6 +608,9 @@ pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Opt
         if let Some(time) = crate::problems::show_strip(ui, &crate::problems::strip_data(app, scene, &state.objects, state.view.0, state.view.1)) {
             app.seek(time);
         }
+        if !app.preferences().show_set_merges && state.coverage_filter == crate::coverage::Filter::SetsMerged {
+            state.coverage_filter = crate::coverage::Filter::All;
+        }
         crate::coverage::show(ui, app, scene, &mut state.coverage_filter);
         ui.add_space(6.0);
         let ready = !busy && !keys;

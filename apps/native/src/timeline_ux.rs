@@ -19,8 +19,8 @@ pub fn clamp_song_height(height: f32) -> f32 {
 }
 
 /// Computes the effective Song bar height given the user preference and available timeline height.
-pub fn effective_song_height(preferred: f32, timeline_height: f32, ruler_h: f32, overview_h: f32) -> f32 {
-    let max_fit = (timeline_height - ruler_h - overview_h - 80.0).max(SONG_H_MIN);
+pub fn effective_song_height(preferred: f32, timeline_height: f32, ruler_h: f32, guide_h: f32, overview_h: f32) -> f32 {
+    let max_fit = (timeline_height - ruler_h - guide_h - overview_h - 80.0).max(SONG_H_MIN);
     clamp_song_height(preferred).min(max_fit)
 }
 

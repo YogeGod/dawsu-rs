@@ -23,7 +23,8 @@ pub(crate) struct OsuWatch {
     sibling_stamps: BTreeMap<PathBuf, (u64, SystemTime)>,
     /// `sibling_stamps` holds a real snapshot (it may be empty for a one-difficulty set).
     siblings_initialised: bool,
-    siblings_dirty: bool,
+    siblings_revision: u64,
+    app_consumed_siblings_rev: u64,
 }
 
 impl Default for OsuWatch {
@@ -37,7 +38,8 @@ impl Default for OsuWatch {
             dismissed_bytes: None,
             sibling_stamps: BTreeMap::new(),
             siblings_initialised: false,
-            siblings_dirty: false,
+            siblings_revision: 0,
+            app_consumed_siblings_rev: 0,
         }
     }
 }
@@ -56,7 +58,8 @@ impl OsuWatch {
         self.dismissed_bytes = None;
         self.sibling_stamps.clear();
         self.siblings_initialised = false;
-        self.siblings_dirty = false;
+        self.siblings_revision = self.siblings_revision.wrapping_add(1);
+        self.app_consumed_siblings_rev = self.siblings_revision;
         self.next_check = Instant::now() + self.check_interval;
     }
 
@@ -66,14 +69,21 @@ impl OsuWatch {
         self.dismissed_bytes = None;
         self.sibling_stamps = snapshot_sibling_stamps(path);
         self.siblings_initialised = true;
-        self.siblings_dirty = false;
+        self.siblings_revision = self.siblings_revision.wrapping_add(1);
+        self.app_consumed_siblings_rev = self.siblings_revision;
         self.next_check = Instant::now() + self.check_interval;
     }
 
+    pub(crate) fn siblings_revision(&self) -> u64 {
+        self.siblings_revision
+    }
+
     /// Returns `true` once if any sibling `.osu` file in the mapset folder changed since the
-    /// last reset or check, clearing the flag so live difficulty tabs can re-project cleanly.
+    /// last reset or check, updating the app-level cursor without starving other observers.
     pub(crate) fn take_siblings_changed(&mut self) -> bool {
-        std::mem::take(&mut self.siblings_dirty)
+        let changed = self.app_consumed_siblings_rev != self.siblings_revision;
+        self.app_consumed_siblings_rev = self.siblings_revision;
+        changed
     }
 
     /// Remember the on-disk bytes the mapper chose to ignore ("Keep my edits") so we don't
@@ -102,7 +112,7 @@ impl OsuWatch {
             self.siblings_initialised = true;
         } else if current_siblings != self.sibling_stamps {
             self.sibling_stamps = current_siblings;
-            self.siblings_dirty = true;
+            self.siblings_revision = self.siblings_revision.wrapping_add(1);
         }
 
         let Some(current_stamp) = file_stamp(path) else {
@@ -162,6 +172,9 @@ fn snapshot_sibling_stamps(active_path: &Path) -> BTreeMap<PathBuf, (u64, System
         return out;
     };
     for entry in entries.flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
         let p = entry.path();
         if p == active_path {
             continue;
@@ -193,7 +206,11 @@ mod tests {
 
         std::fs::write(scratch.path("Hitsounds.osu"), b"osu file format v14\n").unwrap();
         watch.set_timings(Duration::ZERO, Duration::ZERO);
+        let rev_before = watch.siblings_revision();
         assert!(!watch.poll(&open, b"osu file format v14\n"));
+        assert!(watch.siblings_revision() > rev_before, "siblings_revision must advance monotonically");
         assert!(watch.take_siblings_changed(), "the first sibling of a one-difficulty set is a change");
+        assert!(!watch.take_siblings_changed(), "app cursor consumes once without resetting siblings_revision");
+        assert!(watch.siblings_revision() > rev_before);
     }
 }

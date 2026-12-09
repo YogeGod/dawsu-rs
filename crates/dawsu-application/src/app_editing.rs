@@ -372,6 +372,7 @@ impl Application {
         }
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
+        self.resync_shared_base_track_snapshot();
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }

@@ -224,7 +224,8 @@ impl Application {
         self.forget_unneeded_pending(keep);
         self.document = None;
         self.clear_lane_selection();
-        self.base_layer_track = None;
+        self.invalidate_shared_base();
+        self.base_layer.guide.reset();
         self.checkpoint = None;
         self.osu_watch.clear();
         self.external_osu_changed = false;
@@ -280,7 +281,8 @@ impl Application {
         self.forget_unneeded_pending(None);
         self.document = None;
         self.clear_lane_selection();
-        self.base_layer_track = None;
+        self.invalidate_shared_base();
+        self.base_layer.guide.reset();
         self.checkpoint = None;
         self.osu_watch.clear();
         self.external_osu_changed = false;

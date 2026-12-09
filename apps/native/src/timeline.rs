@@ -89,6 +89,7 @@ pub(crate) struct RenderCache {
     overview_dots: Option<(dawsu_application::ViewStateToken, usize, u64, Vec<OverviewDot>)>,
     overview_bins: Option<(dawsu_application::ViewStateToken, u64, Vec<OverviewBin>)>,
     wave_mipmap: Option<(usize, usize, u64, crate::wave::WaveMipmap)>,
+    set_merges: Option<(dawsu_application::ViewStateToken, bool, crate::timeline_merges::SetMergeOverlay)>,
 }
 
 impl Default for View {
@@ -793,6 +794,8 @@ pub enum Action {
     RowHeight(f32),
     /// The Song bar splitter committed a new Song row height (`44..=220 px`).
     SongHeight(f32),
+    /// Session-only Reference Guide difficulty choice.
+    SetGuideDifficulty(dawsu_application::guide::GuideChoice),
     /// + on a lane's header: a new numbered layer of that lane's sample.
     AddLayer(usize),
     /// − on a lane's header: the lane and its hits go, in one undo step (by its source key).
@@ -969,15 +972,16 @@ pub fn show(
     let time_left = rect.left() + HEADER_W;
     let volume_scope = volume_rows(lanes_data, app.active_lane());
     let mut actions = Vec::new();
+    let guide_h = crate::timeline_guide::height(app, keys.is_some());
     let song_top = rect.top() + RULER_H;
-    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, OVERVIEW_H);
+    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, guide_h, OVERVIEW_H);
     let song_splitter_active =
         crate::timeline_ux::update_song_bar_splitter(ui, song_top, song_top + prev_song_h, rect.left(), rect.right(), view, &mut actions);
-    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, OVERVIEW_H);
+    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, guide_h, OVERVIEW_H);
     // The overview row's right end holds the time-zoom strip (P2-02 S3).
     let overview =
         Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
-    let max_lower = (rect.height() - RULER_H - song_h - OVERVIEW_H - 40.0).max(0.0);
+    let max_lower = (rect.height() - RULER_H - song_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
     let lower_h = if !app.preferences().show_controller {
         0.0
     } else if view.mixer {
@@ -988,7 +992,7 @@ pub fn show(
     let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, song_top), Pos2::new(main.right(), song_top + song_h));
-    let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom()), main.max);
+    let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom() + guide_h), main.max);
     let width = main.right() - time_left;
     let zoom_cap = View::zoom_out_cap(song.duration_ms, width);
 
@@ -1114,7 +1118,18 @@ pub fn show(
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
     let ruler_blocked = song_splitter_active || view.pressing || view.vol_handles.is_active() || roll_dragging;
     crate::cycle_ruler::update_cycle_band(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), &mut actions);
-    crate::follow_ui::update_ruler_scrub(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), lanes.top(), &mut actions);
+    crate::follow_ui::update_ruler_scrub(
+        ui,
+        app,
+        view,
+        response.hovered(),
+        ruler_blocked,
+        time_left,
+        main.right(),
+        main.top(),
+        song_row.bottom(),
+        &mut actions,
+    );
     // A middle-drag pan that crosses the overview keeps panning rather than re-centring the view.
     if !song_splitter_active
         && !view.ruler_scrubbing
@@ -1163,6 +1178,10 @@ pub fn show(
 
     // Populate volume bar cache before pointer handling so smart handles can hit-test (C4).
     let (vtok, vlane) = (app.view_state_token(), app.active_lane());
+    let show_merges = app.preferences().show_set_merges;
+    if keys.is_none() && !view.cache.set_merges.as_ref().is_some_and(|(t, s, _)| *t == vtok && *s == show_merges) {
+        view.cache.set_merges = Some((vtok, show_merges, crate::timeline_merges::SetMergeOverlay::build(app)));
+    }
     if keys.is_none() && !view.cache.volume_bars.as_ref().is_some_and(|(t, a, _)| *t == vtok && *a == vlane) {
         view.cache.volume_bars = Some((vtok, vlane, volume_bars(lanes_data, vlane)));
     }
@@ -1372,6 +1391,7 @@ pub fn show(
         last_slot,
     };
     if keys.is_none() {
+        let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
         crate::timeline_dnd::handle_browser_sample_drop(ui, &view.drop_geom, lanes_data, &mut actions);
         crate::timeline_dnd::paint_os_audio_hover(ui, &view.drop_geom, lanes_data);
         crate::timeline_dnd::handle_lane_reorder(
@@ -1381,6 +1401,7 @@ pub fn show(
             &mut view.lane_reorder,
             !song_splitter_active && !app.is_busy() && !view.pressing,
             app.drum_row_groups().is_some(),
+            merge_overlay,
             &mut actions,
         );
         let folders_on = !song_splitter_active && !app.is_busy() && app.drum_row_groups().is_none() && !view.pressing && view.lane_reorder.is_none();
@@ -1439,6 +1460,16 @@ pub fn show(
     // The song row's header (Tauri `.song-row`), adapting cleanly from 44..=220 px.
     let song_head = Rect::from_min_max(Pos2::new(rect.left(), song_row.top()), Pos2::new(time_left, song_row.bottom() - 1.0));
     crate::timeline_ux::paint_song_header(ui, &painter, app, view, song_head, &mut actions);
+    crate::timeline_guide::show(
+        ui,
+        &painter,
+        app,
+        view,
+        Rect::from_min_max(Pos2::new(rect.left(), song_row.bottom()), Pos2::new(main.right(), lanes.top())),
+        time_left,
+        song_splitter_active,
+        &mut actions,
+    );
     // The waveform (Tauri `waveform`): shifted by the audio offset, coloured by low/mid/high bands,
     // with the white RMS core and red clip caps where peaks hit >= 0.99.
     let bins = app.active_waveform();
@@ -1632,6 +1663,8 @@ pub fn show(
     view.header_rects.clear();
     let mut diamond_batch = crate::timeline_paint::DiamondBatch::with_capacity(256);
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
+    let mut merge_underlines: Vec<(f32, f32, f32, f32)> = Vec::new();
+    let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
     let picked_rows = crate::lane_select::selected_rows(app);
     // Rows partly scrolled off are drawn, clipped to the lanes (header column included), so they
     // never paint or take clicks over the song row, the ruler or the volume lane.
@@ -1812,7 +1845,12 @@ pub fn show(
         }
         // Mute (lit in the accent) and Solo (in the warning yellow), as Tauri's; one layout places
         // them and the header's end (−, +, fold arrow, VST), so nothing covers M or S.
-        let slots = header_layout::header_slots(rect.left(), time_left, row);
+        let row_merges = merge_overlay.and_then(|ov| ov.row_merges(row));
+        let merge_layout = header_layout::header_slots_with_merge(rect.left(), time_left, row, row_merges.as_ref().map_or(0, |m| m.times.len()));
+        let slots = merge_layout.slots;
+        if let (Some(span), Some(merges)) = (merge_layout.merge_badge, row_merges.as_ref()) {
+            crate::timeline_merges::paint_header_badge(ui, &painter, span, mid, row, merges, playhead_ms, &mut actions);
+        }
         let side = header_layout::mute_solo_side(ROW_H);
         if header_layout::mute_solo(ui, Pos2::new(slots.mute, mid), side, "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
             actions.push(if row.members.len() == 1 {
@@ -1886,10 +1924,24 @@ pub fn show(
                 name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
             }
         }
-        crate::hit_paint::paint_row_hits(&mut diamond_batch, &mut custom_vol_bars, row, view, time_left, main.right(), mid, top, ROW_H, &problem_times);
+        crate::hit_paint::paint_row_hits(
+            &mut diamond_batch,
+            &mut custom_vol_bars,
+            &mut merge_underlines,
+            row,
+            view,
+            time_left,
+            main.right(),
+            mid,
+            top,
+            ROW_H,
+            &problem_times,
+            row_merges.as_ref().map(|m| &m.rounded_times),
+        );
     }
     let lanes_painter = painter.with_clip_rect(lanes);
     diamond_batch.finish(&lanes_painter);
+    crate::timeline_merges::paint_hit_underlines(&lanes_painter, &merge_underlines);
     for (x, mid, top, vol) in custom_vol_bars {
         crate::event_color::paint_hit_volume_bar(&lanes_painter, x, mid, top, ROW_H, vol);
     }
@@ -1963,7 +2015,11 @@ pub fn show(
             let object = crate::hit_card::object_name(*time, on_object, &song.points, &song.combos);
             let set = row.group.map(crate::lanes::folder_name).filter(|_| row.set.as_str() != "");
             let at = Pos2::new(time_left + view.x_of(*time), rows_top + index as f32 * ROW_H + ROW_H / 2.0);
-            Some(((row.scene_row, *time), crate::hit_card::Card::new(&row.name, set, *time, row.gains.get(hit).copied().unwrap_or(0), &object, on_object, at)))
+            let merge_note = merge_overlay.and_then(|ov| ov.note_for_row(row, *time));
+            Some((
+                (row.scene_row, *time),
+                crate::hit_card::Card::new(&row.name, set, *time, row.gains.get(hit).copied().unwrap_or(0), &object, on_object, at).with_merge_note(merge_note),
+            ))
         });
     let (hit, card) = hovered_hit.unzip();
     crate::hit_card::show(ui.ctx(), &mut view.card, hit, card);

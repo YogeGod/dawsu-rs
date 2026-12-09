@@ -240,7 +240,19 @@ fn resolve_reorder_target(drag: &LaneReorderDrag, geom: &LaneDropGeometry, lanes
 
 /// Returns whether `x` lies in a movable lane header's drag zone (left number/icon strip or
 /// lane name zone, excluding M/S, family fold arrow, VST tag, and +/- buttons).
+#[cfg(test)]
 pub fn in_lane_reorder_zone(geom: &LaneDropGeometry, row: &crate::timeline::Row, x: f32) -> bool {
+    in_lane_reorder_zone_with_merge(geom, row, x, None)
+}
+
+/// Like [`in_lane_reorder_zone`], also excluding an active amber sample-set merge pill span.
+pub fn in_lane_reorder_zone_with_merge(geom: &LaneDropGeometry, row: &crate::timeline::Row, x: f32, merge_badge: Option<(f32, f32)>) -> bool {
+    if let Some((badge_left, badge_right)) = merge_badge
+        && x >= badge_left
+        && x <= badge_right
+    {
+        return false;
+    }
     if row.layer || row.colour_key.is_empty() || x < geom.outer.left() || x >= geom.time_left {
         return false;
     }
@@ -250,11 +262,13 @@ pub fn in_lane_reorder_zone(geom: &LaneDropGeometry, row: &crate::timeline::Row,
     }
     // The painter's own layout (UX review L10), so the zone follows controls that give way.
     let slots = crate::timeline::header_layout::header_slots(geom.outer.left(), geom.time_left, row);
-    x >= slots.name_left && x < slots.name_right
+    let name_right = merge_badge.map_or(slots.name_right, |(left, _)| slots.name_right.min(left));
+    x >= slots.name_left && x < name_right
 }
 
 /// Starts, updates, paints, and commits vertical lane-header drag-to-reorder.
 /// Returns `true` when an active reorder drag owns the pointer this frame.
+#[expect(clippy::too_many_arguments, reason = "reorder gesture inputs plus optional merge pill exclusion")]
 pub fn handle_lane_reorder(
     ui: &egui::Ui,
     geom: &LaneDropGeometry,
@@ -262,6 +276,7 @@ pub fn handle_lane_reorder(
     drag_state: &mut Option<LaneReorderDrag>,
     enabled: bool,
     drums: bool,
+    merge_overlay: Option<&crate::timeline_merges::SetMergeOverlay>,
     actions: &mut Vec<Action>,
 ) -> bool {
     if !enabled {
@@ -305,7 +320,8 @@ pub fn handle_lane_reorder(
                 && let Some(&HeaderRow::Lane(lane_idx)) = lanes.header.get(slot)
             {
                 let row = &lanes.rows[lane_idx];
-                if in_lane_reorder_zone(geom, row, p.x) {
+                let merge_badge = merge_overlay.and_then(|ov| ov.header_badge_span(geom.outer.left(), geom.time_left, row));
+                if in_lane_reorder_zone_with_merge(geom, row, p.x, merge_badge) {
                     *drag_state =
                         Some(LaneReorderDrag { lane_idx, colour_key: row.colour_key.clone(), group: row.group, origin_y: p.y, dragging: false, target: None });
                 }
@@ -528,5 +544,23 @@ mod tests {
         assert!(in_lane_reorder_zone(&geom, &row, 185.0));
         assert!(!in_lane_reorder_zone(&geom, &row, 210.0));
         assert!(!in_lane_reorder_zone(&geom, &row, 230.0));
+    }
+
+    #[test]
+    fn reorder_zone_with_merge_excludes_amber_merge_pill() {
+        let geom = LaneDropGeometry {
+            timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
+            outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
+            time_left: 250.0,
+            rows_top: 100.0,
+            row_h: 40.0,
+            first_slot: 0,
+            last_slot: 0,
+        };
+        let row = sample_row(true);
+        let with_merge = crate::timeline::header_layout::header_slots_with_merge(geom.outer.left(), geom.time_left, &row, 4);
+        let badge = with_merge.merge_badge.expect("merge pill fits at 250 px");
+        assert!(in_lane_reorder_zone_with_merge(&geom, &row, (with_merge.slots.name_left + with_merge.slots.name_right) * 0.5, Some(badge)));
+        assert!(!in_lane_reorder_zone_with_merge(&geom, &row, (badge.0 + badge.1) * 0.5, Some(badge)));
     }
 }

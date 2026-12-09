@@ -43,6 +43,8 @@ pub struct Card {
     pub title: String,
     pub time: String,
     pub detail: String,
+    /// Optional sample-set merge note when `show_set_merges` is enabled.
+    pub merge_note: Option<String>,
     /// The hit's centre on screen; the card sits above it.
     pub at: egui::Pos2,
 }
@@ -56,8 +58,14 @@ impl Card {
             },
             time: crate::transport::clock(time),
             detail: format!("Volume {volume}% · {}{object}", if on_object { "on " } else { "" }),
+            merge_note: None,
             at,
         }
+    }
+
+    pub fn with_merge_note(mut self, merge_note: Option<String>) -> Self {
+        self.merge_note = merge_note;
+        self
     }
 }
 
@@ -107,6 +115,9 @@ pub fn show(ctx: &egui::Context, timing: &mut Timing, hit: Option<(usize, f64)>,
                     ui.label(RichText::new(&card.time).weak());
                 });
                 ui.label(RichText::new(&card.detail).weak());
+                if let Some(note) = &card.merge_note {
+                    ui.label(RichText::new(note).color(crate::timeline_merges::MERGE_AMBER));
+                }
             });
         });
 }
@@ -124,6 +135,9 @@ mod tests {
         let card = Card::new("Clap", Some("Normal set"), 100.0, 60, "circle 1", true, egui::Pos2::ZERO);
         assert_eq!((card.title.as_str(), card.time.as_str(), card.detail.as_str()), ("Clap · Normal set", "00:00.100", "Volume 60% · on circle 1"));
         assert_eq!(Card::new("Kick", None, 0.0, 5, "no object", false, egui::Pos2::ZERO).detail, "Volume 5% · no object");
+        let merged = Card::new("Whistle", Some("Soft set"), 1000.0, 80, "circle 1", true, egui::Pos2::ZERO)
+            .with_merge_note(Some("Merged into Soft additions (Soft Whistle + Drum Clap)".into()));
+        assert_eq!(merged.merge_note.as_deref(), Some("Merged into Soft additions (Soft Whistle + Drum Clap)"));
     }
 
     /// `hitObjectName`: circles by combo number, a slider's head, repeat and end, a spinner's end.

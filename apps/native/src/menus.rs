@@ -125,6 +125,12 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         // Playback › Skin sounds only: hear the map as players who ignore beatmap hitsounds.
         "skinSoundsOnly" => app.skin_sounds_only(),
         "objectLines" => p.object_lines,
+        "showSetMerges" => p.show_set_merges,
+        "referenceGuide" => match app.guide_choice() {
+            dawsu_application::guide::GuideChoice::Off => false,
+            dawsu_application::guide::GuideChoice::File(_) => true,
+            dawsu_application::guide::GuideChoice::Auto => app.document().is_none_or(|d| d.hs_mode),
+        },
         "hsMode" => app.document().is_some_and(|d| d.hs_mode),
         "browser" => p.show_browser,
         "inspector" => p.show_inspector,
@@ -158,6 +164,23 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
         "objectLines" => {
             app.update_preferences(|p| p.object_lines = on);
             app.save_preferences();
+        }
+        "showSetMerges" => app.set_show_set_merges(on),
+        "referenceGuide" => {
+            let next = if on {
+                if app.document().is_some_and(|d| !d.hs_mode) {
+                    app.guide_diffs()
+                        .into_iter()
+                        .next()
+                        .map(|(_, path, _)| dawsu_application::guide::GuideChoice::File(path))
+                        .unwrap_or(dawsu_application::guide::GuideChoice::Auto)
+                } else {
+                    dawsu_application::guide::GuideChoice::Auto
+                }
+            } else {
+                dawsu_application::guide::GuideChoice::Off
+            };
+            app.set_guide_choice(next);
         }
         "hsMode" => app.set_hs_mode(on),
         "tapRecord" => {
@@ -541,7 +564,9 @@ mod tests {
         let ids: Vec<&str> = ids.collect();
         // 11: View › Overview became a command (P3-02b SCR-1a), no longer a toggle row.
         // 12: Playback › Skin sounds only (IDEA-7).
-        assert_eq!(ids.len(), 12, "{ids:?}");
+        // 13: View › Reference guide (M4).
+        // 14: View › Show sample set merges (M5).
+        assert_eq!(ids.len(), 14, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);

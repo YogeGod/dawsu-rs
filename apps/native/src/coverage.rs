@@ -17,6 +17,7 @@ pub enum Filter {
     All,
     Empty,
     Orphaned,
+    SetsMerged,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -99,8 +100,20 @@ pub fn filter(issues: &[Issue], filter: Filter) -> Vec<Issue> {
             Filter::All => true,
             Filter::Empty => i.empty,
             Filter::Orphaned => !i.empty,
+            Filter::SetsMerged => false,
         })
         .collect()
+}
+
+pub fn step_merge_time(merges: &[dawsu_application::set_merges::SetMergeInfo], playhead_ms: f64, forward: bool) -> Option<f64> {
+    let mut times: Vec<f64> = merges.iter().map(|m| m.time_ms).collect();
+    times.sort_by(f64::total_cmp);
+    times.dedup_by(|a, b| a.round() as i64 == b.round() as i64);
+    if forward {
+        times.iter().copied().find(|&t| t > playhead_ms + STEP_EPSILON_MS).or_else(|| times.first().copied())
+    } else {
+        times.iter().rev().copied().find(|&t| t < playhead_ms - STEP_EPSILON_MS).or_else(|| times.last().copied())
+    }
 }
 
 /// `stepCoverageIssue`: the next issue after the playhead (or the one before it), wrapping round.
@@ -134,7 +147,15 @@ pub fn moments(scene: &SceneSnapshot) -> Vec<(f64, bool, usize)> {
 /// N or Shift+N: jumps the playhead to the next or previous issue in the filter. Tauri steps
 /// through every issue the moments give, the fallback's empty objects too.
 pub fn step_playhead(app: &mut dawsu_application::Application, scene: &SceneSnapshot, chosen: Filter, forward: bool) {
-    let issues = filter(&analyze(&moments(scene)).issues, chosen);
+    let effective = if chosen == Filter::SetsMerged && !app.preferences().show_set_merges { Filter::All } else { chosen };
+    if effective == Filter::SetsMerged {
+        let merges = app.set_merges();
+        if let Some(time_ms) = step_merge_time(&merges, app.position_ms(), forward) {
+            app.seek(time_ms);
+        }
+        return;
+    }
+    let issues = filter(&analyze(&moments(scene)).issues, effective);
     if let Some(issue) = step(&issues, app.position_ms(), forward) {
         app.seek(issue.time);
     }
@@ -167,6 +188,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
             ui.label(badge).on_hover_text(tip);
         })
         .body(|ui| {
+            let show_merges = app.preferences().show_set_merges;
+            if !show_merges && *chosen == Filter::SetsMerged {
+                *chosen = Filter::All;
+            }
+            let merges = if show_merges { app.set_merges() } else { Vec::new() };
             let fallback = if scene.coverage.fallback_covered > 0 { format!(" (+{} fallback)", scene.coverage.fallback_covered) } else { String::new() };
             ui.horizontal_wrapped(|ui| {
                 ui.label(format!("Covered{fallback} {}", summary.matched));
@@ -177,9 +203,47 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
                 ui.selectable_value(chosen, Filter::All, format!("All issues ({count})"));
                 ui.selectable_value(chosen, Filter::Empty, format!("Empty ({})", summary.empty));
                 ui.selectable_value(chosen, Filter::Orphaned, format!("Orphaned ({})", summary.orphaned));
+                if show_merges {
+                    ui.selectable_value(chosen, Filter::SetsMerged, format!("Sets merged ({})", merges.len()));
+                }
             });
-            let filtered = filter(&summary.issues, *chosen);
             let playhead = app.position_ms();
+            if *chosen == Filter::SetsMerged {
+                ui.horizontal(|ui| {
+                    let any = !merges.is_empty();
+                    if ui.add_enabled(any, egui::Button::new("Prev")).on_hover_text("Previous sample-set merge (Shift+N)").clicked()
+                        && let Some(time_ms) = step_merge_time(&merges, playhead, false)
+                    {
+                        app.seek(time_ms);
+                    }
+                    if ui.add_enabled(any, egui::Button::new("Next")).on_hover_text("Next sample-set merge (N)").clicked()
+                        && let Some(time_ms) = step_merge_time(&merges, playhead, true)
+                    {
+                        app.seek(time_ms);
+                    }
+                });
+                let rows = &merges[..merges.len().min(MAX_VISIBLE_ROWS)];
+                if rows.is_empty() {
+                    ui.label(RichText::new("No sample-set merges.").weak());
+                }
+                egui::ScrollArea::vertical().id_salt("coverage-merge-rows").max_height(220.0).show(ui, |ui| {
+                    for merge in rows {
+                        let text = RichText::new(format!("{}    {}", crate::timeline_merges::format_merge_row(merge), crate::transport::clock(merge.time_ms)));
+                        let is_current = (merge.time_ms - playhead).abs() <= STEP_EPSILON_MS;
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("●").color(crate::timeline_merges::MERGE_AMBER));
+                            if ui.selectable_label(is_current, text).clicked() {
+                                app.seek(merge.time_ms);
+                            }
+                        });
+                    }
+                });
+                if merges.len() > rows.len() {
+                    ui.label(RichText::new(format!("Showing first {} of {}. Use N / Shift+N to step all.", rows.len(), merges.len())).weak());
+                }
+                return;
+            }
+            let filtered = filter(&summary.issues, *chosen);
             ui.horizontal(|ui| {
                 let any = !filtered.is_empty();
                 if ui.add_enabled(any, egui::Button::new("Prev")).on_hover_text("Previous coverage issue (Shift+N)").clicked()
@@ -201,6 +265,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut dawsu_application::Application, scene: 
                         Filter::Empty => "No empty objects.",
                         Filter::Orphaned => "No orphaned hits.",
                         Filter::All => "All objects covered and no orphaned hits.",
+                        Filter::SetsMerged => "No sample-set merges.",
                     })
                     .weak(),
                 );
@@ -292,5 +357,22 @@ mod tests {
                 assert_eq!(active(&s.issues, at).as_ref().map(id), opt(&x[3]), "active {at}");
             }
         }
+    }
+
+    #[test]
+    fn step_merge_time_steps_sorted_unique_timestamps_and_wraps() {
+        use dawsu_application::set_merges::{SetMergeGroup, SetMergeInfo};
+        use dawsu_foundation::SampleSet;
+        use dawsu_hitsounding::MomentId;
+        let merges = vec![
+            SetMergeInfo { moment: MomentId(1), time_ms: 2000.0, group: SetMergeGroup::Additions, winning_set: SampleSet::Soft, lanes: Vec::new() },
+            SetMergeInfo { moment: MomentId(0), time_ms: 1000.0, group: SetMergeGroup::Normal, winning_set: SampleSet::Normal, lanes: Vec::new() },
+            SetMergeInfo { moment: MomentId(0), time_ms: 1000.0, group: SetMergeGroup::Additions, winning_set: SampleSet::Soft, lanes: Vec::new() },
+        ];
+        assert_eq!(step_merge_time(&merges, 0.0, true), Some(1000.0));
+        assert_eq!(step_merge_time(&merges, 1000.0, true), Some(2000.0));
+        assert_eq!(step_merge_time(&merges, 2000.0, true), Some(1000.0));
+        assert_eq!(step_merge_time(&merges, 2000.0, false), Some(1000.0));
+        assert_eq!(step_merge_time(&merges, 1000.0, false), Some(2000.0));
     }
 }

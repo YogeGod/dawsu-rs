@@ -264,6 +264,7 @@ pub(crate) struct OverviewJobs {
     /// `(document_generation, history version)` the open row was built from.
     open_key: Option<(u64, u64)>,
     pending_key: Option<((u64, u64), Instant)>,
+    last_siblings_revision: u64,
     song_end: f64,
     pub(crate) debounce: Duration,
     pub(crate) playback: playback_target::PlaybackState,
@@ -290,6 +291,7 @@ impl Default for OverviewJobs {
             seen_open: None,
             open_key: None,
             pending_key: None,
+            last_siblings_revision: 0,
             song_end: 0.0,
             debounce: OPEN_ROW_DEBOUNCE,
             playback: Default::default(),
@@ -366,7 +368,9 @@ impl Application {
     }
 
     pub(crate) fn poll_mapset_overview(&mut self) {
-        if self.osu_watch.take_siblings_changed() {
+        let siblings_rev = self.osu_watch.siblings_revision();
+        if siblings_rev != self.async_jobs.mapset_overview.last_siblings_revision {
+            self.async_jobs.mapset_overview.last_siblings_revision = siblings_rev;
             self.async_jobs.mapset_overview.rerun_requested = true;
         }
         self.overview_follow_open_document();

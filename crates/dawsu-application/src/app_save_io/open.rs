@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 impl Application {
     pub fn request_open(&mut self, path: PathBuf) {
-        if self.busy {
+        if self.is_mapset_busy() {
             return;
         }
         self.remember_vst3_instruments();
@@ -24,7 +24,7 @@ impl Application {
     /// Opens the bundled synthetic practice mapset inside an isolated temp directory without
     /// touching `preferences.recent` or user files.
     pub fn request_open_practice_mapset(&mut self) {
-        if self.busy || self.is_stroke_open() {
+        if self.is_mapset_busy() || self.is_stroke_open() {
             return;
         }
         if self.is_dirty() {
@@ -35,7 +35,7 @@ impl Application {
         self.start_open(OpenSource::Practice, true);
     }
     pub fn confirm_revert(&mut self) {
-        if self.busy || !std::mem::take(&mut self.revert_requested) {
+        if self.is_mapset_busy() || !std::mem::take(&mut self.revert_requested) {
             return;
         }
         self.bump_view_revision();
@@ -46,7 +46,7 @@ impl Application {
     }
 
     pub fn revert_document(&mut self) {
-        if self.busy || self.document.is_none() {
+        if self.is_mapset_busy() || self.document.is_none() {
             return;
         }
         self.revert_requested = true;
@@ -68,7 +68,7 @@ impl Application {
     }
 
     pub fn revert_mapset_to_original(&mut self, include_deleted: &[String]) -> Result<usize, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.is_mapset_busy() || self.is_stroke_open() {
             return Err("Finish the current operation before reverting the mapset.".into());
         }
         let path = self.document.as_ref().map(|d| d.path.clone()).ok_or("Open a difficulty first.")?;
@@ -85,7 +85,7 @@ impl Application {
     }
 
     pub fn undo_mapset_revert(&mut self) -> Result<usize, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.is_mapset_busy() || self.is_stroke_open() {
             return Err("Finish the current operation before undoing the revert.".into());
         }
         let path = self.document.as_ref().map(|d| d.path.clone()).ok_or("Open a difficulty first.")?;
@@ -101,7 +101,7 @@ impl Application {
     }
 
     pub fn discard_and_open(&mut self) {
-        if self.busy {
+        if self.is_mapset_busy() {
             return;
         }
         if let Some(path) = self.pending_open.take() {
@@ -128,7 +128,7 @@ impl Application {
     }
 
     pub(crate) fn start_reload_from_disk(&mut self, status_note: &'static str, forced: bool) {
-        if self.busy || self.is_stroke_open() {
+        if self.is_mapset_busy() || self.is_stroke_open() {
             return;
         }
         let Some(d) = &self.document else {

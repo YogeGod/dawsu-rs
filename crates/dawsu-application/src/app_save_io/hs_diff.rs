@@ -139,7 +139,7 @@ impl Application {
     /// uses and no mix or other sample file is written. Unsaved edits are refused (save first),
     /// and the open difficulty stays untouched on disk.
     pub fn create_hitsound_diff_from_current(&self) -> Result<PathBuf, String> {
-        if self.busy || self.is_stroke_open() {
+        if self.is_busy() || self.is_stroke_open() {
             return Err("Finish the current operation before creating a Hitsounds diff.".into());
         }
         let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;

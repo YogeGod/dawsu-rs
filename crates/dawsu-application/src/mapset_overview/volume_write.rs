@@ -37,7 +37,7 @@ impl Application {
     }
 
     pub(crate) fn write_volume_curves_with(&mut self, raster: RasterFn) {
-        if self.busy {
+        if self.is_busy() {
             return;
         }
         let refusal = match self.document.as_ref() {
