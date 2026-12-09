@@ -273,12 +273,17 @@ pub struct Native {
 }
 
 impl Native {
-    fn new(app: Application, update_state: std::sync::Arc<updater::StagedUpdate>, initial_zoom: f32) -> Self {
+    fn new(#[allow(unused_mut)] mut app: Application, update_state: std::sync::Arc<updater::StagedUpdate>, initial_zoom: f32) -> Self {
         #[allow(unused_mut)]
         let mut prefs = prefs::Prefs::default();
         #[cfg(not(test))]
-        if app.preferences().auto_check_updates {
-            prefs.start_update_check(&update_state, true);
+        {
+            if app.preferences().auto_check_updates {
+                prefs.start_update_check(&update_state, true);
+            }
+            // Load the saved Map Preview skin's playback-only hitsounds in production only so
+            // headless smoke_tests remain isolated from %LOCALAPPDATA% and osu.Game.Resources.dll.
+            app.set_preview_skin_audio(skin::read_pick());
         }
         let song_height = timeline_ux::clamp_song_height(app.preferences().song_bar_height);
         Self {
@@ -1348,15 +1353,19 @@ impl Native {
         if self.preview_window && self.map_preview {
             let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
             let (app, state) = (&self.app, &mut self.preview);
+            let mut picked_skin = None;
             let closed = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("map-preview"), builder, |ui, _| {
                 egui::Frame::new().fill(theme::palette().panel).inner_margin(8).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     // As wide as the window lets the playfield be while the skin row still fits under it.
                     let fit = ((ui.available_height() - 80.0) / 0.75).max(120.0);
-                    preview::show(ui, app, state, fit);
+                    picked_skin = preview::show(ui, app, state, fit);
                 });
                 ui.ctx().input(|i| i.viewport().close_requested())
             });
+            if let Some(next_skin) = picked_skin {
+                self.app.set_preview_skin_audio(next_skin);
+            }
             if closed {
                 self.preview_window = false;
             }

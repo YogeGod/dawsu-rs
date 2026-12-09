@@ -149,6 +149,11 @@ fn find_sound(file_name: &str) -> Option<(&'static str, &'static [u8])> {
     }
 }
 
+/// Returns the in-memory Classic WAV bytes for `file_name` (case-insensitive) without touching disk.
+pub(crate) fn sound_bytes(file_name: &str) -> Option<&'static [u8]> {
+    find_sound(file_name).map(|(_, bytes)| bytes)
+}
+
 fn content_hash() -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     let mut mix = |bytes: &[u8]| {

@@ -38,12 +38,17 @@ struct Sprite {
 struct Textures<S = Sprite> {
     hitcircle: Option<S>,
     overlay: Option<S>,
+    slider_end_circle: Option<S>,
+    slider_end_overlay: Option<S>,
     approach: Option<S>,
+    reverse_arrow: Option<S>,
     digits: Vec<Option<S>>,
     digit_hd: bool,
     overlap: f32,
     overlay_above_number: bool,
     combo_colours: Vec<String>,
+    slider_border: Option<Color32>,
+    slider_track: Option<Color32>,
 }
 
 /// What the skin worker answers: the decoded images, none for Argon, or why it failed.
@@ -65,12 +70,17 @@ fn decode(raw: &RawSkinTextures) -> Textures<egui::ColorImage> {
     Textures {
         hitcircle: image(raw.hitcircle.as_deref()),
         overlay: image(raw.overlay.as_deref()),
+        slider_end_circle: image(raw.slider_end_circle.as_deref()),
+        slider_end_overlay: image(raw.slider_end_overlay.as_deref()),
         approach: image(raw.approach_circle.as_deref()),
+        reverse_arrow: image(raw.reverse_arrow.as_deref()),
         digits: raw.digits.iter().map(|d| image(d.as_deref())).collect(),
         digit_hd: raw.digit_hd,
         overlap: raw.overlap as f32,
         overlay_above_number: raw.overlay_above_number,
         combo_colours: raw.combo_colours.clone(),
+        slider_border: raw.slider_border.as_deref().and_then(|hex| Color32::from_hex(hex).ok()),
+        slider_track: raw.slider_track.as_deref().and_then(|hex| Color32::from_hex(hex).ok()),
     }
 }
 
@@ -79,12 +89,17 @@ fn upload(ctx: &egui::Context, images: Textures<egui::ColorImage>) -> Textures {
     Textures {
         hitcircle: sprite(ctx, "skin-hitcircle", images.hitcircle),
         overlay: sprite(ctx, "skin-overlay", images.overlay),
+        slider_end_circle: sprite(ctx, "skin-slider-end", images.slider_end_circle),
+        slider_end_overlay: sprite(ctx, "skin-slider-end-overlay", images.slider_end_overlay),
         approach: sprite(ctx, "skin-approach", images.approach),
+        reverse_arrow: sprite(ctx, "skin-reverse-arrow", images.reverse_arrow),
         digits: images.digits.into_iter().enumerate().map(|(i, d)| sprite(ctx, &format!("skin-digit-{i}"), d)).collect(),
         digit_hd: images.digit_hd,
         overlap: images.overlap,
         overlay_above_number: images.overlay_above_number,
         combo_colours: images.combo_colours,
+        slider_border: images.slider_border,
+        slider_track: images.slider_track,
     }
 }
 
@@ -114,7 +129,8 @@ fn tint(colour: Color32, alpha: f32) -> Color32 {
 
 impl Skin {
     /// The Skin picker: the built-in skins and the osu! skin folders found, or one browsed for.
-    pub fn picker(&mut self, ui: &mut egui::Ui, app: &dawsu_application::Application) {
+    /// Returns the newly selected skin ID when the user changes it.
+    pub fn picker(&mut self, ui: &mut egui::Ui, app: &dawsu_application::Application) -> Option<String> {
         let id = self.id.clone().unwrap_or_else(read_pick);
         let songs = app.preferences().songs_folder.clone();
         if let Some(listed) = answer(&self.listing) {
@@ -160,6 +176,7 @@ impl Skin {
                 }
             }
         });
+        let changed = picked.clone();
         if let Some(next) = picked {
             write_pick(&next);
             self.id = Some(next);
@@ -172,6 +189,7 @@ impl Skin {
         if !self.error.is_empty() {
             ui.label(egui::RichText::new(&self.error).small().color(crate::theme::palette().warning));
         }
+        changed
     }
 
     /// The picked skin's sprites: read and decoded on a worker once per pick, none until then.
@@ -261,6 +279,44 @@ impl Skin {
         painter.image(sprite.texture.id(), rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint(colour, alpha));
         true
     }
+
+    /// The skin's `SliderBorder` colour, when set in `skin.ini`.
+    pub fn slider_border(&mut self, ctx: &egui::Context) -> Option<Color32> {
+        self.ready(ctx)?.slider_border
+    }
+
+    /// The skin's `SliderTrackOverride` colour, when set in `skin.ini`.
+    pub fn slider_track(&mut self, ctx: &egui::Context) -> Option<Color32> {
+        self.ready(ctx)?.slider_track
+    }
+
+    /// Draws the skin's `sliderendcircle` + `sliderendcircleoverlay` at the slider tail, or false if absent.
+    pub fn slider_end(&mut self, painter: &egui::Painter, centre: Pos2, radius: f32, colour: Color32, alpha: f32) -> bool {
+        let Some(textures) = self.ready(painter.ctx()) else { return false };
+        if textures.slider_end_circle.is_none() && textures.slider_end_overlay.is_none() {
+            return false;
+        }
+        let square = Rect::from_center_size(centre, egui::vec2(radius * 2.0, radius * 2.0));
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        if let Some(base) = &textures.slider_end_circle {
+            painter.image(base.texture.id(), square, uv, tint(colour, alpha));
+        }
+        if let Some(over) = &textures.slider_end_overlay {
+            painter.image(over.texture.id(), square, uv, tint(Color32::WHITE, alpha));
+        }
+        true
+    }
+
+    /// Draws the skin's `reversearrow` rotated to `angle` (radians), or false if absent.
+    pub fn reverse_arrow(&mut self, painter: &egui::Painter, tip: Pos2, radius: f32, angle: f32, alpha: f32) -> bool {
+        let Some(sprite) = self.ready(painter.ctx()).and_then(|t| t.reverse_arrow.as_ref()) else { return false };
+        let side = radius * 1.45;
+        let max_dim = sprite.size.x.max(sprite.size.y).max(1.0);
+        let size = sprite.size * (side / max_dim);
+        let mesh = crate::preview::slider_render::rotated_sprite_mesh(sprite.texture.id(), tip, size, angle, tint(Color32::WHITE, alpha));
+        painter.add(egui::Shape::mesh(mesh));
+        true
+    }
 }
 
 /// The pick, read from the data folder once until it changes.
@@ -309,7 +365,9 @@ mod tests {
         let app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
         let ctx = egui::Context::default();
         let mut skin = Skin { id: Some("argon".into()), ..Skin::default() };
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| skin.picker(ui, &app));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = skin.picker(ui, &app);
+        });
         output.textures_delta.clear();
         let shown = texts(&output);
         assert!(shown.iter().any(|t| t == "Finding skins…"), "{shown:?}");
@@ -325,7 +383,9 @@ mod tests {
         let app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
         let ctx = egui::Context::default();
         let mut skin = Skin { id: Some(id), ..Skin::default() };
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| skin.picker(ui, &app));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = skin.picker(ui, &app);
+        });
         output.textures_delta.clear();
         assert!(texts(&output).iter().any(|t| t == "Loading skin…"), "no loading line: {:?}", texts(&output));
         assert!(skin.textures.is_none(), "the skin must not load in the frame that picked it");
@@ -337,7 +397,9 @@ mod tests {
         let textures = skin.ready(&ctx).unwrap();
         assert_eq!(textures.hitcircle.as_ref().map(|s| s.size), Some(egui::vec2(2.0, 2.0)));
         assert_eq!(skin.combo_colour(&ctx, 0).as_deref(), Some("#ff0000"));
-        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| skin.picker(ui, &app));
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let _ = skin.picker(ui, &app);
+        });
         output.textures_delta.clear();
         assert!(!texts(&output).iter().any(|t| t == "Loading skin…"));
     }

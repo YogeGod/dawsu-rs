@@ -19,6 +19,7 @@ impl Application {
         self.poll_media_preview();
         self.poll_stem_separation();
         self.poll_async_jobs();
+        self.poll_preview_skin_audio();
         self.poll_keysound_cue_clips();
         let clock_snap = self.clock_snapshot();
         let midi_events =

@@ -61,6 +61,7 @@ mod playhead_snap;
 pub mod practice;
 pub mod presentation;
 pub mod preview_diff;
+mod preview_skin_audio;
 mod project;
 pub mod selection;
 pub mod set_merges;
@@ -410,6 +411,7 @@ pub struct Application {
     waveform_revision: u64,
     view_revision: u64,
     skin_only: skin_only::SkinOnly,
+    preview_skin_audio: preview_skin_audio::PreviewSkinAudio,
     /// Locators as loaded (clamped pre-decode), then as saved (L, R, cycle), for `SongReady`.
     pending_locators: Option<PendingLocators>,
     #[cfg(test)]
@@ -735,6 +737,7 @@ impl Application {
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
             skin_only: skin_only::SkinOnly::default(),
+            preview_skin_audio: preview_skin_audio::PreviewSkinAudio::default(),
             drum_vst: None,
             drum_vst_loading: false,
             drum_row_groups: None,
@@ -795,6 +798,7 @@ impl Application {
             || self.async_jobs.is_active()
             || self.autosave_job.is_some()
             || self.media_preview_has_active_work()
+            || self.preview_skin_audio.is_active()
     }
 
     pub fn keymap(&self) -> &KeyMap {
