@@ -13,6 +13,7 @@ use crate::lazer::vector::Vector2;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 use dawsu_osu_format::number::{MAX_PARSE_VALUE, parse_double, parse_int, try_parse_int};
 use dawsu_osu_format::{FolderIndex, LineId, ObjectKind, OsuFile, check_map_path, find_case_insensitive};
+use std::collections::BTreeSet;
 
 /// `LegacyDecoder.LATEST_VERSION`: a file with no version header counts as this.
 const LATEST_VERSION: u32 = 14;
@@ -397,7 +398,7 @@ fn slider_answer(
 
 // ---------------------------------------------------------------- sample file names (Responsibility 4)
 
-pub(crate) fn set_word(set: SampleSet) -> &'static str {
+pub fn set_word(set: SampleSet) -> &'static str {
     match set {
         SampleSet::Normal => "normal",
         SampleSet::Soft => "soft",
@@ -405,7 +406,7 @@ pub(crate) fn set_word(set: SampleSet) -> &'static str {
     }
 }
 
-pub(crate) fn sound_word(sound: Sound) -> &'static str {
+pub fn sound_word(sound: Sound) -> &'static str {
     match sound {
         Sound::Hit(Hitsound::Normal) => "hitnormal",
         Sound::Hit(Hitsound::Whistle) => "hitwhistle",
@@ -415,6 +416,103 @@ pub(crate) fn sound_word(sound: Sound) -> &'static str {
         Sound::Slider(SliderSound::Whistle) => "sliderwhistle",
         Sound::Slider(SliderSound::Tick) => "slidertick",
     }
+}
+
+const HIT_SLOTS: [&str; 12] = [
+    "normal-hitnormal",
+    "normal-hitwhistle",
+    "normal-hitfinish",
+    "normal-hitclap",
+    "soft-hitnormal",
+    "soft-hitwhistle",
+    "soft-hitfinish",
+    "soft-hitclap",
+    "drum-hitnormal",
+    "drum-hitwhistle",
+    "drum-hitfinish",
+    "drum-hitclap",
+];
+
+/// Canonical `<set>-<hitsound>` slot stem (e.g. `"soft-hitclap"`).
+pub fn slot_name(set: SampleSet, role: Hitsound) -> &'static str {
+    let bank = match set {
+        SampleSet::Normal => 0,
+        SampleSet::Soft => 4,
+        SampleSet::Drum => 8,
+    };
+    let offset = match role {
+        Hitsound::Normal => 0,
+        Hitsound::Whistle => 1,
+        Hitsound::Finish => 2,
+        Hitsound::Clap => 3,
+    };
+    HIT_SLOTS[bank + offset]
+}
+
+/// Human-readable lane name (`soft-hitclap`, `soft-hitclap2`, or custom filename).
+pub fn lane_name(identity: &SampleIdentity) -> String {
+    match identity {
+        SampleIdentity::File(name) => name.clone(),
+        SampleIdentity::Standard { set, sound, index } => {
+            format!("{}-{}{}", set_word(*set), sound_word(*sound), if index.get() > 1 { index.get().to_string() } else { String::new() })
+        }
+    }
+}
+
+/// Persisted project/link lane key (`Skin|<name>`, `Standard|<name>.wav`, or `File|<name>`).
+///
+/// Distinct from `crate::drums::lane_key` and `crate::sound_sets::SetLane::key`, which use the
+/// legacy C# `BeatmapFile|<name>` / `Skin|<name>` format for `.dawsudrum` and `.dawsuset` files.
+pub fn project_lane_key(lane: &SampleIdentity) -> String {
+    match lane {
+        SampleIdentity::File(name) => format!("File|{name}"),
+        SampleIdentity::Standard { index, .. } if index.get() == 0 => format!("Skin|{}", lane_name(lane)),
+        _ => format!("Standard|{}.wav", lane_name(lane)),
+    }
+}
+
+/// Parses a persisted project/link or legacy `.dawsuset` lane key back into a [`SampleIdentity`].
+pub fn lane_identity(key: &str) -> Option<SampleIdentity> {
+    let (kind, name) = key.split_once('|')?;
+    match kind {
+        "Skin" => match read_sample_file_name(&format!("{name}.wav"))? {
+            SampleIdentity::Standard { set, sound, .. } => Some(SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) }),
+            _ => None,
+        },
+        "BeatmapFile" if check_map_path(name).is_ok() => Some(read_sample_file_name(name).unwrap_or_else(|| SampleIdentity::File(name.into()))),
+        "File" if check_map_path(name).is_ok() => Some(SampleIdentity::File(name.into())),
+        "Standard" if check_map_path(name).is_ok() => read_sample_file_name(name),
+        _ => None,
+    }
+}
+
+/// Every resolved sample of every hit object of `file` (including slider parts, tails, slides,
+/// and slider whistle), in osu!lazer's order.
+pub fn object_samples(file: &OsuFile, folder: &[String]) -> Vec<Sample> {
+    let Answer::Objects(objects) = answer(file, folder) else { return Vec::new() };
+    let mut out = Vec::new();
+    for object in objects {
+        out.extend(object.samples);
+        if let Some(slider) = object.slider {
+            for part in slider.parts {
+                out.extend(part.samples);
+            }
+            out.extend(slider.tail_samples.into_iter().chain(slider.sliding_samples));
+            out.push(slider.whistle_sample);
+        }
+    }
+    out
+}
+
+/// The beatmap folder files played by the hit objects of `file`.
+pub fn played_beatmap_files(file: &OsuFile, folder: &[String]) -> BTreeSet<String> {
+    object_samples(file, folder)
+        .into_iter()
+        .filter_map(|sample| match sample.plays {
+            Plays::BeatmapFile(name) => Some(name),
+            Plays::Skin { .. } => None,
+        })
+        .collect()
 }
 
 /// `<set>-hit<sound>.wav` or `<set>-slider<sound>.wav` for index 1, with the index before the
@@ -540,5 +638,57 @@ mod tests {
     fn other_modes_are_unsupported() {
         let read = OsuFile::read(b"osu file format v14\r\n\r\n[General]\r\nMode: 3\r\n".to_vec());
         assert_eq!(answer(&read.file, &[]), Answer::UnsupportedMode { mode: 3 });
+    }
+
+    #[test]
+    fn lane_name_project_key_identity_and_slot_name_round_trip() {
+        let skin = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
+        let idx1 = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+        let idx3 = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Slider(SliderSound::Tick), index: CustomIndex::new(3) };
+        let custom = SampleIdentity::File("sub/kick.wav".into());
+
+        assert_eq!(slot_name(SampleSet::Normal, Hitsound::Normal), "normal-hitnormal");
+        assert_eq!(slot_name(SampleSet::Soft, Hitsound::Clap), "soft-hitclap");
+        assert_eq!(slot_name(SampleSet::Drum, Hitsound::Finish), "drum-hitfinish");
+
+        assert_eq!(lane_name(&skin), "soft-hitclap");
+        assert_eq!(lane_name(&idx1), "soft-hitclap");
+        assert_eq!(lane_name(&idx3), "drum-slidertick3");
+        assert_eq!(lane_name(&custom), "sub/kick.wav");
+
+        assert_eq!(project_lane_key(&skin), "Skin|soft-hitclap");
+        assert_eq!(project_lane_key(&idx1), "Standard|soft-hitclap.wav");
+        assert_eq!(project_lane_key(&idx3), "Standard|drum-slidertick3.wav");
+        assert_eq!(project_lane_key(&custom), "File|sub/kick.wav");
+
+        assert_eq!(lane_identity("Skin|soft-hitclap"), Some(skin.clone()));
+        assert_eq!(lane_identity("Standard|soft-hitclap.wav"), Some(idx1.clone()));
+        assert_eq!(lane_identity("Standard|drum-slidertick3.wav"), Some(idx3.clone()));
+        assert_eq!(lane_identity("File|sub/kick.wav"), Some(custom.clone()));
+        assert_eq!(lane_identity("BeatmapFile|soft-hitclap.wav"), Some(idx1));
+        assert_eq!(lane_identity("BeatmapFile|sub/kick.wav"), Some(custom));
+
+        // Rejects unsafe paths and unsupported legacy prefixes.
+        assert_eq!(lane_identity("File|../escape.wav"), None);
+        assert_eq!(lane_identity("BeatmapFile|/abs.wav"), None);
+        assert_eq!(lane_identity("Standard|../normal-hitnormal2.wav"), None);
+        assert_eq!(lane_identity("StoryboardFile|kick.wav"), None);
+        assert_eq!(lane_identity("NoPipe"), None);
+    }
+
+    #[test]
+    fn played_beatmap_files_collects_circle_and_slider_samples() {
+        let raw = concat!(
+            "osu file format v14\n[General]\nMode:0\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n",
+            "[TimingPoints]\n0,500,4,2,2,100,1,0\n[HitObjects]\n",
+            "256,192,1000,1,8,0:0:2:0:\n",
+            "100,100,2000,2,2,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        let file = OsuFile::read(raw.as_bytes().to_vec()).file;
+        let folder = vec!["soft-hitclap2.wav".into(), "soft-sliderslide2.wav".into(), "unused.wav".into()];
+        let played = played_beatmap_files(&file, &folder);
+        assert!(played.contains("soft-hitclap2.wav"));
+        assert!(played.contains("soft-sliderslide2.wav"));
+        assert!(!played.contains("unused.wav"));
     }
 }

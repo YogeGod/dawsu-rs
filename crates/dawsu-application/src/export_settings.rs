@@ -122,18 +122,7 @@ fn valid_combination(key: &str) -> bool {
 }
 
 pub(crate) fn slot_name(set: SampleSet, role: Hitsound) -> &'static str {
-    let bank = match set {
-        SampleSet::Normal => 0,
-        SampleSet::Soft => 4,
-        SampleSet::Drum => 8,
-    };
-    SLOTS[bank
-        + match role {
-            Hitsound::Normal => 0,
-            Hitsound::Whistle => 1,
-            Hitsound::Finish => 2,
-            Hitsound::Clap => 3,
-        }]
+    dawsu_hitsounding::rules::slot_name(set, role)
 }
 
 pub(crate) fn slot(value: &str) -> Result<(SampleSet, Hitsound), String> {

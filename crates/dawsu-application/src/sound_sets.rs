@@ -1,21 +1,30 @@
 //! Placing a sound set from a `.dawsuset` file (F056-F058, slice A of the sound-sets plan). The set
 //! is copied into the hitsound library's "Sound sets" folder first, its samples are copied into the
 //! mapset as one snapshot (all files or none), and its hits are placed at the snapped playhead as
-//! one undo step, linked to the set. The library, snapshot record and link record live in
-//! `dawsu-sound-sets`; this module is the glue to `Application` state, undo and pending files.
+//! one undo step, linked to the set. The domain engine (library, prompts, snapshot/D6b planning,
+//! selection validation, and link build/restore) lives in `dawsu-sound-sets`; this module is the
+//! glue to `Application` state, undo, pending files, audio decoding, and view revision.
 
 use super::{Application, layers, safe_child};
 use dawsu_audio::AudioClip;
 use dawsu_editor::tools::ToolTarget;
-use dawsu_editor_composer::{MOMENT_HITNORMAL, SetHitnormal};
+use dawsu_editor_composer::SetHitnormal;
 use dawsu_foundation::{SampleIdentity, SongTime, digest::sha256_hex};
-use dawsu_hitsounding::sound_sets::{SetSource, SoundSet, placement_hits, plan_snapshot};
+use dawsu_hitsounding::MomentId;
+use dawsu_hitsounding::sound_sets::SoundSet;
+use dawsu_sound_sets::PreparedSaveSoundSet;
 use dawsu_sound_sets::library::{
-    InLibrary, READING, READING_TRY_AGAIN, audio_checksum, duplicate_refusal, library_list, library_listing, library_target, look_up, read_set_file,
+    PromptCheck, READING_TRY_AGAIN, audio_checksum, build_placement_view, compute_update_prompts, duplicate_refusal, library_list, library_listing,
+    library_target, read_library_version, read_set_file, resolve_library_set_path,
 };
-use dawsu_sound_sets::links::{clock, folder_index, is_hitnormal, location, placement_is_live};
-use dawsu_sound_sets::snapshot::{RecordFile, SnapshotFile, previous_in};
-use dawsu_sound_sets::{AppliedRecord, PreparedSaveSoundSet, PreparedSaveSoundSetItem};
+pub(crate) use dawsu_sound_sets::links::build_links;
+use dawsu_sound_sets::links::{accept_placement_records, validate_placement_gain};
+use dawsu_sound_sets::placement::{
+    HitnormalAsset, HitnormalRule, MovedHitnormal, collect_moved_hitnormals, find_unplaced_hitnormal, format_kept_hitnormals_note, placement_member_hits,
+    plan_placement_snapshot, plan_rerender_updates, plan_update_snapshot,
+};
+use dawsu_sound_sets::save::{prepare_save_sound_set_items, validate_save_selection};
+use dawsu_sound_sets::snapshot::{RecordFile, previous_in};
 pub use dawsu_sound_sets::{LibrarySet, PlacementView, SaveSetError, SetUpdatePrompt, SoundSetLibrary};
 pub(crate) use dawsu_sound_sets::{LinkRecord, Links, PlacementRecord, SnapshotEntry, execute_save_sound_set, live_placements};
 use std::path::{Path, PathBuf};
@@ -37,7 +46,13 @@ fn readable_path(root: &Path, pending: &crate::pending::Pending, name: &str) -> 
     }
 }
 
-type HitnormalAsset = (String, String, Vec<u8>);
+fn to_set_hitnormal(rule: HitnormalRule) -> SetHitnormal {
+    match rule {
+        HitnormalRule::Keep => SetHitnormal::Keep,
+        HitnormalRule::ReplaceWithSet => SetHitnormal::ReplaceWithSet,
+        HitnormalRule::Reindex(lane) => SetHitnormal::Reindex(lane),
+    }
+}
 
 impl Application {
     /// The custom indexes a new snapshot must not take: those any difficulty or storyboard of the
@@ -55,42 +70,12 @@ impl Application {
         Ok(used)
     }
 
-    /// The one hitnormal on `moment` that no placement added, as its bank, file extension and
-    /// bytes, for D6b. None when the moment is new or holds no such hitnormal, or more than one
-    /// (that moment saves as a mix anyway). A sound whose file can't be read is skipped with a
-    /// note for the status line: the moment then saves as a mix.
-    fn moment_hitnormal(&self, root: &Path, moment: Option<dawsu_hitsounding::MomentId>) -> (Option<HitnormalAsset>, Option<String>) {
-        let Some(moment) = moment else { return (None, None) };
-        let hits = self.document.as_ref().expect("open document").composer.hitsounds();
-        let placed = hits.placed_lanes(moment);
-        let normals: Vec<_> = hits
-            .moment(moment)
-            .hits()
-            .filter(|lane| {
-                !placed.contains(*lane)
-                    && matches!(lane, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(dawsu_foundation::Hitsound::Normal), .. })
-            })
-            .collect();
-        let [lane] = normals.as_slice() else { return (None, None) };
-        let SampleIdentity::Standard { set, .. } = lane else { return (None, None) };
-        let Some(model) = hits.lane(lane) else { return (None, None) };
+    /// The one hitnormal on `moment` that no placement added (D6b), read from mapset or defaults.
+    fn moment_hitnormal(&self, root: &Path, moment: Option<MomentId>) -> (Option<HitnormalAsset>, Option<String>) {
+        let document = self.document.as_ref().expect("open document");
         let defaults = &self.preferences.default_samples;
         let defaults_list = crate::pending::sample_folder(defaults);
-        let skipped = || Some(format!("The {} under it wasn't found, so that moment saves as a mix.", crate::lane_name(lane)));
-        let Ok(path) = super::sample_path(model, root, &self.document.as_ref().expect("open document").pending, defaults, &defaults_list) else {
-            return (None, skipped());
-        };
-        let Some(extension) = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).filter(|e| matches!(e.as_str(), "wav" | "ogg" | "mp3"))
-        else {
-            return (None, skipped());
-        };
-        let Ok(bytes) = std::fs::read(&path) else { return (None, skipped()) };
-        let bank = match set {
-            dawsu_foundation::SampleSet::Normal => "normal",
-            dawsu_foundation::SampleSet::Soft => "soft",
-            dawsu_foundation::SampleSet::Drum => "drum",
-        };
-        (Some((bank.to_string(), extension, bytes)), None)
+        find_unplaced_hitnormal(document.composer.hitsounds(), moment, |model| super::sample_path(model, root, &document.pending, defaults, &defaults_list))
     }
 
     /// Edit > Place sound set: copies the picked `.dawsuset` into the library, copies its samples
@@ -137,81 +122,28 @@ impl Application {
         let (own_hitnormal, note) = if set_has_hitnormal { (None, None) } else { self.moment_hitnormal(&root, composer.moment_at(time, 5.0)) };
         // A name another program takes between planning and writing is planned again once.
         let mut attempt = 0;
-        let (snapshot, clips, extra, hits, hitnormal) = loop {
+        let (planned, clips) = loop {
             attempt += 1;
             let pending = self.document.as_ref().expect("open document").pending.clone();
             let files = crate::pending::listing(&root, &pending)?;
             let used = self.used_indexes(&root, &files, &record)?;
             let existing = |name: &str| existing_bytes(&root, &pending, name);
-            let snapshot = plan_snapshot(&set, &files, &used, previous.as_ref(), &existing).map_err(|e| format!("{}: {e}", set.name))?;
-            let mut writes = snapshot.files.clone();
-            let mut extra = None;
-            if let Some((bank, extension, bytes)) = &own_hitnormal {
-                let index = match dawsu_hitsounding::rules::read_sample_file_name(&snapshot.set.members[0].lane.name) {
-                    Some(SampleIdentity::Standard { index, .. }) => index.get(),
-                    _ => return Err("The set's files have no sample index.".into()),
-                };
-                let name = format!("{bank}-hitnormal{index}.{extension}");
-                match existing(&name) {
-                    // Reused by its checksum.
-                    Some(on_disk) if sha256_hex(&on_disk) == sha256_hex(bytes) => {}
-                    // A different file holds the name: never overwritten, the whole set is copied
-                    // again at a new index.
-                    Some(_) if snapshot.files.is_empty() && previous.is_some() => {
-                        previous = None;
-                        continue;
-                    }
-                    _ => writes.push((name.clone(), bytes.clone())),
-                }
-                extra = Some(name);
-            }
-            // The hits and the hitnormal rule are worked out before anything is written.
-            let hits = placement_hits(&snapshot.set, 100)
-                .into_iter()
-                .zip(&snapshot.set.members)
-                .map(|((key, volume), m)| {
-                    let lane = crate::project::lane_identity(&key).ok_or_else(|| format!("{} is not a sample file name", m.lane.name))?;
-                    Ok((m.id.clone(), lane, volume))
-                })
-                .collect::<Result<Vec<_>, String>>()?;
-            let hitnormal = match (&extra, set_has_hitnormal) {
-                (_, true) => SetHitnormal::ReplaceWithSet,
-                (Some(name), false) => {
-                    SetHitnormal::Reindex(dawsu_hitsounding::rules::read_sample_file_name(name).ok_or("The copied hitnormal has no sample name.")?)
-                }
-                (None, false) => SetHitnormal::Keep,
-            };
-            if writes.is_empty() {
+            let planned = plan_placement_snapshot(&set, &audio, &files, &used, &mut previous, own_hitnormal.as_ref(), &existing)?;
+            if planned.writes.is_empty() {
                 if let Some(copy) = library_copy.take() {
                     copy.write()?;
                 }
-                break (snapshot, Vec::new(), extra, hits, hitnormal);
+                break (planned, Vec::new());
             }
-            let entry = SnapshotEntry {
-                set_id: set.id.clone(),
-                audio: audio.clone(),
-                files: snapshot
-                    .set
-                    .members
-                    .iter()
-                    .map(|m| SnapshotFile { member_id: m.id.clone(), name: m.lane.name.clone(), sha256: sha256_hex(&m.audio) })
-                    .chain(extra.iter().map(|name| SnapshotFile {
-                        member_id: "moment-hitnormal".into(),
-                        name: name.clone(),
-                        sha256: sha256_hex(&own_hitnormal.as_ref().expect("an extra file has bytes").2),
-                    }))
-                    .collect(),
-                done: false,
-            };
-            let clash = writes.iter().any(|(name, _)| root.join(name).exists());
-            if clash && attempt == 1 {
+            if attempt == 1 && planned.writes.iter().any(|(name, _)| root.join(name).exists()) {
                 continue;
             }
             if let Some(copy) = library_copy.take() {
                 library_created = copy.write()?;
             }
-            match self.keep_snapshot(entry, &writes) {
-                Ok(clips) => break (snapshot, clips, extra, hits, hitnormal),
+            let entry = planned.entry.clone().expect("non-empty writes build an entry");
+            match self.keep_snapshot(entry, &planned.writes) {
+                Ok(clips) => break (planned, clips),
                 // A name another window claimed in between is planned again once.
                 Err(_) if attempt == 1 => continue,
                 Err(error) => {
@@ -223,10 +155,12 @@ impl Application {
             }
         };
         // Reused files may have no decoded audio yet.
-        self.register_snapshot_samples(&root, clips, snapshot.set.members.iter().map(|m| &m.lane.name).chain(extra.as_ref()))?;
+        self.register_snapshot_samples(&root, clips, planned.snapshot.set.members.iter().map(|m| &m.lane.name).chain(planned.extra_name.as_ref()))?;
         let composer = &mut self.document.as_mut().expect("open document").composer;
-        composer.place_sound_set(time, &set.id, &set_digest, 100, &hits, hitnormal, 5.0).ok_or("The set was placed here while its files were copied.")?;
-        composer.audition_requests.extend(hits.iter().map(|(_, lane, _)| lane.clone()));
+        composer
+            .place_sound_set(time, &set.id, &set_digest, 100, &planned.hits, to_set_hitnormal(planned.hitnormal), 5.0)
+            .ok_or("The set was placed here while its files were copied.")?;
+        composer.audition_requests.extend(planned.hits.iter().map(|(_, lane, _)| lane.clone()));
         self.status = format!("Placed \"{}\".", set.name);
         if let Some(note) = note {
             self.status = format!("{} {note}", self.status);
@@ -265,16 +199,8 @@ impl Application {
             return Err("Finish the current operation before placing a sound set.".into());
         }
         let library = self.preferences.hitsound_library.clone().ok_or("Choose a hitsound library folder first: sound sets are kept there.")?;
-        let (listed, _, reading) = library_listing(&library);
-        if reading {
-            return Err(READING_TRY_AGAIN.into());
-        }
-        let found: Vec<_> = listed.into_iter().filter(|(_, set)| set.id == id).collect();
-        match found.as_slice() {
-            [] => Err("That sound set is no longer in the library.".into()),
-            [(path, _)] => self.place_sound_set_file(map, path),
-            [(_, set), ..] => Err(duplicate_refusal(found.len(), &set.name)),
-        }
+        let path = resolve_library_set_path(&library, id)?;
+        self.place_sound_set_file(map, &path)
     }
 
     /// Edit > Save selection as sound set: a new `.dawsuset` in the library's "Sound sets" folder
@@ -282,59 +208,7 @@ impl Application {
     /// hits stay ordinary hits, so no undo step is made. A sound set name the library already has
     /// asks for another; no file is ever overwritten.
     pub fn save_sound_set_from_selection(&mut self, map: &Path, name: &str) -> Result<(), SaveSetError> {
-        let refused = |why: String| SaveSetError::Refused(why);
-        if self.busy || self.is_stroke_open() {
-            return Err(refused("Finish the current operation before saving a sound set.".into()));
-        }
-        let document = self.document.as_ref().ok_or_else(|| refused("Open a difficulty first.".into()))?;
-        if document.path != map {
-            return Err(refused("The difficulty changed while naming the sound set.".into()));
-        }
-        let library =
-            self.preferences.hitsound_library.clone().ok_or_else(|| refused("Choose a hitsound library folder first: sound sets are kept there.".into()))?;
-        if !library.is_dir() {
-            return Err(refused(format!("Hitsound library folder not found: {}", library.display())));
-        }
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(refused("Name the sound set.".into()));
-        }
-        if name.encode_utf16().count() > 128 {
-            return Err(refused("A sound set name can have at most 128 characters.".into()));
-        }
-        let hits = document.composer.hitsounds();
-        let mut keys: Vec<_> = document.composer.selected.items().iter().collect();
-        if keys.is_empty() {
-            return Err(refused("Select the sounds to save as a sound set.".into()));
-        }
-        keys.sort_by(|a, b| (a.moment, &a.lane).cmp(&(b.moment, &b.lane)));
-        let times: std::collections::BTreeSet<u64> = keys.iter().map(|k| hits.moment(dawsu_hitsounding::MomentId(k.moment)).time().ms().to_bits()).collect();
-        if times.len() != 1 {
-            return Err(refused("Select sounds at one time to save a sound set.".into()));
-        }
-        // Two objects at one time can hold the same sound: it goes in the set once. A silent hit
-        // (volume 0) is left out: a set member at 0 would be a silent sound.
-        let mut lanes: Vec<(&SampleIdentity, i32)> = Vec::new();
-        let mut silent = 0;
-        for key in keys {
-            let volume = hits.moment(dawsu_hitsounding::MomentId(key.moment)).hit_volume(&key.lane);
-            if volume == 0 {
-                silent += 1;
-                continue;
-            }
-            match lanes.iter().find(|(lane, _)| *lane == &key.lane) {
-                Some((_, v)) if *v == volume => {}
-                Some(_) => return Err(refused(format!("{} is selected twice at this time.", crate::lane_name(&key.lane)))),
-                None => lanes.push((&key.lane, volume)),
-            }
-        }
-        if lanes.is_empty() {
-            return Err(refused("Every selected sound is silent. Select sounds you can hear.".into()));
-        }
-        if lanes.len() > 128 {
-            return Err(refused("A sound set holds at most 128 sounds.".into()));
-        }
-        let prepared = self.prepare_save_sound_set_checked(document, library, name, silent, &lanes)?;
+        let prepared = self.prepare_save_sound_set_from_selection(map, name)?;
         let (saved_name, silent) = execute_save_sound_set(prepared)?;
         self.apply_save_sound_set_success(&saved_name, silent);
         Ok(())
@@ -354,94 +228,13 @@ impl Application {
         if !library.is_dir() {
             return Err(refused(format!("Hitsound library folder not found: {}", library.display())));
         }
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(refused("Name the sound set.".into()));
-        }
-        if name.encode_utf16().count() > 128 {
-            return Err(refused("A sound set name can have at most 128 characters.".into()));
-        }
         let hits = document.composer.hitsounds();
-        let mut keys: Vec<_> = document.composer.selected.items().iter().collect();
-        if keys.is_empty() {
-            return Err(refused("Select the sounds to save as a sound set.".into()));
-        }
-        keys.sort_by(|a, b| (a.moment, &a.lane).cmp(&(b.moment, &b.lane)));
-        let times: std::collections::BTreeSet<u64> = keys.iter().map(|k| hits.moment(dawsu_hitsounding::MomentId(k.moment)).time().ms().to_bits()).collect();
-        if times.len() != 1 {
-            return Err(refused("Select sounds at one time to save a sound set.".into()));
-        }
-        let mut lanes: Vec<(&SampleIdentity, i32)> = Vec::new();
-        let mut silent = 0;
-        for key in keys {
-            let volume = hits.moment(dawsu_hitsounding::MomentId(key.moment)).hit_volume(&key.lane);
-            if volume == 0 {
-                silent += 1;
-                continue;
-            }
-            match lanes.iter().find(|(lane, _)| *lane == &key.lane) {
-                Some((_, v)) if *v == volume => {}
-                Some(_) => return Err(refused(format!("{} is selected twice at this time.", crate::lane_name(&key.lane)))),
-                None => lanes.push((&key.lane, volume)),
-            }
-        }
-        if lanes.is_empty() {
-            return Err(refused("Every selected sound is silent. Select sounds you can hear.".into()));
-        }
-        if lanes.len() > 128 {
-            return Err(refused("A sound set holds at most 128 sounds.".into()));
-        }
-        self.prepare_save_sound_set_checked(document, library, name, silent, &lanes)
-    }
-
-    fn prepare_save_sound_set_checked(
-        &self,
-        document: &crate::Document,
-        library: PathBuf,
-        name: &str,
-        silent: usize,
-        lanes: &[(&SampleIdentity, i32)],
-    ) -> Result<PreparedSaveSoundSet, SaveSetError> {
-        let refused = |why: String| SaveSetError::Refused(why);
-        let hits = document.composer.hitsounds();
+        let selected: Vec<(MomentId, SampleIdentity)> = document.composer.selected.items().iter().map(|key| (MomentId(key.moment), key.lane.clone())).collect();
+        let validation = validate_save_selection(hits, &selected, name)?;
         let root = document.path.parent().ok_or_else(|| refused("The difficulty's folder was not found.".into()))?;
         let defaults = &self.preferences.default_samples;
         let defaults_list = crate::pending::sample_folder(defaults);
-        let mut items = Vec::with_capacity(lanes.len());
-        let mut total = 0u64;
-        for (identity, volume) in lanes {
-            let lane_name = crate::lane_name(identity);
-            let unusable = |why: &str| refused(format!("{lane_name} {why}, so it can't go in a sound set."));
-            let unreadable = || refused(format!("Could not read {lane_name}. Check that another program is not using it."));
-            let model = hits.lane(identity).ok_or_else(|| unusable("has no lane"))?;
-            // `sample_path` decides what plays: the folder's file, or the skin's sound.
-            let path = super::sample_path(model, root, &document.pending, defaults, &defaults_list).map_err(|_| unusable("wasn't found"))?;
-            let (source, file) = match &model.source {
-                dawsu_hitsounding::LaneSource::File(file) => (SetSource::File, file.clone()),
-                dawsu_hitsounding::LaneSource::Skin => (SetSource::Skin, crate::lane_name(&model.plays_as())),
-            };
-            if source == SetSource::Skin && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
-                return Err(unusable("is not a .wav file in the default samples"));
-            }
-            let size = std::fs::metadata(&path).map_err(|_| unreadable())?.len();
-            if size > 32 * 1024 * 1024 {
-                return Err(unusable("is over 32 MB"));
-            }
-            total += size;
-            if total > 64 * 1024 * 1024 {
-                return Err(refused("The selected sounds are over 64 MB together, so they can't be one sound set.".into()));
-            }
-            let lane = dawsu_hitsounding::sound_sets::SetLane { source, name: file, missing: false, kept: Default::default() };
-            items.push(PreparedSaveSoundSetItem {
-                // The old app's key of the captured lane (`ProjectStore.KeyOf`).
-                original_key: lane.key(),
-                lane,
-                volume: *volume,
-                path,
-                lane_name,
-            });
-        }
-        Ok(PreparedSaveSoundSet { library, name: name.to_string(), silent, items })
+        prepare_save_sound_set_items(library, validation, hits, |model| super::sample_path(model, root, &document.pending, defaults, &defaults_list))
     }
 
     pub(crate) fn apply_save_sound_set_success(&mut self, name: &str, silent: usize) {
@@ -453,73 +246,28 @@ impl Application {
     }
 }
 
-/// A moved moment hitnormal (D6b) to carry to a new index: its lane, bank, extension and bytes.
-type MovedHitnormal = (SampleIdentity, String, String, Vec<u8>);
-
-/// The hits one placement plays from `set` (on its mapset files) at `gain`, with its moved
-/// hitnormal on `moved` lanes when the set has no hitnormal of its own.
-fn placement_member_hits(
-    set: &SoundSet,
-    gain: i32,
-    placement: &dawsu_hitsounding::sound_sets::SoundSetPlacement,
-    moved: &std::collections::BTreeMap<SampleIdentity, SampleIdentity>,
-) -> Result<Vec<(String, SampleIdentity, i32)>, String> {
-    let mut hits = member_hits(set, gain)?;
-    if !hits.iter().any(|(_, lane, _)| is_hitnormal(lane))
-        && let Some(a) = placement.applied.iter().find(|a| a.member_id == MOMENT_HITNORMAL)
-    {
-        hits.push((MOMENT_HITNORMAL.to_string(), moved.get(&a.lane).cloned().unwrap_or_else(|| a.lane.clone()), a.volume));
-    }
-    Ok(hits)
-}
-
 impl Application {
-    fn placed_set_ids(&self) -> Vec<String> {
-        let Some(document) = self.document.as_ref() else { return Vec::new() };
-        let hits = document.composer.hitsounds();
-        let mut ids: Vec<String> = hits.placements().iter().filter(|p| hits.is_placement_live(p)).map(|p| p.set_id.clone()).collect();
-        ids.sort();
-        ids.dedup();
-        ids
-    }
-
     /// On open: one question per set whose library version is newer than its placements' and
     /// than the version the mapper kept them on (M9). Nothing is written. While the library
     /// index is still being read, the check waits for `poll`.
     pub(crate) fn ask_about_set_versions(&mut self) {
         self.sound_set_prompts.clear();
         self.sound_set_check_pending = false;
-        let ids = self.placed_set_ids();
-        if ids.is_empty() {
-            return;
-        }
-        let found = look_up(self.preferences.hitsound_library.as_deref(), &ids);
-        if found.iter().any(|(_, state)| matches!(state, InLibrary::Unsure(why) if why == READING)) {
-            self.sound_set_check_pending = true;
-            return;
-        }
-        let document = self.document.as_ref().expect("open document");
-        let record = document.path.parent().and_then(|root| RecordFile::open(&self.data_root, root).ok());
+        let Some(document) = self.document.as_ref() else { return };
         let hits = document.composer.hitsounds();
         let accepted = self.project.as_ref().map(|p| &p.accepted_versions);
-        for (id, state) in found {
-            let InLibrary::Found { name, digest, audio, .. } = state else { continue };
-            if accepted.is_some_and(|a| a.get(&id) == Some(&digest)) {
-                continue;
+        let data_root = &self.data_root;
+        let doc_path = &document.path;
+        match compute_update_prompts(self.preferences.hitsound_library.as_deref(), hits, accepted, || {
+            doc_path.parent().and_then(|root| RecordFile::open(data_root, root).ok()).map(|r| r.record.entries).unwrap_or_default()
+        }) {
+            PromptCheck::StillReading => self.sound_set_check_pending = true,
+            PromptCheck::Ready(prompts) => {
+                if !prompts.is_empty() {
+                    self.sound_set_prompts = prompts;
+                    self.view_revision = self.view_revision.wrapping_add(1);
+                }
             }
-            let placements: Vec<_> = hits
-                .placements()
-                .iter()
-                .filter(|p| p.set_id == id && hits.is_placement_live(p) && p.set_digest != digest && p.accepted_digest.as_deref() != Some(digest.as_str()))
-                .collect();
-            if placements.is_empty() {
-                continue;
-            }
-            let new_files = !record.as_ref().is_some_and(|r| r.record.entries.iter().any(|e| e.done && e.set_id == id && e.audio == audio));
-            let edited_keep_files =
-                if new_files { placements.iter().map(|p| p.applied.iter().filter(|a| hits.is_member_edited(p, a)).count()).sum() } else { 0 };
-            self.sound_set_prompts.push(SetUpdatePrompt { set_id: id, name, digest, placements: placements.len(), edited_keep_files });
-            self.view_revision = self.view_revision.wrapping_add(1);
         }
     }
 
@@ -556,19 +304,12 @@ impl Application {
             return Ok(());
         }
         let prompt = self.sound_set_prompts.remove(index);
-        let accept = |records: &mut Vec<PlacementRecord>| {
-            for r in records.iter_mut().filter(|r| r.set_id == prompt.set_id) {
-                r.accepted_digest = Some(prompt.digest.clone());
-            }
-        };
         if let (Some(mut settings), Some(_)) = (self.session_settings(None, None, None, None), self.project.as_ref()) {
             if let Some(links) = settings.sound_sets.as_mut() {
-                for record in links.current.iter_mut().chain(links.pending.iter_mut()) {
-                    accept(&mut record.placements);
-                }
+                links.accept_version(&prompt.set_id, &prompt.digest);
             }
             let project = self.project.as_mut().expect("a project");
-            accept(&mut project.kept_links);
+            accept_placement_records(&mut project.kept_links, &prompt.set_id, &prompt.digest);
             project.accepted_versions.insert(prompt.set_id.clone(), prompt.digest.clone());
             project.save(settings).map_err(|e| format!("Saving session settings: {e}"))?;
         }
@@ -577,45 +318,11 @@ impl Application {
         Ok(())
     }
 
-    /// The set as its one library file holds it now, with its version, or why its placements
-    /// are frozen. Reads that file: only an edit that plays the set's sounds asks for it.
-    fn library_version(&self, set_id: &str) -> Result<(SoundSet, String), String> {
-        match look_up(self.preferences.hitsound_library.as_deref(), &[set_id.to_string()]).pop().map(|(_, s)| s) {
-            Some(InLibrary::Found { path, .. }) => {
-                let (bytes, set) = read_set_file(&path)?;
-                Ok((set, sha256_hex(&bytes)))
-            }
-            Some(InLibrary::Unsure(why)) => Err(why),
-            _ => Err("Not in library".into()),
-        }
-    }
-
     /// The moved hitnormals (D6b) of every live placement of `set_id`, read from the mapset.
     fn moved_hitnormals(&self, set_id: &str) -> Result<Vec<MovedHitnormal>, String> {
         let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
         let root = document.path.parent().ok_or("Missing mapset folder")?;
-        let hits = document.composer.hitsounds();
-        let mut moved: Vec<MovedHitnormal> = Vec::new();
-        for p in hits.placements().iter().filter(|p| p.set_id == set_id && hits.is_placement_live(p)) {
-            let Some(a) = p.applied.iter().find(|a| a.member_id == MOMENT_HITNORMAL) else { continue };
-            if moved.iter().any(|m| m.0 == a.lane) {
-                continue;
-            }
-            let (SampleIdentity::Standard { set, .. }, Some(dawsu_hitsounding::LaneSource::File(name))) = (&a.lane, hits.lane(&a.lane).map(|l| &l.source))
-            else {
-                continue;
-            };
-            let extension = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase()).unwrap_or_default();
-            let bytes = std::fs::read(readable_path(root, &document.pending, name)?)
-                .map_err(|_| format!("Could not read {name}. Check that another program is not using it."))?;
-            let bank = match set {
-                dawsu_foundation::SampleSet::Normal => "normal",
-                dawsu_foundation::SampleSet::Soft => "soft",
-                dawsu_foundation::SampleSet::Drum => "drum",
-            };
-            moved.push((a.lane.clone(), bank.to_string(), extension, bytes));
-        }
-        Ok(moved)
+        collect_moved_hitnormals(document.composer.hitsounds(), set_id, |name| readable_path(root, &document.pending, name))
     }
 
     /// The set on its files in this mapset, with each moved hitnormal's lane at the set's index:
@@ -635,98 +342,33 @@ impl Application {
         let audio = audio_checksum(set);
         let mut previous = self.previous_snapshot(&record, set, &audio);
         let mut attempt = 0;
-        let (snapshot, lanes, extra, clips) = loop {
+        let (planned, clips) = loop {
             attempt += 1;
             let pending = self.document.as_ref().expect("open document").pending.clone();
             let files = crate::pending::listing(&root, &pending)?;
             let used = self.used_indexes(&root, &files, &record)?;
             let existing = |name: &str| existing_bytes(&root, &pending, name);
-            let snapshot = plan_snapshot(set, &files, &used, previous.as_ref(), &existing).map_err(|e| format!("{}: {e}", set.name))?;
-            // The hits are worked out before anything is written.
-            member_hits(&snapshot.set, 100)?;
-            let index = match snapshot.set.members.first().and_then(|m| dawsu_hitsounding::rules::read_sample_file_name(&m.lane.name)) {
-                Some(SampleIdentity::Standard { index, .. }) => index.get(),
-                _ => return Err("The set's files have no sample index.".into()),
-            };
-            let mut writes = snapshot.files.clone();
-            let mut lanes = std::collections::BTreeMap::new();
-            let mut extra: Vec<(String, &Vec<u8>)> = Vec::new();
-            let mut clash = false;
-            // Indexes a moved hitnormal that can't share the set's file name may take.
-            let mut occupied = used.clone();
-            occupied.extend(files.iter().filter_map(|f| folder_index(f)));
-            occupied.extend(snapshot.set.members.iter().filter_map(|m| folder_index(&m.lane.name)));
-            for (lane, bank, extension, bytes) in moved {
-                let mut at = index;
-                let name = loop {
-                    let name = format!("{bank}-hitnormal{at}.{extension}");
-                    match (extra.iter().find(|(n, _)| *n == name), existing(&name)) {
-                        // Another moved hitnormal with the same sound: one file.
-                        (Some((_, planned)), _) if *planned == bytes => break name,
-                        // Already in the mapset with this sound.
-                        (None, Some(on_disk)) if sha256_hex(&on_disk) == sha256_hex(bytes) => break name,
-                        // Never overwritten: a reused snapshot is copied again whole at a new index.
-                        (None, Some(_)) if at == index && previous.is_some() => {
-                            clash = true;
-                            break name;
-                        }
-                        (None, None) => {
-                            writes.push((name.clone(), bytes.clone()));
-                            break name;
-                        }
-                        // Taken by another sound: this hitnormal gets its own index.
-                        _ => {
-                            at = (2u32..).find(|i| !occupied.contains(i)).expect("an index is free");
-                            occupied.insert(at);
-                        }
-                    }
-                };
-                let target = dawsu_hitsounding::rules::read_sample_file_name(&name).ok_or("The moved hitnormal has no sample name.")?;
-                lanes.insert(lane.clone(), target);
-                if !extra.iter().any(|(n, _)| *n == name) {
-                    extra.push((name, bytes));
-                }
-            }
-            if clash && previous.is_some() {
-                previous = None;
-                continue;
-            }
-            if writes.is_empty() {
-                break (snapshot, lanes, extra, Vec::new());
+            let planned = plan_update_snapshot(set, &audio, &files, &used, &mut previous, moved, write, &existing)?;
+            if planned.writes.is_empty() {
+                break (planned, Vec::new());
             }
             if !write {
                 return Ok(None);
             }
-            let entry = SnapshotEntry {
-                set_id: set.id.clone(),
-                audio: audio.clone(),
-                files: snapshot
-                    .set
-                    .members
-                    .iter()
-                    .map(|m| SnapshotFile { member_id: m.id.clone(), name: m.lane.name.clone(), sha256: sha256_hex(&m.audio) })
-                    .chain(extra.iter().map(|(name, bytes)| SnapshotFile {
-                        member_id: MOMENT_HITNORMAL.into(),
-                        name: name.clone(),
-                        sha256: sha256_hex(bytes.as_slice()),
-                    }))
-                    .collect(),
-                done: false,
-            };
             // A name another program takes between planning and writing is planned again once.
-            if attempt == 1 && writes.iter().any(|(name, _)| root.join(name).exists()) {
+            if attempt == 1 && planned.writes.iter().any(|(name, _)| root.join(name).exists()) {
                 continue;
             }
-            match self.keep_snapshot(entry, &writes) {
-                Ok(clips) => break (snapshot, lanes, extra, clips),
+            let entry = planned.entry.clone().expect("write=true with non-empty writes builds an entry");
+            match self.keep_snapshot(entry, &planned.writes) {
+                Ok(clips) => break (planned, clips),
                 Err(_) if attempt == 1 => continue,
                 Err(error) => return Err(error),
             }
         };
         let wrote = !clips.is_empty();
-        let names: Vec<String> = extra.iter().map(|(name, _)| name.clone()).collect();
-        self.register_snapshot_samples(&root, clips, snapshot.set.members.iter().map(|m| &m.lane.name).chain(names.iter()))?;
-        Ok(Some((snapshot.set, lanes, wrote)))
+        self.register_snapshot_samples(&root, clips, planned.set.members.iter().map(|m| &m.lane.name).chain(planned.extra_names.iter()))?;
+        Ok(Some((planned.set, planned.lanes, wrote)))
     }
 
     /// The last snapshot of this version of the set: one this document keeps pending, else the
@@ -820,11 +462,8 @@ impl Application {
     /// Plays the library's version of `set_id` on its placements as one undo step named `label`.
     /// With `only` (a placement and its new gain), only that placement changes, unless the set's
     /// files had to be copied again: then every placement moves to them (M7).
-    /// Returns the set and, for the status line, the moments where the mapper's own hitnormal
-    /// kept the set's new one out. Placements kept on an older version stay as they are when
-    /// only one placement's volume changes.
     fn rerender_set(&mut self, set_id: &str, label: impl FnOnce(&str) -> String, only: Option<(u64, i32)>) -> Result<(SoundSet, String), String> {
-        let (set, digest) = self.library_version(set_id)?;
+        let (set, digest) = read_library_version(self.preferences.hitsound_library.as_deref(), set_id)?;
         let placements: Vec<_> = {
             let hits = self.document.as_ref().ok_or("Open a difficulty first.")?.composer.hitsounds();
             hits.placements().iter().filter(|p| p.set_id == set_id && hits.is_placement_live(p)).cloned().collect()
@@ -835,26 +474,11 @@ impl Application {
         let set_has_hitnormal = set.members.iter().any(|m| m.slot.ends_with("-hitnormal"));
         let moved = if set_has_hitnormal { Vec::new() } else { self.moved_hitnormals(set_id)? };
         let (snapshot, lanes, wrote) = self.snapshot_set(&set, true, &moved)?.expect("a written snapshot");
-        let updates = placements
-            .iter()
-            .filter(|p| match only {
-                None => true,
-                Some((id, _)) => p.id == id || wrote && p.set_digest == digest,
-            })
-            .map(|p| {
-                let gain = only.filter(|(id, _)| *id == p.id).map_or(p.gain, |(_, gain)| gain);
-                Ok((p.id, digest.clone(), gain, placement_member_hits(&snapshot, gain, p, &lanes)?))
-            })
-            .collect::<Result<Vec<_>, String>>()?;
+        let updates = plan_rerender_updates(&placements, &snapshot, &digest, &lanes, only, wrote)?;
         let composer = &mut self.document.as_mut().expect("open document").composer;
         let kept = composer.update_placements(&label(&set.name), &updates);
         self.sync_audio();
-        let note = if kept.is_empty() {
-            String::new()
-        } else {
-            format!(" Kept your own hitnormal at {}.", kept.iter().map(|ms| clock(*ms)).collect::<Vec<_>>().join(", "))
-        };
-        Ok((set, note))
+        Ok((set, format_kept_hitnormals_note(&kept)))
     }
 
     /// Updates every placement of `set_id` in the open difficulty to the library's version as
@@ -882,14 +506,7 @@ impl Application {
     pub fn sound_set_placement(&self, id: u64) -> Result<PlacementView, String> {
         let p = self.placement(id)?;
         let (edited, sounds) = self.document.as_ref().expect("open document").composer.placement_edits(id).unwrap_or_default();
-        let state = look_up(self.preferences.hitsound_library.as_deref(), std::slice::from_ref(&p.set_id)).pop().map(|(_, s)| s);
-        let (name, frozen, newer) = match state {
-            Some(InLibrary::Found { name, digest, .. }) if digest == p.set_digest => (Some(name), None, false),
-            Some(InLibrary::Found { name, .. }) => (Some(name), Some("The library has another version of this set.".to_string()), true),
-            Some(InLibrary::Unsure(why)) => (None, Some(why), false),
-            _ => (None, Some("Not in library".to_string()), false),
-        };
-        Ok(PlacementView { id, set_id: p.set_id, name, edited, sounds, gain: p.gain, frozen, newer })
+        Ok(build_placement_view(self.preferences.hitsound_library.as_deref(), &p, edited, sounds))
     }
 
     /// Set volume %: plays the placement's set at `gain` as one undo step. Sounds edited by hand
@@ -898,14 +515,9 @@ impl Application {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current operation before changing a sound set.".into());
         }
-        if gain < dawsu_hitsounding::rules::MINIMUM_PLAYED_VOLUME {
-            return Err(format!("Volume must be at least {}%.", dawsu_hitsounding::rules::MINIMUM_PLAYED_VOLUME));
-        }
-        if gain > 100 {
-            return Err("Volume can be at most 100%.".into());
-        }
+        validate_placement_gain(gain)?;
         let p = self.placement(id)?;
-        let (set, digest) = self.library_version(&p.set_id)?;
+        let (set, digest) = read_library_version(self.preferences.hitsound_library.as_deref(), &p.set_id)?;
         if digest != p.set_digest {
             return Err(format!("The library has another version of \"{}\". Update the set first.", set.name));
         }
@@ -922,7 +534,7 @@ impl Application {
             return Err("Finish the current operation before changing a sound set.".into());
         }
         let p = self.placement(id)?;
-        let current = match self.library_version(&p.set_id) {
+        let current = match read_library_version(self.preferences.hitsound_library.as_deref(), &p.set_id) {
             Ok((set, digest)) if digest == p.set_digest => {
                 let moved = if set.members.iter().any(|m| m.slot.ends_with("-hitnormal")) { Vec::new() } else { self.moved_hitnormals(&p.set_id)? };
                 match self.snapshot_set(&set, false, &moved)? {
@@ -953,144 +565,20 @@ impl Application {
     }
 }
 
-/// A snapshot set's hits at `gain`: member id, lane and volume.
-fn member_hits(set: &SoundSet, gain: i32) -> Result<Vec<(String, SampleIdentity, i32)>, String> {
-    placement_hits(set, gain)
-        .into_iter()
-        .zip(&set.members)
-        .map(|((key, volume), m)| {
-            let lane = crate::project::lane_identity(&key).ok_or_else(|| format!("{} is not a sample file name", m.lane.name))?;
-            Ok((m.id.clone(), lane, volume))
-        })
-        .collect()
-}
-
-/// The record of `drawn`'s placements for `out`, the file this Save writes from `base`. In HS mode
-/// a moment with no object is bound to the circle its group became (`circles`, by group time).
-pub(crate) fn build_links(
-    drawn: &dawsu_hitsounding::Hitsounds,
-    base: &dawsu_osu_format::OsuFile,
-    out: &dawsu_osu_format::OsuFile,
-    circles: &std::collections::BTreeMap<i64, dawsu_osu_format::LineId>,
-    hs: bool,
-    kept: &[PlacementRecord],
-    accepted: &std::collections::BTreeMap<String, String>,
-) -> LinkRecord {
-    let ordinals: std::collections::HashMap<_, _> = out.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
-    let placements = drawn
-        .placements()
-        .iter()
-        .filter(|p| placement_is_live(drawn, p))
-        .map(|p| {
-            let moment = drawn.moment(p.moment);
-            let bound = location(moment.place())
-                .or_else(|| if hs { circles.get(&dawsu_hitsounding::hs::hs_group_time(base, moment.time())).map(|line| (*line, None)) } else { None })
-                .and_then(|(line, node)| Some((*ordinals.get(&line)?, node)));
-            PlacementRecord {
-                id: p.id,
-                set_id: p.set_id.clone(),
-                set_digest: p.set_digest.clone(),
-                // Keep this session, unless the placement has since been updated to that version.
-                accepted_digest: accepted.get(&p.set_id).filter(|d| **d != p.set_digest).cloned().or_else(|| p.accepted_digest.clone()),
-                gain: p.gain,
-                object: bound.map(|b| b.0),
-                node: bound.and_then(|b| b.1),
-                time_bits: moment.time().ms().to_bits(),
-                applied: p
-                    .applied
-                    .iter()
-                    .map(|a| AppliedRecord { member_id: a.member_id.clone(), lane: crate::project::lane_key(&a.lane), volume: a.volume, added: a.added })
-                    .collect(),
-            }
-        })
-        .chain(kept.iter().cloned())
-        .collect();
-    LinkRecord { map_digest: sha256_hex(&out.to_bytes()), placements }
-}
-
-/// Puts the links of the record for the opened file back, last on open, without an undo step. A
-/// placement on an object is found by the object's ordinal; one with no object by its time. Either
-/// way one of the hits it added must still be there. Returns the placements that could not be put
-/// back, which the project keeps and the next Save writes again (M3), and a warning naming them.
+/// Puts the links of the record for the opened file back, last on open, without an undo step.
 pub(crate) fn restore_links(document: &mut super::Document, links: &Links) -> (Vec<PlacementRecord>, Option<String>) {
-    let digest = sha256_hex(document.file.original_bytes());
-    let Some(record) = links.for_digest(&digest) else {
-        let kept = links.current.as_ref().or(links.pending.as_ref()).map(|r| r.placements.clone()).unwrap_or_default();
-        let warning = (!kept.is_empty()).then(|| {
-            "The difficulty changed outside dawsu!, so its sound set links were not restored. The hits stay; the project keeps the links.".to_string()
-        });
-        return (kept, warning);
-    };
-    let objects = document.file.hit_objects();
-    let hits = document.composer.hitsounds();
-    let mut restored: Vec<dawsu_hitsounding::sound_sets::SoundSetPlacement> = Vec::new();
-    let mut kept = Vec::new();
-    let mut missing = Vec::new();
-    for saved in &record.placements {
-        let time = f64::from_bits(saved.time_bits);
-        let applied = saved
-            .applied
-            .iter()
-            .map(|a| {
-                Some(dawsu_hitsounding::sound_sets::Applied {
-                    member_id: a.member_id.clone(),
-                    lane: crate::project::lane_identity(&a.lane)?,
-                    volume: a.volume,
-                    added: a.added,
-                })
-            })
-            .collect::<Option<Vec<_>>>();
-        let holds = |m: &dawsu_hitsounding::Moment, applied: &[dawsu_hitsounding::sound_sets::Applied]| {
-            let mut added = applied.iter().filter(|a| a.added).peekable();
-            added.peek().is_none() || added.any(|a| m.has_hit(&a.lane))
-        };
-        let found = applied.and_then(|applied| {
-            let moment = match saved.object {
-                Some(ordinal) => {
-                    let line = objects.get(ordinal)?.line();
-                    // A kept record's ordinal may name another object now, so the time must match too.
-                    hits.moments()
-                        .iter()
-                        .position(|m| location(m.place()) == Some((line, saved.node)) && (m.time().ms() - time).abs() < 1.0 && holds(m, &applied))
-                }
-                None => hits
-                    .moments()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| (m.time().ms() - time).abs() < 1.0 && holds(m, &applied))
-                    .min_by(|(_, a), (_, b)| (a.time().ms() - time).abs().total_cmp(&(b.time().ms() - time).abs()))
-                    .map(|(i, _)| i),
-            }?;
-            // Records kept from an earlier open may share an id with a newer placement.
-            let id = if restored.iter().any(|p| p.id == saved.id) { restored.iter().map(|p| p.id).max().unwrap_or(0) + 1 } else { saved.id };
-            Some(dawsu_hitsounding::sound_sets::SoundSetPlacement {
-                id,
-                set_id: saved.set_id.clone(),
-                set_digest: saved.set_digest.clone(),
-                accepted_digest: saved.accepted_digest.clone(),
-                moment: dawsu_hitsounding::MomentId(moment),
-                gain: saved.gain,
-                applied,
-            })
-        });
-        match found {
-            Some(placement) => restored.push(placement),
-            None => {
-                missing.push(clock(time));
-                kept.push(saved.clone());
-            }
-        }
+    let restored = dawsu_sound_sets::links::restore_links(&document.file, document.composer.hitsounds(), links);
+    if let Some(placements) = restored.placements {
+        document.composer.history.update_external(|hits| hits.restore_placements(placements.clone()));
     }
-    document.composer.history.update_external(|hits| hits.restore_placements(restored.clone()));
-    let warning = (!missing.is_empty())
-        .then(|| format!("Link not restored for the sound set placed at {}: its hits changed. The hits stay; the project keeps the link.", missing.join(", ")));
-    (kept, warning)
+    (restored.kept, restored.warning)
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use dawsu_hitsounding::sound_sets::{Kept, SetLane, SetMember, read_dawsuset, write_dawsuset};
+    use dawsu_editor_composer::MOMENT_HITNORMAL;
+    use dawsu_hitsounding::sound_sets::{Kept, SetLane, SetMember, SetSource, read_dawsuset, write_dawsuset};
     use dawsu_osu_format::list_folder;
     use dawsu_sound_sets::SnapshotRecord;
     use dawsu_sound_sets::library::{LIBRARY_FOLDER, MAX_SET_BYTES, index_holds};
