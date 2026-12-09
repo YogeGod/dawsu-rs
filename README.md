@@ -109,7 +109,7 @@ Switch to **Keysounds** and the lanes become a piano roll on the same timeline a
 
 Switch to **Drums** to work with drum names instead of sample filenames.
 
-- Start from one of 11 built-in drum maps, or import a Cubase `.drm`.
+- Start from one of 11 built-in drum maps, or import a drum map you already have (`.drm` or `.nka`).
 - Load a VST3 drum plugin, play it live on your lanes, then bounce the kit into samples osu! can use.
 - Click **+ Stem** to separate the drums from the song on your own CPU, and press <kbd>T</kbd> to switch between the song and the drums. Nothing is uploaded.
 
