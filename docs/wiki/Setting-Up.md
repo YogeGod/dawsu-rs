@@ -6,8 +6,6 @@ This page walks you through installing **dawsu!**, configuring audio and your os
 
 ## 1. Download & Install (Windows)
 
-The last published pre-release, v1.6.0-alpha.1, still contains features that have since been removed. Until the next release is out, build from source (see [DEVELOPMENT.md](../DEVELOPMENT.md)).
-
 Download the latest Alpha build from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases). Two Windows x64 packages are published for each release alongside `SHA256SUMS.txt`:
 
 - **Setup Installer (`dawsu-v…-windows-x64-setup.exe`):** Installs per-user into `%LOCALAPPDATA%\Programs\dawsu` (no administrator rights required). During setup you can optionally create a Desktop shortcut or associate `.osu` and `.osz` files with dawsu!.
