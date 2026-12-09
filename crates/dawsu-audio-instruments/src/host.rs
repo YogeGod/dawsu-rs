@@ -531,6 +531,10 @@ impl<T: HostTransport> HostSession<T> {
                 return Err(HostError::Crashed("host closed stdout before replying".to_string()));
             }
             Err(err) => {
+                if matches!(err, HostError::Crashed(_)) {
+                    self.crashed = true;
+                    return Err(err);
+                }
                 if !self.transport.is_alive() {
                     self.crashed = true;
                     return Err(HostError::Crashed(format!("read failed after exit: {err}")));
@@ -877,5 +881,47 @@ mod tests {
             count >= 2,
             "native/vst3-host/host.cpp must set data.processMode = offline ? kOffline : kRealtime in Block() and Block::Process(); found {count}"
         );
+    }
+
+    #[test]
+    fn host_cpp_does_not_attach_cross_process_owner_via_gwlp_hwndparent() {
+        let host_cpp = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../native/vst3-host/host.cpp");
+        let source = std::fs::read_to_string(&host_cpp).expect("read native/vst3-host/host.cpp");
+        assert!(
+            !source.contains("GWLP_HWNDPARENT"),
+            "native/vst3-host/host.cpp must not set cross-process GWLP_HWNDPARENT (attaches Win32 input queues and deadlocks synchronous UI commands)"
+        );
+    }
+
+    #[test]
+    fn host_session_does_not_double_wrap_timeout_crash_error() {
+        struct TimeoutTransport {
+            alive: bool,
+            ready_sent: bool,
+        }
+        impl HostTransport for TimeoutTransport {
+            fn write_line(&mut self, _line: &str) -> Result<(), HostError> {
+                Ok(())
+            }
+            fn read_line(&mut self) -> Result<Option<String>, HostError> {
+                if !self.ready_sent {
+                    self.ready_sent = true;
+                    return Ok(Some("READY\tHungPlug\t4".to_string()));
+                }
+                self.kill();
+                Err(HostError::Crashed("VST3 host control command timed out after 15000 ms".to_string()))
+            }
+            fn is_alive(&mut self) -> bool {
+                self.alive
+            }
+            fn kill(&mut self) {
+                self.alive = false;
+            }
+        }
+
+        let mut session = HostSession::from_transport(TimeoutTransport { alive: true, ready_sent: false }).unwrap();
+        let err = session.show().unwrap_err();
+        assert_eq!(err, HostError::Crashed("VST3 host control command timed out after 15000 ms".to_string()));
+        assert!(session.is_crashed());
     }
 }
