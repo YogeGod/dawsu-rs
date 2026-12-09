@@ -61,7 +61,9 @@ mod playhead_snap;
 pub mod practice;
 pub mod presentation;
 pub mod preview_diff;
+mod preview_skin_audio;
 mod project;
+pub mod sample_editor;
 pub mod selection;
 pub mod set_merges;
 pub mod skin_textures;
@@ -410,6 +412,7 @@ pub struct Application {
     waveform_revision: u64,
     view_revision: u64,
     skin_only: skin_only::SkinOnly,
+    preview_skin_audio: preview_skin_audio::PreviewSkinAudio,
     /// Locators as loaded (clamped pre-decode), then as saved (L, R, cycle), for `SongReady`.
     pending_locators: Option<PendingLocators>,
     #[cfg(test)]
@@ -518,6 +521,7 @@ pub struct Application {
     async_jobs: async_jobs::AsyncJobsState,
     pub(crate) listen_owner: media_preview::ListenOwner,
     pub(crate) media_preview: media_preview::MediaPreviewState,
+    pub(crate) sample_editor: sample_editor::SampleEditorState,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
 }
@@ -735,6 +739,7 @@ impl Application {
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
             skin_only: skin_only::SkinOnly::default(),
+            preview_skin_audio: preview_skin_audio::PreviewSkinAudio::default(),
             drum_vst: None,
             drum_vst_loading: false,
             drum_row_groups: None,
@@ -747,6 +752,7 @@ impl Application {
             async_jobs: Default::default(),
             listen_owner: media_preview::ListenOwner::None,
             media_preview: Default::default(),
+            sample_editor: Default::default(),
             #[cfg(test)]
             drum_vst_restore_hold: None,
         }
@@ -795,6 +801,8 @@ impl Application {
             || self.async_jobs.is_active()
             || self.autosave_job.is_some()
             || self.media_preview_has_active_work()
+            || self.preview_skin_audio.is_active()
+            || self.sample_editor.is_rendering()
     }
 
     pub fn keymap(&self) -> &KeyMap {

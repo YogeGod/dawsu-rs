@@ -1,0 +1,86 @@
+//! Headless `egui_kittest` journey for Sample Editor Phase D1:
+//! Inspector `Sample & Routing › Edit sample…` -> keyboard isolation (`Space` / `Ctrl+Z`) ->
+//! recipe edit -> `Bounce & Replace lane` -> main timeline `Ctrl+Z` Undo.
+
+use super::*;
+use dawsu_application::sample_editor::SampleEditRecipe;
+
+#[test]
+fn sample_editor_d1_opens_from_inspector_isolates_keys_bounces_and_undoes() {
+    let _g = palette_lock();
+    let scratch = Scratch::new("smoke-sample-editor-d1");
+    let (map, _) = copy_synthetic_multi_diff(&scratch);
+    // Write a real custom normal-hitclap.wav so a playable mapset WAV lane is guaranteed present.
+    let wav = dawsu_application::sample_checks::encode_pcm16_wav(&vec![0.4; 4410], 44_100, 1).unwrap();
+    fs::write(map.parent().unwrap().join("normal-hitclap.wav"), wav).unwrap();
+
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(1440.0, 900.0));
+    harness.state_mut().app.request_open(map);
+    harness.state_mut().start.home = false;
+    settle_jobs(&mut harness, "open synthetic map");
+    harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
+    harness.run_steps(4);
+
+    let playable_row = harness.state().lanes.rows.iter().find(|r| r.can_replace).map(|r| r.scene_row).expect("visible replaceable lane in synthetic map");
+    harness.state_mut().app.set_active_lane(playable_row);
+    harness.run_steps(3);
+
+    let original_lane = harness.state().app.document().unwrap().composer.lanes[playable_row].clone();
+
+    // 1. Expand `Sample & Routing` in Left Inspector and click `Edit sample…`.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Sample & Routing").click();
+    harness.run_steps(2);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Edit sample…").click();
+    settle_jobs(&mut harness, "initial sample editor render");
+    harness.run_steps(4);
+
+    assert!(harness.state().app.sample_editor_is_open(), "Sample Editor window should open from Inspector");
+    assert!(harness.query_by_label("Bounce & Replace lane").is_some(), "Bounce & Replace lane button should render");
+    assert!(harness.query_by_label("osu! RC: OK").is_some() || harness.query_by_label("Trim & Cleanup").is_some());
+
+    // 2. Keyboard isolation: while Sample Editor is focused, Space must NOT start main beatmap playback,
+    // and Ctrl+Z must undo Sample Editor recipe changes (not main beatmap history).
+    assert!(!harness.state().app.is_playing(), "main beatmap transport starts stopped");
+    harness.state_mut().sample_editor_ui.has_focus_or_hover = true;
+    harness.key_press(egui::Key::Space);
+    harness.run_steps(2);
+    assert!(!harness.state().app.is_playing(), "Space inside Sample Editor must not toggle main beatmap transport");
+
+    // Edit recipe and verify Ctrl+Z undoes the recipe inside Sample Editor.
+    harness.state_mut().app.sample_editor_set_recipe(SampleEditRecipe { gain_db: 4.0, fade_out_ms: 15.0, ..Default::default() }, true);
+    settle_jobs(&mut harness, "recipe edit render");
+    harness.run_steps(2);
+    assert!((harness.state().app.sample_editor_snapshot().unwrap().recipe.gain_db - 4.0).abs() < 1e-4);
+
+    harness.state_mut().sample_editor_ui.has_focus_or_hover = true;
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    settle_jobs(&mut harness, "recipe undo render");
+    harness.run_steps(2);
+    assert!(
+        harness.state().app.sample_editor_snapshot().unwrap().recipe.gain_db.abs() < 1e-4,
+        "Ctrl+Z inside Sample Editor should undo internal sample recipe"
+    );
+
+    // 3. Apply a trim/gain edit and click `Bounce & Replace lane`.
+    harness.state_mut().app.sample_editor_set_recipe(SampleEditRecipe { gain_db: 3.0, trim_start_ms: 5.0, ..Default::default() }, true);
+    settle_jobs(&mut harness, "pre-bounce render");
+    harness.run_steps(2);
+
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Bounce & Replace lane").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "Bounce & Replace lane failed: {:?}", harness.state().app.error());
+    let active_after = harness.state().app.active_lane();
+    let replaced_lane = harness.state().app.document().unwrap().composer.lanes[active_after].clone();
+    assert_ne!(replaced_lane, original_lane, "Bounce & Replace lane should swap in staged replacement lane");
+
+    // 4. Close Sample Editor via Escape and verify main timeline Ctrl+Z reverts the bounce in one step.
+    harness.state_mut().sample_editor_ui.has_focus_or_hover = true;
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(2);
+    assert!(!harness.state().app.sample_editor_is_open(), "Escape should close Sample Editor");
+
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    harness.run_steps(3);
+    let doc = harness.state().app.document().unwrap();
+    assert!(doc.composer.lanes.contains(&original_lane), "main timeline Ctrl+Z should restore original lane");
+}

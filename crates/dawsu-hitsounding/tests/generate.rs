@@ -3,7 +3,8 @@
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::generate::{
-    GenerateOutcome, HITSOUNDS_VERSION, NewDiff, file_name_for, generate, hitsound_diff_circles, new_hitsound_diff, plays_like_source, skin_index_timing,
+    GenerateOutcome, HITSOUNDS_VERSION, NewDiff, file_name_for, generate, hitsound_diff_circles, hitsound_diff_like_source, new_hitsound_diff,
+    plays_like_source, skin_index_timing,
 };
 use dawsu_hitsounding::lazer::control_points::offset_for;
 use dawsu_hitsounding::rules::{Answer, answer};
@@ -16,8 +17,8 @@ fn read(bytes: &[u8]) -> OsuFile {
     OsuFile::read(bytes.to_vec()).file
 }
 
-/// The lines outside `[HitObjects]` records and the `Version:` and `BeatmapID:` lines, with
-/// their sections and bytes (endings included).
+/// The lines outside `[HitObjects]` records and the `Version:`, `BeatmapID:`, and `StackLeniency:`
+/// lines, with their sections and bytes (endings included).
 fn kept_lines(file: &OsuFile) -> Vec<(Option<String>, Vec<u8>)> {
     file.lines()
         .filter_map(|l| {
@@ -28,7 +29,8 @@ fn kept_lines(file: &OsuFile) -> Vec<(Option<String>, Vec<u8>)> {
             // newline" on to the line before it.
             let in_objects = section.as_deref() == Some("HitObjects");
             let is_named = section.as_deref() == Some("Metadata") && (t.starts_with("Version") || t.starts_with("BeatmapID"));
-            (!in_objects && !is_named).then(|| (section, [l.content(), ending(l.ending())].concat()))
+            let is_stack_leniency = section.as_deref() == Some("General") && t.split_once(':').is_some_and(|(k, _)| k.trim() == "StackLeniency");
+            (!in_objects && !is_named && !is_stack_leniency).then(|| (section, [l.content(), ending(l.ending())].concat()))
         })
         .collect()
 }
@@ -72,6 +74,7 @@ fn invariant_2_a_new_diff_differs_only_in_hit_objects_version_and_beatmap_id() {
         assert_eq!(hit_object_records(&file), 0, "{name}: no object left");
         assert_eq!(file.value("Metadata", "Version").as_deref(), Some("Timing"), "{name}");
         assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"), "{name}");
+        assert_eq!(file.value("General", "StackLeniency").as_deref(), Some("0"), "{name}");
     }
 }
 
@@ -158,6 +161,7 @@ fn check(name: &str, source: &OsuFile, h: &Hitsounds) -> (usize, BTreeMap<String
     assert_eq!(kept_lines(&file), kept_lines(source), "{name}: invariant 10");
     assert_eq!(file.has_bom(), source.has_bom(), "{name}");
     assert_eq!(file.value("Metadata", "Version").as_deref(), Some(HITSOUNDS_VERSION), "{name}");
+    assert_eq!(file.value("General", "StackLeniency").as_deref(), Some("0"), "{name}");
     assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"), "{name}");
 
     let offset = offset_for(source.format_version());
@@ -331,6 +335,7 @@ fn hitsound_diff_circles_matches_every_osu_standard_map_in_the_save_pack_and_ora
         assert_eq!(file.has_bom(), source.has_bom(), "{name}");
         assert_eq!(file.value("Metadata", "Version").as_deref(), Some(HITSOUNDS_VERSION), "{name}");
         assert_eq!(file.value("Metadata", "BeatmapID").as_deref(), Some("0"), "{name}");
+        assert_eq!(file.value("General", "StackLeniency").as_deref(), Some("0"), "{name}");
         for o in file.hit_objects() {
             assert!(matches!(o.kind(), dawsu_osu_format::ObjectKind::Circle), "{name}: circle only");
             assert_eq!((o.x(), o.y(), o.type_bits()), (256.0, 192.0, 1), "{name}: centred circle");
@@ -354,4 +359,39 @@ fn hitsound_diff_circles_handles_zero_length_sliders_and_clamped_spinners() {
         plays_like_source(&dec(&back), back.format_version(), &dec(&source), source.format_version()),
         "zero-length slider tail and clamped spinner play like source"
     );
+}
+
+#[test]
+fn generated_hitsound_diffs_set_stack_leniency_zero_and_prevent_diagonal_stacking() {
+    // 1) Source with explicit StackLeniency: 0.7 and consecutive circles at identical coordinates.
+    let with_stack = read(
+        b"osu file format v14\r\n\r\n[General]\r\nMode: 0\r\nStackLeniency: 0.7\r\n\r\n[Metadata]\r\nTitle:t\r\nArtist:a\r\nCreator:c\r\nVersion:Hard\r\n\r\n[Difficulty]\r\nCircleSize:4\r\nOverallDifficulty:5\r\nApproachRate:9\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n\r\n[HitObjects]\r\n100,100,1000,1,0,0:0:0:0:\r\n150,150,1100,1,0,0:0:0:0:\r\n200,200,1200,1,0,0:0:0:0:\r\n",
+    );
+    let (circles_diff, _) = planned(hitsound_diff_circles(&with_stack, "map.osu", HITSOUNDS_VERSION, &[]));
+    assert_eq!(circles_diff.value("General", "StackLeniency").as_deref(), Some("0"));
+    let back = read(&circles_diff.to_bytes());
+    let pf = dawsu_hitsounding::playfield::playfield(&back).expect("osu!standard playfield");
+    assert_eq!(pf.objects.len(), 3);
+    assert!(pf.objects.iter().all(|o| o.stack_height == 0), "StackLeniency: 0 must prevent diagonal stacking of centred circles");
+
+    let (empty_diff, _) = planned(new_hitsound_diff(&with_stack, "map.osu", HITSOUNDS_VERSION, &[]));
+    assert_eq!(empty_diff.value("General", "StackLeniency").as_deref(), Some("0"));
+
+    let (generated_diff, _) = generated(&dec(&with_stack), &with_stack);
+    assert_eq!(generated_diff.value("General", "StackLeniency").as_deref(), Some("0"));
+
+    // hitsound_diff_like_source keeps original gameplay coordinates and preserves source StackLeniency.
+    let (like_source, _) = planned(hitsound_diff_like_source(&with_stack, "map.osu", "Copy", &[]));
+    assert_eq!(like_source.value("General", "StackLeniency").as_deref(), Some("0.7"));
+
+    // 2) Source with [General] omitting StackLeniency -> inserts StackLeniency: 0.
+    let no_stack_key = map("0,500,4,1,0,100,1,0", "256,192,1000,1,0,0:0:0:0:");
+    assert_eq!(no_stack_key.value("General", "StackLeniency"), None);
+    let (inserted, _) = planned(hitsound_diff_circles(&no_stack_key, "map.osu", HITSOUNDS_VERSION, &[]));
+    assert_eq!(inserted.value("General", "StackLeniency").as_deref(), Some("0"));
+
+    // 3) Source omitting [General] completely -> creates [General] with StackLeniency: 0.
+    let no_general = read(b"osu file format v14\r\n\r\n[Metadata]\r\nVersion:Hard\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:\r\n");
+    let (added_section, _) = planned(hitsound_diff_circles(&no_general, "map.osu", HITSOUNDS_VERSION, &[]));
+    assert_eq!(added_section.value("General", "StackLeniency").as_deref(), Some("0"));
 }

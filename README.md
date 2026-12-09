@@ -98,7 +98,7 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 <ul>
 <li>Draw, erase, mute, grab, or drag smooth fades across a section with <b>Ramp</b> (linear, ease in/out, S-curve).</li>
 <li>Snap to the beat grid or directly onto hit objects from <code>1/1</code> to <code>1/16</code>, triplets, or custom divisors like <code>1/5</code> and <code>1/7</code>.</li>
-<li>Arm <b>Tap record</b> and play lanes live with <kbd>A</kbd>–<kbd>L</kbd> (or Numpad <code>1</code>–<code>9</code>) while the song rolls — the whole take undoes in one <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
+<li>Arm <b>Tap record</b> and play lanes live with <kbd>A</kbd>–<kbd>;</kbd> (or a MIDI controller) while the song rolls — the whole take undoes in one <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
 <li>Click the selection readout in the top bar to copy a modding timestamp like <code>00:42:123 (1,2) -</code>.</li>
 </ul>
 </td>
@@ -172,7 +172,7 @@ Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit
 
 - Play notes through the built-in `.sf2` / `.sfz` sampler with no extra plugins, or load any VST3 instrument.
 - Click notes in, play on your typing keyboard (<kbd>Alt</kbd>+<kbd>K</kbd>), record a MIDI controller, import/export `.mid` (velocity and sustain pedal CC64 included), or pull keysounds straight out of an osu!mania diff.
-- Identical notes merge into shared samples when you bounce, next to a live 10 MB `.osz` gauge so you don't blow upload size.
+- Identical notes merge into shared samples when you bounce, next to a live Bancho `.osz` budget gauge (`5 MB + 10 MB/min`, up to `100 MB`) so you don't blow upload size.
 - Flags notes 1–2 ms off snap and duplicate chord sounds. Chords on a single osu!standard object flatten into one sample or reduce to the top note — no `.osb` Ghost Feedback (SB-HS) hacks needed.
 
 ### Drum kits

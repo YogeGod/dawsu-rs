@@ -111,8 +111,9 @@ impl Application {
     }
 
     /// The clip any listening uses for the played sample `played` of `hits`, whose own clips are
-    /// `clips`: that clip, or with Skin sounds only on, the skin's sound for a mapset file's set
-    /// and addition. Save, Export, bounce, checks and sound grouping never call it.
+    /// `clips`: honors playback-only Map Preview skin audio for default/skin sounds (and for every
+    /// sound while Skin sounds only is on). Save, Export, bounce, checks and sound grouping never
+    /// call it.
     pub(crate) fn listen_clip<'a>(
         &'a self,
         hits: &Hitsounds,
@@ -120,11 +121,19 @@ impl Application {
         played: &SampleIdentity,
     ) -> Option<&'a Arc<AudioClip>> {
         if !self.skin_only.on {
+            if matches!(played, SampleIdentity::Standard { .. })
+                && let Some(override_clip) = self.preview_skin_audio.get(played)
+            {
+                return override_clip;
+            }
             return clips.get(played);
         }
         // A skin sound with no clip of its own (a lane shown after the map was read, such as a
         // drum row's osu! target) plays the flag's clip for it.
         let skin = skin_for(hits, played).unwrap_or_else(|| played.clone());
+        if let Some(override_clip) = self.preview_skin_audio.get(&skin) {
+            return override_clip;
+        }
         clips.get(&skin).or_else(|| self.skin_only.clips.get(&skin))
     }
 
@@ -141,14 +150,11 @@ impl Application {
         self.listen_clip(hits, &self.samples, played).cloned()
     }
 
-    /// The clip a lane's audition and the media preview play: `clip_for_lane`, or with Skin
-    /// sounds only on, the skin's sound for a mapset file's set and addition.
-    // Until app_playback.rs and media_preview.rs call it (IDEA-7 wiring lines).
+    /// The clip a lane's audition and the media preview play: routes through `listen_clip` so both
+    /// playback-only Map Preview skin audio and Skin sounds only match timeline playback, while
+    /// leaving `clip_for_lane` (Save/Export/Sound Grouping) completely untouched.
     #[allow(dead_code)]
     pub(crate) fn listen_clip_for_lane(&self, lane: &SampleIdentity) -> Option<&Arc<AudioClip>> {
-        if !self.skin_only.on {
-            return self.clip_for_lane(lane);
-        }
         let hits = self.document()?.composer.hitsounds();
         self.listen_clip(hits, &self.samples, &hits.lane(lane)?.plays_as())
     }

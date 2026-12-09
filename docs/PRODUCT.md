@@ -4,42 +4,53 @@
 
 ## Platform
 
-Native desktop application built with Tauri v2, a Rust core, and a Svelte 5 + HTML5 `<canvas>` UI (ADR 0063). Windows (x64, WebView2) is actively built, packaged, and verified via automated real-app checks; cross-platform code paths exist for macOS and Linux, with macOS/Linux build and runtime verification still open.
+Pure-Rust desktop application built with `eframe`/`egui` (`0.37.0`, `wgpu`) over a 17-crate Rust workspace (`crates/`, plus `apps/native` and `apps/ui-workbench`) and a native C++17 VST3 host sidecar (`native/vst3-host`). Windows (x64) is actively built, packaged (per-user setup installer and portable ZIP), and verified via automated Rust and headless UI checks plus manual copied-map checks; cross-platform code paths exist for macOS and Linux, with macOS/Linux build and runtime verification still open.
 
 ## Users
 
-osu! mappers editing hitsounds across difficulties, authoring custom drum kits, and composing melodic keysounds aligned to gameplay objects.
+osu! mappers editing hitsounds across difficulties, authoring custom drum kits, and composing melodic keysounds aligned to gameplay objects (osu!standard primary; osu!mania difficulties can be imported as keysounds).
 
 ## Product Purpose
 
-Edit, audition, share across difficulties, verify, and safely export osu! map audio in a familiar DAW-style arrangement while matching osu!lazer timing, slider, combo, and format semantics.
+Edit, audition, share across difficulties, verify, and safely export osu! map audio in a familiar dark DAW-style arrangement while matching osu!lazer timing, slider, combo, and format semantics.
 
-Shipped in `v1.8.0-alpha.2`:
+Shipped in `v1.8.0-alpha.2` (and current `main`):
 
-- Hitsound timeline editor with 3-path mapset intake, bundled synthetic practice mapset, fast `osu!.db`-cached Songs browser, seven editing tools, live tap recording (`Numpad 1–9` / `A–L`), Volume and Mixer panel, and pitch-preserving playback speed (`25%`–`150%`).
-- Shared Base Layer across difficulties with live `Matched / Empty / Orphaned` counts, non-destructive per-difficulty lane rules, and green-line-only volume curves.
-- Export Review with coverage strips, `▶ Listen` auditioning, line-by-line `.osu` diff preview, Ranking Criteria sample auto-fix, and 4-part pre-write read-back verification.
-- Drum VST3 hosting with `.osz` budget-aware kit bouncing, optional on-demand local CPU HT-Demucs drum stem separation (listening aid only), inline Keysounding Piano Roll with pure-Rust `.sf2`/`.sfz` sampler + VST3 + live MIDI recording, osu! client link + reload-after-Save, crash recovery/logging, and SHA-256 verified auto-updates.
+- **Hitsound timeline & overview:** 3-path mapset intake, built-in practice mapset, OS drag-and-drop (`.osu`, `.osz`, mapset folders, audio files), fast `osu!.db`-cached Songs browser, seven editing tools, `Focus` and `Studio` workspace toolbar presets, grouped menus and Drum VST3 `Kit ▾` menu, live tap recording (`A–;` when armed, Musical Typing `Alt+K`, hardware MIDI), pitch-preserving playback speed (`25%`–`150%`), **Skin sounds only** auditioning, `Ctrl+G` jump and modding timestamp copy (`00:42:123 (1,2) -`), **What plays here?** resolved playback summary, 1-click **Mute empty slider ends**, docked/detached **Map preview**, and read-only **Mapset Overview** (`F2`).
+- **Shared Base & Sound Sets:** Shared Base Layer across difficulties with async scan caching, live `Matched / Empty / Orphaned` counts, Sets-merged markers, Reference Guide, non-destructive per-difficulty lane rules, green-line-only volume curves, and reusable `.dawsuset` sound-set library and placement workflows.
+- **Export Review & `.osz` output:** Per-difficulty match coverage bars, `Listen` auditioning, line-by-line `.osu` diff preview, default-sound copy prompts, Bancho `.osz` upload-size budget bar, Ranking Criteria sample checks and auto-fix, 4-part pre-write read-back verification, safe stale-mix cleanup, and `File › Export .osz…`.
+- **Drums, Mixer FX & Stems:** **Drums** view with 11 built-in drum map presets, `.drm`/`.nka`/`.dawsudrum` import, live VST3 drum instrument hosting with interactive **Rebuild from instrument** (including Cradle/GGD state parsing), two-pane VST3 Sample Editor with velocity-tier kit bounce, bottom **Volume / Mixer** panel with live meters and per-strip VST3 insert effects (weighted-DAG PDC, A/B bank, single-window swap + pin), and optional on-demand local CPU HT-Demucs drum stem separation (listening aid only — dawsu! never places hits automatically, respecting osu! Ranking Criteria).
+- **Keysounds, osu! Link & Reliability:** Inline **Keysounds** Piano Roll with pure-Rust `.sf2`/`.sfz` sampler + VST3 + live MIDI recording + sustain pedal (CC64) + chord checks, osu!stable and osu!lazer client link + reload-after-Save, crash recovery/autosave/logging, and SHA-256 verified GitHub Releases auto-updates.
 
-Still open: live VST3 effect mixer returns, licensed sound packs & online map search, macOS/Linux runtime verification, and formal human ear & feel listening checks.
+Still open:
+
+- Wiring the existing cross-difficulty integrity engine (`dawsu-hitsounding::integrity`) into Mapset Overview health badges and Import Master HS.
+- Live pre-modding Ranking Criteria diagnostics and a Mapset Verifier loopback trigger in the Difficulty panel.
+- Automated MP3/OGG priming parity tests against `tools/lazer-oracle --audio`.
+- Licensed starter sound packs and online map search.
+- macOS/Linux build and runtime verification, plus formal human ear & feel listening checks.
 
 ## Stack
 
-- **Core & audio:** 13-crate Rust workspace (`crates/`, plus the `apps/tauri` app) — beatmap format & byte-preserving writer, hitsounding, keysounding (`.sf2`/`.sfz`), composition, audio engine (`cpal`, `symphonia`, `signalsmith-stretch`, `vorbis_rs`), MIDI (`midir`), and optional on-demand CPU ONNX stems (`ort`).
-- **Desktop shell & UI:** `apps/tauri` (Tauri v2, O(1) `ViewStateToken` scene state, typed domain action seams), Vite-bundled Svelte 5 (runes) chrome, HTML5 `<canvas>` dense timeline surface, and a native C++ VST3 host sidecar (`native/vst3-host`).
-- **Oracle:** `tools/lazer-oracle` pinning osu!lazer (`ppy/osu` `131fe72`) as the behavioural reference.
+- **Workspace crates (`crates/` — 17 crates):**
+  - *Foundation & osu! adapters:* `dawsu-foundation` (stdlib only, zero third-party deps), `dawsu-osu-format`, `dawsu-songs`.
+  - *Domain:* `dawsu-hitsounding`, `dawsu-keysounding`.
+  - *Engines:* `dawsu-audio` (`cpal`, `symphonia`, `signalsmith-stretch`), `dawsu-export` (`vorbis_rs`), `dawsu-audio-instruments` (`midir`, `.sf2`/`.sfz`, Protocol v4 VST3 host client), `dawsu-stems` (optional on-demand local CPU `ort` ONNX stems), `dawsu-media-pool`, `dawsu-sound-sets`, `dawsu-sample-analysis`, `dawsu-updater` (`reqwest`, `sha2`).
+  - *Editing & orchestration:* `dawsu-editor`, `dawsu-editor-composer`, `dawsu-application` (thin orchestrator owning session state, async jobs, `ViewStateToken`, and command dispatch), plus `dawsu-test-support`.
+- **Desktop apps (`apps/` — 2 binaries) & sidecar:** `apps/native` (`dawsu-native`, pure-Rust `eframe`/`egui` `0.37.0`, `rfd`, `image`, O(1) `ViewStateToken` + direct `SceneSnapshot`), `apps/ui-workbench` (zero-audio visual fixture harness), and `native/vst3-host` (C++17 VST3 sidecar built against Steinberg VST 3 SDK).
+- **Oracles:** `tools/lazer-oracle` pinning osu!lazer (`ppy.osu.Game` `2026.1026.0`, `.NET 10`) as the behavioural reference, and `tools/mv-oracle` for Mapset Verifier checks.
 
 ## Operating Context
 
-Project rules and architecture invariants live in [AGENTS.md](../AGENTS.md), visual system notes in [DESIGN.md](DESIGN.md), capability verification in [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md), and full specs/ADRs in the design vault (`E:/Obsidian/Workspace/dawsu-rewrite`). Validation uses copied maps or `tests/fixtures/` only and never modifies original mapsets, sample banks, or plug-in installations.
+Repository rules and architecture invariants live in [AGENTS.md](../AGENTS.md), the visual system in [DESIGN.md](DESIGN.md), capability coverage in [FEATURE-COVERAGE.md](FEATURE-COVERAGE.md), user guides in [docs/wiki/](wiki/), and optional machine-local paths in gitignored `AGENTS.local.md`. Validation uses copied maps or `tests/fixtures/` only and never modifies original mapsets, sample banks, or plug-in installations.
 
 ## Product Principles
 
 - Real map data and working actions are the product.
 - Preserve untouched map bytes and newer external edits.
-- Keep the familiar arrangement and precise editing semantics.
+- Keep the familiar arrangement and precise editing semantics, without automated hitsound placement.
 - Report physical audio and manual proof separately from automated tests.
 
 ## Evidence on Hand
 
-Automated Rust workspace tests (`cargo test --workspace --locked`), zero-warning Clippy CI gate (`cargo clippy --workspace --all-targets --locked -- -D warnings`), Svelte UI unit tests, frontend integration tests, pinned osu!lazer oracle fixtures, and real-window Windows WebView2 checks (`tools/everyday-check.mjs`). Human listening passes and macOS/Linux runtime verification remain tracked separately and are not claimed by automated tests.
+One-command verification gate (`node tools/verify-handoff.mjs --auto`) runs `cargo fmt --all -- --check`, zero-warning Clippy (`cargo clippy --workspace --all-targets --locked -- -D warnings`), full workspace tests (`cargo test --workspace --locked`, including 42 headless `egui_kittest` smoke modules in `apps/native/src/smoke_tests/`), `dawsu-native` builds (default and `--no-default-features`), and Node tool tests, complemented by pinned `tools/lazer-oracle` fixtures. Real OS window, picker, audio output, third-party VST3/MIDI hardware, and macOS/Linux checks remain tracked separately as manual checks and are not claimed by automated tests.

@@ -184,6 +184,7 @@ impl Application {
     pub fn close_document(&mut self) {
         self.remember_vst3_instruments();
         self.cancel_media_preview();
+        self.close_sample_editor();
         self.song_cancel.store(true, Ordering::Relaxed);
         self.song_job = None;
         self.song_loading = false;
@@ -241,6 +242,7 @@ impl Application {
     pub fn close_document_nonblocking(&mut self) {
         self.remember_vst3_instruments();
         self.cancel_media_preview();
+        self.close_sample_editor();
         self.song_cancel.store(true, Ordering::Relaxed);
         self.song_job = None;
         self.song_loading = false;

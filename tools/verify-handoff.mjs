@@ -390,12 +390,12 @@ function main() {
   }
 
   // 5. Built-editor smoke check (--with-everyday): headless UI smoke runs inside cargo test
-  // via egui_kittest (apps/native/src/smoke_tests.rs); OS window/audio/picker flows use the
+  // via egui_kittest (apps/native/src/smoke_tests/); OS window/audio/picker flows use the
   // manual checklist on a copied map.
   if (opts.withEveryday) {
     const label = "Everyday check (manual native checklist)";
     section(label);
-    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/native/src/smoke_tests.rs); run the manual checklist on a copied map for real window/audio/picker flows.");
+    console.log("SKIP: headless UI smoke runs in `cargo test` via egui_kittest (apps/native/src/smoke_tests/); run the manual checklist on a copied map for real window/audio/picker flows.");
     results.push({ label, status: "SKIP", seconds: "0.0" });
   }
 

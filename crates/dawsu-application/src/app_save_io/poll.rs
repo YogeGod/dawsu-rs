@@ -17,8 +17,10 @@ impl Application {
         self.poll_sweep(false);
         self.check_set_versions_when_read();
         self.poll_media_preview();
+        self.poll_sample_editor();
         self.poll_stem_separation();
         self.poll_async_jobs();
+        self.poll_preview_skin_audio();
         self.poll_keysound_cue_clips();
         let clock_snap = self.clock_snapshot();
         let midi_events =
@@ -167,6 +169,7 @@ impl Application {
                         _ => None,
                     };
                     self.document = Some(loaded.document);
+                    self.close_sample_editor();
                     self.base_layer.guide.on_mapset_open(path.parent().map(Path::to_path_buf));
                     self.sync_shared_base_track();
                     // Reviews of the outgoing load must not match this one: history versions restart.

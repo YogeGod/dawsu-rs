@@ -14,6 +14,7 @@ pub enum PreviewAction {
     PlayOrRestart,
     ToggleAutoPlay,
     ToggleSimilar,
+    EditSample,
     Select,
     Import,
 }
@@ -222,6 +223,22 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     };
                     if select_btn.clicked() {
                         action = Some(PreviewAction::Select);
+                    }
+
+                    let edit_enabled = footer.has_selection;
+                    let edit_ink = if edit_enabled { p.text } else { p.disabled };
+                    let edit_btn = ui
+                        .add_enabled(
+                            edit_enabled,
+                            egui::Button::new(RichText::new("Edit…").size(11.0).color(edit_ink))
+                                .fill(p.control)
+                                .stroke(Stroke::new(1.0, p.border))
+                                .corner_radius(CornerRadius::same(4))
+                                .min_size(egui::vec2(42.0, 24.0)),
+                        )
+                        .on_hover_text("Open selected sample in Sample Editor");
+                    if edit_btn.clicked() {
+                        action = Some(PreviewAction::EditSample);
                     }
                 });
             });

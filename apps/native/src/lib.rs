@@ -73,6 +73,7 @@ mod revert;
 mod ribbon;
 mod roll;
 mod roll_tracks;
+mod sample_editor;
 pub mod schemes;
 mod shared_base;
 mod skin;
@@ -260,6 +261,7 @@ pub struct Native {
     osu_link_rx: Option<std::sync::mpsc::Receiver<osu_link_ui::OsuLinkDone>>,
     /// `F12` runtime debug drawer (`DebugOptions` + live theme tokens).
     debug_drawer: debug_drawer::DebugDrawer,
+    sample_editor_ui: sample_editor::SampleEditorUiState,
     /// The Overview screen (P3-02b): which screen shows, its selection and a pending open.
     pub(crate) overview: overview_screen::State,
     #[cfg(test)]
@@ -273,12 +275,17 @@ pub struct Native {
 }
 
 impl Native {
-    fn new(app: Application, update_state: std::sync::Arc<updater::StagedUpdate>, initial_zoom: f32) -> Self {
+    fn new(#[allow(unused_mut)] mut app: Application, update_state: std::sync::Arc<updater::StagedUpdate>, initial_zoom: f32) -> Self {
         #[allow(unused_mut)]
         let mut prefs = prefs::Prefs::default();
         #[cfg(not(test))]
-        if app.preferences().auto_check_updates {
-            prefs.start_update_check(&update_state, true);
+        {
+            if app.preferences().auto_check_updates {
+                prefs.start_update_check(&update_state, true);
+            }
+            // Load the saved Map Preview skin's playback-only hitsounds in production only so
+            // headless smoke_tests remain isolated from %LOCALAPPDATA% and osu.Game.Resources.dll.
+            app.set_preview_skin_audio(skin::read_pick());
         }
         let song_height = timeline_ux::clamp_song_height(app.preferences().song_bar_height);
         Self {
@@ -353,6 +360,7 @@ impl Native {
             last_zoom: initial_zoom,
             osu_link_rx: None,
             debug_drawer: debug_drawer::DebugDrawer::default(),
+            sample_editor_ui: sample_editor::SampleEditorUiState::default(),
             overview: overview_screen::State::default(),
             #[cfg(test)]
             open_map_dialog_requests: 0,
@@ -492,6 +500,7 @@ impl Native {
                 }
                 Ok(())
             }
+            Item::EditSample => self.app.open_sample_editor_for_lane(lane.scene_row),
             Item::ReplaceSample => {
                 // `replace_lane_sample` works on the active lane.
                 self.app.set_active_lane(lane.scene_row);
@@ -713,7 +722,9 @@ impl Native {
         {
             self.overview.screen = if editor { overview_screen::Screen::Overview } else { overview_screen::Screen::Editor };
         }
+        let sample_editor_keys = !other_modal && !self.palette.is_open() && sample_editor::handle_keyboard(&ctx, &mut self.app, &mut self.sample_editor_ui);
         let keys_free = self.app.document().is_some()
+            && !sample_editor_keys
             && !transport::typing(&self.transport)
             && !self.palette.is_open()
             && !other_modal
@@ -1344,19 +1355,24 @@ impl Native {
             self.generate.show(&ctx, &mut self.app);
             sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
         }
+        sample_editor::show(&ctx, &mut self.app, &mut self.sample_editor_ui);
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.
         if self.preview_window && self.map_preview {
             let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
             let (app, state) = (&self.app, &mut self.preview);
+            let mut picked_skin = None;
             let closed = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("map-preview"), builder, |ui, _| {
                 egui::Frame::new().fill(theme::palette().panel).inner_margin(8).show(ui, |ui| {
                     ui.set_min_size(ui.available_size());
                     // As wide as the window lets the playfield be while the skin row still fits under it.
                     let fit = ((ui.available_height() - 80.0) / 0.75).max(120.0);
-                    preview::show(ui, app, state, fit);
+                    picked_skin = preview::show(ui, app, state, fit);
                 });
                 ui.ctx().input(|i| i.viewport().close_requested())
             });
+            if let Some(next_skin) = picked_skin {
+                self.app.set_preview_skin_audio(next_skin);
+            }
             if closed {
                 self.preview_window = false;
             }

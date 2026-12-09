@@ -19,6 +19,7 @@ mod rt_thread;
 mod stream_render;
 mod stretcher;
 pub mod telemetry;
+pub mod true_peak;
 #[cfg(windows)]
 mod wasapi_low_latency;
 
@@ -36,6 +37,7 @@ pub use stream_render::SpectrumTap;
 pub use stream_render::{PreparedLoad, RtBenchHarness};
 pub use stretcher::stretch;
 pub use telemetry::AudioTelemetryHandle;
+pub use true_peak::{bessel_i0, true_peak_4x_interleaved};
 
 #[derive(Debug, Clone)]
 pub struct AudioClip {

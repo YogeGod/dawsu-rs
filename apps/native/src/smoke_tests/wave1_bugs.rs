@@ -603,12 +603,16 @@ fn wave1_item5_slider_ends_and_overview_clipping() {
 
     let shapes_small = inspect_preview(176.0);
     let (scale, left, top) = crate::preview::fit(176.0, 176.0 * 0.75);
+    let head_screen = egui::pos2((left + 100.0 * scale) as f32, (top + 192.0 * scale) as f32);
     let tail_screen = egui::pos2((left + 300.0 * scale) as f32, (top + 192.0 * scale) as f32);
-    let has_tail_circle = shapes_small.iter().any(|cs| match &cs.shape {
-        egui::Shape::Circle(c) => c.center.distance(tail_screen) <= 2.5 && c.radius > 1.0,
+    let has_slider_mesh = shapes_small.iter().any(|cs| match &cs.shape {
+        egui::Shape::Mesh(mesh) => {
+            let bounds = mesh.calc_bounds();
+            mesh.texture_id != egui::TextureId::Managed(0) && bounds.contains(head_screen) && bounds.contains(tail_screen)
+        }
         _ => false,
     });
-    assert!(has_tail_circle, "preview slider must paint rounded end-cap / slider-end marker circle at tail {tail_screen:?}");
+    assert!(has_slider_mesh, "preview slider must paint a textured SDF mesh covering head {head_screen:?} through tail {tail_screen:?}");
     for cs in &shapes_small {
         if let egui::Shape::Path(path) = &cs.shape {
             assert!(path.stroke.width >= 0.0, "preview slider stroke width must never go negative at small widths (got {})", path.stroke.width);

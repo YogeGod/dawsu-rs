@@ -1144,6 +1144,7 @@ dependencies = [
  "dawsu-media-pool",
  "dawsu-osu-format",
  "dawsu-sample-analysis",
+ "dawsu-sample-editor",
  "dawsu-songs",
  "dawsu-sound-sets",
  "dawsu-stems",
@@ -1281,6 +1282,14 @@ dependencies = [
  "dawsu-test-support",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dawsu-sample-editor"
+version = "1.8.0-alpha.2"
+dependencies = [
+ "dawsu-audio",
+ "serde",
 ]
 
 [[package]]

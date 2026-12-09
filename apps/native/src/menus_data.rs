@@ -1,5 +1,5 @@
-// Generated from apps/tauri/ui/src/lib/commands.js (menuBar, menus, items) by recording it with Node
-// (rust/MAP.md W2-3); regenerate when that file changes until the Tauri app is retired.
+//! Static menu bar structure (top-level menus, submenus, separators, and command-catalogue IDs)
+//! for `dawsu-native`.
 
 /// One menu row: a separator, an item (optionally naming a catalogue command), or a nested submenu.
 #[derive(Clone, Copy, Debug, PartialEq)]

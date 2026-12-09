@@ -583,6 +583,11 @@ fn section(
                     });
                     let busy = app.is_busy() || app.is_stroke_open();
                     let lane = app.document().and_then(|d| d.composer.lanes.get(active).cloned());
+                    if button(ui, !busy && lane.is_some(), "Edit sample…").clicked()
+                        && let Err(err) = app.open_sample_editor_for_lane(active)
+                    {
+                        app.set_error(Some(err));
+                    }
                     if button(ui, !busy && row.can_replace && lane.is_some(), "Replace sample…").clicked()
                         && let (Some(lane), Some(map)) = (lane, path.clone())
                         && let Some(file) = crate::inspector_track_header::pick_sample_file()

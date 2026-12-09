@@ -431,6 +431,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         state.query.similar_to = if state.query.similar_to.as_deref() == Some(&key) { None } else { Some(key) };
                     }
                 }
+                PreviewAction::EditSample => {
+                    if let Some(key) = state.selected_key.clone() {
+                        let res = if let Some(&lane_row) = cache.lane_rows.get(&key) {
+                            app.open_sample_editor_for_lane(lane_row)
+                        } else {
+                            resolve_importable_sample(app, &state.location, &key).and_then(|path| app.open_sample_editor_for_file(&path))
+                        };
+                        if let Err(err) = res {
+                            app.set_error(Some(err));
+                        }
+                    }
+                }
                 PreviewAction::Select => {
                     if let Some(key) = state.selected_key.clone() {
                         assign_selected_to_active_lane(app, scene, &state.location, &key);
