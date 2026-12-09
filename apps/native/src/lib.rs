@@ -12,6 +12,7 @@ mod browser;
 mod browser_filters;
 mod browser_preview;
 mod browser_table;
+mod budget_bar;
 mod chrome;
 mod closing;
 mod color_popover;
@@ -45,6 +46,7 @@ mod input;
 mod inspector;
 mod inspector_chrome;
 mod inspector_entry;
+mod inspector_playback_summary;
 mod inspector_selection;
 mod inspector_track_header;
 mod keysound_keys;
@@ -81,6 +83,7 @@ mod song_cull;
 mod sound_sets;
 mod spectrum;
 mod start;
+mod start_drop;
 mod status;
 mod stems;
 mod strip;
@@ -96,6 +99,7 @@ mod toasts;
 mod tools;
 mod top_bar;
 mod transport;
+mod ux_hints;
 mod volume_bubble;
 mod volume_handles;
 mod volume_handles_paint;
@@ -263,6 +267,8 @@ pub struct Native {
     pub(crate) import_osz_dialog_requests: usize,
     #[cfg(test)]
     pub(crate) open_keysound_dialog_requests: usize,
+    #[cfg(test)]
+    pub(crate) attach_stem_dialog_requests: usize,
 }
 
 impl Native {
@@ -353,6 +359,8 @@ impl Native {
             import_osz_dialog_requests: 0,
             #[cfg(test)]
             open_keysound_dialog_requests: 0,
+            #[cfg(test)]
+            attach_stem_dialog_requests: 0,
         }
     }
 
@@ -379,6 +387,17 @@ impl Native {
             self.app.request_open(path);
             self.overview.arm_origin();
             self.start.home = false;
+        }
+    }
+
+    pub(crate) fn pick_and_attach_drum_stem(&mut self) {
+        #[cfg(test)]
+        {
+            self.attach_stem_dialog_requests += 1;
+        }
+        #[cfg(not(test))]
+        if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
+            self.app.load_drum_stem(file);
         }
     }
 
@@ -606,6 +625,7 @@ impl Native {
                 ..timeline::View::default()
             };
             self.follow.reset_for_map(self.app.playhead_seek_revision());
+            let _ = self.transport.take_jumped_ms();
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
             self.color_popover.close();
@@ -661,7 +681,8 @@ impl Native {
         if !pending_audio_drop.is_empty() && !other_modal && !self.palette.is_open() && !self.app.is_stroke_open() {
             let drop_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
             if drop_pos.is_none_or(|p| ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
-                timeline_dnd::apply_os_audio_drop(&mut self.app, &self.view.drop_geom, &self.lanes, &pending_audio_drop, drop_pos);
+                let drums_mode = self.drum_view.as_ref().is_some_and(|v| v.enabled);
+                timeline_dnd::apply_os_audio_drop(&mut self.app, &mut self.drums, &self.view.drop_geom, &self.lanes, drums_mode, &pending_audio_drop, drop_pos);
             }
         }
         // Keys run the editor's keymap (the Tauri app's shortcuts: tools 1-4, Delete, Ctrl+Z, Space...),
@@ -758,9 +779,37 @@ impl Native {
                     }
                 }
             });
-            keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+            if !browser_keys
+                && !self.app.is_busy()
+                && !self.roll.has_active_stroke()
+                && !self.roll.chords_open
+                && self.app.tap_recording_armed()
+                && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                && let Err(error) = status::disarm_recording(&mut self.app)
+            {
+                self.app.set_error(Some(error));
+            }
+            // Allow `jumpToTime` (Ctrl+G) and `copyOsuTimestamp` (Ctrl+Shift+C) inside Keysounds too.
+            let nav_cmd: Option<&'static str> = ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } => {
+                        let chord = input::chord(*key, *modifiers)?;
+                        self.app.keymap().commands_for(chord.combination()).find_map(|id| match id {
+                            "jumpToTime" => Some("jumpToTime"),
+                            "copyOsuTimestamp" => Some("copyOsuTimestamp"),
+                            _ => None,
+                        })
+                    }
+                    _ => None,
+                })
+            });
+            if let Some(cmd) = nav_cmd {
+                self.app.command(cmd);
+            } else {
+                keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+            }
             // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
-            if copies && !self.roll.clipboard.is_empty() {
+            if copies && nav_cmd.is_none() && !self.roll.clipboard.is_empty() {
                 ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
             }
         } else if keys_free {
@@ -814,6 +863,17 @@ impl Native {
                     if let (Some(&(row, rect)), Some(map)) = (at, path.clone()) {
                         self.lane_menu.open = Some((lane_menu::Target { map, source_key: self.lanes.rows[row].source_key.clone() }, rect.left_bottom()));
                     }
+                }
+                // Escape disarms & commits tap/MIDI recording before falling through to deselect.
+                if !over_graph
+                    && !browser_keys
+                    && !self.app.is_busy()
+                    && !self.app.is_stroke_open()
+                    && self.app.tap_recording_armed()
+                    && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                    && let Err(error) = status::disarm_recording(&mut self.app)
+                {
+                    self.app.set_error(Some(error));
                 }
                 // Set again by their parts this frame when they still have the keyboard.
                 let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
@@ -943,6 +1003,7 @@ impl Native {
         };
         let selection_time = self.selection_stamp.clone();
         let mut header_right = header::Right::default();
+        let mut open_palette_from_bar = false;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
             .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
@@ -957,8 +1018,11 @@ impl Native {
                         let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
                         if !showing_start {
                             ui.add_space(12.0);
-                            let chip_max = top_bar::chip_max(ui, bar_rect.center().x);
+                            let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
                             header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                            if top_bar::search_button(ui, search_mode) {
+                                open_palette_from_bar = true;
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode);
                                 ui.add_space(8.0);
@@ -984,6 +1048,11 @@ impl Native {
                 asked
             })
             .inner;
+        if open_palette_from_bar && editor && !other_modal {
+            self.lane_menu.open = None;
+            self.tool_picker = None;
+            self.palette.open();
+        }
         if header_right.export {
             self.export.open = true;
         }
@@ -1072,11 +1141,7 @@ impl Native {
                         self.app.set_error(Some(format!("Undo revert: {error}")));
                     }
                 }
-                Some(menus::Ask::Window("attachDrumStem")) => {
-                    if let Some(file) = rfd::FileDialog::new().set_title("Attach drum stem").add_filter("Audio", &["wav", "ogg", "mp3", "flac"]).pick_file() {
-                        self.app.load_drum_stem(file);
-                    }
-                }
+                Some(menus::Ask::Window("attachDrumStem")) => self.pick_and_attach_drum_stem(),
                 Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),
                 Some(menus::Ask::Window("songWaveform")) => self.view.show_waveform = !self.view.show_waveform,
                 Some(menus::Ask::Window("soundFirst")) => self.view.sound_first = !self.view.sound_first,
@@ -1146,6 +1211,7 @@ impl Native {
         let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
         if showing_start {
+            let _ = self.transport.take_jumped_ms();
             self.mixer_rect = None;
             self.zones = workspace_zones::ZoneRects::default();
             self.view.mixer = false;
@@ -1239,6 +1305,21 @@ impl Native {
             Some("exportOsz") => {
                 self.app.take_requested_edit();
                 self.export_osz.open(&mut self.app);
+            }
+            Some("jumpToTime") => {
+                self.app.take_requested_edit();
+                self.transport.open_jump(self.app.visual_position_ms());
+                ctx.request_repaint();
+            }
+            Some("copyOsuTimestamp") => {
+                self.app.take_requested_edit();
+                let stamp = (editing && !self.keys_mode)
+                    .then(|| dawsu_application::presentation::selection_timestamp(&self.app))
+                    .flatten()
+                    .unwrap_or_else(|| dawsu_application::presentation::modding_timestamp(self.app.visual_position_ms(), &[]));
+                ctx.copy_text(stamp.clone());
+                self.app.set_status(format!("Copied {stamp}"));
+                toasts::show(toasts::Input { tone: "info", title: "Copied osu! timestamp".into(), body: stamp, ..Default::default() });
             }
             Some("reviewOutput") => {
                 self.app.take_requested_edit();

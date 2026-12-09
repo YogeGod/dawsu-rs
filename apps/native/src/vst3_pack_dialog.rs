@@ -339,6 +339,20 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
     });
 
     ui.add_space(6.0);
+    let live_plan = dialog.live_plan();
+    if !live_plan.is_empty() {
+        let total_bytes = dialog.preview_cache.estimated_wav_bytes(&live_plan, dialog.export_settings);
+        let noun = if live_plan.len() == 1 { "file" } else { "files" };
+        ui.label(
+            RichText::new(format!(
+                "Max un-trimmed WAV estimate: ~{} ({} {noun} · external folder — mapset unchanged)",
+                dawsu_application::osz_budget::format_mb(total_bytes),
+                live_plan.len()
+            ))
+            .size(11.0)
+            .color(p.secondary),
+        );
+    }
     let summary = match dialog.export_settings.normalize_mode {
         PackNormalizeMode::PerSampleThenGain => {
             format!("Per-sample + Gain ({:.1} dBFS ceiling). The mapset is never changed.", dialog.export_settings.target_peak_dbfs)
@@ -661,5 +675,9 @@ mod tests {
         harness.get_by_label("Reset 0 dB").click();
         harness.run_steps(2);
         assert!((harness.state().rows[1].gain_db - 0.0).abs() < 1e-6);
+
+        // Conservative WAV size estimate renders alongside the external-folder note.
+        assert!(harness.query_by_label_contains("Max un-trimmed WAV estimate:").is_some());
+        assert!(harness.query_by_label_contains("external folder — mapset unchanged").is_some());
     }
 }

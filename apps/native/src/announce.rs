@@ -49,6 +49,11 @@ pub fn announce(before: &View, after: &View, announced: &mut Option<String>) -> 
     Some((title, status.to_string()))
 }
 
+/// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit, else `"success"`.
+pub fn toast_tone(title: &str, body: &str) -> &'static str {
+    if title == "Exported .osz" && body.contains("over limit") { "warning" } else { "success" }
+}
+
 impl Seen {
     /// Reads this frame's view and queues the toast it calls for.
     /// Returns `true` when a difficulty Save just finished cleanly.
@@ -56,7 +61,8 @@ impl Seen {
         let mut saved = false;
         if let Some((title, body)) = announce(&self.before, &now, &mut self.announced) {
             saved = matches!(title, "Saved" | "Saved to osu!lazer");
-            crate::toasts::show(crate::toasts::Input { tone: "success", title: title.into(), body, ..Default::default() });
+            let tone = toast_tone(title, &body);
+            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
         }
         self.before = now;
         saved
@@ -124,6 +130,8 @@ mod tests {
         assert_eq!(announce(&before, &view("Wrote 1 reviewed file", false), &mut told).map(|t| t.0), Some("Files written"));
         assert_eq!(announce(&before, &view("Exported 2 hitsound-only file(s) to x", false), &mut told).map(|t| t.0), Some("Hitsound-only export written"));
         assert_eq!(announce(&before, &view("Exported Artist - Song.osz (1.2 MB)", false), &mut told).map(|t| t.0), Some("Exported .osz"));
+        assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (12.0 MB / 20.0 MB Bancho limit)"), "success");
+        assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (25.0 MB / 20.0 MB Bancho limit — over limit)"), "warning");
         assert_eq!(announce(&before, &view("Savedgame", false), &mut told), None);
         assert_eq!(announce(&before, &view("Wrote files", false), &mut told), None);
         let lazer = View { lazer: true, ..view("Saved x.", false) };

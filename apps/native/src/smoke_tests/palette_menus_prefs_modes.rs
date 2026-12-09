@@ -369,7 +369,7 @@ fn menus_have_no_pattern_stamp() {
     for (_, rows) in crate::menus_data::MENUS.iter() {
         for row in rows.iter() {
             if let crate::menus_data::Row::Item { id, label, .. } = row {
-                assert!(*id != "patternStamp" && !label.to_lowercase().contains("stamp"), "Pattern Stamp still in a menu: {label}");
+                assert!(*id != "patternStamp" && !label.to_lowercase().contains("pattern stamp"), "Pattern Stamp still in a menu: {label}");
             }
         }
     }

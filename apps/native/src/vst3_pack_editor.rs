@@ -36,6 +36,7 @@ struct ShapedCacheKey {
 pub struct PreviewCache {
     raw: Vec<RawCacheEntry>,
     shaped: Option<(ShapedCacheKey, PackPreviewClip)>,
+    pack_estimate: Option<(u64, u64)>,
 }
 
 impl PreviewCache {
@@ -47,6 +48,7 @@ impl PreviewCache {
         }
         self.raw.push(RawCacheEntry { file_name, render_signature, raw_layers });
         self.shaped = None;
+        self.pack_estimate = None;
     }
 
     /// Whether `file` has an up-to-date raw render matching its current `(channel, note, velocity)` layers.
@@ -98,6 +100,63 @@ impl PreviewCache {
         }
 
         self.shaped.as_ref().map(|(_, clip)| (clip, stale))
+    }
+
+    /// Memoized total 16-bit stereo WAV byte estimate across `live_plan`.
+    /// Uses exact trimmed length for files with fresh raw renders and the conservative
+    /// `max_length_ms` upper bound for unrendered files, without evicting `self.shaped` or
+    /// running per-frame DSP on unchanged 60 Hz frames.
+    pub fn estimated_wav_bytes(&mut self, live_plan: &[PackFile], export_settings: PackExportSettings) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        std::mem::discriminant(&export_settings.normalize_mode).hash(&mut hasher);
+        for file in live_plan {
+            let sig = file.render_signature();
+            file.file_name.hash(&mut hasher);
+            sig.hash(&mut hasher);
+            file.settings.auto_trim_silence.hash(&mut hasher);
+            file.settings.start_offset_ms.hash(&mut hasher);
+            file.settings.max_length_ms.hash(&mut hasher);
+            file.settings.fade_in_ms.hash(&mut hasher);
+            file.settings.fade_out_ms.hash(&mut hasher);
+            for l in &file.layers {
+                l.gain_db.to_bits().hash(&mut hasher);
+            }
+            let fresh = self.raw.iter().find(|e| e.file_name == file.file_name && e.render_signature == sig);
+            fresh.is_some().hash(&mut hasher);
+            if let Some(entry) = fresh {
+                entry.raw_layers.len().hash(&mut hasher);
+                for layer in &entry.raw_layers {
+                    layer.len().hash(&mut hasher);
+                }
+            }
+        }
+        let key = hasher.finish();
+        if let Some((cached_key, cached_bytes)) = self.pack_estimate
+            && cached_key == key
+        {
+            return cached_bytes;
+        }
+        let mut total = 0u64;
+        for file in live_plan {
+            let sig = file.render_signature();
+            let file_bytes = if let Some(entry) = self.raw.iter().find(|e| e.file_name == file.file_name && e.render_signature == sig) {
+                let eff = align_file_to_raw(file, entry.raw_layers.len());
+                let gains: Vec<f32> = if export_settings.normalize_mode == PackNormalizeMode::PerSampleThenGain {
+                    let max_db = eff.layers.iter().map(|l| vst3_pack::clamp_gain_db(l.gain_db)).fold(f32::NEG_INFINITY, f32::max);
+                    eff.layers.iter().map(|l| vst3_pack::db_to_linear(vst3_pack::clamp_gain_db(l.gain_db) - max_db)).collect()
+                } else {
+                    eff.layers.iter().map(|l| vst3_pack::db_to_linear(vst3_pack::clamp_gain_db(l.gain_db))).collect()
+                };
+                let mut clip = vst3_pack::mix_layers(&entry.raw_layers, &gains);
+                vst3_pack::apply_envelope_and_trim(&mut clip, PACK_SAMPLE_RATE, eff.settings);
+                44u64.saturating_add((clip.len() as u64).saturating_mul(2))
+            } else {
+                dawsu_application::osz_budget::pack_wav_upper_bound_bytes(&[file.settings.max_length_ms], PACK_SAMPLE_RATE)
+            };
+            total = total.saturating_add(file_bytes);
+        }
+        self.pack_estimate = Some((key, total));
+        total
     }
 }
 
@@ -405,5 +464,48 @@ fn paint_waveform_well(ui: &mut egui::Ui, clip: Option<&PackPreviewClip>, settin
             let x = inner.right() - inner.width() * frac;
             painter.line_segment([egui::pos2(x, inner.top()), egui::pos2(inner.right(), inner.bottom())], guide);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_application::bounce_plan::vst3_pack::PackLayer;
+
+    fn sample_pack_file(name: &str, note: u8, max_length_ms: u32) -> PackFile {
+        PackFile {
+            file_name: name.into(),
+            slot_key: format!("BeatmapFile|{name}"),
+            layers: vec![PackLayer { channel: 9, note, velocity: 100, gain_db: 0.0 }],
+            names: vec![name.into()],
+            settings: PackSampleSettings { max_length_ms, ..PackSampleSettings::default() },
+        }
+    }
+
+    #[test]
+    fn estimated_wav_bytes_memoizes_and_never_evicts_selected_shaped_clip() {
+        let mut cache = PreviewCache::default();
+        let kick = sample_pack_file("drum-hitnormal.wav", 36, 1000);
+        let snare = sample_pack_file("drum-hitclap.wav", 38, 2000);
+        let hat = sample_pack_file("drum-hitwhistle.wav", 42, 500);
+        let plan = vec![kick.clone(), snare.clone(), hat.clone()];
+        let export = PackExportSettings { normalize_mode: PackNormalizeMode::WholeKit, ..PackExportSettings::default() };
+
+        // Cache fresh renders for kick (0.5 s = 22,050 frames = 44,100 stereo f32) and snare (0.25 s).
+        cache.insert(kick.file_name.clone(), kick.render_signature(), vec![vec![0.5f32; 44_100]]);
+        cache.insert(snare.file_name.clone(), snare.render_signature(), vec![vec![0.25f32; 22_050]]);
+
+        // Populate `self.shaped` for kick (as the Sample Editor pane does).
+        assert!(cache.shaped_for(&kick, &plan, export).is_some());
+        let expected_kick = 44 + 44_100 * 2;
+        let expected_snare = 44 + 22_050 * 2;
+        let expected_hat = dawsu_application::osz_budget::pack_wav_upper_bound_bytes(&[500], PACK_SAMPLE_RATE);
+
+        let est = cache.estimated_wav_bytes(&plan, export);
+        assert_eq!(est, expected_kick + expected_snare + expected_hat);
+        // `self.shaped` MUST remain cached on kick (never evicted by multi-file estimation).
+        assert_eq!(cache.shaped.as_ref().map(|(k, _)| k.file_name.as_str()), Some("drum-hitnormal.wav"));
+        // Calling again hits memoized estimate cleanly.
+        assert_eq!(cache.estimated_wav_bytes(&plan, export), est);
     }
 }

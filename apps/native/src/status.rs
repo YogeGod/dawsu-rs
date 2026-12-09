@@ -124,6 +124,28 @@ pub enum Ask {
     Audio,
 }
 
+/// Label for the non-clipped status-bar Tap-Record pill while recording is armed.
+pub fn tap_record_pill_label(midi_port: Option<&str>) -> String {
+    match midi_port {
+        Some(port) => {
+            let short = if port.chars().count() > 28 { format!("{}…", port.chars().take(27).collect::<String>()) } else { port.to_string() };
+            format!("Recording MIDI ({short}) · Esc or Click to stop")
+        }
+        None => "Recording taps · Press A–; while playing · Esc or Click to stop".into(),
+    }
+}
+
+/// Disarms and commits active recording (routing hardware MIDI through `toggle_midi_recording`
+/// with the open difficulty's snap divisor, and keyboard tap-record through `toggle_tap_recording`).
+pub(crate) fn disarm_recording(app: &mut Application) -> Result<(), String> {
+    if app.midi_recording_port_name().is_some() {
+        let divisor = app.document().map(|d| d.composer.spacing.divisions());
+        app.toggle_midi_recording(None, None, divisor).map(|_| ())
+    } else {
+        app.toggle_tap_recording().map(|_| ())
+    }
+}
+
 /// Draws the bar. `zone` is where the pointer is (for the hints). `musical_typing` is the
 /// Hitsounds/Drums Alt+K mode: an accent chip shows while it is on, and a click ends it.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, zone: &str, musical_typing: &mut bool) -> Option<Ask> {
@@ -155,6 +177,26 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         .clicked()
                 {
                     *musical_typing = false;
+                }
+                if app.tap_recording_armed() {
+                    let midi_port = app.midi_recording_port_name().map(str::to_string);
+                    let pill_text = tap_record_pill_label(midi_port.as_deref());
+                    let tip = match midi_port.as_deref() {
+                        Some(port) => format!("Recording MIDI from {port}. Press Esc or click here to stop and commit."),
+                        None => "Space commits each pass into one Undo step. Press Esc or click here to stop recording.".to_string(),
+                    };
+                    let rec_btn = egui::Button::new(RichText::new(&pill_text).size(11.5).family(crate::theme::semi_family()).color(p.warning))
+                        .fill(egui::Color32::from_rgba_unmultiplied(p.warning.r(), p.warning.g(), p.warning.b(), 28))
+                        .stroke(egui::Stroke::new(1.0, p.warning))
+                        .corner_radius(4)
+                        .min_size(egui::vec2(0.0, 22.0));
+                    let resp = ui.add_enabled(!busy, rec_btn);
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &pill_text));
+                    if resp.on_hover_text(tip).on_disabled_hover_text("Wait for the current background operation to finish.").clicked()
+                        && let Err(error) = disarm_recording(app)
+                    {
+                        app.set_error(Some(error));
+                    }
                 }
                 let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
                 ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).size(12.5).color(p.secondary));
@@ -303,5 +345,19 @@ mod tests {
                 assert_eq!(got[i], x[1][name].as_bool().unwrap(), "{x} {name}");
             }
         }
+    }
+
+    #[test]
+    fn tap_record_pill_label_reflects_keyboard_a_to_semicolon_and_midi_port() {
+        let kb = tap_record_pill_label(None);
+        assert!(kb.contains("A–;"), "expected accurate A–; keys, got {kb}");
+        assert!(!kb.contains("Numpad"), "must not advertise unsupported Numpad keys: {kb}");
+        assert!(kb.contains("Esc"), "expected Esc disarm hint: {kb}");
+
+        let midi = tap_record_pill_label(Some("TD-17"));
+        assert!(midi.contains("TD-17") && midi.contains("MIDI"), "expected MIDI port in {midi}");
+
+        let long_midi = tap_record_pill_label(Some("USB MIDI Interface Port With A Very Long Driver Name"));
+        assert!(long_midi.contains('…') && long_midi.chars().count() < 80, "long port name must truncate cleanly: {long_midi}");
     }
 }

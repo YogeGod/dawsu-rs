@@ -51,8 +51,12 @@ impl Application {
         match result {
             Ok((OszExport::Exported, size)) => {
                 let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "export.osz".into());
+                let limit = self.bancho_osz_limit_bytes();
                 self.status = match size {
-                    Some(bytes) => format!("Exported {name} ({})", format_byte_size(bytes)),
+                    Some(bytes) if bytes > limit => {
+                        format!("Exported {name} ({} / {} Bancho limit — over limit)", format_byte_size(bytes), format_byte_size(limit))
+                    }
+                    Some(bytes) => format!("Exported {name} ({} / {} Bancho limit)", format_byte_size(bytes), format_byte_size(limit)),
                     None => format!("Exported {name}"),
                 };
             }

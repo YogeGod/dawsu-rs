@@ -101,6 +101,7 @@ pub struct ExportSummary {
     pub matched: usize,
     pub unmatched: usize,
     pub changed: usize,
+    pub mute_candidates: usize,
     pub coverage_pct: Option<u32>,
 }
 
@@ -109,19 +110,20 @@ pub fn export_summary_from_counts(preview_targets: Option<&[TargetCounts]>, targ
     let included = included_targets(targets, choices);
     let count = included.len() + usize::from(choices.base);
     let Some(rows) = preview_targets else {
-        return ExportSummary { count, matched: 0, unmatched: 0, changed: 0, coverage_pct: None };
+        return ExportSummary { count, matched: 0, unmatched: 0, changed: 0, mute_candidates: 0, coverage_pct: None };
     };
-    let (mut matched, mut unmatched, mut changed) = (0usize, 0usize, 0usize);
+    let (mut matched, mut unmatched, mut changed, mut mute_candidates) = (0usize, 0usize, 0usize, 0usize);
     for path in &included {
         if let Some(row) = rows.iter().find(|r| r.path == *path) {
             matched += row.matched;
             unmatched += row.unmatched;
             changed += row.changed;
+            mute_candidates += row.mute_candidates;
         }
     }
     let total = matched + unmatched;
     let coverage_pct = (total > 0).then(|| ((matched as f64 / total as f64) * 100.0).round() as u32);
-    ExportSummary { count, matched, unmatched, changed, coverage_pct }
+    ExportSummary { count, matched, unmatched, changed, mute_candidates, coverage_pct }
 }
 
 pub fn export_summary(plan: Option<&WritePlan>, targets: &[PathBuf], choices: &Choices) -> ExportSummary {
@@ -236,11 +238,12 @@ pub(super) struct ReviewPaneInputs<'a> {
     pub summary: &'a ExportSummary,
     pub diff_totals: Option<&'a ExportDiffTotals>,
     pub places: &'a WritePlaces,
+    pub bancho_budget: Option<(Option<u64>, u64)>,
     pub pane_w: f32,
 }
 
 pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, moments: &mut super::review_list::ReviewList) -> Option<f64> {
-    let ReviewPaneInputs { c, preview, summary, diff_totals, places, pane_w } = inputs;
+    let ReviewPaneInputs { c, preview, summary, diff_totals, places, bancho_budget, pane_w } = inputs;
     let p = crate::theme::palette();
     let card_inner = (pane_w - 24.0).max(160.0);
 
@@ -321,6 +324,19 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                         .on_hover_text("Choose Write the copy or Leave it out under Default sound copies below.");
                 });
             });
+        }
+
+        if let Some((projected, limit)) = bancho_budget {
+            let note = if c.write_mode == ExportWriteMode::HitsoundOnly {
+                "Hitsound-only folder — mapset unchanged"
+            } else {
+                "Projected post-export mapset total (new mixes minus archived stale files)"
+            };
+            ui.scope(|ui| {
+                crate::budget_bar::show_bancho_budget_bar(ui, "Projected .osz (est. uncompressed)", projected, limit, None);
+            })
+            .response
+            .on_hover_text(note);
         }
     });
 

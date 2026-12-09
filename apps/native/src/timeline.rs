@@ -729,8 +729,8 @@ pub enum Action {
     Toggle(&'static str),
     /// The song row's S button: solo the song.
     SongSolo(bool),
-    /// The song row's stem button: toggle monitoring the drum stem, or open Separate drums (AI).
-    StemButton,
+    /// The song row's stem control: toggle/set drum stem monitoring, open AI separation, or attach a file.
+    Stem(crate::timeline_ux::StemAction),
     /// The volume panel's curve shape for the Ramp tool and Shift+drag.
     RampShape(dawsu_editor::volume_ramp::RampShape),
     /// A sample-set folder's fold button.
@@ -1402,7 +1402,7 @@ pub fn show(
     if keys.is_none() {
         let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
         crate::timeline_dnd::handle_browser_sample_drop(ui, &view.drop_geom, lanes_data, &mut actions);
-        crate::timeline_dnd::paint_os_audio_hover(ui, &view.drop_geom, lanes_data);
+        crate::timeline_dnd::paint_os_audio_hover(ui, &view.drop_geom, lanes_data, app.drum_row_groups().is_some());
         crate::timeline_dnd::handle_lane_reorder(
             ui,
             &view.drop_geom,

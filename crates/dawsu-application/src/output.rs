@@ -62,6 +62,8 @@ pub struct TargetCounts {
     pub kept_from_silent: usize,
     /// Slider and spinner ends muted.
     pub muted: usize,
+    /// Unmuted empty slider (and optional spinner) ends eligible for muting.
+    pub mute_candidates: usize,
     /// Unmatched target gameplay object edges given the optional fallback sound.
     pub fallback_applied: usize,
 }
@@ -122,6 +124,11 @@ impl WritePlan {
 
     pub fn reused_mix_paths(&self) -> impl Iterator<Item = &Path> {
         self.mixes.iter().filter(|mix| mix.is_reused()).map(|mix| mix.path.as_path())
+    }
+
+    /// Total uncompressed bytes of newly staged (non-reused) mixes and pending samples.
+    pub fn staged_new_bytes(&self) -> u64 {
+        self.mixes.iter().chain(self.pending.iter()).filter(|mix| !mix.is_reused()).map(|mix| mix.wav_bytes().len() as u64).fold(0u64, u64::saturating_add)
     }
 
     /// Plain-English summary of per-object `.osu` volume updates, timing-line changes, and
@@ -825,6 +832,7 @@ fn copy_after(
                     collisions: target.collisions.len(),
                     kept_from_silent: target.kept_from_silent,
                     muted: target.muted,
+                    mute_candidates: target.mute_candidates,
                     fallback_applied: target.fallback_applied,
                 });
                 plan.moments.push((path.clone(), target.moments));

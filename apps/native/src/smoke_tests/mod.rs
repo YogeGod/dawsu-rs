@@ -38,6 +38,8 @@ mod start_prefs;
 mod start_songs_height;
 mod timeline_inspector_edit;
 mod track_event_colors;
+mod ux_wave1;
+mod ux_wave2;
 mod volume_handles;
 mod wave1_bugs;
 mod wave2_layout;

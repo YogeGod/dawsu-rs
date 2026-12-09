@@ -32,7 +32,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
             ui.label(RichText::new("Playhead").font(crate::theme::medium(13.0)).color(p.secondary));
             ui.add_space(4.0);
         }
-        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str| {
+        let toggle = |ui: &mut egui::Ui, enabled: bool, name: &str, label: &str, on: bool, on_fill: egui::Color32, tip: &str, disabled_tip: &str| {
             ui.add_enabled_ui(enabled, |ui| {
                 let btn = crate::chrome::icon_button(
                     ui,
@@ -45,23 +45,34 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
                     if on { p.accent_ink } else { p.secondary },
                 );
                 btn.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, label));
-                btn.on_hover_text(tip).on_disabled_hover_text(tip).clicked()
+                btn.on_hover_text(tip).on_disabled_hover_text(disabled_tip).clicked()
             })
             .inner
         };
+        let busy_tip = if app.document().is_none() { "Open a map difficulty first." } else { "Wait for the current background operation to finish." };
         let follow_fill = if suspended { p.warning } else { p.accent };
         let follow_tip = if suspended {
             "Follow suspended during timeline interaction — click to resume following (stopping also resumes)"
         } else {
             "Follow: scroll the timeline to keep the playhead visible"
         };
-        if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip) {
+        if toggle(ui, ready, "LocateFixed", "Follow", follow_lit, follow_fill, follow_tip, busy_tip) {
             follow.on_follow_clicked(app);
         }
-        if toggle(ui, ready && follow_lit, "Crosshair", "Center", follow.centre, p.accent, "Center: keep the playhead in the middle while following") {
+        let center_disabled_tip = if !ready { busy_tip } else { "Turn on Follow first to center the playhead." };
+        if toggle(
+            ui,
+            ready && follow_lit,
+            "Crosshair",
+            "Center",
+            follow.centre,
+            p.accent,
+            "Center: keep the playhead in the middle while following",
+            center_disabled_tip,
+        ) {
             follow.on_centre_clicked();
         }
-        if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping") {
+        if toggle(ui, ready, "UndoDot", "Return on stop", returns, p.accent, "Return to the playback start when stopping", busy_tip) {
             crate::menus::set_toggle(app, "returnOnStop", !returns);
         }
     });
@@ -111,10 +122,32 @@ const INVALID_TIME_HINT: &str = "Type a time such as 01:54.385, 01:54:385 or 114
 #[derive(Default)]
 pub struct Transport {
     typing: Option<String>,
+    /// One-shot flag to request focus on the frame the jump-to-time input opens.
+    focus_needed: bool,
+    /// One-shot flag to select all characters in the clock `TextEdit` when opened (`Ctrl+G` or click).
+    select_all_on_open: bool,
+    /// Last timestamp jumped to via Enter in the clock box so the timeline pans it into view.
+    jumped_ms: Option<f64>,
     /// Enter was pressed on a time that does not read: the field stays open and says what to type.
     invalid: bool,
     /// The ◂ tab folded the go-to-start and go-to-end buttons away (Tauri's `collapsed`).
     collapsed: bool,
+}
+
+impl Transport {
+    /// Opens the transport clock input pre-filled with `position_ms` and selects all text so
+    /// typing or pasting an osu! timestamp (`01:23:456 (1,2) -`) replaces immediately (`Ctrl+G`).
+    pub fn open_jump(&mut self, position_ms: f64) {
+        self.typing = Some(clock(position_ms));
+        self.focus_needed = true;
+        self.select_all_on_open = true;
+        self.invalid = false;
+    }
+
+    /// Takes any timestamp jumped to on the previous frame so the editor can pan the playhead into view.
+    pub fn take_jumped_ms(&mut self) -> Option<f64> {
+        self.jumped_ms.take()
+    }
 }
 
 /// The transport as Tauri draws it (`TransportBar.svelte`): on a panel-coloured 40 px plate, a black
@@ -221,17 +254,46 @@ pub fn show(
                             let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family()))
                                 .frame(false)
                                 .min_size(egui::vec2(113.0, 34.0));
-                            if ui.add_enabled(has_map, label).on_hover_text("Click and type a time, such as 01:54:385, to go there").clicked() {
-                                state.typing = Some(clock(position));
+                            if ui.add_enabled(has_map, label).on_hover_text("Click or press Ctrl+G to jump to a time (e.g. 01:54:385)").clicked() {
+                                state.open_jump(position);
                             }
                         }
                         Some(text) => {
-                            let mut field = egui::TextEdit::singleline(text).desired_width(105.0).font(egui::FontId::proportional(18.0)).return_key(None);
+                            let edit_id = ui.make_persistent_id("transport-clock-edit");
+                            let focus_now = std::mem::take(&mut state.focus_needed);
+                            if state.select_all_on_open && !focus_now && ui.memory(|m| m.has_focus(edit_id)) {
+                                state.select_all_on_open = false;
+                                let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                                let len = text.chars().count();
+                                edit_state
+                                    .cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
+                                edit_state.store(ui.ctx(), edit_id);
+                            }
+                            let mut field =
+                                egui::TextEdit::singleline(text).id(edit_id).desired_width(105.0).font(egui::FontId::proportional(18.0)).return_key(None);
                             if state.invalid {
                                 field = field.text_color(p.error);
                             }
                             let edit = ui.add(field);
-                            edit.request_focus();
+                            edit.widget_info(|| {
+                                let mut info = egui::WidgetInfo::text_edit(true, text.as_str(), text.as_str(), "01:54:385");
+                                info.label = Some("Jump to time".into());
+                                info
+                            });
+                            if focus_now {
+                                edit.request_focus();
+                                if state.select_all_on_open {
+                                    state.select_all_on_open = false;
+                                    let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                                    let len = text.chars().count();
+                                    edit_state
+                                        .cursor
+                                        .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
+                                    edit_state.store(ui.ctx(), edit_id);
+                                }
+                                ui.ctx().request_repaint();
+                            }
                             if edit.changed() {
                                 state.invalid = false;
                             }
@@ -245,6 +307,7 @@ pub fn show(
                                 match parse_time(text) {
                                     Some(ms) => {
                                         app.seek(ms);
+                                        state.jumped_ms = Some(ms);
                                         state.typing = None;
                                     }
                                     None => state.invalid = true,
@@ -356,7 +419,7 @@ pub fn typing(state: &Transport) -> bool {
 pub fn record_toast(status: &dawsu_application::MidiRecordStatus) -> (&'static str, &'static str, String) {
     if status.armed {
         return match &status.port_name {
-            None => ("info", "Tap recording armed", "Press Space to play and tap A–L or Numpad 1–9. Click Record again to commit as one Undo step.".into()),
+            None => ("info", "Tap recording armed", "Press Space to play and tap A–;. Press Esc or click Record again to commit as one Undo step.".into()),
             Some(port) => ("info", "MIDI recording armed", format!("Listening on {port}. Press Space to play and record.")),
         };
     }

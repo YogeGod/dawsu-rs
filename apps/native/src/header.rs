@@ -105,8 +105,15 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
             ui,
             chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, accent_border: dirty, ..chrome::Pill::new(Some("Save"), save_label, dirty) },
         );
-        let save_tip = if dirty { "Save unsaved changes (Ctrl+S)" } else { "Save the difficulty (Ctrl+S)" };
-        if save.on_hover_text(save_tip).clicked() {
+        let save = save
+            .on_hover_ui(|ui| {
+                let prefix = if dirty { "Save unsaved changes (Ctrl+S): " } else { "Save (Ctrl+S): " };
+                let diff_name = app.document().and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy());
+                let target = diff_name.as_deref().unwrap_or("the open .osu file");
+                ui.label(format!("{prefix}writes into {target} only. Other difficulties stay unchanged."));
+            })
+            .on_disabled_hover_text("Open a map difficulty first.");
+        if save.clicked() {
             app.command("save");
         }
     });
@@ -134,7 +141,10 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     }
     ui.painter().galley(egui::pos2(rect.left() + 33.0, rect.center().y - g.size().y / 2.0), g, p.accent_ink);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, "Export…"));
-    if response.on_hover_text("Export… (copy the hitsounds into the mapset's other difficulties)").clicked() {
+    let response = response
+        .on_hover_text("Copies hitsounds into other difficulties with a preview and automatic backups.")
+        .on_disabled_hover_text("Open a map difficulty first.");
+    if response.clicked() {
         asked.export = true;
     }
     if overview {
