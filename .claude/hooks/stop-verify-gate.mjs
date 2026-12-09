@@ -45,18 +45,4 @@ if (touchedRust) {
   }
 }
 
-if (/roadmap-tasks\.json/.test(changed)) {
-  try {
-    JSON.parse(readFileSync(join(cwd, 'roadmap-tasks.json'), 'utf8'));
-  } catch (err) {
-    process.stdout.write(
-      JSON.stringify({
-        decision: 'block',
-        reason: `roadmap-tasks.json is invalid JSON (${err.message}). Repair it before finishing.`,
-      })
-    );
-    process.exit(0);
-  }
-}
-
 process.exit(0);

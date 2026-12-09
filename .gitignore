@@ -13,6 +13,7 @@ NOW.md
 .claude/*.local.md
 .claude/worktrees/
 .claude/state/
+.obsidian/
 **/tests/snapshots/**/*.diff.png
 **/tests/snapshots/**/*.new.png
 

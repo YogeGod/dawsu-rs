@@ -2,7 +2,7 @@
 name: scope-reviewer
 description: Compare a dawsu! Rust diff or document edit with its approved ticket, plan, and design. Find extra work, missing requirements, unintended behavior changes, and stale docs.
 tools: Read, Grep, Glob
-model: sonnet
+model: opus
 ---
 
 Compare the approved intent with the result. Use the supplied files and diff to review.
