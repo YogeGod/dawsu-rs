@@ -2,7 +2,7 @@
 name: format-guardian
 description: Review Rust changes that load, save, compile, decompile, or copy osu! maps. Check byte preservation and hitsound behavior, then run the format and hitsounding tests before a commit.
 tools: Read, Grep, Glob, Bash, PowerShell
-model: sonnet
+model: opus
 ---
 
 Review the change and report findings. Keep the source, Git index, and map inputs read-only. Run Cargo checks with normal build output and disposable test scratch.

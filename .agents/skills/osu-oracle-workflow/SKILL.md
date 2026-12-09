@@ -98,7 +98,7 @@ Moving the osu!lazer pin keeps all four rulesets locked to one exact release and
 
 ## 5. Run `tools/mv-oracle` (Mapset Verifier)
 
-Mapset Verifier (MV) is GPL-3.0. Run it strictly as an external local process over loopback HTTP (`tools/mv-oracle/server.mjs`) and consume only its JSON output; keep MV source code and message strings out of `dawsu!` crates. Currently Windows-only (`win-x64`, `MapsetVerifier.exe`, `taskkill`, and hardcoded `E:/dawsu-build/tmp`); see `tools/mv-oracle/README.md` for machine-local env/flag defaults.
+Mapset Verifier (MV) is GPL-3.0. Run it strictly as an external local process over loopback HTTP (`tools/mv-oracle/server.mjs`) and consume only its JSON output; keep MV source code and message strings out of `dawsu!` crates. Currently Windows-only (`win-x64`, `MapsetVerifier.exe`, `taskkill`, and a machine-local default temp dir); see `tools/mv-oracle/README.md` for env/flag defaults.
 
 1. **Build MV once per pin** (`MV_SHA` in `tools/mv-oracle/oracle.mjs`; exits `2` `SKIP` if `MV_SOURCE_DIR` or `dotnet` is missing; first build needs NuGet network):
    ```
