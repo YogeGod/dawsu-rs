@@ -150,7 +150,8 @@ impl Native {
                 self.view.clamp_start(self.song.duration_ms, width_px);
             }
             // A row opened from the Overview, or a `Ctrl+G` jump from the transport clock: centre the playhead.
-            if let Some(ms) = self.overview.centre.take().or_else(|| self.transport.take_jumped_ms()) {
+            let jumped_ms = self.transport.take_jumped_ms();
+            if let Some(ms) = self.overview.centre.take().or(jumped_ms) {
                 self.app.seek(ms);
                 self.view.start_ms = ms - f64::from(width_px) * self.view.ms_per_px / 2.0;
                 self.view.clamp_start(self.song.duration_ms, width_px);

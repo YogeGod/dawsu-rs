@@ -568,15 +568,7 @@ impl Application {
     {
         let (plan, _) = self.plan_drum_vst_render_with_sources(mode)?;
         let mapset_root = self.document.as_ref().and_then(|d| d.path.parent().map(Path::to_path_buf)).ok_or("Map folder unavailable.")?;
-        let base_bytes: u64 = std::fs::read_dir(&mapset_root)
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-            .filter_map(|e| std::fs::metadata(e.path()).ok())
-            .map(|m| m.len())
-            .fold(0u64, u64::saturating_add);
+        let base_bytes = crate::osz_budget::mapset_osz_uncompressed_bytes(&mapset_root);
         if plan.jobs.is_empty() {
             return Ok(serde_json::json!({
                 "baseBytes": base_bytes,

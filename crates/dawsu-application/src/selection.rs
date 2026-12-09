@@ -173,6 +173,36 @@ fn standard_skin_name(set: SampleSet, sound: Sound) -> String {
 }
 
 /// Resolves what osu! plays (and what a live Drum VST3 overrides, if active) at the earliest
+/// selected moment in `selection`, matching `cue_schedule::build_cues` live playback truth.
+pub(crate) fn moment_playback_for_app<'a>(
+    app: &crate::Application,
+    hits: &Hitsounds,
+    selection: impl Iterator<Item = (usize, &'a SampleIdentity)>,
+    listen_muted: &HashSet<(usize, &'a SampleIdentity)>,
+) -> Option<MomentPlaybackSummary> {
+    let merges = app.set_merges();
+    let bus_muted =
+        app.preferences.hitsounds_muted || crate::keysound_ops::hitsound_bus_muted_by_solo(app) || !crate::keysound_ops::transport_cue_visibility(app).0;
+    let vst_active = app.drum_vst_plays_routed_hits();
+    resolve_moment_playback_with_mutes(
+        hits,
+        selection,
+        &app.muted,
+        &app.solo,
+        app.skin_sounds_only(),
+        |lane| {
+            let vst = app.drum_vst.as_ref().filter(|_| vst_active)?;
+            vst.routed_note_for(lane).or_else(|| {
+                let played = hits.lane(lane)?.plays_as();
+                (&played != lane).then(|| vst.routed_note_for(&played)).flatten()
+            })
+        },
+        |moment_idx, lane| bus_muted || listen_muted.contains(&(moment_idx, lane)),
+        &merges,
+    )
+}
+
+/// Resolves what osu! plays (and what a live Drum VST3 overrides, if active) at the earliest
 /// selected moment in `selection`. Reuses `dawsu_hitsounding::rules::played_volume` and cached
 /// `SetMergeInfo` rather than duplicating sample-set resolution.
 pub fn resolve_moment_playback<'a>(
@@ -182,6 +212,20 @@ pub fn resolve_moment_playback<'a>(
     solo: &[SampleIdentity],
     skin_sounds_only: bool,
     routed_vst_note: impl Fn(&SampleIdentity) -> Option<u8>,
+    set_merges: &[SetMergeInfo],
+) -> Option<MomentPlaybackSummary> {
+    resolve_moment_playback_with_mutes(hits, selection, muted, solo, skin_sounds_only, routed_vst_note, |_, _| false, set_merges)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resolve_moment_playback_with_mutes<'a>(
+    hits: &Hitsounds,
+    selection: impl Iterator<Item = (usize, &'a SampleIdentity)>,
+    muted: &[SampleIdentity],
+    solo: &[SampleIdentity],
+    skin_sounds_only: bool,
+    routed_vst_note: impl Fn(&SampleIdentity) -> Option<u8>,
+    is_hit_muted: impl Fn(usize, &SampleIdentity) -> bool,
     set_merges: &[SetMergeInfo],
 ) -> Option<MomentPlaybackSummary> {
     let mut selected_moments: Vec<(usize, f64)> = Vec::new();
@@ -224,19 +268,26 @@ pub fn resolve_moment_playback<'a>(
             (false, None, SampleIdentity::File(file)) => (file.clone(), SoundOrigin::Custom),
         };
         let volume = rules::played_volume(moment.hit_volume(lane_id));
-        let muted_by_mixer = muted.contains(lane_id) || (!solo.is_empty() && !solo.contains(lane_id));
-        let vst_note = routed_vst_note(lane_id);
+        let muted_by_mixer = muted.contains(lane_id) || (!solo.is_empty() && !solo.contains(lane_id)) || is_hit_muted(first_idx, lane_id);
+        let vst_note = if skin_sounds_only { None } else { routed_vst_note(lane_id) };
         sounds.push(ResolvedSoundSummary { name, origin, volume, muted_by_mixer, vst_note });
     }
 
-    let merge = set_merges.iter().find(|m| (m.time_ms - first_ms).abs() < 1e-3);
-    let set_merge_note = merge.map(|m| {
-        let group = match m.group {
-            SetMergeGroup::Normal => "hitnormals",
-            SetMergeGroup::Additions => "additions",
-        };
-        format!("Mixed sample sets ({group}) — needs mix on Save")
-    });
+    let (mut has_normal_merge, mut has_additions_merge) = (false, false);
+    for m in set_merges {
+        if (m.time_ms - first_ms).abs() < 1e-3 {
+            match m.group {
+                SetMergeGroup::Normal => has_normal_merge = true,
+                SetMergeGroup::Additions => has_additions_merge = true,
+            }
+        }
+    }
+    let set_merge_note = match (has_normal_merge, has_additions_merge) {
+        (true, true) => Some("Mixed sample sets (hitnormals & additions) — needs mix on Save".into()),
+        (true, false) => Some("Mixed sample sets (hitnormals) — needs mix on Save".into()),
+        (false, true) => Some("Mixed sample sets (additions) — needs mix on Save".into()),
+        (false, false) => None,
+    };
 
     Some(MomentPlaybackSummary { time_ms: first_ms.round() as i64, sounds, overflow_count, extra_moments, set_merge_note })
 }
@@ -295,9 +346,98 @@ mod tests {
         assert_eq!(whistle.origin, SoundOrigin::Skin);
         assert_eq!(whistle.volume, 60);
 
-        // Skin-sounds-only reports skin origin even for custom mapset files.
-        let skin_only = resolve_moment_playback(&hits, [(0usize, &l_normal)].into_iter(), &[], &[], true, |_| None, &[]).unwrap();
-        assert!(skin_only.sounds.iter().all(|s| s.origin == SoundOrigin::Skin));
+        // Skin-sounds-only reports skin origin even for custom mapset files and suppresses VST3 overrides.
+        let skin_only = resolve_moment_playback(&hits, [(0usize, &l_normal)].into_iter(), &[], &[], true, |_| Some(36), &[]).unwrap();
+        assert!(skin_only.sounds.iter().all(|s| s.origin == SoundOrigin::Skin && s.vst_note.is_none()));
+
+        // Per-hit listen mute marks only the muted hit as muted; simultaneous normal+additions merges report both.
+        let both_merges = vec![
+            SetMergeInfo {
+                moment: dawsu_hitsounding::MomentId(0),
+                time_ms: 1000.0,
+                group: SetMergeGroup::Normal,
+                winning_set: SampleSet::Normal,
+                lanes: Vec::new(),
+            },
+            SetMergeInfo {
+                moment: dawsu_hitsounding::MomentId(0),
+                time_ms: 1000.0,
+                group: SetMergeGroup::Additions,
+                winning_set: SampleSet::Soft,
+                lanes: Vec::new(),
+            },
+        ];
+        let per_hit = resolve_moment_playback_with_mutes(
+            &hits,
+            [(0usize, &l_normal)].into_iter(),
+            &[],
+            &[],
+            false,
+            |_| None,
+            |idx, lane| idx == 0 && *lane == l_normal,
+            &both_merges,
+        )
+        .unwrap();
+        assert!(per_hit.sounds.iter().find(|s| s.name == "drum-hitnormal.wav").unwrap().muted_by_mixer);
+        assert!(!per_hit.sounds.iter().find(|s| s.name == "soft-hitclap.wav").unwrap().muted_by_mixer);
+        assert_eq!(per_hit.set_merge_note.as_deref(), Some("Mixed sample sets (hitnormals & additions) — needs mix on Save"));
         let _ = SongTime::from_ms(1000.0);
+    }
+
+    #[test]
+    fn moment_playback_for_app_tracks_skin_only_vst3_plays_as_and_bus_mute() {
+        use crate::{Application, drum_vst};
+        use dawsu_test_support::Scratch;
+        use std::collections::HashMap;
+        use std::time::{Duration, Instant};
+
+        struct SilentProcessor;
+        impl drum_vst::DrumBlockProcessor for SilentProcessor {
+            fn process_block(&mut self, _sr: f64, _events: &[dawsu_audio_instruments::ShmEvent], left: &mut [f32], right: &mut [f32]) -> bool {
+                left.fill(0.0);
+                right.fill(0.0);
+                true
+            }
+        }
+
+        let scratch = Scratch::new("selection-playback-app-truth");
+        let map = scratch.path("Map.osu");
+        // Numbered index 2 with no custom file in folder -> `plays_as()` falls back to index 0 skin lane.
+        let raw =
+            "osu file format v14\n\n[General]\nMode: 0\nSampleSet: Drum\n\n[TimingPoints]\n0,500,4,3,2,80,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:2:80:\n";
+        std::fs::write(&map, raw.as_bytes()).unwrap();
+        let mut app = Application::headless();
+        app.request_open(map);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy || app.document.is_none() {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let skin_base = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(0) };
+        let (mut handle, _src) = drum_vst::DrumVstLiveHandle::new("vst-1".into(), "Kit".into(), "kit.vst3".into(), None, true, Box::new(SilentProcessor));
+        handle.set_routed_notes(HashMap::from([(skin_base, 36)]));
+        app.drum_vst = Some(handle);
+
+        let hits = app.document().unwrap().composer.hitsounds().clone();
+        let lane = hits.moments()[0].hits().next().unwrap().clone();
+        let none_muted = HashSet::new();
+
+        // 1. Numbered fallback lane routed via `plays_as()` reports VST3 note 36.
+        let live = moment_playback_for_app(&app, &hits, [(0usize, &lane)].into_iter(), &none_muted).unwrap();
+        assert_eq!(live.sounds[0].vst_note, Some(36));
+        assert!(!live.sounds[0].muted_by_mixer);
+
+        // 2. Enabling Skin sounds only suppresses VST3 override (matches `cue_schedule::build_cues`).
+        app.set_skin_sounds_only(true);
+        let skin = moment_playback_for_app(&app, &hits, [(0usize, &lane)].into_iter(), &none_muted).unwrap();
+        assert_eq!(skin.sounds[0].origin, SoundOrigin::Skin);
+        assert_eq!(skin.sounds[0].vst_note, None);
+
+        // 3. Global hitsounds mute marks hits muted in playback summary.
+        app.preferences.hitsounds_muted = true;
+        let muted = moment_playback_for_app(&app, &hits, [(0usize, &lane)].into_iter(), &none_muted).unwrap();
+        assert!(muted.sounds[0].muted_by_mixer);
     }
 }

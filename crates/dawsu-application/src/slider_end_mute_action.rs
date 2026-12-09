@@ -35,11 +35,13 @@ impl Application {
             return Err("Open a difficulty first.".into());
         };
         if doc.hs_mode {
+            self.status = "No unmuted empty slider ends found".into();
             return Ok(0);
         }
         let opts = default_open_diff_mute_options();
         let candidates = find_unmuted_empty_slider_ends(doc.composer.hitsounds(), &doc.file, &opts);
         if candidates.is_empty() {
+            self.status = "No unmuted empty slider ends found".into();
             return Ok(0);
         }
         let mut changed = 0usize;
@@ -47,6 +49,7 @@ impl Application {
             changed = apply_slider_end_mutes(hits, &candidates);
         });
         if changed == 0 {
+            self.status = "No unmuted empty slider ends found".into();
             return Ok(0);
         }
         let noun = if changed == 1 { "empty slider end" } else { "empty slider ends" };
@@ -121,6 +124,7 @@ mod tests {
         // Second click is a strict no-op: no extra undo entry.
         let again = app.mute_empty_slider_ends().expect("repeat");
         assert_eq!(again, 0);
+        assert_eq!(app.status(), "No unmuted empty slider ends found");
         assert_eq!(app.document().unwrap().composer.history.steps().len(), after_hist);
 
         // Single Undo restores original volume & candidate count.

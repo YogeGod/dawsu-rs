@@ -161,7 +161,7 @@ pub fn copy_options(choices: &Choices) -> CopyOptions {
         leniency: choices.match_within,
         collision_policy: if choices.later_wins { CopyCollisionPolicy::LaterWins } else { CopyCollisionPolicy::Merge },
         copy_volumes: choices.copy_volumes,
-        slider_end_mute: if choices.slider_end_mute.enabled { choices.slider_end_mute.clone() } else { SliderEndMuteOptions::default() },
+        slider_end_mute: choices.slider_end_mute.clone(),
         fallback_sound: choices.fallback_sound.map(|f| FallbackSound { volume: clamp_fallback_volume(f.volume), ..f }),
         ..CopyOptions::default()
     }

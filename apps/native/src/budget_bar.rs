@@ -70,12 +70,13 @@ impl MapsetBytesProbe {
     }
 }
 
-/// Classifies `total_bytes` against `limit_bytes` for the Bancho budget bar.
+/// Classifies `total_bytes` against `limit_bytes` for the Bancho budget bar
+/// (`>= 85%` caution, `> 100%` over, matching `bounce::budget_tone`).
 pub fn budget_status(total_bytes: u64, limit_bytes: u64) -> (&'static str, Color32) {
     let p = crate::theme::palette();
     if limit_bytes == 0 || total_bytes > limit_bytes {
         ("Over Bancho limit", p.error)
-    } else if (total_bytes as f64) >= (limit_bytes as f64) * 0.8 {
+    } else if (total_bytes as f64) >= (limit_bytes as f64) * 0.85 {
         ("Near Bancho limit", p.warning)
     } else {
         ("Bancho safe", p.play)
@@ -115,7 +116,8 @@ mod tests {
     fn budget_status_transitions_safe_near_and_over() {
         let limit = 20 * 1024 * 1024;
         assert_eq!(budget_status(10 * 1024 * 1024, limit).0, "Bancho safe");
-        assert_eq!(budget_status(16 * 1024 * 1024, limit).0, "Near Bancho limit");
+        assert_eq!(budget_status(16 * 1024 * 1024, limit).0, "Bancho safe"); // 80% < 85%
+        assert_eq!(budget_status(17 * 1024 * 1024, limit).0, "Near Bancho limit"); // 85%
         assert_eq!(budget_status(21 * 1024 * 1024, limit).0, "Over Bancho limit");
     }
 

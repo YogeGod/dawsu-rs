@@ -260,6 +260,16 @@ pub fn show(
                         }
                         Some(text) => {
                             let edit_id = ui.make_persistent_id("transport-clock-edit");
+                            let focus_now = std::mem::take(&mut state.focus_needed);
+                            if state.select_all_on_open && !focus_now && ui.memory(|m| m.has_focus(edit_id)) {
+                                state.select_all_on_open = false;
+                                let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                                let len = text.chars().count();
+                                edit_state
+                                    .cursor
+                                    .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
+                                edit_state.store(ui.ctx(), edit_id);
+                            }
                             let mut field =
                                 egui::TextEdit::singleline(text).id(edit_id).desired_width(105.0).font(egui::FontId::proportional(18.0)).return_key(None);
                             if state.invalid {
@@ -271,19 +281,18 @@ pub fn show(
                                 info.label = Some("Jump to time".into());
                                 info
                             });
-                            if std::mem::take(&mut state.focus_needed) {
+                            if focus_now {
                                 edit.request_focus();
-                            }
-                            if state.select_all_on_open
-                                && (edit.gained_focus() || edit.has_focus())
-                                && let Some(mut edit_state) = egui::TextEdit::load_state(ui.ctx(), edit_id)
-                            {
-                                state.select_all_on_open = false;
-                                let len = text.chars().count();
-                                edit_state
-                                    .cursor
-                                    .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
-                                edit_state.store(ui.ctx(), edit_id);
+                                if state.select_all_on_open {
+                                    state.select_all_on_open = false;
+                                    let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                                    let len = text.chars().count();
+                                    edit_state
+                                        .cursor
+                                        .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
+                                    edit_state.store(ui.ctx(), edit_id);
+                                }
+                                ui.ctx().request_repaint();
                             }
                             if edit.changed() {
                                 state.invalid = false;

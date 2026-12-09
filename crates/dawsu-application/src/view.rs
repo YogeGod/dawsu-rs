@@ -664,16 +664,7 @@ pub fn snapshot_with_static(app: &Application, include_scene: bool, include_stat
             };
             let mut selection = selection::summary(model, selected.iter().copied());
             if let Some(selection) = selection.as_mut() {
-                let merges = app.set_merges();
-                selection.playback_summary = selection::resolve_moment_playback(
-                    model,
-                    selected.iter().copied(),
-                    &app.muted,
-                    &app.solo,
-                    app.skin_sounds_only(),
-                    |lane| app.drum_vst.as_ref().and_then(|vst| vst.routed_note_for(lane)),
-                    &merges,
-                );
+                selection.playback_summary = selection::moment_playback_for_app(app, model, selected.iter().copied(), &listen_muted);
                 if let Some(index) = d.selected_slider_body_index() {
                     let body = &model.bodies()[index];
                     selection.slider_body = Some(selection::SliderBodySelection {

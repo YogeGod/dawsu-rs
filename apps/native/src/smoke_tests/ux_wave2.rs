@@ -263,3 +263,74 @@ fn export_osz_shows_bancho_budget_when_dirty_and_limit_in_clean_status() {
         harness.state().app.status()
     );
 }
+
+#[test]
+fn ctrl_g_selects_all_for_immediate_paste_and_pans_overview_without_leaking_to_editor() {
+    let scratch = Scratch::new("kittest-w2-ctrl-g-select-all-and-ov");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.run_steps(2);
+
+    // 1. Ctrl+G opens jump field with all text selected so raw Event::Paste replaces immediately (no Ctrl+A/Backspace).
+    harness.state_mut().app.seek(0.0);
+    harness.run_steps(2);
+    harness.key_press_modifiers(CTRL, egui::Key::G);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Jump to time").is_some());
+    harness.input_mut().events.push(egui::Event::Paste("00:02:500 (1,2) -".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(2);
+    assert!(
+        (harness.state().app.position_ms() - 2500.0).abs() < 1.0,
+        "immediate paste after Ctrl+G must replace prefilled text and seek to 2500 ms, got {}",
+        harness.state().app.position_ms()
+    );
+
+    // 2. Select hits in Editor, switch to Overview, seek, and verify Ctrl+Shift+C uses Overview playhead (not stale Editor selection).
+    harness.state_mut().app.command("selectAll");
+    harness.run_steps(2);
+    harness.state_mut().overview.screen = crate::overview_screen::Screen::Overview;
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.mapset_overview_in_flight());
+    harness.state_mut().overview.view.set_zoom(4.0);
+    harness.state_mut().overview.view.scroll = 0.0;
+    harness.run_steps(2);
+
+    // Ctrl+G on zoomed Overview jumps & pans Overview AND consumes `jumped_ms`.
+    harness.key_press_modifiers(CTRL, egui::Key::G);
+    harness.run_steps(2);
+    harness.input_mut().events.push(egui::Event::Text("00:03:000".into()));
+    harness.step();
+    harness.key_press(egui::Key::Enter);
+    harness.run_steps(3);
+    assert!((harness.state().app.position_ms() - 3000.0).abs() < 1.0);
+    assert!(
+        harness.state().overview.view.scroll > 0.0,
+        "Ctrl+G on zoomed Overview must pan viewport toward jumped time, scroll={}",
+        harness.state().overview.view.scroll
+    );
+
+    // Ctrl+Shift+C on Overview copies the current playhead (`00:03:000 -`), never the hidden Editor selection.
+    harness.key_press_modifiers(CTRL.plus(egui::Modifiers::SHIFT), egui::Key::C);
+    harness.run_steps(3);
+    assert_eq!(harness.state().app.status(), "Copied 00:03:000 -");
+
+    // Seek to 1000 ms on Overview, then switch back to Editor: stale Overview jump (3000 ms) must NOT yank Editor back!
+    harness.state_mut().app.seek(1000.0);
+    harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
+    harness.run_steps(3);
+    assert!(
+        (harness.state().app.position_ms() - 1000.0).abs() < 1.0,
+        "stale Overview Ctrl+G jump must not leak into Editor, got {}",
+        harness.state().app.position_ms()
+    );
+
+    // Ctrl+Shift+C in Keysounds mode also copies the current playhead (not the hidden Editor selection).
+    harness.state_mut().open_keysounds_mode();
+    harness.state_mut().app.seek(1750.0);
+    harness.run_steps(3);
+    harness.key_press_modifiers(CTRL.plus(egui::Modifiers::SHIFT), egui::Key::C);
+    harness.run_steps(3);
+    assert_eq!(harness.state().app.status(), "Copied 00:01:750 -");
+}

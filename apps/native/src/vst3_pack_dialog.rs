@@ -341,17 +341,7 @@ fn body_contents(ui: &mut egui::Ui, dialog: &mut PackDialog, can_vst: bool, rend
     ui.add_space(6.0);
     let live_plan = dialog.live_plan();
     if !live_plan.is_empty() {
-        let mut total_bytes = 0u64;
-        for file in &live_plan {
-            let file_bytes = if dialog.preview_cache.has_fresh(file)
-                && let Some((shaped, _)) = dialog.preview_cache.shaped_for(file, &live_plan, dialog.export_settings)
-            {
-                44u64.saturating_add((shaped.pcm_stereo.len() as u64).saturating_mul(2))
-            } else {
-                dawsu_application::osz_budget::pack_wav_upper_bound_bytes(&[file.settings.max_length_ms], PACK_SAMPLE_RATE)
-            };
-            total_bytes = total_bytes.saturating_add(file_bytes);
-        }
+        let total_bytes = dialog.preview_cache.estimated_wav_bytes(&live_plan, dialog.export_settings);
         let noun = if live_plan.len() == 1 { "file" } else { "files" };
         ui.label(
             RichText::new(format!(

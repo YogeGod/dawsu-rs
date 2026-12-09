@@ -285,9 +285,10 @@ impl Native {
 
     /// Draws the screen in the central panel and runs its asks.
     pub(crate) fn show_overview(&mut self, ui: &mut egui::Ui, keys: Option<Ask>) {
+        let jumped_ms = self.transport.take_jumped_ms();
         let (asked, actions) = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(crate::theme::palette().canvas))
-            .show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow))
+            .show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow, jumped_ms))
             .inner;
         // The editor's ruler actions, applied as the editor applies them (`editor_screen`).
         for action in actions {
@@ -337,6 +338,7 @@ pub(crate) fn show(
     app: &mut Application,
     st: &mut State,
     follow: &mut crate::follow_ui::FollowState,
+    jumped_ms: Option<f64>,
 ) -> (Option<Ask>, Vec<crate::timeline::Action>) {
     let ctx = ui.ctx().clone();
     let shared = rows::state(&ctx);
@@ -451,6 +453,10 @@ pub(crate) fn show(
         if let Some(ms) = follow.sync_and_scroll(app.preferences().follow, app.is_playing(), app.playhead_seek_revision(), start, end - start, playhead) {
             st.view.scroll_to_ms(ms, duration);
         }
+    }
+    if let Some(ms) = jumped_ms {
+        let span_ms = st.view.span() * duration;
+        st.view.scroll_to_ms(ms - span_ms / 2.0, duration);
     }
     if ui.rect_contains_pointer(lanes) {
         let wheel: f32 = ctx.input(|i| {

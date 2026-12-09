@@ -737,7 +737,7 @@ fn plan_target(
 pub(crate) fn set_moment(h: &mut Hitsounds, id: MomentId, lanes: &[SampleIdentity], volume: i32) -> bool {
     let current: BTreeSet<SampleIdentity> = h.moment(id).hits().cloned().collect();
     let wanted: BTreeSet<SampleIdentity> = lanes.iter().cloned().collect();
-    if current == wanted && h.moment(id).volume() == volume {
+    if current == wanted && h.moment(id).volume() == volume && !h.moment(id).has_hit_volume_overrides() {
         return false;
     }
     for lane in current.difference(&wanted) {

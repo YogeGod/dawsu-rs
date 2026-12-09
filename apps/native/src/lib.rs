@@ -625,6 +625,7 @@ impl Native {
                 ..timeline::View::default()
             };
             self.follow.reset_for_map(self.app.playhead_seek_revision());
+            let _ = self.transport.take_jumped_ms();
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
             self.color_popover.close();
@@ -808,7 +809,7 @@ impl Native {
                 keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
             }
             // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
-            if copies && !self.roll.clipboard.is_empty() {
+            if copies && nav_cmd.is_none() && !self.roll.clipboard.is_empty() {
                 ctx.copy_text(input::CLIPBOARD_TEXT.to_owned());
             }
         } else if keys_free {
@@ -1210,6 +1211,7 @@ impl Native {
         let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
         if showing_start {
+            let _ = self.transport.take_jumped_ms();
             self.mixer_rect = None;
             self.zones = workspace_zones::ZoneRects::default();
             self.view.mixer = false;
@@ -1311,8 +1313,10 @@ impl Native {
             }
             Some("copyOsuTimestamp") => {
                 self.app.take_requested_edit();
-                let stamp = dawsu_application::presentation::selection_timestamp(&self.app)
-                    .unwrap_or_else(|| dawsu_application::presentation::modding_timestamp(self.app.position_ms(), &[]));
+                let stamp = (editing && !self.keys_mode)
+                    .then(|| dawsu_application::presentation::selection_timestamp(&self.app))
+                    .flatten()
+                    .unwrap_or_else(|| dawsu_application::presentation::modding_timestamp(self.app.visual_position_ms(), &[]));
                 ctx.copy_text(stamp.clone());
                 self.app.set_status(format!("Copied {stamp}"));
                 toasts::show(toasts::Input { tone: "info", title: "Copied osu! timestamp".into(), body: stamp, ..Default::default() });

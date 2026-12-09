@@ -143,6 +143,7 @@ impl ExportOszDialog {
         } else {
             self.open = true;
             self.source = source;
+            self.budget_probe.clear();
         }
     }
 
@@ -178,6 +179,7 @@ impl ExportOszDialog {
         }
         if app.document().map(|d| d.path.as_path()) != Some(self.source.as_path()) {
             self.open = false;
+            self.budget_probe.clear();
             return;
         }
         let beatmap_dirty = app.has_dirty_beatmap();

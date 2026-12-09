@@ -36,10 +36,10 @@ pub(crate) fn hitnormal(set: SampleSet, index: u32) -> SampleIdentity {
     SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) }
 }
 
-/// Returns `true` when `moment` is already muted to `MINIMUM_PLAYED_VOLUME` (5%) holding only
-/// `hitnormal(set, index)` — muting it again would be a no-op.
+/// Returns `true` when `moment` is already muted to `MINIMUM_PLAYED_VOLUME` (5%) with no per-hit
+/// volume overrides, holding only `hitnormal(set, index)` — muting it again would be a no-op.
 pub fn is_moment_already_muted(moment: &Moment, set: SampleSet, index: u32) -> bool {
-    if moment.volume() != MINIMUM_PLAYED_VOLUME {
+    if moment.volume() != MINIMUM_PLAYED_VOLUME || moment.has_hit_volume_overrides() {
         return false;
     }
     let mut hits = moment.hits();
@@ -256,5 +256,24 @@ mod tests {
     fn empty_difficulty_has_zero_candidates() {
         let (file, hits) = map_with_objects("256,192,1000,1,0,0:0:0:0:");
         assert!(find_unmuted_empty_slider_ends(&hits, &file, &default_open_diff_mute_options()).is_empty());
+    }
+
+    #[test]
+    fn slider_tail_with_per_hit_volume_override_is_muted_and_becomes_idempotent() {
+        let (file, mut hits) = map_with_objects("100,192,1000,2,0,L|240:192,1,140,0|0,0:0|0:0,0:0:0:0:");
+        let tail_idx = hits.moments().iter().position(|m| (m.time().ms() - 1500.0).abs() < 1.0).unwrap();
+        let normal = hits.moments()[tail_idx].hits().next().unwrap().clone();
+        // Moment default is 5%, but the hit itself has an 80% per-hit override -> still audible!
+        hits.set_volume(MomentId(tail_idx), MINIMUM_PLAYED_VOLUME);
+        hits.set_hit_volume(MomentId(tail_idx), &normal, 80);
+        assert_eq!(hits.moments()[tail_idx].hit_volume(&normal), 80);
+
+        let opts = default_open_diff_mute_options();
+        let candidates = find_unmuted_empty_slider_ends(&hits, &file, &opts);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(apply_slider_end_mutes(&mut hits, &candidates), 1);
+        assert!(!hits.moments()[tail_idx].has_hit_volume_overrides());
+        assert_eq!(hits.moments()[tail_idx].hit_volume(&normal), MINIMUM_PLAYED_VOLUME);
+        assert!(find_unmuted_empty_slider_ends(&hits, &file, &opts).is_empty());
     }
 }
