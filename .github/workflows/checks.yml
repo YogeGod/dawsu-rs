@@ -1,0 +1,158 @@
+# Runs the repo's checks (AGENTS.md "Verification") across Windows, Linux, and macOS for every
+# pull request that changes more than .md files, and on main after each merge. The lazer oracle
+# is not run here: it needs a local copy of osu!lazer's source.
+name: Checks
+
+on:
+  pull_request:
+    paths-ignore:
+      - "**.md"
+  # Runs on main after a merge to save the Rust cache that every new pull request starts from.
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+
+# A new push to the same pull request stops the run that is still going.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Tests on Windows
+          - os: ubuntu-latest
+            name: Tests on Linux
+          - os: macos-latest
+            name: Tests on macOS
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      # Keep the repo's exact bytes (LF line endings, AGENTS.md) instead of Windows' CRLF.
+      - name: Keep LF line endings
+        if: ${{ matrix.os == 'windows-latest' }}
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v5
+
+      - name: Set Windows LLVM environment
+        if: ${{ !cancelled() && matrix.os == 'windows-latest' }}
+        shell: pwsh
+        run: '"LIBCLANG_PATH=C:\Program Files\LLVM\bin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append'
+
+      - name: Install Linux system libraries
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            libasound2-dev \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxi-dev \
+            libxkbcommon-dev \
+            libxrandr-dev \
+            libclang-dev \
+            clang \
+            cmake
+          libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang.so' 2>/dev/null | head -n1)"
+          if [ -z "$libclang_path" ]; then
+            libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang*.so*' 2>/dev/null | head -n1)"
+          fi
+          if [ -z "$libclang_path" ]; then
+            echo "Could not locate libclang shared library" >&2
+            exit 1
+          fi
+          echo "LIBCLANG_PATH=$(dirname "$libclang_path")" >> "$GITHUB_ENV"
+
+      - name: Check macOS build prerequisites
+        if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
+        shell: bash
+        run: |
+          if ! command -v cmake >/dev/null 2>&1; then
+            brew install cmake
+          fi
+          dev_dir="$(xcode-select -p)"
+          libclang_dir=""
+          for candidate in \
+            "$dev_dir/usr/lib" \
+            "$dev_dir/Toolchains/XcodeDefault.xctoolchain/usr/lib" \
+            "/Library/Developer/CommandLineTools/usr/lib" \
+            "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib"; do
+            if [ -f "$candidate/libclang.dylib" ]; then
+              libclang_dir="$candidate"
+              break
+            fi
+          done
+          if [ -z "$libclang_dir" ] && command -v brew >/dev/null 2>&1; then
+            brew_llvm="$(brew --prefix llvm 2>/dev/null || true)"
+            if [ -n "$brew_llvm" ] && [ -f "$brew_llvm/lib/libclang.dylib" ]; then
+              libclang_dir="$brew_llvm/lib"
+            fi
+          fi
+          if [ -z "$libclang_dir" ]; then
+            echo "Could not locate libclang.dylib (checked Xcode CLT/Xcode toolchain paths and Homebrew llvm)" >&2
+            exit 1
+          fi
+          echo "LIBCLANG_PATH=$libclang_dir" >> "$GITHUB_ENV"
+
+      # Installs the version in rust-toolchain.toml.
+      - name: Rust toolchain
+        if: ${{ !cancelled() }}
+        run: rustup toolchain install --profile minimal --component clippy,rustfmt
+
+      # Only main saves the cache: pull requests reuse it without filling the cache space.
+      - uses: Swatinem/rust-cache@v2
+        if: ${{ !cancelled() }}
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: cargo fmt --all -- --check
+
+      - name: Clippy lints
+        if: ${{ !cancelled() }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Rust workspace tests
+        if: ${{ !cancelled() }}
+        run: cargo test --workspace --locked --no-fail-fast
+
+      - name: Editor build
+        if: ${{ !cancelled() }}
+        run: cargo build -p dawsu-native --locked
+
+      # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
+      # check still gets them through apps/ui-workbench, so the editor is checked on its own too.
+      - name: Feature-off check
+        if: ${{ !cancelled() }}
+        run: cargo check --workspace --no-default-features --locked
+
+      - name: Editor without osu! default sounds
+        if: ${{ !cancelled() }}
+        run: cargo check -p dawsu-native --no-default-features --locked
+
+      # The tool tests; the first one also checks that --no-default-features leaves the sounds out.
+      - name: Verifier tests
+        if: ${{ !cancelled() }}
+        run: node --test tools/verify-handoff.test.mjs
+
+      - name: Map verifier oracle tests
+        if: ${{ !cancelled() }}
+        run: node --test tools/mv-oracle/oracle.test.mjs

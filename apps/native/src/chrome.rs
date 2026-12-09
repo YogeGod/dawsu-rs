@@ -4,6 +4,14 @@
 
 use eframe::egui::{self, Color32, CornerRadius, Sense, Vec2, vec2};
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+static WINDOW_ICON: OnceLock<Option<Arc<egui::IconData>>> = OnceLock::new();
+
+/// Decoded window/dock icon (`icons/icon.png`), cached once per process for OS viewports.
+pub(crate) fn window_icon() -> Option<Arc<egui::IconData>> {
+    WINDOW_ICON.get_or_init(|| eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")).ok().map(Arc::new)).clone()
+}
 
 /// The black of Tauri's wells and chips (`#000`).
 pub const WELL: Color32 = Color32::BLACK;
@@ -20,12 +28,12 @@ fn app_icon_id() -> egui::Id {
     egui::Id::unique("chrome-app-icon")
 }
 
-/// The bundled dawsu! `d!` app icon (`icons/icon.png`), loaded once per egui Context.
+/// The bundled dawsu! app icon (`icons/icon.png`), loaded once per egui Context.
 pub fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(app_icon_id())) {
         return Some(t);
     }
-    let data = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")).ok()?;
+    let data = window_icon()?;
     let image = egui::ColorImage::from_rgba_unmultiplied([data.width as usize, data.height as usize], &data.rgba);
     // Loaded outside `data_mut`: `load_texture` takes the Context's own lock.
     let texture = ctx.load_texture("dawsu-app-icon", image, egui::TextureOptions::LINEAR);
@@ -691,5 +699,12 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!(open, "Reopening on the very next frame after closing must suppress same-frame Escape");
+    }
+
+    #[test]
+    fn bundled_window_icon_decodes_at_high_resolution() {
+        let icon = window_icon().expect("bundled apps/native/icons/icon.png must decode");
+        assert!(icon.width >= 256 && icon.height >= 256, "unexpected icon size {}x{}", icon.width, icon.height);
+        assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
     }
 }
