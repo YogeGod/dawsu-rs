@@ -125,12 +125,18 @@ pub(crate) fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     mut render: StreamRender,
+    telemetry: Arc<crate::telemetry::AudioTelemetry>,
     errors: Arc<AtomicU64>,
 ) -> Result<cpal::Stream, String> {
+    let sample_rate = config.sample_rate;
     device
         .build_output_stream::<T, _, _>(
             config,
-            move |out, _| render.fill(out),
+            move |out, info| {
+                let ts = info.timestamp();
+                telemetry.set_cpal_latency(ts.playback.duration_since(ts.callback), sample_rate);
+                render.fill(out);
+            },
             move |_error| {
                 errors.fetch_add(1, Ordering::Relaxed);
             },

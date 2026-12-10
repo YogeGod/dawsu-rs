@@ -149,9 +149,48 @@ impl Application {
         derive_volume_line(doc.composer.hitsounds())
     }
 
+    /// Snaps a Volume Line click or drag timestamp to a nearby hit object first (so unsnapped
+    /// objects near a beat grid line receive the volume point directly instead of landing behind
+    /// them on the grid line), falling back to the active editor snap when no object is nearby.
+    pub fn snap_volume_line_ms(&self, raw_ms: f64, ms_per_px: f64, bypass_snap: bool) -> i64 {
+        let duration = self.duration_ms();
+        let clamped = if raw_ms.is_finite() { raw_ms.clamp(0.0, duration) } else { 0.0 };
+        if bypass_snap {
+            return (clamped.round() as i64).max(0);
+        }
+        let grid_ms = self.snap_playhead_ms(clamped, false);
+        let Some(doc) = self.document.as_ref() else {
+            return (grid_ms.round() as i64).max(0);
+        };
+        let moments = doc.composer.hitsounds().moments();
+        let raw_reach = (8.0 * ms_per_px.max(0.0)).clamp(5.0, 12.0);
+        let grid_dist = (clamped - grid_ms).abs();
+        if let Some(t) = moments
+            .iter()
+            .filter(|m| m.hits().next().is_some())
+            .map(|m| (m.time().ms(), (m.time().ms() - clamped).abs()))
+            .filter(|&(_, d)| d <= raw_reach && (d <= 5.0 || d < grid_dist))
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(t, _)| t)
+        {
+            return (t.round() as i64).max(0);
+        }
+        if let Some(t) = moments
+            .iter()
+            .filter(|m| m.hits().next().is_some())
+            .map(|m| (m.time().ms(), (m.time().ms() - grid_ms).abs(), (m.time().ms() - clamped).abs()))
+            .filter(|&(_, dg, _)| dg <= 5.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.total_cmp(&b.2)))
+            .map(|(t, _, _)| t)
+        {
+            return (t.round() as i64).max(0);
+        }
+        (grid_ms.round() as i64).max(0)
+    }
+
     /// Applies `envelope` across all non-empty moments of the open difficulty in a single Undo step,
     /// assigning uniform moment volumes (clearing per-hit overrides so default hitsounds never trigger
-    /// `VolumesDiffer` WAV mixes).
+    /// `VolumesDiffer` WAV mixes) and keeping slider body volumes aligned with their heads.
     pub fn apply_editor_volume_line(&mut self, envelope: VolumeEnvelope, label: &str) -> bool {
         if self.busy || self.is_stroke_open() {
             return false;
@@ -161,6 +200,8 @@ impl Application {
             return false;
         };
         let floor = i32::from(MIN_ENVELOPE_VOLUME as u16);
+        let eval = |ms: f64| if normalized.is_empty() { 100 } else { normalized.at(ms.round()).round().clamp(f64::from(floor), 100.0) as i32 };
+        let body_targets: Vec<(usize, i32)> = doc.composer.hitsounds().bodies().iter().enumerate().map(|(idx, b)| (idx, eval(b.start().ms()))).collect();
         let targets: Vec<(usize, i32)> = doc
             .composer
             .hitsounds()
@@ -168,17 +209,19 @@ impl Application {
             .iter()
             .enumerate()
             .filter(|(_, m)| m.hits().next().is_some())
-            .map(|(idx, m)| {
-                let target = if normalized.is_empty() { 100 } else { normalized.at(m.time().ms()).round().clamp(f64::from(floor), 100.0) as i32 };
-                (idx, target)
-            })
+            .map(|(idx, m)| (idx, eval(m.time().ms())))
             .collect();
         let needs_edit = targets.iter().any(|&(idx, target)| {
             let m = doc.composer.hitsounds().moment(MomentId(idx));
             m.has_hit_volume_overrides() || m.volume() != target
-        });
+        }) || body_targets.iter().any(|&(idx, target)| doc.composer.hitsounds().bodies()[idx].volume() != target);
         if needs_edit {
             doc.composer.apply(label, |hits| {
+                for &(idx, target) in &body_targets {
+                    if hits.bodies()[idx].volume() != target {
+                        hits.set_body_volume(idx, target);
+                    }
+                }
                 for &(idx, target) in &targets {
                     hits.set_volume(MomentId(idx), target);
                 }
@@ -283,5 +326,47 @@ mod tests {
         assert!(reverted.moment(MomentId(0)).has_hit_volume_overrides());
         assert_eq!(reverted.moment(MomentId(0)).volume(), 80);
         assert_eq!(reverted.moment(MomentId(0)).hit_volume(&std(SampleSet::Soft, Hitsound::Clap, 0)), 40);
+    }
+
+    #[test]
+    fn snap_volume_line_ms_lands_on_unsnapped_object_near_grid_line() {
+        let scratch = Scratch::new("volume-line-unsnapped-snap");
+        // 120 BPM (500 ms beat -> grid lines at 1000 ms and 2000 ms).
+        // Unsnapped slider at 998 ms (2 ms before the 1000 ms grid line), empty beat at 2000 ms.
+        let (mut app, _) =
+            open_map(&scratch, "0,500,4,1,0,80,1,0\r\n", "100,100,998,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n");
+        app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+        assert_eq!(app.snap_volume_line_ms(998.2, 0.3, false), 998, "zoomed-in click on unsnapped slider snaps to object");
+        assert_eq!(app.snap_volume_line_ms(1001.0, 5.0, false), 998, "zoomed-out click near grid 1000 ms snaps to unsnapped slider at 998 ms");
+        assert_eq!(app.snap_volume_line_ms(2002.0, 5.0, false), 2000, "empty grid beat still snaps to beat grid");
+        assert_eq!(app.snap_volume_line_ms(1001.4, 5.0, true), 1001, "Ctrl/bypass_snap preserves exact raw ms");
+    }
+
+    #[test]
+    fn apply_editor_volume_line_updates_unsnapped_slider_head_body_and_writes_green_line_on_object() {
+        let scratch = Scratch::new("volume-line-unsnapped-slider-save");
+        let (mut app, map) =
+            open_map(&scratch, "0,500,4,1,0,80,1,0\r\n", "100,100,998,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n256,192,2000.6,1,0,0:0:0:0:\r\n");
+        app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Grid);
+        // Click near measure grid 1000 ms -> snaps to unsnapped slider at 998 ms.
+        let snapped = app.snap_volume_line_ms(1000.5, 2.0, false);
+        assert_eq!(snapped, 998);
+        let env = VolumeEnvelope::new(vec![
+            VolumePoint { time_ms: 0, volume: 80, curve: CurveKind::Step },
+            VolumePoint { time_ms: snapped, volume: 40, curve: CurveKind::Step },
+            VolumePoint { time_ms: 2001, volume: 55, curve: CurveKind::Step },
+        ]);
+        assert!(app.apply_editor_volume_line(env, "Volume line"));
+        let hits = app.document().unwrap().composer.hitsounds();
+        let head = hits.moments().iter().find(|m| (m.time().ms() - 998.0).abs() < 0.1).unwrap();
+        assert_eq!(head.volume(), 40, "unsnapped slider head must receive volume 40");
+        assert_eq!(hits.bodies()[0].volume(), 40, "unsnapped slider body must stay in lockstep at volume 40");
+        let frac = hits.moments().iter().find(|m| (m.time().ms() - 2000.6).abs() < 0.2).unwrap();
+        assert_eq!(frac.volume(), 55, "fractional-ms object at 2000.6 ms must receive Step point at 2001");
+
+        save_document(app.document().unwrap(), scratch.path("backups")).unwrap();
+        let saved = std::fs::read_to_string(&map).unwrap();
+        assert!(saved.contains("\r\n998,-100,4,1,0,40,0,0\r\n"), "green line must sit on the unsnapped object at 998, not grid 1000:\n{saved}");
+        assert!(!saved.contains("\r\n1000,-100,"), "must not place green line on grid line 1000:\n{saved}");
     }
 }

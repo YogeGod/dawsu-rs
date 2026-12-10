@@ -268,13 +268,14 @@ impl AudioEngine {
         }
         let errors = Arc::new(AtomicU64::new(0));
         let (render, handles) = build_render_parts(sample_rate, config.channels as usize, true, None);
+        let telemetry = Arc::clone(&handles.telemetry);
         let stream = match supported.sample_format() {
-            cpal::SampleFormat::F32 => stream::<f32>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::F64 => stream::<f64>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::I16 => stream::<i16>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::I24 => stream::<cpal::I24>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::I32 => stream::<i32>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::U16 => stream::<u16>(&device, config, render, errors.clone()),
+            cpal::SampleFormat::F32 => stream::<f32>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::F64 => stream::<f64>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::I16 => stream::<i16>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::I24 => stream::<cpal::I24>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::I32 => stream::<i32>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::U16 => stream::<u16>(&device, config, render, telemetry, errors.clone()),
             _ => return Err(UNSUPPORTED_SAMPLE_FORMAT.into()),
         }?;
         stream.play().map_err(|e| e.to_string())?;

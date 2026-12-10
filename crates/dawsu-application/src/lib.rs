@@ -195,7 +195,7 @@ use std::sync::{Arc, Mutex, mpsc};
 /// The farthest the timeline zooms out, in pixels per millisecond: low enough that Fit shows a
 /// 30-minute song in a 1000 px timeline. The view, Zoom out and reopening all use it.
 pub const MIN_ZOOM: f64 = 0.0005;
-pub const DEFAULT_SONG_OFFSET_MS: f64 = -22.0;
+pub const DEFAULT_SONG_OFFSET_MS: f64 = 0.0;
 
 pub use preferences::{ColorSchemePreference, Preferences, WindowPlace, WorkspacePreset, normalize_right_zone_tab};
 

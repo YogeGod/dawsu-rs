@@ -23,6 +23,7 @@ pub(crate) struct AudioTelemetry {
     pub(crate) bus_peaks: CachePadded<AtomicU64>,
     pub(crate) underruns: CachePadded<AtomicU64>,
     pub(crate) observed_buffer_frames: CachePadded<AtomicU32>,
+    pub(crate) cpal_latency_frames: CachePadded<AtomicU32>,
     pub(crate) pdc_latency_samples: CachePadded<AtomicU32>,
     /// Monotonic count of audio frames rendered by the output callback.
     pub(crate) callback_samples: CachePadded<AtomicU64>,
@@ -48,6 +49,7 @@ impl Default for AudioTelemetry {
             bus_peaks: CachePadded::default(),
             underruns: CachePadded::default(),
             observed_buffer_frames: CachePadded::default(),
+            cpal_latency_frames: CachePadded::default(),
             pdc_latency_samples: CachePadded::default(),
             callback_samples: CachePadded::default(),
             sample_rate: CachePadded::new(AtomicU32::new(48_000)),
@@ -62,7 +64,15 @@ impl AudioTelemetry {
     }
 
     pub(crate) fn output_latency_samples(&self) -> u32 {
-        self.observed_buffer_frames.load(Ordering::Relaxed).saturating_add(self.pdc_latency_samples.load(Ordering::Relaxed))
+        let measured = self.cpal_latency_frames.load(Ordering::Relaxed);
+        let base = if measured > 0 { measured } else { self.observed_buffer_frames.load(Ordering::Relaxed) };
+        base.saturating_add(self.pdc_latency_samples.load(Ordering::Relaxed))
+    }
+
+    pub(crate) fn set_cpal_latency(&self, latency: std::time::Duration, sample_rate: u32) {
+        let capped = latency.min(std::time::Duration::from_millis(250));
+        let frames = (capped.as_secs_f64() * f64::from(sample_rate.max(1))).round() as u32;
+        self.cpal_latency_frames.store(frames, Ordering::Relaxed);
     }
 
     pub(crate) fn output_latency_ms(&self) -> f64 {
@@ -247,5 +257,29 @@ mod tests {
         t.pdc_latency_samples.store(100, Ordering::Relaxed);
         assert_eq!(handle.output_latency_samples(), u32::MAX);
         assert!(handle.output_latency_ms().is_finite());
+    }
+
+    #[test]
+    fn cpal_output_timestamp_latency_caps_at_250ms_and_overrides_buffer_estimate() {
+        let t = Arc::new(AudioTelemetry::default());
+        t.sample_rate.store(48_000, Ordering::Relaxed);
+        t.observed_buffer_frames.store(480, Ordering::Relaxed); // 10 ms fallback
+        t.pdc_latency_samples.store(240, Ordering::Relaxed); // 5 ms PDC
+        t.position.store(300.0_f64.to_bits(), Ordering::Relaxed);
+        t.playing.store(true, Ordering::Relaxed);
+        let handle = AudioTelemetryHandle(Arc::clone(&t));
+
+        // Before cpal timestamp arrives, uses observed_buffer_frames + PDC = 15 ms.
+        assert!((handle.output_latency_ms() - 15.0).abs() < 1e-6);
+
+        // Measured cpal latency (35 ms) overrides 10 ms fallback -> 35 + 5 = 40 ms.
+        t.set_cpal_latency(std::time::Duration::from_millis(35), 48_000);
+        assert!((handle.output_latency_ms() - 40.0).abs() < 1e-6);
+        assert!((handle.visual_position_ms() - 260.0).abs() < 1e-6);
+
+        // Outlier cpal timestamps (> 250 ms) clamp to 250 ms (+ 5 ms PDC = 255 ms).
+        t.set_cpal_latency(std::time::Duration::from_secs(2), 48_000);
+        assert!((handle.output_latency_ms() - 255.0).abs() < 1e-6);
+        assert!((handle.visual_position_ms() - 45.0).abs() < 1e-6);
     }
 }

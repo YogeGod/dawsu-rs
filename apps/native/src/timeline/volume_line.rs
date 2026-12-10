@@ -246,7 +246,7 @@ pub(super) fn paint_and_interact_line(
             && resp.dragged()
             && let Some(at) = resp.interact_pointer_pos()
         {
-            d.to_ms = if shift { d.from.time_ms } else { app.snap_playhead_ms(view.ms_of(at.x - time_left), exact).round() as i64 }.max(0);
+            d.to_ms = if shift { d.from.time_ms } else { app.snap_volume_line_ms(view.ms_of(at.x - time_left), view.ms_per_px, exact) }.max(0);
             d.volume = volume_at(at.y, volume_lane.top(), lane_h).clamp(MIN_VOL, MAX_VOL) as u32;
         }
     }
@@ -261,7 +261,7 @@ pub(super) fn paint_and_interact_line(
             && point_near(&base_env.points, at, &x_of, y_of).is_none()
         {
             let mut next = base_env;
-            let time_ms = (app.snap_playhead_ms(view.ms_of(at.x - time_left), exact).round() as i64).max(0);
+            let time_ms = app.snap_volume_line_ms(view.ms_of(at.x - time_left), view.ms_per_px, exact);
             let volume = volume_at(at.y, volume_lane.top(), lane_h).clamp(MIN_VOL, MAX_VOL) as u32;
             next.upsert(VolumePoint { time_ms, volume, curve: CurveKind::Linear });
             actions.push(Action::ApplyVolumeLine(next));
@@ -284,7 +284,7 @@ pub(super) fn paint_and_interact_line(
             } else {
                 state.last_click = None;
                 let mut next = base_env;
-                let time_ms = (app.snap_playhead_ms(view.ms_of(at.x - time_left), exact).round() as i64).max(0);
+                let time_ms = app.snap_volume_line_ms(view.ms_of(at.x - time_left), view.ms_per_px, exact);
                 let volume = volume_at(at.y, volume_lane.top(), lane_h).clamp(MIN_VOL, MAX_VOL) as u32;
                 next.upsert(VolumePoint { time_ms, volume, curve: CurveKind::Linear });
                 actions.push(Action::ApplyVolumeLine(next));
