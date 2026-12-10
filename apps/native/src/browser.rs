@@ -35,6 +35,23 @@ pub struct SampleDrag {
     pub root: Option<PathBuf>,
 }
 
+/// Multiple selected Browser samples dragged together onto the timeline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SampleDragBatch {
+    pub items: Vec<SampleDrag>,
+}
+
+/// Resolves a `SampleDrag` to a validated, importable canonical file path.
+pub(crate) fn resolve_drag_path(app: &Application, drag: &SampleDrag) -> Result<PathBuf, String> {
+    if drag.library {
+        let root = drag.root.as_ref().ok_or("Missing sample folder root.")?;
+        let loc = dawsu_application::media_pool::resolve_library_or_custom_location(app, root)?;
+        resolve_importable_sample(app, &loc, &drag.path)
+    } else {
+        resolve_importable_sample(app, &MediaLocation::Mapset, &drag.path)
+    }
+}
+
 /// What a drop sets: the lane (its source key) and the sample, from Mapset or Library/Custom.
 #[derive(Debug, PartialEq)]
 pub enum SampleDrop {
@@ -163,6 +180,8 @@ pub struct Browser {
     pub query: MediaQuery,
     pub filters_open: bool,
     selected_key: Option<String>,
+    selected_keys: Vec<String>,
+    selection_anchor: Option<String>,
     pool_cache: Option<MediaPoolCache>,
     /// Watches the shown folder so new or removed samples show up (P2-04 S6).
     watch: dawsu_application::media_pool::FolderWatch,
@@ -182,6 +201,8 @@ impl Browser {
     pub(crate) fn switch_location(&mut self, next: MediaLocation) {
         self.location = next;
         self.selected_key = None;
+        self.selected_keys.clear();
+        self.selection_anchor = None;
         self.query.similar_to = None;
         self.query_cache = None;
         self.scroll_offset_y = 0.0;
@@ -190,6 +211,11 @@ impl Browser {
     #[cfg(test)]
     pub fn selected_key(&self) -> Option<&str> {
         self.selected_key.as_deref()
+    }
+
+    #[cfg(test)]
+    pub fn selected_keys(&self) -> &[String] {
+        &self.selected_keys
     }
 
     #[cfg(test)]
@@ -351,6 +377,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             list_budget,
             TableState {
                 selected_key: state.selected_key.as_deref(),
+                selected_keys: &state.selected_keys,
                 drag_ctx: DragContext { is_external, root: active_root.as_deref() },
                 focus_next: &mut state.focus_next,
                 scroll_to_row: &mut state.scroll_to_row,
@@ -368,17 +395,65 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let auto_play = app.preferences().media_auto_play;
     if let Some(ev) = table_event {
         match ev {
-            TableEvent::Pick(idx) | TableEvent::MoveFocus(idx) => {
+            TableEvent::Pick { idx, ctrl, shift } => {
                 if let Some(entry) = result_rows.get(idx).and_then(|r| entries_slice.get(r.entry_index)) {
                     let lane_row = cache.lane_rows.get(&entry.rel_path).copied();
-                    state.selected_key = Some(entry.rel_path.clone());
+                    let key = entry.rel_path.clone();
+                    if shift {
+                        let anchor_idx = state
+                            .selection_anchor
+                            .as_deref()
+                            .or(state.selected_key.as_deref())
+                            .and_then(|a| result_rows.iter().position(|r| entries_slice.get(r.entry_index).is_some_and(|e| e.rel_path == a)))
+                            .unwrap_or(idx);
+                        let (lo, hi) = if anchor_idx <= idx { (anchor_idx, idx) } else { (idx, anchor_idx) };
+                        state.selected_keys =
+                            result_rows[lo..=hi].iter().filter_map(|r| entries_slice.get(r.entry_index).map(|e| e.rel_path.clone())).collect();
+                        state.selected_key = Some(key);
+                        trigger_preview(app, &active_root, entry, lane_row, auto_play);
+                    } else if ctrl {
+                        if let Some(pos) = state.selected_keys.iter().position(|k| k == &key) {
+                            state.selected_keys.remove(pos);
+                            if state.selected_key.as_deref() == Some(key.as_str()) {
+                                state.selected_key = state.selected_keys.last().cloned();
+                            }
+                        } else {
+                            if state.selected_keys.is_empty()
+                                && let Some(prev) = state.selected_key.clone()
+                                && prev != key
+                            {
+                                state.selected_keys.push(prev);
+                            }
+                            state.selected_keys.push(key.clone());
+                            state.selected_key = Some(key.clone());
+                            state.selection_anchor = Some(key);
+                            trigger_preview(app, &active_root, entry, lane_row, auto_play);
+                        }
+                    } else {
+                        state.selected_keys = vec![key.clone()];
+                        state.selection_anchor = Some(key.clone());
+                        state.selected_key = Some(key);
+                        trigger_preview(app, &active_root, entry, lane_row, auto_play);
+                    }
+                }
+            }
+            TableEvent::MoveFocus(idx) => {
+                if let Some(entry) = result_rows.get(idx).and_then(|r| entries_slice.get(r.entry_index)) {
+                    let lane_row = cache.lane_rows.get(&entry.rel_path).copied();
+                    let key = entry.rel_path.clone();
+                    state.selected_keys = vec![key.clone()];
+                    state.selection_anchor = Some(key.clone());
+                    state.selected_key = Some(key);
                     trigger_preview(app, &active_root, entry, lane_row, auto_play);
                 }
             }
             TableEvent::TogglePlay => app.toggle_media_preview_playback(),
             TableEvent::Assign(idx) => {
                 if let Some(entry) = result_rows.get(idx).and_then(|r| entries_slice.get(r.entry_index)) {
-                    state.selected_key = Some(entry.rel_path.clone());
+                    let key = entry.rel_path.clone();
+                    state.selected_keys = vec![key.clone()];
+                    state.selection_anchor = Some(key.clone());
+                    state.selected_key = Some(key);
                     assign_selected_to_active_lane(app, scene, &state.location, &entry.rel_path);
                 }
             }
@@ -399,9 +474,28 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         }
     });
     let select_tooltip = target_title.as_ref().map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
+    let visible_selected_keys: Vec<String> = if !state.selected_keys.is_empty() {
+        result_rows
+            .iter()
+            .filter_map(|r| entries_slice.get(r.entry_index).map(|e| e.rel_path.clone()))
+            .filter(|k| state.selected_keys.iter().any(|sel| sel == k))
+            .collect()
+    } else if let Some(key) = state.selected_key.as_ref()
+        && result_rows.iter().any(|r| entries_slice.get(r.entry_index).is_some_and(|e| &e.rel_path == key))
+    {
+        vec![key.clone()]
+    } else {
+        Vec::new()
+    };
+    let selected_count = visible_selected_keys.len();
     let can_select = has_map && target_title.is_some() && state.selected_key.is_some();
-    let can_import = !busy && has_map && state.selected_key.is_some();
+    let can_import = !busy && has_map && selected_count > 0;
     let preview_snap = state.selected_key.as_deref().and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
+    let import_tooltip = if selected_count > 1 {
+        format!("Import {selected_count} selected samples as new timeline lanes")
+    } else {
+        "Import as a new timeline lane".to_string()
+    };
 
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
         ui.add_space(6.0);
@@ -412,11 +506,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 auto_play,
                 similar_active: state.query.similar_to.is_some(),
                 has_selection: state.selected_key.is_some(),
-                selected_is_flac,
+                selected_count,
+                selected_is_flac: selected_count <= 1 && selected_is_flac,
                 can_select,
                 select_tooltip: &select_tooltip,
                 can_import,
-                import_tooltip: "Import as a new timeline lane",
+                import_tooltip: &import_tooltip,
             },
         ) {
             match action {
@@ -449,10 +544,34 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     }
                 }
                 PreviewAction::Import => {
-                    if let (Some(key), Some(map)) = (state.selected_key.clone(), app.document().map(|d| d.path.clone()))
-                        && let Err(err) = resolve_importable_sample(app, &state.location, &key).and_then(|path| app.add_lane_from_file(&map, &path).map(|_| ()))
-                    {
-                        app.set_error(Some(err));
+                    if let Some(map) = app.document().map(|d| d.path.clone()) {
+                        let keys = &visible_selected_keys;
+                        if keys.len() == 1 {
+                            if let Err(err) =
+                                resolve_importable_sample(app, &state.location, &keys[0]).and_then(|path| app.add_lane_from_file(&map, &path).map(|_| ()))
+                            {
+                                app.set_error(Some(err));
+                            }
+                        } else if keys.len() > 1 {
+                            let mut paths = Vec::new();
+                            let mut errors = Vec::new();
+                            for key in keys {
+                                match resolve_importable_sample(app, &state.location, key) {
+                                    Ok(path) => paths.push(path),
+                                    Err(err) => errors.push(err),
+                                }
+                            }
+                            if paths.is_empty() {
+                                if let Some(err) = errors.into_iter().next() {
+                                    app.set_error(Some(err));
+                                }
+                            } else if let Err(err) = app.drop_samples(&map, None, &paths) {
+                                app.set_error(Some(err));
+                            } else {
+                                let failed_tail = app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
+                                crate::timeline_dnd::warn_mp3_drops(app, &paths, &failed_tail);
+                            }
+                        }
                     }
                 }
             }

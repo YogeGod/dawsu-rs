@@ -5,10 +5,35 @@
 use dawsu_application::{Application, EditorTimeSignature};
 use eframe::egui::{self, RichText};
 use std::path::PathBuf;
+#[cfg(not(test))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[cfg(not(test))]
+static ASK: AtomicBool = AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Set by Grid ▾'s button; the window opens on the next frame.
-pub static ASK: AtomicBool = AtomicBool::new(false);
+pub fn request_open() {
+    #[cfg(not(test))]
+    ASK.store(true, Ordering::Relaxed);
+    #[cfg(test)]
+    ASK.with(|flag| flag.set(true));
+}
+
+fn take_open() -> bool {
+    #[cfg(not(test))]
+    {
+        ASK.swap(false, Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    {
+        ASK.with(|flag| flag.replace(false))
+    }
+}
 
 const RULE: &str = "Use bar 1 or later, 1–32 beats, and a beat unit of 1, 2, 4, 8 or 16.";
 
@@ -56,7 +81,7 @@ impl TimeSignatures {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, app: &mut Application) {
-        if ASK.swap(false, Ordering::Relaxed) {
+        if take_open() {
             self.open(app);
         }
         if !self.open {

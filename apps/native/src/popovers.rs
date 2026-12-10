@@ -115,13 +115,37 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
         app.set_snap_options(scene.snap, 1, triplet_divisor(triplets), mode);
     }
     if ui.add_enabled(ready, egui::Button::new("Time signatures…")).clicked() {
-        crate::time_sig::ASK.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::time_sig::request_open();
         ui.close();
     }
 }
 
+#[cfg(not(test))]
+static FOCUS_FILTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static FOCUS_FILTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Set when Filter lanes… (Ctrl+F) opens the popover: its filter field takes the keyboard.
-pub static FOCUS_FILTER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn request_focus_filter() {
+    #[cfg(not(test))]
+    FOCUS_FILTER.store(true, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    FOCUS_FILTER.with(|flag| flag.set(true));
+}
+
+fn take_focus_filter() -> bool {
+    #[cfg(not(test))]
+    {
+        FOCUS_FILTER.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    {
+        FOCUS_FILTER.with(|flag| flag.replace(false))
+    }
+}
 
 /// Lane options: lane height, Collapse sample layers, Used only, Group by sample set and the filter.
 /// Returns whether which lanes show changed, so the rows are built again.
@@ -159,7 +183,7 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
             }
         }
         let filter = ui.add(egui::TextEdit::singleline(&mut options.filter).hint_text("Filter lanes").desired_width(150.0));
-        if FOCUS_FILTER.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        if take_focus_filter() {
             filter.request_focus();
         }
         if filter.changed() {

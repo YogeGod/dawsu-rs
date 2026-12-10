@@ -50,9 +50,9 @@ pub fn build_tool_key_map(shortcuts: &[(&str, &str, Vec<String>)]) -> Vec<(char,
 }
 
 /// What the controller reads and changes (`createQuasimodeController`'s callbacks).
-pub trait Host {
-    fn tool(&self) -> ToolKind;
-    fn set_tool(&mut self, tool: ToolKind);
+pub trait Host<T: Copy + Eq = ToolKind> {
+    fn tool(&self) -> T;
+    fn set_tool(&mut self, tool: T);
     fn dragging(&self) -> bool;
     fn open_more_tools(&mut self);
 }
@@ -64,7 +64,7 @@ pub struct AppHost<'a> {
     pub dragging: bool,
 }
 
-impl Host for AppHost<'_> {
+impl Host<ToolKind> for AppHost<'_> {
     fn tool(&self) -> ToolKind {
         self.app.tool()
     }
@@ -81,42 +81,69 @@ impl Host for AppHost<'_> {
     }
 }
 
+/// Keysounds piano-roll mode-local quasimode host (Select `1`, Scissor `2`, Draw `3`, Erase `4`).
+pub struct KeysoundHost<'a> {
+    pub busy: bool,
+    pub tool: &'a mut crate::tools::KeysoundTool,
+    pub dragging: bool,
+}
+
+impl Host<crate::tools::KeysoundTool> for KeysoundHost<'_> {
+    fn tool(&self) -> crate::tools::KeysoundTool {
+        *self.tool
+    }
+    fn set_tool(&mut self, tool: crate::tools::KeysoundTool) {
+        if !self.busy && *self.tool != tool {
+            *self.tool = tool;
+        }
+    }
+    fn dragging(&self) -> bool {
+        self.dragging
+    }
+    fn open_more_tools(&mut self) {}
+}
+
 /// The one-character name of a key, for the key map (`1`, `q`); none for the others.
 pub fn key_char(key: eframe::egui::Key) -> Option<char> {
     single_plain_key(key.name())
 }
 
 #[derive(Clone, Debug)]
-struct Session {
+struct Session<T: Copy + Eq = ToolKind> {
     key: char,
-    tool: ToolKind,
+    tool: T,
     dual: bool,
-    prior: ToolKind,
+    prior: T,
     held: bool,
     stroke_started: bool,
     pending_restore: bool,
     started_at: f64,
 }
 
-#[derive(Default)]
-pub struct Quasimode {
-    session: Option<Session>,
+pub struct Quasimode<T: Copy + Eq = ToolKind> {
+    session: Option<Session<T>>,
 }
 
-fn restore_prior(host: &mut dyn Host, prior: ToolKind) {
+impl<T: Copy + Eq> Default for Quasimode<T> {
+    fn default() -> Self {
+        Self { session: None }
+    }
+}
+
+fn restore_prior<T: Copy + Eq>(host: &mut dyn Host<T>, prior: T) {
     if host.tool() != prior {
         host.set_tool(prior);
     }
 }
 
-impl Quasimode {
+impl<T: Copy + Eq> Quasimode<T> {
     pub fn is_active(&self) -> bool {
         self.session.is_some()
     }
 
     /// Tauri's hold timer: once the key has been down `QUASIMODE_HOLD_MS`, it is held, and the
     /// dual key takes Erase. Called every frame while active.
-    pub fn tick(&mut self, host: &mut dyn Host, now: f64) {
+    pub fn tick(&mut self, host: &mut dyn Host<T>, now: f64) {
         if let Some(s) = self.session.as_mut()
             && !s.held
             && now - s.started_at >= QUASIMODE_HOLD_MS
@@ -128,9 +155,19 @@ impl Quasimode {
         }
     }
 
-    /// `handleKeyDown`: whether the key was a tool key, which the keymap then does not get.
-    #[expect(clippy::too_many_arguments, reason = "the key event's fields, as handleKeyDown takes them")]
-    pub fn key_down(&mut self, host: &mut dyn Host, map: &[(char, ToolKind)], key: char, ctrl: bool, shift: bool, alt: bool, repeat: bool, now: f64) -> bool {
+    #[expect(clippy::too_many_arguments, reason = "the key event's fields plus optional dual key")]
+    pub fn key_down_with_dual(
+        &mut self,
+        host: &mut dyn Host<T>,
+        map: &[(char, T)],
+        dual_key: Option<(char, T)>,
+        key: char,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        repeat: bool,
+        now: f64,
+    ) -> bool {
         if ctrl || shift || alt || host.dragging() {
             return false;
         }
@@ -141,8 +178,15 @@ impl Quasimode {
         if repeat {
             return false;
         }
-        let dual = key == MORE_TOOLS_KEY;
-        let Some(tool) = (if dual { Some(ToolKind::Erase) } else { map.iter().find(|(k, _)| *k == key).map(|(_, t)| *t) }) else { return false };
+        let (dual, tool) = if let Some((dk, dtool)) = dual_key
+            && key == dk
+        {
+            (true, dtool)
+        } else if let Some((_, t)) = map.iter().find(|(k, _)| *k == key) {
+            (false, *t)
+        } else {
+            return false;
+        };
         if let Some(old) = self.session.take()
             && (old.held || old.stroke_started)
         {
@@ -157,7 +201,7 @@ impl Quasimode {
     }
 
     /// `notifyStrokeStart`: a pointer stroke while the key is down holds it.
-    pub fn stroke_start(&mut self, host: &mut dyn Host) -> bool {
+    pub fn stroke_start(&mut self, host: &mut dyn Host<T>) -> bool {
         let Some(s) = self.session.as_mut() else { return false };
         s.stroke_started = true;
         s.held = true;
@@ -168,7 +212,7 @@ impl Quasimode {
     }
 
     /// `notifyStrokeEnd`: the old tool comes back once a stroke the key outlived ends.
-    pub fn stroke_end(&mut self, host: &mut dyn Host) -> bool {
+    pub fn stroke_end(&mut self, host: &mut dyn Host<T>) -> bool {
         if !self.session.as_ref().is_some_and(|s| s.pending_restore) {
             return false;
         }
@@ -180,7 +224,7 @@ impl Quasimode {
     }
 
     /// `handleKeyUp`.
-    pub fn key_up(&mut self, host: &mut dyn Host, key: char, now: f64) -> bool {
+    pub fn key_up(&mut self, host: &mut dyn Host<T>, key: char, now: f64) -> bool {
         let key = key.to_lowercase().next().unwrap_or(key);
         let Some(current) = self.session.as_mut().filter(|s| s.key == key) else { return false };
         if !current.held && now - current.started_at >= QUASIMODE_HOLD_MS {
@@ -205,12 +249,30 @@ impl Quasimode {
     }
 
     /// `cancel`: a menu or window took the keyboard, or the window lost focus.
-    pub fn cancel(&mut self, host: &mut dyn Host, restore: bool) -> bool {
+    pub fn cancel(&mut self, host: &mut dyn Host<T>, restore: bool) -> bool {
         let Some(current) = self.session.take() else { return false };
         if restore && (current.held || current.stroke_started) {
             restore_prior(host, current.prior);
         }
         true
+    }
+}
+
+impl Quasimode<ToolKind> {
+    /// `handleKeyDown`: whether the key was a tool key, which the keymap then does not get.
+    #[expect(clippy::too_many_arguments, reason = "the key event's fields, as handleKeyDown takes them")]
+    pub fn key_down(
+        &mut self,
+        host: &mut dyn Host<ToolKind>,
+        map: &[(char, ToolKind)],
+        key: char,
+        ctrl: bool,
+        shift: bool,
+        alt: bool,
+        repeat: bool,
+        now: f64,
+    ) -> bool {
+        self.key_down_with_dual(host, map, Some((MORE_TOOLS_KEY, ToolKind::Erase)), key, ctrl, shift, alt, repeat, now)
     }
 }
 

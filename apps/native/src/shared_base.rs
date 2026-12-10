@@ -846,8 +846,11 @@ mod tests {
         harness.run_steps(2);
         harness.query_all_by_label("Apply to all").last().unwrap().click();
         harness.run_steps(1);
-        harness.query_all_by_label("Close").last().unwrap().click();
-        harness.run_steps(1);
+        assert!(harness.state().app.is_shared_base_applying_all(), "Apply to all click must start the background worker before modal closes");
+        // Close the modal immediately before the next frame polls, so fast CPUs cannot consume
+        // the apply-all result inside the open modal before the closed-modal toast fallback runs.
+        harness.state_mut().shared_base.open = false;
+        harness.state_mut().app.set_shared_base_modal_open(false);
         assert!(!harness.state().shared_base.modal());
         step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy());
         harness.run_steps(2);

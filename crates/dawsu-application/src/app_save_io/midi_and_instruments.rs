@@ -169,6 +169,26 @@ impl Application {
         Ok(midi_record::RetrospectiveCaptureStatus { committed_hits, committed_keysounds })
     }
 
+    pub(super) fn monitor_live_midi_event(&mut self, ev: &dawsu_audio_instruments::MidiInputEvent) {
+        if self.keysounds_playback {
+            match *ev {
+                dawsu_audio_instruments::MidiInputEvent::NoteOn { pitch, velocity, .. } if velocity > 0 => {
+                    self.live_keysound_note_on(None, pitch, velocity);
+                }
+                dawsu_audio_instruments::MidiInputEvent::NoteOn { pitch, .. } | dawsu_audio_instruments::MidiInputEvent::NoteOff { pitch, .. } => {
+                    self.live_keysound_note_off(None, pitch);
+                }
+                _ => {}
+            }
+            return;
+        }
+        if let dawsu_audio_instruments::MidiInputEvent::NoteOn { pitch, velocity, .. } = *ev
+            && velocity > 0
+        {
+            self.monitor_live_midi_note(pitch, velocity);
+        }
+    }
+
     pub(super) fn monitor_live_midi_note(&self, pitch: u8, velocity: u8) {
         if let Some(vst) = &self.drum_vst
             && vst.is_enabled()

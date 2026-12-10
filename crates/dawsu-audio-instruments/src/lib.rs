@@ -36,7 +36,7 @@ pub use scanner::{
     com_guid_hex_to_canonical_hex, default_vst3_dirs, discover_vst3_paths, discover_vst3_paths_in, parse_scan_line, parse_scan_output, resolve_vst3_binary,
     scan_plugin, try_scan_moduleinfo, tuid_bytes_to_canonical_hex, uids_equivalent,
 };
-pub use sf2::{Sf2Instrument, Sf2Preset, Sf2Zone};
+pub use sf2::{Sf2Instrument, Sf2LiveZone, Sf2Preset, Sf2Zone};
 pub use sfz::{SamplerAudio, SamplerClip, SamplerNote, SamplerSummary, SfzInstrument, SfzRegion, decode_wav_bytes, decode_wav_file, parse_sfz_note};
 pub use shm::ShmChannel;
 

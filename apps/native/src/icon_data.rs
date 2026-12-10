@@ -2,7 +2,7 @@
 //! `dist/index.html`), rendered once to white 48 px PNGs by headless Edge (the SVGs as they are,
 //! stroke 2) so native needs no SVG renderer. Generated; regenerate when Tauri's icon set changes.
 
-pub const ICONS: [(&str, &[u8]); 79] = [
+pub const ICONS: [(&str, &[u8]); 80] = [
     ("AlignHorizontalJustifyCenter", include_bytes!("../assets/icons/AlignHorizontalJustifyCenter.png")),
     ("AlignHorizontalSpaceAround", include_bytes!("../assets/icons/AlignHorizontalSpaceAround.png")),
     ("ArrowLeftToLine", include_bytes!("../assets/icons/ArrowLeftToLine.png")),
@@ -50,6 +50,7 @@ pub const ICONS: [(&str, &[u8]); 79] = [
     ("PackageOpen", include_bytes!("../assets/icons/PackageOpen.png")),
     ("PanelLeft", include_bytes!("../assets/icons/PanelLeft.png")),
     ("PanelRight", include_bytes!("../assets/icons/PanelRight.png")),
+    ("Pencil", include_bytes!("../assets/icons/Pencil.png")),
     ("Piano", include_bytes!("../assets/icons/Piano.png")),
     ("Play", include_bytes!("../assets/icons/Play.png")),
     ("Plus", include_bytes!("../assets/icons/Plus.png")),

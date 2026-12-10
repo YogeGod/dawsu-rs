@@ -1,12 +1,19 @@
 //! Pure-Rust offline hitsound DSP engine for dawsu!'s built-in Sample Editor.
 
 pub mod cleanup;
+pub mod dynamics;
+pub mod eq;
+pub mod layer;
+pub mod pitch_time;
 pub mod recipe;
 pub mod resample;
 pub mod waveform;
 
-pub use cleanup::{OSU_SAFE_TRUE_PEAK_DB, RenderedSample, SampleMetrics, db_to_linear, linear_to_db, render_sample};
-pub use recipe::{FadeCurve, NormalizeMode, SampleEditRecipe};
+pub use cleanup::{OSU_SAFE_TRUE_PEAK_DB, RenderedSample, SampleMetrics, db_to_linear, linear_to_db, render_sample, render_sample_with_layer};
+pub use dynamics::CompressorMetrics;
+pub use layer::LayerBlendResult;
+pub use pitch_time::MAX_STRETCHED_DURATION_SECS;
+pub use recipe::{FadeCurve, LayerBRecipe, NormalizeMode, SampleEditRecipe};
 pub use resample::{MAX_DURATION_SECS, MAX_OUTPUT_SAMPLE_RATE, PreparedClip, SampleEditError, resample_kaiser_sinc, sanitize_and_prepare};
 pub use waveform::{WaveformSummary, build_waveform_summary};
 
@@ -132,5 +139,120 @@ mod tests {
         assert!(res.clip.samples.iter().all(|s| s.is_finite()));
         let wf = build_waveform_summary(&res.clip, 0.0, 1.0, 4);
         assert_eq!(wf.columns.len(), 4);
+    }
+
+    #[test]
+    fn phase_d2_filters_and_three_band_eq_shape_spectrum_and_bypass_cleanly() {
+        let low = sine_clip(100.0, 48_000, 9600, 0.5, 2);
+        let high = sine_clip(8_000.0, 48_000, 9600, 0.5, 2);
+        let mid = sine_clip(1_200.0, 48_000, 9600, 0.5, 2);
+
+        let rms_interior = |clip: &AudioClip| -> f32 {
+            let slice = &clip.samples[1024..clip.samples.len() - 1024];
+            (slice.iter().map(|&s| s * s).sum::<f32>() / slice.len() as f32).sqrt()
+        };
+
+        // High-pass @ 1000 Hz strongly cuts 100 Hz while passing 8 kHz.
+        let hp = SampleEditRecipe { hp_enabled: true, hp_freq_hz: 1_000.0, safety_limiter: false, ..Default::default() };
+        let hp_low = render_sample(&low, &hp).unwrap();
+        let hp_high = render_sample(&high, &hp).unwrap();
+        assert!(rms_interior(&hp_low.clip) < rms_interior(&low) * 0.1, "HP must attenuate 100 Hz");
+        assert!(rms_interior(&hp_high.clip) > rms_interior(&high) * 0.9, "HP must pass 8 kHz");
+
+        // Low-pass @ 1000 Hz strongly cuts 8 kHz while passing 100 Hz.
+        let lp = SampleEditRecipe { lp_enabled: true, lp_freq_hz: 1_000.0, safety_limiter: false, ..Default::default() };
+        let lp_low = render_sample(&low, &lp).unwrap();
+        let lp_high = render_sample(&high, &lp).unwrap();
+        assert!(rms_interior(&lp_high.clip) < rms_interior(&high) * 0.1, "LP must attenuate 8 kHz");
+        assert!(rms_interior(&lp_low.clip) > rms_interior(&low) * 0.9, "LP must pass 100 Hz");
+
+        // 3-band EQ boosts mid @ 1.2 kHz and cuts high @ 8 kHz.
+        let eq = SampleEditRecipe { eq_mid_db: 6.0, eq_mid_freq_hz: 1_200.0, eq_high_db: -6.0, safety_limiter: false, ..Default::default() };
+        let eq_mid = render_sample(&mid, &eq).unwrap();
+        let eq_high = render_sample(&high, &eq).unwrap();
+        assert!(rms_interior(&eq_mid.clip) > rms_interior(&mid) * 1.6, "Mid +6 dB should boost 1.2 kHz");
+        assert!(rms_interior(&eq_high.clip) < rms_interior(&high) * 0.7, "High -6 dB should cut 8 kHz");
+    }
+
+    #[test]
+    fn phase_d2_transient_shaper_and_compressor_shape_dynamics_and_report_gr() {
+        let sr = 48_000u32;
+        let frames = 6000usize;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for f in 0..frames {
+            let env = if f < 240 { 0.8 } else { 0.25 * (-(f as f32 - 240.0) / 2400.0).exp() };
+            let v = (2.0 * std::f32::consts::PI * 300.0 * f as f32 / sr as f32).sin() * env;
+            samples.push(v);
+            samples.push(v);
+        }
+        let hit = AudioClip { samples, channels: 2, sample_rate: sr };
+
+        let boost = render_sample(&hit, &SampleEditRecipe { transient_attack: 0.8, safety_limiter: false, ..Default::default() }).unwrap();
+        let cut = render_sample(&hit, &SampleEditRecipe { transient_attack: -0.8, safety_limiter: false, ..Default::default() }).unwrap();
+        let early_peak = |c: &AudioClip| c.samples[..480].iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
+        assert!(early_peak(&boost.clip) > early_peak(&cut.clip) * 1.15, "attack boost must exceed attack cut");
+
+        let comp = render_sample(
+            &hit,
+            &SampleEditRecipe {
+                comp_enabled: true,
+                comp_threshold_db: -18.0,
+                comp_ratio: 6.0,
+                comp_attack_ms: 1.0,
+                comp_release_ms: 50.0,
+                safety_limiter: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(comp.metrics.comp_peak_gr_db > 2.0, "expected > 2 dB GR, got {}", comp.metrics.comp_peak_gr_db);
+        assert!(comp.metrics.sample_peak_db < linear_to_db(0.8) - 1.0);
+        let dry = render_sample(&hit, &SampleEditRecipe { safety_limiter: false, ..Default::default() }).unwrap();
+        assert_eq!(dry.metrics.comp_peak_gr_db, 0.0);
+    }
+
+    #[test]
+    fn phase_d3_layer_b_resamples_offsets_inverts_mutes_and_keeps_zero_fade_endpoints() {
+        let layer_a = sine_clip(440.0, 44_100, 4410, 0.4, 2);
+        let layer_b_diff_sr = sine_clip(880.0, 48_000, 4800, 0.4, 1);
+
+        let recipe_pos = SampleEditRecipe {
+            layer_b: LayerBRecipe { offset_ms: 50.0, ..Default::default() },
+            fade_in_ms: 5.0,
+            fade_out_ms: 5.0,
+            safety_limiter: false,
+            ..Default::default()
+        };
+        let pos = render_sample_with_layer(&layer_a, Some(&layer_b_diff_sr), &recipe_pos).unwrap();
+        assert_eq!(pos.clip.sample_rate, 44_100);
+        assert_eq!(pos.clip.channels, 2);
+        assert!((pos.metrics.duration_ms - 150.0).abs() < 2.0, "got {} ms", pos.metrics.duration_ms);
+        assert!(pos.layer_b_aligned.is_some());
+        assert_eq!(pos.clip.samples[0], 0.0, "fade-in start must be exact 0.0");
+        assert_eq!(*pos.clip.samples.last().unwrap(), 0.0, "fade-out end must be exact 0.0");
+
+        let recipe_neg = SampleEditRecipe { layer_b: LayerBRecipe { offset_ms: -50.0, ..Default::default() }, safety_limiter: false, ..Default::default() };
+        let neg = render_sample_with_layer(&layer_a, Some(&layer_b_diff_sr), &recipe_neg).unwrap();
+        assert!((neg.metrics.duration_ms - 150.0).abs() < 2.0, "got {} ms", neg.metrics.duration_ms);
+
+        let cancel_recipe =
+            SampleEditRecipe { layer_b: LayerBRecipe { invert_polarity: true, ..Default::default() }, safety_limiter: false, ..Default::default() };
+        let cancelled = render_sample_with_layer(&layer_a, Some(&layer_a), &cancel_recipe).unwrap();
+        assert!(cancelled.metrics.is_silent, "inverted identical layer should cancel to silence, peak_db={}", cancelled.metrics.sample_peak_db);
+
+        let solo_b = render_sample_with_layer(
+            &layer_a,
+            Some(&layer_b_diff_sr),
+            &SampleEditRecipe { layer_b: LayerBRecipe { solo: true, ..Default::default() }, safety_limiter: false, ..Default::default() },
+        )
+        .unwrap();
+        assert!(!solo_b.metrics.is_silent);
+        let mute_both = render_sample_with_layer(
+            &layer_a,
+            Some(&layer_b_diff_sr),
+            &SampleEditRecipe { layer_b: LayerBRecipe { mute: true, layer_a_mute: true, ..Default::default() }, safety_limiter: false, ..Default::default() },
+        )
+        .unwrap();
+        assert!(mute_both.metrics.is_silent);
     }
 }

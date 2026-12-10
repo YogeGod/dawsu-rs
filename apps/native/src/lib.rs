@@ -54,10 +54,12 @@ mod keysounds;
 mod lane_menu;
 mod lane_select;
 mod lanes;
+mod list_filter;
 mod menus;
 mod menus_data;
 mod midi_import;
 mod mixer;
+mod mode_tabs;
 mod osu_link_ui;
 mod overview_screen;
 mod palette;
@@ -77,6 +79,7 @@ mod sample_editor;
 pub mod schemes;
 mod shared_base;
 mod skin;
+mod slider_popover;
 #[cfg(test)]
 mod smoke_tests;
 mod snap;
@@ -124,8 +127,8 @@ pub fn run_app() -> eframe::Result {
         app.request_open(PathBuf::from(map));
     }
     let mut viewport = egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]);
-    if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../icons/icon.png")) {
-        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    if let Some(icon) = chrome::window_icon() {
+        viewport = viewport.with_icon(icon);
     }
     let options = eframe::NativeOptions { viewport, wgpu_options: gpu_memory::wgpu_options(), ..Default::default() };
     let update_state = std::sync::Arc::new(updater::StagedUpdate::default());
@@ -187,6 +190,10 @@ pub struct Native {
     tool_picker: Option<egui::Pos2>,
     /// Floating Cubase 8x2 Track/Event color swatch popover.
     color_popover: color_popover::ColorPopoverState,
+    /// Floating Song-bar slider body/whistle/tick popover.
+    slider_popover: slider_popover::SliderPopoverState,
+    /// Floating sample-set folder right-click context menu.
+    folder_menu: folder_dnd::FolderMenuState,
     /// The Export window.
     export: export::Export,
     /// Playback › Separate drums (AI)….
@@ -238,6 +245,7 @@ pub struct Native {
     edit_dialog: edit_dialogs::EditDialog,
     /// The hold-key tool quasimode, and whether a pointer stroke on the timeline is under way.
     quasimode: quasimode::Quasimode,
+    keys_quasimode: quasimode::Quasimode<tools::KeysoundTool>,
     stroke: bool,
     /// Musical Typing (Alt+K) in Hitsounds/Drums: A to ; play the visible rows without Tap record armed.
     musical_typing: bool,
@@ -315,6 +323,8 @@ impl Native {
             prompt_cache: prompts::PromptCache::default(),
             tool_picker: None,
             color_popover: color_popover::ColorPopoverState::default(),
+            slider_popover: slider_popover::SliderPopoverState::default(),
+            folder_menu: folder_dnd::FolderMenuState::default(),
             export: export::Export::default(),
             stem_window: stems::StemWindow::default(),
             kit_bounce: bounce::KitBounce::default(),
@@ -349,6 +359,7 @@ impl Native {
             time_sig: time_sig::TimeSignatures::default(),
             edit_dialog: edit_dialogs::EditDialog::default(),
             quasimode: quasimode::Quasimode::default(),
+            keys_quasimode: quasimode::Quasimode::default(),
             stroke: false,
             musical_typing: false,
             writes: announce::Seen::default(),
@@ -392,8 +403,10 @@ impl Native {
             self.import_osz_dialog_requests += 1;
         }
         #[cfg(not(test))]
-        if let Some(path) = rfd::FileDialog::new().set_title("Import an .osz").add_filter("osu! beatmap archive", &["osz"]).pick_file() {
-            self.app.request_open(path);
+        if let Some(paths) = rfd::FileDialog::new().set_title("Import .osz archives").add_filter("osu! beatmap archive", &["osz"]).pick_files()
+            && !paths.is_empty()
+        {
+            self.app.request_open_many(paths);
             self.overview.arm_origin();
             self.start.home = false;
         }
@@ -505,10 +518,11 @@ impl Native {
                 // `replace_lane_sample` works on the active lane.
                 self.app.set_active_lane(lane.scene_row);
                 let identity = self.app.document().and_then(|d| d.composer.lanes.get(lane.scene_row).cloned());
-                if let Some(identity) = identity
-                    && let Some(file) = crate::inspector_track_header::pick_sample_file()
-                {
-                    crate::inspector_track_header::replace_active_lane_sample(&mut self.app, &map, &identity, &file);
+                if let Some(identity) = identity {
+                    let files = crate::inspector_track_header::pick_sample_files();
+                    if !files.is_empty() {
+                        crate::inspector_track_header::apply_picked_sample_files(&mut self.app, &map, Some(&identity), &files);
+                    }
                 }
                 Ok(())
             }
@@ -638,6 +652,7 @@ impl Native {
             let _ = self.transport.take_jumped_ms();
             self.roll.clear_selection();
             self.roll.cancel_active_stroke();
+            self.roll.piano_mouse_pitch = None;
             self.color_popover.close();
             self.drum_ui.clear_for_map_change(&mut self.app);
             // A new difficulty starts with every lane and no filter, as Tauri's does (Used only is a
@@ -733,23 +748,59 @@ impl Native {
             && self.lane_menu.open.is_none()
             && self.tool_picker.is_none()
             && !self.color_popover.is_open()
+            && !self.slider_popover.is_open()
+            && !self.folder_menu.is_open()
+            && !list_filter::is_active(&ctx)
             && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (Export, a menu) belong to it,
         // not the timeline behind it; Space still plays.
-        let over_graph = ctx.input(|i| i.pointer.hover_pos()).and_then(|p| ctx.layer_id_at(p)).is_some_and(|layer| layer.order != egui::Order::Background);
+        let over_graph = ctx
+            .input(|i| i.pointer.hover_pos())
+            .and_then(|p| ctx.layer_id_at(p))
+            .is_some_and(|layer| layer.order != egui::Order::Background && !(self.keys_mode && layer.id == roll::piano_window_id()));
         let over_mixer = self.mixer.open && ctx.input(|i| i.pointer.hover_pos()).zip(self.mixer_rect).is_some_and(|(p, r)| r.contains(p));
+        // Keep held Keysounds live voices and Tap Recording bars bounded to active Keysounds focus.
+        let window_focused = ctx.input(|i| i.focused);
+        self.roll.sync_live_taps_guard(&mut self.app, self.keys_mode && !other_modal && !self.start.home && editor, window_focused);
         // A menu, window or the loss of focus ends a held tool key (Tauri `quasimode.cancel`).
-        if self.quasimode.is_active() && (!keys_free || !ctx.input(|i| i.focused)) {
+        if self.quasimode.is_active() && (!keys_free || !window_focused) {
             self.quasimode.cancel(&mut quasimode::AppHost { app: &mut self.app, dragging: self.stroke }, true);
+        }
+        if self.keys_quasimode.is_active() && (!keys_free || !self.keys_mode || !window_focused) {
+            let roll_dragging = self.roll.has_active_stroke();
+            self.keys_quasimode.cancel(&mut quasimode::KeysoundHost { busy: self.app.is_busy(), tool: &mut self.roll.tool, dragging: roll_dragging }, true);
         }
         // Set again by Browser table this frame when a sample row still holds keyboard focus.
         let browser_keys = std::mem::take(&mut self.browser.row_focused);
-        if keys_free && self.keys_mode && !over_graph {
-            // Plain 1 to 4 are the tool quasimode here too (Tauri `keysoundsToolKey`); every other key
-            // stays with Keysounds mode.
+        if self.keys_mode && (!keys_free || over_graph) {
+            // Key-ups always end held typing notes and active tool quasimodes, even when hovering a tooltip/menu or modal opens.
             let now = ctx.input(|i| i.time) * 1000.0;
-            let tool_keys = quasimode::build_tool_key_map(&self.app.shortcuts());
+            let dragging = self.stroke || self.roll.has_active_stroke();
+            let mut host = quasimode::KeysoundHost { busy: self.app.is_busy(), tool: &mut self.roll.tool, dragging };
+            let digit_ups: Vec<egui::Key> = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter_map(|e| match e {
+                        egui::Event::Key { key: key @ (egui::Key::Num1 | egui::Key::Num2 | egui::Key::Num3 | egui::Key::Num4), pressed: false, .. } => {
+                            Some(*key)
+                        }
+                        _ => None,
+                    })
+                    .collect()
+            });
+            for key in digit_ups {
+                if let Some(c) = quasimode::key_char(key) {
+                    self.keys_quasimode.key_up(&mut host, c, now);
+                }
+            }
+            self.keys_quasimode.tick(&mut host, now);
+            keysound_keys::release_key_ups(&ctx, &mut self.app, &mut self.roll);
+        } else if keys_free && self.keys_mode && !over_graph {
+            // Plain 1-4 in Keysounds map to Cubase Key Editor tools: 1 Select, 2 Scissor, 3 Draw (Pencil), 4 Erase.
+            let now = ctx.input(|i| i.time) * 1000.0;
+            let tool_keys =
+                [('1', tools::KeysoundTool::Select), ('2', tools::KeysoundTool::Split), ('3', tools::KeysoundTool::Draw), ('4', tools::KeysoundTool::Erase)];
             let digits: Vec<(egui::Key, bool, bool, egui::Modifiers)> = ctx.input(|i| {
                 i.events
                     .iter()
@@ -767,17 +818,23 @@ impl Native {
                     })
                     .collect()
             });
-            let mut host = quasimode::AppHost { app: &mut self.app, dragging: self.stroke || self.roll.has_active_stroke() };
+            let dragging = self.stroke || self.roll.has_active_stroke();
+            let mut host = quasimode::KeysoundHost { busy: self.app.is_busy(), tool: &mut self.roll.tool, dragging };
+            if dragging {
+                self.keys_quasimode.stroke_start(&mut host);
+            } else {
+                self.keys_quasimode.stroke_end(&mut host);
+            }
             for (key, pressed, repeat, m) in digits {
                 let Some(c) = quasimode::key_char(key) else { continue };
                 if pressed {
-                    self.quasimode.key_down(&mut host, &tool_keys, c, m.ctrl || m.command, m.shift, m.alt, repeat, now);
+                    self.keys_quasimode.key_down_with_dual(&mut host, &tool_keys, None, c, m.ctrl || m.command, m.shift, m.alt, repeat, now);
                 } else {
-                    self.quasimode.key_up(&mut host, c, now);
+                    self.keys_quasimode.key_up(&mut host, c, now);
                 }
             }
-            self.quasimode.tick(&mut host, now);
-            if self.quasimode.is_active() {
+            self.keys_quasimode.tick(&mut host, now);
+            if self.keys_quasimode.is_active() {
                 ctx.request_repaint_after(std::time::Duration::from_millis(30));
             }
             // Copy/Cut of picked notes also puts a short text line on the system clipboard, so the next
@@ -819,7 +876,8 @@ impl Native {
             if let Some(cmd) = nav_cmd {
                 self.app.command(cmd);
             } else {
-                keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, browser_keys);
+                let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
+                keysound_keys::handle(&ctx, &mut self.app, &mut self.roll, &snap, self.scene.as_ref(), browser_keys);
             }
             // `handle` runs Copy/Cut under the same guard (no open stroke), so notes were picked and copied.
             if copies && nav_cmd.is_none() && !self.roll.clipboard.is_empty() {
@@ -889,7 +947,7 @@ impl Native {
                     self.app.set_error(Some(error));
                 }
                 // Set again by their parts this frame when they still have the keyboard.
-                let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
+                let mark_keys = problems::take_mark_focused();
                 let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
                 // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
                 // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).
@@ -955,6 +1013,7 @@ impl Native {
             && !transport::typing(&self.transport)
             && !self.palette.is_open()
             && !other_modal
+            && !list_filter::is_active(&ctx)
             && !ctx.egui_wants_keyboard_input()
         {
             // The Overview's own keys (plan § 8.1 C1): rows, open, play, Save, Open, Help.
@@ -1017,6 +1076,7 @@ impl Native {
         let selection_time = self.selection_stamp.clone();
         let mut header_right = header::Right::default();
         let mut open_palette_from_bar = false;
+        let mut go_home = false;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
             .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
@@ -1024,7 +1084,9 @@ impl Native {
                 let bar_rect = ui.max_rect();
                 let asked = ui
                     .horizontal_centered(|ui| {
-                        header::brand(ui);
+                        if header::brand(ui, !showing_start) {
+                            go_home = true;
+                        }
                         ui.add_space(12.0);
                         chrome::divider(ui);
                         ui.add_space(12.0);
@@ -1061,6 +1123,12 @@ impl Native {
                 asked
             })
             .inner;
+        if go_home && !other_modal {
+            self.lane_menu.open = None;
+            self.tool_picker = None;
+            self.palette.close();
+            self.start.home = true;
+        }
         if open_palette_from_bar && editor && !other_modal {
             self.lane_menu.open = None;
             self.tool_picker = None;
@@ -1194,17 +1262,31 @@ impl Native {
                     }
                 }
                 Some(menus::Ask::Window("importManiaHitsounds")) => {
-                    if let Some(path) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_file() {
-                        match self.app.import_mania_hitsound_diff(&path) {
-                            Ok(report) => toasts::show(toasts::Input {
+                    if let Some(paths) = rfd::FileDialog::new().set_title("Import mania hitsounds").add_filter("osu! difficulty", &["osu"]).pick_files()
+                        && !paths.is_empty()
+                    {
+                        let mut total_hits = 0usize;
+                        let mut total_lanes = 0usize;
+                        let mut last_err: Option<String> = None;
+                        for path in paths {
+                            match self.app.import_mania_hitsound_diff(&path) {
+                                Ok(report) => {
+                                    total_hits += report.hits_imported;
+                                    total_lanes += report.lanes_touched;
+                                }
+                                Err(error) => last_err = Some(error),
+                            }
+                        }
+                        if total_hits > 0 || last_err.is_none() {
+                            toasts::show(toasts::Input {
                                 tone: "success",
                                 title: "Mania hitsounds imported".into(),
-                                body: format!("Imported {} hits across {} lanes. Press Ctrl+Z to undo.", report.hits_imported, report.lanes_touched),
+                                body: format!("Imported {total_hits} hits across {total_lanes} lanes. Press Ctrl+Z to undo."),
                                 ..Default::default()
-                            }),
-                            Err(error) => {
-                                toasts::show(toasts::Input { tone: "error", title: "Import mania hitsounds failed".into(), body: error, ..Default::default() })
-                            }
+                            });
+                        }
+                        if let Some(error) = last_err {
+                            toasts::show(toasts::Input { tone: "error", title: "Import mania hitsounds failed".into(), body: error, ..Default::default() });
                         }
                     }
                 }
@@ -1223,6 +1305,7 @@ impl Native {
         // The one summary-job request per frame: it runs only while the Overview shows (plan § 8.2 M3).
         let overview_visible = !showing_start && !self.overview.is_editor() && !self.keys_mode;
         self.app.request_mapset_overview(overview_visible, if overview_visible { self.start.songs_cache() } else { None });
+        let mut picker_opened_by_editor = false;
         if showing_start {
             let _ = self.transport.take_jumped_ms();
             self.mixer_rect = None;
@@ -1243,7 +1326,9 @@ impl Native {
             self.zones = workspace_zones::ZoneRects::default();
             self.show_overview(ui, overview_ask);
         } else {
+            let picker_before = self.tool_picker.is_some();
             self.show_editor(ui, &ctx, &path, other_modal);
+            picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
         }
 
         if self.keys_mode || other_modal || self.palette.is_open() || !self.overview.is_editor() {
@@ -1358,7 +1443,10 @@ impl Native {
         sample_editor::show(&ctx, &mut self.app, &mut self.sample_editor_ui);
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.
         if self.preview_window && self.map_preview {
-            let builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
+            let mut builder = egui::ViewportBuilder::default().with_title("Map preview").with_inner_size([560.0, 440.0]);
+            if let Some(icon) = chrome::window_icon() {
+                builder = builder.with_icon(icon);
+            }
             let (app, state) = (&self.app, &mut self.preview);
             let mut picked_skin = None;
             let closed = ctx.show_viewport_immediate(egui::ViewportId::from_hash_of("map-preview"), builder, |ui, _| {
@@ -1393,21 +1481,32 @@ impl Native {
             self.apply_quick_start_ask(&ctx, ask);
         }
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
-        let just_opened_picker = self.app.take_tool_picker_request();
-        if just_opened_picker {
+        let app_requested_picker = self.app.take_tool_picker_request();
+        if app_requested_picker {
             self.tool_picker = ctx.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).or_else(|| Some(ctx.content_rect().center()));
         }
+        let just_opened_picker = app_requested_picker || picker_opened_by_editor;
         if let Some(at) = self.tool_picker {
-            let mut close = other_modal || showing_start || self.keys_mode || !self.overview.is_editor() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let mut close = other_modal || showing_start || !self.overview.is_editor() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            let keys_mode = self.keys_mode;
             let resp = egui::Area::new(egui::Id::unique("tool-picker")).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(&ctx, |ui| {
                 let p = theme::palette();
                 egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
                     ui.set_min_width(120.0);
-                    let current = self.app.tool();
-                    for (tool, label) in tools::pills() {
-                        if ui.selectable_label(current == tool, label).clicked() {
-                            self.app.set_tool(tool);
-                            close = true;
+                    if keys_mode {
+                        for tool in tools::KeysoundTool::ALL {
+                            if ui.selectable_label(self.roll.tool == tool, tool.label()).clicked() {
+                                self.roll.tool = tool;
+                                close = true;
+                            }
+                        }
+                    } else {
+                        let current = self.app.tool();
+                        for (tool, label) in tools::pills() {
+                            if ui.selectable_label(current == tool, label).clicked() {
+                                self.app.set_tool(tool);
+                                close = true;
+                            }
                         }
                     }
                 });
@@ -1427,6 +1526,7 @@ impl Native {
         self.prompt_open = prompts::show(&ctx, &mut self.app, &mut self.prompt_cache);
         if self.keys_mode {
             roll::chord_window(&ctx, &mut self.app, &mut self.roll);
+            roll::piano_window(&ctx, &mut self.app, &mut self.roll);
         }
         color_popover::show_popover(
             &ctx,
@@ -1435,6 +1535,15 @@ impl Native {
             &mut self.roll,
             showing_start || other_modal || self.palette.is_open(),
             self.keys_mode,
+        );
+        slider_popover::show_popover(&ctx, &mut self.app, &mut self.slider_popover, showing_start || other_modal || self.palette.is_open());
+        folder_dnd::show_folder_menu(
+            &ctx,
+            &mut self.app,
+            &self.lanes,
+            &mut self.folder_menu,
+            &mut self.color_popover,
+            showing_start || other_modal || self.palette.is_open() || self.keys_mode,
         );
         palette::show(&ctx, &mut self.app, &mut self.palette);
         self.debug_drawer.show(&ctx);

@@ -3,11 +3,12 @@
 use dawsu_audio::{AudioClip, Mixer, ScheduledSound, decode_with_cancel};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{
-    Hitsounds, Lane,
+    Hitsounds, Lane, LaneSource,
     compile::{RoleFile, RoleMerge},
-    rules::{lane_name, slot_name},
+    rules::{folder_has_bare_hitsound, lane_name, slot_name},
 };
-use std::collections::HashMap;
+use dawsu_osu_format::FolderIndex;
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -156,18 +157,46 @@ pub fn render_roles(
     Ok(waves)
 }
 
+/// Result of rendering one per-role merge: the object volume, kept role files with their original
+/// `RoleMerge::files` index, and any `(set, role)` slots omitted because osu! plays the matching
+/// player skin sound automatically.
+pub struct RenderedRoleMerge {
+    pub volume: i32,
+    pub files: Vec<(usize, RoleOutput)>,
+    pub skin_slots: BTreeSet<(SampleSet, Hitsound)>,
+}
+
+fn is_redundant_skin_slot(source: &Hitsounds, target: &Hitsounds, file: &RoleFile, volume: i32, folder: &FolderIndex) -> bool {
+    let [(identity, v)] = file.layers.as_slice() else {
+        return false;
+    };
+    if *v != volume || folder_has_bare_hitsound(folder, file.role) {
+        return false;
+    }
+    let Some(lane) = source.lane(identity).or_else(|| target.lane(identity)) else {
+        return false;
+    };
+    matches!(lane.source, LaneSource::Skin)
+        && matches!(lane.plays_as(), SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if set == file.set && role == file.role)
+}
+
 /// Computes the object's volume and rendered role files for one per-role merge.
 /// A file with one sound at the object's volume reuses that source file as-is; multi-layer roles are
 /// rendered. When a mix would clip, the object's volume rises (up to 100) and files are turned down
-/// to match so playback matches the editor.
+/// to match so playback matches the editor. When `skip_same_slot_skin` is true, single-layer
+/// default-skin roles matching `(file.set, file.role)` at full object volume (with no bare
+/// `<sound>.*` file in `folder`) are omitted and recorded in `skin_slots`.
+#[allow(clippy::too_many_arguments)]
 pub fn render_role_merge(
     source: &Hitsounds,
     target: &Hitsounds,
     merge: &RoleMerge,
     resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
     clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
+    skip_same_slot_skin: bool,
+    folder: &FolderIndex,
     cancel: &dyn Fn() -> bool,
-) -> Result<(i32, Vec<RoleOutput>), String> {
+) -> Result<RenderedRoleMerge, String> {
     let loudest = merge.volume;
     let cues = |file: &RoleFile, volume: f32, clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>| {
         file.layers
@@ -193,7 +222,12 @@ pub fn render_role_merge(
     }
     let volume = if peak > 1.0 { ((loudest as f32 * peak - 1e-3).ceil() as i32).clamp(loudest, 100) } else { loudest };
     let mut files = Vec::with_capacity(merge.files.len());
-    for file in &merge.files {
+    let mut skin_slots = BTreeSet::new();
+    for (orig_idx, file) in merge.files.iter().enumerate() {
+        if skip_same_slot_skin && is_redundant_skin_slot(source, target, file, volume, folder) {
+            skin_slots.insert((file.set, file.role));
+            continue;
+        }
         let output = match file.layers.as_slice() {
             [(identity, v)] if *v == volume => {
                 let lane = source.lane(identity).or_else(|| target.lane(identity)).ok_or("Sample mix lane is missing")?;
@@ -204,9 +238,9 @@ pub fn render_role_merge(
             }
             _ => (file.set, file.role, "wav".to_string(), render(cues(file, volume as f32, clips)?, cancel)?),
         };
-        files.push(output);
+        files.push((orig_idx, output));
     }
-    Ok((volume, files))
+    Ok(RenderedRoleMerge { volume, files, skin_slots })
 }
 
 /// Renders a single slider-tick sample, bypassing `passthrough` whenever `auto_fix.is_some()`.
@@ -545,5 +579,103 @@ mod tests {
         assert_eq!(clip.sample_rate, 44_100, "must preserve 44.1 kHz sample rate instead of assuming 48 kHz");
         assert_eq!(clip.channels, 1, "must preserve mono channel count instead of assuming stereo");
         assert_eq!(clip.samples.len(), 4);
+    }
+
+    fn tiny_wav(sample: i16) -> Vec<u8> {
+        let samples = [sample, sample, sample, sample];
+        let data_bytes = (samples.len() * 2) as u32;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&48_000u32.to_le_bytes());
+        wav.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+        wav.extend_from_slice(&4u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        for s in samples {
+            wav.extend_from_slice(&s.to_le_bytes());
+        }
+        wav
+    }
+
+    fn empty_hitsounds() -> Hitsounds {
+        let file = dawsu_osu_format::OsuFile::read(Vec::new()).file;
+        match dawsu_hitsounding::decompile(&file, &[], &|| false, &mut |_, _| {}) {
+            dawsu_hitsounding::Decompiled::Done(h) => h,
+            _ => unreachable!(),
+        }
+    }
+
+    fn skin_hitsounds(identities: &[SampleIdentity]) -> Hitsounds {
+        let mut h = empty_hitsounds();
+        for id in identities {
+            h.ensure_virtual_lane(id);
+        }
+        h
+    }
+
+    #[test]
+    fn render_role_merge_skips_only_unshadowed_full_volume_same_slot_skin_lanes() {
+        let scratch = dawsu_test_support::Scratch::new("mixdown-skip-same-slot-skin");
+        let soft_clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
+        let drum_whistle = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(0) };
+        let drum_clap = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) };
+        let soft_finish = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Finish), index: CustomIndex::new(0) };
+        let source = skin_hitsounds(&[soft_clap.clone(), drum_whistle.clone(), drum_clap.clone(), soft_finish.clone()]);
+        let target = empty_hitsounds();
+
+        let wav_path = scratch.path("sample.wav");
+        let wav_bytes = tiny_wav(4096);
+        fs::write(&wav_path, &wav_bytes).unwrap();
+        let resolve = |_: &Lane| Ok(wav_path.clone());
+        let empty_folder = FolderIndex::new(&[]);
+        let mut clips = HashMap::new();
+
+        // 1. Same-slot skin skipped, cross-set skin kept.
+        let merge = RoleMerge {
+            volume: 80,
+            files: vec![
+                RoleFile { set: SampleSet::Soft, role: Hitsound::Clap, layers: vec![(soft_clap.clone(), 80)] },
+                RoleFile { set: SampleSet::Soft, role: Hitsound::Whistle, layers: vec![(drum_whistle.clone(), 80)] },
+            ],
+        };
+        let rendered = render_role_merge(&source, &target, &merge, &resolve, &mut clips, true, &empty_folder, &|| false).unwrap();
+        assert_eq!(rendered.volume, 80);
+        assert_eq!(rendered.files.len(), 1);
+        assert_eq!(rendered.files[0].0, 1);
+        assert_eq!((rendered.files[0].1.0, rendered.files[0].1.1), (SampleSet::Soft, Hitsound::Whistle));
+        assert_eq!(rendered.skin_slots, BTreeSet::from([(SampleSet::Soft, Hitsound::Clap)]));
+
+        // 2. skip_same_slot_skin = false keeps both (Export behavior).
+        let export_rendered = render_role_merge(&source, &target, &merge, &resolve, &mut clips, false, &empty_folder, &|| false).unwrap();
+        assert_eq!(export_rendered.files.len(), 2);
+        assert!(export_rendered.skin_slots.is_empty());
+
+        // 3. Volume-scaled same-slot skin is NOT skipped.
+        let scaled = RoleMerge { volume: 100, files: vec![RoleFile { set: SampleSet::Soft, role: Hitsound::Finish, layers: vec![(soft_finish.clone(), 50)] }] };
+        let scaled_out = render_role_merge(&source, &target, &scaled, &resolve, &mut clips, true, &empty_folder, &|| false).unwrap();
+        assert_eq!(scaled_out.files.len(), 1);
+        assert!(scaled_out.skin_slots.is_empty());
+
+        // 4. Multi-layer role is NOT skipped.
+        let multi = RoleMerge {
+            volume: 80,
+            files: vec![RoleFile { set: SampleSet::Soft, role: Hitsound::Clap, layers: vec![(soft_clap.clone(), 80), (drum_clap.clone(), 80)] }],
+        };
+        let multi_out = render_role_merge(&source, &target, &multi, &resolve, &mut clips, true, &empty_folder, &|| false).unwrap();
+        assert_eq!(multi_out.files.len(), 1);
+        assert!(multi_out.skin_slots.is_empty());
+
+        // 5. Bare mapset file shadowing the role prevents skipping.
+        let bare_files = ["HITCLAP.OGG".to_string()];
+        let bare_folder = FolderIndex::new(&bare_files);
+        let shadowed = render_role_merge(&source, &target, &merge, &resolve, &mut clips, true, &bare_folder, &|| false).unwrap();
+        assert_eq!(shadowed.files.len(), 2);
+        assert!(shadowed.skin_slots.is_empty());
     }
 }

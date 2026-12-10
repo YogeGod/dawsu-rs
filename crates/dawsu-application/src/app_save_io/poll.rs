@@ -22,6 +22,8 @@ impl Application {
         self.poll_async_jobs();
         self.poll_preview_skin_audio();
         self.poll_keysound_cue_clips();
+        self.keysound_live.drain_retired();
+        self.poll_keysound_live_assets();
         let clock_snap = self.clock_snapshot();
         let midi_events =
             self.midi_recorder.poll_with_snapshot(clock_snap, self.position_ms(), self.is_playing(), self.playback_speed, std::time::Instant::now());
@@ -31,11 +33,7 @@ impl Application {
         }
         if !self.busy {
             for ev in midi_events {
-                if let dawsu_audio_instruments::MidiInputEvent::NoteOn { pitch, velocity, .. } = ev
-                    && velocity > 0
-                {
-                    self.monitor_live_midi_note(pitch, velocity);
-                }
+                self.monitor_live_midi_event(&ev);
             }
         }
         // Before main's job: its arms can return early.
@@ -236,6 +234,7 @@ impl Application {
                     }
                     self.samples = loaded.samples;
                     self.warnings = loaded.warnings;
+                    self.sync_default_hitsound_mode_on_document();
                     if preserve.is_none() {
                         self.playback_speed = 1.0;
                         self.muted.clear();
@@ -248,12 +247,16 @@ impl Application {
                         self.restore_active_lane(None);
                     } else {
                         self.restore_active_lane(None);
+                        self.reconcile_selection_after_reload();
                     }
                     let keep_mixer_fx = preserve.is_some() && !self.mixer_fx.session().is_empty();
                     if !keep_mixer_fx {
                         self.unload_all_mixer_fx();
                     }
                     if !is_practice {
+                        for extra in loaded.extra_imported.iter().rev() {
+                            crate::preferences::remember_recent(&mut self.preferences.recent, extra.clone());
+                        }
                         crate::preferences::remember_recent(&mut self.preferences.recent, path);
                     }
                     self.project = loaded.project;
@@ -278,12 +281,14 @@ impl Application {
                         self.set_playback_position(0.0);
                     }
                     self.cycle_changed();
-                    let base_status = if let Some(keep_view) = &preserve {
-                        keep_view.status_note
+                    let base_status: String = if let Some(keep_view) = &preserve {
+                        keep_view.status_note.to_string()
                     } else if restored_id.is_some() {
-                        "Recovery copy restored. Save the difficulty to clear the offer."
+                        "Recovery copy restored. Save the difficulty to clear the offer.".into()
+                    } else if !loaded.extra_imported.is_empty() {
+                        format!("Imported {} maps (others added to Recent)", loaded.extra_imported.len() + 1)
                     } else {
-                        "Difficulty loaded"
+                        "Difficulty loaded".into()
                     };
                     let mut vst_status_note: Option<String> = None;
                     if !keep_drum_vst {
@@ -322,7 +327,7 @@ impl Application {
                     }
                     self.status = match vst_status_note {
                         Some(note) => format!("{base_status} ({note})"),
-                        None => base_status.into(),
+                        None => base_status,
                     };
                     if self.sweep_detached {
                         self.status = sweep::with_note(&self.status, sweep::STILL_RUNNING);

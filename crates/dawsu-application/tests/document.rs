@@ -341,18 +341,18 @@ fn moments_with_the_same_files_share_one_index() {
             "drum-hitfinish3.wav",
             "drum-hitfinish4.wav",
             "drum-hitwhistle3.wav",
-            "drum-hitwhistle5.wav",
+            "drum-hitwhistle4.wav",
             "normal-hitnormal2.wav",
             "normal-hitnormal4.wav",
-            "normal-hitnormal5.wav",
             "test.osu",
         ]
     );
     let text = std::fs::read_to_string(&path).unwrap();
-    for line in ["256,192,1000,1,4,1:3:4:80:", "256,192,2000,1,4,1:3:4:100:", "256,192,3000,1,2,1:3:5:80:", "256,192,4000,1,4,1:3:2:80:"] {
+    for line in ["256,192,1000,1,4,1:3:4:80:", "256,192,2000,1,4,1:3:4:100:", "256,192,3000,1,2,1:3:4:80:", "256,192,4000,1,4,1:3:2:80:"] {
         assert!(text.contains(&format!("{line}\r\n")), "{line} in {text}");
     }
     assert_frames(&root.join("drum-hitfinish4.wav"), &[0.5]);
+    assert_frames(&root.join("drum-hitwhistle4.wav"), &[0.125]);
 
     // A later Save of the same sounds reuses the files already in the mapset.
     let mut reopened = Document::read(&path).unwrap();
@@ -360,7 +360,7 @@ fn moments_with_the_same_files_share_one_index() {
     save_document(&reopened, scratch.path("backups")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("256,192,4000,1,4,1:3:4:80:\r\n"), "{text}");
-    assert_eq!(file_names(&root).len(), 8);
+    assert_eq!(file_names(&root).len(), 7);
 }
 
 #[test]
@@ -567,4 +567,330 @@ fn the_map_chip_reads_the_title_and_version_from_the_osu_metadata() {
     let d = Document::read(&bare).unwrap();
     assert_eq!(d.map_title(), "");
     assert_eq!(d.version(), "");
+}
+
+#[test]
+fn hitsounding_with_only_default_sounds_on_low_volume_and_index1_map_saves_zero_wav_files() {
+    let scratch = Scratch::new("application-save-defaults-no-wav");
+    // Real beatmap scenario: sampleIndex=1 on timing points, volumes 60% and 80%, zero custom WAVs.
+    let (root, path) = mapset(&scratch, "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n", "0,500,4,1,1,60,1,0\r\n2000,-100,4,1,1,80,0,0", &[]);
+    let mut d = Document::read(&path).unwrap();
+    let soft_clap = std_lane(SampleSet::Soft, Hitsound::Clap, 0);
+    let drum_whistle = std_lane(SampleSet::Drum, Hitsound::Whistle, 0);
+    let soft_clap_row = d.composer.lanes.iter().position(|lane| *lane == soft_clap).expect("soft clap lane");
+    let drum_whistle_row = d.composer.lanes.iter().position(|lane| *lane == drum_whistle).expect("drum whistle lane");
+
+    assert_eq!(d.composer.paint_hits_on_lane(soft_clap_row, 1000.0, 1000.0), 1);
+    assert!(d.composer.toggle_step_hit(drum_whistle_row, 2000.0));
+
+    let report = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(file_names(&root), ["test.osu"], "default hitsounds only must never export WAV copies");
+
+    let text = std::fs::read_to_string(&path).unwrap();
+    let reopened = Document::read(&path).unwrap();
+    let m0 = &reopened.composer.hitsounds().moments()[0];
+    let m1 = &reopened.composer.hitsounds().moments()[1];
+    assert_eq!(m0.volume(), 60, "circle 1 keeps native 60% volume:\n{text}");
+    assert_eq!(m1.volume(), 80, "circle 2 keeps native 80% volume:\n{text}");
+    assert!(m0.hits().any(|h| matches!(h, SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), .. })));
+    assert!(m1.hits().any(|h| matches!(h, SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Whistle), .. })));
+}
+
+#[test]
+fn save_never_writes_unmodified_default_sound_copies_on_role_mix() {
+    let scratch = Scratch::new("application-save-no-default-copies");
+    // 1000 ms has custom normal-hitnormal3.wav + default soft-hitclap (IndexesDiffer);
+    // 2000 ms has default normal-hitnormal + default soft-hitclap + default drum-hitwhistle (AdditionsDiffer).
+    let (root, path) =
+        mapset(&scratch, "256,192,1000,1,0,1:0:3:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n", "0,500,4,1,0,80,1,0", &[("normal-hitnormal3.wav", &[8192])]);
+    let mut d = Document::read(&path).unwrap();
+    set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Normal, Hitsound::Normal, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80)]);
+    set_hits(
+        &mut d,
+        2000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
+        ],
+    );
+    let report = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    let after = file_names(&root);
+    // 1000 ms reuses existing normal-hitnormal3.wav (skin soft-hitclap omitted);
+    // 2000 ms skips same-slot normal-hitnormal + soft-hitclap and writes only the 1 necessary cross-set file.
+    assert_eq!(after, ["normal-hitnormal3.wav", "soft-hitwhistle2.wav", "test.osu"], "unexpected files exported: {after:?}");
+    let written_bytes = std::fs::read(root.join("soft-hitwhistle2.wav")).unwrap();
+    assert!(!written_bytes.is_empty(), "cross-set drum-hitwhistle must be written to soft-hitwhistle2.wav");
+}
+
+#[test]
+fn restore_project_hits_preserves_inherit_moment_volume_so_default_hits_save_zero_wav_files() {
+    use dawsu_application::Application;
+    use std::time::{Duration, Instant};
+
+    let scratch = Scratch::new("application-reopen-project-inherit-vol");
+    let (root, path) = mapset(&scratch, "256,192,1000,1,0,0:0:0:0:\r\n", "0,500,4,1,1,70,1,0", &[]);
+
+    let wait_app = |app: &mut Application| {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.is_busy() {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.error().is_none(), "{:?}", app.error());
+    };
+
+    let soft_clap = std_lane(SampleSet::Soft, Hitsound::Clap, 0);
+
+    // Save a project containing an unanchored/loose hit at 3000 ms (forces restore_project_hits on reopen).
+    let mut app = Application::headless_with_projects(scratch.path("data"));
+    app.request_open(path.clone());
+    wait_app(&mut app);
+    assert!(app.document().unwrap().composer.inherit_moment_volume);
+    let soft_clap_row = app.document().unwrap().composer.lanes.iter().position(|lane| *lane == soft_clap).expect("soft clap lane");
+    app.toggle_step_hit(soft_clap_row, 3000.0);
+    app.save();
+    wait_app(&mut app);
+    if app.save_problem_review() {
+        app.answer_save_review(true);
+        wait_app(&mut app);
+    }
+
+    // Reopen through a fresh Application so restore_project_hits runs.
+    let mut reopened = Application::headless_with_projects(scratch.path("data"));
+    reopened.request_open(path);
+    wait_app(&mut reopened);
+    assert!(reopened.document().unwrap().composer.inherit_moment_volume, "restore_project_hits must preserve inherit_moment_volume");
+
+    // Toggle a default Soft Clap onto the existing 70% circle at 1000 ms -> inherits 70% and saves zero WAVs.
+    let reopened_row = reopened.document().unwrap().composer.lanes.iter().position(|lane| *lane == soft_clap).expect("soft clap lane");
+    reopened.toggle_step_hit(reopened_row, 1000.0);
+    let hitsounds = reopened.document().unwrap().composer.hitsounds();
+    let moment_1000 = hitsounds.moments().iter().find(|m| (m.time().ms() - 1000.0).abs() <= 1.0).unwrap();
+    assert_eq!(moment_1000.hit_volume(&soft_clap), 70);
+    assert!(!moment_1000.has_hit_volume_overrides());
+    reopened.save();
+    wait_app(&mut reopened);
+    if reopened.save_problem_review() {
+        reopened.answer_save_review(true);
+        wait_app(&mut reopened);
+    }
+    assert_eq!(file_names(&root), ["test.osu"], "unexpected WAV exported after project reopen: {:?}", file_names(&root));
+}
+
+#[test]
+fn issue_262_six_circle_cross_set_save_skips_same_slot_skin_and_packs_into_two_indexes() {
+    let scratch = Scratch::new("application-save-issue-262-six-circles");
+    let objects = [
+        "256,192,1000,1,0,1:0:0:80:",
+        "256,192,2000,1,0,1:0:0:80:",
+        "256,192,3000,1,0,1:0:0:80:",
+        "256,192,4000,1,0,1:0:0:80:",
+        "256,192,5000,1,0,1:0:0:80:",
+        "256,192,6000,1,0,1:0:0:80:",
+    ]
+    .join("\r\n")
+        + "\r\n";
+    let (root, path) = mapset(&scratch, &objects, "0,500,4,1,0,80,1,0", &[]);
+    let mut d = Document::read(&path).unwrap();
+    // 6 circles using only default skin sounds from mixed sample sets at uniform 80% volume.
+    // Circle 1: normal-hitnormal + soft-hitclap + drum-hitwhistle -> slot soft: writes soft-hitwhistle2.wav (drum-whistle)
+    set_hits(
+        &mut d,
+        1000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
+        ],
+    );
+    // Circle 2: normal-hitnormal + soft-hitfinish + drum-hitclap -> slot soft: needs soft-hitfinish skin; writes soft-hitclap -> conflicts with C1's skin soft-hitclap, so packs onto index 3 (soft-hitclap3.wav)
+    set_hits(
+        &mut d,
+        2000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Finish, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Clap, 0), 80),
+        ],
+    );
+    // Circle 3: normal-hitnormal + soft-hitclap + drum-hitfinish -> slot soft: shares index 2! writes soft-hitfinish2.wav
+    set_hits(
+        &mut d,
+        3000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Finish, 0), 80),
+        ],
+    );
+    // Circle 4: normal-hitnormal + drum-hitclap + drum-hitfinish + soft-hitwhistle -> slot drum: shares index 2! writes drum-hitwhistle2.wav
+    set_hits(
+        &mut d,
+        4000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Finish, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Whistle, 0), 80),
+        ],
+    );
+    // Circle 5: normal-hitnormal + drum-hitwhistle + drum-hitclap + soft-hitfinish -> slot drum: shares index 3! (conflicts with C4's skin drum-hitfinish on index 2) writes drum-hitfinish3.wav
+    set_hits(
+        &mut d,
+        5000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Finish, 0), 80),
+        ],
+    );
+    // Circle 6: normal-hitnormal + normal-hitwhistle + normal-hitfinish + soft-hitclap -> slot normal: shares index 2! writes normal-hitclap2.wav
+    set_hits(
+        &mut d,
+        6000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Normal, Hitsound::Whistle, 0), 80),
+            (std_lane(SampleSet::Normal, Hitsound::Finish, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+        ],
+    );
+
+    let report = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    let after = file_names(&root);
+    assert_eq!(
+        after,
+        ["drum-hitfinish3.wav", "drum-hitwhistle2.wav", "normal-hitclap2.wav", "soft-hitclap3.wav", "soft-hitfinish2.wav", "soft-hitwhistle2.wav", "test.osu",],
+        "expected only cross-set files packed across indexes 2-3 with zero same-slot skin copies: {after:?}"
+    );
+    // Reopen verifies omitted same-slot lanes resolve to LaneSource::Skin and written cross-set lanes to File.
+    let reopened = Document::read(&path).unwrap();
+    let hs = reopened.composer.hitsounds();
+    assert!(matches!(hs.lane(&std_lane(SampleSet::Soft, Hitsound::Clap, 2)).unwrap().source, dawsu_hitsounding::LaneSource::Skin));
+    assert!(matches!(hs.lane(&std_lane(SampleSet::Soft, Hitsound::Whistle, 2)).unwrap().source, dawsu_hitsounding::LaneSource::File(_)));
+    assert!(matches!(hs.lane(&std_lane(SampleSet::Normal, Hitsound::Normal, 2)).unwrap().source, dawsu_hitsounding::LaneSource::Skin));
+    assert!(!dawsu_audio::decode(&root.join("soft-hitwhistle2.wav")).unwrap().samples.is_empty());
+    assert!(!dawsu_audio::decode(&root.join("drum-hitwhistle2.wav")).unwrap().samples.is_empty());
+    assert_ne!(
+        std::fs::read(root.join("soft-hitwhistle2.wav")).unwrap(),
+        std::fs::read(root.join("drum-hitwhistle2.wav")).unwrap(),
+        "cross-set files must preserve distinct authored default sounds"
+    );
+
+    // Cross-diff integrity check passes cleanly on packed shared indexes with omitted skin slots.
+    let listing: Vec<String> = after.iter().filter(|n| !n.ends_with(".osu")).cloned().collect();
+    let saved_file = dawsu_osu_format::OsuFile::read(std::fs::read(&path).unwrap()).file;
+    let integrity = dawsu_hitsounding::integrity::check(hs, &saved_file, &saved_file, &listing, &dawsu_hitsounding::copy::CopyOptions::default(), &|| false);
+    assert!(matches!(integrity, dawsu_hitsounding::integrity::IntegrityOutcome::Report(ref r) if r.is_clean()), "integrity check failed: {integrity:?}");
+    resave_unchanged(&path, scratch.path("backups"));
+}
+
+#[test]
+fn save_packing_respects_three_moment_skin_slot_sequence() {
+    let scratch = Scratch::new("application-save-three-moment-skin-slots");
+    let objects = "256,192,1000,1,0,1:0:0:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n256,192,3000,1,0,1:0:0:80:\r\n";
+    let (root, path) = mapset(&scratch, objects, "0,500,4,1,0,80,1,0", &[]);
+    let mut d = Document::read(&path).unwrap();
+    // M1: normal-hitnormal + soft-hitclap (skin) + drum-hitwhistle (written as soft-hitwhistle2.wav)
+    set_hits(
+        &mut d,
+        1000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
+        ],
+    );
+    // M2: normal-hitnormal + soft-hitclap (skin) + drum-hitfinish (written as soft-hitfinish2.wav on index 2)
+    set_hits(
+        &mut d,
+        2000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Finish, 0), 80),
+        ],
+    );
+    // M3: normal-hitnormal + soft-hitfinish (skin!) + drum-hitwhistle -> must NOT share index 2 -> index 3
+    set_hits(
+        &mut d,
+        3000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Finish, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
+        ],
+    );
+    let report = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(file_names(&root), ["soft-hitfinish2.wav", "soft-hitwhistle2.wav", "soft-hitwhistle3.wav", "test.osu"]);
+    resave_unchanged(&path, scratch.path("backups"));
+}
+
+#[test]
+fn save_packing_keeps_fresh_custom_hitnormal_separate_from_skin_hitnormal() {
+    let scratch = Scratch::new("application-save-custom-vs-skin-hitnormal");
+    let objects = "256,192,1000,1,0,1:0:0:80:\r\n256,192,2000,1,0,1:0:0:80:\r\n";
+    let (root, path) = mapset(&scratch, objects, "0,500,4,1,0,80,1,0", &[("kick.wav", &[4096, 8192])]);
+    let mut d = Document::read(&path).unwrap();
+    // M1 writes a fresh custom hitnormal (kick.wav + normal-hitnormal mixed) + skin soft-hitclap -> index 2.
+    set_hits(
+        &mut d,
+        1000.0,
+        80,
+        vec![
+            (SampleIdentity::File("kick.wav".into()), 80),
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+        ],
+    );
+    // M2 needs skin normal-hitnormal + skin soft-hitclap + drum-hitwhistle -> cannot share index 2 -> index 3.
+    set_hits(
+        &mut d,
+        2000.0,
+        80,
+        vec![
+            (std_lane(SampleSet::Normal, Hitsound::Normal, 0), 80),
+            (std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80),
+            (std_lane(SampleSet::Drum, Hitsound::Whistle, 0), 80),
+        ],
+    );
+    let report = save_document(&d, scratch.path("backups")).unwrap();
+    assert!(report.problems.is_empty(), "{:?}", report.problems);
+    assert_eq!(file_names(&root), ["kick.wav", "normal-hitnormal2.wav", "soft-hitwhistle3.wav", "test.osu"]);
+    resave_unchanged(&path, scratch.path("backups"));
+}
+
+#[test]
+fn save_no_hitnormal_pure_skin_addition_on_index_one_map_writes_zero_wavs() {
+    for hs_mode in [false, true] {
+        let scratch = Scratch::new(if hs_mode { "application-save-no-hitnormal-greenlines" } else { "application-save-no-hitnormal-objects" });
+        let (root, path) = mapset(&scratch, "256,192,1000,1,0,1:0:0:80:\r\n", "0,500,4,1,1,80,1,0", &[]);
+        let mut d = Document::read(&path).unwrap();
+        d.hs_mode = hs_mode;
+        // Remove hitnormal, keep only skin soft-hitclap on a sampleIndex=1 timing point.
+        set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Soft, Hitsound::Clap, 0), 80)]);
+        let report = save_document(&d, scratch.path("backups")).unwrap();
+        assert!(report.problems.is_empty(), "hs_mode={hs_mode} problems: {:?}", report.problems);
+        assert_eq!(file_names(&root), ["test.osu"], "hs_mode={hs_mode} wrote unexpected WAVs");
+        assert_eq!(report.added_greenlines, 0, "hs_mode={hs_mode} added spurious green lines");
+        let saved_text = std::fs::read_to_string(&path).unwrap();
+        assert!(saved_text.contains(":2:80:"), "hs_mode={hs_mode} expected empty-files custom index 2 in:\n{saved_text}");
+    }
 }

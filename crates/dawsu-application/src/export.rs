@@ -2398,7 +2398,7 @@ mod tests {
         wait_main(&mut app);
         assert_eq!(app.export_status().write_error, None);
         let cleanup = app.export_status().cleanup.expect("the write reports its clean-up");
-        assert_eq!(cleanup.moved_to_removed, vec!["soft-hitclap9.wav"]);
+        assert_eq!(cleanup.moved_to_removed, vec!["soft-hitclap9.wav"], "cleanup={cleanup:?}");
         assert!(!unused.is_file());
         assert!(
             app.data_root

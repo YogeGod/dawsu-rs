@@ -268,13 +268,14 @@ impl AudioEngine {
         }
         let errors = Arc::new(AtomicU64::new(0));
         let (render, handles) = build_render_parts(sample_rate, config.channels as usize, true, None);
+        let telemetry = Arc::clone(&handles.telemetry);
         let stream = match supported.sample_format() {
-            cpal::SampleFormat::F32 => stream::<f32>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::F64 => stream::<f64>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::I16 => stream::<i16>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::I24 => stream::<cpal::I24>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::I32 => stream::<i32>(&device, config, render, errors.clone()),
-            cpal::SampleFormat::U16 => stream::<u16>(&device, config, render, errors.clone()),
+            cpal::SampleFormat::F32 => stream::<f32>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::F64 => stream::<f64>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::I16 => stream::<i16>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::I24 => stream::<cpal::I24>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::I32 => stream::<i32>(&device, config, render, telemetry, errors.clone()),
+            cpal::SampleFormat::U16 => stream::<u16>(&device, config, render, telemetry, errors.clone()),
             _ => return Err(UNSUPPORTED_SAMPLE_FORMAT.into()),
         }?;
         stream.play().map_err(|e| e.to_string())?;
@@ -357,6 +358,18 @@ impl AudioEngine {
     /// Detaches any active live audio source.
     pub fn clear_live_source(&self) {
         self.set_live_source(None);
+    }
+
+    /// Installs or replaces the dedicated Keysounds live audio source mixed ahead of the master
+    /// limiter alongside the Drum VST3 live source.
+    pub fn set_keysounds_live_source(&self, source: Option<Box<dyn LiveAudioSource>>) {
+        self.drain_retired_live_sources();
+        self.send_command(Command::SetKeysoundsLiveSource(source), true);
+    }
+
+    /// Detaches any active Keysounds live audio source.
+    pub fn clear_keysounds_live_source(&self) {
+        self.set_keysounds_live_source(None);
     }
 
     /// Installs or replaces the multi-strip FX/PDC routing graph.

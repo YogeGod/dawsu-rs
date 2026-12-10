@@ -464,6 +464,12 @@ pub fn group_mix(app: &mut Application, set: &str, operation: &str) {
 /// that rows stand in for.
 pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentity) -> bool) -> (Vec<usize>, HashMap<usize, &'a SampleIdentity>) {
     let c = &document.composer;
+    if c.default_hitsound_mode {
+        let lane_order = (0..c.lanes.len())
+            .filter(|&row| matches!(c.lanes[row], SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(_), index, .. } if index.get() == 0))
+            .collect();
+        return (lane_order, HashMap::new());
+    }
     let model = c.hitsounds();
     let row_by_lane: HashMap<_, _> = c.lanes.iter().enumerate().map(|(row, lane)| (lane, row)).collect();
     let mut slot_rows = HashMap::new();

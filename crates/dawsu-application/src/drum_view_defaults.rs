@@ -76,7 +76,7 @@ pub(super) fn take_sound_defaults(preset: &mut DrumMap, app: &mut Application) {
 impl DrumView {
     /// Shows the custom-index hitsound lanes of this difficulty's drum map when the Drums view is
     /// on (a reopened difficulty whose rows Apply put on a custom index it never showed).
-    pub(super) fn show_active_row_lanes(&self, app: &mut Application) {
+    pub(crate) fn show_active_row_lanes(&self, app: &mut Application) {
         if let Some(preset) = self.active_map(app).cloned() {
             show_custom_index_lanes(app, &preset);
         }

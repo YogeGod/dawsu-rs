@@ -195,7 +195,7 @@ pub(super) fn chord_midi_events(channel: u8, pitches: &[u8], velocity: u8, durat
 
 /// Renders every manifest entry through its track's assigned VST3 instrument when available,
 /// falling back to the built-in synth only for unassigned tracks or when the sidecar is unavailable.
-pub(super) fn render_manifest_clips(app: &mut Application, manifest: &[SampleManifestEntry], cancel: &BounceCancelToken) -> Result<Vec<Vec<f32>>, String> {
+pub(crate) fn render_manifest_clips(app: &mut Application, manifest: &[SampleManifestEntry], cancel: &BounceCancelToken) -> Result<Vec<Vec<f32>>, String> {
     let mut clips: Vec<Option<Vec<f32>>> = vec![None; manifest.len()];
     let mut by_track: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (idx, entry) in manifest.iter().enumerate() {

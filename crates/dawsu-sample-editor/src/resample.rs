@@ -13,6 +13,7 @@ pub const MAX_OUTPUT_SAMPLE_RATE: u32 = 48_000;
 pub enum SampleEditError {
     EmptyClip,
     TooLong { duration_secs: f64, max_secs: f64 },
+    ProcessingFailed(String),
 }
 
 impl std::fmt::Display for SampleEditError {
@@ -22,6 +23,7 @@ impl std::fmt::Display for SampleEditError {
             SampleEditError::TooLong { duration_secs, max_secs } => {
                 write!(f, "Sample is {duration_secs:.1}s long (maximum supported length is {max_secs:.0}s).")
             }
+            SampleEditError::ProcessingFailed(msg) => write!(f, "{msg}"),
         }
     }
 }

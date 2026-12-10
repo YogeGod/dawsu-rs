@@ -131,7 +131,7 @@ impl Document {
             .collect();
         let hs_difficulties = difficulties.iter().filter(|p| crate::desktop_services::is_osu_hs_diff(p)).cloned().collect();
         let written = h.clone();
-        let mut composer = Composer::new(h);
+        let mut composer = Composer::new(h).with_inherit_moment_volume();
         composer.tempo = TempoMap::new(sections);
         let bookmarks = bookmarks::import(&read.file);
         Ok(Self {

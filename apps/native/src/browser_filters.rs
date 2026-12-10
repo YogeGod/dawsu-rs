@@ -100,13 +100,12 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
                 app.set_error(Some(err));
             }
         }
-        if browse_file
-            && let (Some(map), Some(lane)) =
-                (app.document().map(|d| d.path.clone()), app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned()))
-            && let Some(file) = rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
-            && let Err(err) = app.replace_lane_sample(&map, &lane, &file)
-        {
-            app.set_error(Some(err));
+        if browse_file && let Some(map) = app.document().map(|d| d.path.clone()) {
+            let lane = app.document().and_then(|d| d.composer.lanes.get(app.active_lane()).cloned());
+            let files = crate::inspector_track_header::pick_sample_files();
+            if !files.is_empty() {
+                crate::inspector_track_header::apply_picked_sample_files(app, &map, lane.as_ref(), &files);
+            }
         }
 
         let refresh = crate::chrome::icon_button(ui, "RotateCcw", egui::vec2(24.0, 24.0), 13.0, p.control, p.hover, false, p.secondary);

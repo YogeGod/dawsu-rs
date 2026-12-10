@@ -55,6 +55,44 @@ impl Application {
         Ok(())
     }
 
+    /// Reveals one or more candidate/hidden lanes as one atomic undo step.
+    pub fn show_lanes(&mut self, expected_map: &Path, lanes: &[SampleIdentity]) -> Result<usize, String> {
+        if lanes.is_empty() {
+            return Ok(0);
+        }
+        if lanes.len() == 1 {
+            self.show_lane(expected_map, &lanes[0])?;
+            return Ok(1);
+        }
+        self.lane_edit_document(expected_map)?;
+        let label = format!("Add {} lanes", lanes.len());
+        self.document.as_mut().expect("open map was just validated").composer.history.begin(&label);
+        let mut added = 0usize;
+        let mut failed = Vec::new();
+        for lane in lanes {
+            match self.show_lane(expected_map, lane) {
+                Ok(()) => added += 1,
+                Err(why) => failed.push(why),
+            }
+        }
+        if let Some(doc) = self.document.as_mut()
+            && doc.composer.history.is_transaction_open()
+        {
+            doc.composer.history.commit();
+        }
+        if added == 0 {
+            self.bump_view_revision();
+            return Err(failed.into_iter().next().unwrap_or_else(|| "No lanes were added.".into()));
+        }
+        if !failed.is_empty() {
+            self.status = format!("Added {added} of {} lanes ({} skipped).", lanes.len(), failed.len());
+        } else {
+            self.status = format!("Added {added} lanes.");
+        }
+        self.bump_view_revision();
+        Ok(added)
+    }
+
     /// Adds an external or mapset audio file as a visible lane without writing to the mapset
     /// folder until a hit on that lane is saved.
     ///
@@ -178,16 +216,48 @@ impl Application {
         self.commit_layout_order("Reorder folders", |layout| layout.folder_order = order)
     }
 
+    /// Sets or clears a sample-set folder header colour (`normal`, `soft`, `drum`) as a single
+    /// non-dirty Undo step (`"Folder colour"`), saved with the session.
+    pub fn set_folder_color(&mut self, group: &str, color: Option<&str>) -> Result<bool, String> {
+        let group = group.trim().to_ascii_lowercase();
+        if !matches!(group.as_str(), "normal" | "soft" | "drum") {
+            return Err("Unknown sample-set folder".into());
+        }
+        let cleaned = match color {
+            Some(hex) => {
+                let hex = hex.trim();
+                if !(hex.len() == 7 && hex.starts_with('#') && hex.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)) {
+                    return Err("Folder colour must be #rrggbb".into());
+                }
+                Some(hex.to_ascii_lowercase())
+            }
+            None => None,
+        };
+        let before = self.document.as_ref().and_then(|d| d.lane_layout.as_ref()).and_then(|l| l.folder_colours.get(&group)).cloned();
+        if before == cleaned {
+            return Ok(false);
+        }
+        self.commit_layout_order("Folder colour", |layout| match cleaned {
+            Some(hex) => {
+                layout.folder_colours.insert(group, hex);
+            }
+            None => {
+                layout.folder_colours.remove(&group);
+            }
+        })?;
+        Ok(true)
+    }
+
     fn commit_layout_order(&mut self, label: &str, edit: impl FnOnce(&mut crate::project::LaneLayout)) -> Result<(), String> {
         if self.busy || self.is_stroke_open() {
             return Err("Finish the current edit before reordering lanes".into());
         }
         let doc = self.document.as_mut().ok_or("No difficulty is open")?;
         let mut next = doc.lane_layout.clone().unwrap_or_default();
-        let before = (next.lane_order.clone(), next.folder_order.clone());
+        let before = (next.lane_order.clone(), next.folder_order.clone(), next.folder_colours.clone());
         edit(&mut next);
         next.normalise();
-        let after = (next.lane_order.clone(), next.folder_order.clone());
+        let after = (next.lane_order.clone(), next.folder_order.clone(), next.folder_colours.clone());
         if after == before {
             return Ok(());
         }
@@ -444,16 +514,17 @@ pub fn next_numbered_variant_name(existing_names: &[String], source_name: &str) 
 
 /// A lane's name as its header shows it: the mapper's own name, else the sound and its number
 /// ("Finish 3"), else a map file's name. app.js's `laneSound` names lanes the same way.
-/// The (lane order, folder order) a "Reorder lanes" / "Reorder folders" step moves between.
-pub(crate) type LayoutOrders = (Vec<String>, Vec<String>);
+/// The (lane order, folder order, folder colours) a layout step moves between.
+pub(crate) type LayoutOrders = (Vec<String>, Vec<String>, std::collections::BTreeMap<String, String>);
 
 fn is_layout_step(label: &str) -> bool {
-    matches!(label, "Reorder lanes" | "Reorder folders")
+    matches!(label, "Reorder lanes" | "Reorder folders" | "Folder colour")
 }
 
-fn set_orders(layout: &mut crate::project::LaneLayout, (lanes, folders): LayoutOrders) {
+fn set_orders(layout: &mut crate::project::LaneLayout, (lanes, folders, folder_colours): LayoutOrders) {
     layout.lane_order = lanes;
     layout.folder_order = folders;
+    layout.folder_colours = folder_colours;
 }
 
 pub(crate) fn lane_label(document: &Document, lane: &SampleIdentity) -> String {
@@ -656,5 +727,72 @@ mod tests {
         );
         app.redo_with_layout().unwrap();
         assert_eq!(app.document().unwrap().lane_layout().unwrap().lane_order, reordered);
+    }
+
+    #[test]
+    fn show_lanes_reveals_multiple_hidden_lanes_in_one_undo_step() {
+        let scratch = Scratch::new("show-lanes-atomic");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(
+            &map,
+            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
+             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+
+        let map = app.document().unwrap().path.clone();
+        let candidates = app.lane_add_candidates();
+        assert!(candidates.len() >= 2, "expected at least 2 hidden skin candidates");
+        let pick = vec![candidates[0].clone(), candidates[1].clone()];
+        let added = app.show_lanes(&map, &pick).unwrap();
+        assert_eq!(added, 2);
+        for lane in &pick {
+            assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(lane));
+        }
+        // Single Undo hides both lanes together.
+        app.undo_with_layout().unwrap();
+        for lane in &pick {
+            assert!(app.document().unwrap().composer.hitsounds().is_lane_hidden(lane));
+        }
+    }
+
+    #[test]
+    fn set_folder_color_validates_persists_and_undoes_without_dirtying_osu() {
+        let scratch = Scratch::new("folder-color-undo");
+        let map = scratch.path("Artist - Song (Me) [Hard].osu");
+        std::fs::write(
+            &map,
+            "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nVersion:Hard\n\n\
+             [TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n",
+        )
+        .unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        while app.is_busy() {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(app.set_folder_color("invalid", Some("#ef4444")).is_err());
+        assert!(app.set_folder_color("soft", Some("not-hex")).is_err());
+
+        assert!(app.set_folder_color("soft", Some("#EF4444")).unwrap());
+        assert!(!app.document().unwrap().composer.dirty(), "folder colour must not dirty the .osu file");
+        assert_eq!(app.document().unwrap().lane_layout().unwrap().folder_colours.get("soft").map(String::as_str), Some("#ef4444"));
+
+        // Undo restores default (no colour), Redo restores #ef4444.
+        app.undo_with_layout().unwrap();
+        assert!(!app.document().unwrap().lane_layout().unwrap().folder_colours.contains_key("soft"));
+        app.redo_with_layout().unwrap();
+        assert_eq!(app.document().unwrap().lane_layout().unwrap().folder_colours.get("soft").map(String::as_str), Some("#ef4444"));
+
+        // Resetting clears it.
+        assert!(app.set_folder_color("soft", None).unwrap());
+        assert!(!app.document().unwrap().lane_layout().unwrap().folder_colours.contains_key("soft"));
     }
 }

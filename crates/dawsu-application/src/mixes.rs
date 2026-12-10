@@ -12,7 +12,7 @@ use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, 
 use dawsu_hitsounding::{
     Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, compile::merge_roles, decompile,
 };
-use dawsu_osu_format::OsuFile;
+use dawsu_osu_format::{FolderIndex, OsuFile};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -460,7 +460,16 @@ impl MixFiles {
         pending: &Pending,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
-        let assets = Assets { source, root, pending, defaults, defaults_list: crate::pending::sample_folder(defaults) };
+        let folder_files = listing(root, pending)?;
+        let assets = Assets {
+            source,
+            root,
+            pending,
+            defaults,
+            defaults_list: crate::pending::sample_folder(defaults),
+            folder_files: &folder_files,
+            folder_index: FolderIndex::new(&folder_files),
+        };
         let expected = OsuFile::read(expected.to_vec()).file;
         let moments: HashMap<_, _> =
             target.moments().iter().enumerate().filter_map(|(index, moment)| Some((mix_place(moment.place())?, MomentId(index)))).collect();
@@ -484,7 +493,7 @@ impl MixFiles {
             let ProblemKind::NeedsSampleMix(layers) = &problem.kind else {
                 return Err("Expected a sample mix plan".into());
             };
-            self.merge_moment(&mut roles, &assets, &mut indexes, target, moment, problem.place, layers, &expected, cancel)?;
+            self.merge_moment(&mut roles, &assets, &mut indexes, target, moment, problem.place, layers, &expected, true, cancel)?;
         }
         Ok(())
     }
@@ -501,52 +510,52 @@ impl MixFiles {
         place: Place,
         layers: &'l [(SampleIdentity, i32)],
         expected: &OsuFile,
+        skip_same_slot_skin: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         let merge = merge_roles(layers);
-        let (index, volume) = match roles.by_layers.get(layers) {
+        // The problem moment kept its old line, so its hitnormal shows the object's normal set.
+        // A sample file has no set: its object's hitnormal then comes from the timing line.
+        let object_normal = target
+            .moment(moment)
+            .hits()
+            .find_map(|lane| match lane {
+                SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), .. } => Some(*set),
+                _ => None,
+            })
+            .unwrap_or_else(|| resolve_timing_set(expected, assets.folder_files, &mut roles.sections, place));
+        let cache_key = (layers, (!merge.has_hitnormal()).then_some(object_normal));
+        let (index, volume) = match roles.by_layers.get(&cache_key) {
             Some(found) => *found,
             None => {
                 let resolve = |lane: &Lane| sample_path(lane, assets.root, assets.pending, assets.defaults, &assets.defaults_list);
-                let (volume, files) = render_role_merge(assets.source, target, &merge, &resolve, &mut roles.clips, cancel)?;
-                let key: String = files
-                    .iter()
-                    .map(|(set, role, extension, bytes)| format!("{}.{extension}={};", export_settings::slot_name(*set, *role), sha256_hex(bytes)))
-                    .collect();
-                let index = match roles.by_files.get(&key) {
-                    Some(index) => *index,
-                    None => {
-                        let folder_files = roles.listing(assets.root, assets.pending)?;
-                        let (index, reuse) = indexes.allocate_roles(assets.root, folder_files, &files)?;
-                        let before = self.staged.len();
-                        self.stage_roles(assets.root, files.into_iter().map(|(set, role, ext, bytes)| (set, role, ext, bytes, 0.0)), index, reuse);
-                        let files = merge.files.iter().map(|f| f.layers.as_slice());
-                        crate::default_copies::mark(&mut self.staged[before..], files, volume, [assets.source, target], layers);
-                        roles.by_files.insert(key, index);
-                        index
-                    }
-                };
-                roles.by_layers.insert(layers, (index, volume));
-                (index, volume)
-            }
-        };
-        // The problem moment kept its old line, so its hitnormal shows the object's normal set.
-        // A sample file has no set: its object's hitnormal then comes from the timing line.
-        let object_normal = match target.moment(moment).hits().find_map(|lane| match lane {
-            SampleIdentity::Standard { set, sound: Sound::Hit(Hitsound::Normal), .. } => Some(*set),
-            _ => None,
-        }) {
-            Some(set) => set,
-            None => {
-                if roles.sections.is_none() {
-                    if roles.folder_listing.is_none() {
-                        roles.folder_listing = Some(listing(assets.root, assets.pending)?);
-                    }
-                    let folder_files = roles.folder_listing.as_deref().unwrap_or(&[]);
-                    resolve_timing_set(expected, folder_files, &mut roles.sections, place)
-                } else {
-                    resolve_timing_set(expected, &[], &mut roles.sections, place)
+                let mut rendered =
+                    render_role_merge(assets.source, target, &merge, &resolve, &mut roles.clips, skip_same_slot_skin, &assets.folder_index, cancel)?;
+                let needs_skin_hitnormal = !rendered.files.iter().any(|(_, (_, role, _, _))| *role == Hitsound::Normal);
+                if !merge.has_hitnormal() {
+                    rendered.skin_slots.insert((object_normal, Hitsound::Normal));
                 }
+                let (orig_indices, outputs): (Vec<_>, Vec<_>) = rendered.files.into_iter().unzip();
+                let (index, reuse, to_stage) = indexes.allocate_roles_packed(
+                    assets.root,
+                    assets.folder_files,
+                    &assets.folder_index,
+                    &outputs,
+                    &rendered.skin_slots,
+                    needs_skin_hitnormal,
+                )?;
+                let before = self.staged.len();
+                let mut slots: Vec<_> = outputs.into_iter().map(Some).collect();
+                let mut staged_layers = Vec::with_capacity(to_stage.len());
+                let staged_iter = to_stage.into_iter().filter_map(|i| {
+                    staged_layers.push(merge.files[orig_indices[i]].layers.as_slice());
+                    let (set, role, ext, bytes) = slots[i].take()?;
+                    Some((set, role, ext, bytes, 0.0))
+                });
+                self.stage_roles(assets.root, staged_iter, index, reuse);
+                crate::default_copies::mark(&mut self.staged[before..], staged_layers, rendered.volume, [assets.source, target], layers);
+                roles.by_layers.insert(cache_key, (index, rendered.volume));
+                (index, rendered.volume)
             }
         };
         replace_moment(target, moment, merge.hits(index, object_normal));
@@ -603,7 +612,16 @@ impl MixFiles {
         };
         let mut clips = HashMap::new();
         let mut rendered = HashMap::<(bool, &[(SampleIdentity, i32)]), SampleIdentity>::new();
-        let assets = Assets { source, root, pending, defaults, defaults_list: defaults_list.clone() };
+        let folder_files = listing(root, pending)?;
+        let assets = Assets {
+            source,
+            root,
+            pending,
+            defaults,
+            defaults_list: defaults_list.clone(),
+            folder_files: &folder_files,
+            folder_index: FolderIndex::new(&folder_files),
+        };
         let mut roles = RoleMerges::default();
 
         for problem in problems {
@@ -617,7 +635,7 @@ impl MixFiles {
             // shortcut: per-role files skip Auto-fix's leading-silence trim, as Save's do.
             if has_addition(layers) {
                 let indexes = indexes.as_mut().ok_or("Sample mix indexes are missing")?;
-                self.merge_moment(&mut roles, &assets, indexes, target, moment, problem.place, layers, &expected, cancel)?;
+                self.merge_moment(&mut roles, &assets, indexes, target, moment, problem.place, layers, &expected, false, cancel)?;
                 continue;
             }
             let slider = matches!(problem.place, Place::SliderNode { .. });
@@ -796,24 +814,14 @@ pub(super) fn stage_timed_copy_with_options(
     Ok(())
 }
 
-/// What per-role merging remembers across one difficulty's moments: the same layers, or the
-/// same files, get the same index.
+type RoleLayerKey<'l> = (&'l [(SampleIdentity, i32)], Option<SampleSet>);
+
+/// What per-role merging remembers across one difficulty's moments: identical layers share one index.
 #[derive(Default)]
 struct RoleMerges<'l> {
-    by_layers: HashMap<&'l [(SampleIdentity, i32)], (u32, i32)>,
-    by_files: HashMap<String, u32>,
+    by_layers: HashMap<RoleLayerKey<'l>, (u32, i32)>,
     clips: HashMap<SampleIdentity, Arc<AudioClip>>,
     sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
-    folder_listing: Option<Vec<String>>,
-}
-
-impl RoleMerges<'_> {
-    fn listing(&mut self, root: &Path, pending: &Pending) -> Result<&[String], String> {
-        if self.folder_listing.is_none() {
-            self.folder_listing = Some(listing(root, pending)?);
-        }
-        Ok(self.folder_listing.as_deref().unwrap_or(&[]))
-    }
 }
 
 struct Assets<'a> {
@@ -822,6 +830,8 @@ struct Assets<'a> {
     pending: &'a Pending,
     defaults: &'a Path,
     defaults_list: Vec<String>,
+    folder_files: &'a [String],
+    folder_index: FolderIndex<'a>,
 }
 
 fn replace_moment(target: &mut Hitsounds, moment: MomentId, samples: impl IntoIterator<Item = SampleIdentity>) {

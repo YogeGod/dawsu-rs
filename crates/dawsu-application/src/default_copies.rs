@@ -178,7 +178,7 @@ fn file_name(mix: &StagedMix) -> String {
 }
 
 /// A marked file Export would write (files already on disk with the same bytes are not written).
-fn is_held(mix: &StagedMix) -> bool {
+pub(crate) fn is_held(mix: &StagedMix) -> bool {
     mix.default_copy.is_some() && !mix.is_reused()
 }
 
@@ -968,5 +968,52 @@ mod tests {
         assert_eq!(named[0].time, 1000.0);
         let (_, on_disk, _) = left_out_changes_no_other_file(case);
         assert!(on_disk, "Write the copy writes it");
+    }
+
+    #[test]
+    fn export_packing_keeps_default_hitnormal_separate_from_other_sets_custom_hitnormal() {
+        let (scratch, mut app, _) = mapset_with(
+            "default-copy-hitnormal-pack-guard",
+            "256,192,1000,1,0,1:0:0:100:\n256,192,2000,1,0,2:0:4:100:",
+            &["soft-hitclap3.wav", "soft-hitnormal4.wav", "soft-hitfinish3.wav"],
+            &[],
+        );
+        let target = scratch.path("target.osu");
+        std::fs::write(&target, format!("{}100,100,1000,1,0,0:0:0:0:\n100,100,2000,1,0,0:0:0:0:\n", MAP.replace("DIFF", "Target"))).unwrap();
+        let target = target.canonicalize().unwrap();
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        // 1000 ms: default normal-hitnormal (skin) + custom soft-hitclap3 (IndexesDiffer -> per-role merge).
+        composer.add(1000.0, standard(SampleSet::Soft, Hitsound::Clap, 3), 100, 1.0);
+        // 2000 ms: custom soft-hitnormal4 + custom soft-hitfinish3 (IndexesDiffer -> per-role merge).
+        composer.add(2000.0, standard(SampleSet::Soft, Hitsound::Finish, 3), 100, 1.0);
+
+        let id = preview_with(&mut app, options(&target));
+        let copies = app.export_status().preview.unwrap().default_copies.clone();
+        assert_eq!(copies.len(), 1, "only 1000 ms default normal-hitnormal should be offered: {copies:?}");
+        assert!(copies[0].file_name.starts_with("normal-hitnormal"), "{copies:?}");
+
+        // Export leaving default copies out (hold_back strips 1000 ms normal-hitnormal).
+        let _written = export(&mut app, id, &scratch);
+        let folder_files: Vec<String> =
+            std::fs::read_dir(target.parent().unwrap()).unwrap().filter_map(|e| e.ok()).filter_map(|e| e.file_name().into_string().ok()).collect();
+        let exported = dawsu_osu_format::OsuFile::read(std::fs::read(&target).unwrap()).file;
+        let Decompiled::Done(hits) = decompile(&exported, &folder_files, &|| false, &mut |_, _| {}) else {
+            panic!("exported target failed to decompile");
+        };
+        let m1000 = hits.moments().iter().find(|m| (m.time().ms() - 1000.0).abs() <= 1.0).unwrap();
+        let m2000 = hits.moments().iter().find(|m| (m.time().ms() - 2000.0).abs() <= 1.0).unwrap();
+        let norm1 = m1000.hits().find(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap();
+        let norm2 = m2000.hits().find(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).unwrap();
+        let idx1 = match norm1 {
+            SampleIdentity::Standard { index, .. } => index.get(),
+            _ => unreachable!(),
+        };
+        let idx2 = match norm2 {
+            SampleIdentity::Standard { index, .. } => index.get(),
+            _ => unreachable!(),
+        };
+        assert_ne!(idx1, idx2, "1000 ms and 2000 ms must use separate custom indexes so leaving out normal-hitnormal never exposes soft-hitnormal");
+        assert!(matches!(hits.lane(norm1).unwrap().source, LaneSource::Skin), "1000 ms hitnormal must fall back to skin, got {:?}", hits.lane(norm1));
+        assert!(matches!(hits.lane(norm2).unwrap().source, LaneSource::File(_)), "2000 ms hitnormal must play custom file, got {:?}", hits.lane(norm2));
     }
 }

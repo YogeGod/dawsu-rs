@@ -5,26 +5,47 @@
 
 use crate::chrome;
 use dawsu_application::{Application, view::SceneSnapshot};
-use eframe::egui::{self, CornerRadius, RichText, Sense, vec2};
+use eframe::egui::{self, CornerRadius, Sense, vec2};
 
-/// The ◆ dawsu! mark: an accent diamond (16 px box) and the name in 18 px semibold.
-pub fn brand(ui: &mut egui::Ui) {
-    ui.scope(brand_inner);
+/// The dawsu! brand button (`icon.png` + name in 18 px semibold): acts as a Home / Start Screen
+/// button whenever `can_go_home` is true (leaving any open map edits intact).
+pub fn brand(ui: &mut egui::Ui, can_go_home: bool) -> bool {
+    ui.scope(|ui| brand_inner(ui, can_go_home)).inner
 }
 
-fn brand_inner(ui: &mut egui::Ui) {
+fn brand_inner(ui: &mut egui::Ui, can_go_home: bool) -> bool {
     let p = crate::theme::palette();
-    ui.spacing_mut().item_spacing.x = 0.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::hover());
-    let c = rect.center();
-    let r = 8.0;
-    ui.painter().add(egui::Shape::convex_polygon(
-        vec![egui::pos2(c.x, c.y - r), egui::pos2(c.x + r, c.y), egui::pos2(c.x, c.y + r), egui::pos2(c.x - r, c.y)],
-        p.accent,
-        egui::Stroke::NONE,
-    ));
-    ui.add_space(6.0);
-    ui.label(RichText::new("dawsu!").size(18.0).family(crate::theme::semi_family()).color(p.text));
+    let font = crate::theme::semibold(18.0);
+    let galley = ui.painter().layout_no_wrap("dawsu!".into(), font, p.text);
+    let icon_side = 20.0;
+    let pad_x = 6.0;
+    let gap = 6.0;
+    let width = pad_x + icon_side + gap + galley.size().x + pad_x;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), if can_go_home { Sense::click() } else { Sense::hover() });
+    let painter = ui.painter();
+    if can_go_home && response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(6), p.hover);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + pad_x, rect.center().y - icon_side * 0.5), vec2(icon_side, icon_side));
+    if let Some(tex) = chrome::app_icon(ui.ctx()) {
+        painter.image(tex.id(), icon_rect, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+    } else {
+        let c = icon_rect.center();
+        let r = 8.0;
+        painter.add(egui::Shape::convex_polygon(
+            vec![egui::pos2(c.x, c.y - r), egui::pos2(c.x + r, c.y), egui::pos2(c.x, c.y + r), egui::pos2(c.x - r, c.y)],
+            p.accent,
+            egui::Stroke::NONE,
+        ));
+    }
+    painter.galley(egui::pos2(icon_rect.right() + gap, rect.center().y - galley.size().y * 0.5), galley, p.text);
+    if can_go_home {
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Home — Start screen"));
+        response.on_hover_text("Start screen — your open map stays loaded").clicked()
+    } else {
+        false
+    }
 }
 
 /// The map chip: the song title and the difficulty in a pill, on black; a click lists the mapset's

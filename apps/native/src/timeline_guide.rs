@@ -228,7 +228,9 @@ mod tests {
         assert!(
             matches!(
                 harness.state().app.guide_choice(),
-                GuideChoice::File(p) if dawsu_foundation::display_path(p).eq_ignore_ascii_case(&dawsu_foundation::display_path(&hard))
+                GuideChoice::File(p)
+                    if fs::canonicalize(p).ok().zip(fs::canonicalize(&hard).ok()).is_some_and(|(a, b)| a == b)
+                        || dawsu_foundation::display_path(p).eq_ignore_ascii_case(&dawsu_foundation::display_path(&hard))
             ),
             "expected File({hard:?}), got {:?}",
             harness.state().app.guide_choice()

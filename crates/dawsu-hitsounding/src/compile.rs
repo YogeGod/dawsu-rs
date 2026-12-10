@@ -19,7 +19,7 @@ use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody, set_name};
 use crate::rules::{self, Answer, ObjectAnswer, saved_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SongTime, Sound};
 use dawsu_osu_format::number::try_parse_int;
-use dawsu_osu_format::{HitObject, HitSample, LineId, ObjectKind, OsuFile, SliderFields};
+use dawsu_osu_format::{FolderIndex, HitObject, HitSample, LineId, ObjectKind, OsuFile, SliderFields};
 use std::collections::{BTreeMap, HashMap};
 
 /// How compile places a moment (Responsibility 9a).
@@ -111,7 +111,7 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
             lookups.extend(s.node_lookup_times.iter().map(|t| (*t, a.line)));
         }
     }
-    let ctx = Context { offset: offset_for(file.format_version()), placement, lookups };
+    let ctx = Context { offset: offset_for(file.format_version()), placement, lookups, hitsounds, folder: FolderIndex::new(&hitsounds.folder_files) };
     let mut cp = ControlPoints::from_file(&out);
 
     let total = groups.len();
@@ -159,22 +159,24 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
     Compiled::Done { file: out, problems }
 }
 
-struct Context {
+struct Context<'a> {
     offset: f64,
     placement: Placement,
     lookups: Vec<(f64, LineId)>,
+    hitsounds: &'a Hitsounds,
+    folder: FolderIndex<'a>,
 }
 
 /// What the hits at a moment ask for, when they fit the native combination (Responsibility 10).
-struct Native {
-    slot: Slot,
-    additions: i32,
-    addition_set: Option<SampleSet>,
-    index: Option<u32>,
-    volume: i32,
+pub(crate) struct Native {
+    pub(crate) slot: Slot,
+    pub(crate) additions: i32,
+    pub(crate) addition_set: Option<SampleSet>,
+    pub(crate) index: Option<u32>,
+    pub(crate) volume: i32,
 }
 
-enum Slot {
+pub(crate) enum Slot {
     Normal(SampleSet),
     File(String),
 }
@@ -433,6 +435,8 @@ struct Green {
     volume: i32,
     /// How long after the line the restoring line comes.
     restore_after: f64,
+    /// Slider body lookup when this green line covers head + body together.
+    body_lookup: Option<f64>,
     /// This object's own lookups that are meant to read the line.
     readers: Vec<f64>,
 }
@@ -440,17 +444,17 @@ struct Green {
 impl Green {
     /// For one part: the line at its lookup minus 5 ms, restored 6 ms later (ADR 0042 points 2-3).
     fn part(lookup: f64, index: i32, volume: i32) -> Green {
-        Green { lookup, index, volume, restore_after: WINDOW, readers: vec![lookup] }
+        Green { lookup, index, volume, restore_after: WINDOW, body_lookup: None, readers: vec![lookup] }
     }
 
     /// For a slider's head and body together: the line at the head's lookup minus 5 ms, restored
     /// 7 ms later, just after the body's lookup (ADR 0042 point 6).
     fn head_and_body(head_lookup: f64, body_lookup: f64, index: i32, volume: i32) -> Green {
-        Green { lookup: head_lookup, index, volume, restore_after: WINDOW + 1.0, readers: vec![head_lookup, body_lookup] }
+        Green { lookup: head_lookup, index, volume, restore_after: WINDOW + 1.0, body_lookup: Some(body_lookup), readers: vec![head_lookup, body_lookup] }
     }
 }
 
-impl Context {
+impl Context<'_> {
     fn needs_green(&self) -> Result<(), ProblemKind> {
         match self.placement {
             Placement::GreenLines => Ok(()),
@@ -469,14 +473,14 @@ impl Context {
         problems: &mut Vec<SaveProblem>,
     ) -> Result<bool, ()> {
         let problem = |problems: &mut Vec<SaveProblem>, kind| problems.push(SaveProblem { time: m.time(), place: m.place(), kind });
-        let want = match native(m) {
+        let point = Point(cp.sample_point_at(answer.lookup_time));
+        let want = match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, point.index(), m, native(m)) {
             Ok(w) => w,
             Err(kind) => {
                 problem(problems, kind);
                 return Ok(false);
             }
         };
-        let point = Point(cp.sample_point_at(answer.lookup_time));
         let raw = obj.hit_sample();
         let (n_raw, a_raw, i_raw, v_raw) = raw.map_or((0, 0, 0, 0), |h| (h.normal_set, h.addition_set, h.index, h.volume));
         let file_raw = raw.and_then(|h| h.filename.clone()).unwrap_or_default();
@@ -579,11 +583,11 @@ impl Context {
         if let Some(b) = body.filter(|b| b.volume_changed()) {
             let volume = saved_volume(b.volume());
             let head_point = Point(cp.sample_point_at(head_lookup));
+            let (entry_index, entry_volume) = entries[0].map_or((0, 0), |h| (h.index, h.volume));
             let head_ok = match head_moment {
-                None => true,
-                Some(hm) => match native(hm) {
+                None => entry_volume == 0 && head_point.volume() == volume,
+                Some(hm) => match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, head_point.index(), hm, native(hm)) {
                     Ok(Native { slot: Slot::Normal(_), volume: v, index, .. }) => {
-                        let (entry_index, entry_volume) = entries[0].map_or((0, 0), |h| (h.index, h.volume));
                         let eff_index = if entry_index > 0 { entry_index } else { head_point.index() };
                         v == volume && entry_volume == 0 && index.unwrap_or(0) as i32 == eff_index
                     }
@@ -613,7 +617,9 @@ impl Context {
                 problem(problems, kind.clone());
                 continue;
             }
-            let want = match native(m) {
+            let lookup = s.node_lookup_times[node];
+            let point = Point(cp.sample_point_at(lookup));
+            let want = match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, point.index(), m, native(m)) {
                 Ok(Native { slot: Slot::File(_), .. }) => {
                     problem(problems, mix_plan(m));
                     continue;
@@ -625,8 +631,6 @@ impl Context {
                 }
             };
             let Slot::Normal(set) = want.slot else { continue };
-            let lookup = s.node_lookup_times[node];
-            let point = Point(cp.sample_point_at(lookup));
             // The head's volume and index were placed with the body's green line.
             let placed_with_body = node == 0 && body_volume_placed;
             let node = file_node(node);
@@ -724,6 +728,7 @@ impl Context {
     /// place and the lookup would override it, so the green line goes 1 ms after the mapper's line
     /// instead, while that is still at or before the lookup (ADR 0042 point 2 as amended).
     fn place_green(&self, trial: &mut OsuFile, cp: &ControlPoints, own: LineId, g: &Green) -> Result<(), ProblemKind> {
+        const EPS: f64 = 1e-6;
         let mut at = g.lookup - CONTROL_POINT_LENIENCY;
         let restore_at = at + g.restore_after;
         let lines = trial.timing_points();
@@ -733,47 +738,56 @@ impl Context {
                 return Err(ProblemKind::LookupWindowTaken);
             }
         }
-        if lines.iter().any(|t| {
+        let (mut has_restore, mut has_body_green) = (false, false);
+        for t in &lines {
             let time = t.time() + self.offset;
-            time > at && time <= restore_at
-        }) {
-            return Err(ProblemKind::LookupWindowTaken);
+            if time <= at || time > restore_at + EPS {
+                continue;
+            }
+            if (time - restore_at).abs() <= EPS {
+                has_restore = true;
+            } else if g.body_lookup.is_some_and(|bl| !t.uninherited() && (time - bl).abs() <= EPS) {
+                has_body_green = true;
+            } else {
+                return Err(ProblemKind::LookupWindowTaken);
+            }
         }
-        // Any other lookup before the restoring line would read the new values, including another
-        // part of the same object (a short slider's head, body or next node); one exactly at the
-        // restoring line reads that line.
         let other = |t: f64, line: LineId| !(line == own && g.readers.contains(&t));
         if self.lookups.iter().any(|(t, line)| other(*t, *line) && *t >= at && *t < restore_at) {
             return Err(ProblemKind::LookupWindowTaken);
         }
-        // Parts before the first timing line read the first one (SamplePointAt), so a line at or
-        // before it would reach them too.
         let first = lines.iter().map(|t| t.time() + self.offset).fold(f64::INFINITY, f64::min);
         if at <= first && self.lookups.iter().any(|(t, line)| other(*t, *line) && *t < at) {
             return Err(ProblemKind::LookupWindowTaken);
         }
         let before = Point(cp.sample_point_at(g.lookup));
-        if before.index() == g.index && before.volume() == g.volume {
+        let head_write = before.index() != g.index || before.volume() != g.volume;
+        let before_body = has_body_green.then(|| Point(cp.sample_point_at(g.body_lookup.unwrap())));
+        let body_write = before_body.as_ref().is_some_and(|b| b.volume() != g.volume);
+        if !head_write && !body_write {
             return Ok(());
         }
-        let after = Point(cp.sample_point_at(restore_at));
+        let after = (!has_restore).then(|| Point(cp.sample_point_at(restore_at)));
         let text = |time: f64, point: &Point, index: i32, volume: i32| -> String {
             let (meter, effects) = meter_and_effects(trial, self.offset, time);
             format!(
-                "{},{},{},{},{},{},0,{}",
+                "{},{},{meter},{},{index},{volume},0,{effects}",
                 time_text(time - self.offset),
                 beat_length_text(trial, self.offset, time),
-                meter,
-                point.bank_number(),
-                index,
-                volume,
-                effects
+                point.bank_number()
             )
         };
-        let ours = text(at, &before, g.index, g.volume);
-        let restore = text(restore_at, &after, after.index(), after.volume());
-        trial.insert_green_line(&ours);
-        trial.insert_green_line(&restore);
+        let to_insert: Vec<String> = [
+            head_write.then(|| text(at, &before, g.index, g.volume)),
+            before_body.as_ref().filter(|b| b.volume() != g.volume).map(|b| text(g.body_lookup.unwrap(), b, b.index(), g.volume)),
+            after.as_ref().map(|a| text(restore_at, a, a.index(), a.volume())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        for line in to_insert {
+            trial.insert_green_line(&line);
+        }
         Ok(())
     }
 }

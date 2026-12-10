@@ -6,6 +6,37 @@
 
 Nothing yet.
 
+## 2.0.0-beta.2 (2026-12-10)
+
+### Added
+- **Sample Editor (Phase 2 — Pitch, Tone & Dynamics):** Added **Pitch & Tone** and **Dynamics** tabs inside the built-in Sample Editor with independent pitch transpose (`-24..+24` semitones + cents), pitch-preserving length/time stretch (`0.25x..4.0x`) with short-sample latency padding, 12 dB/oct Butterworth High-Pass and Low-Pass filters, 3-band EQ (Low Shelf, sweepable Mid Peak, High Shelf), dual-envelope Transient Punch shaper (Attack / Sustain), and a single-band Compressor with a live Gain Reduction meter and health-strip GR badge.
+- **Sample Editor (Phase 3 — Two-Sample Layering):** Added a **Layer B** tab to blend a second audio file (from disk or any existing map lane) with automatic sample-rate matching, `-100..+100 ms` timing offset, gain, polarity invert (`Ø`), independent Layer A / Layer B Mute and Solo, and a live aligned Layer B waveform overlay.
+
+### Fixed
+- **Save default-skin fallback & custom-index packing (#262):** Direct Save now skips writing redundant copies of unchanged default skin sounds matching their slot at full volume (unless shadowed by a bare mapset sample), preserves necessary cross-set default sounds instead of silently dropping them, and safely packs compatible per-role mix files onto shared custom indexes while protecting single-hitnormal-set and skin-fallback rules.
+- **Re-saving slider nodes & index-0 circles over existing green lines (#132):** Re-editing a slider head/tail, index-0 circle, or slider body volume over an existing `+6 ms` restoring timing line now succeeds cleanly without triggering false overlap errors or altering existing timing lines, while preserving slider body custom indexes and showing plain-English save messages.
+- **Live `.osu` reload lane selection sync (#146):** Reloading an externally edited `.osu` file now prunes vanished lanes from the lane selection and keeps the `Selected lanes` volume scope synchronized (shrinking to surviving lanes or resetting to `Selected hits` when none survive), and collapses uniform per-hit volume overrides when clamping to the 5% floor.
+- **Volume Line snapping on unsnapped objects:** Clicking or dragging in the Volume Line now snaps to nearby unsnapped objects before falling back to the beat grid, fixes fractional-millisecond `Step` evaluation, and keeps slider body volumes in lockstep with slider heads so Save places the green line directly on the unsnapped object.
+- **0 ms audio sync & osu! BASS MP3/Ogg parity:** Removed the legacy `-22 ms` default song offset (now `0 ms`), fixed Symphonia's mid-stream Ogg Vorbis packet trimming so Ogg songs never drift ahead of beatmaps, verified LAME/non-LAME MP3 and Ogg Vorbis start frames against osu!'s BASS decoder, and added live `cpal` output-timestamp playhead latency tracking (`<= 250 ms`) for macOS, Linux, and `cpal` fallback streams.
+
+## 2.0.0-beta.1 (2026-12-09)
+
+### Added
+- **Multi-platform CI & release packaging (Windows, macOS, Linux):** Multi-platform verification matrix (`checks.yml`) and release automation (`release.yml`) with `tools/package-macos.sh` (`arm64` & `x64` `.app` bundles), `tools/package-linux.sh` (`x64` desktop bundle), pure-Rust Windows `.ico` resource embedding (`apps/native/build.rs`), and the updated musical-note `dawsu!` app icon across OS icons and desktop Chrome. *(Third-party VST3 plugin hosting remains Windows-only for now; macOS/Linux run built-in synth, SoundFonts, samples, and core beatmap workflows.)*
+- **Keysounds Cubase Key Editor workflow:** Sustained held typing notes and growing Tap Recording bars during playback, Scissor split tool on `2` (`Alt`-click repeated cuts) + Pencil draw tool on `3`, Cubase keybinds & mouse gestures, 1024 px ribbon instrument well with `Alt+K` 1-octave scale piano, Shared Base status bar in Keysounds, and **Export to Hitsounds** singular `.wav` staging.
+- **Volume Controller `Per-note | Line` toggle:** Draw continuous green-line volume curves across the Hitsounds/Drums timeline velocity lane alongside per-hit editing.
+- **Palette C mode tabs & clickable Home logo:** Flat Coral/Amber/Teal mode highlights (`Hitsounds`, `Drums`, `Keysounds`) with a compact inline Kit trigger inside the `Drums` pill, plus clickable top-left musical-note `dawsu!` button returning to the Start screen without dropping unsaved edits.
+- **Playhead hit lighting & Type-to-Filter dropdowns:** Smooth playback highlight pulses on timeline diamonds and piano-roll notes (honoring **Reduce motion**), and zero-click type-to-filter + prefix-first sorting across Mixer **Add effect**, Drum/Keysounds VST3 pickers, SoundFont/Drum presets, Add Lane samples, and Map Preview skins.
+- **Multi-lane drag-to-reorder:** Select multiple lanes with `Ctrl`/`Shift` and drag any selected header to move the entire group together across Hitsounds (in one undo step) and Drums views.
+- **Multi-file selection across menus and file pickers:** `Ctrl`/`Shift` multi-select in the Media Browser with batch `+ Import (N)` and multi-sample drag-and-drop, multi-select checkboxes + multi-file `Browse files…` in **Add lane**, multi-select in **Place sound set**, and multi-file OS pickers for `.osz` import, sound sets, sample replacement, Keysounds MIDI import, and mania hitsound import.
+- **Default Hitsounding mode (Windows, macOS, Linux):** Toggle **Default** in the top bar or **Edit › Default hitsounding** to keep Hitsounds and Drums edits strictly within osu!'s 12 built-in skin sounds with automatic smart-swapping (zero custom sample mixes), unified per-beat volumes, automatic **Volume Line** mode (restored when turned off), and automatic **Default osu! kit** sync in the Drums tab.
+- **Direct Slider Body, Whistle & Tick editing:** Subtle tick dots along zoomed-in sliders on the Song objects bar, right-click any slider span for an instant floating popover (Normal/Soft/Drum slide & tick set, instant Slide whistle switch + Auto/Normal/Soft/Drum set, drag-release body volume slider, and instant Slide/Tick/Whistle audition), mirrored with the same instant controls in **Inspector › Selection › Slider body sounds**.
+- **Colorable & smoothly moveable sample-set folders:** Tint Normal, Soft, and Drum folder headers via `Alt`/`Option`-click or right-click menu (`Folder color…`, `Color all lanes in folder…`, `Reset folder color`) with non-dirty undo/redo and session persistence, plus smooth drag-to-reorder past tall expanded folders and right-click `Move up`/`Move down`.
+
+### Fixed
+- **Default-hitsounds Save export:** Preserved inherited moment volumes across reopen and filtered default soundbank copies on Save so saving difficulties that use only osu! default hitsounds writes zero extra `.wav` files.
+- **Windows CI runner short-path comparison:** Normalized canonical paths in `timeline_guide` tests so automated Windows release builds pass cleanly on `RUNNER~1` runners.
+
 ## 1.8.0-alpha.2 (2026-12-09)
 
 ### Added

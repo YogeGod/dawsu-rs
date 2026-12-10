@@ -23,6 +23,7 @@ pub struct PreviewFooterState<'a> {
     pub auto_play: bool,
     pub similar_active: bool,
     pub has_selection: bool,
+    pub selected_count: usize,
     pub selected_is_flac: bool,
     pub can_select: bool,
     pub select_tooltip: &'a str,
@@ -189,9 +190,10 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let import_fill = if footer.can_import { p.accent } else { p.control };
                     let import_ink = if footer.can_import { p.accent_ink } else { p.disabled };
+                    let import_label = if footer.selected_count > 1 { format!("+ Import ({})", footer.selected_count) } else { "+ Import".to_string() };
                     let mut import_btn = ui.add_enabled(
                         footer.can_import,
-                        egui::Button::new(RichText::new("+ Import").size(11.0).color(import_ink))
+                        egui::Button::new(RichText::new(import_label).size(11.0).color(import_ink))
                             .fill(import_fill)
                             .stroke(Stroke::NONE)
                             .corner_radius(CornerRadius::same(4))

@@ -5,7 +5,7 @@
 //! - Reliable Browser `SampleDrag` hover highlight and drop commit across both lane headers and grid.
 //! - Vertical lane-header drag-to-reorder with a Cyan drop-insertion line.
 
-use crate::browser::SampleDrag;
+use crate::browser::{SampleDrag, SampleDragBatch};
 use crate::lanes::HeaderRow;
 use crate::timeline::{Action, Lanes};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke};
@@ -159,20 +159,58 @@ pub fn paint_os_audio_hover(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lane
     }
 }
 
-/// Handles Browser `SampleDrag` hover highlight and drop release across BOTH lane headers and grid.
-/// Uses `DragAndDrop::take_payload` directly so child header widgets (`lane-name`, `mute_solo`)
-/// never steal hover and swallow the release.
+/// Handles Browser `SampleDrag` and `SampleDragBatch` hover highlight and drop release across
+/// BOTH lane headers and grid. Uses `DragAndDrop::take_payload` directly so child header widgets
+/// (`lane-name`, `mute_solo`) never steal hover and swallow the release.
 pub fn handle_browser_sample_drop(ui: &egui::Ui, geom: &LaneDropGeometry, lanes: &Lanes, actions: &mut Vec<Action>) {
-    let Some(payload) = egui::DragAndDrop::payload::<SampleDrag>(ui.ctx()) else {
-        return;
-    };
     let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos())) else {
         return;
     };
-    if !geom.outer.contains(pos) && !(payload.library && geom.timeline.contains(pos)) {
+    if ui.ctx().layer_id_at(pos).is_some_and(|layer| layer.order != egui::Order::Background) {
         return;
     }
-    if ui.ctx().layer_id_at(pos).is_some_and(|layer| layer.order != egui::Order::Background) {
+    if let Some(batch) = egui::DragAndDrop::payload::<SampleDragBatch>(ui.ctx()) {
+        if batch.items.is_empty() {
+            return;
+        }
+        if !geom.outer.contains(pos) && !geom.timeline.contains(pos) {
+            return;
+        }
+        let Some(target) = hit_test_lane_drop(geom, lanes, pos, true) else {
+            return;
+        };
+        let p = crate::theme::palette();
+        let count = batch.items.len();
+        match target {
+            DropTarget::ReplaceRow { lane_idx, scene_row, band } => {
+                let label = if count > 1 {
+                    format!("Replace {} (+{} new lanes)", lanes.rows[lane_idx].name, count - 1)
+                } else {
+                    format!("Replace {}", lanes.rows[lane_idx].name)
+                };
+                paint_drop_band(ui, band, &label, p.accent);
+                if ui.input(|i| i.pointer.primary_released())
+                    && let Some(batch) = egui::DragAndDrop::take_payload::<SampleDragBatch>(ui.ctx())
+                {
+                    actions.push(Action::DropSamples { replace_row: Some(scene_row), drags: batch.items.clone() });
+                }
+            }
+            DropTarget::ReplaceDrumRow { .. } => {}
+            DropTarget::AddNewLane { band } => {
+                paint_drop_band(ui, band, &format!("+ Add {count} new lanes"), p.accent);
+                if ui.input(|i| i.pointer.primary_released())
+                    && let Some(batch) = egui::DragAndDrop::take_payload::<SampleDragBatch>(ui.ctx())
+                {
+                    actions.push(Action::DropSamples { replace_row: None, drags: batch.items.clone() });
+                }
+            }
+        }
+        return;
+    }
+    let Some(payload) = egui::DragAndDrop::payload::<SampleDrag>(ui.ctx()) else {
+        return;
+    };
+    if !geom.outer.contains(pos) && !(payload.library && geom.timeline.contains(pos)) {
         return;
     }
     let Some(target) = hit_test_lane_drop(geom, lanes, pos, payload.library) else {
@@ -200,11 +238,12 @@ pub fn handle_browser_sample_drop(ui: &egui::Ui, geom: &LaneDropGeometry, lanes:
     }
 }
 
-/// Active vertical drag-to-reorder gesture on a timeline lane header.
+/// Active vertical drag-to-reorder gesture on one or more selected timeline lane headers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaneReorderDrag {
     pub lane_idx: usize,
-    pub colour_key: String,
+    pub moving_lanes: Vec<usize>,
+    pub moving_keys: Vec<String>,
     pub group: Option<&'static str>,
     pub origin_y: f32,
     pub dragging: bool,
@@ -246,10 +285,11 @@ fn resolve_reorder_target(drag: &LaneReorderDrag, geom: &LaneDropGeometry, lanes
             units.push(SiblingUnit { lane_idx: i, colour_key: row.colour_key.clone(), top_y: top, bottom_y: bottom });
         }
     }
-    let src_pos = units.iter().position(|u| u.lane_idx == drag.lane_idx)?;
-    if units.len() < 2 {
+    let moving_unit_positions: Vec<usize> = (0..units.len()).filter(|&idx| drag.moving_lanes.contains(&units[idx].lane_idx)).collect();
+    if moving_unit_positions.is_empty() || moving_unit_positions.len() == units.len() {
         return None;
     }
+    let remaining: Vec<usize> = (0..units.len()).filter(|idx| !moving_unit_positions.contains(idx)).collect();
     let mut ins = units.len();
     for (idx, u) in units.iter().enumerate() {
         if pointer_y < (u.top_y + u.bottom_y) * 0.5 {
@@ -257,15 +297,18 @@ fn resolve_reorder_target(drag: &LaneReorderDrag, geom: &LaneDropGeometry, lanes
             break;
         }
     }
-    if ins == src_pos || ins == src_pos + 1 {
+    let rem_pos = (0..ins).filter(|idx| !moving_unit_positions.contains(idx)).count();
+    let mut cand = Vec::with_capacity(units.len());
+    cand.extend_from_slice(&remaining[..rem_pos]);
+    cand.extend_from_slice(&moving_unit_positions);
+    cand.extend_from_slice(&remaining[rem_pos..]);
+    if cand.iter().enumerate().all(|(a, &b)| a == b) {
         return None;
     }
-    if ins < units.len() {
-        Some(ReorderTarget { target_key: units[ins].colour_key.clone(), after: false, line_y: units[ins].top_y })
-    } else {
-        let last = units.last()?;
-        Some(ReorderTarget { target_key: last.colour_key.clone(), after: true, line_y: last.bottom_y })
-    }
+    let (target_key, after) =
+        if rem_pos < remaining.len() { (units[remaining[rem_pos]].colour_key.clone(), false) } else { (units[*remaining.last()?].colour_key.clone(), true) };
+    let line_y = if ins < units.len() { units[ins].top_y } else { units.last()?.bottom_y };
+    Some(ReorderTarget { target_key, after, line_y })
 }
 
 /// Returns whether `x` lies in a movable lane header's drag zone (left number/icon strip or
@@ -298,7 +341,7 @@ pub fn in_lane_reorder_zone_with_merge(geom: &LaneDropGeometry, row: &crate::tim
 
 /// Starts, updates, paints, and commits vertical lane-header drag-to-reorder.
 /// Returns `true` when an active reorder drag owns the pointer this frame.
-#[expect(clippy::too_many_arguments, reason = "reorder gesture inputs plus optional merge pill exclusion")]
+#[expect(clippy::too_many_arguments, reason = "reorder gesture inputs plus selection and optional merge pill exclusion")]
 pub fn handle_lane_reorder(
     ui: &egui::Ui,
     geom: &LaneDropGeometry,
@@ -306,6 +349,7 @@ pub fn handle_lane_reorder(
     drag_state: &mut Option<LaneReorderDrag>,
     enabled: bool,
     drums: bool,
+    selected_rows: &[usize],
     merge_overlay: Option<&crate::timeline_merges::SetMergeOverlay>,
     actions: &mut Vec<Action>,
 ) -> bool {
@@ -352,8 +396,31 @@ pub fn handle_lane_reorder(
                 let row = &lanes.rows[lane_idx];
                 let merge_badge = merge_overlay.and_then(|ov| ov.header_badge_span(geom.outer.left(), geom.time_left, row));
                 if in_lane_reorder_zone_with_merge(geom, row, p.x, merge_badge) {
-                    *drag_state =
-                        Some(LaneReorderDrag { lane_idx, colour_key: row.colour_key.clone(), group: row.group, origin_y: p.y, dragging: false, target: None });
+                    let in_selection = row.members.iter().any(|r| selected_rows.contains(r));
+                    let mut moving_lanes: Vec<usize> = if in_selection {
+                        lanes
+                            .header
+                            .iter()
+                            .filter_map(|h| match *h {
+                                HeaderRow::Lane(i) => Some(i),
+                                _ => None,
+                            })
+                            .filter(|&i| {
+                                let candidate = &lanes.rows[i];
+                                !candidate.layer
+                                    && !candidate.colour_key.is_empty()
+                                    && (drums || candidate.group == row.group)
+                                    && candidate.members.iter().any(|r| selected_rows.contains(r))
+                            })
+                            .collect()
+                    } else {
+                        vec![lane_idx]
+                    };
+                    if !moving_lanes.contains(&lane_idx) {
+                        moving_lanes.push(lane_idx);
+                    }
+                    let moving_keys = moving_lanes.iter().map(|&i| lanes.rows[i].colour_key.clone()).collect();
+                    *drag_state = Some(LaneReorderDrag { lane_idx, moving_lanes, moving_keys, group: row.group, origin_y: p.y, dragging: false, target: None });
                 }
             }
         }
@@ -387,10 +454,22 @@ pub fn handle_lane_reorder(
         ui.ctx().set_cursor_icon(if other_folder { egui::CursorIcon::NotAllowed } else { egui::CursorIcon::Grabbing });
         let accent = crate::theme::palette().accent;
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("lane-reorder-line")));
-        if let Some(slot) = lanes.header.iter().position(|h| matches!(h, HeaderRow::Lane(i) if *i == drag.lane_idx)) {
-            let top = geom.rows_top + slot as f32 * geom.row_h;
-            let src = Rect::from_min_max(Pos2::new(geom.outer.left(), top), Pos2::new(geom.time_left, top + geom.row_h)).intersect(geom.outer);
-            painter.rect_stroke(src, 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+        for &moving_idx in &drag.moving_lanes {
+            if let Some(slot) = lanes.header.iter().position(|h| matches!(h, HeaderRow::Lane(i) if *i == moving_idx)) {
+                let top = geom.rows_top + slot as f32 * geom.row_h;
+                let src = Rect::from_min_max(Pos2::new(geom.outer.left(), top), Pos2::new(geom.time_left, top + geom.row_h)).intersect(geom.outer);
+                painter.rect_stroke(src, 0.0, Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+            }
+        }
+        if drag.moving_lanes.len() > 1
+            && let Some(p) = pos
+        {
+            let pal = crate::theme::palette();
+            let tip = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("lane-reorder-count")));
+            let galley = tip.layout_no_wrap(format!("Moving {} lanes", drag.moving_lanes.len()), egui::FontId::proportional(11.5), pal.text);
+            let chip = Rect::from_min_size(p + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
+            tip.rect(chip, 4.0, pal.chrome, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+            tip.galley(chip.min + egui::vec2(7.0, 4.0), galley, pal.text);
         }
         if let Some(target) = &drag.target {
             let y = target.line_y.clamp(geom.outer.top() + 1.0, geom.outer.bottom() - 1.0);
@@ -408,14 +487,13 @@ pub fn handle_lane_reorder(
         if finished.dragging
             && let Some(target) = finished.target
         {
-            actions.push(Action::ReorderLanes { moving_key: finished.colour_key, target_key: target.target_key, after: target.after });
+            actions.push(Action::ReorderLanes { moving_keys: finished.moving_keys, target_key: target.target_key, after: target.after });
         }
     }
     is_dragging
 }
 
-/// Commits a lane reorder (from menu Move Up/Down or header drag-to-reorder) via
-/// `Application::reorder_lanes` as one undo step.
+/// Commits a single-lane reorder (from menu Move Up/Down) via `Application::reorder_lanes`.
 pub fn commit_lane_reorder(
     app: &mut dawsu_application::Application,
     scene: Option<&dawsu_application::view::SceneSnapshot>,
@@ -423,36 +501,90 @@ pub fn commit_lane_reorder(
     target_key: &str,
     after: bool,
 ) {
+    commit_lanes_reorder(app, scene, &[moving_key.to_string()], target_key, after);
+}
+
+/// Commits a single- or multi-lane reorder via `Application::reorder_lanes` as one undo step.
+pub fn commit_lanes_reorder(
+    app: &mut dawsu_application::Application,
+    scene: Option<&dawsu_application::view::SceneSnapshot>,
+    moving_keys: &[String],
+    target_key: &str,
+    after: bool,
+) {
     let Some(scene) = scene else { return };
     let base: Vec<usize> = if scene.lane_order.is_empty() { (0..scene.lanes.len()).collect() } else { scene.lane_order.clone() };
     let saved: Vec<String> = crate::timeline::saved_order(scene, base).into_iter().filter_map(|r| scene.lanes.get(r).map(|l| l.colour_key.clone())).collect();
     let old = app.document().and_then(|d| d.lane_layout()).map(|l| l.lane_order.clone()).unwrap_or_default();
-    if let Some(order) = crate::lane_menu::move_order(&saved, &old, moving_key, target_key, if after { 1 } else { -1 })
+    if let Some(order) = crate::lane_menu::move_group_order(&saved, &old, moving_keys, target_key, if after { 1 } else { -1 })
         && let Err(error) = app.reorder_lanes(order)
     {
         app.set_error(Some(error));
     }
 }
 
-/// The drum map `MoveRow` for a header drag in Drums: the moving and target rows found by their
-/// primary lane's colour key, `to` counted after the moving row is taken out (PL-FINDING-1).
-pub fn drum_row_move(
+/// Sequence of drum map `MoveRow` operations for dragging one or more selected rows in Drums view.
+pub fn drum_rows_moves(
     drums: &[dawsu_application::drum_view::DrumRowSnapshot],
     scene: &dawsu_application::view::SceneSnapshot,
-    moving_key: &str,
+    moving_keys: &[String],
     target_key: &str,
     after: bool,
-) -> Option<(usize, usize)> {
-    let index_of = |key: &str| drums.iter().find(|d| d.row.and_then(|r| scene.lanes.get(r)).is_some_and(|l| l.colour_key == key))?.drum_row_index;
-    let (from, target) = (index_of(moving_key)?, index_of(target_key)?);
-    let to = target - usize::from(from < target) + usize::from(after);
-    (to != from).then_some((from, to))
+) -> Vec<(usize, usize)> {
+    let index_of =
+        |key: &str| drums.iter().find(|d| d.row.and_then(|r| scene.lanes.get(r)).is_some_and(|l| l.colour_key == key)).and_then(|d| d.drum_row_index);
+    let Some(target_orig) = index_of(target_key) else {
+        return Vec::new();
+    };
+    let mut moving_orig: Vec<usize> = Vec::new();
+    for key in moving_keys {
+        if let Some(idx) = index_of(key)
+            && idx != target_orig
+            && !moving_orig.contains(&idx)
+        {
+            moving_orig.push(idx);
+        }
+    }
+    let max_idx = drums.iter().filter_map(|d| d.drum_row_index).max().unwrap_or(0).max(target_orig);
+    drum_rows_moves_by_index(max_idx, &moving_orig, target_orig, after)
+}
+
+fn drum_rows_moves_by_index(max_idx: usize, moving_orig: &[usize], target_orig: usize, after: bool) -> Vec<(usize, usize)> {
+    if moving_orig.is_empty() {
+        return Vec::new();
+    }
+    let mut cur: Vec<usize> = (0..=max_idx).collect();
+    let mut moves = Vec::new();
+    if after {
+        for &m in moving_orig.iter().rev() {
+            let Some(from) = cur.iter().position(|&x| x == m) else { continue };
+            let Some(tgt) = cur.iter().position(|&x| x == target_orig) else { continue };
+            let to = tgt - usize::from(from < tgt) + 1;
+            if from != to {
+                let item = cur.remove(from);
+                cur.insert(to, item);
+                moves.push((from, to));
+            }
+        }
+    } else {
+        for &m in moving_orig {
+            let Some(from) = cur.iter().position(|&x| x == m) else { continue };
+            let Some(tgt) = cur.iter().position(|&x| x == target_orig) else { continue };
+            let to = tgt - usize::from(from < tgt);
+            if from != to {
+                let item = cur.remove(from);
+                cur.insert(to, item);
+                moves.push((from, to));
+            }
+        }
+    }
+    moves
 }
 
 /// Surfaces the osu! Ranking Criteria warning for dropped `.mp3` hitsound samples that succeeded
 /// (matching `inspector_track_header::replace_active_lane_sample`). Files listed in `failed_tail`
 /// (from `drop_samples`' `"Not added: ..."` suffix) were rejected and must not warn.
-fn warn_mp3_drops(app: &mut dawsu_application::Application, files: &[PathBuf], failed_tail: &str) {
+pub(crate) fn warn_mp3_drops(app: &mut dawsu_application::Application, files: &[PathBuf], failed_tail: &str) {
     for file in files {
         if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3")) {
             let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
@@ -619,6 +751,7 @@ mod tests {
             header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1)],
             overview: Vec::new(),
             hidden_skin: 0,
+            folder_colours: Default::default(),
         };
         // Non-replaceable row (e.g. slider slide) returns None even with allow_add_new=true.
         assert_eq!(hit_test_lane_drop(&geom, &lanes, Pos2::new(400.0, 220.0), true), None);
@@ -649,6 +782,7 @@ mod tests {
             header: vec![HeaderRow::Lane(0), HeaderRow::Drum { name: "Crash".into(), index: Some(4) }],
             overview: Vec::new(),
             hidden_skin: 0,
+            folder_colours: Default::default(),
         };
         assert!(matches!(
             hit_test_lane_drop(&geom, &lanes, Pos2::new(180.0, 260.0), false),
@@ -706,5 +840,82 @@ mod tests {
         let badge = with_merge.merge_badge.expect("merge pill fits at 250 px");
         assert!(in_lane_reorder_zone_with_merge(&geom, &row, (with_merge.slots.name_left + with_merge.slots.name_right) * 0.5, Some(badge)));
         assert!(!in_lane_reorder_zone_with_merge(&geom, &row, (badge.0 + badge.1) * 0.5, Some(badge)));
+    }
+
+    #[test]
+    fn resolve_reorder_target_handles_contiguous_and_non_contiguous_multi_lane_blocks() {
+        let geom = LaneDropGeometry {
+            timeline: Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(800.0, 600.0)),
+            outer: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(800.0, 400.0)),
+            time_left: 250.0,
+            rows_top: 100.0,
+            row_h: 40.0,
+            first_slot: 0,
+            last_slot: 3,
+        };
+        let make_row = |key: &str| {
+            let mut r = sample_row(true);
+            r.colour_key = key.into();
+            r
+        };
+        let lanes = Lanes {
+            rows: vec![make_row("a"), make_row("b"), make_row("c"), make_row("d")],
+            header: vec![HeaderRow::Lane(0), HeaderRow::Lane(1), HeaderRow::Lane(2), HeaderRow::Lane(3)],
+            overview: Vec::new(),
+            hidden_skin: 0,
+            folder_colours: Default::default(),
+        };
+
+        // Contiguous block [a, b]: dropping above a, between a/b, or before c is a no-op; before d or after d moves.
+        let contiguous = LaneReorderDrag {
+            lane_idx: 0,
+            moving_lanes: vec![0, 1],
+            moving_keys: vec!["a".into(), "b".into()],
+            group: Some("normal"),
+            origin_y: 120.0,
+            dragging: true,
+            target: None,
+        };
+        assert_eq!(resolve_reorder_target(&contiguous, &geom, &lanes, 105.0, false), None);
+        assert_eq!(resolve_reorder_target(&contiguous, &geom, &lanes, 145.0, false), None);
+        assert_eq!(resolve_reorder_target(&contiguous, &geom, &lanes, 185.0, false), None);
+        let before_d = resolve_reorder_target(&contiguous, &geom, &lanes, 225.0, false).expect("move before d");
+        assert_eq!((before_d.target_key.as_str(), before_d.after), ("d", false));
+        let after_d = resolve_reorder_target(&contiguous, &geom, &lanes, 255.0, false).expect("move after d");
+        assert_eq!((after_d.target_key.as_str(), after_d.after), ("d", true));
+
+        // Non-contiguous block [a, c]: dropping right above c still uses non-moving anchor "d".
+        let non_contig = LaneReorderDrag {
+            lane_idx: 0,
+            moving_lanes: vec![0, 2],
+            moving_keys: vec!["a".into(), "c".into()],
+            group: Some("normal"),
+            origin_y: 120.0,
+            dragging: true,
+            target: None,
+        };
+        let above_c = resolve_reorder_target(&non_contig, &geom, &lanes, 185.0, false).expect("collapse [a, c] before d");
+        assert_eq!((above_c.target_key.as_str(), above_c.after), ("d", false));
+        let top = resolve_reorder_target(&non_contig, &geom, &lanes, 105.0, false).expect("collapse [a, c] before b");
+        assert_eq!((top.target_key.as_str(), top.after), ("b", false));
+    }
+
+    #[test]
+    fn drum_rows_moves_preserves_block_order_in_all_four_directions() {
+        let apply = |mut order: Vec<usize>, moves: &[(usize, usize)]| -> Vec<usize> {
+            for &(from, to) in moves {
+                let item = order.remove(from);
+                order.insert(to, item);
+            }
+            order
+        };
+        // Contiguous [0, 1] after 3 -> [2, 3, 0, 1]
+        assert_eq!(apply(vec![0, 1, 2, 3], &drum_rows_moves_by_index(3, &[0, 1], 3, true)), vec![2, 3, 0, 1]);
+        // Contiguous [2, 3] before 0 -> [2, 3, 0, 1]
+        assert_eq!(apply(vec![0, 1, 2, 3], &drum_rows_moves_by_index(3, &[2, 3], 0, false)), vec![2, 3, 0, 1]);
+        // Non-contiguous [0, 2] before 1 -> [0, 2, 1, 3]
+        assert_eq!(apply(vec![0, 1, 2, 3], &drum_rows_moves_by_index(3, &[0, 2], 1, false)), vec![0, 2, 1, 3]);
+        // Non-contiguous [0, 2] after 1 -> [1, 0, 2, 3]
+        assert_eq!(apply(vec![0, 1, 2, 3], &drum_rows_moves_by_index(3, &[0, 2], 1, true)), vec![1, 0, 2, 3]);
     }
 }

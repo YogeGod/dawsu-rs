@@ -9,7 +9,7 @@ use crate::chords::chord_voicing_key;
 use crate::model::{ExportSettings, InstrumentSettings, KeysoundDocument, KeysoundNote, KeysoundTrack};
 use dawsu_hitsounding::generate::file_name_for;
 use dawsu_osu_format::{HitObject, HitSample, LineId, ObjectKind, OsuFile};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashSet};
 
 /// Default difficulty version name for generated keysound maps (TDD Responsibility 9).
 pub const KEYSOUNDS_VERSION: &str = "Keysounds";
@@ -173,9 +173,12 @@ fn sanitize_token(raw: &str, fallback: &str) -> String {
 type NoteMatch<'a> = (&'a KeysoundTrack, usize, &'a KeysoundNote, Option<usize>);
 
 /// Matches every unmuted note of an audible track to the nearest free slot within `tolerance`
-/// ms, earliest note first; among equally near slots the first in `slots` order wins. Also
-/// returns how many slots were looked at, which a test bounds.
-fn match_notes<'a>(doc: &'a KeysoundDocument, slots: &[MapSlot], tolerance: f64) -> (Vec<NoteMatch<'a>>, usize) {
+/// ms, earliest note first; among equally near slots the first in `slots` order wins. When
+/// `flatten_chords` is true and no free slot remains within `tolerance`, simultaneous voices on
+/// the same track attach to that track's nearest claimed slot (preferring the last claimed slot
+/// on ties so earlier osu!mania columns stay independent). Also returns how many slots were
+/// looked at, which a test bounds.
+fn match_notes<'a>(doc: &'a KeysoundDocument, slots: &[MapSlot], tolerance: f64, flatten_chords: bool) -> (Vec<NoteMatch<'a>>, usize) {
     // Collect all unmuted notes from unmuted tracks in deterministic time order.
     let mut candidates: Vec<(&KeysoundTrack, usize, &KeysoundNote)> = Vec::new();
     let any_solo = doc.tracks.iter().any(|t| t.solo);
@@ -196,31 +199,46 @@ fn match_notes<'a>(doc: &'a KeysoundDocument, slots: &[MapSlot], tolerance: f64)
     let mut by_time: Vec<usize> = (0..slots.len()).collect();
     by_time.sort_by(|a, b| slots[*a].time_ms.total_cmp(&slots[*b].time_ms));
     let mut used_slots = vec![false; slots.len()];
+    let mut slot_owner: Vec<Option<u64>> = vec![None; slots.len()];
     let mut comparisons = 0;
 
     let matches = candidates
         .into_iter()
         .map(|(track, note_index, note)| {
             let first = by_time.partition_point(|i| slots[*i].time_ms < note.start_ms - tolerance - 1.0);
-            let mut best: Option<(usize, f64)> = None;
+            let mut best_free: Option<(usize, f64)> = None;
+            let mut best_owned: Option<(usize, f64)> = None;
             for &slot_idx in &by_time[first..] {
                 if slots[slot_idx].time_ms > note.start_ms + tolerance + 1.0 {
                     break;
                 }
                 comparisons += 1;
-                if used_slots[slot_idx] {
+                let diff = (slots[slot_idx].time_ms - note.start_ms).abs();
+                if diff > tolerance {
                     continue;
                 }
-                let diff = (slots[slot_idx].time_ms - note.start_ms).abs();
-                let nearer = best.is_none_or(|(best_idx, best_diff)| diff < best_diff || (diff == best_diff && slot_idx < best_idx));
-                if diff <= tolerance && nearer {
-                    best = Some((slot_idx, diff));
+                if !used_slots[slot_idx] {
+                    let nearer = best_free.is_none_or(|(best_idx, best_diff)| diff < best_diff || (diff == best_diff && slot_idx < best_idx));
+                    if nearer {
+                        best_free = Some((slot_idx, diff));
+                    }
+                } else if flatten_chords && slot_owner[slot_idx] == Some(track.id) {
+                    let nearer = best_owned.is_none_or(|(best_idx, best_diff)| diff < best_diff || (diff == best_diff && slot_idx > best_idx));
+                    if nearer {
+                        best_owned = Some((slot_idx, diff));
+                    }
                 }
             }
-            if let Some((slot_idx, _)) = best {
+            let chosen = if let Some((slot_idx, _)) = best_free {
                 used_slots[slot_idx] = true;
-            }
-            (track, note_index, note, best.map(|(slot_idx, _)| slot_idx))
+                slot_owner[slot_idx] = Some(track.id);
+                Some(slot_idx)
+            } else if flatten_chords {
+                best_owned.map(|(slot_idx, _)| slot_idx)
+            } else {
+                None
+            };
+            (track, note_index, note, chosen)
         })
         .collect();
     (matches, comparisons)
@@ -231,20 +249,142 @@ fn match_notes<'a>(doc: &'a KeysoundDocument, slots: &[MapSlot], tolerance: f64)
 /// or non-soloed tracks are left out, because Generate never considers them.
 pub fn sync_flags(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &ExportSettings) -> BTreeMap<(u64, usize), bool> {
     let slots = extract_map_slots(reference_map);
-    let (matches, _) = match_notes(doc, &slots, settings.sync_tolerance_ms.max(0.0));
+    let (matches, _) = match_notes(doc, &slots, settings.sync_tolerance_ms.max(0.0), settings.flatten_chords);
     matches.into_iter().map(|(track, note_index, _, slot)| ((track.id, note_index), slot.is_some())).collect()
 }
 
-/// Computes gameplay sync between unmuted notes in `doc` and hit objects in `reference_map`,
-/// returning a [`SyncPreview`] without modifying any beatmap.
-pub fn preview_sync(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &ExportSettings) -> SyncPreview {
+/// Coalesced voicing metadata for all matched notes sharing `(track_id, slot_idx)`.
+struct SlotChordGroup {
+    pitches: Vec<u8>,
+    velocity: u8,
+    duration_ms: f64,
+    filename: String,
+    q_vel: u8,
+    q_dur: u32,
+}
+
+/// Output of [`plan_export_singular_hitsounds`]: deduplicated single-note samples plus placements
+/// destined directly for open Hitsounds lanes without coalescing chords.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SingularExportPlan {
+    pub manifest: Vec<SampleManifestEntry>,
+    pub placements: Vec<SingularPlacement>,
+}
+
+/// One individual piano-roll note scheduled for placement inside the active Hitsounds tab.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SingularPlacement {
+    pub track_id: u64,
+    pub note_index: usize,
+    pub time_ms: f64,
+    pub pitch: u8,
+    pub velocity: u8,
+    pub duration_ms: f64,
+    pub filename: String,
+}
+
+impl SingularExportPlan {
+    /// Updates manifest and placement filenames after collision resolution against mapset files.
+    pub fn remap_sample_filenames(&mut self, renames: &BTreeMap<String, String>) {
+        if renames.is_empty() {
+            return;
+        }
+        for entry in &mut self.manifest {
+            if let Some(new_name) = renames.get(&entry.filename) {
+                entry.filename = new_name.clone();
+            }
+        }
+        for placement in &mut self.placements {
+            if let Some(new_name) = renames.get(&placement.filename) {
+                placement.filename = new_name.clone();
+            }
+        }
+    }
+}
+
+/// Plans exporting every audible piano-roll note as a singular audio sample + placement for the
+/// currently open Hitsounds tab (including unsynced notes and keeping chord notes separate).
+pub fn plan_export_singular_hitsounds(doc: &KeysoundDocument, settings: &ExportSettings) -> SingularExportPlan {
+    let any_solo = doc.tracks.iter().any(|t| t.solo);
+    let mut raw: Vec<(&KeysoundTrack, usize, &KeysoundNote, f64)> = Vec::new();
+    for track in &doc.tracks {
+        if track.muted || (any_solo && !track.solo) {
+            continue;
+        }
+        let sounding_ends = track.sounding_ends_ms();
+        for (note_index, note) in track.notes.iter().enumerate() {
+            if note.muted || !note.start_ms.is_finite() || !note.end_ms.is_finite() {
+                continue;
+            }
+            let sounding_ms = sounding_ends.get(note_index).map_or_else(|| note.duration_ms(), |&end| (end - note.start_ms).max(0.0)).max(20.0);
+            raw.push((track, note_index, note, sounding_ms));
+        }
+    }
+    raw.sort_by(|a, b| a.2.start_ms.total_cmp(&b.2.start_ms).then_with(|| a.0.id.cmp(&b.0.id)).then_with(|| a.2.pitch.cmp(&b.2.pitch)));
+
+    let mut manifest_map: BTreeMap<String, SampleManifestEntry> = BTreeMap::new();
+    let mut placements = Vec::with_capacity(raw.len());
+    for (track, note_index, note, duration_ms) in raw {
+        let pitch = note.pitch.min(127);
+        let velocity = note.velocity.clamp(1, 127);
+        let (filename, q_vel, q_dur) = sample_filename(track.id, pitch, velocity, duration_ms, settings);
+        if let Some(entry) = manifest_map.get_mut(&filename) {
+            entry.usage_count += 1;
+        } else {
+            manifest_map.insert(
+                filename.clone(),
+                SampleManifestEntry {
+                    filename: filename.clone(),
+                    track_id: track.id,
+                    instrument: track.instrument.clone(),
+                    pitch,
+                    chord_pitches: vec![pitch],
+                    velocity: q_vel,
+                    duration_ms: f64::from(q_dur),
+                    usage_count: 1,
+                },
+            );
+        }
+        placements.push(SingularPlacement { track_id: track.id, note_index, time_ms: note.start_ms.max(0.0), pitch, velocity, duration_ms, filename });
+    }
+
+    SingularExportPlan { manifest: manifest_map.into_values().collect(), placements }
+}
+
+fn build_sync_and_groups(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &ExportSettings) -> (SyncPreview, BTreeMap<String, SlotChordGroup>) {
     let slots = extract_map_slots(reference_map);
-    let (matches, _) = match_notes(doc, &slots, settings.sync_tolerance_ms.max(0.0));
+    let (matches, _) = match_notes(doc, &slots, settings.sync_tolerance_ms.max(0.0), settings.flatten_chords);
     // A note held by the sustain pedal is bounced until it stops sounding (sound only).
     let sounding_ends: BTreeMap<u64, Vec<f64>> = doc.tracks.iter().map(|t| (t.id, t.sounding_ends_ms())).collect();
 
+    // First pass: collect coalesced pitches, max velocity, and max sounding duration per `(track_id, slot_idx)`.
+    let mut slot_groups: BTreeMap<(u64, usize), (Vec<u8>, u8, f64)> = BTreeMap::new();
+    for &(track, note_index, note, best) in &matches {
+        let Some(slot_idx) = best else { continue };
+        let sounding_ms =
+            sounding_ends.get(&track.id).and_then(|ends| ends.get(note_index)).map_or_else(|| note.duration_ms(), |&end| (end - note.start_ms).max(0.0));
+        let entry = slot_groups.entry((track.id, slot_idx)).or_insert_with(|| (Vec::new(), 0, 0.0));
+        let legacy_pitches = flattened_chord_pitches(track, note, settings.sync_tolerance_ms, settings.flatten_chords);
+        entry.0.extend(legacy_pitches);
+        entry.1 = entry.1.max(note.velocity);
+        entry.2 = entry.2.max(sounding_ms);
+    }
+
+    let mut resolved_groups: BTreeMap<(u64, usize), SlotChordGroup> = BTreeMap::new();
+    for ((track_id, slot_idx), (mut pitches, velocity, duration_ms)) in slot_groups {
+        pitches.sort_unstable();
+        pitches.dedup();
+        let (filename, q_vel, q_dur) = if pitches.len() > 1 {
+            chord_sample_filename(track_id, &pitches, velocity, duration_ms, settings)
+        } else {
+            sample_filename(track_id, pitches.first().copied().unwrap_or(60), velocity, duration_ms, settings)
+        };
+        resolved_groups.insert((track_id, slot_idx), SlotChordGroup { pitches, velocity, duration_ms, filename, q_vel, q_dur });
+    }
+
     let mut synced = Vec::new();
     let mut unsynced = Vec::new();
+    let mut by_filename: BTreeMap<String, SlotChordGroup> = BTreeMap::new();
 
     for (track, note_index, note, best) in matches {
         let sounding_ms =
@@ -252,12 +392,15 @@ pub fn preview_sync(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &
         match best {
             Some(slot_idx) => {
                 let slot = slots[slot_idx];
-                let chord_pitches = flattened_chord_pitches(track, note, settings.sync_tolerance_ms, settings.flatten_chords);
-                let (filename, _, _) = if chord_pitches.len() > 1 {
-                    chord_sample_filename(track.id, &chord_pitches, note.velocity, sounding_ms, settings)
-                } else {
-                    sample_filename(track.id, note.pitch, note.velocity, sounding_ms, settings)
-                };
+                let group = &resolved_groups[&(track.id, slot_idx)];
+                by_filename.entry(group.filename.clone()).or_insert_with(|| SlotChordGroup {
+                    pitches: group.pitches.clone(),
+                    velocity: group.velocity,
+                    duration_ms: group.duration_ms,
+                    filename: group.filename.clone(),
+                    q_vel: group.q_vel,
+                    q_dur: group.q_dur,
+                });
                 synced.push(SyncedNote {
                     track_id: track.id,
                     note_index,
@@ -268,7 +411,7 @@ pub fn preview_sync(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &
                     pitch: note.pitch,
                     velocity: note.velocity,
                     duration_ms: sounding_ms,
-                    filename,
+                    filename: group.filename.clone(),
                 });
             }
             None => {
@@ -284,7 +427,13 @@ pub fn preview_sync(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &
         }
     }
 
-    SyncPreview { synced, unsynced }
+    (SyncPreview { synced, unsynced }, by_filename)
+}
+
+/// Computes gameplay sync between unmuted notes in `doc` and hit objects in `reference_map`,
+/// returning a [`SyncPreview`] without modifying any beatmap.
+pub fn preview_sync(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &ExportSettings) -> SyncPreview {
+    build_sync_and_groups(doc, reference_map, settings).0
 }
 
 /// Plans Generate keysounds: clones `reference_map` into a new `[Keysounds]` difficulty,
@@ -294,7 +443,7 @@ pub fn preview_sync(doc: &KeysoundDocument, reference_map: &OsuFile, settings: &
 /// The `reference_map` is never mutated (TDD Invariant 5), and editor bookmarks in `doc`
 /// are never written into the generated map (TDD Invariant 3).
 pub fn plan_generate_keysounds(doc: &KeysoundDocument, reference_map: &OsuFile, reference_file_name: &str, settings: &ExportSettings) -> GeneratePlan {
-    let sync = preview_sync(doc, reference_map, settings);
+    let (sync, groups_by_filename) = build_sync_and_groups(doc, reference_map, settings);
 
     let version = if settings.target_version.trim().is_empty() { KEYSOUNDS_VERSION } else { settings.target_version.trim() };
 
@@ -305,34 +454,35 @@ pub fn plan_generate_keysounds(doc: &KeysoundDocument, reference_map: &OsuFile, 
 
     apply_sync_filenames(&mut file, &sync.synced);
 
-    // Build deduplicated sample manifest keyed by filename.
+    // Build deduplicated sample manifest keyed by filename, counting unique hit-object placements.
     let tracks_by_id: BTreeMap<u64, &KeysoundTrack> = doc.tracks.iter().map(|t| (t.id, t)).collect();
     let mut manifest_map: BTreeMap<String, SampleManifestEntry> = BTreeMap::new();
-    let mut seen_filenames: BTreeSet<String> = BTreeSet::new();
+    let mut counted_placements: HashSet<(String, SyncTarget)> = HashSet::new();
 
     for placed in &sync.synced {
+        if !counted_placements.insert((placed.filename.clone(), placed.target)) {
+            continue;
+        }
         if let Some(entry) = manifest_map.get_mut(&placed.filename) {
             entry.usage_count += 1;
             continue;
         }
         let track_ref = tracks_by_id.get(&placed.track_id).copied();
-        let chord_pitches = track_ref
-            .and_then(|t| t.notes.get(placed.note_index).map(|note| flattened_chord_pitches(t, note, settings.sync_tolerance_ms, settings.flatten_chords)))
-            .unwrap_or_else(|| vec![placed.pitch]);
-        let (_, q_vel, q_dur) = if chord_pitches.len() > 1 {
-            chord_sample_filename(placed.track_id, &chord_pitches, placed.velocity, placed.duration_ms, settings)
-        } else {
-            sample_filename(placed.track_id, placed.pitch, placed.velocity, placed.duration_ms, settings)
+        let (chord_pitches, q_vel, q_dur) = match groups_by_filename.get(&placed.filename) {
+            Some(group) => (group.pitches.clone(), group.q_vel, group.q_dur),
+            None => {
+                let (_, q_vel, q_dur) = sample_filename(placed.track_id, placed.pitch, placed.velocity, placed.duration_ms, settings);
+                (vec![placed.pitch], q_vel, q_dur)
+            }
         };
         let instrument = track_ref.map(|t| t.instrument.clone()).unwrap_or_default();
-        seen_filenames.insert(placed.filename.clone());
         manifest_map.insert(
             placed.filename.clone(),
             SampleManifestEntry {
                 filename: placed.filename.clone(),
                 track_id: placed.track_id,
                 instrument,
-                pitch: placed.pitch,
+                pitch: *chord_pitches.first().unwrap_or(&placed.pitch),
                 chord_pitches,
                 velocity: q_vel,
                 duration_ms: f64::from(q_dur),
@@ -772,7 +922,7 @@ SliderMultiplier:1.4
             doc.tracks[2].solo = round % 7 == 0;
 
             for tolerance in [0.0, 2.5, 10.0, 40.0] {
-                let (matches, _) = match_notes(&doc, &slots, tolerance);
+                let (matches, _) = match_notes(&doc, &slots, tolerance, false);
                 let got: Vec<(u64, usize, Option<usize>)> = matches.iter().map(|m| (m.0.id, m.1, m.3)).collect();
                 assert_eq!(got, naive_match(&doc, &slots, tolerance), "round {round}, tolerance {tolerance}");
             }
@@ -817,9 +967,117 @@ SliderMultiplier:1.4
             let start = i as f64 * 100.0 + 3.0;
             doc.tracks[0].notes.push(KeysoundNote::new(start, start + 50.0, 60, 100));
         }
-        let (matches, comparisons) = match_notes(&doc, &slots, 10.0);
+        let (matches, comparisons) = match_notes(&doc, &slots, 10.0, true);
         assert_eq!(matches.iter().filter(|m| m.3.is_some()).count(), 5000);
         // The full scan made 25,000,000 comparisons here.
         assert!(comparisons <= 5000 * 8, "{comparisons} slot comparisons");
+    }
+
+    #[test]
+    fn unmuted_polyphonic_chord_auto_flattens_without_muting_or_resolver() {
+        let reference = parse_sample_map();
+        let mut doc = KeysoundDocument::default();
+        let tid = doc.add_track("Piano", 0, false);
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 67, 100));
+
+        let settings = ExportSettings::default();
+        let flags = sync_flags(&doc, &reference, &settings);
+        assert_eq!(flags.get(&(tid, 0)), Some(&true));
+        assert_eq!(flags.get(&(tid, 1)), Some(&true));
+        assert_eq!(flags.get(&(tid, 2)), Some(&true));
+        assert!(doc.tracks[0].notes.iter().all(|n| !n.muted));
+
+        let plan = plan_generate_keysounds(&doc, &reference, "ref.osu", &settings);
+        assert_eq!(plan.sync.synced.len(), 3);
+        assert!(plan.sync.unsynced.is_empty());
+        assert_eq!(plan.manifest.len(), 1);
+        assert_eq!(plan.manifest[0].chord_pitches, vec![60, 64, 67]);
+        assert_eq!(plan.manifest[0].usage_count, 1);
+        assert!(plan.manifest[0].filename.contains("chord_c4_e4_g4"));
+    }
+
+    #[test]
+    fn mania_multi_column_chord_keeps_independent_column_slots() {
+        let mania = OsuFile::read(
+            b"osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n\
+              64,192,1000,1,0,0:0:0:0:\n\
+              192,192,1000,1,0,0:0:0:0:\n\
+              320,192,1000,1,0,0:0:0:0:\n"
+                .to_vec(),
+        )
+        .file;
+        let mut doc = KeysoundDocument::default();
+        doc.add_track("Piano", 0, false);
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 67, 100));
+
+        let plan = plan_generate_keysounds(&doc, &mania, "mania.osu", &ExportSettings::default());
+        assert_eq!(plan.manifest.len(), 3, "3 simultaneous mania columns stay independent");
+        assert!(plan.manifest.iter().all(|e| e.chord_pitches.len() == 1));
+    }
+
+    #[test]
+    fn mania_overflow_chord_flattens_only_overflow_slot() {
+        let mania = OsuFile::read(
+            b"osu file format v14\n[General]\nMode:3\n[Difficulty]\nCircleSize:4\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n\
+              64,192,1000,1,0,0:0:0:0:\n\
+              192,192,1000,1,0,0:0:0:0:\n"
+                .to_vec(),
+        )
+        .file;
+        let mut doc = KeysoundDocument::default();
+        doc.add_track("Piano", 0, false);
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 67, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 72, 100));
+
+        let plan = plan_generate_keysounds(&doc, &mania, "mania.osu", &ExportSettings::default());
+        assert_eq!(plan.sync.synced.len(), 4);
+        assert_eq!(plan.manifest.len(), 2);
+        let single = plan.manifest.iter().find(|e| e.chord_pitches.len() == 1).expect("column 0 single voice");
+        let chord = plan.manifest.iter().find(|e| e.chord_pitches.len() == 3).expect("column 1 overflow chord");
+        assert_eq!(single.chord_pitches, vec![60]);
+        assert_eq!(chord.chord_pitches, vec![64, 67, 72]);
+    }
+
+    #[test]
+    fn flatten_chords_false_keeps_one_note_per_slot() {
+        let reference = parse_sample_map();
+        let mut doc = KeysoundDocument::default();
+        doc.add_track("Piano", 0, false);
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 60, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1250.0, 64, 100));
+
+        let settings = ExportSettings { flatten_chords: false, ..ExportSettings::default() };
+        let plan = plan_generate_keysounds(&doc, &reference, "ref.osu", &settings);
+        assert_eq!(plan.sync.synced.len(), 1);
+        assert_eq!(plan.sync.unsynced.len(), 1);
+        assert_eq!(plan.manifest.len(), 1);
+        assert_eq!(plan.manifest[0].chord_pitches, vec![60]);
+    }
+
+    #[test]
+    fn singular_hitsound_export_keeps_chords_separate_includes_unsynced_and_honors_sustain() {
+        let mut doc = KeysoundDocument::default();
+        let active_id = doc.add_track("Lead", 0, false);
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1200.0, 60, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(1000.0, 1200.0, 64, 100));
+        doc.tracks[0].notes.push(KeysoundNote::new(7777.0, 7977.0, 67, 90));
+        doc.tracks[0].sustain_spans.push(crate::model::SustainSpan { start_ms: 1000.0, end_ms: 1650.0 });
+        let muted_id = doc.add_track("Muted", 0, false);
+        doc.tracks[1].muted = true;
+        doc.tracks[1].notes.push(KeysoundNote::new(1000.0, 1200.0, 72, 100));
+        let _ = (active_id, muted_id);
+
+        let settings = ExportSettings { flatten_chords: true, ..ExportSettings::default() };
+        let plan = plan_export_singular_hitsounds(&doc, &settings);
+        assert_eq!(plan.placements.len(), 3, "unsynced notes must be included and muted track excluded");
+        assert_eq!(plan.manifest.len(), 3, "chords must produce separate singular files even when flatten_chords is true");
+        assert!(plan.manifest.iter().all(|e| e.chord_pitches.len() == 1));
+        assert_eq!(plan.manifest[0].duration_ms, 650.0, "sustain pedal must extend singular note duration");
     }
 }

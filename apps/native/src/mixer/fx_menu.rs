@@ -62,13 +62,23 @@ fn body(ui: &mut egui::Ui, app: &mut Application, mixer: &mut Mixer, key: &str, 
         ui.label(RichText::new("Scan VST3 folders in Preferences to list effects.").small().weak());
     } else {
         ui.add_enabled_ui(slots.len() < MAX_INSERTS, |ui| {
-            ui.menu_button("Add effect", |ui| {
+            egui::containers::menu::SubMenuButton::new("Add effect").config(crate::list_filter::stay_open_menu_config()).ui(ui, |ui| {
+                let query = crate::list_filter::bar(ui, ("fx-effects-filter", key), "Type to filter effects…");
+                let effect_label = |e: &dawsu_application::AvailableEffectView| {
+                    if e.vendor.is_empty() { e.name.clone() } else { format!("{} — {}", e.name, e.vendor) }
+                };
+                let matches = crate::list_filter::filter_indices(&fx.available_effects, &query, effect_label);
                 egui::ScrollArea::vertical().id_salt(("fx-effects", key)).max_height(slots_h).show(ui, |ui| {
-                    for effect in &fx.available_effects {
-                        let name = if effect.vendor.is_empty() { effect.name.clone() } else { format!("{} — {}", effect.name, effect.vendor) };
+                    if matches.is_empty() {
+                        crate::list_filter::empty_notice(ui, &query);
+                    }
+                    for idx in matches {
+                        let effect = &fx.available_effects[idx];
+                        let name = effect_label(effect);
                         if ui.button(name).clicked() {
                             result =
                                 Some(app.mixer_fx_add_insert(key, effect.path.to_string_lossy().into_owned(), effect.uid.clone(), Some(effect.name.clone())));
+                            ui.close();
                         }
                     }
                 });

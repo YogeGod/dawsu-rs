@@ -7,6 +7,7 @@
 pub(crate) mod corpus_sampler;
 mod corpus_sweep;
 mod cycle_ruler;
+mod default_mode_and_sliders;
 mod drum_map_setup;
 mod drum_rebuild;
 mod drums_copy_paste;
@@ -22,11 +23,15 @@ mod fix06_drumstick_cursor;
 mod fix09_transport_center;
 mod hs_labels;
 mod inspector_entry;
+mod keysounds_wave_a;
+mod keysounds_wave_b;
+mod keysounds_wave_c_export;
 mod lane_scroll_partial;
 mod lane_select;
 mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
+mod multi_select_and_drag;
 mod overview_listen_sections;
 mod overview_ruler_zoom;
 mod overview_screen;
@@ -34,15 +39,18 @@ mod palette_menus_prefs_modes;
 mod perf_timeline;
 mod ruler_zoom;
 mod sample_editor_d1;
+mod sample_editor_d2_d3;
 mod shared_base_sound_sets;
 mod start_prefs;
 mod start_songs_height;
 mod timeline_inspector_edit;
 mod track_event_colors;
+mod ui_polish_palette_c;
 mod ux_wave1;
 mod ux_wave2;
 mod ux_wave3;
 mod volume_handles;
+mod volume_line_toggle;
 mod wave1_bugs;
 mod wave2_layout;
 mod zoom_sliders;
@@ -316,7 +324,7 @@ pub(crate) fn step_until(harness: &mut Harness<'_, Native>, timeout: Duration, m
 /// Ends on the editor screen, as before the Overview screen (P3-02b § 8.2 M6).
 pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some());
+    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
     harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     harness.run_steps(2);
 }
@@ -324,7 +332,7 @@ pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) 
 /// Opens a copied fixture map and stays on the screen it lands on (the Overview by default).
 pub(crate) fn open_copied_map_to_overview(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some());
+    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
     harness.run_steps(2);
 }
 

@@ -180,6 +180,9 @@ pub struct Mixer {
     pub(crate) live_source: Option<Box<dyn LiveAudioSource>>,
     live_left: Vec<f32>,
     live_right: Vec<f32>,
+    pub(crate) keysound_live_source: Option<Box<dyn LiveAudioSource>>,
+    keysound_live_left: Vec<f32>,
+    keysound_live_right: Vec<f32>,
     pub(crate) fx_graph: Option<Box<MixerFxGraph>>,
     pub(crate) seek_fade_pos: usize,
     seek_fade_frames: usize,
@@ -218,6 +221,9 @@ impl Mixer {
             live_source: None,
             live_left: vec![0.0; Self::LIVE_BLOCK_FRAMES],
             live_right: vec![0.0; Self::LIVE_BLOCK_FRAMES],
+            keysound_live_source: None,
+            keysound_live_left: vec![0.0; Self::LIVE_BLOCK_FRAMES],
+            keysound_live_right: vec![0.0; Self::LIVE_BLOCK_FRAMES],
             fx_graph: None,
             seek_fade_pos: 0,
             seek_fade_frames: (sample_rate as usize / 200).max(1),
@@ -230,6 +236,12 @@ impl Mixer {
     /// can drop it off the audio thread.
     pub fn set_live_source(&mut self, source: Option<Box<dyn LiveAudioSource>>) -> Option<Box<dyn LiveAudioSource>> {
         std::mem::replace(&mut self.live_source, source)
+    }
+
+    /// Replaces the dedicated Keysounds live audio source, returning the previous source for
+    /// off-thread drop.
+    pub fn set_keysounds_live_source(&mut self, source: Option<Box<dyn LiveAudioSource>>) -> Option<Box<dyn LiveAudioSource>> {
+        std::mem::replace(&mut self.keysound_live_source, source)
     }
 
     /// Replaces the active multi-strip FX graph, returning the previous graph for off-thread drop.
@@ -251,6 +263,9 @@ impl Mixer {
         self.limiter.reset();
         self.stretcher.reset();
         if let Some(source) = self.live_source.as_mut() {
+            source.reset();
+        }
+        if let Some(source) = self.keysound_live_source.as_mut() {
             source.reset();
         }
         if let Some(graph) = self.fx_graph.as_mut() {
@@ -303,7 +318,7 @@ impl Mixer {
             let sub_frames = self.apply_cycle((total_frames - offset_frames).min(Self::LIVE_BLOCK_FRAMES), ms_per_frame);
             let block = &mut out[offset_frames * out_channels..(offset_frames + sub_frames) * out_channels];
             let block_frames = sub_frames;
-            let has_live = if block_frames > 0 {
+            let has_drum_live = if block_frames > 0 {
                 if let Some(source) = self.live_source.as_mut() {
                     let left = &mut self.live_left[..block_frames];
                     let right = &mut self.live_right[..block_frames];
@@ -317,6 +332,29 @@ impl Mixer {
             } else {
                 false
             };
+            let has_ks_live = if block_frames > 0 {
+                if let Some(source) = self.keysound_live_source.as_mut() {
+                    let ks_left = &mut self.keysound_live_left[..block_frames];
+                    let ks_right = &mut self.keysound_live_right[..block_frames];
+                    ks_left.fill(0.0);
+                    ks_right.fill(0.0);
+                    source.process_timeline_block(ks_left, ks_right, self.sample_rate, self.playing, self.position_ms, block_speed);
+                    if !has_drum_live {
+                        self.live_left[..block_frames].fill(0.0);
+                        self.live_right[..block_frames].fill(0.0);
+                    }
+                    for i in 0..block_frames {
+                        self.live_left[i] = sanitize_live_sample(self.live_left[i]) + sanitize_live_sample(ks_left[i]);
+                        self.live_right[i] = sanitize_live_sample(self.live_right[i]) + sanitize_live_sample(ks_right[i]);
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+            let has_live = has_drum_live || has_ks_live;
 
             if self.fx_graph.is_some() && block_frames > 0 {
                 let block_pos_ms = self.position_ms;
@@ -859,6 +897,61 @@ mod tests {
         let mut sanitized = vec![0.0_f32; 8];
         mixer.render(&mut sanitized, 2);
         assert_eq!(sanitized, vec![0.0_f32; 8]);
+    }
+
+    #[test]
+    fn drum_and_keysounds_live_sources_sum_sanitize_and_reset_together() {
+        let rate_a = Arc::new(AtomicU32::new(0));
+        let play_a = Arc::new(AtomicBool::new(false));
+        let rate_b = Arc::new(AtomicU32::new(0));
+        let play_b = Arc::new(AtomicBool::new(false));
+        let resets_a = Arc::new(AtomicU32::new(0));
+        let resets_b = Arc::new(AtomicU32::new(0));
+
+        struct ResetCountSource {
+            l: f32,
+            r: f32,
+            resets: Arc<AtomicU32>,
+        }
+        impl LiveAudioSource for ResetCountSource {
+            fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _sample_rate: u32, _is_playing: bool) {
+                left.fill(self.l);
+                right.fill(self.r);
+            }
+            fn reset(&mut self) {
+                self.resets.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let mut mixer = Mixer::new(48_000);
+        mixer.limiter_enabled = false;
+        mixer.set_live_source(Some(Box::new(ResetCountSource { l: 0.2, r: -0.1, resets: resets_a.clone() })));
+        mixer.set_keysounds_live_source(Some(Box::new(ResetCountSource { l: 0.3, r: 0.25, resets: resets_b.clone() })));
+
+        let mut out = vec![0.0_f32; 8];
+        mixer.render(&mut out, 2);
+        for &frame in out.as_chunks::<2>().0 {
+            assert!((frame[0] - 0.5).abs() < 1e-6);
+            assert!((frame[1] - 0.15).abs() < 1e-6);
+        }
+
+        mixer.seek(500.0);
+        assert_eq!(resets_a.load(Ordering::Relaxed), 1);
+        assert_eq!(resets_b.load(Ordering::Relaxed), 1);
+
+        // Non-finite samples in keysound source sanitize to 0.0 without poisoning drum source.
+        mixer.set_live_source(Some(Box::new(ConstantLiveSource { left_value: 0.25, right_value: 0.125, last_sample_rate: rate_a, last_playing: play_a })));
+        mixer.set_keysounds_live_source(Some(Box::new(ConstantLiveSource {
+            left_value: f32::NAN,
+            right_value: f32::NEG_INFINITY,
+            last_sample_rate: rate_b,
+            last_playing: play_b,
+        })));
+        mixer.render(&mut out, 2);
+        for &frame in out.as_chunks::<2>().0 {
+            assert!((frame[0] - 0.25).abs() < 1e-6);
+            assert!((frame[1] - 0.125).abs() < 1e-6);
+        }
     }
 
     #[test]

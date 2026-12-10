@@ -71,6 +71,7 @@ pub struct Chord {
 }
 
 /// The resolver's two ways (`CHORD_STRATEGIES`): its id, label and what it does.
+#[cfg(test)]
 pub const CHORD_STRATEGIES: [(&str, &str, &str); 2] = [
     (
         "flatten_polyphonic",
@@ -106,6 +107,7 @@ pub fn is_track_vst3_active(track: Option<&Track>, choice_id: &str, choice_path:
 }
 
 /// `formatChordPitches`: "C4 + E4 + G4", low to high.
+#[cfg(test)]
 pub fn format_chord_pitches(pitches: &[u8]) -> String {
     let mut sorted = pitches.to_vec();
     sorted.sort_unstable();
@@ -114,6 +116,7 @@ pub fn format_chord_pitches(pitches: &[u8]) -> String {
 
 /// `chordMarks`: the chords in view as marks on the ruler, left to right: each mark's x and its
 /// chords (indexes into `conflicts`); chords under 8 px from a mark share it.
+#[cfg(test)]
 pub fn chord_marks(conflicts: &[Chord], start: f64, zoom: f64, width: f64) -> Vec<(f64, Vec<usize>)> {
     let mut seen: Vec<(usize, f64)> =
         conflicts.iter().enumerate().map(|(i, c)| (i, (c.time_ms - start) * zoom)).filter(|(_, x)| *x >= 0.0 && *x <= width).collect();
@@ -129,6 +132,7 @@ pub fn chord_marks(conflicts: &[Chord], start: f64, zoom: f64, width: f64) -> Ve
 }
 
 /// `chordMarkTitle`: a mark's tooltip, its chords and where to resolve them.
+#[cfg(test)]
 pub fn chord_mark_title(chords: &[&Chord]) -> String {
     let mut lines: Vec<String> = chords.iter().map(|c| format!("Chord {}", c.pitches.iter().map(|p| pitch_name(*p)).collect::<Vec<_>>().join(" "))).collect();
     lines.push("Resolve chords from Generate in the Inspector.".into());
@@ -200,6 +204,7 @@ pub fn scale_pitch_mask(root: f64, scale: &str) -> u16 {
 }
 
 /// `visibleRollPitches`: the roll's rows, highest first; folded to the scale when asked.
+#[cfg(test)]
 pub fn visible_roll_pitches(root: f64, scale: &str, fold: bool) -> Vec<u8> {
     let base: Vec<u8> = (ROLL_LOW..=ROLL_HIGH).rev().collect();
     if !fold || scale == "chromatic" {
@@ -397,7 +402,7 @@ pub struct SnapScene {
     pub moments: Vec<(f64, bool)>,
 }
 
-const NOTE_FLOOR_MS: f64 = 20.0;
+pub const NOTE_FLOOR_MS: f64 = 20.0;
 const FALLBACK_BEAT_MS: f64 = 500.0;
 
 fn whole_ms(ms: f64) -> f64 {
@@ -521,6 +526,24 @@ impl SnapScene {
         }
         click_end.max(self.nearest(ms))
     }
+
+    /// Active snapped step duration in ms at `ms`, or the floor duration when off.
+    pub fn step_ms(&self, ms: f64) -> f64 {
+        self.step_at(ms.max(0.0)).1
+    }
+}
+
+/// Computes split cut positions across `(start_ms, end_ms)` for Cubase Scissor `Alt+click`
+/// preview and cut-step calculation (`NOTE_FLOOR_MS` minimum segment spacing).
+pub fn repeated_split_cuts(start_ms: f64, end_ms: f64, step_ms: f64) -> Vec<f64> {
+    let step = step_ms.round().max(NOTE_FLOOR_MS);
+    let mut cuts = Vec::new();
+    let mut t = start_ms + step;
+    while t <= end_ms - NOTE_FLOOR_MS + 1e-6 && cuts.len() < 256 {
+        cuts.push(t.round());
+        t += step;
+    }
+    cuts
 }
 
 /// `noteDragPayload`: what a finished note drag sends (`move_note` or `resize_note`), or `None`

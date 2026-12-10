@@ -36,7 +36,7 @@ fn review_list_names_the_unmatched_moment_and_jumps_to_it() {
     assert!(harness.query_by_label("Unmatched (1)").is_some());
     assert!(harness.query_by_label("Matched (3)").is_some());
     harness.get_by_label(ROW).scroll_to_me();
-    harness.run_steps(2);
+    harness.run_steps(3);
 
     // Clicking the row moves the playhead to the source moment; Export stays open.
     harness.get_by_label(ROW).click();

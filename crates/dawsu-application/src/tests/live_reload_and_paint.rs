@@ -178,6 +178,91 @@ mod live_osu_reload_tests {
             assert_eq!(app.status, "Saved with backup");
         }
     }
+
+    #[test]
+    fn live_reload_reconciles_selected_lanes_and_volume_scope() {
+        let scratch = Scratch::new("live-osu-reload-lane-selection");
+        let path = scratch.path("Artist - Song (Mapper) [Hard].osu");
+        // Map with Normal HitNormal + custom index 2 HitClap (bits = 8, index = 2) at 1000 ms.
+        let with_custom = concat!(
+            "osu file format v14\n",
+            "[General]\n",
+            "Mode:0\n",
+            "SampleSet:Normal\n",
+            "[Metadata]\n",
+            "Version:Hard\n",
+            "[TimingPoints]\n",
+            "0,500,4,1,0,100,1,0\n",
+            "[HitObjects]\n",
+            "256,192,1000,1,0,0:0:0:0:\n",
+            "256,192,2000,1,8,0:0:2:0:\n",
+        );
+        std::fs::write(&path, with_custom).unwrap();
+
+        let mut app = make_app(&scratch);
+        app.open_now(OpenSource::Map(path.clone()));
+        wait_busy(&mut app);
+        app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+
+        let normal = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(0) };
+        let custom_clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: dawsu_foundation::CustomIndex::new(2) };
+        let shown = app.document().unwrap().composer.lanes.clone();
+        assert!(shown.contains(&normal) && shown.contains(&custom_clap), "{shown:?}");
+
+        // Case 1: Two lanes selected; external reload removes custom_clap -> Normal survives and scope shrinks to Normal only.
+        app.select_lane(std::slice::from_ref(&normal), crate::lane_selection::LaneClick::Plain, &shown);
+        app.select_lane(std::slice::from_ref(&custom_clap), crate::lane_selection::LaneClick::Toggle, &shown);
+        app.set_selection_volume_scope(crate::SelectionVolumeScope::SelectedLanes(app.selected_lane_slots())).unwrap();
+        assert_eq!(app.selected_lanes().len(), 2);
+
+        std::thread::sleep(Duration::from_millis(35));
+        std::fs::write(&path, BASE_MAP).unwrap();
+        app.poll();
+        wait_busy(&mut app);
+
+        assert_eq!(app.selected_lanes(), vec![normal.clone()], "surviving lane stays selected");
+        assert_eq!(
+            app.selection_volume_scope,
+            crate::SelectionVolumeScope::SelectedLanes(std::collections::BTreeSet::from([normal.clone()])),
+            "vanished lane must be pruned from SelectedLanes scope"
+        );
+
+        // Case 2: Only custom_clap is selected; external reload removes custom_clap -> zero selected lanes, scope resets to SelectedHits.
+        std::thread::sleep(Duration::from_millis(35));
+        std::fs::write(&path, with_custom).unwrap();
+        app.poll();
+        wait_busy(&mut app);
+
+        let shown = app.document().unwrap().composer.lanes.clone();
+        app.select_lane(std::slice::from_ref(&custom_clap), crate::lane_selection::LaneClick::Plain, &shown);
+        app.set_selection_volume_scope(crate::SelectionVolumeScope::SelectedLanes(app.selected_lane_slots())).unwrap();
+        assert_eq!(app.selected_lanes(), vec![custom_clap.clone()]);
+
+        std::thread::sleep(Duration::from_millis(35));
+        std::fs::write(&path, BASE_MAP).unwrap();
+        app.poll();
+        wait_busy(&mut app);
+
+        assert!(app.selected_lanes().is_empty(), "vanished lane must be cleared");
+        assert_eq!(app.selection_volume_scope, crate::SelectionVolumeScope::SelectedHits, "empty SelectedLanes scope must reset to SelectedHits");
+
+        // Case 3: Hit-selection-only SelectedLanes (no header lanes selected) -> reload resets to SelectedHits.
+        app.set_selection_volume_scope(crate::SelectionVolumeScope::SelectedLanes(std::collections::BTreeSet::from([normal.clone()]))).unwrap();
+        assert!(app.selected_lanes().is_empty());
+        assert!(matches!(app.selection_volume_scope, crate::SelectionVolumeScope::SelectedLanes(_)));
+
+        std::thread::sleep(Duration::from_millis(35));
+        std::fs::write(&path, with_custom).unwrap();
+        app.poll();
+        wait_busy(&mut app);
+
+        assert!(app.selected_lanes().is_empty());
+        assert_eq!(
+            app.selection_volume_scope,
+            crate::SelectionVolumeScope::SelectedHits,
+            "hit-selection-only SelectedLanes must reset to SelectedHits on reload"
+        );
+    }
 }
 
 #[cfg(test)]

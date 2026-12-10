@@ -4,7 +4,7 @@
 
 ## Platform
 
-Pure-Rust desktop application built with `eframe`/`egui` (`0.37.0`, `wgpu`) over a 17-crate Rust workspace (`crates/`, plus `apps/native` and `apps/ui-workbench`) and a native C++17 VST3 host sidecar (`native/vst3-host`). Windows (x64) is actively built, packaged (per-user setup installer and portable ZIP), and verified via automated Rust and headless UI checks plus manual copied-map checks; cross-platform code paths exist for macOS and Linux, with macOS/Linux build and runtime verification still open.
+Pure-Rust desktop application built with `eframe`/`egui` (`0.37.0`, `wgpu`) over a 17-crate Rust workspace (`crates/`, plus `apps/native` and `apps/ui-workbench`) and a native C++17 VST3 host sidecar (`native/vst3-host` on Windows). Windows (x64) is built, packaged (per-user setup installer and portable ZIP), and verified via automated Rust and headless UI checks plus manual copied-map checks; GitHub Actions release workflows and packaging scripts also build and package macOS (`arm64`/`x64` `.app`) and Linux (`x64`) release bundles (without third-party VST3 hosting), with macOS/Linux runtime verification open.
 
 ## Users
 
@@ -14,7 +14,7 @@ osu! mappers editing hitsounds across difficulties, authoring custom drum kits, 
 
 Edit, audition, share across difficulties, verify, and safely export osu! map audio in a familiar dark DAW-style arrangement while matching osu!lazer timing, slider, combo, and format semantics.
 
-Shipped in `v1.8.0-alpha.2` (and current `main`):
+Shipped in `v2.0.0-beta.2` (and current `main`):
 
 - **Hitsound timeline & overview:** 3-path mapset intake, built-in practice mapset, OS drag-and-drop (`.osu`, `.osz`, mapset folders, audio files), fast `osu!.db`-cached Songs browser, seven editing tools, `Focus` and `Studio` workspace toolbar presets, grouped menus and Drum VST3 `Kit ▾` menu, live tap recording (`A–;` when armed, Musical Typing `Alt+K`, hardware MIDI), pitch-preserving playback speed (`25%`–`150%`), **Skin sounds only** auditioning, `Ctrl+G` jump and modding timestamp copy (`00:42:123 (1,2) -`), **What plays here?** resolved playback summary, 1-click **Mute empty slider ends**, docked/detached **Map preview**, and read-only **Mapset Overview** (`F2`).
 - **Shared Base & Sound Sets:** Shared Base Layer across difficulties with async scan caching, live `Matched / Empty / Orphaned` counts, Sets-merged markers, Reference Guide, non-destructive per-difficulty lane rules, green-line-only volume curves, and reusable `.dawsuset` sound-set library and placement workflows.

@@ -84,6 +84,59 @@ pub fn merge_underline_y_range(top: f32, row_h: f32, mid: f32, diamond_half_h: f
     (y0, (y0 + bar_h).min(top + row_h))
 }
 
+/// Playback hit lighting state passed to timeline diamonds and piano roll notes.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HitLighting {
+    pub playhead_ms: f64,
+    pub playing: bool,
+    pub reduced_motion: bool,
+}
+
+/// Intensity `[0.0, 1.0]` for a point hit diamond at `hit_ms` as the playhead passes it.
+pub fn hit_light_intensity(playhead_ms: f64, hit_ms: f64, playing: bool, reduced_motion: bool) -> f32 {
+    if !playing || !playhead_ms.is_finite() || !hit_ms.is_finite() {
+        return 0.0;
+    }
+    let dt = playhead_ms - hit_ms;
+    if reduced_motion {
+        if (-10.0..=90.0).contains(&dt) { 0.55 } else { 0.0 }
+    } else if (-18.0..0.0).contains(&dt) {
+        ((dt + 18.0) / 18.0) as f32
+    } else if (0.0..=160.0).contains(&dt) {
+        let t = 1.0 - (dt / 160.0) as f32;
+        t * t
+    } else {
+        0.0
+    }
+}
+
+/// Intensity `[0.0, 1.0]` for a sustained piano-roll note `[start_ms, end_ms]` as the playhead passes it.
+pub fn note_light_intensity(playhead_ms: f64, start_ms: f64, end_ms: f64, playing: bool, reduced_motion: bool) -> f32 {
+    if !playing || !playhead_ms.is_finite() || !start_ms.is_finite() || !end_ms.is_finite() {
+        return 0.0;
+    }
+    let end = end_ms.max(start_ms);
+    if playhead_ms >= start_ms && playhead_ms <= end {
+        if reduced_motion {
+            0.60
+        } else {
+            let since = playhead_ms - start_ms;
+            let boost = if since < 90.0 { (1.0 - since / 90.0) as f32 * 0.30 } else { 0.0 };
+            (0.70 + boost).min(1.0)
+        }
+    } else if !reduced_motion && playhead_ms > end && playhead_ms <= end + 120.0 {
+        let t = 1.0 - ((playhead_ms - end) / 120.0) as f32;
+        0.70 * t * t
+    } else {
+        0.0
+    }
+}
+
+/// Brightens `base` softly toward white according to `intensity` `[0.0, 1.0]`.
+pub fn brighten_for_hit(base: Color32, intensity: f32) -> Color32 {
+    crate::timeline_ux::blend(base, Color32::WHITE, intensity.clamp(0.0, 1.0) * 0.45)
+}
+
 /// Paints row `row`'s visible hits into `batch`, and queues the custom-fill volume bars and amber
 /// sample-set merge underlines.
 #[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
@@ -100,6 +153,7 @@ pub fn paint_row_hits(
     row_h: f32,
     problem_times: &std::collections::HashSet<i64>,
     merge_times: Option<&std::collections::HashSet<i64>>,
+    lighting: HitLighting,
 ) {
     let (radius, height) = diamond_size(view.ms_per_px, row_h);
     let vis_min_ms = view.ms_of(-radius);
@@ -118,8 +172,22 @@ pub fn paint_row_hits(
     );
     for mark in marks {
         let x = time_left + view.x_of(mark.ms);
-        let (colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
-        let (stroke, ring) = mark_strokes(mark.selected, mark.problem);
+        let (base_colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
+        let light = if !row.muted && mark.volume.is_some() {
+            hit_light_intensity(lighting.playhead_ms, mark.ms, lighting.playing, lighting.reduced_motion)
+        } else {
+            0.0
+        };
+        let colour = if light > 0.01 { brighten_for_hit(base_colour, light) } else { base_colour };
+        let (base_stroke, ring) = mark_strokes(mark.selected, mark.problem);
+        let stroke =
+            if base_stroke == Stroke::NONE && light > 0.01 { Stroke::new(1.5, Color32::from_white_alpha((light * 195.0).round() as u8)) } else { base_stroke };
+        // Subtle playhead halo behind active diamonds; omitted when stopped/dim so resting geometry is unchanged.
+        if light > 0.02 {
+            let halo = Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), (light * 72.0).round() as u8);
+            let pad = 2.0 * light;
+            batch.push(x, mid, radius + pad, height + pad, halo, Stroke::NONE);
+        }
         // A selected hit with a problem keeps its red ring just outside the white edge (UX review L6).
         if let Some(ring) = ring {
             batch.push(x, mid, radius + RING_GAP, height + RING_GAP, Color32::TRANSPARENT, ring);
@@ -265,5 +333,26 @@ mod tests {
                 assert!((y1 - y0 - 2.0).abs() < 1e-4, "expected 2 px height, got {}", y1 - y0);
             }
         }
+    }
+
+    #[test]
+    fn playhead_hit_lighting_peaks_decays_and_honors_reduced_motion() {
+        assert_eq!(super::hit_light_intensity(1000.0, 1000.0, false, false), 0.0, "never lights while stopped");
+        assert_eq!(super::hit_light_intensity(980.0, 1000.0, true, false), 0.0, "not yet reached");
+        assert!((super::hit_light_intensity(1000.0, 1000.0, true, false) - 1.0).abs() < 1e-6, "peaks when playhead hits");
+        assert!(super::hit_light_intensity(1080.0, 1000.0, true, false) > 0.2, "smooth fade while decaying");
+        assert_eq!(super::hit_light_intensity(1161.0, 1000.0, true, false), 0.0, "off after fade window");
+        assert_eq!(super::hit_light_intensity(1040.0, 1000.0, true, true), 0.55, "reduced motion uses steady pulse");
+        assert_eq!(super::hit_light_intensity(1100.0, 1000.0, true, true), 0.0, "reduced motion has no long tail");
+
+        assert_eq!(super::note_light_intensity(1000.0, 1000.0, 1200.0, false, false), 0.0);
+        assert!((super::note_light_intensity(1000.0, 1000.0, 1200.0, true, false) - 1.0).abs() < 1e-6);
+        assert!(super::note_light_intensity(1150.0, 1000.0, 1200.0, true, false) >= 0.7);
+        assert!(super::note_light_intensity(1260.0, 1000.0, 1200.0, true, false) > 0.0);
+        assert_eq!(super::note_light_intensity(1210.0, 1000.0, 1200.0, true, true), 0.0, "reduced motion disables tail fade");
+
+        let base = Color32::from_rgb(100, 120, 200);
+        let lit = super::brighten_for_hit(base, 1.0);
+        assert!(lit.r() > base.r() && lit.g() > base.g() && lit.b() > base.b());
     }
 }

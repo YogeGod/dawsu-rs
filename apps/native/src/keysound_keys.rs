@@ -208,7 +208,7 @@ fn copy_selected_notes(roll: &mut roll::Roll) -> Vec<usize> {
     indices
 }
 
-fn select_matching_notes(roll: &mut roll::Roll, placed: &[(f64, u8)]) {
+pub(crate) fn select_matching_notes(roll: &mut roll::Roll, placed: &[(f64, u8)]) {
     roll.clear_selection();
     let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
         return;
@@ -283,6 +283,183 @@ fn duplicate_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
     }
 }
 
+type TargetNotes = (u64, Vec<usize>, Vec<(f64, u8)>);
+
+fn target_notes_preserving_selection(roll: &roll::Roll, fallback_all: bool) -> Option<TargetNotes> {
+    let track_id = roll.track_id()?;
+    let track = roll.summary.as_ref().and_then(keysounds::Summary::active)?;
+    let selected = roll.selected_indices();
+    let indices: Vec<usize> = if !selected.is_empty() {
+        selected
+    } else if fallback_all {
+        track.notes.iter().map(|n| n.index).collect()
+    } else {
+        Vec::new()
+    };
+    if indices.is_empty() {
+        return None;
+    }
+    let pairs = track.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (n.start_ms, n.pitch)).collect();
+    Some((track_id, indices, pairs))
+}
+
+fn nudge_selected_notes(app: &mut Application, roll: &mut roll::Roll, delta_ms: f64) {
+    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, false) else {
+        return;
+    };
+    let placed: Vec<(f64, u8)> = roll
+        .summary
+        .as_ref()
+        .and_then(keysounds::Summary::active)
+        .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| ((n.start_ms + delta_ms).round().max(0.0), n.pitch)).collect())
+        .unwrap_or_default();
+    if roll.send(app, serde_json::json!({ "kind": "nudge_notes", "trackId": track_id, "noteIndices": indices, "deltaMs": delta_ms })) {
+        select_matching_notes(roll, &placed);
+    }
+}
+
+fn nudge_selected_edges(app: &mut Application, roll: &mut roll::Roll, delta_start_ms: f64, delta_end_ms: f64) {
+    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, false) else {
+        return;
+    };
+    let placed: Vec<(f64, u8)> = roll
+        .summary
+        .as_ref()
+        .and_then(keysounds::Summary::active)
+        .map(|t| {
+            t.notes
+                .iter()
+                .filter(|n| indices.contains(&n.index))
+                .map(|n| {
+                    let max_start = (n.end_ms - keysounds::NOTE_FLOOR_MS).max(0.0);
+                    let start = if delta_start_ms != 0.0 { (n.start_ms + delta_start_ms).round().clamp(0.0, max_start) } else { n.start_ms };
+                    (start, n.pitch)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if roll.send(
+        app,
+        serde_json::json!({ "kind": "nudge_note_edges", "trackId": track_id, "noteIndices": indices, "deltaStartMs": delta_start_ms, "deltaEndMs": delta_end_ms }),
+    ) {
+        select_matching_notes(roll, &placed);
+    }
+}
+
+fn transpose_selected_notes(app: &mut Application, roll: &mut roll::Roll, semitones: i32) {
+    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, false) else {
+        return;
+    };
+    let placed: Vec<(f64, u8)> = roll
+        .summary
+        .as_ref()
+        .and_then(keysounds::Summary::active)
+        .map(|t| {
+            t.notes
+                .iter()
+                .filter(|n| indices.contains(&n.index))
+                .map(|n| (n.start_ms, (i32::from(n.pitch) + semitones).clamp(i32::from(keysounds::ROLL_LOW), i32::from(keysounds::ROLL_HIGH)) as u8))
+                .collect()
+        })
+        .unwrap_or_default();
+    if roll.send(app, serde_json::json!({ "kind": "transpose_notes", "trackId": track_id, "noteIndices": indices, "semitones": semitones })) {
+        select_matching_notes(roll, &placed);
+        if app.preferences().audition
+            && let Some(first) = placed.first()
+            && let Some(note) = roll.summary.as_ref().and_then(keysounds::Summary::active).and_then(|t| t.notes.iter().find(|n| roll.is_selected(n.index)))
+        {
+            roll.preview(app, first.1, note.velocity);
+        }
+    }
+}
+
+fn adjust_selected_velocities(app: &mut Application, roll: &mut roll::Roll, delta: i32) {
+    let Some((track_id, indices, pairs)) = target_notes_preserving_selection(roll, false) else {
+        return;
+    };
+    if roll.send(app, serde_json::json!({ "kind": "adjust_velocities", "trackId": track_id, "noteIndices": indices, "delta": delta })) {
+        select_matching_notes(roll, &pairs);
+    }
+}
+
+fn quantize_notes_at_snap(app: &mut Application, roll: &mut roll::Roll, snap: &keysounds::SnapScene) {
+    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, true) else {
+        return;
+    };
+    let step_ms = snap.step_ms(app.position_ms()).round().max(1.0);
+    let had_selection = !roll.selected_indices().is_empty();
+    let placed: Vec<(f64, u8)> = roll
+        .summary
+        .as_ref()
+        .and_then(keysounds::Summary::active)
+        .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (snap.nearest(n.start_ms), n.pitch)).collect())
+        .unwrap_or_default();
+    if roll.send(app, serde_json::json!({ "kind": "quantize_notes", "trackId": track_id, "noteIndices": indices, "stepMs": step_ms })) && had_selection {
+        select_matching_notes(roll, &placed);
+    }
+}
+
+fn split_at_playhead(app: &mut Application, roll: &mut roll::Roll) {
+    let Some((track_id, indices, _)) = target_notes_preserving_selection(roll, true) else {
+        return;
+    };
+    let split_ms = app.position_ms().round().max(0.0);
+    let had_selection = !roll.selected_indices().is_empty();
+    let mut pairs: Vec<(f64, u8)> = Vec::new();
+    if let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) {
+        for n in &track.notes {
+            if indices.contains(&n.index) {
+                pairs.push((n.start_ms, n.pitch));
+                if split_ms > n.start_ms + keysounds::NOTE_FLOOR_MS - 1e-6 && split_ms < n.end_ms - keysounds::NOTE_FLOOR_MS + 1e-6 {
+                    pairs.push((split_ms, n.pitch));
+                }
+            }
+        }
+    }
+    if roll.send(app, serde_json::json!({ "kind": "split_notes", "trackId": track_id, "noteIndices": indices, "splitMs": split_ms })) && had_selection {
+        select_matching_notes(roll, &pairs);
+    }
+}
+
+fn step_note_selection(app: &mut Application, roll: &mut roll::Roll, dir: isize, extend: bool) {
+    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+        return;
+    };
+    if track.notes.is_empty() {
+        return;
+    }
+    let mut order: Vec<&keysounds::Note> = track.notes.iter().collect();
+    order.sort_by(|a, b| a.start_ms.total_cmp(&b.start_ms).then_with(|| a.pitch.cmp(&b.pitch)).then_with(|| a.index.cmp(&b.index)));
+    let current = roll.selected.or_else(|| roll.selected_notes.iter().next().copied());
+    let next_pos = match current.and_then(|idx| order.iter().position(|n| n.index == idx)) {
+        Some(pos) => ((pos as isize + dir).clamp(0, order.len() as isize - 1)) as usize,
+        None if dir >= 0 => 0,
+        None => order.len() - 1,
+    };
+    let next_note = order[next_pos];
+    let next_idx = next_note.index;
+    let (pitch, vel) = (next_note.pitch, next_note.velocity);
+    if extend {
+        roll.selected_notes.insert(next_idx);
+        roll.selected = Some(next_idx);
+    } else {
+        roll.set_single_selection(Some(next_idx));
+    }
+    if app.preferences().audition {
+        roll.preview(app, pitch, vel);
+    }
+}
+
+fn toggle_snap_shortcut(app: &mut Application, scene: Option<&dawsu_application::view::SceneSnapshot>) {
+    let Some(s) = scene else { return };
+    let mode = match s.snap_mode {
+        "objects" => dawsu_editor::tempo::SnapMode::Objects,
+        "relative" => dawsu_editor::tempo::SnapMode::GridRelative,
+        _ => dawsu_editor::tempo::SnapMode::Grid,
+    };
+    app.set_snap_options(!s.snap, s.beats.max(1), s.divisor, mode);
+}
+
 fn cut_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
     let indices = copy_selected_notes(roll);
     if let Some(track) = roll.track_id().filter(|_| !indices.is_empty()) {
@@ -305,8 +482,34 @@ enum KeysEvent {
     Paste,
 }
 
+/// Releases held Musical Typing keys and live voices on key-up even when focus or pointer moved over a popup.
+pub fn release_key_ups(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll) {
+    let ups: Vec<Key> = ctx.input(|i| {
+        i.events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Key { key, physical_key, pressed: false, .. } => Some(physical_key.unwrap_or(*key)),
+                _ => None,
+            })
+            .collect()
+    });
+    for physical in ups {
+        if let Some(code) = keysounds::key_code(physical) {
+            keysounds::typing_key_up(&mut roll.held, code);
+        }
+        roll.release_live_source(app, roll::HoldSource::Typing(physical));
+    }
+}
+
 /// Processes Keysounds keyboard shortcuts for the current frame.
-pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll, browser_keys: bool) {
+pub fn handle(
+    ctx: &egui::Context,
+    app: &mut Application,
+    roll: &mut roll::Roll,
+    snap: &keysounds::SnapScene,
+    scene: Option<&dawsu_application::view::SceneSnapshot>,
+    browser_keys: bool,
+) {
     let events: Vec<KeysEvent> = ctx.input(|i| {
         i.events
             .iter()
@@ -352,36 +555,26 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
                     if let Some(code) = code {
                         keysounds::typing_key_up(&mut roll.held, code);
                     }
+                    roll.release_live_source(app, roll::HoldSource::Typing(physical));
                     continue;
                 }
                 if m.alt && !m.ctrl && !m.mac_cmd && physical == Key::K {
-                    roll.typing.enabled = !roll.typing.enabled;
-                    roll.held.clear();
+                    roll.toggle_typing(app);
                     continue;
                 }
                 if let Some(code) = code.filter(|_| roll.typing.enabled)
                     && let Some(action) = keysounds::typing_key_down(&mut roll.typing, &mut roll.held, code, m.ctrl, m.mac_cmd, m.alt, repeat)
                 {
-                    if let keysounds::TypingAction::Note(pitch, velocity) = action {
-                        roll.preview(app, pitch, velocity);
-                        if keysounds::typed_note_records(app.tap_recording_armed(), app.is_playing(), roll.track_id()) {
-                            let start = app.position_ms().round().max(0.0);
-                            roll.send(
-                                app,
-                                serde_json::json!({
-                                    "kind": "add_note",
-                                    "trackId": roll.track_id(),
-                                    "startMs": start,
-                                    "endMs": start + 250.0,
-                                    "pitch": pitch,
-                                    "velocity": velocity
-                                }),
-                            );
+                    match action {
+                        keysounds::TypingAction::Off | keysounds::TypingAction::Octave(_) => roll.release_typing_holds(app),
+                        keysounds::TypingAction::Note(pitch, velocity) => {
+                            roll.press_live_note(app, roll::HoldSource::Typing(physical), pitch, velocity);
                         }
+                        keysounds::TypingAction::Velocity(_) | keysounds::TypingAction::Repeat(..) => {}
                     }
                     continue;
                 }
-                // Escape priority (C2): cancel active stroke (preserving selection) -> close chords -> deselect.
+                // Escape priority (C2): cancel active stroke (preserving selection) -> close chords -> release typing/deselect.
                 if key == Key::Escape {
                     if roll.cancel_active_stroke() {
                         continue;
@@ -390,6 +583,7 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
                         roll.chords_open = false;
                         continue;
                     }
+                    roll.release_typing_holds(app);
                     if roll.selected.is_some() || !roll.selected_notes.is_empty() {
                         roll.clear_selection();
                         continue;
@@ -401,8 +595,10 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
                 }
                 let cmd = m.command || m.ctrl;
                 if cmd && !m.alt {
+                    let step_ms = snap.step_ms(app.position_ms()).round().max(1.0);
                     match key {
                         Key::A if !m.shift => roll.select_all_notes(),
+                        Key::A if m.shift => roll.clear_selection(),
                         Key::X if !m.shift && !seen_clip[0] => {
                             seen_clip[0] = true;
                             cut_selected_notes(app, roll);
@@ -422,14 +618,38 @@ pub fn handle(ctx: &egui::Context, app: &mut Application, roll: &mut roll::Roll,
                         Key::Y | Key::Z => {
                             roll.send(app, serde_json::json!({ "kind": "redo" }));
                         }
+                        Key::ArrowUp if !m.shift => roll.zoom_rows(2.0),
+                        Key::ArrowDown if !m.shift => roll.zoom_rows(-2.0),
+                        Key::ArrowLeft if !m.shift => nudge_selected_notes(app, roll, -step_ms),
+                        Key::ArrowRight if !m.shift => nudge_selected_notes(app, roll, step_ms),
                         _ => {}
                     }
-                } else if !cmd && !m.alt && !m.shift {
+                } else if m.alt && !cmd {
+                    let step_ms = snap.step_ms(app.position_ms()).round().max(1.0);
                     match key {
-                        Key::Space if !browser_keys => app.command("play"),
-                        Key::Home => app.command("start"),
-                        Key::L if !roll.typing.enabled => app.command("cycle"),
-                        Key::Delete | Key::Backspace => {
+                        Key::X if !m.shift => split_at_playhead(app, roll),
+                        Key::ArrowUp => adjust_selected_velocities(app, roll, if m.shift { 1 } else { 5 }),
+                        Key::ArrowDown => adjust_selected_velocities(app, roll, if m.shift { -1 } else { -5 }),
+                        Key::ArrowLeft if !m.shift => nudge_selected_edges(app, roll, -step_ms, 0.0),
+                        Key::ArrowRight if m.shift => nudge_selected_edges(app, roll, step_ms, 0.0),
+                        Key::ArrowLeft if m.shift => nudge_selected_edges(app, roll, 0.0, -step_ms),
+                        Key::ArrowRight if !m.shift => nudge_selected_edges(app, roll, 0.0, step_ms),
+                        _ => {}
+                    }
+                } else if !cmd && !m.alt {
+                    match key {
+                        Key::ArrowUp => transpose_selected_notes(app, roll, if m.shift { 12 } else { 1 }),
+                        Key::ArrowDown => transpose_selected_notes(app, roll, if m.shift { -12 } else { -1 }),
+                        Key::ArrowLeft => step_note_selection(app, roll, -1, m.shift),
+                        Key::ArrowRight => step_note_selection(app, roll, 1, m.shift),
+                        Key::Space if !m.shift && !browser_keys => app.command("play"),
+                        Key::Home if !m.shift => app.command("start"),
+                        Key::L if !m.shift && !roll.typing.enabled => app.command("cycle"),
+                        Key::Q if !m.shift && !roll.typing.enabled => quantize_notes_at_snap(app, roll, snap),
+                        Key::J if !m.shift && !roll.typing.enabled => toggle_snap_shortcut(app, scene),
+                        Key::G if !m.shift && !roll.typing.enabled => app.command("zoomOut"),
+                        Key::H if !m.shift && !roll.typing.enabled => app.command("zoomIn"),
+                        Key::Delete | Key::Backspace if !m.shift => {
                             let indices = roll.selected_indices();
                             if let Some(track) = roll.track_id().filter(|_| !indices.is_empty()) {
                                 roll.clear_selection();

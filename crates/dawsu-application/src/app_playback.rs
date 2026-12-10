@@ -103,10 +103,12 @@ impl Application {
         if preferences.audio_backend == OutputBackend::System && preferences.audio_device_id.is_some() {
             preferences.device = Some(audio.device_name.clone());
         }
+        self.audio = None;
         self.audio = Some(audio);
         if let Some(engine) = &self.audio {
             engine.set_spectrum_tap_enabled(self.spectrum_enabled);
         }
+        self.reattach_keysound_vst_rack_for_new_audio();
         self.preferences = preferences;
         self.error = None;
         self.sync_audio();
@@ -685,6 +687,7 @@ impl Application {
             if let Some(vst) = &self.drum_vst {
                 vst.set_schedule(midi_cues);
             }
+            self.sync_keysound_vst_schedules();
             if let Some(a) = &self.audio {
                 a.keep_pitch(self.preferences.keep_pitch);
                 a.load_at_speed(self.active_song_clip(), cues, self.playback_speed);

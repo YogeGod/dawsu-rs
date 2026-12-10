@@ -15,12 +15,14 @@ mod commands_catalogue;
 mod controller;
 mod controller_transform;
 mod default_copies;
+mod default_hitsound_mode;
 mod default_sounds;
 pub mod desktop_services;
 mod document;
 pub mod drum_classify;
 mod drum_editing;
 pub mod drum_library;
+mod drum_paint;
 mod drum_preset_jobs;
 mod drum_sample_presets;
 pub mod drum_view;
@@ -37,8 +39,12 @@ mod gain_recovery;
 mod generate_receipt;
 pub mod guide;
 mod keysound_color;
+mod keysound_edit;
+mod keysound_export;
+mod keysound_live;
 mod keysound_ops;
 mod keysound_session;
+pub(crate) mod keysound_vst;
 mod lane_bulk;
 mod lane_edit;
 pub mod lane_selection;
@@ -77,6 +83,7 @@ mod tests;
 pub mod verdict;
 pub mod view;
 mod view_token;
+mod volume_line;
 pub mod vst3;
 pub use app_drum_vst::DrumVstBounceOutcome;
 #[cfg(test)]
@@ -99,6 +106,7 @@ use document::{PrepareSaveInput, compile_for_save, prepare_save, unfinished_reco
 pub use export_manifest::{ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat, StaleCleanupReport};
 pub use midi_import::{MidiImportOptions, MidiImportOutcome, MidiInspectResult, MidiTrackSummary, apply_midi_import, export_midi_file, inspect_midi_file};
 pub use project::lane_key as lane_layout_key;
+pub use slider_body::{SliderBodyInfo, SliderBodyPreview};
 pub use stem_separation::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
 pub use view_token::ViewStateToken;
 
@@ -187,7 +195,7 @@ use std::sync::{Arc, Mutex, mpsc};
 /// The farthest the timeline zooms out, in pixels per millisecond: low enough that Fit shows a
 /// 30-minute song in a 1000 px timeline. The view, Zoom out and reopening all use it.
 pub const MIN_ZOOM: f64 = 0.0005;
-pub const DEFAULT_SONG_OFFSET_MS: f64 = -22.0;
+pub const DEFAULT_SONG_OFFSET_MS: f64 = 0.0;
 
 pub use preferences::{ColorSchemePreference, Preferences, WindowPlace, WorkspacePreset, normalize_right_zone_tab};
 
@@ -233,9 +241,12 @@ struct Loaded {
     recovery: Option<recovery::RecoveryCopy>,
     /// The pending names a record of the outgoing mapset still lists, read by the open job.
     outgoing_keep: Option<BTreeSet<String>>,
+    /// Additional difficulties imported in a multi-file `.osz`/map batch (added to Recent).
+    extra_imported: Vec<PathBuf>,
 }
 enum OpenSource {
     Map(PathBuf),
+    MapBatch(Vec<PathBuf>),
     Recovery(PathBuf),
     Practice,
 }
@@ -506,6 +517,8 @@ pub struct Application {
     pub(crate) keysounds_playback: bool,
     /// Synth clips for live Keysounds cues, kept between `sync_audio` calls.
     pub(crate) keysound_cue_clips: std::sync::Mutex<keysound_ops::CueClipCache>,
+    pub(crate) keysound_live: keysound_live::KeysoundLiveHandle,
+    pub(crate) keysound_vst: keysound_vst::KeysoundVstRackHandle,
     pub bounce_cancel: bounce_plan::BounceCancelToken,
     pub vst3: vst3::Vst3Manager,
     pub mixer_fx: mixer_fx::MixerFxManager,
@@ -522,6 +535,8 @@ pub struct Application {
     pub(crate) listen_owner: media_preview::ListenOwner,
     pub(crate) media_preview: media_preview::MediaPreviewState,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
+    editor_volume_line: Option<(u64, u64, VolumeEnvelope)>,
+    prev_volume_line_mode: Option<bool>,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
 }
@@ -736,6 +751,8 @@ impl Application {
             keysound_history: keysound_session::KeysoundUndoHistory::default(),
             keysounds_playback: false,
             keysound_cue_clips: Default::default(),
+            keysound_live: Default::default(),
+            keysound_vst: Default::default(),
             bounce_cancel: bounce_plan::BounceCancelToken::new(),
             view_revision: 0,
             skin_only: skin_only::SkinOnly::default(),
@@ -753,6 +770,8 @@ impl Application {
             listen_owner: media_preview::ListenOwner::None,
             media_preview: Default::default(),
             sample_editor: Default::default(),
+            editor_volume_line: None,
+            prev_volume_line_mode: None,
             #[cfg(test)]
             drum_vst_restore_hold: None,
         }

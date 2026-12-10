@@ -201,6 +201,7 @@ fn kit_dropdown_and_ctrl_k_open_hoisted_pack_and_rebuild_modals_and_guard_missin
     harness.key_press(egui::Key::Escape);
     harness.run_steps(3);
     assert!(!harness.state().drum_ui.setup);
+    super::settle_jobs(&mut harness, "Drum Map Setup preset refresh");
 
     harness.get_by_label("Kit ▾").click();
     harness.run_steps(2);

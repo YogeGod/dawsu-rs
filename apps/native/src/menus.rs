@@ -135,6 +135,7 @@ const SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
 pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
     let p = app.preferences();
     Some(match id {
+        "defaultHitsoundMode" => app.default_hitsound_mode(),
         "protect" => p.protect_hitnormals,
         "audition" => p.audition,
         "returnOnStop" => p.return_on_stop,
@@ -164,6 +165,7 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
 /// Sets a toggle row's setting as the Tauri action of the same name does.
 pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
     match id {
+        "defaultHitsoundMode" => app.set_default_hitsound_mode(on),
         "protect" => app.set_normal_protection(on),
         "audition" => app.update_preferences(|p| p.audition = on),
         "returnOnStop" => {
@@ -641,7 +643,8 @@ mod tests {
         // 12: Playback › Skin sounds only (IDEA-7).
         // 13: View › Reference guide (M4).
         // 14: View › Show sample set merges (M5).
-        assert_eq!(ids.len(), 14, "{ids:?}");
+        // 15: Edit › Default hitsounding.
+        assert_eq!(ids.len(), 15, "{ids:?}");
         for id in ids {
             for on in [true, false, true] {
                 set_toggle(&mut app, id, on);

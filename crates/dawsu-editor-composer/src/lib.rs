@@ -12,10 +12,13 @@ use std::{
 
 mod batch;
 mod colors;
+pub mod default_mode;
 mod lane_edit;
+mod paint;
 mod sound_sets;
 mod workflows;
 pub use batch::{BatchCounts, BatchHit, BatchOptions, BatchPlan, BatchRefusal, BatchReport, BatchRow, Lands, Policy};
+pub use paint::MAX_PAINT_STROKE_STEPS;
 pub use sound_sets::{MOMENT_HITNORMAL, SetHitnormal};
 pub use workflows::{RangeOperation, VolumeScope};
 
@@ -35,7 +38,9 @@ pub struct Composer {
     pub snap_mode: SnapMode,
     object_times: Vec<SongTime>,
     pub insert_volume: i32,
+    pub inherit_moment_volume: bool,
     pub protect_normals: bool,
+    pub default_hitsound_mode: bool,
     pub range: Option<TimeRange>,
     pub view_start: f64,
     pub row_offset: f64,
@@ -85,7 +90,9 @@ impl Composer {
             snap_mode: SnapMode::Grid,
             object_times,
             insert_volume: 100,
+            inherit_moment_volume: false,
             protect_normals: false,
+            default_hitsound_mode: false,
             range: None,
             view_start: 0.0,
             row_offset: 0.0,
@@ -194,6 +201,7 @@ impl Composer {
         if !any_changed {
             return;
         }
+        let default_mode = self.default_hitsound_mode;
         let mut moved = Vec::new();
         self.apply("Move hits", |h| {
             let values: Vec<_> = keys
@@ -209,8 +217,10 @@ impl Composer {
             for (key, time, volume, color) in values {
                 let lane = destination.clone().unwrap_or(key.lane);
                 let moment = destination_at(h, time, volume, tolerance);
-                h.add_hit_with_volume_and_color(moment, lane.clone(), volume, color.as_deref());
-                moved.push(HitKey { moment: moment.0, lane });
+                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), volume) } else { volume };
+                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
+                    moved.push(HitKey { moment: moment.0, lane: placed });
+                }
             }
         });
         if let Some(lane) = destination
@@ -219,6 +229,9 @@ impl Composer {
             self.lanes.push(lane);
         }
         self.selected.replace(moved);
+        if default_mode {
+            self.prune_selection();
+        }
     }
     pub fn move_rows(&mut self, delta: i32) {
         let items: Vec<_> = self.selected.items().iter().cloned().collect();
@@ -283,6 +296,7 @@ impl Composer {
         let snapshot_values = values.clone();
         let applied_delta = *total_delta;
         let applied_rows = *total_rows;
+        let default_mode = self.default_hitsound_mode;
         let mut new = Vec::new();
         let _ = self.history.edit(true, |h| {
             *h = base_snapshot;
@@ -309,8 +323,10 @@ impl Composer {
                     lanes[row as usize].clone()
                 };
                 let moment = destination_at(h, (t + applied_delta).max(0.0), v, 5.0);
-                h.add_hit_with_volume_and_color(moment, lane.clone(), v, color.as_deref());
-                new.push(HitKey { moment: moment.0, lane });
+                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), v) } else { v };
+                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
+                    new.push(HitKey { moment: moment.0, lane: placed });
+                }
             }
             Ok::<_, Infallible>(())
         });
@@ -323,6 +339,9 @@ impl Composer {
             }
         }
         self.selected.replace(new);
+        if default_mode {
+            self.prune_selection();
+        }
     }
 
     /// Moves `items` in `visible_rows` order without altering selection and returns the new keys.
@@ -365,6 +384,8 @@ impl Composer {
     /// Applies volume at the selected hit moments. A lane scope uses logical slot identities.
     /// The result is kept between 5 and 100.
     pub fn volume_for_lanes(&mut self, value: i32, relative: bool, lanes: Option<&BTreeSet<SampleIdentity>>) -> bool {
+        let default_mode = self.default_hitsound_mode;
+        let lanes = if default_mode { None } else { lanes };
         let hits = self.hitsounds();
         let moments: BTreeSet<_> =
             self.selected.items().iter().filter_map(|key| hits.moments().get(key.moment)?.has_hit(&key.lane).then_some(key.moment)).collect();
@@ -417,6 +438,10 @@ impl Composer {
                 hits.set_volume(id, volume);
             }
             for (id, volume) in moved {
+                if default_mode {
+                    hits.set_volume(id, volume);
+                    continue;
+                }
                 hits.move_volume(id, volume);
                 // Moving keeps each hit's difference, which can push a quieter hit under 5%;
                 // the edit stops it at 5% like every other volume it sets.
@@ -455,11 +480,16 @@ impl Composer {
         if updates.is_empty() {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         self.apply("Change volume", |hits| {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
-                hits.set_hit_volume(*moment, lane, *target);
-                touched.insert(moment.0);
+                if default_mode {
+                    hits.set_volume(*moment, *target);
+                } else {
+                    hits.set_hit_volume(*moment, lane, *target);
+                    touched.insert(moment.0);
+                }
             }
             for idx in touched {
                 collapse_uniform_moment_volume(hits, MomentId(idx));
@@ -489,8 +519,9 @@ impl Composer {
         let Some(id) = best else {
             return false;
         };
+        let default_mode = self.default_hitsound_mode;
         let moment = hits.moment(id);
-        if let Some(lanes) = lanes {
+        if !default_mode && let Some(lanes) = lanes {
             let changes: Vec<_> =
                 moment.hits().filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)) && moment.hit_volume(lane) != target).cloned().collect();
             if changes.is_empty() {
@@ -508,12 +539,17 @@ impl Composer {
             return false;
         }
         self.apply("Change volume", |hits| {
+            if default_mode {
+                hits.set_volume(id, target);
+                return;
+            }
             hits.move_volume(id, target);
             let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
             let quiet: Vec<_> = hits.moment(id).hits().filter(|lane| hits.moment(id).hit_volume(lane) < floor).cloned().collect();
             for lane in quiet {
                 hits.set_hit_volume(id, &lane, floor);
             }
+            collapse_uniform_moment_volume(hits, id);
         });
         true
     }
@@ -542,13 +578,23 @@ impl Composer {
         if moves.is_empty() {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         let mut next_selected: Vec<HitKey> = self.selected.items().iter().cloned().collect();
         self.apply("Change sample set", |hits| {
+            let mut touched: std::collections::BTreeMap<usize, (bool, i32)> = std::collections::BTreeMap::new();
             for (moment_idx, old_lane, new_lane, vol, color, existing_target) in &moves {
                 let id = MomentId(*moment_idx);
                 hits.remove_hit(id, old_lane);
                 if !existing_target {
                     hits.add_hit_with_volume_and_color(id, new_lane.clone(), *vol, color.as_deref());
+                }
+                let is_addition = matches!(new_lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap), .. });
+                let entry = touched.entry(id.0).or_insert((false, *vol));
+                entry.0 |= is_addition;
+            }
+            if default_mode {
+                for (m_idx, (moved_addition, vol)) in touched {
+                    default_mode::enforce_default_moment(hits, MomentId(m_idx), moved_addition.then_some(target_set), vol);
                 }
             }
         });
@@ -564,6 +610,9 @@ impl Composer {
             }
         }
         self.selected.replace(deduped);
+        if default_mode {
+            self.prune_selection();
+        }
         true
     }
 
@@ -623,12 +672,21 @@ impl Composer {
         if removals.is_empty() && additions_to_add.is_empty() {
             return false;
         }
+        let default_mode = self.default_hitsound_mode;
         self.apply("Toggle addition", |hits| {
             for (id, lane) in &removals {
                 hits.remove_hit(*id, lane);
             }
             for (id, lane, vol) in &additions_to_add {
-                hits.add_hit_with_volume(*id, lane.clone(), *vol);
+                let target_lane = if default_mode {
+                    match *lane {
+                        SampleIdentity::Standard { set, sound, .. } => SampleIdentity::Standard { set, sound, index: CustomIndex::new(0) },
+                        _ => lane.clone(),
+                    }
+                } else {
+                    lane.clone()
+                };
+                let _ = default_mode::place_hit(hits, *id, target_lane, *vol, None, default_mode);
             }
         });
         if !removals.is_empty() {
@@ -687,7 +745,7 @@ impl Composer {
         }
         if moment.place() != Place::NoObject && moment.hits().next().is_none() {
             let default_lane = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::default() };
-            let vol = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
+            let vol = self.effective_insert_volume(Some(MomentId(target_idx)));
             self.apply("Add default hitnormal", |h| {
                 h.add_hit_with_volume(MomentId(target_idx), default_lane.clone(), vol);
             });
@@ -720,16 +778,22 @@ impl Composer {
         if self.clipboard.is_empty() {
             return;
         }
+        let default_mode = self.default_hitsound_mode;
         let clipboard = self.clipboard.paste_at(SongTime::from_ms(at));
         let mut added = Vec::new();
         self.apply("Paste hits", |h| {
             for (time, (lane, v, color)) in clipboard {
                 let moment = destination_at(h, time.ms(), v, 5.0);
-                h.add_hit_with_volume_and_color(moment, lane.clone(), v, color.as_deref());
-                added.push(HitKey { moment: moment.0, lane });
+                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), v) } else { v };
+                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
+                    added.push(HitKey { moment: moment.0, lane: placed });
+                }
             }
         });
         self.selected.replace(added);
+        if default_mode {
+            self.prune_selection();
+        }
     }
 }
 
@@ -747,156 +811,6 @@ fn nearest_moment(h: &Hitsounds, time: f64, tolerance: f64) -> Option<MomentId> 
         .filter(|(_, m)| (m.time().ms() - time).abs() <= tolerance)
         .min_by(|(_, a), (_, b)| (a.time().ms() - time).abs().total_cmp(&(b.time().ms() - time).abs()))
         .map(|(i, _)| MomentId(i))
-}
-
-/// Maximum snapped steps a single Draw paint stroke can place at once, so an
-/// accidental zoomed-out drag can never freeze the editor.
-pub const MAX_PAINT_STROKE_STEPS: usize = 512;
-
-impl Composer {
-    /// Computes every snapped step between `start_ms` and `end_ms` (inclusive of
-    /// both endpoints, in drag order), respecting snap on/off, `snap_mode`
-    /// (`Grid`, `GridRelative`, `Objects`), timing sections, and beat divisor.
-    /// Capped at [`MAX_PAINT_STROKE_STEPS`] steps.
-    pub fn paint_stroke_steps(&self, start_ms: f64, end_ms: f64) -> Vec<SongTime> {
-        if !start_ms.is_finite() || !end_ms.is_finite() {
-            return Vec::new();
-        }
-        let from = SongTime::from_ms(start_ms.max(0.0));
-        let to = SongTime::from_ms(end_ms.max(0.0));
-        let start = self.snap(from);
-        let end = self.snap(to);
-        if !self.snap_enabled || (end.ms() - start.ms()).abs() < 1e-6 {
-            return vec![end];
-        }
-        let forward = end.ms() > start.ms();
-        if self.snap_mode == SnapMode::Objects {
-            let (lo, hi) = if forward { (start.ms(), end.ms()) } else { (end.ms(), start.ms()) };
-            let mut raw: Vec<SongTime> = self.object_times.iter().copied().filter(|t| t.ms() >= lo - 1e-6 && t.ms() <= hi + 1e-6).collect();
-            if !forward {
-                raw.reverse();
-            }
-            let mut steps: Vec<SongTime> = Vec::with_capacity(raw.len().min(MAX_PAINT_STROKE_STEPS));
-            for t in raw {
-                if steps.len() >= MAX_PAINT_STROKE_STEPS {
-                    break;
-                }
-                if steps.last().is_none_or(|prev| (t.ms() - prev.ms()).abs() >= 1.0) {
-                    steps.push(t);
-                }
-            }
-            if steps.is_empty() {
-                steps.push(end);
-            }
-            return steps;
-        }
-        let dir = if forward { 1 } else { -1 };
-        let mut steps = vec![start];
-        let mut cur = start;
-        while steps.len() < MAX_PAINT_STROKE_STEPS {
-            let next = self.tempo.grid_step(cur, dir, self.spacing);
-            if (next.ms() - cur.ms()).abs() < 1e-6 {
-                break;
-            }
-            if (forward && next.ms() > end.ms() + 1e-6) || (!forward && next.ms() < end.ms() - 1e-6) {
-                break;
-            }
-            steps.push(next);
-            cur = next;
-            if (cur.ms() - end.ms()).abs() < 1e-6 {
-                break;
-            }
-        }
-        if steps.len() < MAX_PAINT_STROKE_STEPS && steps.last().is_none_or(|last| (last.ms() - end.ms()).abs() >= 1e-6) {
-            steps.push(end);
-        }
-        steps
-    }
-
-    /// Paints hits onto `row` at every snapped step between `start_ms` and
-    /// `end_ms` that does not already have a hit on that lane, respecting
-    /// `insert_volume` and recording a single Undo step. Returns the number of
-    /// newly placed hits.
-    pub fn paint_hits_on_lane(&mut self, row: usize, start_ms: f64, end_ms: f64) -> usize {
-        let Some(lane) = self.lanes.get(row).cloned() else {
-            return 0;
-        };
-        let steps = self.paint_stroke_steps(start_ms, end_ms);
-        if steps.is_empty() {
-            return 0;
-        }
-        let mut to_place: Vec<SongTime> = Vec::with_capacity(steps.len());
-        for at in steps {
-            if to_place.iter().any(|prev| (prev.ms() - at.ms()).abs() < 5.0) {
-                continue;
-            }
-            if let Some(id) = nearest_moment(self.hitsounds(), at.ms(), 5.0)
-                && self.hitsounds().moments()[id.0].has_hit(&lane)
-            {
-                continue;
-            }
-            to_place.push(at);
-        }
-        if to_place.is_empty() {
-            return 0;
-        }
-        let volume = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
-        let mut placed = 0usize;
-        self.history.begin("Paint draw stroke");
-        let _ = self.history.edit(true, |h| {
-            for at in &to_place {
-                let existing = nearest_moment(h, at.ms(), 5.0);
-                if let Some(id) = existing
-                    && h.moments()[id.0].has_hit(&lane)
-                {
-                    continue;
-                }
-                let id = existing.unwrap_or_else(|| h.add_moment(*at, volume));
-                h.add_hit_with_volume(id, lane.clone(), volume);
-                placed += 1;
-            }
-            Ok::<_, Infallible>(())
-        });
-        self.history.commit();
-        if placed > 0 {
-            self.audition_requests.push(lane);
-        }
-        placed
-    }
-
-    /// Toggles a single hit on `row` near `ms` (within 4 ms) as one Undo step, regardless of which
-    /// timeline tool is selected. Returns `true` if a hit was added or removed.
-    pub fn toggle_step_hit(&mut self, row: usize, ms: f64) -> bool {
-        if !ms.is_finite() || ms < 0.0 {
-            return false;
-        }
-        let Some(lane) = self.lanes.get(row).cloned() else {
-            return false;
-        };
-        let existing_id = nearest_moment(self.hitsounds(), ms, 4.0);
-        if let Some(id) = existing_id
-            && self.hitsounds().moments()[id.0].has_hit(&lane)
-        {
-            self.history.begin("Remove step hit");
-            let _ = self.history.edit(true, |h| {
-                h.remove_hit(id, &lane);
-                Ok::<_, Infallible>(())
-            });
-            self.history.commit();
-            return true;
-        }
-        let target = if self.snap_mode == SnapMode::Objects { SongTime::from_ms(ms) } else { self.snap(SongTime::from_ms(ms)) };
-        let volume = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
-        self.history.begin("Add step hit");
-        let _ = self.history.edit(true, |h| {
-            let id = nearest_moment(h, target.ms(), 4.0).or_else(|| nearest_moment(h, ms, 4.0)).unwrap_or_else(|| h.add_moment(target, volume));
-            h.add_hit_with_volume(id, lane.clone(), volume);
-            Ok::<_, Infallible>(())
-        });
-        self.history.commit();
-        self.audition_requests.push(lane);
-        true
-    }
 }
 
 impl ToolTarget for Composer {
@@ -999,22 +913,30 @@ impl ToolTarget for Composer {
     fn insert(&mut self, at: SongTime, row: i32) -> Option<HitKey> {
         self.move_stroke = None;
         let lane = self.lanes.get(row.max(0) as usize)?.clone();
-        let volume = self.insert_volume.clamp(dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR, 100);
         let existing = nearest_moment(self.hitsounds(), at.ms(), 5.0);
         if let Some(id) = existing
             && self.hitsounds().moments()[id.0].has_hit(&lane)
         {
             return Some(HitKey { moment: id.0, lane });
         }
-        let mut moment = 0;
+        let default_mode = self.default_hitsound_mode;
+        if default_mode && !default_mode::is_default_skin_lane(self.hitsounds(), &lane) {
+            return None;
+        }
+        let volume =
+            if default_mode { default_mode::insert_volume_for(self.hitsounds(), existing, self.insert_volume) } else { self.effective_insert_volume(existing) };
+        let mut placed_key = None;
         let _ = self.history.edit(true, |h| {
             let id = existing.unwrap_or_else(|| h.add_moment(at, volume));
-            h.add_hit_with_volume(id, lane.clone(), volume);
-            moment = id.0;
+            if let Some(placed) = default_mode::place_hit(h, id, lane.clone(), volume, None, default_mode) {
+                placed_key = Some(HitKey { moment: id.0, lane: placed });
+            }
             Ok::<_, Infallible>(())
         });
-        self.audition_requests.push(lane.clone());
-        Some(HitKey { moment, lane })
+        if let Some(ref key) = placed_key {
+            self.audition_requests.push(key.lane.clone());
+        }
+        placed_key
     }
     fn delete(&mut self, items: &[HitKey]) {
         let removable: Vec<_> = items.iter().filter(|key| self.can_remove_hit(key)).collect();
@@ -1038,10 +960,16 @@ impl ToolTarget for Composer {
         self.move_stroke = None;
     }
     fn set_values(&mut self, values: &[(HitKey, i32)]) {
+        let default_mode = self.default_hitsound_mode;
+        let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
         let _ = self.history.edit(true, |h| {
             for (key, v) in values {
-                // Each hit at a moment brings the same value, so moving to it again changes nothing.
-                h.move_volume(MomentId(key.moment), (*v).clamp(0, 100));
+                if default_mode {
+                    h.set_volume(MomentId(key.moment), (*v).clamp(floor, 100));
+                } else {
+                    // Each hit at a moment brings the same value, so moving to it again changes nothing.
+                    h.move_volume(MomentId(key.moment), (*v).clamp(0, 100));
+                }
             }
             Ok::<_, Infallible>(())
         });
@@ -1049,13 +977,18 @@ impl ToolTarget for Composer {
 
     fn set_hit_values(&mut self, values: &[(HitKey, i32)]) {
         self.move_stroke = None;
+        let default_mode = self.default_hitsound_mode;
         let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
         let _ = self.history.edit(true, |h| {
             let mut touched = BTreeSet::new();
             for (key, v) in values {
                 if key.moment < h.moments().len() {
-                    h.set_hit_volume(MomentId(key.moment), &key.lane, (*v).clamp(floor, 100));
-                    touched.insert(key.moment);
+                    if default_mode {
+                        h.set_volume(MomentId(key.moment), (*v).clamp(floor, 100));
+                    } else {
+                        h.set_hit_volume(MomentId(key.moment), &key.lane, (*v).clamp(floor, 100));
+                        touched.insert(key.moment);
+                    }
                 }
             }
             for idx in touched {
@@ -1207,6 +1140,24 @@ mod tests {
 
         // Missing moment returns false cleanly.
         assert!(!composer.set_moment_volume_at(9999.0, 50, None));
+    }
+
+    #[test]
+    fn set_moment_volume_at_collapses_uniform_overrides_after_floor_clamp() {
+        let mut composer = empty_composer();
+        let normal = lane_normal();
+        let clap = lane_clap();
+        composer.add(1000.0, normal.clone(), 80, 5.0);
+        composer.add(1000.0, clap.clone(), 80, 5.0);
+        assert!(composer.set_moment_volume_at(1000.0, 40, Some(&BTreeSet::from([clap.clone()]))));
+        assert!(composer.hitsounds().moments()[0].has_hit_volume_overrides());
+
+        // Moving moment volume to the floor clamps both hits to SAVED_VOLUME_FLOOR (5), so
+        // per-hit overrides are now uniform and must collapse cleanly.
+        assert!(composer.set_moment_volume_at(1000.0, 5, None));
+        let moment = &composer.hitsounds().moments()[0];
+        assert_eq!(moment.volume(), dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR);
+        assert!(!moment.has_hit_volume_overrides(), "uniform floor-clamped hits must collapse overrides");
     }
 
     #[test]

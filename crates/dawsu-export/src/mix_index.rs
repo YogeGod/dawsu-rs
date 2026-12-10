@@ -4,9 +4,9 @@ use crate::mixdown::{MixFormat, RoleOutput, role_waves_digest};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{
     Hitsounds, MomentId, ObjectId, Place,
-    rules::{read_sample_file_name, slot_name},
+    rules::{read_sample_file_name, slot_name, standard_plays_skin},
 };
-use dawsu_osu_format::{LineId, OsuFile, check_map_path};
+use dawsu_osu_format::{FolderIndex, LineId, OsuFile, check_map_path};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
@@ -124,6 +124,49 @@ pub fn reusable_export_index(
     })
 }
 
+struct PlannedRoleIndex {
+    index: u32,
+    /// `(set, role)` -> `(extension, bytes)` already staged on this fresh index in this plan.
+    written: BTreeMap<(SampleSet, Hitsound), (String, Vec<u8>)>,
+    /// Slots earlier moments sharing this index rely on being absent (skin fallback).
+    skin_slots: BTreeSet<(SampleSet, Hitsound)>,
+    /// True if any earlier moment on this index relies on skin hitnormal (blocks ANY hitnormal file).
+    needs_skin_hitnormal: bool,
+    /// The single `(set, extension, bytes)` hitnormal written on this index, if any.
+    hitnormal: Option<(SampleSet, String, Vec<u8>)>,
+}
+
+impl PlannedRoleIndex {
+    fn is_compatible(
+        &self,
+        files: &[RoleOutput],
+        skin_slots: &BTreeSet<(SampleSet, Hitsound)>,
+        needs_skin_hitnormal: bool,
+        moment_hitnormal: Option<(SampleSet, &str, &[u8])>,
+    ) -> bool {
+        if (needs_skin_hitnormal && self.hitnormal.is_some()) || (moment_hitnormal.is_some() && self.needs_skin_hitnormal) {
+            return false;
+        }
+        if let (Some((es, ee, eb)), Some((ms, me, mb))) = (&self.hitnormal, moment_hitnormal)
+            && (*es != ms || ee.as_str() != me || eb.as_slice() != mb)
+        {
+            return false;
+        }
+        for (set, role, ext, bytes) in files {
+            let slot = (*set, *role);
+            if self.skin_slots.contains(&slot) {
+                return false;
+            }
+            if let Some((ee, eb)) = self.written.get(&slot)
+                && (ee != ext || eb != bytes)
+            {
+                return false;
+            }
+        }
+        !skin_slots.iter().any(|slot| self.written.contains_key(slot))
+    }
+}
+
 pub struct IndexedMixes {
     reserved: BTreeSet<u32>,
     next: u32,
@@ -132,13 +175,15 @@ pub struct IndexedMixes {
     schema: BTreeMap<String, u32>,
     /// Indices claimed by entries in `schema` so newly inserted mixes skip over them.
     schema_indices: BTreeSet<u32>,
+    /// Fresh custom indexes allocated during this plan that can safely pack compatible role files.
+    planned_roles: Vec<PlannedRoleIndex>,
 }
 
 impl IndexedMixes {
     pub fn from_expected_file(reserved: BTreeSet<u32>, expected: &OsuFile, start_index: u32, schema: BTreeMap<String, u32>) -> Self {
         let reuse = expected.timing_points().iter().filter_map(|point| point.sample_index()).filter(|index| *index > 1).map(|index| index as u32).collect();
         let schema_indices = schema.values().copied().filter(|&index| index > 1 && index <= i32::MAX as u32).collect();
-        Self { reserved, next: start_index.max(2), reuse, schema, schema_indices }
+        Self { reserved, next: start_index.max(2), reuse, schema, schema_indices, planned_roles: Vec::new() }
     }
 
     pub fn reserve_index(&mut self, index: u32) {
@@ -222,18 +267,55 @@ impl IndexedMixes {
         Ok((index, false))
     }
 
-    /// An index whose files already hold exactly these role files, or a free one. Without a
-    /// hitnormal file the index must have no hitnormal file of any set, or osu! plays that
-    /// instead of the skin's (lazer 131fe72 LegacySkin.cs:609-633). A free index has no file at all.
-    pub fn allocate_roles(&mut self, root: &Path, listing: &[String], files: &[RoleOutput]) -> Result<(u32, bool), String> {
-        let hitnormals = hitnormal_indexes_in(listing, files.iter().any(|(_, role, _, _)| *role == Hitsound::Normal));
+    /// Reuses a compatible on-disk index (read-only), packs compatible fresh role files onto an
+    /// existing `PlannedRoleIndex` in this plan, or reserves a fresh custom index `>= 2`.
+    /// Returns `(index, reused_from_disk, indices_into_files_to_stage)` so fresh shared files are
+    /// staged at most once per index.
+    pub fn allocate_roles_packed(
+        &mut self,
+        root: &Path,
+        listing: &[String],
+        folder: &FolderIndex,
+        files: &[RoleOutput],
+        skin_slots: &BTreeSet<(SampleSet, Hitsound)>,
+        needs_skin_hitnormal: bool,
+    ) -> Result<(u32, bool, Vec<usize>), String> {
+        let moment_hitnormal = files.iter().find_map(|(set, role, ext, bytes)| (*role == Hitsound::Normal).then_some((*set, ext.as_str(), bytes.as_slice())));
+        let hitnormals = hitnormal_indexes_in(listing, !needs_skin_hitnormal);
         if let Some(&existing) = self.reuse.iter().find(|index| {
             !hitnormals.contains(index)
+                && skin_slots.iter().all(|&(s, r)| standard_plays_skin(folder, s, r, **index as i32))
                 && files.iter().all(|(set, role, extension, bytes)| has_contents(root, &format!("{}{index}.{extension}", slot_name(*set, *role)), bytes))
         }) {
-            return Ok((existing, true));
+            return Ok((existing, true, (0..files.len()).collect()));
         }
-        Ok((self.reserve()?, false))
+        if let Some(cand) = self.planned_roles.iter_mut().find(|cand| cand.is_compatible(files, skin_slots, needs_skin_hitnormal, moment_hitnormal)) {
+            let mut newly_added = Vec::new();
+            for (i, (set, role, ext, bytes)) in files.iter().enumerate() {
+                if let std::collections::btree_map::Entry::Vacant(entry) = cand.written.entry((*set, *role)) {
+                    entry.insert((ext.clone(), bytes.clone()));
+                    newly_added.push(i);
+                }
+            }
+            cand.skin_slots.extend(skin_slots.iter().copied());
+            cand.needs_skin_hitnormal |= needs_skin_hitnormal;
+            if cand.hitnormal.is_none()
+                && let Some((s, e, b)) = moment_hitnormal
+            {
+                cand.hitnormal = Some((s, e.to_string(), b.to_vec()));
+            }
+            return Ok((cand.index, false, newly_added));
+        }
+        let index = self.reserve()?;
+        let written = files.iter().map(|(set, role, ext, bytes)| ((*set, *role), (ext.clone(), bytes.clone()))).collect();
+        self.planned_roles.push(PlannedRoleIndex {
+            index,
+            written,
+            skin_slots: skin_slots.clone(),
+            needs_skin_hitnormal,
+            hitnormal: moment_hitnormal.map(|(s, e, b)| (s, e.to_string(), b.to_vec())),
+        });
+        Ok((index, false, (0..files.len()).collect()))
     }
 
     /// Reserves the next free index, skipping both occupied indices and indices reserved by
@@ -337,5 +419,101 @@ mod tests {
         let (old_idx_2, _) = exp2.allocate_export(&root, &[], &waves_old, MixFormat::Wav16, &BTreeSet::new()).unwrap();
         assert_eq!(new_idx_2, 3);
         assert_eq!(old_idx_2, 2);
+    }
+
+    #[test]
+    fn allocate_roles_packed_packs_compatible_fresh_slots_and_deduplicates_shared_files() {
+        let scratch = dawsu_test_support::Scratch::new("mix-index-pack-compatible");
+        let root = scratch.path("mapset");
+        fs::create_dir(&root).unwrap();
+        let empty = OsuFile::read(Vec::new()).file;
+        let folder = FolderIndex::new(&[]);
+        let mut indexes = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 2, BTreeMap::new());
+
+        let m1_files = vec![(SampleSet::Soft, Hitsound::Whistle, "wav".to_string(), vec![1, 2, 3])];
+        let m1_skin = BTreeSet::from([(SampleSet::Soft, Hitsound::Clap), (SampleSet::Normal, Hitsound::Normal)]);
+        let (idx1, reuse1, add1) = indexes.allocate_roles_packed(&root, &[], &folder, &m1_files, &m1_skin, true).unwrap();
+        assert_eq!((idx1, reuse1, add1), (2, false, vec![0]));
+
+        // Disjoint slot + identical shared slot packs onto index 2 and stages only the new file.
+        let m2_files =
+            vec![(SampleSet::Soft, Hitsound::Whistle, "wav".to_string(), vec![1, 2, 3]), (SampleSet::Soft, Hitsound::Finish, "wav".to_string(), vec![4, 5, 6])];
+        let m2_skin = BTreeSet::from([(SampleSet::Normal, Hitsound::Normal)]);
+        let (idx2, reuse2, add2) = indexes.allocate_roles_packed(&root, &[], &folder, &m2_files, &m2_skin, true).unwrap();
+        assert_eq!((idx2, reuse2, add2), (2, false, vec![1]));
+
+        // Different bytes on same slot splits to index 3.
+        let m3_files = vec![(SampleSet::Soft, Hitsound::Whistle, "wav".to_string(), vec![9, 9, 9])];
+        let (idx3, reuse3, add3) = indexes.allocate_roles_packed(&root, &[], &folder, &m3_files, &m2_skin, true).unwrap();
+        assert_eq!((idx3, reuse3, add3), (3, false, vec![0]));
+    }
+
+    #[test]
+    fn allocate_roles_packed_enforces_bidirectional_skin_slots_and_hitnormal_rules() {
+        let scratch = dawsu_test_support::Scratch::new("mix-index-pack-conflicts");
+        let root = scratch.path("mapset");
+        fs::create_dir(&root).unwrap();
+        let empty = OsuFile::read(Vec::new()).file;
+        let folder = FolderIndex::new(&[]);
+        let mut indexes = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 2, BTreeMap::new());
+
+        // M1 writes soft-hitwhistle, needs skin soft-hitclap.
+        let m1_files = vec![(SampleSet::Soft, Hitsound::Whistle, "wav".to_string(), vec![1])];
+        let m1_skin = BTreeSet::from([(SampleSet::Soft, Hitsound::Clap)]);
+        assert_eq!(indexes.allocate_roles_packed(&root, &[], &folder, &m1_files, &m1_skin, true).unwrap().0, 2);
+
+        // M2 writes soft-hitclap -> conflicts with M1's skin_slots -> must take index 3.
+        let m2_files = vec![(SampleSet::Soft, Hitsound::Clap, "wav".to_string(), vec![2])];
+        assert_eq!(indexes.allocate_roles_packed(&root, &[], &folder, &m2_files, &BTreeSet::new(), true).unwrap().0, 3);
+
+        // M3 needs skin soft-hitwhistle -> conflicts with M1's written slot, compatible with index 3!
+        let m3_files = vec![(SampleSet::Soft, Hitsound::Finish, "wav".to_string(), vec![3])];
+        let m3_skin = BTreeSet::from([(SampleSet::Soft, Hitsound::Whistle)]);
+        assert_eq!(indexes.allocate_roles_packed(&root, &[], &folder, &m3_files, &m3_skin, true).unwrap().0, 3);
+
+        // M4 writes normal-hitnormal -> conflicts with needs_skin_hitnormal on indexes 2 & 3 -> index 4.
+        let m4_files = vec![(SampleSet::Normal, Hitsound::Normal, "wav".to_string(), vec![10])];
+        assert_eq!(indexes.allocate_roles_packed(&root, &[], &folder, &m4_files, &BTreeSet::new(), false).unwrap().0, 4);
+
+        // M5 writes soft-hitnormal -> single-hitnormal-set rule blocks index 4 -> index 5.
+        let m5_files = vec![(SampleSet::Soft, Hitsound::Normal, "wav".to_string(), vec![11])];
+        assert_eq!(indexes.allocate_roles_packed(&root, &[], &folder, &m5_files, &BTreeSet::new(), false).unwrap().0, 5);
+
+        // M6 needs skin hitnormal -> cannot share index 4 or 5; shares index 2 cleanly.
+        let m6_files: Vec<RoleOutput> = Vec::new();
+        assert_eq!(indexes.allocate_roles_packed(&root, &[], &folder, &m6_files, &BTreeSet::new(), true).unwrap(), (2, false, vec![]));
+    }
+
+    #[test]
+    fn allocate_roles_packed_rejects_on_disk_reuse_shadowed_by_ogg_or_gameplay_and_handles_empty_files() {
+        let scratch = dawsu_test_support::Scratch::new("mix-index-reuse-guards");
+        let root = scratch.path("mapset");
+        fs::create_dir_all(root.join("Gameplay")).unwrap();
+        fs::write(root.join("soft-hitwhistle2.wav"), b"WHISTLE").unwrap();
+        fs::write(root.join("soft-hitclap2.ogg"), b"OGGCLAP").unwrap();
+        fs::write(root.join("soft-hitwhistle3.wav"), b"WHISTLE").unwrap();
+        fs::write(root.join("Gameplay").join("soft-hitclap3.wav"), b"GAMEPLAYCLAP").unwrap();
+
+        let empty = OsuFile::read(Vec::new()).file;
+        let listing = vec![
+            "soft-hitwhistle2.wav".to_string(),
+            "soft-hitclap2.ogg".to_string(),
+            "soft-hitwhistle3.wav".to_string(),
+            "Gameplay/soft-hitclap3.wav".to_string(),
+        ];
+        let folder = FolderIndex::new(&listing);
+        let mut indexes = IndexedMixes::from_expected_file(BTreeSet::from([2, 3]), &empty, 2, BTreeMap::new());
+        indexes.extend_reuse([2, 3]);
+
+        // Both on-disk indexes 2 (.ogg) and 3 (Gameplay/) shadow soft-hitclap -> must reserve index 4.
+        let files = vec![(SampleSet::Soft, Hitsound::Whistle, "wav".to_string(), b"WHISTLE".to_vec())];
+        let skin = BTreeSet::from([(SampleSet::Soft, Hitsound::Clap)]);
+        assert_eq!(indexes.allocate_roles_packed(&root, &listing, &folder, &files, &skin, true).unwrap(), (4, false, vec![0]));
+
+        // Empty files on clean indexes reserves index >= 2 with zero files staged and shares on repeat.
+        let mut fresh = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 2, BTreeMap::new());
+        let empty_folder = FolderIndex::new(&[]);
+        assert_eq!(fresh.allocate_roles_packed(&root, &[], &empty_folder, &[], &BTreeSet::new(), true).unwrap(), (2, false, vec![]));
+        assert_eq!(fresh.allocate_roles_packed(&root, &[], &empty_folder, &[], &BTreeSet::new(), true).unwrap(), (2, false, vec![]));
     }
 }

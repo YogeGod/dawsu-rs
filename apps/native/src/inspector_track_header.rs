@@ -138,10 +138,11 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         let can_replace = info.as_ref().is_some_and(|i| i.can_replace) && active_lane.is_some();
         if ui.add_enabled(!busy && can_replace, egui::Button::new("Replace sample…")).on_disabled_hover_text("This lane's sample cannot be replaced").clicked()
         {
-            if let (Some(lane), Some(map)) = (active_lane, app.document().map(|d| d.path.clone()))
-                && let Some(file) = pick_sample_file()
-            {
-                replace_active_lane_sample(app, &map, &lane, &file);
+            if let (Some(lane), Some(map)) = (active_lane, app.document().map(|d| d.path.clone())) {
+                let files = pick_sample_files();
+                if !files.is_empty() {
+                    apply_picked_sample_files(app, &map, Some(&lane), &files);
+                }
             }
             ui.close();
         }
@@ -232,15 +233,25 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
             Err(error) => app.set_error(Some(error)),
         }
     }
-    egui::Popup::menu(&presets_btn).show(|ui| {
+    egui::Popup::menu(&presets_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_min_width(188.0);
         if let Some(ref t) = track
             && t.is_soundfont
             && t.soundfont_presets.len() > 1
         {
             ui.label(RichText::new("SoundFont presets").small().strong());
+            let query = if t.soundfont_presets.len() > 6 {
+                crate::list_filter::bar(ui, "track-hdr-sf-presets-filter", "Type to filter presets…")
+            } else {
+                String::new()
+            };
+            let matches = crate::list_filter::filter_indices(&t.soundfont_presets, &query, Clone::clone);
             egui::ScrollArea::vertical().id_salt("track-hdr-sf-presets").max_height(180.0).show(ui, |ui| {
-                for (i, preset) in t.soundfont_presets.iter().enumerate() {
+                if matches.is_empty() {
+                    crate::list_filter::empty_notice(ui, &query);
+                }
+                for i in matches {
+                    let preset = &t.soundfont_presets[i];
                     if ui.selectable_label(i == t.soundfont_preset, preset).clicked() && i != t.soundfont_preset {
                         asks.push(roll::Ask::Send(json!({ "kind": "set_soundfont_preset", "trackId": t.id, "presetIndex": i })));
                         ui.close();
@@ -412,18 +423,55 @@ fn mix_track_keys(app: &mut Application, keys: &[String], which: &str) {
     dawsu_application::presentation::mix_lanes(app, lanes, which, clicked);
 }
 
-/// Picks a replacement hitsound sample via the native file dialog, or the test hook in `#[cfg(test)]`.
-pub(crate) fn pick_sample_file() -> Option<std::path::PathBuf> {
+/// Picks one or more hitsound samples via the native multi-file dialog, or the test hook in `#[cfg(test)]`.
+pub(crate) fn pick_sample_files() -> Vec<std::path::PathBuf> {
     #[cfg(test)]
-    return SAMPLE_PICK_FOR_TEST.with(|p| p.borrow_mut().take());
+    {
+        if let Some(files) = SAMPLE_PICKS_FOR_TEST.with(|p| p.borrow_mut().take()) {
+            return files;
+        }
+        if let Some(file) = SAMPLE_PICK_FOR_TEST.with(|p| p.borrow_mut().take()) {
+            return vec![file];
+        }
+        Vec::new()
+    }
     #[cfg(not(test))]
-    rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_file()
+    rfd::FileDialog::new().add_filter("Sample", &["wav", "ogg", "mp3"]).pick_files().unwrap_or_default()
 }
 
 #[cfg(test)]
 thread_local! {
-    /// The file `pick_sample_file` answers in a test.
+    /// The single file `pick_sample_files` answers in a test.
     pub(crate) static SAMPLE_PICK_FOR_TEST: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
+    /// Multiple files `pick_sample_files` answers in a test.
+    pub(crate) static SAMPLE_PICKS_FOR_TEST: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Applies one or more picked sample files: a single file with a target lane replaces that lane,
+/// while multiple files replace the target lane (if given) with the first and add the rest as new
+/// lanes in one undo step, surfacing MP3 Ranking Criteria warnings.
+pub(crate) fn apply_picked_sample_files(
+    app: &mut Application,
+    map: &std::path::Path,
+    replace_lane: Option<&dawsu_foundation::SampleIdentity>,
+    files: &[std::path::PathBuf],
+) {
+    if files.is_empty() {
+        return;
+    }
+    if files.len() == 1
+        && let Some(lane) = replace_lane
+    {
+        replace_active_lane_sample(app, map, lane, &files[0]);
+        return;
+    }
+    match app.drop_samples(map, replace_lane.cloned(), files) {
+        Ok(()) => {
+            let failed_tail = app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
+            crate::timeline_dnd::warn_mp3_drops(app, files, &failed_tail);
+        }
+        Err(error) => app.set_error(Some(error)),
+    }
 }
 
 /// Replaces `lane`'s sample on `map` with `file`, surfacing any error and pushing the osu! Ranking

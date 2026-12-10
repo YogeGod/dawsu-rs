@@ -185,7 +185,17 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
                 );
                 ui.add_enabled_ui(!scanning, |ui| {
                     egui::ComboBox::from_id_salt("drum-vst-pick").selected_text(shown).width(260.0).show_ui(ui, |ui| {
-                        for (label, path) in &installed {
+                        let query = if installed.is_empty() {
+                            String::new()
+                        } else {
+                            crate::list_filter::chip(ui, "drum-vst-pick-filter", "Type to filter plug-ins…")
+                        };
+                        let matches = crate::list_filter::filter_indices(&installed, &query, |(label, _)| label.clone());
+                        if !installed.is_empty() && matches.is_empty() {
+                            crate::list_filter::empty_notice(ui, &query);
+                        }
+                        for idx in matches {
+                            let (label, path) = &installed[idx];
                             if ui.selectable_label(current.as_ref() == Some(path), label).clicked() {
                                 state.picked = Some(path.clone());
                             }

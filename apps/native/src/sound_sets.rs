@@ -3,6 +3,8 @@
 
 use dawsu_application::{Application, PlacementView, SaveSetError, SoundSetLibrary, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 /// What Reset in the placement window does (`reset_sound_set_placement`).
 const RESET_TIP: &str = "Put the sounds you edited by hand back as the set placed them (Ctrl+Z undoes this)";
@@ -16,8 +18,32 @@ pub struct SoundSets {
     save_name: String,
     error: Option<String>,
     library: Option<SoundSetLibrary>,
+    selected_ids: BTreeSet<String>,
     placement: Option<PlacementView>,
     placement_gain_draft: Option<i32>,
+}
+
+/// Places one or more `.dawsuset` files at the playhead, returning how many succeeded or the
+/// combined error message when none succeeded.
+pub(crate) fn place_sound_set_files(app: &mut Application, map_path: &Path, files: &[PathBuf]) -> Result<usize, String> {
+    if files.is_empty() {
+        return Ok(0);
+    }
+    let mut placed = 0usize;
+    let mut errors = Vec::new();
+    for file in files {
+        match app.place_sound_set_file(map_path, file) {
+            Ok(()) => placed += 1,
+            Err(error) => errors.push(error),
+        }
+    }
+    if placed == 0 {
+        return Err(errors.into_iter().next().unwrap_or_else(|| "No sound sets were placed.".into()));
+    }
+    if !errors.is_empty() {
+        app.set_status(format!("Placed {placed} of {} sound sets ({} skipped).", files.len(), errors.len()));
+    }
+    Ok(placed)
 }
 
 impl SoundSets {
@@ -28,6 +54,7 @@ impl SoundSets {
     pub fn open_place(&mut self, app: &Application) {
         self.place_open = true;
         self.error = None;
+        self.selected_ids.clear();
         self.refresh_library(app);
     }
 
@@ -86,18 +113,20 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                     }
                     if crate::chrome::secondary_button(ui, "From file…", map.is_some()).clicked()
                         && let Some(map_path) = map.as_ref()
-                        && let Some(file) = rfd::FileDialog::new().set_title("Place sound set file").add_filter("Sound set", &["dawsuset"]).pick_file()
+                        && let Some(files) = rfd::FileDialog::new().set_title("Place sound set files").add_filter("Sound set", &["dawsuset"]).pick_files()
+                        && !files.is_empty()
                     {
-                        match app.place_sound_set_file(map_path, &file) {
-                            Ok(()) => {
+                        match place_sound_set_files(app, map_path, &files) {
+                            Ok(count) if count > 0 => {
                                 crate::toasts::show(crate::toasts::Input {
                                     tone: "success",
-                                    title: "Sound set placed".into(),
+                                    title: if count == 1 { "Sound set placed".into() } else { format!("Placed {count} sound sets") },
                                     body: "Press Ctrl+Z to undo.".into(),
                                     ..Default::default()
                                 });
                                 state.place_open = false;
                             }
+                            Ok(_) => {}
                             Err(error) => state.error = Some(error),
                         }
                     }
@@ -129,6 +158,15 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                 }
                                 shown += 1;
                                 ui.horizontal(|ui| {
+                                    let can_place = map.is_some() && !set.duplicate && !set.missing;
+                                    let mut checked = state.selected_ids.contains(&set.id);
+                                    if ui.add_enabled(can_place, egui::Checkbox::without_text(&mut checked)).changed() {
+                                        if checked {
+                                            state.selected_ids.insert(set.id.clone());
+                                        } else {
+                                            state.selected_ids.remove(&set.id);
+                                        }
+                                    }
                                     ui.label(RichText::new(&set.name).strong());
                                     ui.label(RichText::new(format!("{} sounds", set.sounds)).color(p.secondary).small());
                                     if set.in_map {
@@ -141,7 +179,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                                         ui.label(RichText::new("missing file").color(p.error).small());
                                     }
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        let can_place = map.is_some() && !set.duplicate && !set.missing;
                                         if ui.add_enabled(can_place, egui::Button::new("Place").small()).clicked()
                                             && let Some(map_path) = map.as_ref()
                                         {
@@ -169,13 +206,53 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SoundSets) {
                 }
             });
             let mut close_now = false;
+            let mut place_selected = false;
+            let selected_count = state.selected_ids.len();
             m.footer(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if selected_count > 0 {
+                        let label = format!("Place selected ({selected_count})");
+                        if crate::chrome::primary_button(ui, &label, map.is_some() && !app.is_busy()).clicked() {
+                            place_selected = true;
+                        }
+                    }
                     if crate::chrome::secondary_button(ui, "Close", true).clicked() {
                         close_now = true;
                     }
                 });
             });
+            if place_selected && let Some(map_path) = map.as_ref() {
+                let ids: Vec<String> = state.selected_ids.iter().cloned().collect();
+                let mut placed = 0usize;
+                let mut skipped = 0usize;
+                let mut first_err: Option<String> = None;
+                for id in &ids {
+                    match app.place_library_sound_set(map_path, id) {
+                        Ok(()) => placed += 1,
+                        Err(error) => {
+                            skipped += 1;
+                            if first_err.is_none() {
+                                first_err = Some(error);
+                            }
+                        }
+                    }
+                }
+                if placed > 0 {
+                    if skipped > 0 {
+                        app.set_status(format!("Placed {placed} of {} sound sets ({skipped} skipped).", ids.len()));
+                    }
+                    crate::toasts::show(crate::toasts::Input {
+                        tone: "success",
+                        title: if placed == 1 { "Sound set placed".into() } else { format!("Placed {placed} sound sets") },
+                        body: "Press Ctrl+Z to undo.".into(),
+                        ..Default::default()
+                    });
+                    state.selected_ids.clear();
+                    state.place_open = false;
+                } else if let Some(error) = first_err {
+                    state.error = Some(error);
+                }
+            }
             if close_now {
                 m.close();
             }
@@ -444,5 +521,15 @@ mod tests {
         click(&mut harness, "Reset");
         assert!(harness.query_by_label("An earlier step failed.").is_none(), "Reset worked, so the old error is gone");
         assert_eq!(super::RESET_TIP, "Put the sounds you edited by hand back as the set placed them (Ctrl+Z undoes this)");
+    }
+
+    #[test]
+    fn place_sound_set_files_handles_empty_and_missing_files() {
+        let scratch = dawsu_test_support::Scratch::new("sound-set-multi-files");
+        let mut app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        let map = scratch.path("Missing.osu");
+        assert_eq!(super::place_sound_set_files(&mut app, &map, &[]), Ok(0));
+        let err = super::place_sound_set_files(&mut app, &map, &[scratch.path("a.dawsuset"), scratch.path("b.dawsuset")]).unwrap_err();
+        assert!(!err.is_empty(), "missing map/files must return an error");
     }
 }

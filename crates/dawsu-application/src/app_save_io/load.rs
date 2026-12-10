@@ -291,7 +291,7 @@ pub(crate) fn load(
     warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
         report.issues.iter().filter(|issue| matches!(issue, Mp3ActiveHitsound | SampleRateTooHigh { .. })).map(|issue| issue.plain_english(&report.name))
     }));
-    Ok(Loaded { document, project, song_path, samples, warnings, recovery, outgoing_keep: None })
+    Ok(Loaded { document, project, song_path, samples, warnings, recovery, outgoing_keep: None, extra_imported: Vec::new() })
 }
 
 /// The pending files a record still lists for this mapset: the project of any of its
@@ -442,8 +442,12 @@ pub(crate) fn restore_project_hits(composer: &mut Composer, saved: &[project::Pr
         hits.add_hit_with_volume(*moment, lane, volume);
     }
     let tempo = std::mem::take(&mut composer.tempo);
+    let inherit_moment_volume = composer.inherit_moment_volume;
+    let insert_volume = composer.insert_volume;
     *composer = Composer::new(hits);
     composer.tempo = tempo;
+    composer.inherit_moment_volume = inherit_moment_volume;
+    composer.insert_volume = insert_volume;
     Ok(())
 }
 
@@ -461,7 +465,7 @@ fn body_description(problem: &dawsu_hitsounding::ProblemKind) -> &'static str {
     use dawsu_hitsounding::ProblemKind::*;
     match problem {
         NeedsGreenLine => "The slider body volume needs a green line that the output mode does not allow.",
-        LookupWindowTaken => "The slider body volume needs a green line, and another lookup overlaps it.",
+        LookupWindowTaken => "The slider body volume needs a green line, but another timing line or hit is too close to place it safely.",
         BodyVolumeNeedsHead => "The slider body volume conflicts with its head.",
         _ => "This slider can't hold the slider body volume or sounds as drawn.",
     }
@@ -482,7 +486,7 @@ pub(crate) fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time
         }
         NeedsSampleMix(_) => "This hit needs a sample mix that the current Save mode cannot write.",
         NeedsGreenLine => "This hit needs a green line that the output mode does not allow.",
-        LookupWindowTaken => "Another lookup overlaps the timing line needed by this hit.",
+        LookupWindowTaken => "Another timing line or hit is too close to place the green line needed by this hit.",
         LineRefused => "This object cannot hold the requested change.",
         BodyVolumeNeedsHead => "The slider body volume conflicts with its head.",
         SliderSoundOnHit(_) => unreachable!("described above"),

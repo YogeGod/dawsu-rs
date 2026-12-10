@@ -411,10 +411,20 @@ pub fn paint_playheads(
 /// `Drumstick` icon's bead is at its top-left); the sprite paints with this point on the pointer.
 pub const DRUMSTICK_HOTSPOT: egui::Vec2 = egui::vec2(0.1, 0.1);
 
+/// Where the Pencil sprite's nib sits, as a fraction of the sprite's size (bottom-left of the
+/// Lucide `Pencil` icon).
+pub const PENCIL_HOTSPOT: egui::Vec2 = egui::vec2(0.09, 0.91);
+
 /// Resolves the effective active tool including live modifier overrides (e.g. holding `Alt`
 /// switches temporarily to `ToolKind::Draw` / Drumstick).
 pub fn effective_tool(base: ToolKind, alt_held: bool) -> ToolKind {
     if alt_held { ToolKind::Draw } else { base }
+}
+
+/// Resolves the effective Keysounds tool: holding `Alt` temporarily overrides `Select` to `Draw`
+/// (Pencil), while `Split + Alt` remains `Split` so Cubase `Alt+click` repeated splits work.
+pub fn keysound_effective_tool(base: crate::tools::KeysoundTool, alt_draw_override: bool) -> crate::tools::KeysoundTool {
+    if alt_draw_override && base == crate::tools::KeysoundTool::Select { crate::tools::KeysoundTool::Draw } else { base }
 }
 
 /// Platform cursor icon matching the effective active tool. Draw hides it: the drumstick sprite
@@ -425,6 +435,15 @@ pub fn tool_cursor_icon(tool: ToolKind) -> egui::CursorIcon {
         ToolKind::Grab => egui::CursorIcon::PointingHand,
         ToolKind::Draw => egui::CursorIcon::None,
         ToolKind::Erase | ToolKind::Range | ToolKind::Mute | ToolKind::Ramp => egui::CursorIcon::Crosshair,
+    }
+}
+
+/// Platform cursor icon for the Keysounds piano roll (`Draw` hides OS cursor in favor of `Pencil`).
+pub fn keysound_tool_cursor_icon(tool: crate::tools::KeysoundTool) -> egui::CursorIcon {
+    match tool {
+        crate::tools::KeysoundTool::Select => egui::CursorIcon::Default,
+        crate::tools::KeysoundTool::Draw => egui::CursorIcon::None,
+        crate::tools::KeysoundTool::Split | crate::tools::KeysoundTool::Erase => egui::CursorIcon::Crosshair,
     }
 }
 
@@ -444,10 +463,41 @@ pub fn tool_icon_name(tool: ToolKind) -> &'static str {
 /// Paints a crisp non-interactive floating tool icon badge beside the mouse pointer on the Tooltip
 /// layer for the effective active tool (including live `Alt` Draw/Drumstick override).
 pub fn paint_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: ToolKind, alt_override: bool, p: &Palette) {
+    let ink = if alt_override { p.accent } else { p.text };
     if tool == ToolKind::Draw {
-        paint_drumstick_cursor(ctx, pointer, if alt_override { p.accent } else { p.text });
+        paint_tool_cursor_sprite(ctx, pointer, "Drumstick", DRUMSTICK_HOTSPOT, "dawsu-drumstick-cursor", ink);
         return;
     }
+    let glyph = match tool {
+        ToolKind::Select => "S",
+        ToolKind::Grab => "G",
+        ToolKind::Range => "R",
+        ToolKind::Draw => "D",
+        ToolKind::Erase => "E",
+        ToolKind::Mute => "M",
+        ToolKind::Ramp => "V",
+    };
+    paint_cursor_badge_frame(ctx, pointer, tool_icon_name(tool), glyph, alt_override || tool != ToolKind::Select, ink, p);
+}
+
+/// Paints the floating cursor sprite (`Pencil` in Draw) or tool badge (`Scissors` / `Eraser`) for
+/// the Keysounds piano roll.
+pub fn paint_keysound_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: crate::tools::KeysoundTool, alt_override: bool, p: &Palette) {
+    let ink = if alt_override { p.accent } else { p.text };
+    if tool == crate::tools::KeysoundTool::Draw {
+        paint_tool_cursor_sprite(ctx, pointer, "Pencil", PENCIL_HOTSPOT, "dawsu-pencil-cursor", ink);
+        return;
+    }
+    let glyph = match tool {
+        crate::tools::KeysoundTool::Select => "S",
+        crate::tools::KeysoundTool::Split => "C",
+        crate::tools::KeysoundTool::Draw => "D",
+        crate::tools::KeysoundTool::Erase => "E",
+    };
+    paint_cursor_badge_frame(ctx, pointer, tool.icon(), glyph, alt_override || tool != crate::tools::KeysoundTool::Select, ink, p);
+}
+
+fn paint_cursor_badge_frame(ctx: &egui::Context, pointer: Pos2, icon_name: &str, fallback_glyph: &str, highlight: bool, ink: Color32, p: &Palette) {
     let badge_size = egui::vec2(22.0, 22.0);
     let screen = ctx.content_rect().shrink(4.0);
     let desired = pointer + egui::vec2(14.0, 16.0);
@@ -457,34 +507,23 @@ pub fn paint_tool_cursor_badge(ctx: &egui::Context, pointer: Pos2, tool: ToolKin
     );
     let rect = Rect::from_min_size(min, badge_size);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dawsu-tool-cursor-badge")));
-    let highlight = alt_override || tool != ToolKind::Select;
     let stroke = if highlight { Stroke::new(1.5, p.accent) } else { Stroke::new(1.0, p.border) };
     let fill = Color32::from_rgba_unmultiplied(p.chrome.r(), p.chrome.g(), p.chrome.b(), 238);
     painter.rect(rect, 5.0, fill, stroke, egui::StrokeKind::Inside);
-    let ink = if alt_override { p.accent } else { p.text };
-    if let Some(tex) = crate::chrome::icon(ctx, tool_icon_name(tool)) {
+    if let Some(tex) = crate::chrome::icon(ctx, icon_name) {
         painter.image(tex.id(), Rect::from_center_size(rect.center(), egui::vec2(13.0, 13.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
     } else {
-        let glyph = match tool {
-            ToolKind::Select => "S",
-            ToolKind::Grab => "G",
-            ToolKind::Range => "R",
-            ToolKind::Draw => "D",
-            ToolKind::Erase => "E",
-            ToolKind::Mute => "M",
-            ToolKind::Ramp => "V",
-        };
-        painter.text(rect.center(), Align2::CENTER_CENTER, glyph, crate::theme::semibold(11.0), ink);
+        painter.text(rect.center(), Align2::CENTER_CENTER, fallback_glyph, crate::theme::semibold(11.0), ink);
     }
 }
 
-/// Paints the drumstick as the pointer itself (the OS cursor is hidden, `tool_cursor_icon`): a
-/// dark shadow then the `ink` sprite, with the bead tip (`DRUMSTICK_HOTSPOT`) on `pointer`.
-fn paint_drumstick_cursor(ctx: &egui::Context, pointer: Pos2, ink: Color32) {
-    let Some(tex) = crate::chrome::icon(ctx, "Drumstick") else { return };
+/// Paints a tool sprite directly as the pointer cursor (OS cursor hidden): dark shadow then `ink`
+/// sprite, with `hotspot` anchored on `pointer`.
+fn paint_tool_cursor_sprite(ctx: &egui::Context, pointer: Pos2, icon_name: &str, hotspot: egui::Vec2, layer_id: &'static str, ink: Color32) {
+    let Some(tex) = crate::chrome::icon(ctx, icon_name) else { return };
     let size = egui::vec2(24.0, 24.0);
-    let rect = Rect::from_min_size(pointer - size * DRUMSTICK_HOTSPOT, size);
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dawsu-drumstick-cursor")));
+    let rect = Rect::from_min_size(pointer - size * hotspot, size);
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique(layer_id)));
     let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
     painter.image(tex.id(), rect.translate(egui::vec2(1.0, 1.0)), uv, Color32::from_black_alpha(160));
     painter.image(tex.id(), rect, uv, ink);
