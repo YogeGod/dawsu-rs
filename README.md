@@ -12,7 +12,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <p>
 <a href="https://github.com/YogeGod/dawsu-rs/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/YogeGod/dawsu-rs?include_prereleases&amp;label=download&amp;style=flat-square&amp;logo=github&amp;logoColor=ffffff&amp;color=ff66aa&amp;labelColor=1b1b1e"></a>
-<a href="#install"><img alt="Windows 10 and 11, 64-bit" src="https://img.shields.io/badge/Windows-10%20%7C%2011%20(x64)-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
+<a href="#install"><img alt="Windows, macOS, and Linux" src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
 <a href="#works-with-osu"><img alt="For osu!stable and osu!lazer" src="https://img.shields.io/badge/osu!-stable%20%2B%20lazer-ff66aa?style=flat-square&amp;logo=osu&amp;logoColor=ffffff&amp;labelColor=1b1b1e"></a>
 <a href="LICENSE"><img alt="License: GPL-3.0-or-later" src="https://img.shields.io/badge/license-GPL--3.0--or--later-4fc3f7?style=flat-square&amp;labelColor=1b1b1e"></a>
 </p>
@@ -36,7 +36,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **Early alpha — Windows 10/11 (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; macOS and Linux are planned). Expect rough edges, test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.0 Beta (`v2.0.0-beta.2`) — Windows (x64), macOS (Apple Silicon & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 
@@ -71,7 +71,7 @@ Red lines, objects, and untouched lines stay byte-for-byte identical.
 <tr>
 <td width="50%" valign="top">
 <b>Backups stay out of your mapset</b><br>
-Every overwritten <code>.osu</code> is backed up to <code>%LOCALAPPDATA%\dawsu-rs</code> first, keeping your Songs folder clean for Mapset Verifier.
+Every overwritten <code>.osu</code> is backed up to dawsu!'s app data folder (<code>%LOCALAPPDATA%\dawsu-rs</code> on Windows) first, keeping your Songs folder clean for Mapset Verifier.
 </td>
 <td width="50%" valign="top">
 <b>One-click rollback</b><br>
@@ -96,17 +96,18 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 <td width="50%" valign="top">
 <b>Drawing &amp; timing</b>
 <ul>
-<li>Draw, erase, mute, grab, or drag smooth fades across a section with <b>Ramp</b> (linear, ease in/out, S-curve).</li>
+<li>Draw, erase, mute, grab, or drag smooth fades across a section with <b>Ramp</b> (linear, ease in/out, S-curve) — including direct slider-body editing and a classic <b>Default</b> hitsounding mode.</li>
 <li>Snap to the beat grid or directly onto hit objects from <code>1/1</code> to <code>1/16</code>, triplets, or custom divisors like <code>1/5</code> and <code>1/7</code>.</li>
+<li>Organize lanes with multi-lane drag-to-reorder and colorable, moveable sample folders.</li>
 <li>Arm <b>Tap record</b> and play lanes live with <kbd>A</kbd>–<kbd>;</kbd> (or a MIDI controller) while the song rolls — the whole take undoes in one <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
 <li>Click the selection readout in the top bar to copy a modding timestamp like <code>00:42:123 (1,2) -</code>.</li>
 </ul>
 </td>
 <td width="50%" valign="top">
-<b>Listening &amp; mixing</b>
+<b>Listening, mixing &amp; audio sync</b>
 <ul>
-<li>Drag per-hit bars in the <b>Volume</b> lane, or mute, solo, and balance lanes with live meters in the <b>Mixer</b>.</li>
-<li>Drag the ruler to loop or skip a section, and slow playback down to 25% without shifting pitch.</li>
+<li>Switch the Volume controller between <b>Per-note</b> bars and a continuous <b>Volume Line</b> curve (snapping to unsnapped objects too), or mute, solo, and balance lanes with live meters in the <b>Mixer</b>.</li>
+<li><b>0 ms osu! BASS-matched audio sync</b> for MP3 and Ogg Vorbis tracks, plus ruler looping/skipping and pitch-preserving slowdown down to 25%.</li>
 <li>Flip on <b>Skin sounds only</b> to hear how the map feels for players who turn on <i>Ignore beatmap hitsounds</i>.</li>
 <li>Press <kbd>F2</kbd> for the <b>Overview</b>: every diff in the spread colored by star rating, with its hitsounds drawn inside. Click to listen, double-click to edit.</li>
 </ul>
@@ -119,6 +120,14 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 <br>
 <sub>Mapset Overview (<code>F2</code>): every difficulty colored by star rating, with section bands and per-diff volume tiers.</sub>
 </p>
+
+### Built-in Sample Editor
+
+Right-click any sample lane or browser file to open the non-destructive **Sample Editor** without leaving dawsu!.
+
+- **Trim & Gain:** Trim/crop, fade in/out, normalize, and adjust gain with a live waveform preview and sample-health checks.
+- **Pitch, Tone & Dynamics:** Independent pitch transpose (`-24` to `+24` semitones + cents), pitch-preserving time stretch (`0.25×`–`4.0×`), 12 dB/oct High-Pass and Low-Pass filters, 3-band EQ, Transient Punch shaper (Attack / Sustain), and a single-band Compressor with a live Gain Reduction meter.
+- **Two-Sample Layering (Layer B):** Blend a second audio file from disk or any existing map lane with automatic sample-rate matching, `-100` to `+100 ms` timing offset, polarity invert (`Ø`), independent Mute/Solo, and an aligned waveform overlay.
 
 ### One set of hitsounds for the whole spread
 
@@ -170,9 +179,9 @@ Hitting **Export…** shows you the whole plan before anything touches disk.
 
 Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit objects.
 
-- Play notes through the built-in `.sf2` / `.sfz` sampler with no extra plugins, or load any VST3 instrument.
-- Click notes in, play on your typing keyboard (<kbd>Alt</kbd>+<kbd>K</kbd>), record a MIDI controller, import/export `.mid` (velocity and sustain pedal CC64 included), or pull keysounds straight out of an osu!mania diff.
-- Identical notes merge into shared samples when you bounce, next to a live Bancho `.osz` budget gauge (`5 MB + 10 MB/min`, up to `100 MB`) so you don't blow upload size.
+- Play notes through the built-in `.sf2` / `.sfz` sampler with no extra plugins, or load any VST3 instrument (Windows).
+- Draw and edit like a Cubase Key Editor: Pencil (<kbd>3</kbd>), Scissor split (<kbd>2</kbd>, <kbd>Alt</kbd>-click repeated cuts), sustained held typing notes (<kbd>Alt</kbd>+<kbd>K</kbd>), live Tap Recording, MIDI controller recording, `.mid` import/export (velocity and sustain pedal CC64 included), or pull keysounds straight out of an osu!mania diff.
+- Identical notes merge into shared samples when you bounce (or export straight into Hitsounds lanes), next to a live Bancho `.osz` budget gauge (`5 MB + 10 MB/min`, up to `100 MB`) so you don't blow upload size.
 - Flags notes 1–2 ms off snap and duplicate chord sounds. Chords on a single osu!standard object flatten into one sample or reduce to the top note — no `.osb` Ghost Feedback (SB-HS) hacks needed.
 
 ### Drum kits
@@ -224,14 +233,16 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 <sub>The Start screen and Ready bar walk you through audio output, your Songs folder, shortcuts, and your first map.</sub>
 </p>
 
-Grab a Windows (x64) build from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases):
+Grab a build for **Windows**, **macOS**, or **Linux** from the [**Releases page**](https://github.com/YogeGod/dawsu-rs/releases):
 
-| Package | File | Best for |
+| Platform / Package | File | Best for |
 | :--- | :--- | :--- |
-| **Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
-| **Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
+| **Windows Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most Windows mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
+| **Windows Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
+| **macOS `.app` bundle** *(Apple Silicon & Intel)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
+| **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Extract and run `dawsu` (desktop entry included) |
 
-1. **Run it.** Alpha builds aren't code-signed yet, so Windows SmartScreen may pop up — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first, then click **More info → Run anyway**.
+1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`).
 2. **Work through the Ready bar.** Pick your audio output, osu! Songs folder, and shortcut style on the Start screen.
 3. **Open a map.** Click **Try practice mapset** to get a feel for the timeline, or open one of your own maps to edit a diff directly or start a blank `[Hitsounds]` diff.
 
@@ -290,13 +301,13 @@ Something broke, or doesn't fit how you hitsound? <a href="https://github.com/Yo
 
 <br>
 
-Windows is the supported target right now. You need [Rust](https://rustup.rs) (the pinned toolchain installs itself via `rust-toolchain.toml`), the MSVC C++ build tools, and LLVM for `libclang`.
+Windows, macOS, and Linux are supported. You need [Rust](https://rustup.rs) (the pinned toolchain installs itself via `rust-toolchain.toml`), a C/C++ toolchain (MSVC on Windows, Xcode CLT on macOS, `gcc`/`pkg-config` + ALSA/GTK dev libs on Linux), and LLVM for `libclang`.
 
-```powershell
+```bash
 cargo run -p dawsu-native --release --locked
 ```
 
-Add `--no-default-features` to build without the CC BY-NC default sounds and the drum-stem feature. VST3 hosting also needs the helper in `native/vst3-host`, built with CMake and the Steinberg VST 3 SDK.
+Add `--no-default-features` to build without the CC BY-NC default sounds and the drum-stem feature. VST3 hosting (Windows only) also needs the helper in `native/vst3-host`, built with CMake and the Steinberg VST 3 SDK.
 
 </details>
 
