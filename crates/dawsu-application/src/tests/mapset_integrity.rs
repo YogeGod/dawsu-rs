@@ -1,0 +1,425 @@
+//! P3-03 S3: master pick and background integrity checks in the Mapset Overview
+//! (`mapset_overview/integrity.rs`). Scratch mapsets only; nothing here edits a real map.
+
+use super::*;
+use crate::mapset_overview::DiffSummary;
+use crate::mapset_overview::integrity::{MasterPick, OPEN_MASTER, RowIntegrity, SAVE_FIRST};
+use std::sync::Arc;
+use std::sync::atomic::Ordering::SeqCst;
+
+const CLAP: u8 = 8;
+
+/// `objects`: `(time, hitsound bits)` circles.
+fn map(version: &str, objects: &[(u32, u8)]) -> String {
+    let objects: String = objects.iter().map(|(t, hs)| format!("256,192,{t},1,{hs},0:0:0:0:\n")).collect();
+    format!(
+        "osu file format v14\n[General]\nMode:0\nSampleSet:Normal\n[Metadata]\nVersion:{version}\nCreator:m\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n{objects}"
+    )
+}
+
+fn write_diff(folder: &Path, version: &str, objects: &[(u32, u8)]) -> PathBuf {
+    let path = folder.join(format!("Artist - Song (m) [{version}].osu"));
+    std::fs::write(&path, map(version, objects)).unwrap();
+    path
+}
+
+fn poll_until(app: &mut Application, what: &str, mut done: impl FnMut(&mut Application) -> bool) {
+    for _ in 0..5000 {
+        app.poll();
+        if done(app) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn settle(app: &mut Application) {
+    poll_until(app, "the overview to settle", |a| a.overview_settled());
+}
+
+fn row(app: &Application, version: &str) -> DiffSummary {
+    app.mapset_overview().rows.iter().find(|r| r.version == version).cloned().unwrap_or_else(|| panic!("no row {version}"))
+}
+
+fn integrity(app: &Application, version: &str) -> RowIntegrity {
+    app.mapset_row_integrity(&row(app, version).path)
+}
+
+/// The row exists and has a report (polls may run before the rows arrive).
+fn has_report(app: &Application, version: &str) -> bool {
+    app.mapset_overview().rows.iter().any(|r| r.version == version && matches!(app.mapset_row_integrity(&r.path), RowIntegrity::Report(_)))
+}
+
+fn report(app: &Application, version: &str) -> Arc<dawsu_hitsounding::integrity::IntegrityReport> {
+    match integrity(app, version) {
+        RowIntegrity::Report(r) => r,
+        other => panic!("{version}: no report: {other:?}"),
+    }
+}
+
+fn not_checked(reason: &str) -> RowIntegrity {
+    RowIntegrity::NotChecked(reason.into())
+}
+
+/// The child paths checked since the last call, sorted.
+fn take_checked(app: &Application) -> Vec<PathBuf> {
+    let mut checked = std::mem::take(&mut *app.async_jobs.mapset_overview.integrity.checked.lock().unwrap());
+    checked.sort();
+    checked
+}
+
+fn trigger(app: &mut Application) {
+    app.overview_rerun();
+}
+
+/// Holds every job after it read its rows; `held` counts the jobs that got there.
+fn hold(app: &mut Application) {
+    app.async_jobs.mapset_overview.permits.store(0, SeqCst);
+    app.async_jobs.mapset_overview.held.store(0, SeqCst);
+}
+
+fn release(app: &mut Application) {
+    app.async_jobs.mapset_overview.permits.store(usize::MAX, SeqCst);
+}
+
+fn set_open_volume(app: &mut Application, volume: i32) {
+    app.document
+        .as_mut()
+        .unwrap()
+        .composer
+        .history
+        .apply("Volume", true, |hits| {
+            hits.set_volume(dawsu_hitsounding::MomentId(0), volume);
+            Ok::<_, ()>(())
+        })
+        .unwrap();
+}
+
+struct Set {
+    scratch: Scratch,
+    folder: PathBuf,
+    app: Application,
+}
+
+type Diff<'a> = (&'a str, &'a [(u32, u8)]);
+
+/// A mapset in `Songs/Set` with `diffs`; the first one is opened and the panel is visible.
+fn set(name: &str, diffs: &[Diff]) -> Set {
+    let scratch = Scratch::new(name);
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let paths: Vec<PathBuf> = diffs.iter().map(|(v, o)| write_diff(&folder, v, o)).collect();
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    app.open_now(OpenSource::Map(paths[0].clone()));
+    poll_until(&mut app, "the open", |a| !a.busy);
+    app.request_mapset_overview(true, None);
+    settle(&mut app);
+    Set { scratch, folder, app }
+}
+
+const HS: &[(u32, u8)] = &[(1000, CLAP), (2000, 0), (3000, CLAP)];
+const SAME: &[(u32, u8)] = &[(1000, CLAP), (2000, 0), (3000, CLAP)];
+const NO_CLAPS: &[(u32, u8)] = &[(1000, 0), (2000, 0), (3000, 0)];
+
+#[test]
+fn hitsounds_diff_is_auto_master() {
+    let s = set("integrity-auto-master", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    assert_eq!(s.app.mapset_master(), MasterPick::Auto(row(&s.app, "Hitsounds").path));
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
+}
+
+#[test]
+fn two_hs_diffs_make_master_ambiguous_and_show_no_findings() {
+    let s = set("integrity-ambiguous", &[("Hitsounds", HS), ("HS", HS), ("Hard", NO_CLAPS)]);
+    let mut both = vec![row(&s.app, "Hitsounds").path, row(&s.app, "HS").path];
+    both.sort();
+    assert_eq!(s.app.mapset_master(), MasterPick::Ambiguous(both));
+    for version in ["Hitsounds", "HS", "Hard"] {
+        assert_eq!(integrity(&s.app, version), RowIntegrity::NoMaster, "{version}");
+    }
+    assert!(take_checked(&s.app).is_empty(), "no check runs without a master");
+}
+
+#[test]
+fn no_hs_diff_means_no_master_until_picked() {
+    let mut s = set("integrity-no-master", &[("Hard", HS), ("Easy", NO_CLAPS), ("Normal", SAME)]);
+    assert_eq!(s.app.mapset_master(), MasterPick::None);
+    assert_eq!(integrity(&s.app, "Easy"), RowIntegrity::NoMaster);
+    let hard = row(&s.app, "Hard").path;
+    s.app.set_mapset_master(Some(hard.clone()));
+    assert_eq!(s.app.mapset_master(), MasterPick::User(hard));
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
+    settle(&mut s.app);
+    assert_eq!(integrity(&s.app, "Hard"), RowIntegrity::Master);
+    assert_eq!(report(&s.app, "Easy").missing, 2, "Easy lacks the master's two claps");
+    assert!(report(&s.app, "Normal").is_clean());
+}
+
+#[test]
+fn object_less_hs_diff_is_not_auto_master() {
+    // A named difficulty with no objects counts as a hitsound difficulty (`is_hs`) but has
+    // nothing to copy from.
+    let s = set("integrity-objectless", &[("Hard", HS), ("Hitsounds", &[]), ("Easy", NO_CLAPS)]);
+    assert!(row(&s.app, "Hitsounds").is_hs);
+    assert_eq!(s.app.mapset_master(), MasterPick::None);
+}
+
+#[test]
+fn user_master_pick_survives_refresh_and_clears_on_folder_change() {
+    let mut s = set("integrity-user-pick", &[("Hard", HS), ("Easy", NO_CLAPS)]);
+    let hard = row(&s.app, "Hard").path;
+    s.app.set_mapset_master(Some(hard.clone()));
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    assert_eq!(s.app.mapset_master(), MasterPick::User(hard.clone()), "the pick survives a refresh");
+    // The same folder, another difficulty open: still the user's pick (now closed).
+    s.app.request_open(row(&s.app, "Easy").path);
+    poll_until(&mut s.app, "the switch", |a| !a.busy);
+    settle(&mut s.app);
+    assert_eq!(s.app.mapset_master(), MasterPick::User(hard));
+    // Another folder: the pick goes.
+    let other = s.scratch.path("Songs/Other");
+    std::fs::create_dir_all(&other).unwrap();
+    let insane = write_diff(&other, "Insane", HS);
+    write_diff(&other, "Extra", NO_CLAPS);
+    s.app.request_open(insane);
+    poll_until(&mut s.app, "the open", |a| !a.busy);
+    settle(&mut s.app);
+    assert!(s.app.mapset_overview().folder.ends_with("Other"));
+    assert_eq!(s.app.mapset_master(), MasterPick::None);
+}
+
+#[test]
+fn every_child_gets_a_report_after_poll() {
+    let mut s = set("integrity-every-child", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME), ("Normal", &[(1000, CLAP), (2000, 0)])]);
+    poll_until(&mut s.app, "the reports", |a| ["Hard", "Easy", "Normal"].iter().all(|v| matches!(integrity(a, v), RowIntegrity::Report(_))));
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
+    let hard = report(&s.app, "Hard");
+    assert_eq!((hard.missing, hard.discrepancies()), (2, 2), "{hard:?}");
+    assert!(report(&s.app, "Easy").is_clean());
+    // Normal lacks the object at 3000: the master's clap there has no object to land on.
+    assert!(report(&s.app, "Normal").is_clean(), "{:?}", report(&s.app, "Normal"));
+    assert_ne!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path), 0);
+    let timing = s.app.mapset_integrity_timing().expect("the step logs its time");
+    assert_eq!(timing.checked + timing.reused, 3);
+    let mut checked = take_checked(&s.app);
+    checked.dedup();
+    assert_eq!(checked.len(), 3);
+}
+
+#[test]
+fn master_memory_edit_triggers_integrity_job_after_debounce() {
+    let mut s = set("integrity-master-edit", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
+    settle(&mut s.app);
+    take_checked(&s.app);
+    let rev = s.app.mapset_row_integrity_rev(&row(&s.app, "Easy").path);
+    set_open_volume(&mut s.app, 30);
+    s.app.poll();
+    s.app.poll();
+    assert!(take_checked(&s.app).is_empty(), "no check inside the debounce");
+    std::thread::sleep(Duration::from_millis(350));
+    poll_until(&mut s.app, "the re-check", |a| report(a, "Easy").volume_only == 1);
+    settle(&mut s.app);
+    let mut expected = vec![row(&s.app, "Hard").path, row(&s.app, "Easy").path];
+    expected.sort();
+    assert_eq!(take_checked(&s.app), expected, "every child is checked again, with no .osu write");
+    assert!(s.app.mapset_row_integrity_rev(&row(&s.app, "Easy").path) > rev);
+}
+
+#[test]
+fn child_rewritten_on_disk_rechecks_only_that_child() {
+    let mut s = set("integrity-child-rewrite", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
+    settle(&mut s.app);
+    take_checked(&s.app);
+    let hard_rev = s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path);
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&s.folder, "Easy", NO_CLAPS);
+    s.app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    poll_until(&mut s.app, "the rewritten child", |a| report(a, "Easy").missing == 2);
+    settle(&mut s.app);
+    assert_eq!(take_checked(&s.app), vec![row(&s.app, "Easy").path]);
+    assert_eq!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path), hard_rev, "an unchanged result keeps its rev");
+}
+
+#[test]
+fn dirty_open_child_is_not_checked() {
+    let mut s = set("integrity-dirty-child", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
+    set_open_volume(&mut s.app, 30);
+    assert_eq!(integrity(&s.app, "Hard"), not_checked(SAVE_FIRST));
+    assert_eq!(integrity(&s.app, "Easy"), not_checked(OPEN_MASTER));
+}
+
+#[test]
+fn closed_master_rows_are_not_checked() {
+    let s = set("integrity-closed-master", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
+    assert_eq!(s.app.mapset_master(), MasterPick::Auto(row(&s.app, "Hitsounds").path));
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
+    for version in ["Hard", "Easy"] {
+        assert_eq!(integrity(&s.app, version), not_checked(OPEN_MASTER), "{version}");
+    }
+    assert!(take_checked(&s.app).is_empty(), "a closed master runs no check (Q3 b)");
+}
+
+#[test]
+fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
+    let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS)]);
+    assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
+    hold(&mut s.app);
+    set_open_volume(&mut s.app, 30);
+    assert_eq!(integrity(&s.app, "Hard"), not_checked(SAVE_FIRST), "worked out when read");
+    assert!(!s.app.mapset_overview_in_flight(), "no job");
+    assert_eq!(s.app.async_jobs.mapset_overview.held.load(SeqCst), 0);
+    release(&mut s.app);
+}
+
+#[test]
+fn master_pick_during_job_discards_old_results() {
+    let mut s = set("integrity-pick-during-job", &[("Hitsounds", HS), ("HS", NO_CLAPS), ("Hard", NO_CLAPS)]);
+    assert!(matches!(s.app.mapset_master(), MasterPick::Ambiguous(_)));
+    hold(&mut s.app);
+    s.app.set_mapset_master(Some(row(&s.app, "Hitsounds").path));
+    poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+    // While the job for the open master is held, the user picks the other (closed) one.
+    s.app.set_mapset_master(Some(row(&s.app, "HS").path));
+    release(&mut s.app);
+    settle(&mut s.app);
+    for _ in 0..20 {
+        s.app.poll();
+    }
+    assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
+    assert_eq!(s.app.overview_integrity_results(), 0, "the old master's results were dropped");
+    // Back to the open master: fresh results.
+    s.app.set_mapset_master(Some(row(&s.app, "Hitsounds").path));
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
+    assert_eq!(report(&s.app, "HS").missing, 2);
+}
+
+#[test]
+fn open_row_rebuild_keeps_integrity() {
+    let mut s = set("integrity-open-row-rebuild", &[("Hitsounds", HS), ("Hard", SAME)]);
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
+    settle(&mut s.app);
+    let before = report(&s.app, "Hard");
+    let rev = row(&s.app, "Hitsounds").revision;
+    s.app.async_jobs.mapset_overview.debounce = Duration::ZERO;
+    hold(&mut s.app);
+    set_open_volume(&mut s.app, 30);
+    poll_until(&mut s.app, "the rebuilt open row", |a| row(a, "Hitsounds").revision > rev);
+    assert_eq!(report(&s.app, "Hard"), before, "the rebuild keeps the child's result until the new one arrives");
+    assert_eq!(integrity(&s.app, "Hitsounds"), RowIntegrity::Master);
+    release(&mut s.app);
+    poll_until(&mut s.app, "the new result", |a| report(a, "Hard").volume_only == 1);
+}
+
+#[test]
+fn integrity_runs_when_all_stars_known_and_without_songs() {
+    let mut s = set("integrity-stars-known", &[("Hitsounds", HS), ("Hard", NO_CLAPS)]);
+    settle(&mut s.app);
+    let stars: HashMap<PathBuf, f64> = [("Hitsounds", 5.0), ("Hard", 3.0)].into_iter().map(|(v, sr)| (row(&s.app, v).path, sr)).collect();
+    s.app.set_mapset_overview_stars(stars);
+    // Forget the results so only a new job can bring them back.
+    s.app.forget_overview_integrity();
+    take_checked(&s.app);
+    assert_eq!(integrity(&s.app, "Hard"), RowIntegrity::Pending);
+    trigger(&mut s.app);
+    poll_until(&mut s.app, "the report", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
+    assert_eq!(take_checked(&s.app), vec![row(&s.app, "Hard").path]);
+}
+
+#[test]
+fn open_master_pending_sample_is_in_listing() {
+    let mut s = set("integrity-pending-listing", &[("Hitsounds", HS), ("Hard", NO_CLAPS)]);
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
+    settle(&mut s.app);
+    take_checked(&s.app);
+    let mut bytes = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
+    bytes.extend(100i16.to_le_bytes());
+    s.app.document.as_mut().unwrap().pending.add("soft-hitclap7.wav", &bytes).unwrap();
+    let d = s.app.document.as_ref().unwrap();
+    let listing = crate::mapset_overview::integrity::master_listing(d);
+    assert!(listing.iter().any(|n| n == "soft-hitclap7.wav"), "{listing:?}");
+    assert_eq!(listing, crate::output::Source::from_document(d).folder_files);
+    // The listing is part of the master key: the child is checked again.
+    poll_until(&mut s.app, "the re-check", |a| !take_checked(a).is_empty());
+}
+
+#[test]
+fn adding_custom_sample_file_rechecks_all_children() {
+    // Every object plays custom index 2: its file decides what the moments play.
+    let custom = |version: &str| map(version, &[]) + "256,192,1000,1,8,0:0:2:0:\n256,192,2000,1,8,0:0:2:0:\n";
+    let scratch = Scratch::new("integrity-sample-added");
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let master = folder.join("Artist - Song (m) [Hitsounds].osu");
+    std::fs::write(&master, custom("Hitsounds")).unwrap();
+    std::fs::write(folder.join("Artist - Song (m) [Hard].osu"), custom("Hard")).unwrap();
+    std::fs::write(folder.join("Artist - Song (m) [Easy].osu"), custom("Easy")).unwrap();
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    app.open_now(OpenSource::Map(master));
+    poll_until(&mut app, "the open", |a| !a.busy);
+    app.request_mapset_overview(true, None);
+    poll_until(&mut app, "the reports", |a| ["Hard", "Easy"].iter().all(|v| has_report(a, v)));
+    settle(&mut app);
+    take_checked(&app);
+    wav(&folder.join("normal-hitclap2.wav"), 100);
+    // No `.osu` write: only the folder watch (1 s scans) sees the new file.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut checked = Vec::new();
+    while checked.len() < 2 {
+        assert!(Instant::now() < deadline, "the new file never re-checked the children: {checked:?}");
+        app.poll();
+        checked.extend(take_checked(&app));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    settle(&mut app);
+    checked.extend(take_checked(&app));
+    checked.sort();
+    checked.dedup();
+    let mut expected = vec![row(&app, "Hard").path, row(&app, "Easy").path];
+    expected.sort();
+    assert_eq!(checked, expected);
+    assert!(app.document.as_ref().unwrap().files.iter().any(|f| f == "normal-hitclap2.wav"));
+    assert!(report(&app, "Hard").is_clean());
+}
+
+/// m2/m9: the integrity step's time on the save-pack catalyst pair, copied into a scratch folder
+/// as 1 master + N children. Run with `--ignored --nocapture`.
+#[test]
+#[ignore]
+fn catalyst_integrity_step_timing() {
+    const CHILDREN: usize = 6;
+    let scratch = Scratch::new("integrity-catalyst-timing");
+    let folder = scratch.path("Songs/Catalyst");
+    std::fs::create_dir_all(&folder).unwrap();
+    let master = folder.join("Arch Echo - Catalyst (Yoge God) [Hitsounds].osu");
+    std::fs::write(&master, dawsu_test_support::save_pack_bytes("owner/catalyst-hitsound-diff.osu")).unwrap();
+    let child = dawsu_test_support::save_pack_bytes("owner/catalyst-impetus-std.osu");
+    for i in 0..CHILDREN {
+        std::fs::write(folder.join(format!("Arch Echo - Catalyst (Yoge God) [Impetus {i}].osu")), &child).unwrap();
+    }
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    app.open_now(OpenSource::Map(master));
+    poll_until(&mut app, "the open", |a| !a.busy);
+    app.request_mapset_overview(true, None);
+    let started = Instant::now();
+    poll_until(&mut app, "every child's result", |a| {
+        a.mapset_overview().rows.len() == CHILDREN + 1
+            && a.mapset_overview().rows.iter().all(|r| !matches!(a.mapset_row_integrity(&r.path), RowIntegrity::Pending | RowIntegrity::NoMaster))
+    });
+    let wall = started.elapsed().as_millis();
+    let timing = app.mapset_integrity_timing().expect("timing");
+    let some = app.mapset_overview().rows.iter().find_map(|r| app.mapset_row_integrity(&r.path).report().cloned());
+    eprintln!(
+        "catalyst integrity step: {} ms for {} children ({} checked, {} reused); first result after {wall} ms; blocking={:?} discrepancies={:?}",
+        timing.ms,
+        CHILDREN,
+        timing.checked,
+        timing.reused,
+        some.as_ref().map(|r| r.blocking),
+        some.as_ref().map(|r| r.discrepancies())
+    );
+    assert_eq!(timing.checked + timing.reused, CHILDREN);
+}

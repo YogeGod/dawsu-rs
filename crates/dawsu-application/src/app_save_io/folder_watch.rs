@@ -36,6 +36,9 @@ impl Application {
             );
             self.bump_view_revision();
         }
+        if !additions.is_empty() {
+            self.mapset_overview_files_added();
+        }
         self.register_added_samples(additions);
     }
 

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
+pub mod integrity;
 pub mod lanes;
 mod playback_target;
 pub mod sections;
@@ -243,6 +244,7 @@ enum JobMsg {
         generation: u64,
         stars: HashMap<PathBuf, Option<f64>>,
     },
+    Integrity(Box<integrity::StepOutput>),
 }
 
 /// The overview's state and its background job (one field of `AsyncJobsState`).
@@ -269,6 +271,7 @@ pub(crate) struct OverviewJobs {
     pub(crate) debounce: Duration,
     pub(crate) playback: playback_target::PlaybackState,
     pub(crate) volume_curves: volume_curves::VolumeCurvesState,
+    pub(crate) integrity: integrity::IntegrityState,
     /// Test gate: how many jobs may publish their rows.
     #[cfg(test)]
     pub(crate) permits: Arc<std::sync::atomic::AtomicUsize>,
@@ -296,6 +299,7 @@ impl Default for OverviewJobs {
             debounce: OPEN_ROW_DEBOUNCE,
             playback: Default::default(),
             volume_curves: Default::default(),
+            integrity: Default::default(),
             #[cfg(test)]
             permits: Arc::new(usize::MAX.into()),
             #[cfg(test)]
@@ -317,6 +321,7 @@ impl OverviewJobs {
     /// Drops the overview and any in-flight job (another folder opened, or the map closed).
     fn reset(&mut self, folder: PathBuf) {
         self.volume_curves.reset(&folder);
+        self.integrity.reset();
         self.cancel.store(true, AtomicOrdering::Relaxed);
         self.job = None;
         self.job_skipped = None;
@@ -381,6 +386,7 @@ impl Application {
             return;
         }
         self.overview_debounce_open_row();
+        self.overview_integrity_poll();
         self.start_overview_job();
     }
 
@@ -469,6 +475,8 @@ impl Application {
             return;
         }
         st.rerun_requested = false;
+        let integrity = self.overview_integrity_input();
+        let st = &mut self.async_jobs.mapset_overview;
         let skip = self.document.as_ref().map(|d| d.path.clone());
         let songs_dir = &self.preferences.songs_folder;
         let input = JobInput {
@@ -479,6 +487,7 @@ impl Application {
             known_stars: st.overview.stars.keys().cloned().collect(),
             songs: st.songs.clone().filter(|_| !songs_dir.as_os_str().is_empty()).map(|c| (c, songs_dir.clone())),
             cancel: Arc::new(AtomicBool::new(false)),
+            integrity,
             #[cfg(test)]
             permits: st.permits.clone(),
             #[cfg(test)]
@@ -497,6 +506,7 @@ impl Application {
             let Some(recv) = st.job.as_ref() else { return };
             match recv.try_recv() {
                 Ok(JobMsg::Rows { generation, rows }) => self.apply_overview_rows(generation, rows),
+                Ok(JobMsg::Integrity(out)) => self.apply_overview_integrity(*out),
                 Ok(JobMsg::Stars { generation, stars }) => {
                     let ov = &mut st.overview;
                     if generation != ov.overview_generation {
@@ -564,6 +574,8 @@ struct JobInput {
     known_stars: HashSet<PathBuf>,
     songs: Option<(SongsIndexCache, PathBuf)>,
     cancel: Arc<AtomicBool>,
+    /// The integrity step's input: set only while the master is the open document.
+    integrity: Option<integrity::StepInput>,
     #[cfg(test)]
     permits: Arc<std::sync::atomic::AtomicUsize>,
     #[cfg(test)]
@@ -585,7 +597,18 @@ fn run_job(input: JobInput, send: &mpsc::Sender<JobMsg>) {
         return;
     }
     let unseen: Vec<PathBuf> = rows.iter().map(|(r, _)| r.path.clone()).chain(input.skip.clone()).filter(|p| !input.known_stars.contains(p)).collect();
-    if send.send(JobMsg::Rows { generation: input.generation, rows }).is_err() || unseen.is_empty() {
+    let children = input.integrity.as_ref().map(|_| integrity::children(&rows));
+    if send.send(JobMsg::Rows { generation: input.generation, rows }).is_err() {
+        return;
+    }
+    // Integrity before the star lookup, whose early returns would skip it (M3).
+    if let (Some(step), Some(children)) = (&input.integrity, children)
+        && let Some(out) = integrity::run_step(step, children, input.generation, &input.cancel)
+        && send.send(JobMsg::Integrity(Box::new(out))).is_err()
+    {
+        return;
+    }
+    if unseen.is_empty() {
         return;
     }
     let Some((cache, songs_dir)) = &input.songs else { return };
