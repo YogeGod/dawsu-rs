@@ -293,6 +293,23 @@ impl Native {
                             self.slider_popover.open_at(ctx, body_index, at, self.app.document_generation());
                         }
                     }
+                    timeline::Action::SelectSongObject { object, shift } => {
+                        self.app.select_song_object(object, shift);
+                    }
+                    timeline::Action::ToggleSliderSamplesDrawer => {
+                        let next = !self.app.preferences().slider_samples_drawer_open;
+                        self.app.set_slider_samples_drawer_open(next);
+                    }
+                    timeline::Action::ToggleSliderSlideLane { body_index, set } => {
+                        if let Err(error) = self.app.toggle_slider_slide_lane(body_index, set) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
+                    timeline::Action::ToggleSliderWhistleLane { body_index, set } => {
+                        if let Err(error) = self.app.toggle_slider_whistle_lane(body_index, set) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
                     timeline::Action::ToggleFamily(family) => {
                         // The fold is kept with the lane layout, as Tauri's `saveLaneLayout` keeps it.
                         let mut layout = self.app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();

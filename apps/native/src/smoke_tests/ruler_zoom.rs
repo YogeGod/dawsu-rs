@@ -114,7 +114,7 @@ fn horizontal_drag_scrubs_without_zooming() {
 fn song_row_press_still_seeks_on_the_press() {
     let (_s, mut h) = setup("ruler-zoom-song-row");
     let mut at = lower(&h, 1148.0);
-    at.y = h.state().view.drop_geom.timeline.top() + crate::timeline::RULER_H + 8.0;
+    at.y = h.state().view.drop_geom.timeline.top() + crate::timeline::RULER_H + crate::slider_lanes::height(&h.state().app, false) + 8.0;
     button(&mut h, at, true);
     h.step();
     assert!((h.state().app.position_ms() - 1125.0).abs() < 1e-6, "got {}", h.state().app.position_ms());

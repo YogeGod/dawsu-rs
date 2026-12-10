@@ -1,6 +1,45 @@
 use super::{Application, Document, SampleSet, lane_name, sample_path};
-use dawsu_foundation::SampleIdentity;
+use dawsu_foundation::{CustomIndex, SampleIdentity, SliderSound, Sound};
+use dawsu_hitsounding::lazer::control_points::offset_for;
 use dawsu_hitsounding::{Lane, LaneSource, Place};
+use dawsu_osu_format::{LineId, OsuFile};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+/// Read-only cached snapshot of all slider bodies and custom `+5 ms` tick overrides for the
+/// collapsible `SliderSamples` drawer (built in one O(M) pass and cached per `ViewStateToken`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SliderDrawerSnapshot {
+    pub bodies: Vec<SliderBodyInfo>,
+    pub tick_overrides: BTreeMap<i64, (SampleSet, u32)>,
+}
+
+/// Undo/Redo log for custom `+5 ms` slider tick green-line overrides on the open document.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct TickOverrideUndoLog {
+    doc_gen: u64,
+    injected_times_ms: BTreeSet<i64>,
+    entries: BTreeMap<u64, TickOverrideStep>,
+}
+
+#[derive(Clone, Debug)]
+struct TickOverrideStep {
+    before_file: OsuFile,
+    before_base: OsuFile,
+    before_injected: BTreeSet<i64>,
+    after_file: OsuFile,
+    after_base: OsuFile,
+    after_injected: BTreeSet<i64>,
+}
+
+impl TickOverrideUndoLog {
+    fn sync_doc(&mut self, doc_gen: u64) {
+        if self.doc_gen != doc_gen {
+            self.doc_gen = doc_gen;
+            self.injected_times_ms.clear();
+            self.entries.clear();
+        }
+    }
+}
 
 /// Read-only snapshot of a single slider's body, whistle, and tick sound settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -189,7 +228,7 @@ impl Application {
         Ok(())
     }
 
-    fn ensure_slider_lane_clip(&mut self, id: &SampleIdentity, register_composer_lane: bool) -> Result<SampleIdentity, String> {
+    pub(crate) fn ensure_slider_lane_clip(&mut self, id: &SampleIdentity, register_composer_lane: bool) -> Result<SampleIdentity, String> {
         let (folder, lane, pending_snapshot) = {
             let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
             let hits = doc.composer.history.document();
@@ -219,6 +258,312 @@ impl Application {
             Err(_) => {}
         }
         Ok(source)
+    }
+
+    /// Persists whether the collapsible `SliderSamples` drawer above `Song · objects` is expanded.
+    pub fn set_slider_samples_drawer_open(&mut self, open: bool) {
+        if self.preferences.slider_samples_drawer_open == open {
+            return;
+        }
+        self.preferences.slider_samples_drawer_open = open;
+        self.save_preferences();
+        self.bump_view_revision();
+    }
+
+    /// Returns a single-pass snapshot of all slider bodies and active custom `+5 ms` tick
+    /// overrides (O(M) over hit objects/timing points, intended to be cached per `ViewStateToken`).
+    pub fn slider_drawer_snapshot(&self) -> SliderDrawerSnapshot {
+        let Some(doc) = self.document() else {
+            return SliderDrawerSnapshot::default();
+        };
+        let obj_index_by_line: HashMap<LineId, usize> = doc.file.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
+        let hits = doc.composer.hitsounds();
+        let bodies: Vec<SliderBodyInfo> = hits
+            .bodies()
+            .iter()
+            .enumerate()
+            .map(|(index, body)| {
+                let slide = body.slide();
+                let whistle_lane = body.whistle_lane();
+                let tick = body.tick();
+                let object = obj_index_by_line.get(&body.object().line()).copied().unwrap_or(0);
+                SliderBodyInfo {
+                    index,
+                    object,
+                    start_ms: body.start().ms(),
+                    end_ms: body.end().ms(),
+                    set: body.set(),
+                    whistle: body.whistle(),
+                    whistle_set: body.whistle_set(),
+                    volume: body.volume(),
+                    slide_label: lane_name(slide),
+                    whistle_label: lane_name(&whistle_lane),
+                    tick_label: lane_name(tick),
+                    tick_times_ms: body.ticks().iter().map(|t| t.ms()).collect(),
+                }
+            })
+            .collect();
+        let offset = offset_for(doc.file.format_version());
+        let mut tick_overrides = BTreeMap::new();
+        for tp in doc.file.timing_points() {
+            if tp.uninherited() {
+                continue;
+            }
+            let idx = tp.sample_index().unwrap_or(0).max(0) as u32;
+            if idx < 2 {
+                continue;
+            }
+            let set = match tp.sample_set().unwrap_or(1) {
+                2 => SampleSet::Soft,
+                3 => SampleSet::Drum,
+                _ => SampleSet::Normal,
+            };
+            tick_overrides.insert((tp.time() + offset).round() as i64, (set, idx));
+        }
+        SliderDrawerSnapshot { bodies, tick_overrides }
+    }
+
+    /// Returns read-only summaries for every slider body in the open difficulty.
+    pub fn slider_bodies_summary(&self) -> Vec<SliderBodyInfo> {
+        self.slider_drawer_snapshot().bodies
+    }
+
+    /// Toggles or sets a slider body's `sliderslide` sample set in one Undo step.
+    /// If the slider already uses `target_set`, cycles `Normal -> Soft -> Drum -> Normal`.
+    pub fn toggle_slider_slide_lane(&mut self, index: usize, target_set: SampleSet) -> Result<SampleSet, String> {
+        let info = self.slider_body_info(index).ok_or("Slider body not found")?;
+        let next = if info.set == Some(target_set) {
+            match target_set {
+                SampleSet::Normal => SampleSet::Soft,
+                SampleSet::Soft => SampleSet::Drum,
+                SampleSet::Drum => SampleSet::Normal,
+            }
+        } else {
+            target_set
+        };
+        self.edit_slider_body_at(index, Some(next), None, info.whistle, info.volume)?;
+        if self.preferences.audition {
+            let _ = self.audition_slider_body(index, SliderBodyPreview::Slide);
+        }
+        Ok(next)
+    }
+
+    /// Toggles a slider body's `sliderwhistle` bar in one Undo step.
+    /// If off, enables it with `target_set`; if on with another set, switches to `target_set`;
+    /// if already on with `target_set`, turns it off.
+    pub fn toggle_slider_whistle_lane(&mut self, index: usize, target_set: SampleSet) -> Result<bool, String> {
+        let info = self.slider_body_info(index).ok_or("Slider body not found")?;
+        let effective_set = info.whistle_set.or(info.set);
+        let (next_on, next_set) = if !info.whistle || effective_set != Some(target_set) { (true, Some(Some(target_set))) } else { (false, None) };
+        self.edit_slider_body_at(index, None, next_set, next_on, info.volume)?;
+        if next_on && self.preferences.audition {
+            let _ = self.audition_slider_body(index, SliderBodyPreview::Whistle);
+        }
+        Ok(next_on)
+    }
+
+    /// Returns any custom per-tick green-line override `(SampleSet, custom_index >= 2)` at `time_ms`
+    /// (format-offset aware for `.osu` v4 and earlier).
+    pub fn slider_tick_override_at(&self, time_ms: f64) -> Option<(SampleSet, u32)> {
+        let doc = self.document()?;
+        let offset = offset_for(doc.file.format_version());
+        let tp = doc.file.timing_points().into_iter().find(|tp| !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0)?;
+        let idx = tp.sample_index().unwrap_or(0).max(0) as u32;
+        if idx < 2 {
+            return None;
+        }
+        let set = match tp.sample_set().unwrap_or(1) {
+            2 => SampleSet::Soft,
+            3 => SampleSet::Drum,
+            _ => SampleSet::Normal,
+        };
+        Some((set, idx))
+    }
+
+    /// Auditions a slider tick at `time_ms`, playing its active custom `<set>-slidertick<N>`
+    /// override when set or falling back to the slider's native tick sample.
+    pub fn audition_slider_tick_at(&mut self, body_index: usize, time_ms: f64) -> Result<(), String> {
+        if let Some((set, idx)) = self.slider_tick_override_at(time_ms) {
+            let volume = self.slider_body_info(body_index).ok_or("Slider body not found")?.volume;
+            let id = SampleIdentity::Standard { set, sound: Sound::Slider(SliderSound::Tick), index: CustomIndex::new(idx) };
+            let source = self.ensure_slider_lane_clip(&id, false)?;
+            let gain = (volume as f32 / 100.0).clamp(0.05, 1.0);
+            if let (Some(audio), Some(doc)) = (&self.audio, &self.document)
+                && let Some(clip) = self.listen_clip(doc.composer.hitsounds(), &self.samples, &source)
+            {
+                audio.audition(clip.clone(), gain);
+            }
+            return Ok(());
+        }
+        self.audition_slider_body(body_index, SliderBodyPreview::Tick)
+    }
+
+    /// Atomically clears any custom tick override at `time_ms` and sets the slider body's native
+    /// sample set (shared with `sliderslide` per osu! rules) in a single Undo step.
+    pub fn set_slider_tick_native_set(&mut self, body_index: usize, time_ms: f64, set: SampleSet) -> Result<(), String> {
+        let info = self.slider_body_info(body_index).ok_or("Slider body not found")?;
+        if self.slider_tick_override_at(time_ms).is_some() {
+            self.set_slider_tick_override_with_body_set(body_index, time_ms, None, Some(set))?;
+        } else {
+            self.edit_slider_body_at(body_index, Some(set), None, info.whistle, info.volume)?;
+        }
+        if self.preferences.audition {
+            let _ = self.audition_slider_body(body_index, SliderBodyPreview::Tick);
+        }
+        Ok(())
+    }
+
+    /// Lists custom `<set>-slidertick<N>` sample files (`N >= 2`) present in the mapset folder.
+    pub fn custom_slidertick_samples(&self) -> Vec<(SampleSet, u32, String)> {
+        let Some(doc) = self.document() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for name in &doc.files {
+            let lower = name.to_ascii_lowercase();
+            let stem = lower.rsplit_once('.').map_or(lower.as_str(), |(s, _)| s);
+            let parsed = [("normal-slidertick", SampleSet::Normal), ("soft-slidertick", SampleSet::Soft), ("drum-slidertick", SampleSet::Drum)]
+                .into_iter()
+                .find_map(|(prefix, set)| stem.strip_prefix(prefix).and_then(|n| n.parse::<u32>().ok()).filter(|&n| n >= 2).map(|n| (set, n)));
+            if let Some((set, idx)) = parsed {
+                out.push((set, idx, name.clone()));
+            }
+        }
+        out.sort_by_key(|a| (a.0 as u8, a.1));
+        out.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
+        out
+    }
+
+    /// Sets or clears a 100% osu!-legal per-tick custom sample override at `time_ms` via the
+    /// `+5 ms` green-line engine (`dawsu_hitsounding::tick_render::apply_tick_greenlines`),
+    /// tracked in Undo/Redo history and dirty state.
+    pub fn set_slider_tick_override(&mut self, body_index: usize, time_ms: f64, custom: Option<(SampleSet, u32)>) -> Result<(), String> {
+        self.set_slider_tick_override_with_body_set(body_index, time_ms, custom, None)
+    }
+
+    fn set_slider_tick_override_with_body_set(
+        &mut self,
+        body_index: usize,
+        time_ms: f64,
+        custom: Option<(SampleSet, u32)>,
+        also_body_set: Option<SampleSet>,
+    ) -> Result<(), String> {
+        if self.busy || self.is_stroke_open() {
+            return Err("Finish the current edit before changing a slider tick".into());
+        }
+        let info = self.slider_body_info(body_index).ok_or("Slider body not found")?;
+        let doc_gen = self.document_generation();
+        self.tick_overrides.sync_doc(doc_gen);
+
+        let key_ms = time_ms.round() as i64;
+        let was_injected = self.tick_overrides.injected_times_ms.contains(&key_ms);
+        let before_injected = self.tick_overrides.injected_times_ms.clone();
+
+        let (before_file, before_base, after_file, after_base, after_injected) = {
+            let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+            let before_file = doc.file.clone();
+            let before_base = doc.compile_base.clone();
+            let mut next_file = before_file.clone();
+            let mut next_base = before_base.clone();
+            let mut next_injected = before_injected.clone();
+
+            if was_injected {
+                remove_injected_tick_greenline_at(&mut next_file, time_ms);
+                remove_injected_tick_greenline_at(&mut next_base, time_ms);
+                next_injected.remove(&key_ms);
+            }
+            if let Some((sample_set, custom_index)) = custom
+                && custom_index >= 2
+            {
+                let write = [dawsu_hitsounding::tick_render::TickWrite { time_ms, sample_set, custom_index, volume: info.volume }];
+                let (pf, _) = dawsu_hitsounding::tick_render::apply_tick_greenlines(&next_file, &write);
+                let (pb, _) = dawsu_hitsounding::tick_render::apply_tick_greenlines(&next_base, &write);
+                next_file = pf;
+                next_base = pb;
+                next_injected.insert(key_ms);
+            }
+            (before_file, before_base, next_file, next_base, next_injected)
+        };
+
+        let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
+        let old_evicted = doc.composer.history.evicted();
+        let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
+        self.tick_overrides.entries.retain(|&step, _| step > old_evicted && step <= old_global);
+        let _ = doc.composer.history.apply::<(), ()>("Slider tick sample", true, |hits| {
+            if let Some(set) = also_body_set
+                && hits.bodies().get(body_index).and_then(|b| b.set()).is_some_and(|before| before != set)
+            {
+                hits.set_body_set(body_index, set);
+            }
+            Ok(())
+        });
+        let new_evicted = doc.composer.history.evicted();
+        let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
+        self.tick_overrides.entries.retain(|&step, _| step > new_evicted);
+        self.tick_overrides.entries.insert(
+            new_global,
+            TickOverrideStep {
+                before_file,
+                before_base,
+                before_injected,
+                after_file: after_file.clone(),
+                after_base: after_base.clone(),
+                after_injected: after_injected.clone(),
+            },
+        );
+        self.tick_overrides.injected_times_ms = after_injected;
+        doc.file = after_file;
+        doc.compile_base = after_base;
+
+        self.refresh_recovery_edit();
+        self.bump_view_revision();
+        Ok(())
+    }
+
+    pub(crate) fn apply_tick_override_undo(&mut self, before_key: u64) {
+        let doc_gen = self.document_generation();
+        self.tick_overrides.sync_doc(doc_gen);
+        if let Some(step) = self.tick_overrides.entries.get(&before_key).cloned()
+            && let Some(doc) = self.document.as_mut()
+        {
+            doc.file = step.before_file;
+            doc.compile_base = step.before_base;
+            self.tick_overrides.injected_times_ms = step.before_injected;
+            self.bump_view_revision();
+        }
+    }
+
+    pub(crate) fn apply_tick_override_redo(&mut self, after_key: u64) {
+        let doc_gen = self.document_generation();
+        self.tick_overrides.sync_doc(doc_gen);
+        if let Some(step) = self.tick_overrides.entries.get(&after_key).cloned()
+            && let Some(doc) = self.document.as_mut()
+        {
+            doc.file = step.after_file;
+            doc.compile_base = step.after_base;
+            self.tick_overrides.injected_times_ms = step.after_injected;
+            self.bump_view_revision();
+        }
+    }
+}
+
+fn remove_injected_tick_greenline_at(file: &mut OsuFile, time_ms: f64) {
+    let offset = offset_for(file.format_version());
+    let tps = file.timing_points();
+    let mut lines = Vec::new();
+    for (i, tp) in tps.iter().enumerate() {
+        if !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0 && tp.sample_index().unwrap_or(0) >= 2 {
+            lines.push(tp.line());
+            if let Some(next) = tps.get(i + 1)
+                && !next.uninherited()
+                && (next.time() - tp.time() - dawsu_hitsounding::tick_render::TICK_REVERT_MS).abs() <= 1.5
+            {
+                lines.push(next.line());
+            }
+        }
+    }
+    for line in lines {
+        let _ = file.remove_green_line(line);
     }
 }
 
@@ -374,5 +719,53 @@ mod tests {
         // Audition decodes an uncached whistle clip cleanly without error.
         app.audition_slider_body(0, SliderBodyPreview::Whistle).unwrap();
         assert!(app.audition_slider_body(99, SliderBodyPreview::Slide).is_err());
+    }
+
+    #[test]
+    fn slider_lane_toggles_and_custom_tick_greenline_override_round_trip() {
+        let fixture = Scratch::new("slider-lanes-and-tick-override");
+        let path = fixture.path("SliderLanesUnit.osu");
+        let map = concat!(
+            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+            "[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n",
+            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        fs::write(&path, map).unwrap();
+        let mut app = Application::headless();
+        app.preferences.default_samples = fixture.path("defaults");
+        app.request_open(path);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+
+        // Toggle slide lane: Soft -> Drum (cycling since already Soft), Undo restores Soft.
+        assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Soft).unwrap(), SampleSet::Drum);
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Drum));
+        app.command("undo");
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Soft));
+
+        // Toggle whistle lane ON then OFF.
+        assert!(app.toggle_slider_whistle_lane(0, SampleSet::Normal).unwrap());
+        assert!(app.slider_body_info(0).unwrap().whistle);
+        assert_eq!(app.slider_body_info(0).unwrap().whistle_set, Some(SampleSet::Normal));
+        assert!(!app.toggle_slider_whistle_lane(0, SampleSet::Normal).unwrap());
+        assert!(!app.slider_body_info(0).unwrap().whistle);
+
+        // Custom +5 ms green-line tick override marks beatmap dirty and supports Undo/Redo.
+        let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        assert_eq!(app.slider_tick_override_at(tick_ms), None);
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        assert!(app.has_dirty_beatmap(), "custom tick override must mark beatmap dirty");
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)));
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), None, "Undo must revert custom tick override");
+        app.command("redo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "Redo must restore custom tick override");
+        app.set_slider_tick_override(0, tick_ms, None).unwrap();
+        assert_eq!(app.slider_tick_override_at(tick_ms), None);
     }
 }

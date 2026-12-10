@@ -153,6 +153,9 @@ pub struct Preferences {
     /// Default Hitsounding mode (`true` = restrict interactive edits to osu!stable's 12 built-in skin lanes).
     #[serde(default)]
     pub default_hitsound_mode: bool,
+    /// Whether the collapsible `SliderSamples` drawer above `Song · objects` is expanded (default `false`).
+    #[serde(default)]
+    pub slider_samples_drawer_open: bool,
 }
 
 /// A keysound VST3 instrument remembered across maps and restarts.
@@ -285,6 +288,7 @@ impl Default for Preferences {
             workspace_preset: WorkspacePreset::Studio,
             volume_lane_line_mode: false,
             default_hitsound_mode: false,
+            slider_samples_drawer_open: false,
         }
     }
 }
