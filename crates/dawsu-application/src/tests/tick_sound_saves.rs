@@ -280,3 +280,29 @@ fn a_tick_sound_on_the_ms_of_a_mappers_sv_line_keeps_that_sv_and_volume() {
     let lines = timing_lines(&path);
     assert_eq!(lines.last().map(String::as_str), Some("1506,-50.000000,4,2,1,90,0,0"), "the mapper's SV and volume stay in force: {lines:?}");
 }
+
+#[test]
+fn undo_and_redo_of_a_tick_sound_on_the_ms_of_a_mappers_kiai_line_across_saves() {
+    // The tick at 1500.6 ms goes to 1501, where the mapper's line sets SV, volume and kiai. Save
+    // folds the two lines at 1501 into the tick line, which keeps that SV and kiai in force.
+    let map = LONG_SLIDER.replace("0,500,4,2,1,60,1,0\n", "0,500.6,4,2,1,60,1,0\n1501,-50,4,2,1,90,0,1\n");
+    let scratch = Scratch::new("tick-on-mapper-kiai-ms-undo");
+    let path = scratch.path("map").join("Map.osu");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, &map).unwrap();
+    let mut app = app_in(&scratch);
+    open(&mut app, path.clone());
+    let tick = app.slider_body_info(0).unwrap().tick_times_ms[0];
+    app.set_slider_tick_override(0, tick, Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    let with_tick = ["0,500.6,4,2,1,60,1,0", "1501,-50.000000,4,3,2,60,0,1", "1506,-50.000000,4,2,1,90,0,1"];
+    assert_eq!(timing_lines(&path), with_tick, "SV -50 and kiai stay in force at 1501 and after the restore line");
+    app.command("undo");
+    save(&mut app);
+    assert_eq!(fs::read_to_string(&path).unwrap(), map, "Undo then Save puts the mapper's line back as it was");
+    assert_eq!(app.slider_tick_override_at(tick), None);
+    app.command("redo");
+    assert_eq!(app.slider_tick_override_at(tick), Some((SampleSet::Drum, 2)));
+    save(&mut app);
+    assert_eq!(timing_lines(&path), with_tick, "Redo then Save gives the first Save back");
+}
