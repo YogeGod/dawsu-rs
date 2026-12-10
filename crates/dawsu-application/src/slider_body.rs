@@ -459,7 +459,9 @@ impl Application {
         self.tick_overrides.sync_doc(doc_gen);
 
         let key_ms = time_ms.round() as i64;
-        let was_injected = self.tick_overrides.injected_times_ms.contains(&key_ms);
+        // A Save or reopen starts a new document generation, which forgets what this session
+        // injected; an override line still in the file is removed all the same.
+        let was_injected = self.tick_overrides.injected_times_ms.contains(&key_ms) || self.slider_tick_override_at(time_ms).is_some();
         let before_injected = self.tick_overrides.injected_times_ms.clone();
 
         let (before_file, before_base, after_file, after_base, after_injected) = {
@@ -813,5 +815,54 @@ mod tests {
         app.command("undo");
         app.command("redo");
         assert_eq!(app.slider_tick_override_at(tick_ms), None, "an unrelated redo must not put the dropped override back");
+    }
+
+    #[test]
+    fn clearing_a_saved_tick_override_removes_its_green_lines_from_the_osu() {
+        let fixture = Scratch::new("slider-tick-override-after-save");
+        let path = fixture.path("SliderTickSaved.osu");
+        let map = concat!(
+            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+            "[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n",
+            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        fs::write(&path, map).unwrap();
+        let mut app = Application::headless();
+        app.preferences.default_samples = fixture.path("defaults");
+        app.request_open(path.clone());
+        let wait = |app: &mut Application| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.busy {
+                app.poll();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let save = |app: &mut Application| {
+            app.save();
+            wait(app);
+            if app.save_review_pending() {
+                app.answer_save_review(true);
+                wait(app);
+            }
+            assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+        };
+        let custom_lines = |path: &std::path::Path| {
+            let text = fs::read_to_string(path).unwrap();
+            let timing = text.split("[TimingPoints]").nth(1).unwrap().split("\n\n").next().unwrap().to_owned();
+            timing.lines().filter(|l| l.split(',').nth(4).and_then(|i| i.trim().parse::<i32>().ok()).is_some_and(|i| i >= 2)).count()
+        };
+        wait(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+
+        let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        save(&mut app);
+        assert_eq!(custom_lines(&path), 1, "the saved .osu holds the override line");
+
+        app.set_slider_tick_override(0, tick_ms, None).unwrap();
+        assert_eq!(app.slider_tick_override_at(tick_ms), None, "clearing after Save removes the override");
+        save(&mut app);
+        assert_eq!(custom_lines(&path), 0, "the next Save leaves no override line in the .osu");
     }
 }

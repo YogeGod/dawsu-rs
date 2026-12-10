@@ -4,7 +4,19 @@
 
 ## Unreleased
 
-Nothing yet.
+### Added
+- **Song object W / E / R selection:** Select Song objects and press `W`, `E` or `R` to toggle whistle, finish or clap on them, each in one Undo step; `Esc` clears the selection.
+- **Collapsible SliderSamples lanes:** Slider slide, whistle and tick sounds get their own collapsible lanes, with per-tick custom samples written as osu!-legal green lines.
+
+### Fixed
+- **One clean green line per hitsound change:** Save places a single green line where a hitsound needs one, re-saving the same edit no longer stacks extra lines a few ms apart, and a mapper's own SV, kiai and sample-set settings carry over.
+- **Refused slider edits no longer lose a volume restore:** When Save refuses a slider edit, the earlier object's restore line stays in the file, so its volume no longer leaks onto the next object.
+- **Custom slider tick samples follow History:** History jumps and Undo/Redo keep per-tick samples in step with the edit history, and clearing a custom tick sample after a Save removes its green lines from the `.osu`.
+- **Old -22 ms offset migration covers every project:** Projects saved with the retired `-22 ms` default open at `0 ms`, also when they only have the older settings file. A `-22 ms` you choose yourself stays, even after an older dawsu! build saves the project. Custom offsets such as `-3.5 ms` are never touched.
+
+### Known issues
+- When Save adds a green line at the same millisecond as one you wrote yourself, it replaces yours and copies its SV, kiai and sample set (gameplay is unchanged).
+- Custom slider tick samples may not come back after crash recovery, and your own green lines with sample index 2 or higher show as custom tick samples.
 
 ## 2.0.0-beta.2 (2026-12-10)
 

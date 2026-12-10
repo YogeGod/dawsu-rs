@@ -393,18 +393,14 @@ impl Project {
     pub fn load(root: &Path, legacy_root: Option<&Path>, map: &Path) -> Result<Self, String> {
         let path = root.join(format!("{}.json", path_digest(map)));
         let expected = read_bounded(&path, MAX_PROJECT_BYTES)?;
+        let offset_saved_before = offset_marker(&path).exists();
         let (settings, has_saved_file) = if let Some(bytes) = &expected {
             let data: FileData = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
             if data.version != VERSION {
                 return Err(format!("Unsupported session file version {}", data.version));
             }
             let mut settings = data.settings;
-            if settings.song_offset_v2 != Some(true) {
-                if (settings.song_offset - (-22.0)).abs() < 1e-6 {
-                    settings.song_offset = crate::DEFAULT_SONG_OFFSET_MS;
-                }
-                settings.song_offset_v2 = Some(true);
-            }
+            migrate_song_offset(&mut settings, offset_saved_before);
             if let Some(root) = legacy_root
                 && (settings.unanchored.is_none()
                     || settings.lane_layout.is_none()
@@ -433,7 +429,10 @@ impl Project {
             (settings, true)
         } else if let Some(root) = legacy_root {
             match legacy_settings(root, map)? {
-                Some(legacy) => (legacy, true),
+                Some(mut legacy) => {
+                    migrate_song_offset(&mut legacy, offset_saved_before);
+                    (legacy, true)
+                }
                 None => (SessionSettings::default(), false),
             }
         } else {
@@ -477,7 +476,30 @@ impl Project {
         self.expected = Some(bytes);
         self.has_saved_file = true;
         self.settings = settings;
+        // Older builds drop `song_offset_v2` when they save; this file next to the project keeps
+        // the record that its offset is a choice made under the 0 ms default. A failed write only
+        // means an intentional -22 ms could be migrated again after an older build saves.
+        let marker = offset_marker(&self.path);
+        if !marker.exists() {
+            let _ = safe_write::create(&marker, b"");
+        }
         Ok(())
+    }
+}
+
+/// `<digest>.offset-v2` beside the project file: present once this build saved the project.
+fn offset_marker(project: &Path) -> PathBuf {
+    project.with_extension("offset-v2")
+}
+
+/// The retired -22 ms default becomes 0 ms once. A project this build saved before keeps any
+/// offset, also when an older build has since dropped `song_offset_v2` from it.
+fn migrate_song_offset(settings: &mut SessionSettings, saved_before: bool) {
+    if settings.song_offset_v2 != Some(true) {
+        if !saved_before && (settings.song_offset - (-22.0)).abs() < 1e-6 {
+            settings.song_offset = crate::DEFAULT_SONG_OFFSET_MS;
+        }
+        settings.song_offset_v2 = Some(true);
     }
 }
 
@@ -772,5 +794,40 @@ mod removed_feature_tests {
         std::fs::write(&path_custom, br#"{"version":1,"settings":{"song_offset":-3.5,"unanchored":null}}"#).unwrap();
         let custom = super::Project::load(scratch.dir(), None, &map_custom).unwrap();
         assert_eq!(custom.settings.song_offset, -3.5);
+    }
+
+    #[test]
+    fn a_legacy_sidecar_minus_22_offset_migrates_too() {
+        let scratch = dawsu_test_support::Scratch::new("offset-migration-legacy");
+        let legacy_root = scratch.path("legacy");
+        let project_root = scratch.path("current");
+        let map = std::path::Path::new(r"\\?\E:\Maps\Song\Hard.osu");
+        let hash = super::sha256_hex(r"e:\maps\song\hard.osu".as_bytes());
+        std::fs::create_dir(&legacy_root).unwrap();
+        std::fs::write(legacy_root.join(format!("Hard-{}.json", hash[..12].to_uppercase())), br#"{"Version":3,"SongOffset":-22}"#).unwrap();
+        let mut project = super::Project::load(&project_root, Some(&legacy_root), map).unwrap();
+        assert_eq!(project.settings.song_offset, 0.0, "the old -22 ms default in a legacy sidecar migrates to 0 ms");
+
+        // Its first save writes the migrated offset, so the next open does not read -22 as a choice.
+        project.save(SessionSettings { cycle: true, ..project.settings.clone() }).unwrap();
+        assert_eq!(super::Project::load(&project_root, Some(&legacy_root), map).unwrap().settings.song_offset, 0.0);
+    }
+
+    #[test]
+    fn an_intentional_minus_22_survives_a_save_by_an_older_build() {
+        let scratch = dawsu_test_support::Scratch::new("offset-migration-old-build");
+        let map = scratch.path("Hard.osu");
+        let path = scratch.path(&format!("{}.json", super::path_digest(&map)));
+        std::fs::write(&path, br#"{"version":1,"settings":{"song_offset":-3.5,"unanchored":null}}"#).unwrap();
+        let mut project = super::Project::load(scratch.dir(), None, &map).unwrap();
+        project.save(SessionSettings { song_offset: -22.0, ..project.settings.clone() }).unwrap();
+
+        // An older build keeps the offset but drops the field it does not know.
+        let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        json["settings"].as_object_mut().unwrap().remove("song_offset_v2");
+        std::fs::write(&path, serde_json::to_vec_pretty(&json).unwrap()).unwrap();
+
+        let reloaded = super::Project::load(scratch.dir(), None, &map).unwrap();
+        assert_eq!(reloaded.settings.song_offset, -22.0, "a -22 ms chosen in this build is not migrated again");
     }
 }
