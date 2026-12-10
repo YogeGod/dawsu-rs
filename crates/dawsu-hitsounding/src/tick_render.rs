@@ -163,6 +163,73 @@ pub fn apply_tick_greenlines(file: &OsuFile, writes: &[TickWrite]) -> (OsuFile, 
     (out, applied)
 }
 
+/// A custom slider-tick sound held by a green line: `<set>-slidertick<index>` at `volume`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TickSound {
+    pub sample_set: SampleSet,
+    pub custom_index: u32,
+    pub volume: i32,
+}
+
+/// The green lines [`apply_tick_greenlines`] wrote for one tick: the tick line and, when the writer
+/// had room for it, its revert line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TickPair {
+    pub tick: dawsu_osu_format::LineId,
+    pub revert: Option<dawsu_osu_format::LineId>,
+    pub sound: TickSound,
+}
+
+/// Finds the tick sound dawsu! wrote at `time_ms`, the inverse of [`apply_tick_greenlines`]: a green
+/// line within 1 ms with custom index `>= 2` that keeps the slider velocity and effects (kiai) in
+/// force just before it, so it changes nothing but the sample. Its revert line is the green line
+/// `TICK_REVERT_MS` later (±1.5 ms) with the same velocity and effects. A mapper's line that changes
+/// SV or kiai is never a pair, so clearing a tick sound never touches it.
+pub fn find_tick_pair(file: &OsuFile, time_ms: f64) -> Option<TickPair> {
+    let offset = offset_for(file.format_version());
+    let tps = file.timing_points();
+    let i = tps.iter().position(|tp| !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0 && tp.sample_index().unwrap_or(0) >= 2)?;
+    let tick = &tps[i];
+    let prev = tps[..i].last()?;
+    let prior_beat_length = if prev.uninherited() { -100.0 } else { prev.beat_length() };
+    let effects = |tp: &TimingPoint| tp.effects().unwrap_or(0);
+    if !same_velocity(tick.beat_length(), prior_beat_length) || effects(tick) != effects(prev) {
+        return None;
+    }
+    let revert = tps
+        .get(i + 1)
+        .filter(|next| {
+            !next.uninherited()
+                && (next.time() - tick.time() - TICK_REVERT_MS).abs() <= 1.5
+                && same_velocity(next.beat_length(), tick.beat_length())
+                && effects(next) == effects(tick)
+        })
+        .map(TimingPoint::line);
+    let sample_set = match tick.sample_set().unwrap_or(1) {
+        2 => SampleSet::Soft,
+        3 => SampleSet::Drum,
+        _ => SampleSet::Normal,
+    };
+    let sound = TickSound { sample_set, custom_index: tick.sample_index().unwrap_or(0).max(0) as u32, volume: tick.volume().unwrap_or(100) };
+    Some(TickPair { tick: tick.line(), revert, sound })
+}
+
+/// Removes the tick sound dawsu! wrote at `time_ms` (see [`find_tick_pair`]) and returns it.
+pub fn remove_tick_pair(file: &mut OsuFile, time_ms: f64) -> Option<TickSound> {
+    let pair = find_tick_pair(file, time_ms)?;
+    let _ = file.remove_green_line(pair.tick);
+    if let Some(revert) = pair.revert {
+        let _ = file.remove_green_line(revert);
+    }
+    Some(pair.sound)
+}
+
+/// Inherited beat lengths as lazer reads them: `-100 / bl` clamped to `0.1..=10`, `1.0` when invalid.
+fn same_velocity(a: f64, b: f64) -> bool {
+    let velocity = |bl: f64| if bl < 0.0 && bl.is_finite() { (-100.0 / bl).clamp(0.1, 10.0) } else { 1.0 };
+    (velocity(a) - velocity(b)).abs() < 1e-3
+}
+
 fn sample_set_to_osu(set: SampleSet) -> i32 {
     match set {
         SampleSet::Normal => 1,
@@ -183,6 +250,44 @@ fn bank_str_to_osu(bank: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(timing: &str) -> OsuFile {
+        let raw = format!("osu file format v14\r\n\r\n[TimingPoints]\r\n{timing}\r\n[HitObjects]\r\n");
+        OsuFile::read(raw.into_bytes()).file
+    }
+
+    #[test]
+    fn dawsus_own_tick_pair_is_found_and_removed_whole() {
+        let file = read("0,500,4,2,1,80,1,0\r\n1000,-50,4,2,1,70,0,1\r\n");
+        let write = [TickWrite { time_ms: 1250.0, sample_set: SampleSet::Drum, custom_index: 3, volume: 90 }];
+        let (patched, _) = apply_tick_greenlines(&file, &write);
+        let pair = find_tick_pair(&patched, 1250.0).expect("dawsu!'s own pair");
+        assert_eq!(pair.sound, TickSound { sample_set: SampleSet::Drum, custom_index: 3, volume: 90 });
+        assert!(pair.revert.is_some());
+        let mut cleared = patched.clone();
+        assert_eq!(remove_tick_pair(&mut cleared, 1250.0), Some(pair.sound));
+        assert_eq!(cleared.to_bytes(), file.to_bytes(), "removing the pair restores the file byte for byte");
+    }
+
+    #[test]
+    fn a_tick_line_right_after_a_red_line_carries_sv_1() {
+        let file = read("0,500,4,2,1,80,1,0\r\n");
+        let (patched, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 250.0, sample_set: SampleSet::Soft, custom_index: 2, volume: 60 }]);
+        assert!(find_tick_pair(&patched, 250.0).is_some());
+    }
+
+    #[test]
+    fn a_mapper_line_that_changes_sv_or_kiai_is_not_a_tick_pair() {
+        assert_eq!(find_tick_pair(&read("0,500,4,2,1,80,1,0\r\n1500,-50,4,3,2,60,0,0\r\n1505,-100,4,2,1,60,0,0\r\n"), 1500.0), None, "SV change");
+        assert_eq!(find_tick_pair(&read("0,500,4,2,1,80,1,0\r\n1500,-100,4,3,2,60,0,1\r\n1505,-100,4,2,1,60,0,1\r\n"), 1500.0), None, "kiai change");
+    }
+
+    #[test]
+    fn a_line_after_the_tick_that_changes_sv_is_never_taken_as_its_revert() {
+        let file = read("0,500,4,2,1,80,1,0\r\n1500,-100,4,3,2,60,0,0\r\n1505,-50,4,2,1,60,0,1\r\n");
+        let pair = find_tick_pair(&file, 1500.0).expect("the tick line itself changes only the sample");
+        assert_eq!(pair.revert, None);
+    }
 
     #[test]
     fn tick_greenlines_write_and_revert_at_plus_5ms_and_rollback_cleanly() {

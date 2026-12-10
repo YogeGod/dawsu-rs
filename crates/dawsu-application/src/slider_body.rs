@@ -1,9 +1,10 @@
 use super::{Application, Document, SampleSet, lane_name, sample_path};
 use dawsu_foundation::{CustomIndex, SampleIdentity, SliderSound, Sound};
 use dawsu_hitsounding::lazer::control_points::offset_for;
+use dawsu_hitsounding::tick_render::{TickSound, TickWrite, apply_tick_greenlines, find_tick_pair, remove_tick_pair};
 use dawsu_hitsounding::{Lane, LaneSource, Place};
 use dawsu_osu_format::{LineId, OsuFile};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 /// Read-only cached snapshot of all slider bodies and custom `+5 ms` tick overrides for the
 /// collapsible `SliderSamples` drawer (built in one O(M) pass and cached per `ViewStateToken`).
@@ -19,28 +20,36 @@ const TICK_STEP: &str = "Slider tick sample";
 /// Undo/Redo log for custom `+5 ms` slider tick green-line overrides on the open document.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TickOverrideUndoLog {
-    doc_gen: u64,
-    injected_times_ms: BTreeSet<i64>,
+    /// `Application::opens` the entries belong to: a Save keeps them, opening a map drops them.
+    opens: u64,
     entries: BTreeMap<u64, TickOverrideStep>,
 }
 
-#[derive(Clone, Debug)]
+/// One tick-sound change, kept as the sound before and after rather than whole files: Undo and Redo
+/// re-apply it to the file as it is now, so they still work after a Save rewrote the file.
+#[derive(Clone, Copy, Debug)]
 struct TickOverrideStep {
-    before_file: OsuFile,
-    before_base: OsuFile,
-    before_injected: BTreeSet<i64>,
-    after_file: OsuFile,
-    after_base: OsuFile,
-    after_injected: BTreeSet<i64>,
+    time_ms: f64,
+    before: Option<TickSound>,
+    after: Option<TickSound>,
 }
 
 impl TickOverrideUndoLog {
-    fn sync_doc(&mut self, doc_gen: u64) {
-        if self.doc_gen != doc_gen {
-            self.doc_gen = doc_gen;
-            self.injected_times_ms.clear();
+    fn sync_doc(&mut self, opens: u64) {
+        if self.opens != opens {
+            self.opens = opens;
             self.entries.clear();
         }
+    }
+}
+
+/// Puts the tick sound at `time_ms` in `file` to `sound`: removes dawsu!'s own tick lines there
+/// (never a mapper's) and writes `sound`'s, if any.
+fn put_tick_sound(file: &mut OsuFile, time_ms: f64, sound: Option<TickSound>) {
+    remove_tick_pair(file, time_ms);
+    if let Some(TickSound { sample_set, custom_index, volume }) = sound {
+        let (patched, _) = apply_tick_greenlines(file, &[TickWrite { time_ms, sample_set, custom_index, volume }]);
+        *file = patched;
     }
 }
 
@@ -455,40 +464,23 @@ impl Application {
             return Err("Finish the current edit before changing a slider tick".into());
         }
         let info = self.slider_body_info(body_index).ok_or("Slider body not found")?;
-        let doc_gen = self.document_generation();
-        self.tick_overrides.sync_doc(doc_gen);
+        self.tick_overrides.sync_doc(self.opens);
 
-        let key_ms = time_ms.round() as i64;
-        // A Save or reopen starts a new document generation, which forgets what this session
-        // injected; an override line still in the file is removed all the same.
-        let was_injected = self.tick_overrides.injected_times_ms.contains(&key_ms) || self.slider_tick_override_at(time_ms).is_some();
-        let before_injected = self.tick_overrides.injected_times_ms.clone();
-
-        let (before_file, before_base, after_file, after_base, after_injected) = {
-            let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
-            let before_file = doc.file.clone();
-            let before_base = doc.compile_base.clone();
-            let mut next_file = before_file.clone();
-            let mut next_base = before_base.clone();
-            let mut next_injected = before_injected.clone();
-
-            if was_injected {
-                remove_injected_tick_greenline_at(&mut next_file, time_ms);
-                remove_injected_tick_greenline_at(&mut next_base, time_ms);
-                next_injected.remove(&key_ms);
+        // Only a tick sound dawsu! wrote is replaced or cleared: a line that also changes SV or
+        // kiai is the mapper's own and stays (`find_tick_pair`).
+        let before = self.document.as_ref().and_then(|doc| find_tick_pair(&doc.file, time_ms)).map(|pair| pair.sound);
+        let after = custom.filter(|&(_, custom_index)| custom_index >= 2).map(|(sample_set, custom_index)| TickSound {
+            sample_set,
+            custom_index,
+            volume: info.volume.clamp(5, 100),
+        });
+        if before.is_none() && after.is_none() {
+            // Nothing of dawsu!'s to clear: no History step, the map stays as it is.
+            if let Some(set) = also_body_set {
+                self.edit_slider_body_at(body_index, Some(set), None, info.whistle, info.volume)?;
             }
-            if let Some((sample_set, custom_index)) = custom
-                && custom_index >= 2
-            {
-                let write = [dawsu_hitsounding::tick_render::TickWrite { time_ms, sample_set, custom_index, volume: info.volume }];
-                let (pf, _) = dawsu_hitsounding::tick_render::apply_tick_greenlines(&next_file, &write);
-                let (pb, _) = dawsu_hitsounding::tick_render::apply_tick_greenlines(&next_base, &write);
-                next_file = pf;
-                next_base = pb;
-                next_injected.insert(key_ms);
-            }
-            (before_file, before_base, next_file, next_base, next_injected)
-        };
+            return Ok(());
+        }
 
         let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
         let old_evicted = doc.composer.history.evicted();
@@ -505,20 +497,9 @@ impl Application {
         let new_evicted = doc.composer.history.evicted();
         let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
         self.tick_overrides.entries.retain(|&step, _| step > new_evicted);
-        self.tick_overrides.entries.insert(
-            new_global,
-            TickOverrideStep {
-                before_file,
-                before_base,
-                before_injected,
-                after_file: after_file.clone(),
-                after_base: after_base.clone(),
-                after_injected: after_injected.clone(),
-            },
-        );
-        self.tick_overrides.injected_times_ms = after_injected;
-        doc.file = after_file;
-        doc.compile_base = after_base;
+        self.tick_overrides.entries.insert(new_global, TickOverrideStep { time_ms, before, after });
+        put_tick_sound(&mut doc.file, time_ms, after);
+        put_tick_sound(&mut doc.compile_base, time_ms, after);
 
         self.refresh_recovery_edit();
         self.bump_view_revision();
@@ -536,15 +517,19 @@ impl Application {
     }
 
     pub(crate) fn apply_tick_override_undo(&mut self, before_key: u64) {
-        let doc_gen = self.document_generation();
-        self.tick_overrides.sync_doc(doc_gen);
-        if self.is_tick_step(before_key)
-            && let Some(step) = self.tick_overrides.entries.get(&before_key).cloned()
+        self.put_tick_step(before_key, |step| step.before);
+    }
+
+    /// Re-applies the tick sound history step `key` names (`pick` chooses before or after) to the
+    /// file and compile base as they are now.
+    fn put_tick_step(&mut self, key: u64, pick: impl Fn(&TickOverrideStep) -> Option<TickSound>) {
+        self.tick_overrides.sync_doc(self.opens);
+        if self.is_tick_step(key)
+            && let Some(step) = self.tick_overrides.entries.get(&key).copied()
             && let Some(doc) = self.document.as_mut()
         {
-            doc.file = step.before_file;
-            doc.compile_base = step.before_base;
-            self.tick_overrides.injected_times_ms = step.before_injected;
+            put_tick_sound(&mut doc.file, step.time_ms, pick(&step));
+            put_tick_sound(&mut doc.compile_base, step.time_ms, pick(&step));
             self.bump_view_revision();
         }
     }
@@ -565,37 +550,7 @@ impl Application {
     }
 
     pub(crate) fn apply_tick_override_redo(&mut self, after_key: u64) {
-        let doc_gen = self.document_generation();
-        self.tick_overrides.sync_doc(doc_gen);
-        if self.is_tick_step(after_key)
-            && let Some(step) = self.tick_overrides.entries.get(&after_key).cloned()
-            && let Some(doc) = self.document.as_mut()
-        {
-            doc.file = step.after_file;
-            doc.compile_base = step.after_base;
-            self.tick_overrides.injected_times_ms = step.after_injected;
-            self.bump_view_revision();
-        }
-    }
-}
-
-fn remove_injected_tick_greenline_at(file: &mut OsuFile, time_ms: f64) {
-    let offset = offset_for(file.format_version());
-    let tps = file.timing_points();
-    let mut lines = Vec::new();
-    for (i, tp) in tps.iter().enumerate() {
-        if !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0 && tp.sample_index().unwrap_or(0) >= 2 {
-            lines.push(tp.line());
-            if let Some(next) = tps.get(i + 1)
-                && !next.uninherited()
-                && (next.time() - tp.time() - dawsu_hitsounding::tick_render::TICK_REVERT_MS).abs() <= 1.5
-            {
-                lines.push(next.line());
-            }
-        }
-    }
-    for line in lines {
-        let _ = file.remove_green_line(line);
+        self.put_tick_step(after_key, |step| step.after);
     }
 }
 
@@ -864,5 +819,141 @@ mod tests {
         assert_eq!(app.slider_tick_override_at(tick_ms), None, "clearing after Save removes the override");
         save(&mut app);
         assert_eq!(custom_lines(&path), 0, "the next Save leaves no override line in the .osu");
+    }
+
+    const TICK_MAP: &str = concat!(
+        "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+        "[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n",
+        "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+    );
+
+    fn open_tick_map(name: &str, map: &str) -> (Scratch, std::path::PathBuf, Application) {
+        let fixture = Scratch::new(name);
+        let path = fixture.path("TickUndo.osu");
+        fs::write(&path, map).unwrap();
+        let mut app = Application::headless();
+        app.preferences.default_samples = fixture.path("defaults");
+        app.request_open(path.clone());
+        wait_idle(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        (fixture, path, app)
+    }
+
+    fn wait_idle(app: &mut Application) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn save_now(app: &mut Application) {
+        app.save();
+        wait_idle(app);
+        if app.save_review_pending() {
+            app.answer_save_review(true);
+            wait_idle(app);
+        }
+        assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+    }
+
+    fn osu_text(app: &Application) -> String {
+        String::from_utf8(app.document().unwrap().file.to_bytes()).unwrap()
+    }
+
+    fn hit_object_lines(text: &str) -> Vec<String> {
+        text.split("[HitObjects]").nth(1).unwrap().lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn tick_sample_undo_and_redo_keep_working_after_a_save() {
+        let (_fixture, path, mut app) = open_tick_map("tick-undo-after-save", TICK_MAP);
+        let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
+
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        save_now(&mut app);
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), None, "Undo after Save removes the tick sample");
+        assert!(app.is_dirty(), "the undone tick sample is an unsaved change");
+        save_now(&mut app);
+        assert!(!fs::read_to_string(&path).unwrap().contains(",4,3,2,"), "the undone tick line is gone from the .osu");
+        app.command("redo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "Redo after Save puts it back");
+
+        // Clearing after a Save can be undone too.
+        save_now(&mut app);
+        app.set_slider_tick_override(0, tick_ms, None).unwrap();
+        save_now(&mut app);
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "Undo after Save brings a cleared tick sample back");
+    }
+
+    #[test]
+    fn undoing_a_tick_sample_after_a_save_keeps_what_the_save_wrote() {
+        let (_fixture, path, mut app) = open_tick_map("tick-undo-keeps-save", TICK_MAP);
+        let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        assert!(app.toggle_slider_whistle_lane(0, SampleSet::Normal).unwrap());
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        save_now(&mut app);
+        let saved = hit_object_lines(&fs::read_to_string(&path).unwrap());
+        assert_ne!(saved, hit_object_lines(TICK_MAP), "the Save wrote the slider whistle");
+
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), None);
+        assert_eq!(hit_object_lines(&osu_text(&app)), saved, "Undo of the tick sample must not roll back what Save wrote");
+    }
+
+    #[test]
+    fn switching_a_saved_tick_to_the_slider_set_can_be_undone() {
+        let (_fixture, _path, mut app) = open_tick_map("tick-native-set-undo", TICK_MAP);
+        let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        let set_before = app.slider_body_info(0).unwrap().set;
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        save_now(&mut app);
+        app.set_slider_tick_native_set(0, tick_ms, SampleSet::Normal).unwrap();
+        assert_eq!(app.slider_tick_override_at(tick_ms), None);
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Normal));
+        save_now(&mut app);
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "Undo brings the tick sample back");
+        assert_eq!(app.slider_body_info(0).unwrap().set, set_before, "Undo restores the slider's own set");
+    }
+
+    #[test]
+    fn a_mappers_tick_green_line_with_sv_or_kiai_is_never_removed() {
+        let map = concat!(
+            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1500,-50,4,3,2,60,0,1\n1505,-100,4,2,1,60,0,0\n\n[HitObjects]\n",
+            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-kept", map);
+        assert!(app.slider_body_info(0).unwrap().tick_times_ms.iter().any(|&t| (t - 1500.0).abs() < 1.0));
+        let before = osu_text(&app);
+        let position = app.document().unwrap().composer.history.position();
+
+        app.set_slider_tick_override(0, 1500.0, None).unwrap();
+        assert_eq!(osu_text(&app), before, "clearing must keep the mapper's SV and kiai lines byte-identical");
+        assert_eq!(app.document().unwrap().composer.history.position(), position, "a clear that removes nothing adds no History step");
+        assert!(!app.is_dirty());
+
+        app.set_slider_tick_native_set(0, 1500.0, SampleSet::Normal).unwrap();
+        assert!(osu_text(&app).contains("1500,-50,4,3,2,60,0,1") && osu_text(&app).contains("1505,-100,4,2,1,60,0,0"));
+    }
+
+    #[test]
+    fn clearing_a_tick_sample_keeps_a_mapper_line_right_after_it() {
+        let map = concat!(
+            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1504,-50,4,2,1,60,0,1\n\n[HitObjects]\n",
+            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-after", map);
+        let before = osu_text(&app);
+        app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+        save_now(&mut app);
+        app.set_slider_tick_override(0, 1500.0, None).unwrap();
+        assert_eq!(app.slider_tick_override_at(1500.0), None);
+        assert_eq!(osu_text(&app), before, "only dawsu!'s own tick line goes; the mapper's SV/kiai line 4 ms later stays");
     }
 }
