@@ -1,0 +1,95 @@
+//! P3-03 S6/S7: Mapset Overview cross-difficulty integrity badges, master picker, and Import Master HS.
+
+use super::*;
+use crate::overview_screen::Screen;
+
+fn settle_overview(harness: &mut Harness<'_, Native>) {
+    step_until(harness, Duration::from_secs(10), |n| {
+        let ov = n.app.mapset_overview();
+        !ov.rows.is_empty()
+            && !n.app.mapset_overview_in_flight()
+            && ov.rows.iter().all(|r| !matches!(r.integrity, dawsu_application::mapset_overview::RowIntegrity::Pending))
+    });
+    harness.run_steps(2);
+}
+
+fn canonical(path: &std::path::Path) -> PathBuf {
+    fs::canonicalize(path).expect("canonical path")
+}
+
+fn write_osu(folder: &std::path::Path, version: &str, objects: &str) -> PathBuf {
+    let path = folder.join(format!("dawsu! - Integrity (Tests) [{version}].osu"));
+    let text = format!(
+        "osu file format v14\r\n\r\n[General]\r\nMode:0\r\nSampleSet:Normal\r\n\r\n[Metadata]\r\nTitle:Integrity\r\nArtist:dawsu!\r\nCreator:Tests\r\nVersion:{version}\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[Events]\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,100,1,0\r\n\r\n[HitObjects]\r\n{objects}\r\n"
+    );
+    fs::write(&path, text).unwrap();
+    path
+}
+
+fn integrity_mapset(scratch: &Scratch) -> (PathBuf, PathBuf, PathBuf) {
+    let set = scratch.path("mapset");
+    fs::create_dir_all(&set).unwrap();
+    let master = write_osu(&set, "Hitsounds", "256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
+    let clean = write_osu(&set, "Clean", "256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
+    let flagged = write_osu(&set, "Flagged", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
+    (canonical(&master), canonical(&clean), canonical(&flagged))
+}
+
+#[test]
+fn row_badges_and_import_button_show_for_flagged_child() {
+    let scratch = Scratch::new("ovs-int-badges");
+    let (master, _clean, _flagged) = integrity_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, master);
+    settle_overview(&mut harness);
+    assert_eq!(harness.state().overview.screen, Screen::Overview);
+
+    // Flagged row gets an Import button; Clean row does not.
+    assert!(harness.query_by_label("Import master hitsounds: Flagged").is_some(), "expected Import button on Flagged");
+    assert!(harness.query_by_label("Import master hitsounds: Clean").is_none(), "no Import button on Clean");
+}
+
+#[test]
+fn import_on_child_with_master_open_opens_copy_dialog_with_target_ticked() {
+    let scratch = Scratch::new("ovs-int-import-open");
+    let (master, _clean, _flagged) = integrity_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, master);
+    settle_overview(&mut harness);
+
+    harness.get_by_label("Import master hitsounds: Flagged").click();
+    harness.run_steps(3);
+    assert!(harness.state().copy.open, "Import with master open should open CopyDialog immediately");
+}
+
+#[test]
+fn import_from_child_while_child_open_opens_master_first_then_dialog() {
+    let scratch = Scratch::new("ovs-int-import-switch");
+    let (master, _clean, flagged) = integrity_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, flagged);
+    settle_overview(&mut harness);
+
+    harness.get_by_label("Import master hitsounds: Flagged").click();
+    step_until(&mut harness, Duration::from_secs(10), |n| n.copy.open);
+    assert_eq!(harness.state().app.document().map(|d| d.path.clone()), Some(master));
+    assert!(harness.state().overview.integrity.pending_import.is_none());
+}
+
+#[test]
+fn pending_import_cleared_when_overview_hidden() {
+    let scratch = Scratch::new("ovs-int-clear-pending");
+    let (master, _clean, flagged) = integrity_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, flagged.clone());
+    settle_overview(&mut harness);
+
+    harness.state_mut().overview.integrity.pending_import = Some(crate::overview_screen::integrity::PendingImport {
+        master,
+        targets: vec![flagged],
+        idle: 0,
+    });
+    harness.state_mut().overview.screen = Screen::Editor;
+    harness.run_steps(2);
+    assert!(harness.state().overview.integrity.pending_import.is_none());
+}

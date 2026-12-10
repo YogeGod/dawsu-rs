@@ -32,6 +32,7 @@ mod mapset_volume_lane;
 mod media_browser;
 mod mixer_volume_fx_menu;
 mod multi_select_and_drag;
+mod overview_integrity;
 mod overview_listen_sections;
 mod overview_ruler_zoom;
 mod overview_screen;

@@ -26,6 +26,8 @@ fn summary(path: &str, status: RowStatus) -> DiffSummary {
         revision: 1,
         source: RowSource::Disk,
         stale: false,
+        integrity: crate::mapset_overview::RowIntegrity::Pending,
+        integrity_rev: 0,
     }
 }
 

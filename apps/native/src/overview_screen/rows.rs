@@ -611,6 +611,8 @@ mod tests {
             revision,
             source: RowSource::Disk,
             stale: false,
+            integrity: dawsu_application::mapset_overview::RowIntegrity::Pending,
+            integrity_rev: 0,
         }
     }
 

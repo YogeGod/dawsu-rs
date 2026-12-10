@@ -16,11 +16,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime};
+pub mod integrity;
 pub mod lanes;
 mod playback_target;
 pub mod sections;
 pub mod volume_curves;
 pub mod volume_write;
+pub use integrity::{MasterPick, RowIntegrity, pick_master};
 pub use lanes::{OverviewHit, lane_count};
 pub use playback_target::{ListeningTo, PlaybackTarget, resolve_target};
 
@@ -66,6 +68,10 @@ pub struct DiffSummary {
     pub source: RowSource,
     /// The last read failed; the row still shows the previous good read.
     pub stale: bool,
+    /// Cross-difficulty integrity state against the mapset's master (P3-03).
+    pub integrity: RowIntegrity,
+    /// Bumps whenever this row's `integrity` changes.
+    pub integrity_rev: u64,
 }
 
 /// The open difficulty's song-wide markers.
@@ -85,6 +91,10 @@ pub struct MapsetOverview {
     pub song: SongLane,
     /// Star rating per `.osu` path from osu!.db (`None`: unrated). Survives refreshes.
     pub stars: HashMap<PathBuf, Option<f64>>,
+    /// Active master difficulty for cross-difficulty integrity checks (P3-03).
+    pub master: MasterPick,
+    /// Bumps whenever `master` or any row's `integrity` changes.
+    pub integrity_revision: u64,
 }
 
 /// Star-rating colour tier.
@@ -269,6 +279,7 @@ pub(crate) struct OverviewJobs {
     pub(crate) debounce: Duration,
     pub(crate) playback: playback_target::PlaybackState,
     pub(crate) volume_curves: volume_curves::VolumeCurvesState,
+    pub(crate) integrity: integrity::IntegrityState,
     /// Test gate: how many jobs may publish their rows.
     #[cfg(test)]
     pub(crate) permits: Arc<std::sync::atomic::AtomicUsize>,
@@ -296,6 +307,7 @@ impl Default for OverviewJobs {
             debounce: OPEN_ROW_DEBOUNCE,
             playback: Default::default(),
             volume_curves: Default::default(),
+            integrity: Default::default(),
             #[cfg(test)]
             permits: Arc::new(usize::MAX.into()),
             #[cfg(test)]
@@ -317,6 +329,7 @@ impl OverviewJobs {
     /// Drops the overview and any in-flight job (another folder opened, or the map closed).
     fn reset(&mut self, folder: PathBuf) {
         self.volume_curves.reset(&folder);
+        self.integrity.reset();
         self.cancel.store(true, AtomicOrdering::Relaxed);
         self.job = None;
         self.job_skipped = None;
@@ -334,7 +347,10 @@ impl Application {
 
     /// A summary job is running (native repaints while it does).
     pub fn mapset_overview_in_flight(&self) -> bool {
-        self.async_jobs.mapset_overview.job.is_some() || self.async_jobs.mapset_overview.playback.job_running() || self.volume_curves_in_flight()
+        self.async_jobs.mapset_overview.job.is_some()
+            || self.async_jobs.mapset_overview.playback.job_running()
+            || self.volume_curves_in_flight()
+            || self.async_jobs.mapset_overview.integrity.is_active()
     }
 
     /// Called by the panel every frame: `visible` false runs no job and no star lookup; `songs`
@@ -363,6 +379,7 @@ impl Application {
     pub(crate) fn mapset_overview_after_job(&mut self, result: &crate::JobResult) {
         if matches!(result, crate::JobResult::Save { .. } | crate::JobResult::Output(_)) {
             self.async_jobs.mapset_overview.rerun_requested = true;
+            self.async_jobs.mapset_overview.integrity.rerun_requested = true;
         }
         self.overview_solo_before_open(result);
     }
@@ -382,6 +399,7 @@ impl Application {
         }
         self.overview_debounce_open_row();
         self.start_overview_job();
+        self.poll_mapset_integrity();
     }
 
     /// Map open, same-folder switch, close: compares the open path with the last one seen.
@@ -456,6 +474,10 @@ impl Application {
         st.open_key = Some(key);
         st.pending_key = None;
         let ov = &mut st.overview;
+        if let Some(prev) = ov.rows.iter().find(|r| r.path == row.path) {
+            row.integrity = prev.integrity.clone();
+            row.integrity_rev = prev.integrity_rev;
+        }
         ov.rows.retain(|r| r.path != row.path);
         ov.rows.push(row);
         order_rows(&mut ov.rows, &ov.stars);
@@ -532,7 +554,10 @@ impl Application {
             if !reused {
                 row.revision = st.revision();
             }
-            old.remove(&row.path);
+            if let Some(prev) = old.remove(&row.path) {
+                row.integrity = prev.integrity;
+                row.integrity_rev = prev.integrity_rev;
+            }
             next.push(row);
         }
         // The open row, and the path the job skipped if the open map changed while it ran
@@ -692,6 +717,8 @@ fn summary(path: &Path, file: &OsuFile, status: RowStatus, hits: Vec<OverviewHit
         revision: 0,
         source: RowSource::Disk,
         stale: false,
+        integrity: RowIntegrity::Pending,
+        integrity_rev: 0,
     }
 }
 
@@ -761,6 +788,8 @@ mod tests {
             revision: 0,
             source: RowSource::Disk,
             stale: false,
+            integrity: RowIntegrity::Pending,
+            integrity_rev: 0,
         }
     }
 
