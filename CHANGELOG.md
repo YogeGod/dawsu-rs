@@ -14,6 +14,8 @@ Nothing yet.
 
 ### Fixed
 - **Save default-skin fallback & custom-index packing (#262):** Direct Save now skips writing redundant copies of unchanged default skin sounds matching their slot at full volume (unless shadowed by a bare mapset sample), preserves necessary cross-set default sounds instead of silently dropping them, and safely packs compatible per-role mix files onto shared custom indexes while protecting single-hitnormal-set and skin-fallback rules.
+- **Re-saving slider nodes & index-0 circles over existing green lines (#132):** Re-editing a slider head/tail, index-0 circle, or slider body volume over an existing `+6 ms` restoring timing line now succeeds cleanly without triggering false overlap errors or altering existing timing lines, while preserving slider body custom indexes and showing plain-English save messages.
+- **Live `.osu` reload lane selection sync (#146):** Reloading an externally edited `.osu` file now prunes vanished lanes from the lane selection and keeps the `Selected lanes` volume scope synchronized (shrinking to surviving lanes or resetting to `Selected hits` when none survive), and collapses uniform per-hit volume overrides when clamping to the 5% floor.
 
 ## 2.0.0-beta.1 (2026-12-09)
 
