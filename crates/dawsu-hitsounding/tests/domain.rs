@@ -356,7 +356,7 @@ fn a_slider_node_s_volume_goes_on_a_green_line_with_a_restoring_line() {
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert!(problems.is_empty(), "{problems:?}");
     let summary = out.change_summary();
-    assert_eq!((summary.green_lines_added, summary.red_lines_changed, summary.hit_objects_changed), (2, 0, 0), "{summary:?}");
+    assert_eq!((summary.green_lines_added, summary.red_lines_changed, summary.hit_objects_changed), (1, 0, 0), "{summary:?}");
     let after = dec(&reopen(&out));
     for (b, a) in h.moments().iter().zip(after.moments()) {
         assert_eq!((a.time(), a.volume()), (b.time(), b.volume()));
@@ -366,6 +366,22 @@ fn a_slider_node_s_volume_goes_on_a_green_line_with_a_restoring_line() {
         dec(&file).bodies().iter().map(body_key).collect::<Vec<_>>(),
         "the body keeps its volume and times"
     );
+
+    // When another object follows the tail, the restoring line lands cleanly on that next object's
+    // timestamp instead of stacking +6 ms after the tail.
+    let with_next = slider_map("100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|0:0|0:0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:");
+    let mut h_next = dec(&with_next);
+    let tail_next = h_next.moments().iter().position(|m| m.place() == Place::SliderNode { object: m_object(&h_next), node: 2 }).unwrap();
+    h_next.set_volume(MomentId(tail_next), 80);
+    let (out_next, problems_next) = comp(&with_next, &h_next, Placement::GreenLines);
+    assert!(problems_next.is_empty(), "{problems_next:?}");
+    let added_times: Vec<f64> = out_next.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| t.time()).collect();
+    assert_eq!(added_times.len(), 2, "{added_times:?}");
+    assert_eq!(added_times[1], 3000.0, "restoring line lands on the following circle's timestamp");
+    let after_next = dec(&reopen(&out_next));
+    for (b, a) in h_next.moments().iter().zip(after_next.moments()) {
+        assert_eq!((a.time(), a.volume()), (b.time(), b.volume()));
+    }
 }
 
 #[test]
@@ -392,8 +408,7 @@ fn a_green_line_goes_just_after_a_mapper_s_line_in_the_5_ms_before_the_lookup() 
         .map(String::from)
         .collect();
     let times: Vec<f64> = lines.iter().map(|l| l.split(',').next().unwrap().parse().unwrap()).collect();
-    assert_eq!(times[..3], [0.0, 2430.0, 2431.0], "{lines:?}");
-    assert!((times[3] - 2434.571).abs() < 0.01, "the restoring line stays just after the lookup: {lines:?}");
+    assert_eq!(times, [0.0, 2430.0, 2431.0], "tail is last object so no trailing restore line is needed: {lines:?}");
 }
 
 /// A body without its object id, which changes when lines are added before it.

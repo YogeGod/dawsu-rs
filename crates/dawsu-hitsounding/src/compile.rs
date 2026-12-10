@@ -6,14 +6,16 @@
 //! Where a value goes follows ADR 0042 (which supersedes ADR 0041): a value the object's own line
 //! can hold (sample sets, and on circles and spinners the index and volume) is written there. A
 //! green line is added only for what the object cannot hold (a slider node's index or volume, or
-//! index 0 under a timing line with an index), and only with green-line placement; it is followed
-//! by a line restoring the earlier values 6 ms later, so no other part's lookup changes. A slider
-//! body's volume change sets its head's volume too, with one line restored 7 ms later; a node
-//! entry that holds its own index or volume is kept as written. On-object placement reports a
-//! moment that needs a green line as a save problem instead.
+//! index 0 under a timing line with an index), and only with green-line placement; instead of
+//! emitting a `+6 ms` / `+7 ms` restore line after every edited part, restoring values are placed
+//! cleanly on the next differing object's own timestamp (or omitted when no later object before
+//! the next timing line needs them), falling back to `max_reader + 1 ms` only when the next
+//! differing lookup is within 5 ms. A slider body's volume change sets its head's volume too
+//! through one shared green line; a node entry that holds its own index or volume is kept as
+//! written. On-object placement reports a moment that needs a green line as a save problem.
 
-use crate::green_line_text::{beat_length_text, meter_and_effects, time_text};
-use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, SamplePointData, offset_for};
+use crate::compile_green::{Green, GreenState, PendingRestore, Point, place_green, try_inherit_pending};
+use crate::lazer::control_points::{ControlPoints, offset_for};
 use crate::lazer::samples::bank_of;
 use crate::model::{Hitsounds, Moment, ObjectId, Place, SliderBody, set_name};
 use crate::rules::{self, Answer, ObjectAnswer, saved_volume};
@@ -73,8 +75,6 @@ const WHISTLE: i32 = 2;
 const FINISH: i32 = 4;
 const CLAP: i32 = 8;
 const ADDITIONS: i32 = WHISTLE | FINISH | CLAP;
-/// A green line's own lookup window: a node looks up at its time + 5 ms, a slider body at + 6 ms.
-const WINDOW: f64 = CONTROL_POINT_LENIENCY + 1.0;
 
 /// Compiles `hitsounds` back into a copy of `file`, the difficulty it was decompiled from.
 /// `cancel` is looked at between objects; `progress` gets (objects done, objects to write).
@@ -111,11 +111,28 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
             lookups.extend(s.node_lookup_times.iter().map(|t| (*t, a.line)));
         }
     }
+    lookups.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut ordered_groups: Vec<(ObjectId, Vec<&Moment>, Option<&SliderBody>)> = groups
+        .into_iter()
+        .map(|(id, (mut moments, body))| {
+            moments.sort_by_key(|m| match m.place() {
+                Place::SliderNode { node, .. } => node,
+                _ => 0,
+            });
+            (id, moments, body)
+        })
+        .collect();
+    ordered_groups.sort_by(|a, b| {
+        let ta = answers.get(&a.0.0).map_or(f64::INFINITY, |ans| ans.start_time);
+        let tb = answers.get(&b.0.0).map_or(f64::INFINITY, |ans| ans.start_time);
+        ta.total_cmp(&tb).then_with(|| a.0.cmp(&b.0))
+    });
     let ctx = Context { offset: offset_for(file.format_version()), placement, lookups, hitsounds, folder: FolderIndex::new(&hitsounds.folder_files) };
     let mut cp = ControlPoints::from_file(&out);
+    let mut green_state = GreenState::default();
 
-    let total = groups.len();
-    for (done, (id, (moments, body))) in groups.iter().enumerate() {
+    let total = ordered_groups.len();
+    for (done, (id, moments, body)) in ordered_groups.iter().enumerate() {
         if cancel() {
             return Compiled::Cancelled;
         }
@@ -129,22 +146,38 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
         };
         match (objects.get(&id.0), answers.get(&id.0)) {
             (Some(obj), Some(answer)) => {
-                // An object's edits touch only its own line and add green lines, so a refused edit
-                // is undone by putting the line back and removing what was added.
-                let (before, mark) = (out.snapshot_line(obj.line()), out.next_line_id());
+                // An object's edits touch only its own line and green lines added in this compile(),
+                // so a refused edit is undone by putting the line back, removing lines added since
+                // `mark`, and re-inserting any earlier pending restore consumed during this object.
+                let (before, mark, saved_pending) = (out.snapshot_line(obj.line()), out.next_line_id(), green_state.pending.clone());
+                let mut removed_pending = Vec::new();
                 let ok = match obj.kind() {
-                    ObjectKind::Slider(fields) => ctx.slider(&mut out, &cp, obj, fields, answer, moments, *body, &mut problems),
-                    _ => ctx.circle_or_spinner(&mut out, &cp, obj, answer, moments[0], &mut problems),
+                    ObjectKind::Slider(fields) => {
+                        ctx.slider(&mut out, &mut cp, &mut green_state, &mut removed_pending, obj, fields, answer, moments, *body, &mut problems)
+                    }
+                    _ => ctx.circle_or_spinner(&mut out, &mut cp, &mut green_state, &mut removed_pending, obj, answer, moments[0], &mut problems),
                 };
                 match ok {
-                    Ok(true) if out.next_line_id() != mark => cp = ControlPoints::from_file(&out),
-                    Ok(true) => {}
+                    Ok(true) => {
+                        if out.next_line_id() != mark || !removed_pending.is_empty() {
+                            cp = ControlPoints::from_file(&out);
+                        }
+                    }
                     // Ok(false) kept nothing before either: whatever it touched is put back.
                     _ => {
                         out.remove_lines_added_since(mark);
+                        let mut restored_pending = saved_pending;
+                        for pr in removed_pending {
+                            let new_id = out.insert_green_line(&pr.text);
+                            if let Some(slot) = restored_pending.iter_mut().find(|p| p.id == pr.id) {
+                                slot.id = new_id;
+                            }
+                        }
+                        green_state.pending = restored_pending;
                         if let Some(before) = before {
                             out.restore_line(before);
                         }
+                        cp = ControlPoints::from_file(&out);
                         if ok.is_err() {
                             refuse(&mut problems);
                         }
@@ -376,29 +409,6 @@ pub fn mix_reason(layers: &[(SampleIdentity, i32)]) -> Option<MixReason> {
     }
 }
 
-/// The timing point an object part reads, with lazer's defaults when there is none.
-struct Point<'a>(Option<&'a SamplePointData>);
-
-impl Point<'_> {
-    fn bank(&self) -> String {
-        self.0.map_or_else(|| "normal".to_string(), |p| p.bank.clone())
-    }
-    fn index(&self) -> i32 {
-        self.0.map_or(0, |p| p.custom_sample_bank).max(0)
-    }
-    fn volume(&self) -> i32 {
-        self.0.map_or(100, |p| p.volume)
-    }
-    fn bank_number(&self) -> String {
-        match self.bank().as_str() {
-            "normal" => "1".into(),
-            "soft" => "2".into(),
-            "drum" => "3".into(),
-            other => other.to_string(),
-        }
-    }
-}
-
 fn set_number(set: SampleSet) -> i32 {
     match set {
         SampleSet::Normal => 1,
@@ -428,32 +438,6 @@ fn encode_banks(n_raw: i32, a_raw: i32, normal: Option<SampleSet>, addition: Opt
     (n, a)
 }
 
-/// A green line to add before a part's lookup (green-line placement only).
-struct Green {
-    lookup: f64,
-    index: i32,
-    volume: i32,
-    /// How long after the line the restoring line comes.
-    restore_after: f64,
-    /// Slider body lookup when this green line covers head + body together.
-    body_lookup: Option<f64>,
-    /// This object's own lookups that are meant to read the line.
-    readers: Vec<f64>,
-}
-
-impl Green {
-    /// For one part: the line at its lookup minus 5 ms, restored 6 ms later (ADR 0042 points 2-3).
-    fn part(lookup: f64, index: i32, volume: i32) -> Green {
-        Green { lookup, index, volume, restore_after: WINDOW, body_lookup: None, readers: vec![lookup] }
-    }
-
-    /// For a slider's head and body together: the line at the head's lookup minus 5 ms, restored
-    /// 7 ms later, just after the body's lookup (ADR 0042 point 6).
-    fn head_and_body(head_lookup: f64, body_lookup: f64, index: i32, volume: i32) -> Green {
-        Green { lookup: head_lookup, index, volume, restore_after: WINDOW + 1.0, body_lookup: Some(body_lookup), readers: vec![head_lookup, body_lookup] }
-    }
-}
-
 impl Context<'_> {
     fn needs_green(&self) -> Result<(), ProblemKind> {
         match self.placement {
@@ -463,10 +447,13 @@ impl Context<'_> {
     }
 
     /// Returns Ok(true) when the trial file changed.
+    #[allow(clippy::too_many_arguments)]
     fn circle_or_spinner(
         &self,
         trial: &mut OsuFile,
-        cp: &ControlPoints,
+        cp: &mut ControlPoints,
+        green_state: &mut GreenState,
+        removed_pending: &mut Vec<PendingRestore>,
         obj: &HitObject,
         answer: &ObjectAnswer,
         m: &Moment,
@@ -484,6 +471,25 @@ impl Context<'_> {
         let raw = obj.hit_sample();
         let (n_raw, a_raw, i_raw, v_raw) = raw.map_or((0, 0, 0, 0), |h| (h.normal_set, h.addition_set, h.index, h.volume));
         let file_raw = raw.and_then(|h| h.filename.clone()).unwrap_or_default();
+
+        if i_raw == 0
+            && v_raw == 0
+            && try_inherit_pending(
+                trial,
+                cp,
+                green_state,
+                removed_pending,
+                self.offset,
+                &self.lookups,
+                answer.line,
+                answer.lookup_time,
+                want.index,
+                want.volume,
+            )
+        {
+            // Pending restore forwarded; re-read the inherited sample point below.
+        }
+        let point = Point(cp.sample_point_at(answer.lookup_time));
 
         let normal = match &want.slot {
             Slot::Normal(s) => Some(*s),
@@ -519,7 +525,7 @@ impl Context<'_> {
         let field4 = (obj.hitsound() & !ADDITIONS) | want.additions;
 
         if let Some(g) = green
-            && let Err(kind) = self.place_green(trial, cp, answer.line, &g)
+            && let Err(kind) = place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g)
         {
             problem(problems, kind);
             return Ok(false);
@@ -549,7 +555,9 @@ impl Context<'_> {
     fn slider(
         &self,
         trial: &mut OsuFile,
-        cp: &ControlPoints,
+        cp: &mut ControlPoints,
+        green_state: &mut GreenState,
+        removed_pending: &mut Vec<PendingRestore>,
         obj: &HitObject,
         fields: &SliderFields,
         answer: &ObjectAnswer,
@@ -598,7 +606,7 @@ impl Context<'_> {
             body_volume_blocked = if !head_ok {
                 Some(ProblemKind::BodyVolumeNeedsHead)
             } else {
-                self.needs_green().and_then(|()| self.place_green(trial, cp, answer.line, &g)).err()
+                self.needs_green().and_then(|()| place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g)).err()
             };
             body_volume_placed = body_volume_blocked.is_none();
             if let Some(kind) = &body_volume_blocked {
@@ -655,7 +663,7 @@ impl Context<'_> {
                 // Otherwise the node's index and volume come from the timing line (lazer reads
                 // only a slider's banks from its own hit sample).
                 let g = Green::part(lookup, index, want.volume);
-                if let Err(kind) = self.place_green(trial, cp, answer.line, &g) {
+                if let Err(kind) = place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g) {
                     problem(problems, kind);
                     continue;
                 }
@@ -721,75 +729,6 @@ impl Context<'_> {
         }
         Ok(changed)
     }
-
-    /// Adds a green line at `g.lookup - 5 ms` giving its readers `g.index` and `g.volume`, with the
-    /// sample set, slider velocity, meter and effects already in force there, and a line
-    /// `g.restore_after` later restoring what was in force before. A mapper's line between that
-    /// place and the lookup would override it, so the green line goes 1 ms after the mapper's line
-    /// instead, while that is still at or before the lookup (ADR 0042 point 2 as amended).
-    fn place_green(&self, trial: &mut OsuFile, cp: &ControlPoints, own: LineId, g: &Green) -> Result<(), ProblemKind> {
-        const EPS: f64 = 1e-6;
-        let mut at = g.lookup - CONTROL_POINT_LENIENCY;
-        let restore_at = at + g.restore_after;
-        let lines = trial.timing_points();
-        if let Some(last) = lines.iter().map(|t| t.time() + self.offset).filter(|&t| t > at && t <= g.lookup).reduce(f64::max) {
-            at = last + 1.0;
-            if at > g.lookup {
-                return Err(ProblemKind::LookupWindowTaken);
-            }
-        }
-        let (mut has_restore, mut has_body_green) = (false, false);
-        for t in &lines {
-            let time = t.time() + self.offset;
-            if time <= at || time > restore_at + EPS {
-                continue;
-            }
-            if (time - restore_at).abs() <= EPS {
-                has_restore = true;
-            } else if g.body_lookup.is_some_and(|bl| !t.uninherited() && (time - bl).abs() <= EPS) {
-                has_body_green = true;
-            } else {
-                return Err(ProblemKind::LookupWindowTaken);
-            }
-        }
-        let other = |t: f64, line: LineId| !(line == own && g.readers.contains(&t));
-        if self.lookups.iter().any(|(t, line)| other(*t, *line) && *t >= at && *t < restore_at) {
-            return Err(ProblemKind::LookupWindowTaken);
-        }
-        let first = lines.iter().map(|t| t.time() + self.offset).fold(f64::INFINITY, f64::min);
-        if at <= first && self.lookups.iter().any(|(t, line)| other(*t, *line) && *t < at) {
-            return Err(ProblemKind::LookupWindowTaken);
-        }
-        let before = Point(cp.sample_point_at(g.lookup));
-        let head_write = before.index() != g.index || before.volume() != g.volume;
-        let before_body = has_body_green.then(|| Point(cp.sample_point_at(g.body_lookup.unwrap())));
-        let body_write = before_body.as_ref().is_some_and(|b| b.volume() != g.volume);
-        if !head_write && !body_write {
-            return Ok(());
-        }
-        let after = (!has_restore).then(|| Point(cp.sample_point_at(restore_at)));
-        let text = |time: f64, point: &Point, index: i32, volume: i32| -> String {
-            let (meter, effects) = meter_and_effects(trial, self.offset, time);
-            format!(
-                "{},{},{meter},{},{index},{volume},0,{effects}",
-                time_text(time - self.offset),
-                beat_length_text(trial, self.offset, time),
-                point.bank_number()
-            )
-        };
-        let to_insert: Vec<String> = [
-            head_write.then(|| text(at, &before, g.index, g.volume)),
-            before_body.as_ref().filter(|b| b.volume() != g.volume).map(|b| text(g.body_lookup.unwrap(), b, b.index(), g.volume)),
-            after.as_ref().map(|a| text(restore_at, a, a.index(), a.volume())),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        for line in to_insert {
-            trial.insert_green_line(&line);
-        }
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -842,7 +781,7 @@ mod tests {
             assert!(problems.is_empty(), "v{version}: {problems:?}");
             let greens: Vec<f64> = out.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| t.time()).collect();
             assert_eq!(greens.first(), Some(&1000.0), "v{version}: on the circle's raw time: {greens:?}");
-            assert!(greens.iter().all(|t| t.fract() == 0.0 && (1000.0..2000.0).contains(t)), "v{version}: raw times, no offset left in: {greens:?}");
+            assert!(greens.iter().all(|t| t.fract() == 0.0 && (1000.0..=2000.0).contains(t)), "v{version}: raw times, no offset left in: {greens:?}");
             let back = dec(&out);
             assert_eq!(index_of(&back, 0), [0], "v{version}: the first circle plays index 0");
             assert_eq!(index_of(&back, 1), [1], "v{version}: the next circle keeps index 1");
@@ -871,7 +810,7 @@ mod tests {
             let Compiled::Done { file: out, problems } = compile(&file, &h, Placement::GreenLines, &|| false, &mut |_, _| {}) else { panic!("cancelled") };
             assert!(problems.is_empty(), "v{version}: {problems:?}");
             let ours: Vec<_> = out.timing_points().into_iter().filter(|t| !t.uninherited() && t.time() >= 1000.0 && t.time() < 1010.0).collect();
-            assert_eq!(ours.len(), 2, "v{version}: one line on the circle and one restoring line");
+            assert_eq!(ours.len(), 1, "v{version}: one line on the circle (mapper line at 1010 already resets before 2000)");
             for line in &ours {
                 assert_eq!(line.beat_length(), -100.0, "v{version} at {}: velocity of the red line", line.time());
                 assert_eq!(line.effects(), Some(0), "v{version} at {}: no kiai yet", line.time());

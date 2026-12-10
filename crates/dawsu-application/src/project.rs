@@ -66,6 +66,10 @@ impl From<SavedSnapMode> for SnapMode {
 #[serde(default)]
 pub(crate) struct SessionSettings {
     pub song_offset: f64,
+    /// `Some(true)` once saved under the 0 ms BASS-sync default (older projects with the retired
+    /// `-22.0` default auto-migrate to `0.0` on load; intentional future `-22.0` values persist).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub song_offset_v2: Option<bool>,
     pub locator_left: f64,
     pub locator_right: Option<f64>,
     pub cycle: bool,
@@ -156,6 +160,7 @@ impl Default for SessionSettings {
     fn default() -> Self {
         Self {
             song_offset: crate::DEFAULT_SONG_OFFSET_MS,
+            song_offset_v2: None,
             locator_left: 0.0,
             locator_right: None,
             cycle: false,
@@ -394,6 +399,12 @@ impl Project {
                 return Err(format!("Unsupported session file version {}", data.version));
             }
             let mut settings = data.settings;
+            if settings.song_offset_v2 != Some(true) {
+                if (settings.song_offset - (-22.0)).abs() < 1e-6 {
+                    settings.song_offset = crate::DEFAULT_SONG_OFFSET_MS;
+                }
+                settings.song_offset_v2 = Some(true);
+            }
             if let Some(root) = legacy_root
                 && (settings.unanchored.is_none()
                     || settings.lane_layout.is_none()
@@ -442,7 +453,8 @@ impl Project {
         Ok(())
     }
 
-    pub fn save(&mut self, settings: SessionSettings) -> Result<(), String> {
+    pub fn save(&mut self, mut settings: SessionSettings) -> Result<(), String> {
+        settings.song_offset_v2 = Some(true);
         if self.settings == settings {
             return Ok(());
         }
@@ -627,7 +639,8 @@ mod tests {
         let settings = SessionSettings { song_offset: 9.5, ..project.settings.clone() };
         project.save(settings.clone()).unwrap();
         assert_eq!(fs::read(legacy).unwrap(), contents);
-        assert_eq!(Project::load(&project_root, Some(&legacy_root), map).unwrap().settings, settings);
+        let expected = SessionSettings { song_offset_v2: Some(true), ..settings };
+        assert_eq!(Project::load(&project_root, Some(&legacy_root), map).unwrap().settings, expected);
     }
 
     #[test]
@@ -736,5 +749,28 @@ mod removed_feature_tests {
         assert_eq!(saved["drum_vst"]["plugin_path"], "C:/VST3/Kit.vst3");
         assert_eq!(saved["drum_map_json"], r#"{"rows":[]}"#);
         assert_eq!(saved["drum_stem_path"], "stems/drums.ogg");
+    }
+
+    #[test]
+    fn legacy_minus_22_offset_migrates_once_while_custom_and_explicit_offsets_persist() {
+        let scratch = dawsu_test_support::Scratch::new("offset-migration");
+        let map_legacy = scratch.path("Legacy.osu");
+        let path_legacy = scratch.path(&format!("{}.json", super::path_digest(&map_legacy)));
+        std::fs::write(&path_legacy, br#"{"version":1,"settings":{"song_offset":-22.0,"unanchored":null}}"#).unwrap();
+        let mut loaded = super::Project::load(scratch.dir(), None, &map_legacy).unwrap();
+        assert_eq!(loaded.settings.song_offset, 0.0, "old -22 ms default migrates to 0 ms");
+        assert_eq!(loaded.settings.song_offset_v2, Some(true));
+
+        // Intentionally setting -22 ms afterwards persists across reloads.
+        loaded.save(SessionSettings { song_offset: -22.0, ..loaded.settings.clone() }).unwrap();
+        let reloaded = super::Project::load(scratch.dir(), None, &map_legacy).unwrap();
+        assert_eq!(reloaded.settings.song_offset, -22.0, "intentional -22 ms after migration is preserved");
+
+        // Old project with a custom non-default offset keeps its custom offset.
+        let map_custom = scratch.path("Custom.osu");
+        let path_custom = scratch.path(&format!("{}.json", super::path_digest(&map_custom)));
+        std::fs::write(&path_custom, br#"{"version":1,"settings":{"song_offset":-3.5,"unanchored":null}}"#).unwrap();
+        let custom = super::Project::load(scratch.dir(), None, &map_custom).unwrap();
+        assert_eq!(custom.settings.song_offset, -3.5);
     }
 }

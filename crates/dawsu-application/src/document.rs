@@ -500,9 +500,13 @@ pub(crate) fn prepare_save(
     }
     let (mut out, owned, effective, left_out, circles, removed_circles) =
         (rolled.out, rolled.owned, rolled.effective, rolled.left_out, rolled.circles, rolled.removed_circles);
+    // Drop earlier green lines at the exact same millisecond superseded by green lines this Save added.
+    let before_save = OsuFile::read(expected.clone()).file;
+    let dedup = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&before_save, &out);
+    out = dedup.file;
     // The green lines this Save adds to the difficulty on disk, before any redundant ones go.
     let green_lines = |f: &OsuFile| f.timing_points().iter().filter(|tp| !tp.uninherited()).count();
-    let added_greenlines = green_lines(&out).saturating_sub(green_lines(&OsuFile::read(expected.clone()).file));
+    let added_greenlines = green_lines(&out).saturating_sub(green_lines(&before_save));
     let cleaned_greenlines = if clean_redundant_greenlines {
         let cleanup = dawsu_hitsounding::cleanup::clean_up_green_lines(&out);
         out = cleanup.file;

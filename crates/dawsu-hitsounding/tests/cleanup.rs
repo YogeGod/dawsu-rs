@@ -1,7 +1,7 @@
 //! Green-line clean-up (hitsound domain design doc Responsibility 21; the last-four-parts plan,
 //! part A). Old test names are from the old app's `GreenLineCleanupTests.cs` at c81774e.
 
-use dawsu_hitsounding::cleanup::clean_up_green_lines;
+use dawsu_hitsounding::cleanup::{clean_up_green_lines, remove_superseded_same_time_green_lines};
 use dawsu_hitsounding::rules::answer;
 use dawsu_osu_format::OsuFile;
 
@@ -69,6 +69,25 @@ fn a_map_with_nothing_to_remove_stays_unedited() {
     let file = map("Normal", "0,500,4,1,0,100,1,0\r\n1000,-50,4,1,0,100,0,0");
     let c = clean_up_green_lines(&file);
     assert_eq!((c.removed, c.file.to_bytes()), (0, file.to_bytes()));
+}
+
+#[test]
+fn superseded_same_millisecond_green_lines_are_dropped() {
+    // At 1000 ms, the earlier green line (vol 60) is immediately superseded by the later one (vol 80).
+    let file = map("Normal", "0,500,4,1,0,100,1,0\r\n1000,-100,4,1,0,60,0,0\r\n1000,-100,4,1,0,80,0,0");
+    let c = clean_up_green_lines(&file);
+    assert_eq!(c.removed, 1);
+    let vols: Vec<(f64, i32)> = c.file.timing_points().into_iter().map(|t| (t.time(), t.volume().unwrap_or(0))).collect();
+    assert_eq!(vols, vec![(0.0, 100), (1000.0, 80)]);
+
+    // Selective dedup only removes earlier green lines at timestamps touched between before & after.
+    let before = map("Normal", "0,500,4,1,0,100,1,0\r\n500,-100,4,1,0,50,0,0\r\n500,-100,4,1,0,55,0,0\r\n1000,-100,4,1,0,60,0,0");
+    let mut after = before.clone();
+    after.insert_green_line("1000,-100,4,1,0,80,0,0");
+    let dedup = remove_superseded_same_time_green_lines(&before, &after);
+    assert_eq!(dedup.removed, 1);
+    let vols: Vec<(f64, i32)> = dedup.file.timing_points().into_iter().map(|t| (t.time(), t.volume().unwrap_or(0))).collect();
+    assert_eq!(vols, vec![(0.0, 100), (500.0, 50), (500.0, 55), (1000.0, 80)], "untouched 500 ms pair stays intact");
 }
 
 /// Every part's time, samples and volume, and the kiai sections, are the same after clean-up.

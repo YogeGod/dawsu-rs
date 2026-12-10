@@ -602,6 +602,7 @@ impl RecoveryCopy {
                     }
                 };
             }
+            file = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&document.file, &file).file;
             if last_save.cleaned_greenlines {
                 file = dawsu_hitsounding::cleanup::clean_up_green_lines(&file).file;
             }
