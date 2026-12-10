@@ -398,7 +398,7 @@ fn mix_stand_in(
             target.set_moment_state(dawsu_hitsounding::MomentId(id), volume, [(lane.clone(), volume)]);
         }
     }
-    match dawsu_hitsounding::compile(&pass.out, &target, Placement::GreenLines, cancel, &mut |_, _| {}) {
+    match crate::tick_sounds::compile_mix(&pass.out, &target, Placement::GreenLines, cancel) {
         dawsu_hitsounding::Compiled::Done { file, problems } if problems.is_empty() => Ok(Ok(file)),
         dawsu_hitsounding::Compiled::Done { problems, .. } => Ok(Err(problems)),
         dawsu_hitsounding::Compiled::Cancelled => Err("Save check cancelled".into()),

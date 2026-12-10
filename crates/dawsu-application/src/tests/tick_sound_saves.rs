@@ -1,0 +1,193 @@
+//! Custom slider-tick sounds through Save, reopen and crash recovery: the restore line after a
+//! tick puts back what Save writes, and a recovery copy brings saved and unsaved tick sounds back.
+
+use super::*;
+use std::fs;
+
+/// One slider from 1000 to 3000 ms with ticks at 1500, 2000 and 2500 ms; the red line's volume is 60.
+const LONG_SLIDER: &str = concat!(
+    "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+    "[TimingPoints]\n0,500,4,2,1,60,1,0\n\n[HitObjects]\n",
+    "100,100,1000,2,0,L|660:100,1,560,0|0,0:0|0:0,0:0:0:0:\n",
+);
+
+fn app_in(scratch: &Scratch) -> Application {
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    app.preferences.default_samples = scratch.path("defaults");
+    app
+}
+
+fn open_map(scratch: &Scratch, folder: &str) -> (PathBuf, Application) {
+    let path = scratch.path(folder).join("Map.osu");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, LONG_SLIDER).unwrap();
+    let mut app = app_in(scratch);
+    open(&mut app, path.clone());
+    assert_eq!(app.slider_body_info(0).unwrap().tick_times_ms, [1500.0, 2000.0, 2500.0]);
+    (path, app)
+}
+
+fn save(app: &mut Application) {
+    app.save();
+    wait(app);
+    if app.save_review_pending() {
+        app.answer_save_review(true);
+        wait(app);
+    }
+    assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+}
+
+fn body_volume(app: &mut Application, volume: i32) {
+    let whistle = app.slider_body_info(0).unwrap().whistle;
+    app.edit_slider_body_at(0, None, None, whistle, volume).unwrap();
+}
+
+fn timing_lines(path: &Path) -> Vec<String> {
+    let text = fs::read_to_string(path).unwrap();
+    let section = text.split("[TimingPoints]").nth(1).unwrap().split("[HitObjects]").next().unwrap();
+    section.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+}
+
+/// The timing lines of a Save that only changed the slider body volume to 80.
+fn volume_only_save(scratch: &Scratch) -> (PathBuf, Vec<String>) {
+    let (path, mut app) = open_map(scratch, "volume-only");
+    body_volume(&mut app, 80);
+    save(&mut app);
+    let lines = timing_lines(&path);
+    assert!(lines.iter().any(|l| l.starts_with("1000,") && l.contains(",80,")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("3000,") && l.contains(",60,")), "the slider end puts 60 back: {lines:?}");
+    (path, lines)
+}
+
+fn with_tick_lines(mut lines: Vec<String>, tick: &str, restore: &str) -> Vec<String> {
+    let at = lines.iter().position(|l| l.starts_with("1000,")).unwrap() + 1;
+    lines.splice(at..at, [tick.to_owned(), restore.to_owned()]);
+    lines
+}
+
+#[test]
+fn a_tick_sound_after_a_body_volume_change_restores_the_saved_volume() {
+    let scratch = Scratch::new("tick-restore-saved-volume");
+    let (_, volume_only) = volume_only_save(&scratch);
+    let (path, mut app) = open_map(&scratch, "tick");
+    body_volume(&mut app, 80);
+    app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    let expected = with_tick_lines(volume_only, "1500,-100.000000,4,3,2,80,0,0", "1505,-100.000000,4,2,1,80,0,0");
+    assert_eq!(timing_lines(&path), expected, "the restore line puts back the saved volume 80, and the slider end still puts back 60");
+}
+
+#[test]
+fn a_saved_tick_sound_follows_a_later_body_volume_change() {
+    let scratch = Scratch::new("tick-restore-later-volume");
+    let (_, volume_only) = volume_only_save(&scratch);
+    let (path, mut app) = open_map(&scratch, "tick");
+    app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    drop(app);
+    let mut reopened = app_in(&scratch);
+    open(&mut reopened, path.clone());
+    body_volume(&mut reopened, 80);
+    save(&mut reopened);
+    let expected = with_tick_lines(volume_only, "1500,-100.000000,4,3,2,60,0,0", "1505,-100.000000,4,2,1,80,0,0");
+    assert_eq!(timing_lines(&path), expected, "the tick keeps its own volume; its restore line puts back the new body volume");
+}
+
+#[test]
+fn clearing_a_reopened_tick_sound_gives_the_volume_only_save() {
+    let scratch = Scratch::new("tick-reopen-clear");
+    let (volume_only_path, _) = volume_only_save(&scratch);
+    let (path, mut app) = open_map(&scratch, "tick");
+    body_volume(&mut app, 80);
+    app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    drop(app);
+    let mut reopened = app_in(&scratch);
+    open(&mut reopened, path.clone());
+    assert_eq!(reopened.slider_tick_override_at(1500.0), Some((SampleSet::Drum, 2)));
+    reopened.set_slider_tick_override(0, 1500.0, None).unwrap();
+    assert_eq!(reopened.slider_tick_override_at(1500.0), None);
+    save(&mut reopened);
+    assert_eq!(fs::read_to_string(&path).unwrap(), fs::read_to_string(&volume_only_path).unwrap(), "both tick lines are gone, nothing else changes");
+}
+
+/// Writes a recovery copy as a crash would leave it, then restores it in a new session.
+fn crash_and_restore(scratch: &Scratch, mut app: Application) -> Application {
+    app.refresh_recovery_edit();
+    let offer = app.write_recovery_copy().unwrap().unwrap();
+    drop(app);
+    let mut restored = app_in(scratch);
+    restored.restore_recovery(&offer.id).unwrap();
+    wait(&mut restored);
+    restored
+}
+
+fn hit_volumes(app: &Application) -> Vec<i32> {
+    app.document().unwrap().composer.hitsounds().moments().iter().filter(|m| m.hits().next().is_some()).map(|m| m.volume()).collect()
+}
+
+#[test]
+fn a_recovery_copy_made_after_a_save_restores_with_or_without_a_tick_sound() {
+    for tick_before_save in [false, true] {
+        let scratch = Scratch::new(if tick_before_save { "tick-recovery-after-save" } else { "tick-recovery-after-save-control" });
+        let (_, mut app) = open_map(&scratch, "map");
+        if tick_before_save {
+            app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+        } else {
+            app.command("selectAll");
+            app.selection_volume(45, false);
+        }
+        save(&mut app);
+        app.command("selectAll");
+        app.selection_volume(50, false);
+        let restored = crash_and_restore(&scratch, app);
+        assert!(restored.error.is_none(), "tick sound saved: {tick_before_save}: {:?}", restored.error);
+        assert!(restored.is_dirty(), "the edit after the Save is unsaved again");
+        assert!(!hit_volumes(&restored).is_empty() && hit_volumes(&restored).iter().all(|&v| v == 50), "{:?}", hit_volumes(&restored));
+        let expected = tick_before_save.then_some((SampleSet::Drum, 2));
+        assert_eq!(restored.slider_tick_override_at(1500.0), expected);
+    }
+}
+
+/// Restores a crash copy of `app` and saves it; the `.osu` must equal what `app` itself saves.
+fn restore_saves_like_the_session(scratch: &Scratch, path: &Path, mut app: Application, check: impl Fn(&Application)) {
+    app.refresh_recovery_edit();
+    let offer = app.write_recovery_copy().unwrap().unwrap();
+    let on_disk = fs::read(path).unwrap();
+    save(&mut app);
+    let expected = fs::read_to_string(path).unwrap();
+    drop(app);
+    fs::write(path, on_disk).unwrap();
+    let mut restored = app_in(scratch);
+    restored.restore_recovery(&offer.id).unwrap();
+    wait(&mut restored);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert!(restored.is_dirty(), "unsaved tick sounds are unsaved again");
+    check(&restored);
+    save(&mut restored);
+    assert_eq!(fs::read_to_string(path).unwrap(), expected, "Save after the restore writes what the session would have");
+}
+
+#[test]
+fn unsaved_tick_sound_changes_after_a_save_come_back_with_a_recovery_copy() {
+    let scratch = Scratch::new("tick-recovery-unsaved-after-save");
+    let (path, mut app) = open_map(&scratch, "map");
+    app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    app.set_slider_tick_override(0, 2000.0, Some((SampleSet::Drum, 3))).unwrap();
+    app.set_slider_tick_override(0, 1500.0, None).unwrap();
+    restore_saves_like_the_session(&scratch, &path, app, |restored| {
+        assert_eq!(restored.slider_tick_override_at(1500.0), None, "the cleared saved tick sound stays cleared");
+        assert_eq!(restored.slider_tick_override_at(2000.0), Some((SampleSet::Drum, 3)));
+    });
+}
+
+#[test]
+fn a_tick_sound_set_before_any_save_comes_back_with_a_recovery_copy() {
+    let scratch = Scratch::new("tick-recovery-unsaved");
+    let (path, mut app) = open_map(&scratch, "map");
+    app.set_slider_tick_override(0, 2500.0, Some((SampleSet::Soft, 4))).unwrap();
+    restore_saves_like_the_session(&scratch, &path, app, |restored| {
+        assert_eq!(restored.slider_tick_override_at(2500.0), Some((SampleSet::Soft, 4)));
+    });
+}

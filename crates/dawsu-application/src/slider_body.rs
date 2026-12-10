@@ -1,9 +1,10 @@
 use super::{Application, Document, SampleSet, lane_name, sample_path};
+use crate::tick_sounds::put_tick_sound;
 use dawsu_foundation::{CustomIndex, SampleIdentity, SliderSound, Sound};
 use dawsu_hitsounding::lazer::control_points::offset_for;
-use dawsu_hitsounding::tick_render::{TickSound, TickWrite, apply_tick_greenlines, find_tick_pair, remove_tick_pair};
+use dawsu_hitsounding::tick_render::{TickSound, find_tick_pair};
 use dawsu_hitsounding::{Lane, LaneSource, Place};
-use dawsu_osu_format::{LineId, OsuFile};
+use dawsu_osu_format::LineId;
 use std::collections::{BTreeMap, HashMap};
 
 /// Read-only cached snapshot of all slider bodies and custom `+5 ms` tick overrides for the
@@ -40,16 +41,6 @@ impl TickOverrideUndoLog {
             self.opens = opens;
             self.entries.clear();
         }
-    }
-}
-
-/// Puts the tick sound at `time_ms` in `file` to `sound`: removes dawsu!'s own tick lines there
-/// (never a mapper's) and writes `sound`'s, if any.
-fn put_tick_sound(file: &mut OsuFile, time_ms: f64, sound: Option<TickSound>) {
-    remove_tick_pair(file, time_ms);
-    if let Some(TickSound { sample_set, custom_index, volume }) = sound {
-        let (patched, _) = apply_tick_greenlines(file, &[TickWrite { time_ms, sample_set, custom_index, volume }]);
-        *file = patched;
     }
 }
 

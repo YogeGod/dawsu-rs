@@ -81,6 +81,7 @@ pub mod stem_separation;
 mod sweep;
 #[cfg(test)]
 mod tests;
+mod tick_sounds;
 pub mod verdict;
 pub mod view;
 mod view_token;
@@ -101,7 +102,7 @@ pub use dawsu_hitsounding::index_packing::{AdditionOnlyNormal, CustomIndexBucket
 pub use dawsu_hitsounding::tick_render::{SliderEditHistory, TickPolicy, TickWrite};
 pub use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
 pub use document::{CoverageSummary, Document, SaveReport, save_document, save_document_with_cleanup};
-use document::{Pass, PreparedSave, compile_pass, compile_snapshot, last_written};
+use document::{Pass, PreparedSave, compile_snapshot, last_written};
 #[cfg(test)]
 use document::{PrepareSaveInput, compile_for_save, prepare_save, unfinished_record};
 pub use export_manifest::{ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat, StaleCleanupReport};
@@ -109,6 +110,7 @@ pub use midi_import::{MidiImportOptions, MidiImportOutcome, MidiInspectResult, M
 pub use project::lane_key as lane_layout_key;
 pub use slider_body::{SliderBodyInfo, SliderBodyPreview, SliderDrawerSnapshot};
 pub use stem_separation::{StemSeparationJobState, StemSeparationStartOptions, StemSeparationStatus};
+use tick_sounds::compile_pass;
 pub use view_token::ViewStateToken;
 
 /// Summary returned after importing hitsounds from an osu!mania (Mode 3) difficulty.

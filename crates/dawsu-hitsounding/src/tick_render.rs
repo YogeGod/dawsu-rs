@@ -259,6 +259,57 @@ pub fn remove_tick_pair(file: &mut OsuFile, time_ms: f64) -> Option<TickSound> {
     Some(pair.sound)
 }
 
+/// The tick sounds dawsu! wrote in `file` (see [`find_tick_pair`]) at the slider tick times
+/// `tick_times`. Only ticks with a custom-index green line within 1 ms are looked at, so a
+/// difficulty without one costs a single read of its timing points.
+pub fn tick_pairs_at(file: &OsuFile, tick_times: &[f64]) -> Vec<(f64, TickPair)> {
+    let offset = offset_for(file.format_version());
+    let custom: Vec<f64> =
+        file.timing_points().iter().filter(|tp| !tp.uninherited() && tp.sample_index().unwrap_or(0) >= 2).map(|tp| tp.time() + offset).collect();
+    if custom.is_empty() {
+        return Vec::new();
+    }
+    tick_times.iter().filter(|&&t| custom.iter().any(|&c| (c - t).abs() <= 1.0)).filter_map(|&t| Some((t, find_tick_pair(file, t)?))).collect()
+}
+
+/// Compiles `base` with `compile` and keeps dawsu!'s tick sounds at `tick_times` right in the
+/// result; `file` reaches the compiled difficulty in that result. A tick sound's restore line puts
+/// back the sample and volume in force when it was written. Once a compile changes those (a slider
+/// body volume, say), that restore line would put back the old values and stand in for the
+/// compile's own restore line. Such tick sounds are taken out of `base`, the rest is compiled
+/// again, and they are written afresh on the result, so their restore lines put back what the
+/// compile wrote. When every tick sound still fits, the result is `compile(base)` as it is.
+pub fn compile_keeping_tick_sounds<T, E>(
+    base: &OsuFile,
+    tick_times: &[f64],
+    mut compile: impl FnMut(&OsuFile) -> Result<T, E>,
+    file: impl Fn(&mut T) -> Option<&mut OsuFile>,
+) -> Result<T, E> {
+    let pairs = tick_pairs_at(base, tick_times);
+    let mut done = compile(base)?;
+    let Some(out) = file(&mut done) else { return Ok(done) };
+    let fits = |&(t, pair): &(f64, TickPair)| find_tick_pair(out, t).map(|now| (now.sound, now.revert.is_some())) == Some((pair.sound, pair.revert.is_some()));
+    let stale: Vec<(f64, TickPair)> = pairs.into_iter().filter(|pair| !fits(pair)).collect();
+    if stale.is_empty() {
+        return Ok(done);
+    }
+    let mut stripped = base.clone();
+    for (_, pair) in &stale {
+        let _ = stripped.remove_green_line(pair.tick);
+        if let Some(revert) = pair.revert {
+            let _ = stripped.remove_green_line(revert);
+        }
+    }
+    let mut done = compile(&stripped)?;
+    if let Some(out) = file(&mut done) {
+        // One at a time, as the editor wrote them.
+        for &(time_ms, TickPair { sound: TickSound { sample_set, custom_index, volume }, .. }) in &stale {
+            *out = apply_tick_greenlines(out, &[TickWrite { time_ms, sample_set, custom_index, volume }]).0;
+        }
+    }
+    Ok(done)
+}
+
 /// Inherited beat lengths as lazer reads them: `-100 / bl` clamped to `0.1..=10`, `1.0` when invalid.
 fn same_velocity(a: f64, b: f64) -> bool {
     let velocity = |bl: f64| if bl < 0.0 && bl.is_finite() { (-100.0 / bl).clamp(0.1, 10.0) } else { 1.0 };
@@ -376,6 +427,22 @@ mod tests {
         let mut cleared = patched.clone();
         remove_tick_pair(&mut cleared, 1500.0);
         assert_eq!(cleared.to_bytes(), file.to_bytes());
+    }
+
+    #[test]
+    fn a_compile_that_changes_the_volume_before_a_tick_sound_gets_a_fresh_restore_line() {
+        let file = read("0,500,4,2,1,60,1,0\r\n");
+        let (ticked, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 1500.0, sample_set: SampleSet::Drum, custom_index: 2, volume: 90 }]);
+        let louder = |base: &OsuFile| {
+            let mut out = base.clone();
+            out.insert_green_line("1000,-100,4,2,1,80,0,0");
+            Ok::<_, ()>(out)
+        };
+        let out = compile_keeping_tick_sounds(&ticked, &[1500.0], louder, |f| Some(f)).unwrap();
+        let lines: Vec<String> = out.timing_points().iter().map(|tp| format!("{},{:?}", tp.time(), tp.volume())).collect();
+        assert_eq!(lines, ["0,Some(60)", "1000,Some(80)", "1500,Some(90)", "1505,Some(80)"], "the restore line puts back the compiled 80");
+        let unchanged = compile_keeping_tick_sounds(&ticked, &[1500.0], |base| Ok::<_, ()>(base.clone()), |f| Some(f)).unwrap();
+        assert_eq!(unchanged.to_bytes(), ticked.to_bytes(), "a compile that keeps the volume leaves the tick sound as it is");
     }
 
     #[test]
