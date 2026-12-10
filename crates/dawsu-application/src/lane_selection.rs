@@ -103,6 +103,21 @@ impl Application {
         self.selected_lanes().iter().filter_map(|lane| self.slot_of(lane)).collect()
     }
 
+    /// Drops lanes that no longer exist after an in-place reload and syncs `SelectionVolumeScope`.
+    pub(crate) fn reconcile_selection_after_reload(&mut self) {
+        let mut selection = std::mem::take(&mut self.lane_selection);
+        selection.slots.retain(|slot| self.shown_lane(slot).is_some());
+        if selection.anchor.as_ref().is_some_and(|slot| self.shown_lane(slot).is_none()) {
+            selection.anchor = selection.slots.first().cloned();
+        }
+        self.lane_selection = selection;
+        if matches!(self.selection_volume_scope, crate::SelectionVolumeScope::SelectedLanes(_)) {
+            let surviving = self.selected_lane_slots();
+            self.selection_volume_scope =
+                if surviving.is_empty() { crate::SelectionVolumeScope::SelectedHits } else { crate::SelectionVolumeScope::SelectedLanes(surviving) };
+        }
+    }
+
     /// Forgets the lane selection (another map opened, or the map closed).
     pub(crate) fn clear_lane_selection(&mut self) {
         self.lane_selection = LaneSelection::default();

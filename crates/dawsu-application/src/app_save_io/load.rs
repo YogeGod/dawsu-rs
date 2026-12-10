@@ -465,7 +465,7 @@ fn body_description(problem: &dawsu_hitsounding::ProblemKind) -> &'static str {
     use dawsu_hitsounding::ProblemKind::*;
     match problem {
         NeedsGreenLine => "The slider body volume needs a green line that the output mode does not allow.",
-        LookupWindowTaken => "The slider body volume needs a green line, and another lookup overlaps it.",
+        LookupWindowTaken => "The slider body volume needs a green line, but another timing line or hit is too close to place it safely.",
         BodyVolumeNeedsHead => "The slider body volume conflicts with its head.",
         _ => "This slider can't hold the slider body volume or sounds as drawn.",
     }
@@ -486,7 +486,7 @@ pub(crate) fn problem_description(problem: &dawsu_hitsounding::ProblemKind, time
         }
         NeedsSampleMix(_) => "This hit needs a sample mix that the current Save mode cannot write.",
         NeedsGreenLine => "This hit needs a green line that the output mode does not allow.",
-        LookupWindowTaken => "Another lookup overlaps the timing line needed by this hit.",
+        LookupWindowTaken => "Another timing line or hit is too close to place the green line needed by this hit.",
         LineRefused => "This object cannot hold the requested change.",
         BodyVolumeNeedsHead => "The slider body volume conflicts with its head.",
         SliderSoundOnHit(_) => unreachable!("described above"),

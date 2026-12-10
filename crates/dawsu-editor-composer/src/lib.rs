@@ -549,6 +549,7 @@ impl Composer {
             for lane in quiet {
                 hits.set_hit_volume(id, &lane, floor);
             }
+            collapse_uniform_moment_volume(hits, id);
         });
         true
     }
@@ -1139,6 +1140,24 @@ mod tests {
 
         // Missing moment returns false cleanly.
         assert!(!composer.set_moment_volume_at(9999.0, 50, None));
+    }
+
+    #[test]
+    fn set_moment_volume_at_collapses_uniform_overrides_after_floor_clamp() {
+        let mut composer = empty_composer();
+        let normal = lane_normal();
+        let clap = lane_clap();
+        composer.add(1000.0, normal.clone(), 80, 5.0);
+        composer.add(1000.0, clap.clone(), 80, 5.0);
+        assert!(composer.set_moment_volume_at(1000.0, 40, Some(&BTreeSet::from([clap.clone()]))));
+        assert!(composer.hitsounds().moments()[0].has_hit_volume_overrides());
+
+        // Moving moment volume to the floor clamps both hits to SAVED_VOLUME_FLOOR (5), so
+        // per-hit overrides are now uniform and must collapse cleanly.
+        assert!(composer.set_moment_volume_at(1000.0, 5, None));
+        let moment = &composer.hitsounds().moments()[0];
+        assert_eq!(moment.volume(), dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR);
+        assert!(!moment.has_hit_volume_overrides(), "uniform floor-clamped hits must collapse overrides");
     }
 
     #[test]

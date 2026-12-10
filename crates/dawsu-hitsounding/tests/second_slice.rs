@@ -522,3 +522,110 @@ fn a_merged_moment_compiles_on_a_circle_with_one_index_and_reads_back() {
     assert_eq!(back, [std(SampleSet::Normal, Hitsound::Normal, 5), std(SampleSet::Drum, Hitsound::Finish, 5)]);
     assert_eq!(decoded.moments()[0].volume(), 80);
 }
+
+#[test]
+fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_lookup_window_taken() {
+    let source = read(
+        concat!(
+            "osu file format v14\r\n\r\n",
+            "[General]\r\nSampleSet: Normal\r\n\r\n",
+            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
+            "[TimingPoints]\r\n",
+            "0,500,4,2,1,60,1,0\r\n",
+            "36001,-100,4,2,1,60,0,0\r\n\r\n",
+            "[HitObjects]\r\n",
+            "100,100,29582,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
+            "256,192,36000,1,0,0:0:0:0:\r\n",
+        )
+        .as_bytes(),
+    );
+    let find_node =
+        |h: &Hitsounds, node: usize| MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: n, .. } if n == node)).unwrap());
+    let find_circle = |h: &Hitsounds| MomentId(h.moments().iter().position(|m| (m.time().ms() - 36000.0).abs() < 1.0).unwrap());
+    let assert_inv5 = |out: &OsuFile, label: &str| {
+        let s = out.change_summary();
+        assert_eq!((s.red_lines_changed, s.green_lines_removed, s.green_lines_edited), (0, 0, 0), "{label}: {s:?}");
+    };
+
+    let dec_with_folder =
+        |file: &OsuFile| match decompile(file, &["soft-hitnormal.wav".to_string(), "soft-hitnormal2.wav".to_string()], &|| false, &mut |_, _| {}) {
+            Decompiled::Done(h) => h,
+            other => panic!("{other:?}"),
+        };
+
+    // Save #1: edit slider head (40), slider tail (50), and index-0 circle whose +1 ms restore
+    // timestamp already has an existing green line.
+    let mut h1 = dec_with_folder(&source);
+    let (head, tail, circle) = (find_node(&h1, 0), find_node(&h1, 1), find_circle(&h1));
+    h1.set_volume(head, 40);
+    h1.set_volume(tail, 50);
+    h1.set_moment_state(circle, 60, [(std(SampleSet::Soft, Hitsound::Normal, 0), 60)]);
+    let (out1, p1) = comp(&source, &h1, Placement::GreenLines);
+    assert!(p1.is_empty(), "save 1: {p1:?}");
+    assert_inv5(&out1, "save 1");
+    let f1 = reopen(&out1);
+    let d1 = dec_with_folder(&f1);
+    assert_eq!(d1.moment(find_node(&d1, 0)).volume(), 40);
+    assert_eq!(d1.moment(find_node(&d1, 1)).volume(), 50);
+    assert_eq!(d1.bodies()[0].volume(), 60);
+    assert_eq!(d1.moment(find_circle(&d1)).hits().cloned().collect::<Vec<_>>(), [std(SampleSet::Soft, Hitsound::Normal, 0)]);
+
+    // Save #2: re-edit slider head (40 -> 80) and tail (50 -> 35) over dawsu!'s own +6 ms restores.
+    let mut h2 = d1.clone();
+    h2.set_volume(find_node(&h2, 0), 80);
+    h2.set_volume(find_node(&h2, 1), 35);
+    let (out2, p2) = comp(&f1, &h2, Placement::GreenLines);
+    assert!(p2.is_empty(), "save 2: {p2:?}");
+    assert_inv5(&out2, "save 2");
+    let f2 = reopen(&out2);
+    let d2 = dec(&f2);
+    assert_eq!(d2.moment(find_node(&d2, 0)).volume(), 80);
+    assert_eq!(d2.moment(find_node(&d2, 1)).volume(), 35);
+    assert_eq!(d2.bodies()[0].volume(), 60);
+
+    // Save #3: edit slider body volume (60 -> 80, matching head volume) across the +6 ms head
+    // restore green line at body_lookup (29583).
+    let mut h3 = d2.clone();
+    h3.set_body_volume(0, 80);
+    let (out3, p3) = comp(&f2, &h3, Placement::GreenLines);
+    assert!(p3.is_empty(), "save 3 (body matching head): {p3:?}");
+    assert_inv5(&out3, "save 3");
+    let f3 = reopen(&out3);
+    let d3 = dec(&f3);
+    assert_eq!(d3.moment(find_node(&d3, 0)).volume(), 80);
+    assert_eq!(d3.bodies()[0].volume(), 80);
+
+    // Save #4: re-edit slider body volume (80 -> 25) over both +6 ms and +7 ms green lines.
+    let mut h4 = d3.clone();
+    h4.set_body_volume(0, 25);
+    let (out4, p4) = comp(&f3, &h4, Placement::GreenLines);
+    assert!(p4.is_empty(), "save 4 (body -> body): {p4:?}");
+    assert_inv5(&out4, "save 4");
+    let f4 = reopen(&out4);
+    let d4 = dec_with_folder(&f4);
+    assert_eq!(d4.moment(find_node(&d4, 0)).volume(), 25);
+    assert_eq!(d4.bodies()[0].volume(), 25);
+
+    // Save #5: changing slider head custom index (1 -> 2) and then changing body volume preserves
+    // the slider body's custom index (1) while updating both head and body volumes.
+    let mut h5 = d4.clone();
+    h5.set_moment_state(find_node(&h5, 0), 25, [(std(SampleSet::Soft, Hitsound::Normal, 2), 25)]);
+    let (out5, p5) = comp(&f4, &h5, Placement::GreenLines);
+    assert!(p5.is_empty(), "save 5a (head index): {p5:?}");
+    assert_inv5(&out5, "save 5a");
+    let f5 = reopen(&out5);
+    let d5 = dec_with_folder(&f5);
+    let mut h6 = d5.clone();
+    h6.set_body_volume(0, 55);
+    let (out6, p6) = comp(&f5, &h6, Placement::GreenLines);
+    assert!(p6.is_empty(), "save 5b (body vol after head index): {p6:?}");
+    assert_inv5(&out6, "save 5b");
+    let d6 = dec_with_folder(&reopen(&out6));
+    assert_eq!(d6.moment(find_node(&d6, 0)).volume(), 55);
+    assert_eq!(d6.bodies()[0].volume(), 55);
+    assert_eq!(d6.moment(find_node(&d6, 0)).hits().cloned().collect::<Vec<_>>(), [std(SampleSet::Soft, Hitsound::Normal, 2)]);
+    assert_eq!(
+        d6.bodies()[0].slide(),
+        &SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Slider(SliderSound::Slide), index: CustomIndex::new(1) }
+    );
+}

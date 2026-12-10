@@ -247,6 +247,7 @@ impl Application {
                         self.restore_active_lane(None);
                     } else {
                         self.restore_active_lane(None);
+                        self.reconcile_selection_after_reload();
                     }
                     let keep_mixer_fx = preserve.is_some() && !self.mixer_fx.session().is_empty();
                     if !keep_mixer_fx {
