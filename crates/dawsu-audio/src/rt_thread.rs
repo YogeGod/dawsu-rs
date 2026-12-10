@@ -3,6 +3,9 @@
 use std::marker::PhantomData;
 
 /// RAII thread-priority guard held by a dedicated audio worker thread on its owning OS thread.
+// Only the Windows backends (WASAPI, MME, DirectSound) own a dedicated worker thread today;
+// the macOS/Linux branches stay ready for one, so the items are unused off Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) struct RtThreadGuard {
     #[cfg(windows)]
     mmcss_handle: Option<windows::Win32::Foundation::HANDLE>,
@@ -11,6 +14,7 @@ pub(crate) struct RtThreadGuard {
 
 /// Promotes the current dedicated audio worker thread (`MMCSS "Pro Audio"` + EcoQoS off on Windows,
 /// `QOS_CLASS_USER_INTERACTIVE` on macOS, `SCHED_FIFO` best-effort on Linux).
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn promote_current_thread() -> RtThreadGuard {
     #[cfg(windows)]
     {
