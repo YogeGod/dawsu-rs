@@ -13,6 +13,9 @@ pub struct SliderDrawerSnapshot {
     pub tick_overrides: BTreeMap<i64, (SampleSet, u32)>,
 }
 
+/// History label of a tick-override step (keys `TickOverrideUndoLog` entries).
+const TICK_STEP: &str = "Slider tick sample";
+
 /// Undo/Redo log for custom `+5 ms` slider tick green-line overrides on the open document.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct TickOverrideUndoLog {
@@ -489,7 +492,7 @@ impl Application {
         let old_evicted = doc.composer.history.evicted();
         let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
         self.tick_overrides.entries.retain(|&step, _| step > old_evicted && step <= old_global);
-        let _ = doc.composer.history.apply::<(), ()>("Slider tick sample", true, |hits| {
+        let _ = doc.composer.history.apply::<(), ()>(TICK_STEP, true, |hits| {
             if let Some(set) = also_body_set
                 && hits.bodies().get(body_index).and_then(|b| b.set()).is_some_and(|before| before != set)
             {
@@ -520,10 +523,21 @@ impl Application {
         Ok(())
     }
 
+    /// Whether history step `key` (`evicted + position`) is still a tick-override step: an entry
+    /// left from a redo branch that another edit replaced never applies.
+    fn is_tick_step(&self, key: u64) -> bool {
+        self.document.as_ref().is_some_and(|d| {
+            let history = &d.composer.history;
+            let index = key.checked_sub(history.evicted()).and_then(|p| usize::try_from(p).ok()).and_then(|p| p.checked_sub(1));
+            index.and_then(|i| history.steps().get(i).copied()) == Some(TICK_STEP)
+        })
+    }
+
     pub(crate) fn apply_tick_override_undo(&mut self, before_key: u64) {
         let doc_gen = self.document_generation();
         self.tick_overrides.sync_doc(doc_gen);
-        if let Some(step) = self.tick_overrides.entries.get(&before_key).cloned()
+        if self.is_tick_step(before_key)
+            && let Some(step) = self.tick_overrides.entries.get(&before_key).cloned()
             && let Some(doc) = self.document.as_mut()
         {
             doc.file = step.before_file;
@@ -533,10 +547,26 @@ impl Application {
         }
     }
 
+    /// A History panel jump from `from` to `to`: each crossed tick-override step is undone or redone
+    /// in order, keyed like Undo/Redo (`evicted + position`).
+    pub(crate) fn apply_tick_overrides_for_history_jump(&mut self, from: usize, to: usize) {
+        let Some(evicted) = self.document.as_ref().map(|d| d.composer.history.evicted()) else { return };
+        if to < from {
+            for step in ((to + 1)..=from).rev() {
+                self.apply_tick_override_undo(evicted.saturating_add(step as u64));
+            }
+        } else {
+            for step in (from + 1)..=to {
+                self.apply_tick_override_redo(evicted.saturating_add(step as u64));
+            }
+        }
+    }
+
     pub(crate) fn apply_tick_override_redo(&mut self, after_key: u64) {
         let doc_gen = self.document_generation();
         self.tick_overrides.sync_doc(doc_gen);
-        if let Some(step) = self.tick_overrides.entries.get(&after_key).cloned()
+        if self.is_tick_step(after_key)
+            && let Some(step) = self.tick_overrides.entries.get(&after_key).cloned()
             && let Some(doc) = self.document.as_mut()
         {
             doc.file = step.after_file;
@@ -767,5 +797,21 @@ mod tests {
         assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "Redo must restore custom tick override");
         app.set_slider_tick_override(0, tick_ms, None).unwrap();
         assert_eq!(app.slider_tick_override_at(tick_ms), None);
+
+        // A History panel jump undoes and redoes the override like Undo and Redo do.
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        let at = app.document().unwrap().composer.history.position();
+        app.go_to_history(at - 1);
+        assert_eq!(app.slider_tick_override_at(tick_ms), None, "History jump back must revert the tick override");
+        app.go_to_history(at);
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "History jump forward must restore it");
+
+        // An undone override whose redo branch is replaced by another edit never comes back.
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), None);
+        app.toggle_slider_slide_lane(0, SampleSet::Normal).unwrap();
+        app.command("undo");
+        app.command("redo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), None, "an unrelated redo must not put the dropped override back");
     }
 }

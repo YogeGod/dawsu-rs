@@ -371,6 +371,7 @@ impl Application {
         }
         if let Some((from, to)) = jump {
             self.apply_lane_order_for_history_jump(from, to);
+            self.apply_tick_overrides_for_history_jump(from, to);
         }
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);

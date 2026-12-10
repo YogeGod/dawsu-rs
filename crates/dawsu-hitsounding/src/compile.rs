@@ -167,10 +167,11 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
                     _ => {
                         out.remove_lines_added_since(mark);
                         let mut restored_pending = saved_pending;
+                        // Only restores pending before this object go back, each once; lines this
+                        // object added (re-inserted ones included) went with `mark`.
                         for pr in removed_pending {
-                            let new_id = out.insert_green_line(&pr.text);
                             if let Some(slot) = restored_pending.iter_mut().find(|p| p.id == pr.id) {
-                                slot.id = new_id;
+                                slot.id = out.insert_green_line(&pr.text);
                             }
                         }
                         green_state.pending = restored_pending;

@@ -81,11 +81,21 @@ fn format_green(trial: &OsuFile, offset: f64, time: f64, point: &Point<'_>, inde
     format!("{},{},{meter},{},{index},{volume},0,{effects}", time_text(time - offset), beat_length_text(trial, offset, time), point.bank_number())
 }
 
-fn restore_consumed(trial: &mut OsuFile, cp: &mut ControlPoints, state: &mut GreenState, consumed: Vec<PendingRestore>) {
+/// Puts consumed pending restores back after a refused placement. Each one is also recorded in
+/// `removed_this_obj` under its old id, so a rollback of the whole object (which removes every line
+/// added since its mark, these re-inserted ones included) re-inserts it again.
+fn restore_consumed(
+    trial: &mut OsuFile,
+    cp: &mut ControlPoints,
+    state: &mut GreenState,
+    removed_this_obj: &mut Vec<PendingRestore>,
+    consumed: Vec<PendingRestore>,
+) {
     if consumed.is_empty() {
         return;
     }
     for pr in consumed {
+        removed_this_obj.push(pr.clone());
         let new_id = trial.insert_green_line(&pr.text);
         state.pending.push(PendingRestore { id: new_id, time: pr.time, text: pr.text });
     }
@@ -134,14 +144,14 @@ pub(crate) fn place_green(
     if let Some(last) = lines.iter().map(|t| t.time() + offset).filter(|&t| t > at && t <= g.lookup).reduce(f64::max) {
         at = last + 1.0;
         if at > g.lookup {
-            restore_consumed(trial, cp, state, consumed);
+            restore_consumed(trial, cp, state, removed_this_obj, consumed);
             return Err(ProblemKind::LookupWindowTaken);
         }
     }
 
     let first = lines.iter().map(|t| t.time() + offset).fold(f64::INFINITY, f64::min);
     if at <= first && lookups.iter().any(|(t, line)| other(*t, *line) && *t < at) {
-        restore_consumed(trial, cp, state, consumed);
+        restore_consumed(trial, cp, state, removed_this_obj, consumed);
         return Err(ProblemKind::LookupWindowTaken);
     }
 
@@ -154,13 +164,13 @@ pub(crate) fn place_green(
         if g.body_lookup.is_some_and(|bl| !t.uninherited() && (time - bl).abs() <= EPS) {
             has_body_green = true;
         } else {
-            restore_consumed(trial, cp, state, consumed);
+            restore_consumed(trial, cp, state, removed_this_obj, consumed);
             return Err(ProblemKind::LookupWindowTaken);
         }
     }
 
     if lookups.iter().any(|(t, line)| other(*t, *line) && *t >= at && *t <= max_reader) {
-        restore_consumed(trial, cp, state, consumed);
+        restore_consumed(trial, cp, state, removed_this_obj, consumed);
         return Err(ProblemKind::LookupWindowTaken);
     }
 
@@ -181,7 +191,7 @@ pub(crate) fn place_green(
     {
         let cand_restore = if next_l > max_reader + CONTROL_POINT_LENIENCY { next_l - CONTROL_POINT_LENIENCY } else { max_reader + 1.0 };
         if cand_restore > next_l {
-            restore_consumed(trial, cp, state, consumed);
+            restore_consumed(trial, cp, state, removed_this_obj, consumed);
             return Err(ProblemKind::LookupWindowTaken);
         }
         let after = Point(cp_before.sample_point_at(cand_restore));

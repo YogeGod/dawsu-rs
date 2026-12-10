@@ -682,3 +682,76 @@ fn volume_ramp_across_slider_nodes_writes_one_green_line_per_node_without_stacks
     assert_eq!(volumes(&after), volumes(&h));
     assert_eq!(after.bodies().iter().map(|b| b.volume()).collect::<Vec<_>>(), vec![70, 60]);
 }
+
+#[test]
+fn a_refused_slider_edit_keeps_the_earlier_object_s_forwarded_restore_line() {
+    // Slider A's tail gets 80 %, so its restoring line lands on slider B's start (3000 ms). B's
+    // head + body volume change is refused (a mapper line sits at 3005.5 ms, inside B's window),
+    // and the refused edit must put A's restoring line back: B's head still plays 60 %.
+    let file = read(
+        concat!(
+            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
+            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3005.5,-100,4,2,1,60,0,0\r\n\r\n[HitObjects]\r\n",
+            "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
+            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
+        )
+        .as_bytes(),
+    );
+    let mut h = dec(&file);
+    let node = |h: &Hitsounds, start: f64, node: usize| {
+        MomentId(
+            h.moments()
+                .iter()
+                .position(|m| {
+                    matches!(m.place(), Place::SliderNode { node: n, .. } if n == node) && (m.time().ms() - start).abs() < 800.0 && m.time().ms() >= start
+                })
+                .unwrap(),
+        )
+    };
+    let (a_tail, b_head) = (node(&h, 1000.0, 1), node(&h, 3000.0, 0));
+    h.set_volume(a_tail, 80);
+    h.set_volume(b_head, 80);
+    h.set_body_volume(1, 80);
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert!(!problems.is_empty(), "B's edit is refused");
+    let after = dec(&reopen(&out));
+    let before = dec(&file);
+    assert_eq!(
+        after.moments()[b_head.0].volume(),
+        before.moments()[b_head.0].volume(),
+        "B's head keeps its volume: {}",
+        String::from_utf8_lossy(&out.to_bytes())
+    );
+    assert_eq!(after.moments()[a_tail.0].volume(), 80);
+}
+
+#[test]
+fn a_mapper_sv_and_kiai_line_on_a_slider_start_survives_the_same_ms_dedup() {
+    // The mapper's own green line at the slider start holds 2x SV and kiai. A head volume change
+    // adds the app's line at that same millisecond and the Save dedup drops the mapper's line: the
+    // app's line must carry the SV, kiai and bank so the slider and kiai play exactly as before.
+    let file = read(
+        concat!(
+            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
+            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,60,0,1\r\n\r\n[HitObjects]\r\n",
+            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
+        )
+        .as_bytes(),
+    );
+    let mut h = dec(&file);
+    let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
+    h.set_volume(head, 80);
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert!(problems.is_empty(), "{problems:?}");
+    let deduped = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&file, &out).file;
+    let greens: Vec<String> =
+        deduped.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| deduped.line_text(t.line()).unwrap().to_string()).collect();
+    // One line at 3000 (the mapper's is gone) and the body's own restore at start + 6 ms.
+    assert_eq!(greens, vec!["3000,-50,4,3,1,80,0,1".to_string(), "3006,-50,4,3,1,60,0,1".to_string()]);
+    let end = |f: &OsuFile| match answer(f, &[]) {
+        Answer::Objects(o) => o[0].end_time,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(end(&reopen(&deduped)), end(&file), "the slider keeps its length in time");
+    assert_eq!(dec(&reopen(&deduped)).moments()[head.0].volume(), 80);
+}
