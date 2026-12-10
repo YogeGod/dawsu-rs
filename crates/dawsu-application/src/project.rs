@@ -430,7 +430,8 @@ impl Project {
         } else if let Some(root) = legacy_root {
             match legacy_settings(root, map)? {
                 Some(mut legacy) => {
-                    migrate_song_offset(&mut legacy, offset_saved_before);
+                    // The marker vouches only for a project file this build saved, not for the sidecar.
+                    migrate_song_offset(&mut legacy, false);
                     (legacy, true)
                 }
                 None => (SessionSettings::default(), false),
@@ -829,5 +830,22 @@ mod removed_feature_tests {
 
         let reloaded = super::Project::load(scratch.dir(), None, &map).unwrap();
         assert_eq!(reloaded.settings.song_offset, -22.0, "a -22 ms chosen in this build is not migrated again");
+    }
+
+    #[test]
+    fn a_marker_left_without_its_project_file_does_not_keep_a_legacy_minus_22() {
+        // The marker vouches only for the project file beside it; with that file gone, the legacy
+        // sidecar's -22 ms is still the retired default.
+        let scratch = dawsu_test_support::Scratch::new("offset-migration-orphan-marker");
+        let legacy_root = scratch.path("legacy");
+        let project_root = scratch.path("current");
+        let map = std::path::Path::new(r"E:\Maps\Song\Hard.osu");
+        let hash = super::sha256_hex(r"e:\maps\song\hard.osu".as_bytes());
+        std::fs::create_dir(&legacy_root).unwrap();
+        std::fs::create_dir(&project_root).unwrap();
+        std::fs::write(legacy_root.join(format!("Hard-{}.json", hash[..12].to_uppercase())), br#"{"Version":3,"SongOffset":-22}"#).unwrap();
+        std::fs::write(project_root.join(format!("{}.offset-v2", super::path_digest(map))), b"").unwrap();
+        let project = super::Project::load(&project_root, Some(&legacy_root), map).unwrap();
+        assert_eq!(project.settings.song_offset, 0.0);
     }
 }
