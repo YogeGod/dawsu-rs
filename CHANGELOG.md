@@ -6,6 +6,15 @@
 
 Nothing yet.
 
+## 2.0.0-beta.2 (2026-12-10)
+
+### Added
+- **Sample Editor (Phase 2 — Pitch, Tone & Dynamics):** Added **Pitch & Tone** and **Dynamics** tabs inside the built-in Sample Editor with independent pitch transpose (`-24..+24` semitones + cents), pitch-preserving length/time stretch (`0.25x..4.0x`) with short-sample latency padding, 12 dB/oct Butterworth High-Pass and Low-Pass filters, 3-band EQ (Low Shelf, sweepable Mid Peak, High Shelf), dual-envelope Transient Punch shaper (Attack / Sustain), and a single-band Compressor with a live Gain Reduction meter and health-strip GR badge.
+- **Sample Editor (Phase 3 — Two-Sample Layering):** Added a **Layer B** tab to blend a second audio file (from disk or any existing map lane) with automatic sample-rate matching, `-100..+100 ms` timing offset, gain, polarity invert (`Ø`), independent Layer A / Layer B Mute and Solo, and a live aligned Layer B waveform overlay.
+
+### Fixed
+- **Save default-skin fallback & custom-index packing (#262):** Direct Save now skips writing redundant copies of unchanged default skin sounds matching their slot at full volume (unless shadowed by a bare mapset sample), preserves necessary cross-set default sounds instead of silently dropping them, and safely packs compatible per-role mix files onto shared custom indexes while protecting single-hitnormal-set and skin-fallback rules.
+
 ## 2.0.0-beta.1 (2026-12-09)
 
 ### Added
