@@ -1,6 +1,6 @@
 //! Audio decode parity against osu!lazer's BASS oracle (`tools/lazer-oracle --audio`).
 //!
-//! Verifies `sample_rate`, `channels`, and `first_frame_above` onset parity within `<= 1.0 ms`
+//! Verifies `sample_rate` and `channels` exactly, and `decoded_frames` length and `first_frame_above` onsets within `<= 1.0 ms`
 //! across committed synthetic MP3 (Xing/Info-tagged and untagged) and OGG fixtures.
 
 use dawsu_audio::decode;
@@ -47,7 +47,15 @@ fn decoded_audio_matches_lazer_oracle_within_one_ms() {
             failures.push(format!("{name}: channels ours={} lazer={exp_channels}", clip.channels));
         }
 
+        let exp_frames = expected["decoded_frames"].as_u64().expect("decoded_frames") as usize;
+        let got_frames = clip.samples.len() / clip.channels.max(1);
+        let len_diff_ms = (got_frames.abs_diff(exp_frames) as f64) * 1000.0 / f64::from(exp_rate);
+        if len_diff_ms > MAX_ONSET_DIFF_MS {
+            failures.push(format!("{name}: decoded_frames ours={got_frames} lazer={exp_frames} ({len_diff_ms:.3} ms > {MAX_ONSET_DIFF_MS} ms)"));
+        }
+
         let thresholds = expected["first_frame_above"].as_array().expect("first_frame_above array");
+        assert_eq!(thresholds.len(), 4, "{name}: the oracle reports four thresholds (0, 0.0001, 0.001, 0.01)");
         for entry in thresholds {
             let threshold = entry["threshold"].as_f64().unwrap() as f32;
             let exp_frame = entry["frame"].as_u64().map(|f| f as usize);
