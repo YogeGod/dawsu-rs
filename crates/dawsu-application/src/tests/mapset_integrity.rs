@@ -267,11 +267,21 @@ fn closed_master_rows_are_not_checked() {
 fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
     let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS)]);
     assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
+    take_checked(&s.app);
+    s.app.async_jobs.mapset_overview.debounce = Duration::ZERO;
     hold(&mut s.app);
     set_open_volume(&mut s.app, 30);
     assert_eq!(integrity(&s.app, "Hard"), not_checked(SAVE_FIRST), "worked out when read");
+    let rev = row(&s.app, "Hard").revision;
+    for _ in 0..20 {
+        s.app.poll();
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(row(&s.app, "Hard").revision > rev, "the open row was rebuilt");
+    assert_eq!(integrity(&s.app, "Hard"), not_checked(SAVE_FIRST));
     assert!(!s.app.mapset_overview_in_flight(), "no job");
-    assert_eq!(s.app.async_jobs.mapset_overview.held.load(SeqCst), 0);
+    assert_eq!(s.app.async_jobs.mapset_overview.held.load(SeqCst), 0, "no job reached its rows");
+    assert!(take_checked(&s.app).is_empty(), "no check ran");
     release(&mut s.app);
 }
 
@@ -279,21 +289,33 @@ fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
 fn master_pick_during_job_discards_old_results() {
     let mut s = set("integrity-pick-during-job", &[("Hitsounds", HS), ("HS", NO_CLAPS), ("Hard", NO_CLAPS)]);
     assert!(matches!(s.app.mapset_master(), MasterPick::Ambiguous(_)));
-    hold(&mut s.app);
     s.app.set_mapset_master(Some(row(&s.app, "Hitsounds").path));
-    poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
-    // While the job for the open master is held, the user picks the other (closed) one.
-    s.app.set_mapset_master(Some(row(&s.app, "HS").path));
-    release(&mut s.app);
+    poll_until(&mut s.app, "the reports", |a| has_report(a, "Hard"));
     settle(&mut s.app);
-    for _ in 0..20 {
-        s.app.poll();
+    // A job for the open master finishes its checks while nothing polls...
+    s.app.forget_overview_integrity();
+    take_checked(&s.app);
+    hold(&mut s.app);
+    trigger(&mut s.app);
+    poll_until(&mut s.app, "the held job", |a| a.async_jobs.mapset_overview.held.load(SeqCst) == 1);
+    release(&mut s.app);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut checked = Vec::new();
+    while checked.len() < 2 {
+        assert!(Instant::now() < deadline, "the job never checked the children");
+        checked.extend(take_checked(&s.app));
+        std::thread::sleep(Duration::from_millis(2));
     }
+    std::thread::sleep(Duration::from_millis(50));
+    // ...then the user picks the other (closed) master before its results are received.
+    s.app.set_mapset_master(Some(row(&s.app, "HS").path));
+    settle(&mut s.app);
+    assert_eq!(s.app.mapset_integrity_timing(), None, "the old master's results were never applied");
+    assert_eq!(s.app.overview_integrity_results(), 0);
     assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
-    assert_eq!(s.app.overview_integrity_results(), 0, "the old master's results were dropped");
     // Back to the open master: fresh results.
     s.app.set_mapset_master(Some(row(&s.app, "Hitsounds").path));
-    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Hard"), RowIntegrity::Report(_)));
+    poll_until(&mut s.app, "the reports", |a| has_report(a, "Hard"));
     assert_eq!(report(&s.app, "HS").missing, 2);
 }
 

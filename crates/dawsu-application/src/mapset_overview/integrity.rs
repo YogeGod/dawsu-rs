@@ -455,12 +455,13 @@ impl Application {
         self.async_jobs.mapset_overview.integrity.results.len()
     }
 
-    /// Test seam: drops every result and the cache.
+    /// Test seam: drops every result, the cache and the timing.
     #[cfg(test)]
     pub(crate) fn forget_overview_integrity(&mut self) {
         let state = &mut self.async_jobs.mapset_overview.integrity;
         state.results.clear();
         state.cache.clear();
+        state.timing = None;
     }
 
     /// Test seam: asks for a refresh.
