@@ -188,10 +188,33 @@ pub fn strip_data(app: &Application, scene: &dawsu_application::view::SceneSnaps
     }
 }
 
-/// Draws the strip; a click on a mark returns its time.
+#[cfg(not(test))]
+static MARK_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(test)]
+thread_local! {
+    static MARK_FOCUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Whether a strip mark had the keyboard last frame: the timeline then leaves Left, Right, Home and
 /// End to the strip.
-pub static MARK_FOCUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_mark_focused(on: bool) {
+    #[cfg(not(test))]
+    MARK_FOCUSED.store(on, std::sync::atomic::Ordering::Relaxed);
+    #[cfg(test)]
+    MARK_FOCUSED.with(|flag| flag.set(on));
+}
+
+pub fn take_mark_focused() -> bool {
+    #[cfg(not(test))]
+    {
+        MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed)
+    }
+    #[cfg(test)]
+    {
+        MARK_FOCUSED.with(|flag| flag.replace(false))
+    }
+}
 
 /// `problemMarkHandlers().key`: the mark Left, Right, Home or End moves to from `index` of `count`
 /// marks (kept within them); none for other keys (Enter clicks the mark as usual).
@@ -247,7 +270,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
     }
     // The strip is one Tab stop; Left, Right, Home and End move between its marks.
     if let Some(at) = focused {
-        MARK_FOCUSED.store(true, std::sync::atomic::Ordering::Relaxed);
+        set_mark_focused(true);
         let pressed = ui.input(|i| {
             [egui::Key::ArrowLeft, egui::Key::ArrowRight, egui::Key::Home, egui::Key::End].into_iter().find(|k| i.key_pressed(*k) && i.modifiers.is_none())
         });

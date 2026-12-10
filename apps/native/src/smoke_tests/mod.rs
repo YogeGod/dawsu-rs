@@ -323,7 +323,7 @@ pub(crate) fn step_until(harness: &mut Harness<'_, Native>, timeout: Duration, m
 /// Ends on the editor screen, as before the Overview screen (P3-02b § 8.2 M6).
 pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some());
+    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
     harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
     harness.run_steps(2);
 }
@@ -331,7 +331,7 @@ pub(crate) fn open_copied_map(harness: &mut Harness<'_, Native>, path: PathBuf) 
 /// Opens a copied fixture map and stays on the screen it lands on (the Overview by default).
 pub(crate) fn open_copied_map_to_overview(harness: &mut Harness<'_, Native>, path: PathBuf) {
     harness.state_mut().app.request_open(path);
-    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && n.scene.is_some());
+    step_until(harness, Duration::from_secs(10), |n| n.app.document().is_some() && !n.app.is_busy() && !n.app.is_shared_base_scanning() && n.scene.is_some());
     harness.run_steps(2);
 }
 

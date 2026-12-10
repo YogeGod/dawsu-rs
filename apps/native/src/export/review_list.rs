@@ -121,26 +121,35 @@ impl ReviewList {
 fn draw_group(ui: &mut egui::Ui, path: &Path, g: &Group, jump: &mut Option<f64>) {
     let p = crate::theme::palette();
     egui::CollapsingHeader::new(format!("{} ({})", g.title, g.total)).id_salt(("export-review-group", path, g.title)).default_open(g.open).show(ui, |ui| {
-        let row_h = ui.spacing().interact_size.y;
-        egui::ScrollArea::vertical().id_salt(("export-review-rows", path, g.title)).max_height(GROUP_HEIGHT).auto_shrink([false, true]).show_rows(
-            ui,
-            row_h,
-            g.rows.len(),
-            |ui, range| {
-                for i in range {
-                    let row = &g.rows[i];
-                    ui.push_id(i, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&row.time).monospace().size(11.0).color(p.muted));
-                            let go = ui.button(RichText::new(&row.reason).size(11.5)).on_hover_text(format!("Go to {}", row.time));
-                            if go.clicked() {
-                                *jump = Some(row.time_ms);
-                            }
-                        });
-                    });
-                }
-            },
-        );
+        let mut draw_row = |ui: &mut egui::Ui, i: usize| {
+            let row = &g.rows[i];
+            ui.push_id(i, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(&row.time).monospace().size(11.0).color(p.muted));
+                    let go = ui.button(RichText::new(&row.reason).size(11.5)).on_hover_text(format!("Go to {}", row.time));
+                    if go.clicked() {
+                        *jump = Some(row.time_ms);
+                    }
+                });
+            });
+        };
+        if g.rows.len() <= 8 {
+            for i in 0..g.rows.len() {
+                draw_row(ui, i);
+            }
+        } else {
+            let row_h = ui.spacing().interact_size.y;
+            egui::ScrollArea::vertical().id_salt(("export-review-rows", path, g.title)).max_height(GROUP_HEIGHT).auto_shrink([false, true]).show_rows(
+                ui,
+                row_h,
+                g.rows.len(),
+                |ui, range| {
+                    for i in range {
+                        draw_row(ui, i);
+                    }
+                },
+            );
+        }
         if g.total > g.rows.len() {
             ui.label(RichText::new(format!("Showing the first {} of {}", g.rows.len(), g.total)).size(11.0).color(p.muted));
         }

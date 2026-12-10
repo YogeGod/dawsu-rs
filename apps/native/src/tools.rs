@@ -255,7 +255,7 @@ pub fn show_compact(
         if !keys && app.requested_edit() == Some("filter") {
             app.cancel_timeline_edit();
             ui.data_mut(|d| d.insert_temp(open_id, true));
-            crate::popovers::FOCUS_FILTER.store(true, std::sync::atomic::Ordering::Relaxed);
+            crate::popovers::request_focus_filter();
         }
         if !keys && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(grid.rect.left_bottom() + egui::vec2(0.0, 4.0)).show(

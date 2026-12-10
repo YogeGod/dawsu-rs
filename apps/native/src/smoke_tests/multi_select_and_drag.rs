@@ -1,7 +1,7 @@
 //! Headless `egui_kittest` journeys for multi-lane drag-to-reorder and multi-file selection
 //! across Add Lane and the Media Browser.
 
-use super::{CTRL, build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
+use super::{CTRL, DEFAULT_WITH_OVERVIEW, build_harness, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, step_until};
 use crate::add_lane::ADD_LANE_FILES_FOR_TEST;
 use dawsu_application::media_pool::{MediaLocation, MediaPoolIndex};
 use dawsu_test_support::Scratch;
@@ -38,9 +38,9 @@ fn write_wav(path: &Path) {
 fn click_at(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egui::Pos2, modifiers: egui::Modifiers) {
     harness.input_mut().events.push(egui::Event::ModifiersChanged(modifiers));
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers });
-    harness.step();
-    harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers });
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers });
+    }
     harness.step();
     harness.input_mut().events.push(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     harness.run_steps(2);
@@ -50,7 +50,7 @@ fn click_at(harness: &mut egui_kittest::Harness<'_, crate::Native>, pos: egui::P
 fn dragging_multiple_selected_lanes_moves_block_in_one_undo_step() {
     let scratch = Scratch::new("kittest-multi-lane-drag");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
-    let mut harness = build_harness(&scratch);
+    let mut harness = build_harness_with_size(&scratch, DEFAULT_WITH_OVERVIEW);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(2);
@@ -67,21 +67,22 @@ fn dragging_multiple_selected_lanes_moves_block_in_one_undo_step() {
     // Find 3 movable non-layer lanes in the same folder group.
     let same_group: Vec<(usize, egui::Rect, String)> = {
         let s = harness.state();
+        let outer_bottom = s.view.drop_geom.outer.bottom();
         let group = s
             .view
             .header_rects
             .iter()
-            .filter_map(|&(idx, _)| {
+            .filter_map(|&(idx, rect)| {
                 let r = &s.lanes.rows[idx];
-                (!r.layer && !r.colour_key.is_empty()).then_some(r.group)
+                (!r.layer && !r.colour_key.is_empty() && rect.bottom() <= outer_bottom).then_some(r.group)
             })
             .find(|g| {
                 s.view
                     .header_rects
                     .iter()
-                    .filter(|&&(idx, _)| {
+                    .filter(|&&(idx, rect)| {
                         let r = &s.lanes.rows[idx];
-                        !r.layer && !r.colour_key.is_empty() && r.group == *g
+                        !r.layer && !r.colour_key.is_empty() && rect.bottom() <= outer_bottom && r.group == *g
                     })
                     .count()
                     >= 3
@@ -92,7 +93,7 @@ fn dragging_multiple_selected_lanes_moves_block_in_one_undo_step() {
             .iter()
             .filter_map(|&(idx, rect)| {
                 let r = &s.lanes.rows[idx];
-                (!r.layer && !r.colour_key.is_empty() && r.group == group).then(|| (idx, rect, r.colour_key.clone()))
+                (!r.layer && !r.colour_key.is_empty() && rect.bottom() <= outer_bottom && r.group == group).then(|| (idx, rect, r.colour_key.clone()))
             })
             .take(3)
             .collect()

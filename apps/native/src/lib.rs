@@ -947,7 +947,7 @@ impl Native {
                     self.app.set_error(Some(error));
                 }
                 // Set again by their parts this frame when they still have the keyboard.
-                let mark_keys = problems::MARK_FOCUSED.swap(false, std::sync::atomic::Ordering::Relaxed);
+                let mark_keys = problems::take_mark_focused();
                 let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
                 // Tap record: while armed, A to L tap (and record) the visible lanes 1 to 9 instead of their
                 // commands (Tauri `tapLaneSlotForKey`, `resolveVisibleTapRow`).

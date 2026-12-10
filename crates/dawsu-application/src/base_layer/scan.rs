@@ -352,6 +352,10 @@ impl Application {
         self.async_jobs.shared_base_scan.cached_status.as_ref()
     }
 
+    pub fn is_shared_base_scanning(&self) -> bool {
+        self.async_jobs.shared_base_scan.is_active()
+    }
+
     pub fn request_shared_base_scan(&mut self, leniency_ms: f64) {
         let clamped = clamp_leniency(leniency_ms);
         self.async_jobs.shared_base_scan.desired_leniency_ms = clamped;
