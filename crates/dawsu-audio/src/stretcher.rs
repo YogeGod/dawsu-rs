@@ -21,6 +21,55 @@ pub fn stretch(audio: &AudioClip, speed: f64) -> Result<Arc<AudioClip>, String> 
     Ok(Arc::new(AudioClip { samples: output, channels: audio.channels, sample_rate: audio.sample_rate }))
 }
 
+/// Offline pitch-shift and time-stretch for short or long samples via `signalsmith-stretch`.
+///
+/// `semitones` is clamped to `-24.0..=24.0` and `stretch_ratio` is a duration multiplier in
+/// `0.25..=4.0` (`2.0` = twice as long, `0.5` = half as long). Uses identity bypass when
+/// unchanged and proportional tail zero-padding so short hitsounds (`< 120 ms`) render cleanly.
+pub fn pitch_time_stretch_clip(audio: &AudioClip, semitones: f32, stretch_ratio: f32, max_output_secs: f64) -> Result<AudioClip, String> {
+    let semitones = if semitones.is_finite() { semitones.clamp(-24.0, 24.0) } else { 0.0 };
+    let stretch_ratio = if stretch_ratio.is_finite() { stretch_ratio.clamp(0.25, 4.0) } else { 1.0 };
+    if semitones.abs() < 1e-4 && (stretch_ratio - 1.0).abs() < 1e-4 {
+        return Ok(audio.clone());
+    }
+    let ch = audio.channels.max(1);
+    let sr = audio.sample_rate.max(1);
+    let in_frames = audio.samples.len() / ch;
+    if in_frames == 0 {
+        return Ok(audio.clone());
+    }
+    let target_frames = ((in_frames as f64) * f64::from(stretch_ratio)).round().max(1.0) as usize;
+    let out_secs = target_frames as f64 / sr as f64;
+    if out_secs > max_output_secs + 1e-6 {
+        return Err(format!("Stretched sample is {out_secs:.1}s long (maximum supported length is {max_output_secs:.0}s)."));
+    }
+
+    let mut st = signalsmith_stretch::Stretch::preset_default(ch as u32, sr);
+    st.set_transpose_factor_semitones(semitones, None);
+    let in_lat = st.input_latency();
+    let out_lat = st.output_latency();
+    let min_in_for_in = in_lat.saturating_add(64);
+    let min_in_for_out = (((out_lat.saturating_mul(2).saturating_add(64)) as f64) / f64::from(stretch_ratio)).ceil() as usize;
+    let padded_in = in_frames.max(min_in_for_in).max(min_in_for_out);
+    let padded_out = ((padded_in as f64) * f64::from(stretch_ratio)).round().max(1.0) as usize;
+    let in_len = padded_in.checked_mul(ch).ok_or("Pitch/time input buffer overflow")?;
+    let out_len = padded_out.checked_mul(ch).ok_or("Pitch/time output buffer overflow")?;
+
+    let mut input = vec![0.0_f32; in_len];
+    input[..in_frames * ch].copy_from_slice(&audio.samples[..in_frames * ch]);
+    let mut output = vec![0.0_f32; out_len];
+    if !st.exact(&input, &mut output) {
+        return Err("Pitch/time processor could not render this clip.".into());
+    }
+    output.truncate(target_frames * ch);
+    for s in &mut output {
+        if !s.is_finite() {
+            *s = 0.0;
+        }
+    }
+    Ok(AudioClip { samples: output, channels: ch, sample_rate: sr })
+}
+
 const MIN_PLAYBACK_SPEED: f64 = 0.25;
 const MAX_PLAYBACK_SPEED: f64 = 2.0;
 
@@ -242,5 +291,54 @@ mod streaming_stretch_tests {
         let zc_direct = crossings(&buf_direct);
         let zc_pitched = crossings(&buf_pitched);
         assert!(zc_pitched > zc_direct + 8, "keep_pitch=true ({zc_pitched} cycles) should preserve ~440Hz vs direct 0.5x ({zc_direct} cycles)");
+    }
+
+    #[test]
+    fn pitch_time_stretch_clip_handles_identity_short_20ms_clips_pitch_shift_and_duration_cap() {
+        let rate = 48_000u32;
+        // Short 20 ms stereo hitsound (960 frames) — far below signalsmith's internal latency.
+        let short_frames = 960usize;
+        let mut short_samples = Vec::with_capacity(short_frames * 2);
+        for i in 0..short_frames {
+            let v = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.6;
+            short_samples.push(v);
+            short_samples.push(v);
+        }
+        let short = AudioClip { samples: short_samples, channels: 2, sample_rate: rate };
+
+        // 1. Identity bypass returns exact bit-identical samples.
+        let id = pitch_time_stretch_clip(&short, 0.0, 1.0, 60.0).unwrap();
+        assert_eq!(id.samples, short.samples);
+
+        // 2. Short 20 ms hitsound succeeds across 0.5x, 2.0x, +7 st, -12 st with exact frame counts.
+        for (st, ratio, expected_frames) in [(0.0, 0.5, 480), (0.0, 2.0, 1920), (7.0, 1.0, 960), (-12.0, 1.0, 960)] {
+            let out = pitch_time_stretch_clip(&short, st, ratio, 60.0).unwrap();
+            assert_eq!(out.samples.len(), expected_frames * 2, "st={st} ratio={ratio}");
+            assert!(out.samples.iter().all(|s| s.is_finite()), "st={st} ratio={ratio}");
+            let peak = out.samples.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
+            assert!(peak > 0.05, "expected audible output for st={st} ratio={ratio}, peak={peak}");
+        }
+
+        // 3. Pitch +12 st doubles zero-crossing count on a 200 ms 440 Hz tone while preserving length.
+        let tone_frames = (rate / 5) as usize;
+        let mut tone_samples = Vec::with_capacity(tone_frames * 2);
+        for i in 0..tone_frames {
+            let v = (2.0 * std::f32::consts::PI * 440.0 * i as f32 / rate as f32).sin() * 0.5;
+            tone_samples.push(v);
+            tone_samples.push(v);
+        }
+        let tone = AudioClip { samples: tone_samples, channels: 2, sample_rate: rate };
+        let up_oct = pitch_time_stretch_clip(&tone, 12.0, 1.0, 60.0).unwrap();
+        assert_eq!(up_oct.samples.len(), tone.samples.len());
+        let zc = |buf: &[f32]| -> usize {
+            buf.as_chunks::<2>().0.iter().skip(1024).map(|f| f[0]).collect::<Vec<_>>().windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count()
+        };
+        let zc_orig = zc(&tone.samples);
+        let zc_up = zc(&up_oct.samples);
+        assert!(zc_up > (zc_orig * 17) / 10, "expected ~2x frequency for +12 st: orig={zc_orig}, up={zc_up}");
+
+        // 4. Duration cap rejects output > max_output_secs.
+        let long = AudioClip { samples: vec![0.1; (rate as usize) * 20], channels: 1, sample_rate: rate };
+        assert!(pitch_time_stretch_clip(&long, 0.0, 4.0, 60.0).is_err());
     }
 }

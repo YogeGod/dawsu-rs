@@ -1,6 +1,8 @@
-//! Floating non-modal Sample Editor window (Phase D1).
+//! Floating non-modal Sample Editor window (Phases D1, D2, and D3).
 
 mod controls;
+mod layer_ui;
+mod tone_dynamics;
 mod waveform;
 
 use dawsu_application::Application;
@@ -15,8 +17,18 @@ pub enum PendingBounce {
     SaveWav(PathBuf),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SampleEditorTab {
+    #[default]
+    Cleanup,
+    PitchTone,
+    Dynamics,
+    LayerB,
+}
+
 #[derive(Default)]
 pub struct SampleEditorUiState {
+    pub(crate) tab: SampleEditorTab,
     pub(crate) dragging_handle: Option<waveform::TrimHandle>,
     pub(crate) undo_drag_snapshot: Option<SampleEditRecipe>,
     pub(crate) silent_confirm: Option<PendingBounce>,
@@ -70,8 +82,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
     let window_id = egui::Id::unique("sample-editor-window");
     let resp = egui::Window::new("Sample Editor")
         .id(window_id)
-        .default_size([760.0, 520.0])
-        .min_size([620.0, 440.0])
+        .default_size([800.0, 560.0])
+        .min_size([660.0, 480.0])
         .resizable(true)
         .collapsible(false)
         .open(&mut open)
@@ -80,7 +92,14 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
             ui.add_space(6.0);
             waveform::show(ui, app, &snap, state);
             ui.add_space(6.0);
-            controls::show(ui, app, &snap, state);
+            show_tab_bar(ui, &snap, state);
+            ui.add_space(4.0);
+            match state.tab {
+                SampleEditorTab::Cleanup => controls::show(ui, app, &snap, state),
+                SampleEditorTab::PitchTone => tone_dynamics::show_pitch_tone(ui, app, &snap, state),
+                SampleEditorTab::Dynamics => tone_dynamics::show_dynamics(ui, app, &snap, state),
+                SampleEditorTab::LayerB => layer_ui::show(ui, app, &snap, state),
+            }
             ui.add_space(6.0);
             show_health_strip(ui, &snap);
             if let Some(err) = &snap.error {
@@ -164,6 +183,19 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
     });
 }
 
+fn show_tab_bar(ui: &mut egui::Ui, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut state.tab, SampleEditorTab::Cleanup, "Cleanup");
+        ui.selectable_value(&mut state.tab, SampleEditorTab::PitchTone, "Pitch & Tone");
+        ui.selectable_value(&mut state.tab, SampleEditorTab::Dynamics, "Dynamics");
+        let layer_label = match &snap.layer_b_label {
+            Some(_) => "Layer B ●",
+            None => "Layer B",
+        };
+        ui.selectable_value(&mut state.tab, SampleEditorTab::LayerB, layer_label);
+    });
+}
+
 fn show_health_strip(ui: &mut egui::Ui, snap: &SampleEditorSnapshot) {
     let p = crate::theme::palette();
     egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 5)).show(
@@ -186,6 +218,9 @@ fn show_health_strip(ui: &mut egui::Ui, snap: &SampleEditorSnapshot) {
                     }
                     if m.was_downmixed {
                         pill(ui, "Downmixed -> Stereo", Color32::from_rgb(55, 85, 130));
+                    }
+                    if m.comp_peak_gr_db > 0.1 {
+                        pill(ui, &format!("GR -{:.1} dB", m.comp_peak_gr_db), Color32::from_rgb(130, 85, 45));
                     }
                 } else if snap.rendering {
                     ui.label(RichText::new("Rendering preview…").size(11.0).color(p.muted));

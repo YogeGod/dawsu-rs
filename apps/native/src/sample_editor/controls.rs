@@ -112,7 +112,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     apply_recipe_change(app, &snap.recipe, recipe, state, immediate_commit, live_change, drag_started, drag_stopped);
 }
 
-fn track_drag(resp: &egui::Response, live_change: &mut bool, drag_started: &mut bool, drag_stopped: &mut bool) {
+pub(crate) fn track_drag(resp: &egui::Response, live_change: &mut bool, drag_started: &mut bool, drag_stopped: &mut bool) {
     if resp.drag_started() {
         *drag_started = true;
     }
@@ -125,7 +125,7 @@ fn track_drag(resp: &egui::Response, live_change: &mut bool, drag_started: &mut 
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply_recipe_change(
+pub(crate) fn apply_recipe_change(
     app: &mut Application,
     previous: &SampleEditRecipe,
     next: SampleEditRecipe,

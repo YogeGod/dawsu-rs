@@ -31,6 +31,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     // 1. Pre-edit ghost silhouette.
     draw_waveform_columns(&painter, inner, mid_y, half_h, &snap.source_waveform, Color32::from_rgba_unmultiplied(140, 148, 165, 65));
 
+    // 1b. Optional Layer B aligned overlay when blending two samples.
+    if !snap.ab_original && !snap.layer_b_waveform.columns.is_empty() {
+        draw_waveform_columns(&painter, inner, mid_y, half_h, &snap.layer_b_waveform, Color32::from_rgba_unmultiplied(80, 210, 195, 110));
+    }
+
     // 2. Post-edit live waveform (or source highlighted when A/B Original is active).
     let active_wave = if snap.ab_original { &snap.source_waveform } else { &snap.edited_waveform };
     let active_color = if snap.ab_original { p.secondary } else { p.accent };

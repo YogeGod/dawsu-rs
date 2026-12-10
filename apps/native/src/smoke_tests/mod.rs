@@ -39,6 +39,7 @@ mod palette_menus_prefs_modes;
 mod perf_timeline;
 mod ruler_zoom;
 mod sample_editor_d1;
+mod sample_editor_d2_d3;
 mod shared_base_sound_sets;
 mod start_prefs;
 mod start_songs_height;

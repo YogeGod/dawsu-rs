@@ -8,8 +8,8 @@ use crate::sample_checks::{SampleHealthReport, encode_pcm16_wav, inspect_pcm, si
 use dawsu_audio::AudioClip;
 use dawsu_foundation::{SampleIdentity, Sound};
 pub use dawsu_sample_editor::{
-    FadeCurve, MAX_DURATION_SECS, NormalizeMode, OSU_SAFE_TRUE_PEAK_DB, SampleEditError, SampleEditRecipe, SampleMetrics, WaveformSummary,
-    build_waveform_summary, render_sample,
+    FadeCurve, LayerBRecipe, MAX_DURATION_SECS, MAX_STRETCHED_DURATION_SECS, NormalizeMode, OSU_SAFE_TRUE_PEAK_DB, SampleEditError, SampleEditRecipe,
+    SampleMetrics, WaveformSummary, build_waveform_summary, render_sample, render_sample_with_layer,
 };
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -61,6 +61,9 @@ pub struct SampleEditorSnapshot {
     pub error: Option<String>,
     pub source_waveform: WaveformSummary,
     pub edited_waveform: WaveformSummary,
+    pub layer_b_label: Option<String>,
+    pub layer_b_waveform: WaveformSummary,
+    pub available_lanes: Vec<(usize, String)>,
     pub metrics: Option<SampleMetrics>,
     pub health: Option<SampleHealthReport>,
     pub source_duration_ms: f64,
@@ -77,6 +80,8 @@ struct RenderSuccess {
     clip: Arc<AudioClip>,
     metrics: SampleMetrics,
     waveform: WaveformSummary,
+    layer_b_aligned: Option<Arc<AudioClip>>,
+    layer_b_waveform: WaveformSummary,
     view_start: f32,
     view_end: f32,
     health: SampleHealthReport,
@@ -92,6 +97,10 @@ pub(crate) struct SampleEditorState {
     source_waveform: WaveformSummary,
     edited_clip: Option<Arc<AudioClip>>,
     edited_waveform: WaveformSummary,
+    layer_b_clip: Option<Arc<AudioClip>>,
+    layer_b_label: Option<String>,
+    layer_b_aligned: Option<Arc<AudioClip>>,
+    layer_b_waveform: WaveformSummary,
     metrics: Option<SampleMetrics>,
     health: Option<SampleHealthReport>,
     recipe: SampleEditRecipe,
@@ -136,6 +145,10 @@ impl SampleEditorState {
         self.source_waveform = WaveformSummary::default();
         self.edited_clip = None;
         self.edited_waveform = WaveformSummary::default();
+        self.layer_b_clip = None;
+        self.layer_b_label = None;
+        self.layer_b_aligned = None;
+        self.layer_b_waveform = WaveformSummary::default();
         self.metrics = None;
         self.health = None;
         self.recipe = SampleEditRecipe::default();
@@ -241,6 +254,19 @@ impl Application {
         let target = self.sample_editor.target.as_ref()?;
         let source_duration_ms = self.sample_editor.source_clip.as_ref().map_or(0.0, |c| c.duration_ms());
         let (is_playing, playhead_frac) = self.sample_editor_playback_state();
+        let available_lanes = self
+            .document
+            .as_ref()
+            .map(|doc| {
+                doc.composer
+                    .lanes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, lane)| self.clip_for_lane(lane).is_some())
+                    .map(|(row, lane)| (row, lane_display_label(lane)))
+                    .collect()
+            })
+            .unwrap_or_default();
         Some(SampleEditorSnapshot {
             open: true,
             revision: self.sample_editor.revision,
@@ -248,7 +274,7 @@ impl Application {
             can_replace_lane: target.can_replace_lane() && self.document.is_some(),
             can_bounce_new_lane: self.document.is_some(),
             recipe: self.sample_editor.recipe.clone(),
-            is_dirty: !self.sample_editor.recipe.is_default(),
+            is_dirty: !self.sample_editor.recipe.is_default() || self.sample_editor.layer_b_clip.is_some(),
             can_undo: !self.sample_editor.undo.is_empty(),
             can_redo: !self.sample_editor.redo.is_empty(),
             ab_original: self.sample_editor.ab_original,
@@ -259,6 +285,9 @@ impl Application {
             error: self.sample_editor.error.clone(),
             source_waveform: self.sample_editor.source_waveform.clone(),
             edited_waveform: self.sample_editor.edited_waveform.clone(),
+            layer_b_label: self.sample_editor.layer_b_label.clone(),
+            layer_b_waveform: self.sample_editor.layer_b_waveform.clone(),
+            available_lanes,
             metrics: self.sample_editor.metrics,
             health: self.sample_editor.health.clone(),
             source_duration_ms,
@@ -345,6 +374,58 @@ impl Application {
         self.sample_editor.bump();
     }
 
+    /// Loads a second sample (Layer B) from disk into the open Sample Editor without touching `view_revision`.
+    pub fn sample_editor_load_layer_b_file(&mut self, path: &Path) -> Result<(), String> {
+        if !self.sample_editor.open {
+            return Err("Open a sample in the Sample Editor first.".into());
+        }
+        let clip = dawsu_audio::decode(path)?;
+        let label = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
+        self.set_layer_b_clip(clip, label)
+    }
+
+    /// Loads a second sample (Layer B) from an existing difficulty lane via `clip_for_lane`.
+    pub fn sample_editor_load_layer_b_lane(&mut self, lane_row: usize) -> Result<(), String> {
+        if !self.sample_editor.open {
+            return Err("Open a sample in the Sample Editor first.".into());
+        }
+        let doc = self.document.as_ref().ok_or("Open a difficulty first.")?;
+        let lane = doc.composer.lanes.get(lane_row).ok_or("That lane does not exist.")?.clone();
+        let clip = self.clip_for_lane(&lane).cloned().ok_or_else(|| format!("No playable audio clip loaded for {}.", lane_display_label(&lane)))?;
+        self.set_layer_b_clip(clip, lane_display_label(&lane))
+    }
+
+    fn set_layer_b_clip(&mut self, clip: Arc<AudioClip>, label: String) -> Result<(), String> {
+        let frames = clip.samples.len() / clip.channels.max(1);
+        if frames == 0 {
+            return Err("Layer B sample has no audio frames.".into());
+        }
+        let duration_secs = frames as f64 / clip.sample_rate.max(1) as f64;
+        if duration_secs > MAX_DURATION_SECS + 1e-6 {
+            return Err(format!("Layer B sample is {duration_secs:.1}s long (maximum supported length is {MAX_DURATION_SECS:.0}s)."));
+        }
+        self.sample_editor.layer_b_clip = Some(clip);
+        self.sample_editor.layer_b_label = Some(label);
+        self.sample_editor.error = None;
+        self.sample_editor.bump();
+        self.schedule_sample_editor_render();
+        Ok(())
+    }
+
+    /// Removes Layer B from the Sample Editor and re-renders Layer A alone.
+    pub fn sample_editor_clear_layer_b(&mut self) {
+        if !self.sample_editor.open || self.sample_editor.layer_b_clip.is_none() {
+            return;
+        }
+        self.sample_editor.layer_b_clip = None;
+        self.sample_editor.layer_b_label = None;
+        self.sample_editor.layer_b_aligned = None;
+        self.sample_editor.layer_b_waveform = WaveformSummary::default();
+        self.sample_editor.recipe.layer_b = LayerBRecipe::default();
+        self.sample_editor.bump();
+        self.schedule_sample_editor_render();
+    }
+
     pub fn sample_editor_set_zoom(&mut self, start_frac: f32, end_frac: f32) {
         if !self.sample_editor.open {
             return;
@@ -358,6 +439,9 @@ impl Application {
         }
         if let Some(ed) = &self.sample_editor.edited_clip {
             self.sample_editor.edited_waveform = build_waveform_summary(ed, s, e, WAVEFORM_COLUMNS);
+        }
+        if let Some(lb) = &self.sample_editor.layer_b_aligned {
+            self.sample_editor.layer_b_waveform = build_waveform_summary(lb, s, e, WAVEFORM_COLUMNS);
         }
         self.sample_editor.bump();
     }
@@ -450,15 +534,27 @@ impl Application {
         self.sample_editor.generation = self.sample_editor.generation.wrapping_add(1);
         let generation = self.sample_editor.generation;
         let recipe = self.sample_editor.recipe.clone();
+        let layer_b = self.sample_editor.layer_b_clip.clone();
         let label = self.sample_editor.target.as_ref().map_or_else(|| "sample.wav".into(), |t| t.label().to_string());
         let view_start = self.sample_editor.view_start_frac;
         let view_end = self.sample_editor.view_end_frac;
         let (tx, rx) = mpsc::channel();
         let spawned = std::thread::Builder::new().name("dawsu-sample-editor".into()).spawn(move || {
-            let result = render_sample(&source, &recipe).map_err(|e| e.to_string()).map(|rendered| {
+            let result = render_sample_with_layer(&source, layer_b.as_deref(), &recipe).map_err(|e| e.to_string()).map(|rendered| {
                 let waveform = build_waveform_summary(&rendered.clip, view_start, view_end, WAVEFORM_COLUMNS);
+                let layer_b_waveform =
+                    rendered.layer_b_aligned.as_ref().map(|b| build_waveform_summary(b, view_start, view_end, WAVEFORM_COLUMNS)).unwrap_or_default();
                 let health = inspect_rendered(&label, &rendered.clip);
-                RenderSuccess { clip: Arc::new(rendered.clip), metrics: rendered.metrics, waveform, view_start, view_end, health }
+                RenderSuccess {
+                    clip: Arc::new(rendered.clip),
+                    metrics: rendered.metrics,
+                    waveform,
+                    layer_b_aligned: rendered.layer_b_aligned.map(Arc::new),
+                    layer_b_waveform,
+                    view_start,
+                    view_end,
+                    health,
+                }
             });
             let _ = tx.send(RenderOutcome { generation, result });
         });
@@ -490,16 +586,26 @@ impl Application {
             Ok(outcome) if outcome.generation == self.sample_editor.generation => {
                 match outcome.result {
                     Ok(ok) => {
-                        let waveform = if (ok.view_start - self.sample_editor.view_start_frac).abs() > 1e-5
-                            || (ok.view_end - self.sample_editor.view_end_frac).abs() > 1e-5
-                        {
+                        let zoom_changed =
+                            (ok.view_start - self.sample_editor.view_start_frac).abs() > 1e-5 || (ok.view_end - self.sample_editor.view_end_frac).abs() > 1e-5;
+                        let waveform = if zoom_changed {
                             build_waveform_summary(&ok.clip, self.sample_editor.view_start_frac, self.sample_editor.view_end_frac, WAVEFORM_COLUMNS)
                         } else {
                             ok.waveform
                         };
+                        let layer_b_waveform = if zoom_changed {
+                            ok.layer_b_aligned
+                                .as_ref()
+                                .map(|b| build_waveform_summary(b, self.sample_editor.view_start_frac, self.sample_editor.view_end_frac, WAVEFORM_COLUMNS))
+                                .unwrap_or_default()
+                        } else {
+                            ok.layer_b_waveform
+                        };
                         self.sample_editor.edited_clip = Some(ok.clip);
                         self.sample_editor.metrics = Some(ok.metrics);
                         self.sample_editor.edited_waveform = waveform;
+                        self.sample_editor.layer_b_aligned = ok.layer_b_aligned;
+                        self.sample_editor.layer_b_waveform = layer_b_waveform;
                         self.sample_editor.health = Some(ok.health);
                         self.sample_editor.error = None;
                     }
@@ -524,7 +630,7 @@ impl Application {
 
     fn render_and_encode_current(&self, allow_silent: bool) -> Result<(Vec<u8>, Arc<AudioClip>), String> {
         let source = self.sample_editor.source_clip.as_ref().ok_or("No sample loaded in Sample Editor.")?;
-        let rendered = render_sample(source, &self.sample_editor.recipe).map_err(|e| e.to_string())?;
+        let rendered = render_sample_with_layer(source, self.sample_editor.layer_b_clip.as_deref(), &self.sample_editor.recipe).map_err(|e| e.to_string())?;
         if rendered.metrics.is_silent {
             if !allow_silent {
                 return Err(SILENT_OUTPUT_CONFIRM_ERR.into());
@@ -735,5 +841,54 @@ mod tests {
         app.close_document();
         assert!(!app.sample_editor_is_open());
         assert_eq!(app.listen_owner, ListenOwner::None);
+    }
+
+    #[test]
+    fn phase_d2_and_d3_render_without_bumping_view_revision_and_bounce_cleanly() {
+        let (scratch, mut app, _osu) = open_test_map("se-d2-d3-app");
+        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+        let row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).expect("clap lane");
+        let rev_before = app.view_revision;
+        app.open_sample_editor_for_lane(row).unwrap();
+        let _ = wait_for_render(&mut app);
+
+        // Phase D2: pitch + EQ + compressor renders with positive GR and zero view_revision bump.
+        app.sample_editor_set_recipe(
+            SampleEditRecipe {
+                pitch_semitones: 5.0,
+                eq_mid_db: 4.0,
+                comp_enabled: true,
+                comp_threshold_db: -24.0,
+                comp_ratio: 6.0,
+                comp_attack_ms: 1.0,
+                ..Default::default()
+            },
+            true,
+        );
+        let snap_d2 = wait_for_render(&mut app);
+        assert!(snap_d2.metrics.unwrap().comp_peak_gr_db > 1.0);
+        assert_eq!(app.view_revision, rev_before);
+
+        // Phase D3: load Layer B from disk, apply offset, verify waveform + bounce + clear.
+        let layer_b_path = scratch.path("layer_b.wav");
+        std::fs::write(&layer_b_path, sine_wav(880.0, 4410, 0.3)).unwrap();
+        app.sample_editor_load_layer_b_file(&layer_b_path).unwrap();
+        let snap_lb = wait_for_render(&mut app);
+        assert_eq!(snap_lb.layer_b_label.as_deref(), Some("layer_b.wav"));
+        assert!(!snap_lb.layer_b_waveform.columns.is_empty());
+        assert_eq!(app.view_revision, rev_before);
+
+        let mut layered_recipe = snap_lb.recipe.clone();
+        layered_recipe.layer_b.offset_ms = 25.0;
+        app.sample_editor_set_recipe(layered_recipe, true);
+        let snap_off = wait_for_render(&mut app);
+        assert!(snap_off.metrics.unwrap().duration_ms > 120.0);
+
+        let replaced = app.sample_editor_bounce_replace_lane(false).unwrap();
+        assert_ne!(replaced, clap);
+        app.sample_editor_clear_layer_b();
+        let snap_cleared = wait_for_render(&mut app);
+        assert!(snap_cleared.layer_b_label.is_none());
+        assert!(snap_cleared.layer_b_waveform.columns.is_empty());
     }
 }
