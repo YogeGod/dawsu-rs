@@ -134,7 +134,10 @@ pub fn apply_tick_greenlines(file: &OsuFile, writes: &[TickWrite]) -> (OsuFile, 
             continue;
         }
         let raw_time = (tick.time_ms - offset).round();
-        let dp = cp.difficulty_point_at(tick.time_ms);
+        // The line sits at the rounded ms, after any line already there: it keeps the SV and the
+        // sample in force at that ms, so a mapper's line on the ms a tick rounds up to stays in force.
+        let line_ms = raw_time + offset;
+        let dp = cp.difficulty_point_at(line_ms);
         let beat_length = if dp.slider_velocity > 0.0 { -100.0 / dp.slider_velocity } else { -100.0 };
         let effects = existing_tps.iter().rev().find(|tp| tp.time() <= raw_time).and_then(TimingPoint::effects).unwrap_or(0);
         let set_code = sample_set_to_osu(tick.sample_set);
@@ -147,10 +150,11 @@ pub fn apply_tick_greenlines(file: &OsuFile, writes: &[TickWrite]) -> (OsuFile, 
         // Only emit a revert line at +5 ms if neither an existing timing point nor the next tick
         // already resets state before then.
         let revert_song_ms = tick.time_ms + TICK_REVERT_MS;
-        let blocked_by_existing = existing_times.iter().any(|&t| t > tick.time_ms + 0.5 && t <= revert_song_ms + 0.5);
+        // Any line after the tick line's own ms resets state before the revert would.
+        let blocked_by_existing = existing_times.iter().any(|&t| t > line_ms && t <= revert_song_ms + 0.5);
         let blocked_by_next_tick = ordered.get(idx + 1).is_some_and(|next| next.time_ms <= revert_song_ms + 0.5);
         if !blocked_by_existing && !blocked_by_next_tick {
-            let prior = cp.sample_point_at(tick.time_ms);
+            let prior = cp.sample_point_at(line_ms);
             let prior_set = prior.map_or(0, |sp| bank_str_to_osu(&sp.bank));
             let prior_idx = prior.map_or(0, |sp| sp.custom_sample_bank.max(0));
             let prior_vol = prior.map_or(100, |sp| sp.volume.clamp(5, 100));
@@ -353,6 +357,36 @@ mod tests {
         let mut cleared = patched.clone();
         assert_eq!(remove_tick_pair(&mut cleared, 1250.0), Some(pair.sound));
         assert_eq!(cleared.to_bytes(), file.to_bytes(), "removing the pair restores the file byte for byte");
+    }
+
+    #[test]
+    fn a_tick_that_rounds_up_onto_a_mapper_line_keeps_that_line_in_force() {
+        // The tick at 1500.6 ms is written at 1501, after the mapper's SV and volume line there.
+        let file = read("0,500.6,4,2,1,60,1,0\r\n1501,-50,4,2,1,90,0,1\r\n");
+        let (patched, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 1500.6, sample_set: SampleSet::Drum, custom_index: 2, volume: 70 }]);
+        let lines: Vec<String> =
+            patched.timing_points().iter().map(|tp| format!("{},{},{:?},{:?}", tp.time(), tp.beat_length(), tp.volume(), tp.effects())).collect();
+        assert_eq!(lines, ["0,500.6,Some(60),Some(0)", "1501,-50,Some(90),Some(1)", "1501,-50,Some(70),Some(1)", "1506,-50,Some(90),Some(1)"]);
+        let pair = find_tick_pair(&patched, 1500.6).expect("dawsu!'s own pair");
+        assert!(pair.revert.is_some());
+        let mut cleared = patched.clone();
+        assert!(remove_tick_pair(&mut cleared, 1500.6).is_some());
+        assert_eq!(cleared.to_bytes(), file.to_bytes(), "clearing leaves the mapper's line as it was");
+    }
+
+    #[test]
+    fn a_mapper_line_between_the_rounded_and_the_real_tick_time_is_never_overridden() {
+        // The tick at 1500.4 ms is written at 1500, before the mapper's line at 1500.2: that line
+        // puts its own SV and volume in force, so no revert line may put the old ones back.
+        let file = read("0,500,4,2,1,60,1,0\r\n1500.2,-50,4,2,1,90,0,0\r\n");
+        let (patched, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 1500.4, sample_set: SampleSet::Drum, custom_index: 2, volume: 70 }]);
+        let lines: Vec<String> = patched.timing_points().iter().map(|tp| format!("{},{},{:?}", tp.time(), tp.beat_length(), tp.volume())).collect();
+        assert_eq!(lines, ["0,500,Some(60)", "1500,-100,Some(70)", "1500.2,-50,Some(90)"]);
+        let pair = find_tick_pair(&patched, 1500.4).expect("dawsu!'s own tick line");
+        assert_eq!(pair.revert, None);
+        let mut cleared = patched.clone();
+        assert!(remove_tick_pair(&mut cleared, 1500.4).is_some());
+        assert_eq!(cleared.to_bytes(), file.to_bytes(), "clearing leaves the mapper's line as it was");
     }
 
     #[test]

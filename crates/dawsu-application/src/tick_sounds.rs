@@ -110,14 +110,16 @@ pub(crate) fn tick_changes(document: &Document) -> Vec<TickChange> {
     let opened = OsuFile::read(base.original_bytes().to_vec()).file;
     let (now, then) = (base.timing_points(), opened.timing_points());
     // Both read the same bytes, so a line keeps its id unless a tick sound change added or removed it.
-    let near = |points: &[TimingPoint], t: f64| -> Vec<LineId> {
-        points.iter().filter(|tp| tp.time() >= t - 2.0 && tp.time() <= t + 8.0).map(TimingPoint::line).collect()
-    };
+    // Only ticks near such a line are looked at: this runs on every recorded edit.
+    let ids = |points: &[TimingPoint]| points.iter().map(TimingPoint::line).collect::<BTreeSet<LineId>>();
+    let (now_ids, then_ids) = (ids(&now), ids(&then));
+    let changed: Vec<f64> =
+        now.iter().filter(|tp| !then_ids.contains(&tp.line())).chain(then.iter().filter(|tp| !now_ids.contains(&tp.line()))).map(TimingPoint::time).collect();
     let offset = dawsu_hitsounding::lazer::control_points::offset_for(base.format_version());
     let mut changes = Vec::new();
     for t in tick_times(document.composer.hitsounds()) {
         let raw = t - offset;
-        if near(&now, raw) == near(&then, raw) {
+        if !changed.iter().any(|&c| c >= raw - 2.0 && c <= raw + 8.0) {
             continue;
         }
         let sound = find_tick_pair(base, t).map(|pair| pair.sound);

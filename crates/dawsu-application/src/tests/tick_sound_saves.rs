@@ -191,3 +191,92 @@ fn a_tick_sound_set_before_any_save_comes_back_with_a_recovery_copy() {
         assert_eq!(restored.slider_tick_override_at(2500.0), Some((SampleSet::Soft, 4)));
     });
 }
+
+#[test]
+fn tick_undo_and_redo_after_saves_that_rewrote_its_restore_line() {
+    let scratch = Scratch::new("tick-undo-redo-stale");
+    let (volume_only_path, _) = volume_only_save(&scratch);
+    let volume_only = fs::read_to_string(volume_only_path).unwrap();
+    let (path, mut app) = open_map(&scratch, "tick");
+    body_volume(&mut app, 80);
+    app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    let with_tick = fs::read_to_string(&path).unwrap();
+    app.command("undo");
+    assert_eq!(app.slider_tick_override_at(1500.0), None);
+    save(&mut app);
+    assert_eq!(fs::read_to_string(&path).unwrap(), volume_only, "Undo then Save gives the volume-only Save");
+    app.command("redo");
+    assert_eq!(app.slider_tick_override_at(1500.0), Some((SampleSet::Drum, 2)));
+    save(&mut app);
+    assert_eq!(fs::read_to_string(&path).unwrap(), with_tick, "Redo then Save gives the first Save back");
+}
+
+const TONE: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+
+fn hitnormal(index: u32) -> SampleIdentity {
+    SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: dawsu_foundation::CustomIndex::new(index) }
+}
+
+#[test]
+fn a_tick_sound_beside_a_sample_mix_saves_and_comes_back_with_a_recovery_copy() {
+    let scratch = Scratch::new("tick-beside-mix");
+    let defaults = scratch.path("defaults");
+    fs::create_dir_all(&defaults).unwrap();
+    for name in ["normal-hitnormal.wav", "normal-hitclap.wav"] {
+        fs::write(defaults.join(name), TONE).unwrap();
+    }
+    let with_project = |scratch: &Scratch| {
+        let mut app = app_in(scratch);
+        app.project_root = Some(scratch.path("projects"));
+        app
+    };
+    let path = scratch.path("map").join("Map.osu");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, LONG_SLIDER.replace("0,500,4,2,1,60,1,0", "0,500,4,1,0,60,1,0")).unwrap();
+    let mut app = with_project(&scratch);
+    open(&mut app, path.clone());
+    app.active_lane = app.document().unwrap().composer.lanes.iter().position(|lane| lane == &hitnormal(0)).unwrap();
+    app.command("addNumberedLayer");
+    assert!(app.error.is_none(), "{:?}", app.error);
+    // The slider head plays the skin's hitnormal and layer 2 at 40: Save writes a sample mix there.
+    app.document.as_mut().unwrap().composer.apply("Mix", |hits| {
+        hits.add_hit(dawsu_hitsounding::MomentId(0), hitnormal(2));
+        hits.set_hit_volume(dawsu_hitsounding::MomentId(0), &hitnormal(2), 40);
+    });
+    app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+    save_through_summary(&mut app, scratch.path("backups"));
+    let lines = timing_lines(&path);
+    let mix = lines.iter().find(|l| l.starts_with("1000,")).expect("the mix line on the slider head").split(',').nth(4).unwrap().to_owned();
+    assert_ne!(mix, "0", "{lines:?}");
+    assert_eq!(lines.last().map(String::as_str), Some("1505,-100.000000,4,1,0,60,0,0"), "the restore line puts back what Save wrote: {lines:?}");
+    app.command("selectAll");
+    app.selection_volume(50, false);
+    app.refresh_recovery_edit();
+    let offer = app.write_recovery_copy().unwrap().unwrap();
+    drop(app);
+    let mut restored = with_project(&scratch);
+    restored.restore_recovery(&offer.id).unwrap();
+    wait(&mut restored);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert_eq!(restored.slider_tick_override_at(1500.0), Some((SampleSet::Drum, 2)));
+}
+
+#[test]
+fn a_tick_sound_on_the_ms_of_a_mappers_sv_line_keeps_that_sv_and_volume() {
+    // Beat length 500.6: the first tick is at 1500.6 ms and its line goes to 1501, where the
+    // mapper's line changes SV and volume.
+    let map = LONG_SLIDER.replace("0,500,4,2,1,60,1,0\n", "0,500.6,4,2,1,60,1,0\n1501,-50,4,2,1,90,0,0\n");
+    let scratch = Scratch::new("tick-on-mapper-sv-ms");
+    let path = scratch.path("map").join("Map.osu");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, map).unwrap();
+    let mut app = app_in(&scratch);
+    open(&mut app, path.clone());
+    let tick = app.slider_body_info(0).unwrap().tick_times_ms[0];
+    assert!((tick - 1500.6).abs() < 1e-6, "{tick}");
+    app.set_slider_tick_override(0, tick, Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    let lines = timing_lines(&path);
+    assert_eq!(lines.last().map(String::as_str), Some("1506,-50.000000,4,2,1,90,0,0"), "the mapper's SV and volume stay in force: {lines:?}");
+}
