@@ -183,19 +183,42 @@ pub struct TickPair {
 /// Finds the tick sound dawsu! wrote at `time_ms`, the inverse of [`apply_tick_greenlines`]: a green
 /// line within 1 ms with custom index `>= 2` that keeps the slider velocity and effects (kiai) in
 /// force just before it, so it changes nothing but the sample. Its revert line is the green line
-/// `TICK_REVERT_MS` later (±1.5 ms) with the same velocity and effects. A mapper's line that changes
-/// SV or kiai is never a pair, so clearing a tick sound never touches it.
+/// `TICK_REVERT_MS` later (±1.5 ms) with the same velocity and effects that puts back the sample in
+/// force before the tick, as [`apply_tick_greenlines`] writes it. A tick line without its revert is
+/// dawsu!'s only when another line sits within `TICK_REVERT_MS` after it, which is when the writer
+/// leaves the revert out. A mapper's line that changes SV or kiai is never a pair, and a mapper's
+/// line after the tick that sets another sample or volume is never its revert, so clearing a tick
+/// sound never touches either.
 pub fn find_tick_pair(file: &OsuFile, time_ms: f64) -> Option<TickPair> {
     let offset = offset_for(file.format_version());
     let tps = file.timing_points();
-    let i = tps.iter().position(|tp| !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0 && tp.sample_index().unwrap_or(0) >= 2)?;
-    let tick = &tps[i];
-    let prev = tps[..i].last()?;
-    let prior_beat_length = if prev.uninherited() { -100.0 } else { prev.beat_length() };
     let effects = |tp: &TimingPoint| tp.effects().unwrap_or(0);
-    if !same_velocity(tick.beat_length(), prior_beat_length) || effects(tick) != effects(prev) {
-        return None;
-    }
+    let sample_only = |i: usize| {
+        let (tp, prev) = (&tps[i], i.checked_sub(1).map(|p| &tps[p]));
+        let Some(prev) = prev else { return false };
+        let prior_beat_length = if prev.uninherited() { -100.0 } else { prev.beat_length() };
+        !tp.uninherited()
+            && ((tp.time() + offset) - time_ms).abs() <= 1.0
+            && tp.sample_index().unwrap_or(0) >= 2
+            && same_velocity(tp.beat_length(), prior_beat_length)
+            && effects(tp) == effects(prev)
+    };
+    let matches: Vec<usize> = (0..tps.len()).filter(|&i| sample_only(i)).collect();
+    // dawsu! writes its tick line at the rounded time, after any line already there (such as a
+    // mapper's SV line, which is never a match): the last match at that time, else the first.
+    let raw_time = (time_ms - offset).round();
+    let i = matches.iter().rev().find(|&&i| tps[i].time() == raw_time).or(matches.first()).copied()?;
+    let tick = &tps[i];
+    let restores = |next: &TimingPoint| {
+        let mut without = file.clone();
+        let _ = without.remove_green_line(tick.line());
+        let cp = ControlPoints::from_file(&without);
+        let prior = cp.sample_point_at(tick.time() + offset);
+        let set = prior.map_or(0, |sp| bank_str_to_osu(&sp.bank));
+        let index = prior.map_or(0, |sp| sp.custom_sample_bank.max(0));
+        let volume = prior.map_or(100, |sp| sp.volume.clamp(5, 100));
+        next.sample_set() == Some(set) && next.sample_index() == Some(index) && next.volume() == Some(volume)
+    };
     let revert = tps
         .get(i + 1)
         .filter(|next| {
@@ -203,8 +226,20 @@ pub fn find_tick_pair(file: &OsuFile, time_ms: f64) -> Option<TickPair> {
                 && (next.time() - tick.time() - TICK_REVERT_MS).abs() <= 1.5
                 && same_velocity(next.beat_length(), tick.beat_length())
                 && effects(next) == effects(tick)
+                && restores(next)
         })
         .map(TimingPoint::line);
+    // Up to 6 ms after the rounded tick line covers the writer's window, `(tick + 0.5, tick + 5.5]`
+    // ms from the unrounded tick time.
+    let room_blocked = || {
+        tps.iter().any(|tp| {
+            let after = tp.time() - tick.time();
+            after > 0.0 && after <= TICK_REVERT_MS + 1.0
+        })
+    };
+    if revert.is_none() && !room_blocked() {
+        return None;
+    }
     let sample_set = match tick.sample_set().unwrap_or(1) {
         2 => SampleSet::Soft,
         3 => SampleSet::Drum,
@@ -287,6 +322,60 @@ mod tests {
         let file = read("0,500,4,2,1,80,1,0\r\n1500,-100,4,3,2,60,0,0\r\n1505,-50,4,2,1,60,0,1\r\n");
         let pair = find_tick_pair(&file, 1500.0).expect("the tick line itself changes only the sample");
         assert_eq!(pair.revert, None);
+    }
+
+    #[test]
+    fn a_mapper_sample_line_that_left_no_room_for_the_revert_is_never_taken_as_it() {
+        // The mapper's volume line 4 ms after the tick blocks the revert, so the tick line stands
+        // alone; clearing the tick must leave the mapper's line, which keeps SV and kiai.
+        let file = read("0,500,4,2,1,80,1,0\r\n1504,-100,4,2,1,60,0,0\r\n");
+        let (patched, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 1500.0, sample_set: SampleSet::Drum, custom_index: 2, volume: 90 }]);
+        let pair = find_tick_pair(&patched, 1500.0).expect("dawsu!'s tick line");
+        assert_eq!(pair.revert, None, "the mapper's volume line is not dawsu!'s revert");
+        let mut cleared = patched.clone();
+        remove_tick_pair(&mut cleared, 1500.0);
+        assert_eq!(cleared.to_bytes(), file.to_bytes(), "only dawsu!'s tick line goes");
+    }
+
+    #[test]
+    fn a_lone_sample_line_with_no_line_right_after_it_is_never_dawsus() {
+        // dawsu! always writes a restore line unless another line sits within 5 ms after the tick.
+        assert_eq!(find_tick_pair(&read("0,500,4,2,1,80,1,0\r\n1500,-100,4,2,2,40,0,0\r\n"), 1500.0), None);
+        assert_eq!(find_tick_pair(&read("0,500,4,2,1,80,1,0\r\n1500,-100,4,2,2,40,0,0\r\n1600,-100,4,2,1,80,0,0\r\n"), 1500.0), None);
+    }
+
+    #[test]
+    fn a_mapper_line_1_ms_after_the_tick_never_hides_or_replaces_dawsus_tick_line() {
+        let file = read("0,500,4,2,1,80,1,0\r\n1501,-100,4,2,2,60,0,0\r\n");
+        let (patched, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 1500.0, sample_set: SampleSet::Drum, custom_index: 3, volume: 90 }]);
+        let pair = find_tick_pair(&patched, 1500.0).expect("dawsu!'s tick line");
+        assert_eq!(pair.sound.custom_index, 3, "the 1500 ms line, not the mapper's 1501 ms line");
+        let mut cleared = patched.clone();
+        remove_tick_pair(&mut cleared, 1500.0);
+        assert_eq!(cleared.to_bytes(), file.to_bytes());
+    }
+
+    #[test]
+    fn a_format_v4_tick_pair_is_found_at_song_time_and_removed_whole() {
+        let file = OsuFile::read(b"osu file format v4\r\n\r\n[TimingPoints]\r\n0,500,4,2,1,80,1,0\r\n\r\n[HitObjects]\r\n".to_vec()).file;
+        let (patched, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 1250.0, sample_set: SampleSet::Soft, custom_index: 2, volume: 70 }]);
+        let pair = find_tick_pair(&patched, 1250.0).expect("found at song time, offset included");
+        assert!(pair.revert.is_some());
+        let mut cleared = patched.clone();
+        remove_tick_pair(&mut cleared, 1250.0);
+        assert_eq!(cleared.to_bytes(), file.to_bytes());
+    }
+
+    #[test]
+    fn dawsus_tick_line_after_a_mapper_sv_line_at_the_same_time_is_found() {
+        let file = read("0,500,4,2,1,80,1,0\r\n1500,-50,4,3,2,60,0,1\r\n1505,-100,4,2,1,60,0,0\r\n");
+        assert_eq!(find_tick_pair(&file, 1500.0), None, "the mapper's SV line is not a tick sound");
+        let (patched, _) = apply_tick_greenlines(&file, &[TickWrite { time_ms: 1500.0, sample_set: SampleSet::Drum, custom_index: 3, volume: 90 }]);
+        let pair = find_tick_pair(&patched, 1500.0).expect("dawsu!'s line written after the mapper's");
+        assert_eq!(pair.sound.custom_index, 3);
+        let mut cleared = patched.clone();
+        remove_tick_pair(&mut cleared, 1500.0);
+        assert_eq!(cleared.to_bytes(), file.to_bytes());
     }
 
     #[test]

@@ -379,7 +379,11 @@ impl Application {
     pub fn slider_tick_override_at(&self, time_ms: f64) -> Option<(SampleSet, u32)> {
         let doc = self.document()?;
         let offset = offset_for(doc.file.format_version());
-        let tp = doc.file.timing_points().into_iter().find(|tp| !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0)?;
+        let near: Vec<_> = doc.file.timing_points().into_iter().filter(|tp| !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0).collect();
+        // osu! plays the later of two lines at the same time, so the last line at the tick's
+        // rounded time (where dawsu! writes) wins; else the first line within 1 ms.
+        let raw_time = (time_ms - offset).round();
+        let tp = near.iter().rev().find(|tp| tp.time() == raw_time).or(near.first())?;
         let idx = tp.sample_index().unwrap_or(0).max(0) as u32;
         if idx < 2 {
             return None;
@@ -918,6 +922,58 @@ mod tests {
         app.command("undo");
         assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)), "Undo brings the tick sample back");
         assert_eq!(app.slider_body_info(0).unwrap().set, set_before, "Undo restores the slider's own set");
+    }
+
+    fn timing_lines(text: &str) -> Vec<String> {
+        let section = text.split("[TimingPoints]").nth(1).unwrap().split("[HitObjects]").next().unwrap();
+        section.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn undoing_a_tick_sample_after_a_save_that_wrote_a_green_line_keeps_that_line() {
+        let (_fixture, path, mut app) = open_tick_map("tick-undo-keeps-save-volume", TICK_MAP);
+        let tick_ms = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        let whistle = app.slider_body_info(0).unwrap().whistle;
+        app.edit_slider_body_at(0, None, None, whistle, 80).unwrap();
+        save_now(&mut app);
+        let volume_only = timing_lines(&fs::read_to_string(&path).unwrap());
+        assert!(volume_only.iter().any(|line| line.starts_with("1000,") && line.contains(",80,")), "the Save wrote the body volume line: {volume_only:?}");
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Drum, 2))).unwrap();
+        save_now(&mut app);
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(tick_ms), None);
+        save_now(&mut app);
+        assert_eq!(timing_lines(&fs::read_to_string(&path).unwrap()), volume_only, "Undo removes only the tick sample, never the Save's volume line");
+    }
+
+    #[test]
+    fn a_mapper_line_1_ms_after_a_tick_sample_does_not_hide_it() {
+        let map = concat!(
+            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1501,-100,4,2,1,70,0,0\n\n[HitObjects]\n",
+            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-1ms-after", map);
+        let before = osu_text(&app);
+        app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 2))).unwrap();
+        assert_eq!(app.slider_tick_override_at(1500.0), Some((SampleSet::Drum, 2)));
+        app.command("undo");
+        assert_eq!(osu_text(&app), before);
+    }
+
+    #[test]
+    fn a_tick_sample_beside_a_mappers_sv_line_at_the_same_time_can_be_undone() {
+        let map = concat!(
+            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1500,-50,4,3,2,60,0,1\n1505,-100,4,2,1,60,0,0\n\n[HitObjects]\n",
+            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        let (_fixture, _path, mut app) = open_tick_map("tick-beside-mapper-sv", map);
+        let before = osu_text(&app);
+        app.set_slider_tick_override(0, 1500.0, Some((SampleSet::Drum, 3))).unwrap();
+        assert_eq!(app.slider_tick_override_at(1500.0), Some((SampleSet::Drum, 3)), "the later line at the same time plays, as in osu!");
+        app.command("undo");
+        assert_eq!(osu_text(&app), before, "Undo removes dawsu!'s tick line and keeps the mapper's SV line");
     }
 
     #[test]
