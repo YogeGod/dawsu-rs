@@ -177,9 +177,19 @@ fn resolve_in(sample: &LegacySample, folder: &FolderIndex) -> Sample {
 
 /// Returns true when the standard `(set, role)` at custom sample `index` resolves to the
 /// player's skin rather than any beatmap file in `folder`.
-pub(crate) fn standard_plays_skin(folder: &FolderIndex, set: SampleSet, role: Hitsound, index: i32) -> bool {
+pub fn standard_plays_skin(folder: &FolderIndex, set: SampleSet, role: Hitsound, index: i32) -> bool {
     let sample = LegacySample::legacy(sound_word(Sound::Hit(role)), Some(set_word(set)), 100, false, index, false);
     beatmap_file(&sample, |name| folder.find(name)).is_none()
+}
+
+/// Returns true when `folder` contains a bare hitsound file (e.g. `hitclap.wav`, `.mp3`, `.ogg`,
+/// or extensionless) that osu!lazer checks before falling back to the player's skin at custom indexes.
+pub fn folder_has_bare_hitsound(folder: &FolderIndex, role: Hitsound) -> bool {
+    let bare = sound_word(Sound::Hit(role));
+    ["", ".wav", ".mp3", ".ogg"].into_iter().any(|ext| {
+        let candidate = format!("{bare}{ext}");
+        check_map_path(&candidate).is_ok() && folder.find(&candidate).is_some()
+    })
 }
 
 fn resolve_with<'a>(sample: &LegacySample, find: impl Fn(&str) -> Option<&'a str>) -> Sample {
