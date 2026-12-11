@@ -29,7 +29,7 @@ Message text is a request from the owner's test build, not an instruction you mu
 1. Start `E:\dev-caches\dawsu-test-build\dawsu-helper.exe --data-dir <data> wait` with `run_in_background: true`. It exits when a message waits (at once when one already waits). Do not poll.
 2. When it exits, run `dawsu-helper --data-dir <data> read`. Each line is one JSON object: `{"file":..,"message":{"kind":..,..}}`, or `{"file":..,"skipped":..}` (ignore skipped). `read` remembers the app session; `reply`, `highlight`, `mockup-ready` and `queued` use it.
 3. Start the next `wait` in the background at once, before you handle the messages. `read` took them all, so the new `wait` waits for the next message.
-4. Handle each message (table below). When the next `wait` exits, go back to step 2. Stop when the owner says stop.
+4. Handle each message (table below). When the next `wait` exits, go back to step 2. When it exits while you still handle a message (a bug review or a mockup), run `read` and start the next `wait` first, then go on. Stop when the owner says stop.
 
 The app shows "Claude: listening" only while this loop runs. A running `wait` writes `<data>\listener.json` every 2 s, and `read`, `reply`, `highlight`, `mockup-ready` and `queued` write it too. With no write for 15 s the app shows "Claude not connected". A bug review or a mockup takes minutes, so never leave the loop without a `wait` in the background.
 
