@@ -224,6 +224,8 @@ fn helper_chat_typing_never_reaches_the_editor_keys() {
     h.run_steps(2);
     h.state_mut().app.select_song_object(0, false);
     h.state_mut().app.select_song_object(1, true);
+    // Headless playback runs on a simulated clock (as `fix04_follow_and_snap`).
+    h.state_mut().app.set_simulated_playing_for_tests(Some(false));
     h.run_steps(2);
     // Control: with the chat closed, W reaches the editor.
     h.key_press(egui::Key::W);
@@ -258,6 +260,10 @@ fn helper_chat_typing_never_reaches_the_editor_keys() {
     h.key_press_modifiers(CTRL, egui::Key::Z);
     h.run_steps(2);
     assert_eq!(additions(&h.state().app), [false, false, false], "control: Ctrl+Z undoes the whistle");
+    // Control: Space reaches the transport here, so the unchanged playing state above means something.
+    h.key_press(egui::Key::Space);
+    h.run_steps(2);
+    assert_ne!(h.state().app.is_playing(), playing, "control: Space starts or stops playback");
 }
 
 #[test]
