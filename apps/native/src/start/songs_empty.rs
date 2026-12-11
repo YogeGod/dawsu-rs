@@ -5,8 +5,8 @@ use super::{GroupMode, STARS_MAX, SortMode, Start};
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
 
-/// The text when a BPM or stars filter meets an index without osu!.db stats (all 0).
-pub(super) const NEEDS_OSU_DB: &str = "BPM and stars need osu!.db (not found)";
+/// The text when a map stats filter (BPM, stars, AR, length …) meets an index without osu!.db stats (all 0).
+pub(super) const NEEDS_OSU_DB: &str = "BPM, stars and other map stats need osu!.db (not found)";
 
 /// The line under the Songs card when no mapset shows.
 pub(super) fn empty_text(query: &str, filters: &[String], hide_offline: bool, needs_osu_db: bool) -> String {

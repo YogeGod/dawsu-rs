@@ -29,8 +29,13 @@ pub(super) fn window_map_not_found(title: &str, searched: &[PathBuf]) -> String 
 /// (any program can put "osu! - " in its title) or the process cannot be read.
 #[cfg(windows)]
 pub(super) fn osu_folder_of_window(hwnd: isize) -> Option<PathBuf> {
-    let exe = process_image_of_window(hwnd)?;
-    let exe = dawsu_foundation::path::plain_os_path(&exe);
+    osu_folder_of_exe(&process_image_of_window(hwnd)?)
+}
+
+/// The folder of an `osu!.exe` image path (`\\?\` stripped); `None` for any other program.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn osu_folder_of_exe(exe: &Path) -> Option<PathBuf> {
+    let exe = dawsu_foundation::path::plain_os_path(exe);
     let is_osu = exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("osu!.exe"));
     if is_osu { exe.parent().map(Path::to_path_buf) } else { None }
 }
@@ -94,6 +99,15 @@ mod tests {
         assert!(!text.contains(r"\\?\"), "{text}");
         assert!(text.contains("Preferences → Folders"), "{text}");
         assert!(window_map_not_found("osu! - X [Y]", &[]).contains("no Songs folder was found"));
+    }
+
+    /// Only osu!stable's own image names the osu! folder; any program may title a window "osu! - ".
+    #[cfg(windows)]
+    #[test]
+    fn osu_folder_of_exe_takes_only_osu_exe_and_strips_the_verbatim_prefix() {
+        assert_eq!(osu_folder_of_exe(Path::new(r"\\?\F:\osu!\osu!.exe")), Some(PathBuf::from(r"F:\osu!")));
+        assert_eq!(osu_folder_of_exe(Path::new(r"F:\osu!\OSU!.EXE")), Some(PathBuf::from(r"F:\osu!")));
+        assert_eq!(osu_folder_of_exe(Path::new(r"C:\x\chrome.exe")), None);
     }
 
     #[test]

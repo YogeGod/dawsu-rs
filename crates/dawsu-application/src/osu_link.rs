@@ -770,6 +770,10 @@ mod tests {
         let candidates = candidate_songs_folders(None, Some(&osu));
         assert!(candidates.contains(&osu.join("Songs")), "{candidates:?}");
         assert!(candidates.contains(&elsewhere), "{candidates:?}");
+        // A Songs preference equal to the running osu!'s Songs folder is listed once, first.
+        let same = candidate_songs_folders(Some(&osu.join("Songs")), Some(&osu));
+        assert_eq!(same.iter().filter(|p| **p == osu.join("Songs")).count(), 1, "{same:?}");
+        assert_eq!(same.first(), Some(&osu.join("Songs")));
         #[cfg(windows)]
         assert_eq!(match_window_title_in_songs("osu!  - Dawsu Unique - Running Osu Set (Tester) [Hard].osu", &candidates), Some(map));
     }

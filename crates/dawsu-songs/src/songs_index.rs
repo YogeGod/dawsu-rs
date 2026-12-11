@@ -189,7 +189,7 @@ pub struct SongsSearchResult {
     pub collections: Vec<crate::songs_filter::CollectionSummary>,
     /// Search keywords osu!stable cannot back (`ranked`, `created`, `submitted`, `divisor`).
     pub skipped: Vec<String>,
-    /// A BPM or stars filter is set but no osu!.db was found, so every BPM and star value is 0.
+    /// A map stats filter leaves out 0, but no osu!.db was found, so every stats value is 0.
     pub needs_osu_db: bool,
 }
 

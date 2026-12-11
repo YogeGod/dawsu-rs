@@ -140,7 +140,7 @@ pub struct FilterOutcome {
     pub groups: Vec<GroupSummary>,
     pub open_group: Option<String>,
     pub skipped: Vec<String>,
-    /// A BPM or stars filter is set but the index has no stats (no osu!.db: the folder scan stores 0).
+    /// A map stats filter leaves out 0, but the index has no stats (no osu!.db: the folder scan stores 0).
     pub needs_osu_db: bool,
 }
 
@@ -214,6 +214,20 @@ fn now_ms() -> i64 {
 // ---------------------------------------------------------------------------------------------
 
 /// Native star rating of a difficulty (lazer filters and sorts converts by it too).
+/// True when a stats filter (stars, AR, HP, CS, OD, length, BPM, or the stars slider) leaves out
+/// the value 0, which is all a folder-scan index (no osu!.db) stores: then only osu!.db can match.
+fn stats_filter_excludes_zero(c: &Criteria, opts: &SongsFilterOptions) -> bool {
+    fn excludes<T: PartialOrd + Copy + Default>(r: &Range<T>) -> bool {
+        r.has_filter() && !r.is_in_range(T::default())
+    }
+    excludes(&c.stars)
+        || [&c.ar, &c.hp, &c.cs, &c.od].into_iter().any(excludes)
+        || excludes(&c.length)
+        || excludes(&c.bpm)
+        || opts.stars_min.is_some_and(|min| min > 0.0)
+        || opts.stars_max.is_some_and(|max| max < 0.0)
+}
+
 pub fn native_stars(mode: u8, stats: &DiffStats) -> f64 {
     stats.stars[usize::from(mode.min(3))]
 }
@@ -617,8 +631,7 @@ impl SongsIndex {
         };
         let open_cards: &[Card] = open.map_or(&[], |i| &buckets[i].1);
         let matches = open_cards.iter().take(limit).map(|card| self.card_entry(card)).collect();
-        let stats_filter = criteria.bpm.has_filter() || criteria.stars.has_filter() || opts.stars_min.is_some() || opts.stars_max.is_some();
-        let needs_osu_db = stats_filter && self.source_kind != crate::songs_index::SOURCE_OSU_DB;
+        let needs_osu_db = self.source_kind != crate::songs_index::SOURCE_OSU_DB && stats_filter_excludes_zero(&criteria, opts);
         FilterOutcome {
             matches,
             matching: open_cards.len(),
@@ -749,8 +762,14 @@ mod filter_tests {
         assert!(run(&idx, "bpm>200", &opts()).needs_osu_db);
         assert!(run(&idx, "stars>5", &opts()).needs_osu_db);
         assert!(run(&idx, "", &SongsFilterOptions { stars_min: Some(4.5), ..opts() }).needs_osu_db);
-        assert!(run(&idx, "", &SongsFilterOptions { stars_max: Some(6.0), ..opts() }).needs_osu_db);
         assert!(!run(&idx, "camellia", &opts()).needs_osu_db, "a text search needs no stats");
+        for q in ["ar>9", "hp>=5", "cs=4", "od>8", "length>60"] {
+            assert!(run(&idx, q, &opts()).needs_osu_db, "{q}");
+        }
+        // A range that keeps 0 matches folder-scan maps: an empty list then is a text miss.
+        let slider_max = SongsFilterOptions { stars_max: Some(6.0), ..opts() };
+        assert!(!run(&idx, "zzz", &slider_max).needs_osu_db, "slider max keeps 0 stars");
+        assert!(!run(&idx, "bpm<200 zzz", &opts()).needs_osu_db, "bpm<200 keeps 0 BPM");
     }
 
     #[test]

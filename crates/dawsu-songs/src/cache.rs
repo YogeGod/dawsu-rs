@@ -248,6 +248,22 @@ mod songs_index_cache_tests {
         dir
     }
 
+    /// Finding 1: the "needs osu!.db" flag reaches the search result the Songs card reads.
+    #[test]
+    fn a_stars_filter_on_a_folder_scan_index_reports_needs_osu_db_in_the_search_result() {
+        let root = scratch_dir("needs-osu-db");
+        let songs = root.join("Songs");
+        let map_dir = songs.join("1 Artist - Title");
+        std::fs::create_dir_all(&map_dir).unwrap();
+        std::fs::write(map_dir.join("Map.osu"), "[Metadata]\nArtist:Artist\nTitle:Title\nVersion:Hard\n").unwrap();
+        let cache = SongsIndexCache::new(root.join("data"));
+        let result = cache.search(&songs, "stars>5", 50, false, &SongsFilterOptions::default());
+        let plain = cache.search(&songs, "title", 50, false, &SongsFilterOptions::default());
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(result.matches.is_empty() && result.needs_osu_db, "no osu!.db: stars are 0");
+        assert!(!plain.needs_osu_db && plain.matches.len() == 1);
+    }
+
     #[test]
     fn single_flight_coalesces_concurrent_cold_searches_to_one_build() {
         let root = scratch_dir("single-flight");
