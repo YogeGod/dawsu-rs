@@ -65,6 +65,18 @@ impl HelperDirs {
     pub fn cli_state(&self) -> PathBuf {
         self.root.join("cli-state.json")
     }
+    /// The "What to test" list (written by `dawsu-helper checklist build`, read by the app).
+    pub fn checklist(&self) -> PathBuf {
+        self.root.join("checklist.json")
+    }
+    /// The owner's ticks (written by the app only).
+    pub fn ticks(&self) -> PathBuf {
+        self.root.join("ticks.json")
+    }
+    /// One entry per test build (written by `dawsu-helper checklist build` only).
+    pub fn builds(&self) -> PathBuf {
+        self.root.join("builds.json")
+    }
 }
 
 /// A parsed message file name: `<utc-ms>-<pid>-<counter>-<kind>.json`.

@@ -6,12 +6,15 @@
 //! dawsu-helper --data-dir <dir> reply [--session S] (<text> | --stdin)
 //! dawsu-helper --data-dir <dir> highlight [--session S] (--node-id N | --label L [--role R] | --rect x0,y0,x1,y1) [--seconds S]
 //! dawsu-helper --data-dir <dir> queue-claim <idea_id>
+//! dawsu-helper --data-dir <dir> checklist build --repo <repo> [--runs <vault>\agents\runs] [--build <id>]
+//! dawsu-helper --data-dir <dir> checklist reload [--session S]
 //! ```
 //!
 //! `--data-dir` is the helper folder (`%LOCALAPPDATA%\dawsu-rs\test-helper`). `read` prints one
 //! JSON line per message (`{"file":..,"message":{..}}`, or `{"file":..,"skipped":..}`) and
 //! remembers the app session, which `reply` and `highlight` then use.
 
+use crate::checklist::builder::{BuildInput, build};
 use crate::ideas::{QueueClaim, queue_claim};
 use crate::mailbox::{HelperDirs, Receiver, SendOutcome, Sender, wait_for_pending};
 use crate::protocol::{Direction, Envelope, HighlightTarget, Message, Rect, split_reply};
@@ -27,7 +30,7 @@ pub const EXIT_TIMEOUT: i32 = 3;
 pub const EXIT_ALREADY_CLAIMED: i32 = 4;
 pub const EXIT_NO_SESSION: i32 = 5;
 
-const USAGE: &str = "usage: dawsu-helper --data-dir <dir> (wait [--timeout-secs N] [--poll-ms N] | read [--max N] | reply [--session S] (<text> | --stdin) | highlight [--session S] (--node-id N | --label L [--role R] | --rect x0,y0,x1,y1) [--seconds S] | queue-claim <idea_id>)";
+const USAGE: &str = "usage: dawsu-helper --data-dir <dir> (wait [--timeout-secs N] [--poll-ms N] | read [--max N] | reply [--session S] (<text> | --stdin) | highlight [--session S] (--node-id N | --label L [--role R] | --rect x0,y0,x1,y1) [--seconds S] | queue-claim <idea_id> | checklist build --repo <repo> [--runs <dir>] [--build <id>] | checklist reload [--session S])";
 
 /// Longest highlight, in seconds (plan 3.4).
 const MAX_HIGHLIGHT_SECONDS: f32 = 10.0;
@@ -97,6 +100,7 @@ pub fn run(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write, err: &mut
         "reply" => reply(&dirs, &args, stdin),
         "highlight" => highlight(&dirs, &args),
         "queue-claim" => claim(&dirs, &args, out),
+        "checklist" => checklist(&dirs, &args, out),
         other => Err((EXIT_USAGE, format!("unknown command `{other}`\n{USAGE}"))),
     };
     match result {
@@ -224,6 +228,40 @@ fn claim(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
             Ok(EXIT_OK)
         }
         QueueClaim::AlreadyClaimed => Err((EXIT_ALREADY_CLAIMED, format!("{idea_id} was claimed before"))),
+    }
+}
+
+/// `checklist build`: run by `tools/make-test-build.ps1` after the build and the copy both
+/// worked. `checklist reload`: asks a running app to read `checklist.json` again.
+fn checklist(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
+    match args.positional.first().map(String::as_str) {
+        Some("build") => {
+            let repo = args.get("--repo").ok_or_else(|| usage("checklist build needs --repo".into()))?;
+            let runs = args.get("--runs").map(std::path::Path::new);
+            // The same rule as `apps/native/build.rs` for the id the app shows.
+            if let Some(id) = args.get("--build")
+                && (id.is_empty() || id.len() > 64 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+            {
+                return Err(usage(format!("--build: not a build id: {id}")));
+            }
+            let input = BuildInput { repo: std::path::Path::new(repo), runs, dirs, build: args.get("--build").map(str::to_owned), now_ms: crate::utc_now_ms() };
+            let report = build(&input).map_err(failed)?;
+            let builds = if report.same_build { "kept (same build)" } else { "added" };
+            let since = if report.since_fallback { "; the last build is not in this branch, so commits are taken by time" } else { "" };
+            writeln!(
+                out,
+                "checklist for {}: {} items ({} from CHANGELOG, {} from commits, {} from run logs, {} from an earlier build); {} run-log headings gave no items; builds.json: {builds}{since}",
+                report.key, report.total, report.changelog, report.commits, report.run_logs, report.carried, report.unmatched
+            )
+            .map_err(failed)?;
+            Ok(EXIT_OK)
+        }
+        Some("reload") => {
+            let session = session(dirs, args)?;
+            send_to_app(&Sender::new(dirs.inbox(), None), &session, Message::ChecklistReload)?;
+            Ok(EXIT_OK)
+        }
+        _ => Err(usage("checklist needs `build` or `reload`".into())),
     }
 }
 

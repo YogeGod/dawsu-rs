@@ -134,6 +134,23 @@ fn wait_exits_at_once_while_a_message_waits_and_times_out_otherwise() {
 }
 
 #[test]
+fn checklist_reload_asks_the_last_read_session_and_checklist_build_needs_a_repo() {
+    let (_s, dirs) = setup("cli-checklist");
+    assert_eq!(cli(&dirs, &["checklist", "reload"], "").code, EXIT_NO_SESSION, "no session seen yet");
+    app_says(&dirs, "appsession7", Message::Hello { version: "2".into(), build: "b".into(), data_dir: "d".into() });
+    assert_eq!(cli(&dirs, &["read"], "").code, EXIT_OK);
+    let r = cli(&dirs, &["checklist", "reload"], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    let got = app_receives(&dirs);
+    assert_eq!(got.len(), 1);
+    assert_eq!((got[0].session.as_str(), &got[0].message), ("appsession7", &Message::ChecklistReload));
+    assert_eq!(cli(&dirs, &["checklist"], "").code, EXIT_USAGE);
+    assert_eq!(cli(&dirs, &["checklist", "build"], "").code, EXIT_USAGE, "no --repo");
+    assert_eq!(cli(&dirs, &["checklist", "build", "--repo", ".", "--build", r"..\x"], "").code, EXIT_USAGE, "a build id is never a path");
+    assert!(!dirs.builds().exists() && !dirs.checklist().exists());
+}
+
+#[test]
 fn bad_arguments_give_usage() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(run(&["read".to_owned()], &mut "".as_bytes(), &mut out, &mut err), EXIT_USAGE, "no --data-dir");

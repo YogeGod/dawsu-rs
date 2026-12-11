@@ -6,11 +6,12 @@
 //!
 //! This crate holds the protocol, the folder IO (unique names, claim by rename, `done\`
 //! rotation, caps), the single-instance lock, the idea folder rules, the bug recorder and bug
-//! folders (crop, PNG, GIF), and the CLI. It has no
+//! folders (crop, PNG, GIF), the "What to test" checklist builder and its stores, and the CLI. It has no
 //! egui, no editor state and no audio. dawsu-native uses it only behind its `test-helper`
 //! feature, which no release build turns on.
 
 pub mod bug;
+pub mod checklist;
 pub mod cli;
 pub mod ideas;
 pub mod lock;
