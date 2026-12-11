@@ -9,7 +9,7 @@ use super::DEFAULT_SIZE;
 use super::test_helper::{build_helper_harness, open_panel, step_until_helper, type_text, wait_for_hello, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
-    BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, NO_LIST, SAVE_NOTE_LABEL, Tab, panel_area_id,
+    BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, MascotReaction, NO_LIST, SAVE_NOTE_LABEL, Tab, panel_area_id,
 };
 use dawsu_test_helper::checklist::{Checklist, Item, Mark, Source, Tick, Ticks, VERSION};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
@@ -112,6 +112,7 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
         assert_eq!((saved.ticks[0].build.as_str(), saved.ticks[0].hash.as_str()), ("b1", earlier.hash.as_str()), "keyed by the item's own build");
         assert_eq!(saved.ticks[0].state, Mark::Passed);
         assert!(h.query_by_label_contains("1 of 2 passed").is_some());
+        assert_eq!(with_helper(&h, |p| p.panel.react.map(|r| r.kind)), Some(MascotReaction::StepPassed), "a passed step makes the mascot grin");
         assert_eq!(panel_rect(&h), chat, "a tick keeps the panel height");
         open_tab(&mut h, CHAT_TAB);
         assert_eq!(panel_rect(&h), chat);
