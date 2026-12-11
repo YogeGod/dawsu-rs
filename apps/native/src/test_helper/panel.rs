@@ -79,9 +79,9 @@ pub(crate) struct Panel {
     awake_until: f64,
     /// The mascot's swing while dragged (radians), eased toward the drag speed and back to 0.
     drag_lean: f32,
-    /// When the last bug was saved (egui time), for the cheer.
-    pub(crate) cheer_from: Option<f64>,
-    cheer_due: bool,
+    /// The mascot's last reaction (bug saved, step passed) and when it started.
+    pub(crate) react: Option<mascot::React>,
+    react_due: Option<mascot::Reaction>,
     /// The mascot's speech bubble, if one is shown (`bubble.rs`, lines from `quips.rs`).
     pub(crate) bubble: Option<Bubble>,
     /// The event whose line shows on the next frame (the last event wins).
@@ -141,9 +141,9 @@ impl Panel {
         self.trim();
     }
 
-    /// A bug was saved: the mascot cheers on the next frame.
-    pub(crate) fn cheer(&mut self) {
-        self.cheer_due = true;
+    /// A bug was saved or a step passed: the mascot reacts on the next frame.
+    pub(crate) fn react(&mut self, kind: mascot::Reaction) {
+        self.react_due = Some(kind);
     }
 
     /// `event` happened: the mascot says one of its lines on the next frame, replacing any bubble.
@@ -210,8 +210,8 @@ impl Panel {
             self.bounce_from = Some(now);
             self.say(Event::Reply);
         }
-        if std::mem::take(&mut self.cheer_due) {
-            self.cheer_from = Some(now);
+        if let Some(kind) = self.react_due.take() {
+            self.react = Some(mascot::React { kind, from: now });
         }
         let palette = theme::palette();
         let screen = ctx.content_rect();
@@ -236,7 +236,7 @@ impl Panel {
                 self.drag_lean = 0.0;
             }
             self.touch.hover(now, response.hovered());
-            let pose = mascot::pose_in(now, self.bounce_from, mood).touched(now, &self.touch).dangled(self.drag_lean).cheered(now, self.cheer_from);
+            let pose = mascot::pose_in(now, self.bounce_from, mood).reacted(now, self.react).touched(now, &self.touch).dangled(self.drag_lean);
             mascot::paint(ui.painter(), rect, &palette, pose);
             if mood == mascot::Mood::Thinking {
                 mascot::paint_thinking(ui.painter(), rect, now);
@@ -255,7 +255,7 @@ impl Panel {
         if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
             self.awake_until = now + mascot::AWAKE_SECS;
         }
-        if self.touch.moving(now) || mascot::running(self.cheer_from, now, mascot::CHEER_SECS) || self.drag_lean != 0.0 {
+        if self.touch.moving(now) || self.react.is_some_and(|r| r.running(now)) || self.react_due.is_some() || self.drag_lean != 0.0 {
             ctx.request_repaint();
         } else if self.open || now < self.awake_until || mood == mascot::Mood::Thinking || mascot::running(self.bounce_from, now, mascot::BOUNCE_SECS) {
             ctx.request_repaint_after(mascot::next_repaint(now, self.bounce_from));
@@ -320,7 +320,10 @@ impl Panel {
                 } else if self.tab == Tab::Checklist {
                     let changed = scroll.id_salt("dawsu-test-helper-checklist").show(ui, |ui| checklist_ui::show(ui, &mut self.checklist, palette)).inner;
                     match changed.as_ref().filter(|c| c.new_mark).and_then(|c| c.mark) {
-                        Some(Mark::Passed) => self.say(Event::Ticked),
+                        Some(Mark::Passed) => {
+                            self.say(Event::Ticked);
+                            self.react(mascot::Reaction::StepPassed);
+                        }
                         Some(Mark::Failed) => self.say(Event::StepFailed),
                         None => {}
                     }

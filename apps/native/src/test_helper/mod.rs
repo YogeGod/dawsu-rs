@@ -161,7 +161,7 @@ impl Helper {
             }
             worker::FromWorker::BugSaved { result: Ok((id, dir)) } => {
                 self.recorder.saved();
-                self.panel.cheer();
+                self.panel.react(mascot::Reaction::BugSaved);
                 self.panel.say(quips::Event::BugSaved);
                 self.panel.note(format!("Bug {id} saved in {dir}."));
             }
@@ -327,6 +327,8 @@ pub(crate) use ideas_ui::{
     BoxShot, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL, QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL,
     THUMB_CACHE_CAP,
 };
+#[cfg(test)]
+pub(crate) use mascot::Reaction as MascotReaction;
 #[cfg(test)]
 pub(crate) use panel::{
     CLEAR_LABEL, FORGET_LABEL, LISTENING, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, NOT_LISTENING, POINT_HINT, POINT_LABEL, SENT_OFFLINE, more_area_id,
