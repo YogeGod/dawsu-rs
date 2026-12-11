@@ -49,7 +49,7 @@ Use `idea_id` and `bug_id` with `<data>` to find folders. `dir` is only a displa
 4. Copy `mockup-template.html` to `<idea>\mockup.html` with the Write tool. Fill `{{TITLE}}` (short idea title), `{{IDEA_ID}}`, and `{{MOCKUP}}` (the UI, drawn with the `dw-` classes and `--dawsu-*` variables; layout sizes from `docs/DESIGN.md`). No network URL of any kind: no `http`/`https` links, no `//` links, no web fonts, no CDN. Pictures only as `data:` URIs or files in the idea folder.
 5. Render: `pwsh -NoProfile -File .agents/skills/test-helper/scripts/render-mockup.ps1 -IdeaDir <idea> -Scale <pixels_per_point from design-tokens.json>` (add `-Width`/`-Height` when the mockup needs another size than 1280x800). It prints one JSON line.
    - Exit 0, `"html_only":false`: Read `<idea>\mockup.png` and check that it shows the mockup, not an error page. `"fonts":"ok"` means Inter and Roboto Mono loaded. Then `dawsu-helper --data-dir <data> mockup-ready <idea_id>`.
-   - Exit 0, `"html_only":true` (no Edge or Chrome), or exit 1 (the browser failed): `dawsu-helper --data-dir <data> mockup-ready --html-only <idea_id>`.
+   - Exit 0, `"html_only":true` (no Edge or Chrome), or exit 1 (every browser found failed; it tries Edge, then Chrome): `dawsu-helper --data-dir <data> mockup-ready --html-only <idea_id>`.
    - Exit 2: the page names a network URL or `mockup.html` is missing. Fix it and render again.
 6. `mockup-ready` refuses a page with a network URL and a missing `mockup.png` without `--html-only`. Then reply one line: what the mockup shows.
 
