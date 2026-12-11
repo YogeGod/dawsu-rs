@@ -21,6 +21,46 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Save a UI idea, start a recording, click the mascot, or get a Claude reply — each time a pink speech bubble shows.
 - Do two of these quickly — only one speech bubble shows at a time, and it fades after a few seconds.
 - Click a speech bubble — it closes at once.
+- Drag the mascot to another place and let go — it stays there, also after you close and open dawsu!.
+- Press Minimize in the helper panel — only the mascot stays; click the mascot to open the panel again.
+- Look at Fit, the zoom buttons, bookmark Remove and the Save message — the mascot and panel cover none of them.
+- Start a bug recording — the mascot stays where it was and does not jump over the zoom buttons.
+
+## Open from osu!
+
+- Keep a map open in the osu! stable editor, with osu! installed outside the normal folder. Use File, Open from osu! — dawsu! opens that map.
+
+## Lanes and hits
+
+- On the Drums tab, press Default — the 12 skin lanes show, and lanes with other hits show under "Other lanes in this map".
+- Add a whistle with W in the Inspector — the hit shows in a lane row; no hit is hidden anywhere.
+- Copy two hits and paste them where one hit already is — the status says "Pasted 1 hit · 1 already there (kept)".
+- In Default mode, put a skin hit on a moment that has an index 2 or file hit — both hits stay.
+- Compare the hit counts in the status bar, the Overview and Export — they use the same words: sounds and moments.
+
+## Sliders
+
+- Double-click a slider body bar — the body sound changes. Press Ctrl+Z — the sound comes back and no extra empty lane stays.
+
+## Sample Editor
+
+- Change a sound, then press Undo or Reset — the Zero-crossing snap and Remove leading silence boxes show the real state.
+- Tick Remove leading silence on a sound with no silence — it says "Nothing to trim: the sound starts within 0.5 ms".
+- Open a sound with no edits — no A/B switch shows.
+
+## Toolbar and playback
+
+- Look at the top toolbar in Focus and in Studio — a "Focus | Studio" switch shows in both, with the current one lit.
+- Click any button, then press Space — playback starts or stops; the button is not pressed again.
+
+## Save
+
+- Open a copied map where your own green line sits on a hit, change that hit's sound, then Save — the .osu has one green line there, not two.
+- Copy hitsounds to another difficulty that has its own green line on a hit — that difficulty keeps one green line there.
+
+## Songs browser
+
+- Open the Songs browser without osu!.db — it says "BPM, stars and other map stats need osu!.db (not found)".
 
 ## Chat
 
