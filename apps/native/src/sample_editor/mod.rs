@@ -395,6 +395,8 @@ mod tests {
         harness.get_by_role_and_label(Role::Button, "Undo").click();
         harness.step();
         assert_eq!(leading_box(&harness), Some(Toggled::False), "Undo shows the old box value in the same frame");
+        // The toolbar above was drawn before the Undo ran; the repaint it asked for enables Redo.
+        harness.step();
 
         harness.get_by_role_and_label(Role::Button, "Redo").click();
         harness.step();
