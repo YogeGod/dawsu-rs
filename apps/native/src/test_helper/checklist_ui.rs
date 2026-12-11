@@ -237,6 +237,35 @@ fn row(
     change
 }
 
+/// [`row`], or only its space when the whole row lies outside the visible part of the list
+/// (build-3 finding 97). A row's widgets give AccessKit nodes with unclipped bounds, so a
+/// row scrolled out of view kept a box over the "More" button and a screen-reader click
+/// there toggled the step. The height comes from the row's last drawn frame; a row never
+/// drawn yet, or with its "what is broken" box open, is always drawn.
+fn visible_row(
+    ui: &mut egui::Ui,
+    item: &Item,
+    list: &Checklist,
+    ticks: &Ticks,
+    draft: &mut Option<Draft>,
+    note: Option<String>,
+    palette: &theme::Palette,
+) -> Option<Change> {
+    let id = egui::Id::new(("dawsu-test-helper-row", &item.build, &item.hash));
+    let top = ui.next_widget_position().y;
+    let open = draft.as_ref().is_some_and(|d| d.is_for(item));
+    if let Some(height) = ui.data(|d| d.get_temp::<f32>(id))
+        && !open
+        && !ui.clip_rect().y_range().intersects(egui::Rangef::new(top, top + height))
+    {
+        ui.allocate_space(egui::vec2(ui.available_width(), height));
+        return None;
+    }
+    let drawn = ui.scope(|ui| row(ui, item, list, ticks, draft, note, palette));
+    ui.data_mut(|d| d.insert_temp(id, drawn.response.rect.height()));
+    drawn.inner
+}
+
 /// Draws the list inside the panel's fixed-height scroll area. Returns a mark or note the owner changed.
 pub(crate) fn show(ui: &mut egui::Ui, view: &mut ChecklistView, palette: &theme::Palette) -> Option<Change> {
     let ChecklistView { list, error, ticks, show_notes, draft } = view;
@@ -265,7 +294,7 @@ pub(crate) fn show(ui: &mut egui::Ui, view: &mut ChecklistView, palette: &theme:
         for item in items {
             // A plain step shows no label, only the "from an earlier build" mark.
             let note = earlier_note(list, ticks, item);
-            changed = row(ui, item, list, ticks, draft, note, palette).or(changed);
+            changed = visible_row(ui, item, list, ticks, draft, note, palette).or(changed);
         }
     }
     if !notes.is_empty() || !list.unmatched.is_empty() {
@@ -291,7 +320,7 @@ pub(crate) fn show(ui: &mut egui::Ui, view: &mut ChecklistView, palette: &theme:
                     Some(earlier) => format!("{} · {earlier}", item.label),
                     None => item.label.clone(),
                 };
-                changed = row(ui, item, list, ticks, draft, Some(note), palette).or(changed);
+                changed = visible_row(ui, item, list, ticks, draft, Some(note), palette).or(changed);
             }
         }
     }

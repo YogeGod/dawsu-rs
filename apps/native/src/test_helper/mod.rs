@@ -328,7 +328,7 @@ impl Drop for HelperPlugin {
 #[cfg(test)]
 pub(crate) use box_tool::BoxTool;
 #[cfg(test)]
-pub(crate) use checklist_ui::{BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, NO_LIST, SAVE_NOTE_LABEL, Tab};
+pub(crate) use checklist_ui::{BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, NO_LIST, PASSED_PREFIX, SAVE_NOTE_LABEL, Tab};
 #[cfg(test)]
 pub(crate) use ideas_ui::{
     BoxShot, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL, QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL,

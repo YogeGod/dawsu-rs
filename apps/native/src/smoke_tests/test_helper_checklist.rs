@@ -9,14 +9,14 @@ use super::DEFAULT_SIZE;
 use super::test_helper::{build_helper_harness, open_panel, step_until_helper, type_text, wait_for_hello, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
-    BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, MascotReaction, NO_LIST, QuipEvent, SAVE_NOTE_LABEL, Tab, panel_area_id,
+    BROKEN_HINT, MORE_LABEL, PASSED_PREFIX, POINT_LABEL, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, MascotReaction, NO_LIST, QuipEvent, SAVE_NOTE_LABEL, Tab, panel_area_id,
 };
 use dawsu_test_helper::checklist::{Checklist, Item, Mark, Source, Tick, Ticks, VERSION};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
 use dawsu_test_support::Scratch;
-use eframe::egui::{self, Event, Modifiers};
+use eframe::egui::{self, Event, Modifiers, MouseWheelUnit};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -86,6 +86,8 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
 
         h.get_by_label_contains("Show developer notes (3)").click();
         h.run_steps(2);
+        // The notes sit under the steps; steps out of view have no screen-reader box (finding 97).
+        scroll_list(&mut h, -2000.0);
         for text in [COMMIT, "W / E / R: Press W to toggle whistle.", "Open a copied map"] {
             assert!(h.query_by_label(text).is_some(), "{text} shows under developer notes");
         }
@@ -95,6 +97,7 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
         assert!(h.query_by_label_contains("2026-12-11-gui-test-helper-s4").is_some(), "a run-log note shows its folder");
         assert!(h.query_by_label_contains("1 run-log heading").is_some(), "the unmatched count shows with the notes");
         assert_eq!(panel_rect(&h), chat, "open notes keep the panel height");
+        scroll_list(&mut h, 2000.0);
         h.get_by_label_contains("Hide developer notes (3)").click();
         h.run_steps(2);
         assert!(h.query_by_label(COMMIT).is_none(), "the notes close again");
@@ -222,4 +225,64 @@ fn a_failed_step_shows_a_cross_takes_a_note_of_what_is_broken_and_clears_again()
     assert!(h.query_by_label_contains("at all, twice").is_none(), "clearing the cross drops the note");
     assert!(h.query_by_label_contains("0 of 2 passed").is_some());
     assert_eq!(panel_rect(&h), chat);
+}
+
+/// Turns the mouse wheel over the panel's list by `dy` points (negative: down) and waits for it.
+fn scroll_list(h: &mut Harness<'_, Native>, dy: f32) {
+    let over = egui::pos2(panel_rect(h).center().x, (h.get_by_label(MORE_LABEL).rect().bottom() + h.get_by_label(POINT_LABEL).rect().top()) / 2.0);
+    h.input_mut().events.push(Event::PointerMoved(over));
+    let steps = (dy.abs() / 400.0).ceil() as usize;
+    for _ in 0..steps {
+        h.input_mut().events.push(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy / steps as f32),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(30);
+}
+
+/// The ✓ boxes of the steps the screen reader can reach, top to bottom.
+fn mark_boxes(h: &Harness<'_, Native>) -> Vec<(String, egui::Rect)> {
+    let mut boxes: Vec<_> = h.query_all_by_label_contains(PASSED_PREFIX).map(|n| (n.accesskit_node().label().map(|l| l.to_string()).unwrap_or_default(), n.rect())).collect();
+    boxes.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    boxes
+}
+
+/// Finding 97: a step scrolled out of the list kept its screen-reader box, over the "More"
+/// button, so a screen-reader click there toggled the step. Only steps inside the list's
+/// visible part are there; scrolling brings the others in, at the same places.
+#[test]
+fn checklist_rows_scrolled_out_of_view_have_no_screen_reader_box() {
+    let scratch = Scratch::new("helper-checklist-a11y");
+    let long: Vec<Item> = (0..40).map(|i| Item::step("Mascot", &format!("Step {i:02} with a long text that wraps onto a second line"), "b2")).collect();
+    write_list(&scratch, long);
+    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    open_panel(&mut h);
+    open_tab(&mut h, CHECKLIST_TAB);
+    step_until_helper(&mut h, WAIT, "the list is read", |p| p.panel.checklist.list.is_some());
+    h.run_steps(3);
+    let panel = panel_rect(&h);
+    // The list sits between the "More" header row and the "Point at it" row.
+    let (top, bottom) = (h.get_by_label(MORE_LABEL).rect().bottom(), h.get_by_label(POINT_LABEL).rect().top());
+    let check = |h: &Harness<'_, Native>, when: &str| {
+        let boxes = mark_boxes(h);
+        assert!(!boxes.is_empty() && boxes.len() < 40, "{when}: some steps, not all 40: {}", boxes.len());
+        for (label, rect) in &boxes {
+            assert!(rect.bottom() > top && rect.top() < bottom, "{when}: {label} at {rect:?} is outside the list ({top}..{bottom})");
+        }
+        boxes
+    };
+    let first = check(&h, "at the top");
+    assert!(first[0].0.contains("Step 00"), "the first step shows first: {first:?}");
+
+    scroll_list(&mut h, -16_000.0);
+    let last = check(&h, "at the bottom");
+    assert!(last.last().is_some_and(|(label, _)| label.contains("Step 39")), "scrolling reaches the last step: {last:?}");
+    assert!(last.iter().all(|(label, _)| !label.contains("Step 00")), "the first step is gone at the bottom");
+    assert_eq!(panel_rect(&h), panel, "the panel keeps its height");
 }
