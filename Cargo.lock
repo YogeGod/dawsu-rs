@@ -1159,6 +1159,7 @@ version = "2.0.0-beta.2"
 dependencies = [
  "asio-sys",
  "cpal",
+ "dawsu-test-support",
  "serde",
  "signalsmith-stretch",
  "symphonia",
