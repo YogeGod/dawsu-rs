@@ -146,9 +146,11 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
         };
         match (objects.get(&id.0), answers.get(&id.0)) {
             (Some(obj), Some(answer)) => {
-                // An object's edits touch only its own line and green lines added in this compile(),
+                // An object's edits touch only its own line, green lines added in this compile() and
+                // existing green lines at the exact time it needs, edited in place (index and volume),
                 // so a refused edit is undone by putting the line back, removing lines added since
-                // `mark`, and re-inserting any earlier pending restore consumed during this object.
+                // `mark`, putting back the in-place edits (`GreenState::edited`), and re-inserting any
+                // earlier pending restore consumed during this object.
                 let (before, mark, saved_pending) = (out.snapshot_line(obj.line()), out.next_line_id(), green_state.pending.clone());
                 let mut removed_pending = Vec::new();
                 let edited_mark = green_state.edited.len();

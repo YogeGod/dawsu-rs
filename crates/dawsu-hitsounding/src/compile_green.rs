@@ -93,8 +93,11 @@ fn edit_in_place(trial: &mut OsuFile, state: &mut GreenState, offset: f64, time:
     let Some(snapshot) = trial.snapshot_line(tp.line()) else {
         return false;
     };
+    // Compared as lazer reads them (index below 0 is 0, volume clamped to 0-100), so a field that
+    // already plays the wanted value keeps its bytes, for example a volume written as 120.
+    let (index_now, volume_now) = (tp.sample_index().map(|i| i.max(0)), tp.volume().map(|v| v.clamp(0, 100)));
     let mut changed = false;
-    for (field, current, want) in [(4, tp.sample_index(), index), (5, tp.volume(), Some(volume))] {
+    for (field, current, want) in [(4, index_now, index), (5, volume_now, Some(volume))] {
         let Some(want) = want else { continue };
         if current != Some(want) {
             if trial.set_field(tp.line(), field, &want.to_string()).is_err() {

@@ -836,3 +836,26 @@ fn a_refused_tail_keeps_the_head_edit_on_the_mappers_line_and_adds_no_line_at_it
     );
     assert_eq!(dec(&reopen(&out)).moments()[head.0].volume(), 80);
 }
+
+#[test]
+fn an_in_place_index_edit_keeps_a_volume_written_above_100() {
+    // The mapper's line writes volume 120, which lazer plays as 100. A head index change edits only
+    // the index field; the volume bytes stay "120".
+    let file = read(
+        concat!(
+            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
+            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50,4,3,1,120,0,1\r\n\r\n[HitObjects]\r\n",
+            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
+        )
+        .as_bytes(),
+    );
+    let mut h = dec(&file);
+    let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
+    assert_eq!(h.moments()[head.0].volume(), 100);
+    h.set_moment_state(head, 100, [(std(SampleSet::Drum, Hitsound::Normal, 2), 100)]);
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mapper_line = file.timing_points().into_iter().find(|t| !t.uninherited()).unwrap().line();
+    assert_eq!(out.line_text(mapper_line).unwrap(), "3000,-50,4,3,2,120,0,1", "{}", String::from_utf8_lossy(&out.to_bytes()));
+    assert_eq!(dec(&reopen(&out)).moments()[head.0].hits().cloned().collect::<Vec<_>>(), [std(SampleSet::Drum, Hitsound::Normal, 2)]);
+}
