@@ -74,6 +74,11 @@ impl Deliver {
         self.counters.delivered.fetch_add(1, Ordering::SeqCst);
     }
 
+    /// One picture into `tx`, for a UI idea's box (S6).
+    pub(crate) fn single(tx: SyncSender<Shot>, pixels_per_point: f32) -> Deliver {
+        Deliver { tx: Some(tx), pixels_per_point, counters: Arc::default() }
+    }
+
     /// The warm-up shot (S0): taken once and thrown away.
     #[cfg(test)]
     pub(crate) fn is_warm_up(&self) -> bool {

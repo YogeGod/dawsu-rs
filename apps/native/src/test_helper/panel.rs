@@ -4,6 +4,8 @@
 //! `Order::Debug`: egui puts menus and combo boxes at `Order::Foreground`, under the panel.
 
 use super::checklist_ui::{self, ChecklistView, Tab};
+use super::ideas_io::IdeaNews;
+use super::ideas_ui::{self, IdeasView};
 use super::mascot;
 use super::picker;
 use super::recorder::{Recorder, Stage};
@@ -62,6 +64,8 @@ pub(crate) struct Panel {
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
     pub(crate) checklist: ChecklistView,
+    /// "UI ideas" (S6).
+    pub(crate) ideas: IdeasView,
     reply_arrived: bool,
     focus_draft: bool,
 }
@@ -84,6 +88,8 @@ impl Panel {
             FromWorker::Notice(text) => self.notice = Some(text),
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
             FromWorker::Checklist { list, ticks } => self.checklist.set(list, ticks),
+            FromWorker::Idea(IdeaNews::Note(text)) => self.note(text),
+            FromWorker::Idea(news) => self.ideas.apply(news),
             // `Helper::show` hands these to the pointer tools and the recorder before they get here.
             FromWorker::Highlight { .. } | FromWorker::RecordEnded { .. } | FromWorker::BugSaved { .. } => {}
         }
@@ -206,6 +212,10 @@ impl Panel {
                     if let (Some((item, on)), Some(worker)) = (changed, worker) {
                         worker.send(ToWorker::Tick { item, on });
                     }
+                } else if self.tab == Tab::Ideas {
+                    let channel_on = self.channel_off.is_none();
+                    let ideas = &mut self.ideas;
+                    scroll.id_salt("dawsu-test-helper-ideas").show(ui, |ui| ideas_ui::show(ui, ideas, worker, tools, rec, channel_on, palette));
                 } else {
                     scroll.stick_to_bottom(true).show(ui, |ui| {
                         if self.lines.is_empty() {
