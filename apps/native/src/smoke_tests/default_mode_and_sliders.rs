@@ -84,7 +84,7 @@ fn slider_body_popover_and_inspector_mirror_edit_instantly_with_undo() {
         let s = h.state();
         let timeline = s.view.drop_geom.timeline;
         let time_left = s.view.drop_geom.time_left;
-        let song_top = timeline.top() + crate::timeline::RULER_H;
+        let song_top = timeline.top() + crate::timeline::RULER_H + crate::slider_lanes::height(&s.app, false);
         let x_mid = time_left + s.view.x_of(1100.0);
         (timeline, time_left, song_top, s.view.song_height, x_mid)
     };

@@ -605,7 +605,8 @@ impl<T: HostTransport> HostSession<T> {
     /// Consumes the session and returns the underlying transport (useful in tests).
     pub fn into_transport(mut self) -> T {
         self.closed = true;
-        drop(self.shm.take());
+        // Assign, not `drop(..)`: off Windows `ShmChannel` has no `Drop` (clippy::drop_non_drop).
+        self.shm = None;
         drop(std::mem::take(&mut self.plugin_name));
         // Safety: we mark `closed = true` and drop owned sibling fields first so `Drop` won't
         // send QUIT and no heap/SHM handles leak before moving `transport` out via `ptr::read`.

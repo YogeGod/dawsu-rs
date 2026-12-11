@@ -21,6 +21,7 @@ mod project_workflow_b;
 mod ruler_gesture;
 mod samples_and_stems;
 mod scene_snapshot_perf;
+mod tick_sound_saves;
 mod track_event_colors;
 mod volume_curve_probe;
 mod volume_curves;

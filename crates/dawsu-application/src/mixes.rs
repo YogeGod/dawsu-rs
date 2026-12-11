@@ -1054,7 +1054,8 @@ mod tests {
         ];
         let publication = publish(&staged, Some(&ledger), &|| false).unwrap();
         // One file can't be removed: it stays, and so does its entry, so a cleanup can retry it.
-        // Windows: another program holds it open without sharing deletion. Unix: the folder is read-only.
+        // Windows: another program holds it open without sharing deletion. Unix: the file can't be
+        // read, so the rollback can't confirm it is still ours (a read-only folder would keep both).
         let locked = &staged[0].path;
         #[cfg(windows)]
         let holder = {
@@ -1064,7 +1065,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
+            fs::set_permissions(locked, fs::Permissions::from_mode(0o000)).unwrap();
         }
         drop(publication);
         #[cfg(windows)]
@@ -1072,7 +1073,7 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::set_permissions(locked, fs::Permissions::from_mode(0o644)).unwrap();
         }
         assert!(locked.exists(), "locked stays");
         assert!(!staged[1].path.exists(), "the other goes");

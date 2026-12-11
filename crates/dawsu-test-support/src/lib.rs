@@ -98,6 +98,10 @@ impl Scratch {
         let dir = std::env::temp_dir().join(format!("dawsu-test-{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch folder");
+        // The folder's real spelling: the temporary folder may be a short name (`RUNNER~1` on a
+        // Windows CI runner) or a link (`/var` -> `/private/var` on macOS), and the app resolves the
+        // paths it opens, so a test that seeds data by path must use the same spelling.
+        let dir = dir.canonicalize().map(|real| dawsu_foundation::path::plain_os_path(&real)).unwrap_or(dir);
         Scratch(dir)
     }
 

@@ -173,7 +173,7 @@ fn mixes_slider_tail_with_reserved_indexes_and_checked_green_lines() {
     let text = String::from_utf8(new_bytes.clone()).unwrap();
     let slider = "256,192,1000,2,0,L|396:192,1,140,0|8,1:0|1:2,1:0:0:0:";
     assert!(text.contains(&format!("{slider}\r\n{neighbor}\r\n")), "{text}");
-    assert!(text.contains("1500,") && text.contains("1506,"), "{text}");
+    assert!(text.contains("1500,") && text.contains("2000,") && !text.contains("1506,"), "{text}");
     d.file = saved.file;
     d.composer.mark_saved();
     save_document(&d, backups.clone()).unwrap();

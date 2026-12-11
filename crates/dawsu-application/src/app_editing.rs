@@ -284,6 +284,7 @@ impl Application {
         } else {
             d.composer.selected.replace(inside);
         }
+        self.song_object_selection.clear();
         self.bump_view_revision();
     }
     pub(crate) fn pointer_input(&mut self, phase: PointerPhase, input: PointerInput, volume_lanes: Option<&[usize]>, visible_rows: Option<&[usize]>) {
@@ -311,6 +312,7 @@ impl Application {
         }
         if matches!(phase, PointerPhase::Down) {
             if input.surface == PointerSurface::Grid {
+                self.song_object_selection.clear();
                 let raw_row = input.row.max(0) as usize;
                 self.active_lane = self.drum_row_groups.as_ref().and_then(|g| g.members_for_row(raw_row)).and_then(|m| m.first().copied()).unwrap_or(raw_row);
             } else if !input.mods.shift() && self.tools.active() != ToolKind::Ramp {
@@ -369,6 +371,7 @@ impl Application {
         }
         if let Some((from, to)) = jump {
             self.apply_lane_order_for_history_jump(from, to);
+            self.apply_tick_overrides_for_history_jump(from, to);
         }
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
@@ -662,6 +665,7 @@ impl Application {
     }
 
     pub fn select_hit(&mut self, key: HitKey, add: bool) {
+        self.song_object_selection.clear();
         if let Some(d) = self.document.as_mut() {
             if add {
                 d.composer.selected.add(key);

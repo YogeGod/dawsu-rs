@@ -332,6 +332,7 @@ impl Application {
         Some(project::SessionSettings {
             unanchored: saved_hits.or_else(|| self.project.as_ref().and_then(|p| p.settings.unanchored.clone())),
             song_offset: self.song_offset,
+            song_offset_v2: Some(true),
             locator_left: self.locator_left,
             locator_right: Some(self.locator_right),
             cycle: self.cycle,
