@@ -3,8 +3,8 @@
 //! hitsound state before any bytes are committed to disk.
 
 use crate::decompile::{Decompiled, decompile};
-use crate::model::{Hitsounds, LaneSource, Moment, ObjectId, Place, SliderBody};
-use crate::rules::saved_volume;
+use crate::model::{Hitsounds, LaneSource, Moment, ObjectId, Place, SliderBody, legacy_sample};
+use crate::rules::{resolve_one, saved_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 use dawsu_osu_format::OsuFile;
 use std::collections::{BTreeSet, HashMap};
@@ -152,6 +152,16 @@ fn comparable_hits(hits: &Hitsounds, m: &Moment) -> BTreeSet<ComparableSample> {
         .collect()
 }
 
+/// Two slider body lanes are the same sound when they are equal, or differ only in custom index
+/// and play the same thing at both: a slider head's new index can move its body's line too
+/// (compile, owner 2026-12-11).
+fn same_body_sound(a: &SampleIdentity, b: &SampleIdentity, folder_files: &[String]) -> bool {
+    let plays = |lane: &SampleIdentity| resolve_one(&legacy_sample(lane), folder_files).plays;
+    let same_slot =
+        matches!((a, b), (SampleIdentity::Standard { set: s, sound: d, .. }, SampleIdentity::Standard { set: t, sound: e, .. }) if (s, d) == (t, e));
+    a == b || same_slot && plays(a) == plays(b)
+}
+
 fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_volume: bool) -> Result<(), VerificationMismatch> {
     let body_volume_overrides: HashMap<ObjectId, i32> =
         expected.bodies().iter().filter(|b| b.volume_changed()).map(|b| (b.object(), saved_volume(b.volume()))).collect();
@@ -224,7 +234,7 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
                 ),
             });
         }
-        if exp.slide() != act.slide() {
+        if !same_body_sound(exp.slide(), act.slide(), &actual.folder_files) {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.start().ms()),
                 detail: format!("expected slider slide {}, but re-reading produced {}", format_sample(exp.slide()), format_sample(act.slide()),),
@@ -240,7 +250,7 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
                 ),
             });
         }
-        if exp.whistle_lane() != act.whistle_lane() {
+        if !same_body_sound(&exp.whistle_lane(), &act.whistle_lane(), &actual.folder_files) {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.start().ms()),
                 detail: format!(

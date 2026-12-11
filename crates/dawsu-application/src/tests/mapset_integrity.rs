@@ -312,6 +312,47 @@ fn import_targets_are_the_flagged_children_of_the_open_master() {
     assert!(s.app.mapset_import_targets().is_empty());
 }
 
+/// Owner 2026-12-11: a child slider head on another index than the master's (master line index 1
+/// at 50 %, child line index 0 at 60 %) no longer blocks Import. The row is a target, the real
+/// Copy writes it, and the re-check finds it clean.
+#[test]
+fn slider_head_on_another_index_is_an_import_target_and_imports_clean() {
+    let scratch = Scratch::new("integrity-slider-head-index");
+    let folder = scratch.path("Songs/Set");
+    std::fs::create_dir_all(&folder).unwrap();
+    let diff = |version: &str, line: &str, object: &str| {
+        let text = format!(
+            "osu file format v14\n[General]\nMode:0\nSampleSet:Soft\n[Metadata]\nVersion:{version}\nCreator:m\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n[TimingPoints]\n{line}\n[HitObjects]\n{object}\n"
+        );
+        let path = folder.join(format!("Artist - Song (m) [{version}].osu"));
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let master = diff("Hitsounds", "0,500,4,2,1,50,1,0", "256,192,1000,1,8,0:0:0:0:");
+    diff("Hard", "0,500,4,2,0,60,1,0", "100,100,1000,2,0,L|300:100,1,200");
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    app.open_now(OpenSource::Map(master));
+    poll_until(&mut app, "the open", |a| !a.busy);
+    app.request_mapset_overview(true, None);
+    poll_until(&mut app, "the report", |a| has_report(a, "Hard"));
+    settle(&mut app);
+    let hard = report(&app, "Hard");
+    assert_eq!((hard.blocking, hard.blocking_slider_heads), (0, 0), "{hard:?}");
+    assert!(hard.missing > 0, "the master's clap on the slider head: {hard:?}");
+    let target = row(&app, "Hard").path;
+    assert_eq!(app.mapset_import_targets(), vec![target.clone()]);
+
+    app.copy_hitsounds(vec![target], dawsu_hitsounding::integrity::import_options());
+    wait(&mut app);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    app.apply_output_in(scratch.path("backups"));
+    wait(&mut app);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    poll_until(&mut app, "the clean re-check", |a| report(a, "Hard").is_clean());
+    assert!(app.mapset_import_targets().is_empty());
+}
+
 #[test]
 fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
     let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS)]);
