@@ -1,8 +1,9 @@
 //! The helper's mascot: the owner's drum (owner design 2026-12-11, `dawsu-mascot.zip`). Every
-//! helper state has its own face (owner decision 2026-12-11, six cutouts): idle, thinking while
-//! Claude answers, crying while a bug records, angry while "Point at it" waits, and two short
-//! reactions over the state's face, happy tears when a bug is saved and a grin when a "What to
-//! test" step passes ([`Reaction`]).
+//! helper state has its own face (owner decision 2026-12-11, six cutouts): at rest two idle frames
+//! swap on every stick hit, the pointer on it rolls its eyes up (tongue out), it holds a magnifier
+//! while Claude answers, cries while a bug records, is angry while "Point at it" waits, and shows
+//! two short reactions over the state's face, happy tears when a bug is saved and a grin when a
+//! "What to test" step passes ([`Reaction`]).
 //! On top of the face, small code motion keeps it alive and a bit goofy (owner request 2026-12-11,
 //! "Konosuba-like, tiny movements in between"): it bobs to the stick beat, squashes on each hit and
 //! springs back, breathes, leans toward the hitting stick, sways slowly, and every few seconds does
@@ -59,8 +60,11 @@ pub(crate) const PINK: Color32 = Color32::from_rgb(255, 102, 170);
 /// Which picture the mascot shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Face {
-    /// Eyes rolled up, tongue out.
-    Idle,
+    /// The two idle frames: they swap on every stick hit.
+    Idle1,
+    Idle2,
+    /// Eyes rolled up, tongue out: the pointer is on the mascot.
+    Hover,
     /// The magnifier.
     Thinking,
     /// Crying.
@@ -100,10 +104,11 @@ impl Mood {
         }
     }
 
-    /// This mood's face.
-    pub(crate) fn face(self) -> Face {
+    /// This mood's face at `now` (idle swaps its two frames on every stick hit).
+    pub(crate) fn face(self, now: f64) -> Face {
         match self {
-            Mood::Idle => Face::Idle,
+            Mood::Idle if hit_side(now, self) < 0.0 => Face::Idle1,
+            Mood::Idle => Face::Idle2,
             Mood::Thinking => Face::Thinking,
             Mood::Recording => Face::Recording,
             Mood::Picking { .. } => Face::Picking,
@@ -264,7 +269,7 @@ pub(crate) fn pose_in(now: f64, bounce_from: Option<f64>, mood: Mood) -> Pose {
         stretch_y += up * 0.06;
     }
 
-    Pose { face: mood.face(), lift: lift as f32, shift: shift as f32, scale: 1.0, stretch: vec2(stretch_x as f32, stretch_y as f32), tilt: tilt as f32 }
+    Pose { face: mood.face(now), lift: lift as f32, shift: shift as f32, scale: 1.0, stretch: vec2(stretch_x as f32, stretch_y as f32), tilt: tilt as f32 }
 }
 
 /// A reaction's extra motion `t` seconds after it started: (lift, squash, tilt). A positive squash
@@ -289,14 +294,18 @@ fn react_motion(t: f64) -> (f64, f64, f64) {
 }
 
 impl Pose {
-    /// Adds the hover reaction (a fading wiggle, then it stands a little taller while the pointer
-    /// stays) and the click reaction (click frame, a pop and a small jump).
+    /// Adds the hover reaction (the hover face over the mood's face, a fading wiggle, then it
+    /// stands a little taller while the pointer stays) and the click reaction (click frame, a pop
+    /// and a small jump). A running reaction keeps its face under the pointer.
     pub(crate) fn touched(mut self, now: f64, touch: &Touch) -> Pose {
         if let Some(t) = touch.hover_from.map(|t| now - t).filter(|t| *t >= 0.0) {
             if t < WIGGLE_SECS {
                 self.tilt += ((t * TAU * 3.0).sin() * 0.14 * (1.0 - t / WIGGLE_SECS)) as f32;
             }
             if touch.hovered {
+                if !matches!(self.face, Face::BugSaved | Face::StepPassed) {
+                    self.face = Face::Hover;
+                }
                 let perk = (t / PERK_SECS).min(1.0) as f32;
                 self.lift += 2.0 * perk;
                 self.stretch.y += 0.03 * perk;
@@ -344,7 +353,9 @@ pub(crate) fn next_repaint(now: f64, bounce_from: Option<f64>) -> Duration {
 /// The texture name and the PNG for `face`.
 fn picture(face: Face) -> (&'static str, &'static [u8]) {
     match face {
-        Face::Idle => ("dawsu-test-helper-mascot-idle", include_bytes!("../../assets/test_helper/face-1-idle.png")),
+        Face::Idle1 => ("dawsu-test-helper-mascot-idle-1", include_bytes!("../../assets/test_helper/mascot-idle-1.png")),
+        Face::Idle2 => ("dawsu-test-helper-mascot-idle-2", include_bytes!("../../assets/test_helper/mascot-idle-2.png")),
+        Face::Hover => ("dawsu-test-helper-mascot-hover", include_bytes!("../../assets/test_helper/face-1-idle.png")),
         Face::Thinking => ("dawsu-test-helper-mascot-thinking", include_bytes!("../../assets/test_helper/face-2-thinking.png")),
         Face::Recording => ("dawsu-test-helper-mascot-recording", include_bytes!("../../assets/test_helper/face-3-recording.png")),
         Face::Picking => ("dawsu-test-helper-mascot-picking", include_bytes!("../../assets/test_helper/face-4-picking.png")),
@@ -416,7 +427,8 @@ mod tests {
 
     const MOODS: [Mood; 5] = [Mood::Idle, Mood::Thinking, Mood::Recording, Mood::Picking { toward: 1.0 }, Mood::Picking { toward: -1.0 }];
     const REACTIONS: [Reaction; 2] = [Reaction::BugSaved, Reaction::StepPassed];
-    const FACES: [Face; 7] = [Face::Idle, Face::Thinking, Face::Recording, Face::Picking, Face::BugSaved, Face::StepPassed, Face::Click];
+    const FACES: [Face; 9] =
+        [Face::Idle1, Face::Idle2, Face::Hover, Face::Thinking, Face::Recording, Face::Picking, Face::BugSaved, Face::StepPassed, Face::Click];
 
     /// `pose_in` sampled every 1/240 s from `from` to `to`.
     fn samples_in(from: f64, to: f64, mood: Mood) -> impl Iterator<Item = (f64, Pose)> {
@@ -433,20 +445,22 @@ mod tests {
 
     #[test]
     fn each_mood_shows_its_own_face_all_the_time() {
-        let expected = [Face::Idle, Face::Thinking, Face::Recording, Face::Picking, Face::Picking];
-        for (mood, face) in MOODS.into_iter().zip(expected) {
-            assert_eq!(mood.face(), face, "{mood:?}");
-            assert!(samples_in(0.0, 10.0, mood).all(|(_, p)| p.face == face), "{mood:?} keeps its face between beats");
+        let expected = [Face::Thinking, Face::Recording, Face::Picking, Face::Picking];
+        for (mood, face) in MOODS.into_iter().skip(1).zip(expected) {
+            assert!(samples_in(0.0, 10.0, mood).all(|(now, p)| p.face == face && mood.face(now) == face), "{mood:?} keeps its face between beats");
         }
+        assert!(samples(0.0, 10.0).all(|(_, p)| matches!(p.face, Face::Idle1 | Face::Idle2)), "idle shows only the two idle frames");
         assert_eq!(Reaction::BugSaved.face(), Face::BugSaved);
         assert_eq!(Reaction::StepPassed.face(), Face::StepPassed);
     }
 
     #[test]
-    fn idle_sticks_swap_every_half_second() {
+    fn idle_frames_swap_every_half_second() {
+        assert_eq!(pose(0.1, None).face, Face::Idle1);
+        assert_eq!(pose(0.6, None).face, Face::Idle2);
+        assert_eq!(pose(1.1, None).face, Face::Idle1);
         assert_eq!(hit_side(0.1, Mood::Idle), -1.0);
         assert_eq!(hit_side(0.6, Mood::Idle), 1.0);
-        assert_eq!(hit_side(1.1, Mood::Idle), -1.0);
         assert_eq!(pose(0.1, None), pose(0.1, None), "the motion is repeatable");
     }
 
@@ -497,6 +511,17 @@ mod tests {
         assert!(high - low > 0.15, "the head tilts side to side: {low}..{high}");
         let highest = samples_in(0.0, 7.0 * GOOF_EVERY, Mood::Thinking).map(|(_, p)| p.lift).fold(0.0_f32, f32::max);
         assert!(highest < 2.0, "no goofy hops while thinking: {highest}");
+    }
+
+    #[test]
+    fn the_squash_follows_each_moods_own_beat() {
+        // (mood, a stick hit of this mood, the most it may stand there, a time that is a hit only at the idle beat)
+        for (mood, hit, squashed, off) in [(Mood::Thinking, 1.8, 0.97, 0.5), (Mood::Recording, 0.75, 0.92, 0.6)] {
+            let on_hit = pose_in(hit, None, mood).stretch.y;
+            let between = pose_in(off, None, mood).stretch.y;
+            assert!(on_hit < squashed, "{mood:?} squashes on its hit at {hit}: {on_hit}");
+            assert!(between > 0.975, "{mood:?} does not squash at {off}: {between}");
+        }
     }
 
     #[test]
@@ -553,6 +578,11 @@ mod tests {
         let held = pose(5.7, None).touched(5.7, &touch);
         assert_eq!(held.tilt, pose(5.7, None).tilt, "no wiggle after 0.6 s");
         assert!((held.lift - pose(5.7, None).lift - 2.0).abs() < 1e-4, "stands taller while hovered");
+        for mood in MOODS {
+            assert_eq!(pose_in(5.7, None, mood).touched(5.7, &touch).face, Face::Hover, "the hover face over {mood:?}");
+        }
+        let saved = Some(React { kind: Reaction::BugSaved, from: 5.5 });
+        assert_eq!(pose(5.7, None).reacted(5.7, saved).touched(5.7, &touch).face, Face::BugSaved, "a reaction keeps its face under the pointer");
         touch.hover(6.0, false);
         assert_eq!(pose(6.0, None).touched(6.0, &touch), pose(6.0, None), "rests once the pointer leaves");
         touch.hover(6.5, true);
@@ -647,26 +677,28 @@ mod tests {
         for face in FACES {
             let picture = image::load_from_memory(picture(face).1).expect("face decodes");
             let size = (picture.width(), picture.height());
-            if face == Face::Click {
-                assert_eq!(size, (432, 346));
+            if matches!(face, Face::Idle1 | Face::Idle2 | Face::Click) {
+                assert_eq!(size, (432, 346), "{face:?}");
             } else {
                 assert!(size.0 == 512 && (300..=480).contains(&size.1), "{face:?} is a 512 px wide cutout: {size:?}");
             }
         }
     }
 
-    /// Renders the six faces as the app draws them into the PNG `DAWSU_MASCOT_STRIP` names. Without
-    /// that variable it does nothing, so a normal test run does no GPU work. Named `render_` so
-    /// nextest keeps it in the serialized `gpu` group.
+    /// Renders the faces (idle frame 1, hover, the moods, the reactions) as the app draws them into
+    /// the PNG `DAWSU_MASCOT_STRIP` names. Without that variable it does nothing, so a normal test
+    /// run does no GPU work. Named `render_` so nextest keeps it in the serialized `gpu` group.
     #[test]
     fn render_mascot_faces_strip() {
         let Some(path) = std::env::var_os("DAWSU_MASCOT_STRIP") else { return };
         let _guard = crate::smoke_tests::warp_snapshot_guard();
-        let faces = [Face::Idle, Face::Thinking, Face::Recording, Face::Picking, Face::BugSaved, Face::StepPassed];
+        let faces = [Face::Idle1, Face::Hover, Face::Thinking, Face::Recording, Face::Picking, Face::BugSaved, Face::StepPassed];
         let gap = 16.0;
         let size = vec2(faces.len() as f32 * (SIZE.x + gap) + gap, SIZE.y + 2.0 * gap);
         let mut harness = egui_kittest::Harness::builder().with_size(size).build_ui(move |ui| {
             let palette = crate::theme::palette();
+            // The app's own canvas behind the faces, so light fringes on the cutouts would show.
+            ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, palette.canvas);
             let top = ui.max_rect().min;
             for (i, face) in faces.into_iter().enumerate() {
                 let rect = egui::Rect::from_min_size(top + vec2(gap + i as f32 * (SIZE.x + gap), gap), SIZE);
