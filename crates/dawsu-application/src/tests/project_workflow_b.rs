@@ -2019,10 +2019,12 @@ fn hs_save_mix_reopens_without_duplicate_project_hits() {
     };
     assert_eq!(moment.volume(), 80);
     let mix = dawsu_audio::decode(&folder.join(format!("normal-hitnormal{}.wav", index.get()))).unwrap();
-    assert_eq!(mix.samples.len(), 4);
+    // Two frames of sound, padded with silence to 25 ms (osu! ranking, 2026-12-10).
+    assert_eq!(mix.samples.len(), 2 * 1200);
     for (actual, expected) in mix.samples.iter().zip([0.25, 0.25, 0.125, 0.125]) {
         assert!((actual - expected).abs() < 0.0001, "{actual} vs {expected}");
     }
+    assert!(mix.samples[4..].iter().all(|s| *s == 0.0));
     save(&mut app);
     save(&mut reopened);
     assert_eq!(std::fs::read(&map).unwrap(), saved);

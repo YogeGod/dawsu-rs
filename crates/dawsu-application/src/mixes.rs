@@ -2,12 +2,10 @@
 
 use crate::pending::{Pending, listing};
 use crate::{ExportSettings, export_settings, lane_name, sample_path};
-use dawsu_audio::{AudioClip, ScheduledSound, decode_with_cancel};
-use dawsu_export::mix_index::{IndexedMixes, has_contents, indexed_name, reserve_name, timing_set as resolve_timing_set};
-use dawsu_export::mixdown::{
-    AutoFixWavFn, RenderedMix, decode_staged_clip, is_synthetic_silent_normal, render_layers, render_role_merge, render_roles,
-    render_tick_sample as export_render_tick_sample,
-};
+use dawsu_audio::{AudioClip, ScheduledSound};
+use dawsu_export::mix_index::{IndexedMixes, has_contents, reserve_name, timing_set as resolve_timing_set};
+use dawsu_export::mixdown::{RenderedMix, RenderedRoleWaves, decode_staged_clip, is_synthetic_silent_normal, render_tick_sample as export_render_tick_sample};
+use dawsu_export::rc_master::MixNotes;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex, safe_write};
 use dawsu_hitsounding::{
     Compiled, Decompiled, Hitsounds, Lane, LaneSource, MomentId, Place, Placement, ProblemKind, SaveProblem, compile, compile::merge_roles, decompile,
@@ -18,21 +16,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub(super) mod keep;
+
 pub use dawsu_export::MixFormat;
 pub(crate) use dawsu_export::mix_index::{mix_place, name_is_reserved, replace_moment_with_volume};
-pub(super) use dawsu_export::mixdown::{MIX_PREFIX as PREFIX, render_format};
+pub(super) use dawsu_export::mixdown::MIX_PREFIX as PREFIX;
 
 pub(crate) fn can_render(problem: &SaveProblem, placement: Placement) -> bool {
     dawsu_hitsounding::compile::problem_is_mixable(problem, placement)
-}
-
-fn auto_fix_wav_pcm(samples: &[f32], sample_rate: u32, channels: usize) -> Result<RenderedMix, String> {
-    let fixed = crate::sample_checks::auto_fix_wav_pcm(samples, sample_rate, channels)?;
-    Ok(RenderedMix { bytes: fixed.wav, trimmed_leading_silence_ms: fixed.trimmed_ms })
-}
-
-fn auto_fix_hook(enabled: bool) -> Option<AutoFixWavFn<'static>> {
-    enabled.then_some(&auto_fix_wav_pcm)
 }
 
 fn read_indexed_mixes(
@@ -46,6 +37,18 @@ fn read_indexed_mixes(
     let mut reserved = occupied_indexes(root, pending)?;
     reserved.extend(already_staged.iter().filter_map(|mix| mix.index));
     Ok(IndexedMixes::from_expected_file(reserved, expected, start_index, schema))
+}
+
+/// The custom indexes the circles of `expected` play, where an earlier write's per-role files sit.
+fn circle_indexes(expected: &OsuFile) -> BTreeSet<u32> {
+    expected
+        .hit_objects()
+        .iter()
+        .filter_map(|object| object.hit_sample())
+        .map(|sample| sample.index)
+        .filter(|index| *index > 1)
+        .map(|index| index as u32)
+        .collect()
 }
 
 #[derive(Default)]
@@ -62,7 +65,8 @@ pub(super) struct StagedMix {
     wav: Vec<u8>,
     reuse: bool,
     pub(super) index: Option<u32>,
-    trimmed_leading_silence_ms: f64,
+    /// What mastering did to the file, or could not fix (`rc_master`), for the warning lines.
+    notes: MixNotes,
     /// Set when the file holds only one default sound (`default_copies`): Export asks before writing it.
     pub(super) default_copy: Option<crate::default_copies::Mark>,
 }
@@ -80,55 +84,39 @@ impl StagedMix {
         &self.wav
     }
 
-    pub(super) fn trimmed_leading_silence_ms(&self) -> f64 {
-        self.trimmed_leading_silence_ms
-    }
-
-    pub(super) fn new_generated<'a>(
-        root: &Path,
-        wav: Vec<u8>,
-        format: MixFormat,
-        mut existing: impl Iterator<Item = &'a String>,
-        names: &mut BTreeSet<String>,
-    ) -> Result<(String, Self), String> {
-        Self::new_generated_with_trim(root, wav, 0.0, format, &mut existing, names)
-    }
-
-    pub(super) fn new_generated_with_trim<'a>(
-        root: &Path,
-        wav: Vec<u8>,
-        trimmed_leading_silence_ms: f64,
-        format: MixFormat,
-        existing: impl Iterator<Item = &'a String>,
-        names: &mut BTreeSet<String>,
-    ) -> Result<(String, Self), String> {
-        Self::new_generated_ext(root, wav, trimmed_leading_silence_ms, format.extension(), existing, names)
+    pub(super) fn notes(&self) -> &MixNotes {
+        &self.notes
     }
 
     pub(super) fn new_generated_ext<'a>(
         root: &Path,
         wav: Vec<u8>,
-        trimmed_leading_silence_ms: f64,
+        notes: MixNotes,
         ext: &str,
-        mut existing: impl Iterator<Item = &'a String>,
+        existing: impl Iterator<Item = &'a String>,
         names: &mut BTreeSet<String>,
     ) -> Result<(String, Self), String> {
-        let suffix = format!(".{ext}");
-        let stem = format!("{PREFIX}{}-", sha256_hex(&wav));
-        let reusable = existing.find(|name| name.starts_with(&stem) && name.ends_with(&suffix) && has_contents(root, name, &wav));
+        let reusable = Self::on_disk(root, &wav, ext, existing);
         let name = match reusable {
             Some(name) => name.clone(),
-            None => reserve_name(&stem, ext, names)?,
+            None => reserve_name(&format!("{PREFIX}{}-", sha256_hex(&wav)), ext, names)?,
         };
-        let mix = Self { path: root.join(&name), wav, reuse: reusable.is_some(), index: None, trimmed_leading_silence_ms, default_copy: None };
+        let mix = Self { path: root.join(&name), wav, reuse: reusable.is_some(), index: None, notes, default_copy: None };
         Ok((name, mix))
+    }
+
+    /// The name an earlier write gave these bytes, among the names the map refers to, when the file
+    /// still holds them.
+    pub(super) fn on_disk<'a>(root: &Path, wav: &[u8], ext: &str, mut existing: impl Iterator<Item = &'a String>) -> Option<&'a String> {
+        let (stem, suffix) = (format!("{PREFIX}{}-", sha256_hex(wav)), format!(".{ext}"));
+        existing.find(|name| name.starts_with(&stem) && name.ends_with(&suffix) && has_contents(root, name, wav))
     }
 
     /// Stages a pre-built indexed sample (such as a 44-byte silent hitnormal or `slidertick` file).
     pub(super) fn indexed_bytes(root: &Path, name: &str, index: u32, bytes: Vec<u8>) -> Self {
         let path = root.join(name);
         let reuse = fs::read(&path).is_ok_and(|on_disk| on_disk == bytes);
-        Self { path, wav: bytes, reuse, index: Some(index), trimmed_leading_silence_ms: 0.0, default_copy: None }
+        Self { path, wav: bytes, reuse, index: Some(index), notes: MixNotes::default(), default_copy: None }
     }
 
     /// A pending file a Save writes as it is, checked by its name when published. A file another
@@ -137,7 +125,7 @@ impl StagedMix {
     pub(super) fn pending(root: &Path, name: &str, bytes: Vec<u8>) -> Self {
         let path = root.join(name);
         let reuse = fs::read(&path).is_ok_and(|on_disk| on_disk == bytes);
-        Self { path, wav: bytes, reuse, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None }
+        Self { path, wav: bytes, reuse, index: None, notes: MixNotes::default(), default_copy: None }
     }
 
     pub(super) fn clip(&self) -> AudioClip {
@@ -221,6 +209,8 @@ pub(super) fn stage_in_file_with_options(
     };
     let mut files = MixFiles::default();
     if let Some(settings) = settings {
+        // Generate always masters its mixes: the Auto-fix box only re-encodes single-sound copies,
+        // and tells how an older dawsu! wrote the earlier files a hit keeps.
         files.prepare_export(
             source,
             &mut hits,
@@ -233,8 +223,8 @@ pub(super) fn stage_in_file_with_options(
             format,
             previous_mixes,
             pending,
-            auto_fix,
             index_schema,
+            auto_fix,
             cancel,
         )?;
     } else {
@@ -291,8 +281,8 @@ impl MixFiles {
         // The target's reuse set: mix files it already references, reused when their sound matches.
         previous_mixes: &[String],
         pending: &Pending,
-        auto_fix: bool,
         index_schema: &BTreeMap<String, u32>,
+        auto_fix: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         settings.validate()?;
@@ -325,7 +315,7 @@ impl MixFiles {
                     let path = sample_path(lane, root, pending, defaults, &defaults_list).map_err(|error| format!("Could not mix {name}: {error}"))?;
                     let input = fs::read(&path).map_err(|error| format!("Reading {name}: {error}"))?;
                     let fingerprint = sha256_hex(&input).to_ascii_uppercase();
-                    let clip = decode_with_cancel(&path, cancel).map_err(|error| format!("Could not mix {name}: {error}"))?;
+                    let clip = dawsu_export::rc_master::decode_or_blank(&path, cancel).map_err(|error| format!("Could not mix {name}: {error}"))?;
                     if fs::read(&path).map_err(|error| format!("Checking {name}: {error}"))? != input {
                         return Err(format!("{name} changed during Generate. Review again."));
                     }
@@ -400,33 +390,35 @@ impl MixFiles {
                         strip_id: 0,
                     });
                 }
+                // One default sound alone is encoded as it is, never mastered.
+                let plays_default = |role| matches!(by_role.get(&role).map(Vec::as_slice), Some([(id, _)]) if source.lane(id).is_some_and(|l| matches!(l.source, LaneSource::Skin)));
                 let roles: Vec<_> = components
                     .into_iter()
                     .map(|(role, cues)| {
                         let bank = if role == Hitsound::Normal { normal_bank } else { bank };
-                        (bank, role, cues)
+                        (bank, role, cues, plays_default(role))
                     })
                     .collect();
-                let slots: Vec<_> = roles.iter().map(|(bank, role, _)| (*bank, *role)).collect();
+                let slots: Vec<_> = roles.iter().map(|(bank, role, _, _)| (*bank, *role)).collect();
                 // Paired samples write no hitnormal file for a moment without one: the object keeps
                 // its normal set and the player's skin plays it, as Save does (Yoge 2026-11-20).
-                let roles = roles.into_iter().filter(|(_, _, cues)| !(settings.pair_samples && cues.is_empty())).collect();
-                let waves = render_roles(roles, format, auto_fix_hook(auto_fix), cancel)?;
-                let wave_bytes: Vec<(SampleSet, Hitsound, Vec<u8>)> =
-                    waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect();
+                let roles = roles.into_iter().filter(|(_, _, cues, _)| !(settings.pair_samples && cues.is_empty())).collect();
+                let bytes_of = |waves: &RenderedRoleWaves| -> Vec<(SampleSet, Hitsound, Vec<u8>)> {
+                    waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect()
+                };
+                let waves = keep::roles(roles, format, auto_fix, cancel, |waves| {
+                    indexes.export_on_disk(root, &folder_files, &bytes_of(waves), format, &previous_mixes)
+                })?;
+                let wave_bytes = bytes_of(&waves);
                 let (index, reused) = indexes.allocate_export(root, &folder_files, &wave_bytes, format, &previous_mixes)?;
                 let outputs: Vec<_> = slots
                     .iter()
                     .map(|(bank, role)| SampleIdentity::Standard { set: *bank, sound: Sound::Hit(*role), index: CustomIndex::new(index) })
                     .collect();
-                let (ext, before) = (format.extension(), self.staged.len());
+                let before = self.staged.len();
                 let files: Vec<&[(SampleIdentity, i32)]> = waves.iter().map(|w| by_role.get(&w.1).map_or(&[][..], Vec::as_slice)).collect();
-                self.stage_roles(
-                    root,
-                    waves.into_iter().map(|(bank, role, rendered)| (bank, role, ext.to_string(), rendered.bytes, rendered.trimmed_leading_silence_ms)),
-                    index,
-                    reused,
-                );
+                let staged = waves.into_iter().map(|(bank, role, rendered)| (bank, role, rendered.extension.to_string(), rendered.bytes, rendered.notes));
+                self.stage_roles(root, staged, index, reused);
                 crate::default_copies::mark(&mut self.staged[before..], files, object_volume, [source, &*target], layers);
                 &*rendered.entry(key).or_insert((outputs, object_volume))
             };
@@ -437,10 +429,10 @@ impl MixFiles {
     }
 
     /// Stages the role files at `index`.
-    fn stage_roles(&mut self, root: &Path, files: impl IntoIterator<Item = (SampleSet, Hitsound, String, Vec<u8>, f64)>, index: u32, reuse: bool) {
-        for (bank, role, extension, bytes, trimmed_leading_silence_ms) in files {
+    fn stage_roles(&mut self, root: &Path, files: impl IntoIterator<Item = (SampleSet, Hitsound, String, Vec<u8>, MixNotes)>, index: u32, reuse: bool) {
+        for (bank, role, extension, bytes, notes) in files {
             let name = format!("{}{index}.{extension}", export_settings::slot_name(bank, role));
-            self.staged.push(StagedMix { path: root.join(name), wav: bytes, reuse, index: Some(index), trimmed_leading_silence_ms, default_copy: None });
+            self.staged.push(StagedMix { path: root.join(name), wav: bytes, reuse, index: Some(index), notes, default_copy: None });
         }
     }
 
@@ -475,15 +467,7 @@ impl MixFiles {
             target.moments().iter().enumerate().filter_map(|(index, moment)| Some((mix_place(moment.place())?, MomentId(index)))).collect();
         let mut indexes = read_indexed_mixes(root, &expected, &[], 2, pending, BTreeMap::new())?;
         // A circle holds its index on its own line, so an earlier Save's files are found there too.
-        indexes.extend_reuse(
-            expected
-                .hit_objects()
-                .iter()
-                .filter_map(|object| object.hit_sample())
-                .map(|sample| sample.index)
-                .filter(|index| *index > 1)
-                .map(|index| index as u32),
-        );
+        indexes.extend_reuse(circle_indexes(&expected));
         let mut roles = RoleMerges::default();
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
@@ -529,33 +513,22 @@ impl MixFiles {
             Some(found) => *found,
             None => {
                 let resolve = |lane: &Lane| sample_path(lane, assets.root, assets.pending, assets.defaults, &assets.defaults_list);
-                let mut rendered =
-                    render_role_merge(assets.source, target, &merge, &resolve, &mut roles.clips, skip_same_slot_skin, &assets.folder_index, cancel)?;
-                let needs_skin_hitnormal = !rendered.files.iter().any(|(_, (_, role, _, _))| *role == Hitsound::Normal);
-                if !merge.has_hitnormal() {
-                    rendered.skin_slots.insert((object_normal, Hitsound::Normal));
-                }
-                let (orig_indices, outputs): (Vec<_>, Vec<_>) = rendered.files.into_iter().unzip();
-                let (index, reuse, to_stage) = indexes.allocate_roles_packed(
-                    assets.root,
-                    assets.folder_files,
-                    &assets.folder_index,
-                    &outputs,
-                    &rendered.skin_slots,
-                    needs_skin_hitnormal,
-                )?;
+                let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal } =
+                    keep::merge(assets, indexes, &roles.earlier_at, target, &merge, object_normal, &resolve, &mut roles.clips, skip_same_slot_skin, cancel)?;
+                let (index, reuse, to_stage) =
+                    indexes.allocate_roles_packed(assets.root, assets.folder_files, &assets.folder_index, &outputs, &skin_slots, needs_skin_hitnormal)?;
                 let before = self.staged.len();
-                let mut slots: Vec<_> = outputs.into_iter().map(Some).collect();
+                let mut slots: Vec<_> = outputs.into_iter().zip(notes).map(Some).collect();
                 let mut staged_layers = Vec::with_capacity(to_stage.len());
                 let staged_iter = to_stage.into_iter().filter_map(|i| {
                     staged_layers.push(merge.files[orig_indices[i]].layers.as_slice());
-                    let (set, role, ext, bytes) = slots[i].take()?;
-                    Some((set, role, ext, bytes, 0.0))
+                    let ((set, role, ext, bytes), notes) = slots[i].take()?;
+                    Some((set, role, ext, bytes, notes))
                 });
                 self.stage_roles(assets.root, staged_iter, index, reuse);
-                crate::default_copies::mark(&mut self.staged[before..], staged_layers, rendered.volume, [assets.source, target], layers);
-                roles.by_layers.insert(cache_key, (index, rendered.volume));
-                (index, rendered.volume)
+                crate::default_copies::mark(&mut self.staged[before..], staged_layers, volume, [assets.source, target], layers);
+                roles.by_layers.insert(cache_key, (index, volume));
+                (index, volume)
             }
         };
         replace_moment(target, moment, merge.hits(index, object_normal));
@@ -622,7 +595,7 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let mut roles = RoleMerges::default();
+        let mut roles = RoleMerges { earlier_at: circle_indexes(&expected), ..RoleMerges::default() };
 
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
@@ -632,7 +605,6 @@ impl MixFiles {
             let ProblemKind::NeedsSampleMix(layers) = &problem.kind else {
                 return Err("Expected a sample mix plan".into());
             };
-            // shortcut: per-role files skip Auto-fix's leading-silence trim, as Save's do.
             if has_addition(layers) {
                 let indexes = indexes.as_mut().ok_or("Sample mix indexes are missing")?;
                 self.merge_moment(&mut roles, &assets, indexes, target, moment, problem.place, layers, &expected, false, cancel)?;
@@ -647,35 +619,23 @@ impl MixFiles {
                     .then(|| passthrough_single_layer(source, Some(target), layers, root, pending, defaults, &defaults_list, single_format))
                     .flatten();
                 let (sample, staged) = if let Some((ext, bytes)) = passthrough {
-                    let (name, staged) = StagedMix::new_generated_ext(root, bytes, 0.0, &ext, existing.iter(), &mut names)?;
+                    let (name, staged) = StagedMix::new_generated_ext(root, bytes, MixNotes::default(), &ext, existing.iter(), &mut names)?;
                     (SampleIdentity::File(name), staged)
                 } else {
                     let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
-                    let rendered_mix =
-                        render_layers(source, Some(target), layers, &resolve, &mut clips, format, auto_fix_hook(auto_fix), silent_normal_index, cancel)?;
+                    let slider_indexes = indexes.as_ref().filter(|_| slider);
+                    let on_disk = |mixed: &RenderedMix| match slider_indexes {
+                        Some(indexes) => indexes.reusable(root, &mixed.bytes, format).is_some(),
+                        None => StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some(),
+                    };
+                    let mixed = keep::layers(source, Some(target), layers, &resolve, &mut clips, format, silent_normal_index, auto_fix, cancel, on_disk)?;
                     if let Some(indexes) = indexes.as_mut().filter(|_| slider) {
-                        let (index, reuse) = indexes.allocate(root, &rendered_mix.bytes, format)?;
+                        let (index, reuse) = indexes.allocate(root, &mixed.bytes, format)?;
                         let identity = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) };
-                        (
-                            identity,
-                            StagedMix {
-                                path: root.join(indexed_name(index, format)),
-                                wav: rendered_mix.bytes,
-                                reuse,
-                                index: Some(index),
-                                trimmed_leading_silence_ms: rendered_mix.trimmed_leading_silence_ms,
-                                default_copy: None,
-                            },
-                        )
+                        let path = root.join(format!("normal-hitnormal{index}.{}", mixed.extension));
+                        (identity, StagedMix { path, wav: mixed.bytes, reuse, index: Some(index), notes: mixed.notes, default_copy: None })
                     } else {
-                        let (name, staged) = StagedMix::new_generated_with_trim(
-                            root,
-                            rendered_mix.bytes,
-                            rendered_mix.trimmed_leading_silence_ms,
-                            format,
-                            existing.iter(),
-                            &mut names,
-                        )?;
+                        let (name, staged) = StagedMix::new_generated_ext(root, mixed.bytes, mixed.notes, mixed.extension, existing.iter(), &mut names)?;
                         (SampleIdentity::File(name), staged)
                     }
                 };
@@ -736,7 +696,7 @@ pub(super) fn render_tick_sample(
     let defaults_list = crate::pending::sample_folder(defaults);
     let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
     let passthrough = || passthrough_single_layer(source, None, layers, root, pending, defaults, &defaults_list, single_format);
-    export_render_tick_sample(source, layers, &resolve, &passthrough, format, auto_fix_hook(auto_fix), cancel)
+    export_render_tick_sample(source, layers, &resolve, &passthrough, format, auto_fix, cancel)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -775,19 +735,20 @@ pub(super) fn stage_timed_copy_with_options(
         let name = if let Some(name) = rendered.get(layers) {
             name.clone()
         } else {
-            let (ext, bytes, trimmed_ms) = if !auto_fix
+            let (ext, bytes, notes) = if !auto_fix
                 && let Some((ext, bytes)) = passthrough_single_layer(source, None, layers, root, pending, defaults, &defaults_list, single_format)
             {
-                (ext, bytes, 0.0)
+                (ext, bytes, MixNotes::default())
             } else {
                 let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
-                let rendered_mix = render_layers(source, None, layers, &resolve, &mut clips, format, auto_fix_hook(auto_fix), None, cancel)?;
-                (format.extension().to_string(), rendered_mix.bytes, rendered_mix.trimmed_leading_silence_ms)
+                let on_disk = |mixed: &RenderedMix| StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some();
+                let mixed = keep::layers(source, None, layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?;
+                (mixed.extension.to_string(), mixed.bytes, mixed.notes)
             };
             let name = if let Some(previous) = staged[own_from..].iter().find(|mix| mix.index.is_none() && mix.wav == bytes) {
                 previous.path.file_name().ok_or("Missing staged filename")?.to_string_lossy().into_owned()
             } else {
-                let (name, mix) = StagedMix::new_generated_ext(root, bytes, trimmed_ms, &ext, existing.iter(), &mut names)?;
+                let (name, mix) = StagedMix::new_generated_ext(root, bytes, notes, &ext, existing.iter(), &mut names)?;
                 staged.push(mix);
                 name
             };
@@ -822,6 +783,8 @@ struct RoleMerges<'l> {
     by_layers: HashMap<RoleLayerKey<'l>, (u32, i32)>,
     clips: HashMap<SampleIdentity, Arc<AudioClip>>,
     sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
+    /// Where Copy and Generate find an earlier write's files that mastering would now re-make.
+    earlier_at: BTreeSet<u32>,
 }
 
 struct Assets<'a> {
@@ -1006,8 +969,8 @@ mod tests {
         let first = scratch.path("first.wav");
         let second = scratch.path("second.wav");
         let staged = [
-            StagedMix { path: first.clone(), wav: vec![1], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
-            StagedMix { path: second.clone(), wav: vec![2], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
+            StagedMix { path: first.clone(), wav: vec![1], reuse: false, index: None, notes: MixNotes::default(), default_copy: None },
+            StagedMix { path: second.clone(), wav: vec![2], reuse: false, index: None, notes: MixNotes::default(), default_copy: None },
         ];
         let result = publish(&staged, None, &|| {
             if !first.exists() {
@@ -1049,8 +1012,8 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let ledger = Pending::for_mapset(&scratch.path("data"), &root).ledger().unwrap();
         let staged = [
-            StagedMix { path: root.join("dawsu-mix-a-1.wav"), wav: vec![1], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
-            StagedMix { path: root.join("dawsu-mix-b-1.wav"), wav: vec![2], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
+            StagedMix { path: root.join("dawsu-mix-a-1.wav"), wav: vec![1], reuse: false, index: None, notes: MixNotes::default(), default_copy: None },
+            StagedMix { path: root.join("dawsu-mix-b-1.wav"), wav: vec![2], reuse: false, index: None, notes: MixNotes::default(), default_copy: None },
         ];
         let publication = publish(&staged, Some(&ledger), &|| false).unwrap();
         // One file can't be removed: it stays, and so does its entry, so a cleanup can retry it.
@@ -1091,8 +1054,8 @@ mod tests {
         // then fails on its second file.
         ledger.add(&[crate::pending::PendingSample { name: "c.wav".into(), sha256: sha256_hex(&[7]) }]).unwrap();
         let staged = [
-            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
-            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None },
+            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, notes: MixNotes::default(), default_copy: None },
+            StagedMix { path: root.join("c.wav"), wav: vec![3], reuse: false, index: None, notes: MixNotes::default(), default_copy: None },
         ];
         assert!(publish(&staged, Some(&ledger), &|| false).is_err());
         let entries: Vec<_> = ledger.entries().unwrap().into_iter().map(|entry| (entry.name, entry.sha256)).collect();
@@ -1105,7 +1068,7 @@ mod tests {
         let scratch = dawsu_test_support::Scratch::new("mix-index-twice");
         let path = scratch.path("normal-hitnormal2.wav");
         let mix =
-            |wav: u8, reuse: bool| StagedMix { path: path.clone(), wav: vec![wav], reuse, index: Some(2), trimmed_leading_silence_ms: 0.0, default_copy: None };
+            |wav: u8, reuse: bool| StagedMix { path: path.clone(), wav: vec![wav], reuse, index: Some(2), notes: MixNotes::default(), default_copy: None };
         for staged in [[mix(1, false), mix(2, false)], [mix(1, false), mix(1, false)]] {
             let error = publish(&staged, None, &|| false).err().expect("refused");
             assert!(error.contains("Sample index 2 would hold two different sounds"), "{error}");
@@ -1121,7 +1084,7 @@ mod tests {
                 false
             })
             .unwrap();
-        let staged = StagedMix { path: PathBuf::new(), wav, reuse: false, index: None, trimmed_leading_silence_ms: 0.0, default_copy: None };
+        let staged = StagedMix { path: PathBuf::new(), wav, reuse: false, index: None, notes: MixNotes::default(), default_copy: None };
         let preview = staged.clip();
         assert_eq!(preview.samples, [0.125, 0.125]);
         assert_eq!(preview.channels, dawsu_export::mixdown::MIX_CHANNELS);

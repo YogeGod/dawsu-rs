@@ -14,6 +14,8 @@ mod lane_folders;
 mod lane_selection;
 mod live_reload_and_paint;
 mod mapset_integrity;
+mod mix_keep;
+mod mix_mastering;
 mod overview_playback;
 mod problem_cursor;
 mod project_workflow_a;

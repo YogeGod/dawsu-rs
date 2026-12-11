@@ -91,8 +91,8 @@ pub struct WritePlan {
     pub(super) hs_mode_targets: Vec<PathBuf>,
     /// Non-blocking osu! Ranking Criteria & playback warnings for newly staged mixes.
     pub sample_warnings: Vec<crate::sample_checks::SampleHealthReport>,
-    /// Updated custom-index stability schema produced while staging mixes.
-    pub(super) export_index_schema: std::collections::BTreeMap<String, u32>,
+    /// The custom-index schema after this write, which replaces the mapset's; `None` without mixes.
+    pub(super) export_index_schema: Option<std::collections::BTreeMap<String, u32>>,
     /// Slider tick green lines injected by `TickPolicy::Render`, keyed by target filename.
     pub(super) tick_writes: std::collections::BTreeMap<String, Vec<dawsu_hitsounding::tick_render::TickWrite>>,
     pub verification: ExportVerificationSummary,
@@ -164,16 +164,10 @@ impl WritePlan {
         lines
     }
 
-    /// Plain-English osu! Ranking Criteria warnings and auto-fix notes for newly staged sample mixes.
+    /// Plain-English osu! Ranking Criteria warnings and mastering notes for newly staged sample mixes.
     pub fn sample_warning_lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self.sample_warnings.iter().flat_map(crate::sample_checks::SampleHealthReport::warnings).collect();
-        for mix in self.mixes.iter().filter(|mix| !mix.is_reused()) {
-            let trimmed_ms = mix.trimmed_leading_silence_ms();
-            if trimmed_ms >= 0.05 {
-                let name = mix.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mix.path.display().to_string());
-                lines.push(format!("{name}: auto-fix trimmed {trimmed_ms:.1} ms of leading silence (layered sounds inside this mix moved earlier)."));
-            }
-        }
+        lines.extend(crate::mix_notes::lines(&self.mixes));
         lines
     }
 
@@ -593,7 +587,7 @@ pub(super) fn generate_report_for_version(
                 moments: Vec::new(),
                 hs_mode_targets: vec![target.clone()],
                 sample_warnings: Vec::new(),
-                export_index_schema: mixes.index_schema,
+                export_index_schema: (!mixes.index_schema.is_empty()).then_some(mixes.index_schema), // Empty: no index work, keep the mapset's.
                 tick_writes: Default::default(),
                 verification: Default::default(),
                 pending_snapshot: None,
@@ -732,7 +726,7 @@ fn copy_after(
                 .get(file)
                 .map(|kept| Ok(kept.path.clone()))
                 .unwrap_or_else(|| crate::safe_child(&root, file))
-                .and_then(|path| dawsu_audio::decode_with_cancel(&path, cancel))
+                .and_then(|path| dawsu_export::rc_master::decode_or_blank(&path, cancel))
                 .is_ok_and(|clip| clip.samples.iter().all(|sample| sample.abs() < 1.0e-4))
         })
     };
@@ -773,7 +767,7 @@ fn copy_after(
         moments: Vec::new(),
         hs_mode_targets: Vec::new(),
         sample_warnings: Vec::new(),
-        export_index_schema: source.export_index_schema.clone(),
+        export_index_schema: Some(source.export_index_schema.clone()),
         tick_writes: Default::default(),
         verification: Default::default(),
         pending_snapshot: None,
@@ -805,7 +799,7 @@ fn copy_after(
                         &source.pending,
                         auto_fix_staged_mixes,
                         single_format,
-                        &plan.export_index_schema,
+                        plan.export_index_schema.as_ref().unwrap_or(&source.export_index_schema),
                         reserved_silent_index,
                         cancel,
                     )
@@ -823,7 +817,7 @@ fn copy_after(
                         continue;
                     }
                 };
-                plan.export_index_schema.extend(mixes.index_schema);
+                plan.export_index_schema.get_or_insert_default().extend(mixes.index_schema);
                 plan.targets.push(TargetCounts {
                     path: path.clone(),
                     matched: target.matched,
@@ -993,7 +987,7 @@ pub(super) fn export_report(
     let mut details = base.details;
     details.append(&mut plan.details);
     let mut merged_schema = base.export_index_schema;
-    merged_schema.extend(plan.export_index_schema);
+    merged_schema.get_or_insert_default().extend(plan.export_index_schema.unwrap_or_default());
     let mut export = WritePlan {
         label: "Export hitsounds".into(),
         files,

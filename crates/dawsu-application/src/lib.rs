@@ -56,6 +56,7 @@ pub mod media_pool_query;
 pub mod media_preview;
 pub mod midi_import;
 pub mod midi_record;
+mod mix_notes;
 pub mod mixer_fx;
 mod mixes;
 mod original_snapshot;
@@ -278,7 +279,7 @@ struct PendingSave {
 
 impl PendingSave {
     fn finish(mut self, cancel: &dyn Fn() -> bool) -> JobResult {
-        let path = self.plan.path.clone();
+        let (path, diagnostics) = (self.plan.path.clone(), mix_notes::problems(&self.plan.mix_files.staged, &self.plan.out, &self.plan.path));
         let result = self.plan.apply(self.project.as_mut(), cancel);
         JobResult::Save {
             version: self.version,
@@ -287,13 +288,13 @@ impl PendingSave {
             project: self.project.map(Box::new),
             settings: self.settings.map(Box::new),
             result: result.map(Box::new),
-            diagnostics: Vec::new(),
+            diagnostics,
         }
     }
 }
 
 type DrumVstSource = (usize, SampleIdentity, i32);
-type OutputJobResult = (usize, Option<String>, Vec<String>, std::collections::BTreeMap<String, u32>);
+type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collections::BTreeMap<String, u32>>);
 
 enum JobResult {
     Open(Option<u64>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, String>),
