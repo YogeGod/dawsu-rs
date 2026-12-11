@@ -44,7 +44,7 @@ pub struct CopyDialog {
     min_length: f64,
     muted_index: String,
     muted_set: usize,
-    import_mode: bool,
+    pub(crate) import_mode: bool,
     fail: String,
 }
 

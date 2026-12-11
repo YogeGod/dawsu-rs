@@ -1436,9 +1436,12 @@ impl Native {
         if editing {
             self.inspector.dialogs(&ctx, &mut self.app);
             self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
-            self.copy.show(&ctx, &mut self.app);
             self.generate.show(&ctx, &mut self.app);
             sound_sets::show(&ctx, &mut self.app, &mut self.sound_sets);
+        }
+        // Import master hitsounds (P3-03) opens Copy from the Overview; it writes other difficulties only, after review.
+        if editing || self.copy.import_mode {
+            self.copy.show(&ctx, &mut self.app);
         }
         sample_editor::show(&ctx, &mut self.app, &mut self.sample_editor_ui);
         // The map preview in its own OS window; closing it brings the preview back to the Inspector.

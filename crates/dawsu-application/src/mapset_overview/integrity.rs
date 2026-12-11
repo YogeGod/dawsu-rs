@@ -772,6 +772,29 @@ mod tests {
     }
 
     #[test]
+    fn every_unsaved_master_edit_rechecks_the_children() {
+        let scratch = Scratch::new("ov-int-master-edit");
+        let set = scratch.path("set");
+        std::fs::create_dir_all(&set).unwrap();
+        let master = write_osu(&set, "Hitsounds", 0, "256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
+        write_osu(&set, "Hard", 0, "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        open_map(&mut app, &master);
+        app.request_mapset_overview(true, None);
+        settle_all(&mut app);
+        let base = app.async_jobs.mapset_overview.integrity.checks_run.load(SeqCst);
+        // The first edit makes the map dirty; the second changes only its history version.
+        for (n, ms) in [(1, 1500.0), (2, 2500.0)] {
+            let lanes = app.document().unwrap().composer.lanes.len();
+            assert!((0..lanes).any(|row| app.toggle_step_hit(row, ms)));
+            poll_until(&mut app, "the child re-checked against the edited master", |a| {
+                a.async_jobs.mapset_overview.integrity.checks_run.load(SeqCst) >= base + n
+            });
+        }
+        assert!(app.is_dirty(), "the master was never saved");
+    }
+
+    #[test]
     fn import_master_then_refresh_reports_clean_and_never_changes_objects() {
         let scratch = Scratch::new("ov-int-import");
         let set = scratch.path("set");
