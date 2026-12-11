@@ -11,6 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 static COPY_DIALOG_SEQ: AtomicU64 = AtomicU64::new(1);
 
+/// The dialog's title when "Import master hitsounds…" opened it.
+pub(crate) const IMPORT_TITLE: &str = "Import master hitsounds";
+const IMPORT_HELP: &str = "Copies the master's sounds onto matching objects. Nothing is written until you review and apply; a backup is kept.";
+
 const DEFAULT_DIVISORS: &str = "1, 4, 3, 8, 6, 16, 12";
 const DEFAULT_MUTED_DIVISORS: &str = "4, 3, 8, 6, 16, 12";
 const SETS: [(&str, Option<SampleSet>); 4] =
@@ -43,6 +47,9 @@ pub struct CopyDialog {
     min_length: f64,
     muted_index: String,
     muted_set: usize,
+    /// Opened by the Overview's "Import master hitsounds…" (P3-03 OD5): its own title and help
+    /// line, and the Overview draws it too.
+    pub(crate) import_mode: bool,
     fail: String,
 }
 
@@ -74,6 +81,7 @@ impl Default for CopyDialog {
             min_length: 0.5,
             muted_index: String::new(),
             muted_set: 0,
+            import_mode: false,
             fail: String::new(),
         }
     }
@@ -106,6 +114,25 @@ impl CopyDialog {
         let targets = scene.difficulties.iter().filter(|p| **p != scene.path).map(|p| (p.clone(), false)).collect();
         let open_id = COPY_DIALOG_SEQ.fetch_add(1, Ordering::Relaxed);
         CopyDialog { open: true, open_id, source: scene.path.clone(), targets, ..CopyDialog::default() }
+    }
+
+    /// Opens for the Overview's "Import master hitsounds…": the open master is the source, the
+    /// `ticked` difficulties start ticked, and "Keep unmatched hits" is on, so Review output sends
+    /// `integrity::import_options()` (the overview check's options) until the mapper changes one.
+    pub fn start_import(scene: &SceneSnapshot, ticked: &[PathBuf]) -> Self {
+        Self::import_from(&scene.path, &scene.difficulties, ticked)
+    }
+
+    fn import_from(source: &std::path::Path, difficulties: &[PathBuf], ticked: &[PathBuf]) -> Self {
+        let targets = difficulties.iter().filter(|p| *p != source).map(|p| (p.clone(), ticked.contains(p))).collect();
+        let open_id = COPY_DIALOG_SEQ.fetch_add(1, Ordering::Relaxed);
+        CopyDialog { open: true, open_id, source: source.to_path_buf(), targets, keep_unmatched: true, import_mode: true, ..CopyDialog::default() }
+    }
+
+    /// The ticked target paths (smoke tests).
+    #[cfg(test)]
+    pub(crate) fn ticked_targets(&self) -> Vec<PathBuf> {
+        self.targets.iter().filter(|t| t.1).map(|t| t.0.clone()).collect()
     }
 
     /// Slider tick and slide audio only applies while unmatched hits are kept and hitsounds and sample sets are copied.
@@ -189,7 +216,8 @@ impl CopyDialog {
         let source_label = display_label(&self.source, &all_paths);
         let target_labels: Vec<(String, String)> = self.targets.iter().map(|(p, _)| (display_label(p, &all_paths), file_name(p))).collect();
         let empty = self.targets.is_empty();
-        let spec = crate::chrome::ModalSpec::new("copy-hitsounds", "Copy hitsounds", 480.0);
+        let title = if self.import_mode { IMPORT_TITLE } else { "Copy hitsounds" };
+        let spec = crate::chrome::ModalSpec::new("copy-hitsounds", title, 480.0);
         let rect = crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
             m.body(|ui| {
                 if empty {
@@ -209,6 +237,9 @@ impl CopyDialog {
                         });
                     };
                     ui.label(format!("Copy from {source_label}")).on_hover_text(&source_name);
+                    if self.import_mode {
+                        ui.label(RichText::new(IMPORT_HELP).small().weak());
+                    }
                     for ((_, on), (label, name)) in self.targets.iter_mut().zip(&target_labels) {
                         crate::chrome::switch_row(ui, on, label, true).on_hover_text(name);
                     }
@@ -419,6 +450,20 @@ mod tests {
             let o = disabled.check().unwrap().1;
             assert!(!o.copy_to_slider_ticks && !o.copy_to_slider_slides);
         }
+    }
+
+    #[test]
+    fn start_import_ticks_targets_and_submits_integrity_import_options() {
+        let source = PathBuf::from("set/Song [Hitsounds].osu");
+        let hard = PathBuf::from("set/Song [Hard].osu");
+        let diffs = vec![source.clone(), hard.clone(), PathBuf::from("set/Song [Easy].osu")];
+        let d = CopyDialog::import_from(&source, &diffs, std::slice::from_ref(&hard));
+        assert!(d.open && d.import_mode);
+        assert_eq!(d.targets.len(), 2, "every other difficulty is listed; the master is not");
+        let (targets, options) = d.check().expect("a valid import dialog");
+        assert_eq!(targets, vec![hard]);
+        assert_eq!(options, dawsu_hitsounding::integrity::import_options(), "the dialog and the overview check use the same options");
+        assert!(!CopyDialog::default().import_mode && !CopyDialog { open: true, ..CopyDialog::default() }.import_mode, "plain Copy is not import mode");
     }
 
     #[test]

@@ -55,7 +55,8 @@ pub enum ProblemKind {
     /// The object's line could not be patched, or is a kind compile does not write.
     LineRefused,
     /// A slider body's volume goes with its head's (one green line both read), and the head asks
-    /// for another volume or index, or cannot be saved itself.
+    /// for another volume, or for an index the body's slide, ticks or whistle play other sounds
+    /// at, or cannot be saved itself.
     BodyVolumeNeedsHead,
     /// A slider sound (this lane) is drawn on a hit. osu! plays slider sounds only on a slider
     /// body, so Save leaves the moment out rather than merging it (Yoge 2026-11-20).
@@ -593,21 +594,33 @@ impl Context<'_> {
             let volume = saved_volume(b.volume());
             let head_point = Point(cp.sample_point_at(head_lookup));
             let (entry_index, entry_volume) = entries[0].map_or((0, 0), |h| (h.index, h.volume));
-            let head_ok = match head_moment {
-                None => entry_volume == 0 && head_point.volume() == volume,
+            // The index of the line head and body share: the head's own, or a new one the head asks
+            // for when the body plays the same sounds there (owner, 2026-12-11).
+            let body_index = Point(cp.sample_point_at(answer.lookup_time)).index();
+            let line_index = match head_moment {
+                None => (entry_volume == 0 && head_point.volume() == volume).then_some(head_point.index()),
                 Some(hm) => match crate::compile_skin::resolve_native(self.hitsounds, &self.folder, head_point.index(), hm, native(hm)) {
-                    Ok(Native { slot: Slot::Normal(_), volume: v, index, .. }) => {
-                        let eff_index = if entry_index > 0 { entry_index } else { head_point.index() };
-                        v == volume && entry_volume == 0 && index.unwrap_or(0) as i32 == eff_index
+                    Ok(Native { slot: Slot::Normal(_), volume: v, index, .. }) if v == volume && entry_volume == 0 => {
+                        let (want, eff_index) = (index.unwrap_or(0) as i32, if entry_index > 0 { entry_index } else { head_point.index() });
+                        if want == eff_index {
+                            Some(head_point.index())
+                        } else {
+                            // A head entry holding its own index keeps it; a green line cannot change it.
+                            // A node read at or before the body (a zero-length slider's tail) would take it too.
+                            let node_reads_line = s.node_lookup_times.iter().skip(1).any(|&t| t <= answer.lookup_time);
+                            (entry_index == 0 && !node_reads_line && crate::compile_skin::body_plays_same(&self.hitsounds.folder_files, b, body_index, want))
+                                .then_some(want)
+                        }
                     }
-                    _ => false,
+                    _ => None,
                 },
             };
-            let g = Green::head_and_body(head_lookup, answer.lookup_time, head_point.index(), volume);
-            body_volume_blocked = if !head_ok {
-                Some(ProblemKind::BodyVolumeNeedsHead)
-            } else {
-                self.needs_green().and_then(|()| place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g)).err()
+            body_volume_blocked = match line_index {
+                None => Some(ProblemKind::BodyVolumeNeedsHead),
+                Some(index) => {
+                    let g = Green::head_and_body(head_lookup, answer.lookup_time, index, volume);
+                    self.needs_green().and_then(|()| place_green(trial, cp, green_state, removed_pending, self.offset, &self.lookups, answer.line, &g)).err()
+                }
             };
             body_volume_placed = body_volume_blocked.is_none();
             if let Some(kind) = &body_volume_blocked {
