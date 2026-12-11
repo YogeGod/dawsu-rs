@@ -1254,6 +1254,7 @@ dependencies = [
  "dawsu-editor",
  "dawsu-foundation",
  "dawsu-hitsounding",
+ "dawsu-test-helper",
  "dawsu-test-support",
  "dawsu-updater",
  "eframe",
@@ -1325,6 +1326,16 @@ dependencies = [
  "reqwest",
  "sha2",
  "zip",
+]
+
+[[package]]
+name = "dawsu-test-helper"
+version = "2.0.0-beta.2"
+dependencies = [
+ "dawsu-foundation",
+ "dawsu-test-support",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

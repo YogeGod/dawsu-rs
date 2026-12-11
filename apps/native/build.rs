@@ -113,10 +113,26 @@ fn build_res(ico_bytes: &[u8]) -> Vec<u8> {
     res
 }
 
+/// GUI Test Helper builds (`--features test-helper`) only: embeds `DAWSU_BUILD_COMMIT`
+/// (`<sha>` or `<sha>-dirty`, set by `tools/make-test-build.ps1`) as the build id, or `unknown`.
+/// Not read from `.git/HEAD`: in a worktree `.git` is a file, and HEAD does not move on a commit.
+fn embed_test_build_commit() {
+    if env::var_os("CARGO_FEATURE_TEST_HELPER").is_none() {
+        return;
+    }
+    println!("cargo:rerun-if-env-changed=DAWSU_BUILD_COMMIT");
+    let commit = env::var("DAWSU_BUILD_COMMIT").unwrap_or_default();
+    let commit = commit.trim();
+    let valid = !commit.is_empty() && commit.len() <= 64 && commit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    println!("cargo:rustc-env=DAWSU_BUILD_COMMIT={}", if valid { commit } else { "unknown" });
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=icons/icon.ico");
     println!("cargo:rerun-if-env-changed=CARGO_CFG_TARGET_OS");
+    // Before the Windows-only return, so Linux and macOS test builds get the build id too.
+    embed_test_build_commit();
 
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;

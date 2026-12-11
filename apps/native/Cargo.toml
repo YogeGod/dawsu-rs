@@ -13,6 +13,9 @@ default = ["bundle-osu-defaults", "stem-separation"]
 bundle-osu-defaults = ["dawsu-application/bundle-osu-defaults"]
 stem-separation = ["dawsu-application/stem-separation"]
 inspection = ["eframe/inspection"]
+# GUI Test Helper (mascot, chat, bug recorder) for test builds only: never in `default`, and no
+# release path may name it (crates/dawsu-application/tests/architecture.rs).
+test-helper = ["dep:dawsu-test-helper"]
 
 [dependencies]
 dawsu-application = { path = "../../crates/dawsu-application", default-features = false }
@@ -20,6 +23,7 @@ dawsu-editor = { path = "../../crates/dawsu-editor" }
 dawsu-foundation = { path = "../../crates/dawsu-foundation" }
 dawsu-hitsounding = { path = "../../crates/dawsu-hitsounding" }
 dawsu-updater = { path = "../../crates/dawsu-updater" }
+dawsu-test-helper = { path = "../../crates/dawsu-test-helper", optional = true }
 eframe = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 rfd = "=0.17.2"

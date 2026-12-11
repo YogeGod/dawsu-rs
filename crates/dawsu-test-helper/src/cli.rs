@@ -1,0 +1,231 @@
+//! The `dawsu-helper` CLI, the Claude Code side of the channel (plan 3.3, 3.8).
+//!
+//! ```text
+//! dawsu-helper --data-dir <dir> wait [--timeout-secs N] [--poll-ms N]
+//! dawsu-helper --data-dir <dir> read [--max N]
+//! dawsu-helper --data-dir <dir> reply [--session S] (<text> | --stdin)
+//! dawsu-helper --data-dir <dir> highlight [--session S] (--node-id N | --label L [--role R] | --rect x0,y0,x1,y1) [--seconds S]
+//! dawsu-helper --data-dir <dir> queue-claim <idea_id>
+//! ```
+//!
+//! `--data-dir` is the helper folder (`%LOCALAPPDATA%\dawsu-rs\test-helper`). `read` prints one
+//! JSON line per message (`{"file":..,"message":{..}}`, or `{"file":..,"skipped":..}`) and
+//! remembers the app session, which `reply` and `highlight` then use.
+
+use crate::ideas::{QueueClaim, queue_claim};
+use crate::mailbox::{HelperDirs, Receiver, SendOutcome, Sender, wait_for_pending};
+use crate::protocol::{Direction, Envelope, HighlightTarget, Message, Rect, split_reply};
+use dawsu_foundation::safe_write;
+use std::io::{Read, Write};
+use std::time::Duration;
+
+/// Exit codes.
+pub const EXIT_OK: i32 = 0;
+pub const EXIT_ERROR: i32 = 1;
+pub const EXIT_USAGE: i32 = 2;
+pub const EXIT_TIMEOUT: i32 = 3;
+pub const EXIT_ALREADY_CLAIMED: i32 = 4;
+pub const EXIT_NO_SESSION: i32 = 5;
+
+const USAGE: &str = "usage: dawsu-helper --data-dir <dir> (wait [--timeout-secs N] [--poll-ms N] | read [--max N] | reply [--session S] (<text> | --stdin) | highlight [--session S] (--node-id N | --label L [--role R] | --rect x0,y0,x1,y1) [--seconds S] | queue-claim <idea_id>)";
+
+/// Longest highlight, in seconds (plan 3.4).
+const MAX_HIGHLIGHT_SECONDS: f32 = 10.0;
+
+struct Args {
+    command: String,
+    options: Vec<(String, Option<String>)>,
+    positional: Vec<String>,
+}
+
+impl Args {
+    fn get(&self, name: &str) -> Option<&str> {
+        self.options.iter().find(|(k, _)| k == name).and_then(|(_, v)| v.as_deref())
+    }
+    fn has(&self, name: &str) -> bool {
+        self.options.iter().any(|(k, _)| k == name)
+    }
+}
+
+const FLAGS: [&str; 1] = ["--stdin"];
+
+fn parse(args: &[String]) -> Result<(HelperDirs, Args), String> {
+    let mut data_dir = None;
+    let mut command = None;
+    let mut options = Vec::new();
+    let mut positional = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--data-dir" {
+            data_dir = Some(iter.next().ok_or("--data-dir needs a folder")?.clone());
+        } else if FLAGS.contains(&arg.as_str()) {
+            options.push((arg.clone(), None));
+        } else if arg.starts_with("--") {
+            let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
+            options.push((arg.clone(), Some(value.clone())));
+        } else if command.is_none() {
+            command = Some(arg.clone());
+        } else {
+            positional.push(arg.clone());
+        }
+    }
+    let data_dir = data_dir.ok_or("--data-dir is required")?;
+    let command = command.ok_or("no command")?;
+    Ok((HelperDirs::new(data_dir), Args { command, options, positional }))
+}
+
+fn number<T: std::str::FromStr>(args: &Args, name: &str, default: T) -> Result<T, String> {
+    args.get(name).map_or(Ok(default), |v| v.parse().map_err(|_| format!("{name}: not a number: {v}")))
+}
+
+/// Runs one CLI call and returns its exit code.
+pub fn run(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    let (dirs, args) = match parse(args) {
+        Ok(parsed) => parsed,
+        Err(message) => {
+            let _ = writeln!(err, "{message}\n{USAGE}");
+            return EXIT_USAGE;
+        }
+    };
+    if let Err(e) = dirs.ensure() {
+        let _ = writeln!(err, "cannot create {}: {e}", dawsu_foundation::display_path(dirs.root()));
+        return EXIT_ERROR;
+    }
+    let result = match args.command.as_str() {
+        "wait" => wait(&dirs, &args),
+        "read" => read(&dirs, &args, out),
+        "reply" => reply(&dirs, &args, stdin),
+        "highlight" => highlight(&dirs, &args),
+        "queue-claim" => claim(&dirs, &args, out),
+        other => Err((EXIT_USAGE, format!("unknown command `{other}`\n{USAGE}"))),
+    };
+    match result {
+        Ok(code) => code,
+        Err((code, message)) => {
+            let _ = writeln!(err, "{message}");
+            code
+        }
+    }
+}
+
+type CliResult = Result<i32, (i32, String)>;
+
+fn usage(message: String) -> (i32, String) {
+    (EXIT_USAGE, format!("{message}\n{USAGE}"))
+}
+
+fn failed(message: impl std::fmt::Display) -> (i32, String) {
+    (EXIT_ERROR, message.to_string())
+}
+
+fn wait(dirs: &HelperDirs, args: &Args) -> CliResult {
+    let timeout =
+        args.get("--timeout-secs").map(|v| v.parse::<u64>().map(Duration::from_secs)).transpose().map_err(|_| usage("--timeout-secs: not a number".into()))?;
+    let poll = Duration::from_millis(number(args, "--poll-ms", 250u64).map_err(usage)?.max(10));
+    match wait_for_pending(&dirs.outbox(), timeout, poll) {
+        Ok(true) => Ok(EXIT_OK),
+        Ok(false) => Err((EXIT_TIMEOUT, "no message before the timeout".into())),
+        Err(e) => Err(failed(e)),
+    }
+}
+
+fn read(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
+    let max = number(args, "--max", 50usize).map_err(usage)?;
+    let mut receiver = Receiver::new(dirs.outbox(), Direction::ToClaude);
+    let report = receiver.take(max).map_err(failed)?;
+    for (file, reason) in &report.skipped {
+        let line = serde_json::json!({ "file": file, "skipped": format!("{reason:?}") });
+        writeln!(out, "{line}").map_err(failed)?;
+    }
+    let mut session = None;
+    for received in &report.messages {
+        let line = serde_json::json!({ "file": received.name.file_name(), "message": received.envelope });
+        writeln!(out, "{line}").map_err(failed)?;
+        session = Some(received.envelope.session.clone());
+        if let Err(e) = receiver.finish(received) {
+            // Stays in claimed\, so it is never printed twice.
+            let _ = writeln!(out, "{}", serde_json::json!({ "file": received.name.file_name(), "warning": e.to_string() }));
+        }
+    }
+    if let Some(session) = session {
+        let state = serde_json::json!({ "session": session });
+        safe_write::write_new(&dirs.cli_state(), state.to_string().as_bytes()).map_err(failed)?;
+    }
+    Ok(EXIT_OK)
+}
+
+/// The app session to answer: `--session`, else the one `read` saw last.
+fn session(dirs: &HelperDirs, args: &Args) -> Result<String, (i32, String)> {
+    if let Some(session) = args.get("--session") {
+        return Ok(session.to_owned());
+    }
+    let missing = || (EXIT_NO_SESSION, "no app session seen yet: run `read` first (or pass --session)".to_owned());
+    let bytes = std::fs::read(dirs.cli_state()).map_err(|_| missing())?;
+    let state: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| missing())?;
+    state.get("session").and_then(serde_json::Value::as_str).map(str::to_owned).ok_or_else(missing)
+}
+
+fn send_to_app(sender: &Sender, session: &str, message: Message) -> Result<(), (i32, String)> {
+    let envelope = Envelope::new(session, message);
+    envelope.validate(Direction::ToApp).map_err(|e| usage(e.to_string()))?;
+    match sender.send(&envelope).map_err(failed)? {
+        SendOutcome::Sent(_) => Ok(()),
+        SendOutcome::DroppedFull => Err(failed("the inbox is full")),
+    }
+}
+
+fn reply(dirs: &HelperDirs, args: &Args, stdin: &mut dyn Read) -> CliResult {
+    let text = if args.has("--stdin") {
+        let mut text = String::new();
+        stdin.read_to_string(&mut text).map_err(failed)?;
+        text
+    } else if args.positional.is_empty() {
+        return Err(usage("reply needs a text or --stdin".into()));
+    } else {
+        args.positional.join(" ")
+    };
+    let session = session(dirs, args)?;
+    let sender = Sender::new(dirs.inbox(), None);
+    for piece in split_reply(&text, crate::REPLY_SPLIT_BYTES) {
+        send_to_app(&sender, &session, Message::Reply { text: piece })?;
+    }
+    Ok(EXIT_OK)
+}
+
+fn highlight(dirs: &HelperDirs, args: &Args) -> CliResult {
+    let target = if let Some(id) = args.get("--node-id") {
+        HighlightTarget::NodeId { node_id: id.parse().map_err(|_| usage(format!("--node-id: not a number: {id}")))? }
+    } else if let Some(label) = args.get("--label") {
+        HighlightTarget::Label { label: label.to_owned(), role: args.get("--role").map(str::to_owned) }
+    } else if let Some(rect) = args.get("--rect") {
+        let v: Vec<f32> = rect.split(',').map(|p| p.trim().parse::<f32>()).collect::<Result<_, _>>().map_err(|_| usage(format!("--rect: {rect}")))?;
+        let [x0, y0, x1, y1] = v[..] else { return Err(usage(format!("--rect needs x0,y0,x1,y1: {rect}"))) };
+        if !v.iter().all(|n| n.is_finite()) {
+            return Err(usage(format!("--rect: {rect}")));
+        }
+        HighlightTarget::Rect { rect: Rect { min: [x0, y0], max: [x1, y1] } }
+    } else {
+        return Err(usage("highlight needs --node-id, --label or --rect".into()));
+    };
+    let seconds = number(args, "--seconds", 3.0f32).map_err(usage)?;
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return Err(usage(format!("--seconds must be above 0: {seconds}")));
+    }
+    let session = session(dirs, args)?;
+    send_to_app(&Sender::new(dirs.inbox(), None), &session, Message::Highlight { target, seconds: seconds.min(MAX_HIGHLIGHT_SECONDS) })?;
+    Ok(EXIT_OK)
+}
+
+fn claim(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
+    let [idea_id] = &args.positional[..] else { return Err(usage("queue-claim needs one idea id".into())) };
+    match queue_claim(&dirs.ideas(), idea_id, crate::utc_now_ms()).map_err(failed)? {
+        QueueClaim::Claimed(path) => {
+            writeln!(out, "claimed {}", dawsu_foundation::display_path(path)).map_err(failed)?;
+            Ok(EXIT_OK)
+        }
+        QueueClaim::AlreadyClaimed => Err((EXIT_ALREADY_CLAIMED, format!("{idea_id} was claimed before"))),
+    }
+}
+
+#[cfg(test)]
+mod tests;

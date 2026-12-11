@@ -234,3 +234,12 @@ test("the default dawsu-native build still bundles the osu! default sounds", () 
   assert.ok(features.includes("bundle-osu-defaults"), `dawsu-application features: ${features.join(",")}`);
   assert.ok(features.includes("stem-separation"), `dawsu-application features: ${features.join(",")}`);
 });
+
+// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 item 3): a default build of the editor never
+// links dawsu-test-helper; only `--features test-helper` (test builds) does.
+test("a default dawsu-native build never contains the GUI Test Helper", () => {
+  const plain = cargoTree(["-e", "normal", "--prefix", "none"]);
+  assert.doesNotMatch(plain, /dawsu-test-helper/);
+  const helper = cargoTree(["-e", "normal", "--prefix", "none", "--features", "test-helper"]);
+  assert.match(helper, /dawsu-test-helper/, "positive control: the test-helper feature pulls in the crate");
+});

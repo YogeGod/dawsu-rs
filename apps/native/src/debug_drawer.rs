@@ -1,6 +1,11 @@
 //! `F12` runtime debug drawer (`UI-INFRA-01`): egui `DebugOptions` toggles and
 //! live `theme::Palette` token editor with `theme.ron` save/reload.
 
+// GUI Test Helper (test builds only); mounted here so lib.rs stays unchanged (plan 3.2).
+#[cfg(feature = "test-helper")]
+#[path = "test_helper/mod.rs"]
+pub(crate) mod test_helper;
+
 use crate::theme::{self, Palette};
 use eframe::egui::{self, Color32};
 use std::path::PathBuf;

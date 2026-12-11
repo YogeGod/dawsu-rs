@@ -18,6 +18,7 @@ members = [
     "crates/dawsu-sample-editor",
     "crates/dawsu-export",
     "crates/dawsu-updater",
+    "crates/dawsu-test-helper",
     "crates/dawsu-application",
     "apps/native",
     "apps/ui-workbench",
