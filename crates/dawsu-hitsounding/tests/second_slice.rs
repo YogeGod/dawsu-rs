@@ -542,9 +542,19 @@ fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_l
     let find_node =
         |h: &Hitsounds, node: usize| MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: n, .. } if n == node)).unwrap());
     let find_circle = |h: &Hitsounds| MomentId(h.moments().iter().position(|m| (m.time().ms() - 36000.0).abs() < 1.0).unwrap());
-    let assert_inv5 = |out: &OsuFile, label: &str| {
+    // No red line changes and no green line goes. A green line already at the millisecond a
+    // placement needs is edited in place (owner decision 2026-12-10): `edited` of them, each with
+    // only its custom index and volume changed.
+    let assert_inv5 = |out: &OsuFile, label: &str, edited: usize| {
         let s = out.change_summary();
-        assert_eq!((s.red_lines_changed, s.green_lines_removed, s.green_lines_edited), (0, 0, 0), "{label}: {s:?}");
+        assert_eq!((s.red_lines_changed, s.green_lines_removed, s.green_lines_edited), (0, 0, edited), "{label}: {s:?}");
+        for (section, old, new) in &s.lines {
+            if let ("TimingPoints", Some(old), Some(new)) = (section.as_str(), old, new) {
+                let (old, new): (Vec<&str>, Vec<&str>) = (old.split(',').collect(), new.split(',').collect());
+                assert_eq!(old.len(), new.len(), "{label}: {old:?} -> {new:?}");
+                assert!(old.iter().zip(&new).enumerate().all(|(i, (a, b))| a == b || i == 4 || i == 5), "{label}: {old:?} -> {new:?}");
+            }
+        }
     };
 
     let dec_with_folder =
@@ -562,7 +572,7 @@ fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_l
     h1.set_moment_state(circle, 60, [(std(SampleSet::Soft, Hitsound::Normal, 0), 60)]);
     let (out1, p1) = comp(&source, &h1, Placement::GreenLines);
     assert!(p1.is_empty(), "save 1: {p1:?}");
-    assert_inv5(&out1, "save 1");
+    assert_inv5(&out1, "save 1", 0);
     let f1 = reopen(&out1);
     let d1 = dec_with_folder(&f1);
     assert_eq!(d1.moment(find_node(&d1, 0)).volume(), 40);
@@ -576,7 +586,7 @@ fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_l
     h2.set_volume(find_node(&h2, 1), 35);
     let (out2, p2) = comp(&f1, &h2, Placement::GreenLines);
     assert!(p2.is_empty(), "save 2: {p2:?}");
-    assert_inv5(&out2, "save 2");
+    assert_inv5(&out2, "save 2", 2);
     let f2 = reopen(&out2);
     let d2 = dec(&f2);
     assert_eq!(d2.moment(find_node(&d2, 0)).volume(), 80);
@@ -589,7 +599,7 @@ fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_l
     h3.set_body_volume(0, 80);
     let (out3, p3) = comp(&f2, &h3, Placement::GreenLines);
     assert!(p3.is_empty(), "save 3 (body matching head): {p3:?}");
-    assert_inv5(&out3, "save 3");
+    assert_inv5(&out3, "save 3", 1);
     let f3 = reopen(&out3);
     let d3 = dec(&f3);
     assert_eq!(d3.moment(find_node(&d3, 0)).volume(), 80);
@@ -600,7 +610,7 @@ fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_l
     h4.set_body_volume(0, 25);
     let (out4, p4) = comp(&f3, &h4, Placement::GreenLines);
     assert!(p4.is_empty(), "save 4 (body -> body): {p4:?}");
-    assert_inv5(&out4, "save 4");
+    assert_inv5(&out4, "save 4", 2);
     let f4 = reopen(&out4);
     let d4 = dec_with_folder(&f4);
     assert_eq!(d4.moment(find_node(&d4, 0)).volume(), 25);
@@ -612,14 +622,14 @@ fn resaving_slider_head_tail_index0_circle_and_head_then_body_succeeds_without_l
     h5.set_moment_state(find_node(&h5, 0), 25, [(std(SampleSet::Soft, Hitsound::Normal, 2), 25)]);
     let (out5, p5) = comp(&f4, &h5, Placement::GreenLines);
     assert!(p5.is_empty(), "save 5a (head index): {p5:?}");
-    assert_inv5(&out5, "save 5a");
+    assert_inv5(&out5, "save 5a", 1);
     let f5 = reopen(&out5);
     let d5 = dec_with_folder(&f5);
     let mut h6 = d5.clone();
     h6.set_body_volume(0, 55);
     let (out6, p6) = comp(&f5, &h6, Placement::GreenLines);
     assert!(p6.is_empty(), "save 5b (body vol after head index): {p6:?}");
-    assert_inv5(&out6, "save 5b");
+    assert_inv5(&out6, "save 5b", 2);
     let d6 = dec_with_folder(&reopen(&out6));
     assert_eq!(d6.moment(find_node(&d6, 0)).volume(), 55);
     assert_eq!(d6.bodies()[0].volume(), 55);
@@ -728,8 +738,8 @@ fn a_refused_slider_edit_keeps_the_earlier_object_s_forwarded_restore_line() {
 #[test]
 fn a_mapper_sv_and_kiai_line_on_a_slider_start_survives_the_same_ms_dedup() {
     // The mapper's own green line at the slider start holds 2x SV and kiai. A head volume change
-    // adds the app's line at that same millisecond and the Save dedup drops the mapper's line: the
-    // app's line must carry the SV, kiai and bank so the slider and kiai play exactly as before.
+    // edits that line in place (owner decision 2026-12-10): no second line at the same millisecond,
+    // nothing for the Save dedup to drop, and the SV, kiai and bank stay as the mapper wrote them.
     let file = read(
         concat!(
             "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
@@ -743,15 +753,86 @@ fn a_mapper_sv_and_kiai_line_on_a_slider_start_survives_the_same_ms_dedup() {
     h.set_volume(head, 80);
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert!(problems.is_empty(), "{problems:?}");
-    let deduped = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&file, &out).file;
+    let cleanup = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&file, &out);
+    assert_eq!(cleanup.removed, 0, "nothing at the same millisecond to remove");
+    let deduped = cleanup.file;
     let greens: Vec<String> =
         deduped.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| deduped.line_text(t.line()).unwrap().to_string()).collect();
-    // One line at 3000 (the mapper's is gone) and the body's own restore at start + 6 ms.
+    // The mapper's line at 3000 with only its volume changed, and the body's own restore at start + 6 ms.
     assert_eq!(greens, vec!["3000,-50,4,3,1,80,0,1".to_string(), "3006,-50,4,3,1,60,0,1".to_string()]);
+    let mapper_line = file.timing_points().into_iter().find(|t| !t.uninherited()).unwrap().line();
+    let kept = deduped.timing_points().into_iter().find(|t| !t.uninherited()).unwrap().line();
+    assert_eq!(kept, mapper_line, "the line at 3000 is the mapper's own line, edited in place");
     let end = |f: &OsuFile| match answer(f, &[]) {
         Answer::Objects(o) => o[0].end_time,
         other => panic!("{other:?}"),
     };
     assert_eq!(end(&reopen(&deduped)), end(&file), "the slider keeps its length in time");
     assert_eq!(dec(&reopen(&deduped)).moments()[head.0].volume(), 80);
+}
+
+#[test]
+fn save_edits_the_mappers_green_lines_at_the_head_and_body_in_place_and_keeps_their_other_bytes() {
+    // The mapper wrote green lines at the slider start and at its body lookup (start + 6 ms), with
+    // their own spelling of the SV. A head and body volume change edits only the volume field of
+    // each (owner decision 2026-12-10): no line is added, every other byte stays.
+    let file = read(
+        concat!(
+            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
+            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50.00,4,3,1,60,0,1\r\n3006,-50.00,4,3,1,60,0,1\r\n\r\n[HitObjects]\r\n",
+            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
+        )
+        .as_bytes(),
+    );
+    let mut h = dec(&file);
+    let head = MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node: 0, .. })).unwrap());
+    h.set_volume(head, 80);
+    h.set_body_volume(0, 80);
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert!(problems.is_empty(), "{problems:?}");
+    let cleanup = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&file, &out);
+    assert_eq!(cleanup.removed, 0);
+    let greens =
+        |f: &OsuFile| f.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| (t.line(), f.line_text(t.line()).unwrap())).collect::<Vec<_>>();
+    let before: Vec<_> = greens(&file).into_iter().map(|(id, _)| id).collect();
+    let after = greens(&cleanup.file);
+    // A third, new line restores 60 % for the unedited tail (its lookup minus 5 ms).
+    assert_eq!(after.len(), 3, "{after:?}");
+    assert!(!before.contains(&after[2].0) && after[2].1.ends_with(",4,3,1,60,0,1"), "{after:?}");
+    assert_eq!(
+        after[..2],
+        [(before[0], "3000,-50.00,4,3,1,80,0,1".to_string()), (before[1], "3006,-50.00,4,3,1,80,0,1".to_string())],
+        "{}",
+        String::from_utf8_lossy(&out.to_bytes())
+    );
+    let reread = dec(&reopen(&cleanup.file));
+    assert_eq!(reread.moments()[head.0].volume(), 80);
+}
+
+#[test]
+fn a_refused_tail_keeps_the_head_edit_on_the_mappers_line_and_adds_no_line_at_its_time() {
+    // The head's volume edits the mapper's line at 3000 in place; the tail's green line cannot go
+    // in (the mapper's line at 3362 fills its lookup window), so only the tail is refused. The
+    // mapper's lines stay the only lines at 3000 and 3362, each with its own bytes.
+    let file = read(
+        concat!(
+            "osu file format v14\r\n\r\n[General]\r\nSampleSet: Normal\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
+            "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50.00,4,3,1,60,0,1\r\n3362,-50,4,3,1,60,0,1\r\n\r\n[HitObjects]\r\n",
+            "100,100,3000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
+        )
+        .as_bytes(),
+    );
+    let mut h = dec(&file);
+    let node = |h: &Hitsounds, n: usize| MomentId(h.moments().iter().position(|m| matches!(m.place(), Place::SliderNode { node, .. } if node == n)).unwrap());
+    let (head, tail) = (node(&h, 0), node(&h, 1));
+    h.set_volume(head, 80);
+    h.set_volume(tail, 90);
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    let text = String::from_utf8(out.to_bytes()).unwrap();
+    assert!(!problems.is_empty() && problems.iter().all(|p| matches!(p.place, Place::SliderNode { node: 1, .. })), "{problems:?}");
+    assert!(
+        text.contains("[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n3000,-50.00,4,3,1,80,0,1\r\n3006,-50,4,3,1,60,0,1\r\n3362,-50,4,3,1,60,0,1\r\n\r\n"),
+        "{text}"
+    );
+    assert_eq!(dec(&reopen(&out)).moments()[head.0].volume(), 80);
 }
