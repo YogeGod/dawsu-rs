@@ -1,10 +1,15 @@
 //! "What to test" (plan 3.6): the checklist of what changed since the last test build.
 //!
 //! `tools/make-test-build.ps1` runs `dawsu-helper checklist build` after the build and the copy
-//! both worked. It reads the last entry of `builds.json`, collects items from three sources
-//! (CHANGELOG bullets, `feat`/`fix` commit subjects, numbered steps under "manual test" headings
-//! in agent run logs; see [`sources`] and [`builder`]), carries over every item the owner has not
-//! ticked, writes `checklist.json`, and only then appends the build to `builds.json`.
+//! both worked. It reads the last entry of `builds.json`, collects items (see [`sources`] and
+//! [`builder`]), carries over every item the owner has not ticked, writes `checklist.json`, and
+//! only then appends the build to `builds.json`.
+//!
+//! The owner sees only plain test steps: the bullets added to `docs/testing/what-to-test.md`
+//! since the last test build, grouped under their `## <Area>` heading. CHANGELOG bullets,
+//! `feat`/`fix` commit subjects and numbered steps under "manual test" headings in agent run logs
+//! are still collected, but only as developer notes (hidden by default), as is any step that
+//! names a developer tool ([`developer_only`]).
 //!
 //! The app reads `checklist.json` and writes `ticks.json` (only the app writes it). A tick is
 //! keyed by the item's own `(build, hash)`: `build` is the key of the test build the item first
@@ -38,14 +43,18 @@ pub enum Source {
     Commit,
     /// A numbered step under a "manual test" heading of an agent run log.
     RunLog,
+    /// A plain test step: a bullet added to `docs/testing/what-to-test.md`.
+    Steps,
 }
 
 impl Source {
-    pub const ALL: [Source; 3] = [Source::Changelog, Source::Commit, Source::RunLog];
+    /// The order of the developer-note groups in the app.
+    pub const ALL: [Source; 4] = [Source::Steps, Source::Changelog, Source::Commit, Source::RunLog];
 
-    /// The group title in the app.
+    /// The developer-note group title in the app.
     pub fn title(self) -> &'static str {
         match self {
+            Source::Steps => "From the test steps file",
             Source::Changelog => "From CHANGELOG",
             Source::Commit => "From commits",
             Source::RunLog => "From agent run logs",
@@ -67,13 +76,41 @@ pub struct Item {
     pub label: String,
     /// The key of the test build this item first came with.
     pub build: String,
+    /// The `## <Area>` heading a plain step sits under; empty for other items.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub area: String,
 }
 
 impl Item {
     pub fn new(source: Source, label: impl Into<String>, text: &str, detail: &str, build: &str) -> Item {
         let text = tidy(text);
-        Item { hash: item_hash(&text), text, detail: detail.trim().to_owned(), source, label: label.into(), build: build.to_owned() }
+        Item { hash: item_hash(&text), text, detail: detail.trim().to_owned(), source, label: label.into(), build: build.to_owned(), area: String::new() }
     }
+
+    /// A plain test step from the steps file, under `area`. The area is not part of the hash.
+    pub fn step(area: &str, text: &str, build: &str) -> Item {
+        Item { area: area.trim().to_owned(), ..Item::new(Source::Steps, STEPS_LABEL, text, "", build) }
+    }
+
+    /// True for an item the owner does not see by default: everything but a plain step, and a
+    /// plain step that names a developer tool.
+    pub fn is_developer_note(&self) -> bool {
+        self.source != Source::Steps || developer_only(&self.text)
+    }
+}
+
+/// The label of a plain step.
+pub const STEPS_LABEL: &str = "what-to-test.md";
+
+/// Words that mark a developer-only step (case-insensitive). "Actions" (GitHub Actions) is
+/// matched with its capital only, so "undo two actions" stays a plain step.
+const DEVELOPER_WORDS: [&str; 5] = ["github", "pwsh", "cargo", "ravenseat", ".ps1"];
+
+/// True for text only a developer can follow: it names GitHub, Actions, pwsh, cargo, ravenseat
+/// or a `.ps1` script, or holds a backticked command.
+pub fn developer_only(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    text.contains('`') || DEVELOPER_WORDS.iter().any(|w| lower.contains(w)) || text.split(|c: char| !c.is_alphanumeric()).any(|w| w == "Actions")
 }
 
 /// The list in `checklist.json`.
@@ -87,9 +124,35 @@ pub struct Checklist {
     /// Run-log headings that name "manual" but gave no numbered items (`<folder>/<file>: <heading>`).
     #[serde(default)]
     pub unmatched: Vec<String>,
+    /// The `## <Area>` headings of the steps file in file order: the order of the groups.
+    #[serde(default)]
+    pub areas: Vec<String>,
 }
 
 impl Checklist {
+    /// The plain steps by area: steps with no area first, then [`Checklist::areas`] in order,
+    /// then areas the file no longer has (carried steps) in list order. Empty areas are left out.
+    pub fn plain_groups(&self) -> Vec<(&str, Vec<&Item>)> {
+        let plain: Vec<&Item> = self.items.iter().filter(|i| !i.is_developer_note()).collect();
+        let mut order: Vec<&str> = vec![""];
+        order.extend(self.areas.iter().map(String::as_str));
+        for item in &plain {
+            if !order.contains(&item.area.as_str()) {
+                order.push(&item.area);
+            }
+        }
+        order
+            .into_iter()
+            .map(|area| (area, plain.iter().copied().filter(|i| i.area == area).collect::<Vec<_>>()))
+            .filter(|(_, items)| !items.is_empty())
+            .collect()
+    }
+
+    /// The items the app hides behind "Show developer notes", in list order.
+    pub fn developer_notes(&self) -> Vec<&Item> {
+        self.items.iter().filter(|i| i.is_developer_note()).collect()
+    }
+
     /// True when `item` came with an earlier test build (it was carried over, unticked).
     pub fn is_earlier(&self, item: &Item) -> bool {
         item.build != self.build
@@ -268,7 +331,7 @@ pub fn merge(current: Option<&Checklist>, ticks: &Ticks, fresh: Vec<Item>, key: 
             all_unmatched.push(heading);
         }
     }
-    Checklist { v: VERSION, build: key.to_owned(), made_ms, items, unmatched: all_unmatched }
+    Checklist { v: VERSION, build: key.to_owned(), made_ms, items, unmatched: all_unmatched, areas: Vec::new() }
 }
 
 #[cfg(test)]

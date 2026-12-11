@@ -256,8 +256,8 @@ fn checklist(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
             let since = if report.since_fallback { "; the last build is not in this branch, so commits are taken by time" } else { "" };
             writeln!(
                 out,
-                "checklist for {}: {} items ({} from CHANGELOG, {} from commits, {} from run logs, {} from an earlier build); {} run-log headings gave no items; builds.json: {builds}{since}",
-                report.key, report.total, report.changelog, report.commits, report.run_logs, report.carried, report.unmatched
+                "checklist for {}: {} items ({} new test steps; developer notes: {} from CHANGELOG, {} from commits, {} from run logs; {} from an earlier build); {} run-log headings gave no items; builds.json: {builds}{since}",
+                report.key, report.total, report.steps, report.changelog, report.commits, report.run_logs, report.carried, report.unmatched
             )
             .map_err(failed)?;
             Ok(EXIT_OK)

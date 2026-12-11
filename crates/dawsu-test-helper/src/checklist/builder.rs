@@ -5,8 +5,11 @@
 //! when `<prev>` is not an ancestor of HEAD (a branch switch, a squash merge, a deleted
 //! branch), from `git log --since=<prev time>`. The first build has no anchor and uses the last
 //! [`FIRST_BUILD_COMMITS`] commits.
+//!
+//! The plain test steps come from [`STEPS_FILE`]: the bullets added since the last build's
+//! commit, or every bullet on the first build and when that commit is gone.
 
-use super::sources::{changelog_bullets, is_feat_or_fix, parse_run_log};
+use super::sources::{added_steps, changelog_bullets, is_feat_or_fix, parse_run_log, step_areas};
 use super::{BuildEntry, Builds, Checklist, Item, Source, Ticks, build_key, merge};
 use crate::mailbox::HelperDirs;
 use dawsu_foundation::digest::sha256_hex;
@@ -19,6 +22,10 @@ pub const FIRST_BUILD_COMMITS: usize = 20;
 /// Git's empty tree: the CHANGELOG base when no older commit is known.
 const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const CHANGELOG: &str = "CHANGELOG.md";
+/// The plain test steps file (repo-relative): `## <Area>` headings, one `- ` bullet per step.
+pub const STEPS_FILE: &str = "docs/testing/what-to-test.md";
+/// Context lines asked of `git diff` for the steps file, so every added line sees its heading.
+const WHOLE_FILE_CONTEXT: &str = "--unified=1000000";
 
 /// What `checklist build` needs.
 pub struct BuildInput<'a> {
@@ -39,6 +46,8 @@ pub struct BuildReport {
     pub same_build: bool,
     /// `<prev>` was not an ancestor of HEAD, so commits came from `--since`.
     pub since_fallback: bool,
+    /// New plain test steps.
+    pub steps: usize,
     pub changelog: usize,
     pub commits: usize,
     pub run_logs: usize,
@@ -169,6 +178,27 @@ fn new_bullets(repo: &Path, anchor: &Anchor, dirty: bool) -> Result<Vec<String>,
     Ok(changelog_bullets(&git(repo, &args)?))
 }
 
+/// The plain steps added to [`STEPS_FILE`] since `prev` (the last build's commit); every step
+/// when there is no last build or its commit is gone. For a dirty build, against the working tree.
+fn new_steps(repo: &Path, prev: Option<&str>, dirty: bool, build: &str) -> Result<Vec<Item>, String> {
+    let base = match prev {
+        Some(c) if git_ok(repo, &["cat-file", "-e", &format!("{c}^{{commit}}")]) => c,
+        _ => EMPTY_TREE,
+    };
+    let mut args = vec!["diff", WHOLE_FILE_CONTEXT, "--no-color", "--no-ext-diff", base];
+    if !dirty {
+        args.push("HEAD");
+    }
+    args.extend(["--", STEPS_FILE]);
+    Ok(added_steps(&git(repo, &args)?).iter().map(|(area, text)| Item::step(area, text, build)).collect())
+}
+
+/// The `## <Area>` headings of [`STEPS_FILE`] as it is now (the working tree is HEAD for a clean
+/// build); none when there is no such file.
+fn areas_now(repo: &Path) -> Vec<String> {
+    fs::read_to_string(repo.join(STEPS_FILE)).map(|t| step_areas(&t)).unwrap_or_default()
+}
+
 /// The numbered steps of every run-log entry changed after `since_secs` (file time), or in a
 /// folder dated after that day. Each step is labelled with its folder name.
 pub fn run_log_items(runs: &Path, since_secs: u64, build: &str) -> Result<(Vec<Item>, Vec<String>), String> {
@@ -240,6 +270,9 @@ pub fn build(input: &BuildInput<'_>) -> Result<BuildReport, String> {
     let mut report = BuildReport { key: key.clone(), same_build, ..BuildReport::default() };
     let mut fresh = Vec::new();
     if !same_build {
+        let steps = new_steps(input.repo, prev.as_ref().map(|p| p.commit.as_str()), tree.dirty, &key)?;
+        report.steps = steps.len();
+        fresh.extend(steps);
         let bullets = new_bullets(input.repo, &anchor, tree.dirty)?;
         report.changelog = bullets.len();
         fresh.extend(bullets.iter().map(|b| Item::new(Source::Changelog, CHANGELOG, b, "", &key)));
@@ -255,7 +288,8 @@ pub fn build(input: &BuildInput<'_>) -> Result<BuildReport, String> {
         fresh.extend(steps);
         unmatched = headings;
     }
-    let list = merge(current.as_ref(), &ticks, fresh, &key, same_build, unmatched, input.now_ms);
+    let mut list = merge(current.as_ref(), &ticks, fresh, &key, same_build, unmatched, input.now_ms);
+    list.areas = areas_now(input.repo);
     report.carried = list.items.iter().filter(|i| list.is_earlier(i)).count();
     report.total = list.items.len();
     report.unmatched = list.unmatched.len();
