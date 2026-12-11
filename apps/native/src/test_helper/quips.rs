@@ -29,13 +29,16 @@ pub(crate) enum Event {
     Reply,
     /// A "What to test" item was ticked.
     Ticked,
+    /// A "What to test" item was marked broken (the ✗ box).
+    StepFailed,
 }
 
 /// How many events there are; sizes the picker's "last line" memory, so a new event cannot index past it.
-const EVENT_COUNT: usize = Event::Ticked as usize + 1;
+const EVENT_COUNT: usize = Event::StepFailed as usize + 1;
 
 #[cfg(test)]
-pub(crate) const ALL: [Event; 7] = [Event::BugSaved, Event::Picked, Event::IdeaSaved, Event::RecordBegun, Event::MascotClicked, Event::Reply, Event::Ticked];
+pub(crate) const ALL: [Event; 8] =
+    [Event::BugSaved, Event::Picked, Event::IdeaSaved, Event::RecordBegun, Event::MascotClicked, Event::Reply, Event::Ticked, Event::StepFailed];
 
 const BUG_SAVED: &[&str] = &[
     "It's not like I wanted to find Onii-sama's bug... b-baka! It's saved, okay?",
@@ -118,6 +121,17 @@ const TICKED: &[&str] = &[
     "Checked. Save kept every line byte-identical? Onii-sama, is that you?",
 ];
 
+const STEP_FAILED: &[&str] = &[
+    "Broken?! Onii-sama shipped THAT? Of course he did. Baka.",
+    "A cross! Onii-sama wrote 'it works' in the steps. Liar.",
+    "It's broken. You found it, Onii-sama built it. Guess who's in trouble.",
+    "Hmph. Onii-sama's feature failed. I'm not surprised. Not even a little.",
+    "Failed! Onii-sama, did you test this or just pray to the borrow checker?",
+    "Good catch. Onii-sama's code missed this note like a 2-star player.",
+    "Another red cross for Onii-sama's wall of shame. W-write it down!",
+    "Broken on arrival. Onii-sama, the steps file is not a wish list!",
+];
+
 impl Event {
     fn slot(self) -> usize {
         self as usize
@@ -133,6 +147,7 @@ impl Event {
             Event::MascotClicked => MASCOT_CLICKED,
             Event::Reply => REPLY,
             Event::Ticked => TICKED,
+            Event::StepFailed => STEP_FAILED,
         }
     }
 }

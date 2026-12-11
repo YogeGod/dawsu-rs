@@ -226,7 +226,7 @@ fn the_item_hash_ignores_case_marks_spaces_and_a_trailing_full_stop() {
 fn unticked_items_carry_over_marked_earlier_and_ticked_ones_drop_off() {
     let old = list("b1", vec![item("Open a map", "b1"), item("Save it", "b1"), item("Undo twice", "b0")]);
     let mut ticks = Ticks::default();
-    ticks.set(&old.items[1], true);
+    ticks.set_mark(&old.items[1], Some(Mark::Passed), "", "b1");
     let next = merge(Some(&old), &ticks, vec![item("Press W", "b2")], "b2", false, Vec::new(), 2);
     let texts: Vec<&str> = next.items.iter().map(|i| i.text.as_str()).collect();
     assert_eq!(texts, ["Press W", "Open a map", "Undo twice"]);
@@ -240,11 +240,11 @@ fn unticked_items_carry_over_marked_earlier_and_ticked_ones_drop_off() {
 fn a_recurring_step_is_not_pre_ticked_on_a_later_build() {
     let old = list("b1", vec![item("Open a map and save", "b1")]);
     let mut ticks = Ticks::default();
-    ticks.set(&old.items[0], true);
+    ticks.set_mark(&old.items[0], Some(Mark::Passed), "", "b1");
     let next = merge(Some(&old), &ticks, vec![item("open a map and save.", "b2")], "b2", false, Vec::new(), 2);
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].build, "b2");
-    assert!(!ticks.is_ticked(&next.items[0]), "the same step in a new build starts unticked");
+    assert_eq!(ticks.mark(&next.items[0], "b2"), None, "the same step in a new build starts unticked");
 }
 
 #[test]
@@ -260,10 +260,10 @@ fn the_same_build_keeps_its_list_with_ticked_items_and_adds_only_new_ones() {
     let mut old = list("b1", vec![item("Open a map", "b1"), item("Save it", "b1")]);
     old.unmatched = vec!["a/b.md: Manual steps".into()];
     let mut ticks = Ticks::default();
-    ticks.set(&old.items[1], true);
+    ticks.set_mark(&old.items[1], Some(Mark::Passed), "", "b1");
     let next = merge(Some(&old), &ticks, vec![item("Save it", "b1"), item("New run-log step", "b1")], "b1", true, vec!["a/b.md: Manual steps".into()], 2);
     assert_eq!(next.items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["Open a map", "Save it", "New run-log step"]);
-    assert!(ticks.is_ticked(&next.items[1]), "a tick on the same build stays");
+    assert_eq!(ticks.mark(&next.items[1], "b1"), Some(Mark::Passed), "a tick on the same build stays");
     assert_eq!(next.unmatched.len(), 1);
 }
 
@@ -273,12 +273,12 @@ fn ticks_and_builds_round_trip_and_a_dirty_key_carries_the_fingerprint() {
     let path = scratch.path("ticks.json");
     let a = item("Open a map", "b1");
     let mut ticks = Ticks::load(&path);
-    assert!(ticks.set(&a, true));
-    assert!(!ticks.set(&a, true), "ticking twice changes nothing");
+    assert!(ticks.set_mark(&a, Some(Mark::Passed), "", "b1"));
+    assert!(!ticks.set_mark(&a, Some(Mark::Passed), "", "b1"), "ticking twice changes nothing");
     ticks.save(&path).unwrap();
-    assert!(Ticks::load(&path).is_ticked(&a));
-    assert!(ticks.set(&a, false));
-    assert!(!ticks.is_ticked(&a));
+    assert_eq!(Ticks::load(&path).mark(&a, "b1"), Some(Mark::Passed));
+    assert!(ticks.set_mark(&a, None, "", "b1"));
+    assert_eq!(ticks.mark(&a, "b1"), None);
 
     let builds_path = scratch.path("builds.json");
     let entry = BuildEntry { build: "abc1234-dirty".into(), commit: "abc1234ffff".into(), fingerprint: "0123456789abcdef".into(), time_ms: 5 };
@@ -292,4 +292,75 @@ fn ticks_and_builds_round_trip_and_a_dirty_key_carries_the_fingerprint() {
     let saved = list("b1", vec![a]);
     saved.save(&list_path).unwrap();
     assert_eq!(Checklist::load(&list_path).unwrap(), Some(saved));
+}
+
+#[test]
+fn an_old_ticks_file_without_a_state_loads_every_tick_as_passed() {
+    let scratch = Scratch::new("checklist-old-ticks");
+    let path = scratch.path("ticks.json");
+    let a = item("Open a map", "b1");
+    std::fs::write(&path, format!(r#"{{"v":1,"ticks":[{{"build":"b1","hash":"{}"}}]}}"#, a.hash)).unwrap();
+    let ticks = Ticks::load(&path);
+    assert_eq!(ticks.ticks.len(), 1, "the old file loads");
+    assert_eq!(ticks.mark(&a, "b1"), Some(Mark::Passed));
+    assert_eq!(ticks.mark(&a, "b2"), Some(Mark::Passed), "a pass counts in every list");
+    assert_eq!(ticks.ticks[0].note, "", "an old tick has no note");
+    assert_eq!(ticks.failed_earlier(&a, "b2"), None);
+}
+
+#[test]
+fn a_fail_with_a_note_round_trips_and_clearing_or_passing_drops_the_note() {
+    let scratch = Scratch::new("checklist-fail-ticks");
+    let path = scratch.path("ticks.json");
+    let a = item("Open a map", "b1");
+    let mut ticks = Ticks::load(&path);
+    assert!(ticks.set_mark(&a, Some(Mark::Failed), "", "b1"));
+    assert!(ticks.set_mark(&a, Some(Mark::Failed), "  The title is empty.\nTwice.  ", "b1"), "a new note is a change");
+    assert!(!ticks.set_mark(&a, Some(Mark::Failed), "The title is empty.\nTwice.", "b1"), "the same note changes nothing");
+    ticks.save(&path).unwrap();
+    let loaded = Ticks::load(&path);
+    assert_eq!(loaded.mark(&a, "b1"), Some(Mark::Failed));
+    assert_eq!(loaded.get(&a).map(|t| t.note.as_str()), Some("The title is empty.\nTwice."));
+    assert_eq!(loaded.ticks.len(), 1, "one tick per item");
+
+    assert!(ticks.set_mark(&a, None, "", "b1"), "clearing the fail");
+    assert_eq!(ticks.mark(&a, "b1"), None);
+    assert!(ticks.get(&a).is_none(), "the note goes with the fail");
+    ticks.save(&path).unwrap();
+    assert!(Ticks::load(&path).ticks.is_empty());
+
+    assert!(ticks.set_mark(&a, Some(Mark::Failed), "broken", "b1"));
+    assert!(ticks.set_mark(&a, Some(Mark::Passed), "ignored", "b1"), "a pass replaces the fail");
+    assert_eq!(ticks.mark(&a, "b1"), Some(Mark::Passed));
+    assert_eq!(ticks.get(&a).map(|t| t.note.as_str()), Some(""), "a pass has no note");
+    assert_eq!(ticks.ticks.len(), 1);
+    ticks.save(&path).unwrap();
+    let json = std::fs::read_to_string(&path).unwrap();
+    assert!(!json.contains("\"note\""), "an empty note is not written: {json}");
+}
+
+#[test]
+fn a_failed_item_carries_over_with_its_note_and_is_retested() {
+    let old = list("b1", vec![item("Open a map", "b1"), item("Save it", "b1"), item("Undo twice", "b1")]);
+    let mut ticks = Ticks::default();
+    ticks.set_mark(&old.items[0], Some(Mark::Failed), "The title is empty", "b1");
+    ticks.set_mark(&old.items[1], Some(Mark::Passed), "", "b1");
+    let next = merge(Some(&old), &ticks, Vec::new(), "b2", false, Vec::new(), 2);
+    assert_eq!(next.items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["Open a map", "Undo twice"], "a fail carries over, a pass drops off");
+    let failed = &next.items[0];
+    assert!(next.is_earlier(failed));
+    assert_eq!(ticks.mark(failed, "b2"), None, "the next build retests it");
+    assert_eq!(ticks.failed_earlier(failed, "b2"), Some("The title is empty"), "with its mark and note");
+    assert_eq!(ticks.mark(failed, "b1"), Some(Mark::Failed), "the build it failed in still shows the cross");
+    assert_eq!(ticks.failed_earlier(failed, "b1"), None, "not earlier in its own build");
+    assert_eq!(ticks.failed_earlier(&next.items[1], "b2"), None, "an untested step did not fail");
+
+    // Failing a carried step in this build is a fail now, not an earlier one.
+    let mut now = Ticks::default();
+    now.set_mark(&next.items[1], Some(Mark::Failed), "", "b2");
+    assert_eq!(now.mark(&next.items[1], "b2"), Some(Mark::Failed));
+    assert_eq!(now.failed_earlier(&next.items[1], "b2"), None);
+    // Still failed in b2: it carries again.
+    let third = merge(Some(&next), &now, Vec::new(), "b3", false, Vec::new(), 3);
+    assert!(third.items.iter().any(|i| i.hash == next.items[1].hash));
 }

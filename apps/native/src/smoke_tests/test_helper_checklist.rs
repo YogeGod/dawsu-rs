@@ -1,17 +1,20 @@
 //! GUI Test Helper (plan S5, test builds only): the "What to test" tab in the real app loop. The
 //! plain steps show by area with carried-over steps marked, developer notes (commits, CHANGELOG,
 //! run logs) stay hidden until "Show developer notes", a tick is saved under the item's own
-//! `(build, hash)` and is still there after a restart, Claude's `checklist_reload` rereads the
-//! list, and the panel keeps one height whatever the tab and the list.
+//! `(build, hash)` and is still there after a restart, a ✗ opens a "what is broken" box whose note
+//! is saved with the fail, Claude's `checklist_reload` rereads the list, and the panel keeps one
+//! height whatever the tab and the list.
 
 use super::DEFAULT_SIZE;
-use super::test_helper::{build_helper_harness, open_panel, step_until_helper, wait_for_hello, with_helper};
+use super::test_helper::{build_helper_harness, open_panel, step_until_helper, type_text, wait_for_hello, with_helper};
 use crate::Native;
-use crate::debug_drawer::test_helper::{CHAT_TAB, CHECKLIST_TAB, EARLIER, NO_LIST, Tab, panel_area_id};
-use dawsu_test_helper::checklist::{Checklist, Item, Source, Ticks, VERSION};
+use crate::debug_drawer::test_helper::{
+    BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, NO_LIST, SAVE_NOTE_LABEL, Tab, panel_area_id,
+};
+use dawsu_test_helper::checklist::{Checklist, Item, Mark, Source, Tick, Ticks, VERSION};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
 use dawsu_test_support::Scratch;
-use eframe::egui;
+use eframe::egui::{self, Event, Modifiers};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use std::time::{Duration, Instant};
@@ -75,7 +78,7 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
         }
         assert!(top_of(&h, SEND_STEP) < top_of(&h, CLICK_STEP), "areas follow the order of the steps file");
         assert!(h.query_by_label_contains(EARLIER).is_some(), "the carried step is marked");
-        assert!(h.query_by_label_contains("0 of 2 ticked").is_some(), "only plain steps count");
+        assert!(h.query_by_label_contains("0 of 2 passed").is_some(), "only plain steps count");
         for hidden in [COMMIT, "W / E / R: Press W to toggle whistle.", "Open a copied map", "From commits", "1 run-log heading"] {
             assert!(h.query_by_label_contains(hidden).is_none(), "{hidden} is a developer note, hidden by default");
         }
@@ -99,7 +102,7 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
         h.get_by_label(SEND_STEP).click();
         h.run_steps(2);
         let deadline = Instant::now() + WAIT;
-        while !Ticks::load(&dirs.ticks()).is_ticked(&earlier) {
+        while Ticks::load(&dirs.ticks()).mark(&earlier, "b2") != Some(Mark::Passed) {
             assert!(Instant::now() < deadline, "the tick is saved in ticks.json");
             h.step();
             std::thread::sleep(Duration::from_millis(10));
@@ -107,7 +110,8 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
         let saved = Ticks::load(&dirs.ticks());
         assert_eq!(saved.ticks.len(), 1);
         assert_eq!((saved.ticks[0].build.as_str(), saved.ticks[0].hash.as_str()), ("b1", earlier.hash.as_str()), "keyed by the item's own build");
-        assert!(h.query_by_label_contains("1 of 2 ticked").is_some());
+        assert_eq!(saved.ticks[0].state, Mark::Passed);
+        assert!(h.query_by_label_contains("1 of 2 passed").is_some());
         assert_eq!(panel_rect(&h), chat, "a tick keeps the panel height");
         open_tab(&mut h, CHAT_TAB);
         assert_eq!(panel_rect(&h), chat);
@@ -115,10 +119,10 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
     wait_for_hello(&mut h, &root);
     step_until_helper(&mut h, WAIT, "the list is read again", |p| p.panel.checklist.list.is_some());
-    assert!(with_helper(&h, |p| p.panel.checklist.ticks.is_ticked(&earlier)), "the tick is still there after a restart");
+    assert!(with_helper(&h, |p| p.panel.checklist.ticks.mark(&earlier, "b2") == Some(Mark::Passed)), "the tick is still there after a restart");
     open_panel(&mut h);
     open_tab(&mut h, CHECKLIST_TAB);
-    assert!(h.query_by_label_contains("1 of 2 ticked").is_some());
+    assert!(h.query_by_label_contains("1 of 2 passed").is_some());
 }
 
 #[test]
@@ -137,6 +141,79 @@ fn checklist_reload_from_any_session_rereads_the_list_and_a_long_list_keeps_the_
     Sender::new(dirs.inbox(), None).send(&Envelope::new("an-earlier-app-session", Message::ChecklistReload)).unwrap();
     step_until_helper(&mut h, WAIT, "checklist_reload reads the new list", |p| p.panel.checklist.list.as_ref().is_some_and(|l| l.items.len() == 40));
     h.run_steps(2);
-    assert!(h.query_by_label_contains("0 of 40 ticked").is_some());
+    assert!(h.query_by_label_contains("0 of 40 passed").is_some());
     assert_eq!(panel_rect(&h), empty, "a long list scrolls inside the same height");
+}
+
+/// Steps until `ticks.json` holds what `ready` wants.
+fn wait_for_ticks(h: &mut Harness<'_, Native>, dirs: &HelperDirs, what: &str, ready: impl Fn(&Ticks) -> bool) {
+    let deadline = Instant::now() + WAIT;
+    while !ready(&Ticks::load(&dirs.ticks())) {
+        assert!(Instant::now() < deadline, "timed out waiting for ticks.json: {what}");
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn press_enter(h: &mut Harness<'_, Native>, modifiers: Modifiers) {
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers });
+    }
+    h.run_steps(2);
+}
+
+#[test]
+fn a_failed_step_shows_a_cross_takes_a_note_of_what_is_broken_and_clears_again() {
+    let scratch = Scratch::new("helper-checklist-fail");
+    let dirs = write_list(&scratch, items());
+    let click = items().remove(0);
+    let send = items().pop().unwrap();
+    // SEND_STEP failed in build b1 with a note: here it is tested again.
+    let old = Tick { build: "b1".into(), hash: send.hash.clone(), state: Mark::Failed, note: "No answer came".into(), at: "b1".into() };
+    Ticks { v: VERSION, ticks: vec![old] }.save(&dirs.ticks()).unwrap();
+    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    open_panel(&mut h);
+    let chat = panel_rect(&h);
+    open_tab(&mut h, CHECKLIST_TAB);
+    step_until_helper(&mut h, WAIT, "the list is read", |p| p.panel.checklist.list.is_some());
+    h.run_steps(2);
+    assert!(h.query_by_label_contains(&format!("{FAILED_EARLIER}: No answer came")).is_some(), "an earlier fail shows with its note");
+    assert!(h.query_by_label_contains("0 of 2 passed").is_some(), "an earlier fail is not a fail in this build");
+    let row_top = top_of(&h, SEND_STEP);
+
+    h.get_by_label(&format!("{FAILED_PREFIX}{CLICK_STEP}")).click();
+    h.run_steps(2);
+    wait_for_ticks(&mut h, &dirs, "the fail", |t| t.mark(&click, "b2") == Some(Mark::Failed));
+    assert!(h.query_by_label_contains("0 passed, 1 failed, of 2").is_some());
+    assert!(h.query_by_label(BROKEN_HINT).is_some(), "a cross opens the box");
+    assert_eq!(panel_rect(&h), chat, "the open box keeps the panel height");
+    assert_eq!(top_of(&h, SEND_STEP), row_top, "the step above the open box does not move");
+
+    type_text(&mut h, "The mascot does not jump");
+    press_enter(&mut h, Modifiers::SHIFT);
+    type_text(&mut h, "at all");
+    h.get_by_label(SAVE_NOTE_LABEL).click();
+    h.run_steps(2);
+    wait_for_ticks(&mut h, &dirs, "the note", |t| t.get(&click).is_some_and(|t| t.note == "The mascot does not jump\nat all"));
+    assert!(h.query_by_label(BROKEN_HINT).is_none(), "Save closes the box");
+    let note = "The mascot does not jump\nat all";
+    assert!(h.query_by_label(note).is_some(), "the note shows under the step");
+    assert_eq!(panel_rect(&h), chat);
+
+    h.get_by_label(note).click();
+    h.run_steps(2);
+    assert!(h.query_by_label(BROKEN_HINT).is_some(), "clicking the note opens the box again");
+    assert!(with_helper(&h, |p| p.panel.checklist.draft.as_ref().is_some_and(|d| d.text == note)), "with the note in it");
+    type_text(&mut h, ", twice");
+    press_enter(&mut h, Modifiers::NONE);
+    wait_for_ticks(&mut h, &dirs, "Enter saves", |t| t.get(&click).is_some_and(|t| t.note.ends_with("at all, twice")));
+    assert!(h.query_by_label(BROKEN_HINT).is_none(), "Enter closes the box");
+
+    h.get_by_label(&format!("{FAILED_PREFIX}{CLICK_STEP}")).click();
+    h.run_steps(2);
+    wait_for_ticks(&mut h, &dirs, "the cleared fail", |t| t.get(&click).is_none());
+    assert!(h.query_by_label_contains("at all, twice").is_none(), "clearing the cross drops the note");
+    assert!(h.query_by_label_contains("0 of 2 passed").is_some());
+    assert_eq!(panel_rect(&h), chat);
 }

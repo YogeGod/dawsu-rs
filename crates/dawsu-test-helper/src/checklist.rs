@@ -14,7 +14,8 @@
 //! The app reads `checklist.json` and writes `ticks.json` (only the app writes it). A tick is
 //! keyed by the item's own `(build, hash)`: `build` is the key of the test build the item first
 //! came with, so a recurring step that shows up again in a later build is a new, unticked item.
-//! A dirty build's key carries the working-tree fingerprint (`<sha>-dirty-<fp8>`), so two
+//! A tick is a pass (✓) or a fail (✗, with the owner's note of what is broken); a failed item
+//! carries over like an untested one. A dirty build's key carries the working-tree fingerprint (`<sha>-dirty-<fp8>`), so two
 //! different dirty builds of one commit never share ticks.
 
 pub mod builder;
@@ -153,7 +154,7 @@ impl Checklist {
         self.items.iter().filter(|i| i.is_developer_note()).collect()
     }
 
-    /// True when `item` came with an earlier test build (it was carried over, unticked).
+    /// True when `item` came with an earlier test build (it was carried over: untested or failed).
     pub fn is_earlier(&self, item: &Item) -> bool {
         item.build != self.build
     }
@@ -173,11 +174,31 @@ impl Checklist {
     }
 }
 
-/// One tick: the item's `(build, hash)`.
+/// What the owner found when testing an item.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mark {
+    /// It works (the ✓ box). Every tick of an older `ticks.json` is a pass.
+    #[default]
+    Passed,
+    /// It is broken (the ✗ box).
+    Failed,
+}
+
+/// One tick, keyed by the item's `(build, hash)`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tick {
     pub build: String,
     pub hash: String,
+    #[serde(default)]
+    pub state: Mark,
+    /// What is broken, in the owner's words (a fail only).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    /// The key of the list the mark was set in. A fail set in an earlier list does not show as a
+    /// fail now: the step is tested again and shows "failed in an earlier build".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub at: String,
 }
 
 /// `ticks.json`. Only the app writes it.
@@ -195,21 +216,49 @@ impl Ticks {
         std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    pub fn is_ticked(&self, item: &Item) -> bool {
-        self.ticks.iter().any(|t| t.build == item.build && t.hash == item.hash)
+    /// The tick of `item`, whatever list it was set in.
+    pub fn get(&self, item: &Item) -> Option<&Tick> {
+        self.ticks.iter().find(|t| t.build == item.build && t.hash == item.hash)
     }
 
-    /// Ticks or unticks `item`. True when something changed.
-    pub fn set(&mut self, item: &Item, on: bool) -> bool {
-        let was = self.is_ticked(item);
-        if on && !was {
-            self.ticks.push(Tick { build: item.build.clone(), hash: item.hash.clone() });
-            let over = self.ticks.len().saturating_sub(TICKS_KEEP);
-            self.ticks.drain(..over);
-        } else if !on && was {
-            self.ticks.retain(|t| !(t.build == item.build && t.hash == item.hash));
+    /// The mark `item` shows in the list made for build key `now`. A pass shows in every list;
+    /// a fail only in the list it was set in (in a later list the step is tested again).
+    pub fn mark(&self, item: &Item, now: &str) -> Option<Mark> {
+        self.get(item).and_then(|t| (t.state == Mark::Passed || t.at == now).then_some(t.state))
+    }
+
+    /// The note of a fail set in an earlier list than `now` (empty when the owner wrote none).
+    pub fn failed_earlier(&self, item: &Item, now: &str) -> Option<&str> {
+        self.get(item).filter(|t| t.state == Mark::Failed && t.at != now).map(|t| t.note.as_str())
+    }
+
+    /// True when `item` passed: it does not carry over to the next build.
+    pub fn is_passed(&self, item: &Item) -> bool {
+        self.get(item).is_some_and(|t| t.state == Mark::Passed)
+    }
+
+    /// Sets the mark of `item` in the list for build key `now`, or clears it (`None`, which also
+    /// drops the note). `note` is kept for a fail only, trimmed. True when something changed.
+    pub fn set_mark(&mut self, item: &Item, mark: Option<Mark>, note: &str, now: &str) -> bool {
+        let at = self.ticks.iter().position(|t| t.build == item.build && t.hash == item.hash);
+        let Some(state) = mark else {
+            return at.map(|i| self.ticks.remove(i)).is_some();
+        };
+        let note = if state == Mark::Failed { note.trim().to_owned() } else { String::new() };
+        let tick = Tick { build: item.build.clone(), hash: item.hash.clone(), state, note, at: now.to_owned() };
+        match at {
+            Some(i) if self.ticks[i] == tick => false,
+            Some(i) => {
+                self.ticks[i] = tick;
+                true
+            }
+            None => {
+                self.ticks.push(tick);
+                let over = self.ticks.len().saturating_sub(TICKS_KEEP);
+                self.ticks.drain(..over);
+                true
+            }
         }
-        on != was
     }
 
     pub fn save(&self, path: &Path) -> Result<(), dawsu_foundation::Error> {
@@ -304,9 +353,10 @@ pub fn dedupe(items: Vec<Item>) -> Vec<Item> {
 ///
 /// - Same build (`same_build` and the current list is this build's): the current list is kept
 ///   as it is, ticked items included, and only items it does not have yet are added.
-/// - Another build: the new items (deduplicated), then every item of the current list that is
-///   not ticked and not new again, keeping its own build key ("from an earlier build").
-///   Ticked items drop off.
+/// - Another build: the new items (deduplicated), then every item of the current list that did
+///   not pass and is not new again, keeping its own build key ("from an earlier build"). A failed
+///   item carries over too, so it is tested again; its tick keeps the note ("failed in an
+///   earlier build"). Passed items drop off.
 pub fn merge(current: Option<&Checklist>, ticks: &Ticks, fresh: Vec<Item>, key: &str, same_build: bool, unmatched: Vec<String>, made_ms: u64) -> Checklist {
     let fresh = dedupe(fresh);
     let mut items = Vec::new();
@@ -322,7 +372,7 @@ pub fn merge(current: Option<&Checklist>, ticks: &Ticks, fresh: Vec<Item>, key: 
             let new: HashSet<String> = fresh.iter().map(|i| i.hash.clone()).collect();
             items.extend(fresh);
             if let Some(list) = current {
-                items.extend(list.items.iter().filter(|i| !ticks.is_ticked(i) && !new.contains(&i.hash)).cloned());
+                items.extend(list.items.iter().filter(|i| !ticks.is_passed(i) && !new.contains(&i.hash)).cloned());
             }
         }
     }

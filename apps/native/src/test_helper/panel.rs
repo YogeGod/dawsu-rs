@@ -15,6 +15,7 @@ use super::recorder_ui::{self, RecAction};
 use super::tools::Tools;
 use super::worker::{Author, ChatLine, FromWorker, HISTORY_KEEP, ToWorker, WorkerHandle};
 use crate::theme;
+use dawsu_test_helper::checklist::Mark;
 use dawsu_test_helper::protocol::Element;
 use eframe::egui::{self, Align2, Order, Pos2, RichText, vec2};
 use std::collections::VecDeque;
@@ -305,11 +306,13 @@ impl Panel {
                     scroll.id_salt("dawsu-test-helper-review").show(ui, |ui| action = recorder_ui::show_review(ui, review, palette));
                 } else if self.tab == Tab::Checklist {
                     let changed = scroll.id_salt("dawsu-test-helper-checklist").show(ui, |ui| checklist_ui::show(ui, &mut self.checklist, palette)).inner;
-                    if let Some((_, true)) = changed {
-                        self.say(Event::Ticked);
+                    match changed.as_ref().filter(|c| c.new_mark).and_then(|c| c.mark) {
+                        Some(Mark::Passed) => self.say(Event::Ticked),
+                        Some(Mark::Failed) => self.say(Event::StepFailed),
+                        None => {}
                     }
-                    if let (Some((item, on)), Some(worker)) = (changed, worker) {
-                        worker.send(ToWorker::Tick { item, on });
+                    if let (Some(change), Some(worker)) = (changed, worker) {
+                        worker.send(ToWorker::Tick(change));
                     }
                 } else if self.tab == Tab::Ideas {
                     let channel_on = self.channel_off.is_none();

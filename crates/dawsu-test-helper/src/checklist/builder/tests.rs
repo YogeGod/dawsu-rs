@@ -1,7 +1,7 @@
 //! `checklist build` against real git repos in scratch folders (git must be on PATH).
 
 use super::*;
-use crate::checklist::{Checklist, Source, Ticks};
+use crate::checklist::{Checklist, Mark, Source, Ticks};
 use dawsu_test_support::Scratch;
 use std::fs;
 use std::path::PathBuf;
@@ -146,7 +146,7 @@ fn a_same_commit_rebuild_keeps_the_list_adds_new_run_log_steps_and_writes_no_bui
     r.build(NOW);
     let first = r.list();
     let mut ticks = Ticks::default();
-    ticks.set(first.items.iter().find(|i| i.text == "Save it").unwrap(), true);
+    ticks.set_mark(first.items.iter().find(|i| i.text == "Save it").unwrap(), Some(Mark::Passed), "", "");
     ticks.save(&r.dirs.ticks()).unwrap();
     r.write_run_log("2026-12-11-x", "120000-b.md", b"## Manual test\n\n1. Undo twice\n", NOW + 60);
 
@@ -166,7 +166,7 @@ fn a_new_commit_carries_unticked_items_as_earlier_and_drops_ticked_ones() {
     r.build(NOW);
     let first = r.list();
     let mut ticks = Ticks::default();
-    ticks.set(first.items.iter().find(|i| i.text == "Save it").unwrap(), true);
+    ticks.set_mark(first.items.iter().find(|i| i.text == "Save it").unwrap(), Some(Mark::Passed), "", "");
     ticks.save(&r.dirs.ticks()).unwrap();
     r.commit("b.txt", "b", "fix: second", NOW + 100);
 
@@ -269,7 +269,7 @@ fn an_edited_step_shows_its_new_wording_as_a_new_step() {
     r.commit_steps("## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n- Drag it — it swings.\n", "docs: steps", NOW - 7200);
     r.build(NOW - 7000);
     let mut ticks = Ticks::default();
-    ticks.set(r.list().items.iter().find(|i| i.text == "Click it — it jumps.").unwrap(), true);
+    ticks.set_mark(r.list().items.iter().find(|i| i.text == "Click it — it jumps.").unwrap(), Some(Mark::Passed), "", "");
     ticks.save(&r.dirs.ticks()).unwrap();
     // One real rewording, one change only in case and full stop (same hash), one untouched.
     r.commit_steps("## Mascot\n- Click it — it jumps high.\n- hover it — it perks up\n- Drag it — it swings.\n", "docs: reword", NOW - 5000);
@@ -310,7 +310,7 @@ fn a_later_build_takes_only_the_steps_added_since_the_last_build_and_carries_unt
     r.build(NOW - 7000);
     let first = r.list();
     let mut ticks = Ticks::default();
-    ticks.set(first.items.iter().find(|i| i.text == "Hover it — it perks up.").unwrap(), true);
+    ticks.set_mark(first.items.iter().find(|i| i.text == "Hover it — it perks up.").unwrap(), Some(Mark::Passed), "", "");
     ticks.save(&r.dirs.ticks()).unwrap();
     r.commit_steps(
         "## Chat\n- Press Send — an answer appears.\n\n## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n- Drag it — it swings.\n",

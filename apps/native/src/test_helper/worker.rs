@@ -12,7 +12,7 @@
 use dawsu_foundation::safe_write;
 use dawsu_test_helper::{
     AppLock, Direction, Envelope, HelperDirs, INBOUND_PER_TICK, LockOutcome, MailError, Message, OUTBOX_CAP, Receiver, SendOutcome, Sender,
-    checklist::{Checklist, Item, Ticks},
+    checklist::{Checklist, Ticks},
     protocol::{Element, HighlightTarget, new_session_id},
 };
 use eframe::egui;
@@ -24,6 +24,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::checklist_ui::Change;
 use super::clip::{self, Clip};
 use super::ideas_io::{self, IdeaCmd, IdeaNews};
 use dawsu_test_helper::bug::AppState;
@@ -82,11 +83,9 @@ pub(crate) enum ToWorker {
     },
     /// Discard the recording (frees its pictures).
     DiscardBug,
-    /// The owner ticked (`true`) or unticked a checklist item; saved in `ticks.json` (S5).
-    Tick {
-        item: Item,
-        on: bool,
-    },
+    /// The owner marked a checklist item passed or failed, cleared it, or saved what is broken;
+    /// saved in `ticks.json` (S5).
+    Tick(Change),
     /// The "UI ideas" tab (S6, `ideas_io.rs`).
     Idea(IdeaCmd),
     /// The bytes of `design-tokens.json` (S7), built on the first ROOT pass.
@@ -282,8 +281,8 @@ impl Worker {
                     clip = None;
                     continue;
                 }
-                Ok(ToWorker::Tick { item, on }) => {
-                    if ticks.set(&item, on)
+                Ok(ToWorker::Tick(c)) => {
+                    if ticks.set_mark(&c.item, c.mark, &c.note, &c.now)
                         && let Err(e) = ticks.save(&dirs.ticks())
                     {
                         self.notice(&mut notice, format!("The tick could not be saved: {e}"));

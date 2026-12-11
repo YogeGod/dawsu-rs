@@ -41,6 +41,8 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 - Open the What to test tab — the steps show grouped under area headings such as Mascot and Chat.
 - Tick a step, close dawsu! and open it again — the tick is still there.
+- Click the ✗ box next to a step — the step turns red with a cross; click it again to clear it.
+- Click ✗ on a step — a box opens; write what is broken and press Save — your note shows under the step.
 - In the next test build, look for steps you did not tick — they come back marked "from an earlier build".
 - Press Show developer notes at the bottom of the list — notes for developers open; press it again to hide them.
 
