@@ -107,11 +107,9 @@ pub(crate) fn record_button(ui: &mut egui::Ui, rec: &Recorder, channel_on: bool)
     ui.add_enabled(enabled, button).clicked().then_some(RecAction::Begin)
 }
 
-/// The tools row's hint while "Record a bug" has something to say, else `None`.
+/// The tools row's hint while the box tool is out for "Record a bug", else `None`. A refusal
+/// ([`Recorder::message`]) has its own wrapping line, so it is never cut off here.
 pub(crate) fn hint(rec: &Recorder, boxes: &BoxTool, palette: &Palette) -> Option<(String, egui::Color32)> {
-    if let Some(text) = &rec.message {
-        return Some((text.clone(), palette.warning));
-    }
     match (&rec.stage, boxes) {
         (Stage::Boxing, BoxTool::Done(_)) => Some((READY_HINT.into(), palette.focus)),
         (Stage::Boxing, _) => Some((BOX_HINT.into(), palette.focus)),

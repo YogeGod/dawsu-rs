@@ -96,18 +96,24 @@ impl Helper {
                         self.recorder.ended(frames, reason);
                         self.panel.open = true;
                     }
-                    worker::FromWorker::BugSaved { result } => {
+                    worker::FromWorker::BugSaved { result: Ok((id, dir)) } => {
                         self.recorder.saved();
-                        self.panel.note(match result {
-                            Ok((id, dir)) => format!("Bug {id} saved in {dir}."),
-                            Err(e) => format!("The bug could not be saved: {e}"),
-                        });
+                        self.panel.note(format!("Bug {id} saved in {dir}."));
+                    }
+                    // The recording stays for another try or Discard.
+                    worker::FromWorker::BugSaved { result: Err(e) } => {
+                        self.recorder.save_failed();
+                        self.panel.note(format!("The bug could not be saved: {e}"));
                     }
                     news => self.panel.apply(news),
                 }
             }
         }
         self.recorder.sync(&mut self.tools.boxes);
+        if !self.panel.open && matches!(self.recorder.stage, recorder::Stage::Off) {
+            // A refusal is said once; closing the panel puts it away.
+            self.recorder.message = None;
+        }
         if self.recorder.take_enter() {
             self.act(ctx, recorder_ui::RecAction::Record);
         }
@@ -164,7 +170,7 @@ impl Helper {
             }
             RecAction::Stop => self.recorder.stop(),
             RecAction::Save => {
-                let state = self.recorder.state.take().unwrap_or_else(|| state::basic_state(ctx, self.last_pick.clone()));
+                let state = self.recorder.state.clone().unwrap_or_else(|| state::basic_state(ctx, self.last_pick.clone()));
                 if let (recorder::Stage::Review(review), Some(worker)) = (&mut self.recorder.stage, self.worker.as_ref()) {
                     review.saving = true;
                     worker.send(worker::ToWorker::SaveBug { note: review.note.clone(), state: Box::new(state) });

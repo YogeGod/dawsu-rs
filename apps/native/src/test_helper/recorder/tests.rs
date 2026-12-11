@@ -106,12 +106,19 @@ fn recording_stops_asking_after_20_pictures() {
     // Fast frames: 50 ms apart for 6 s. The worker side reads the channel as it fills.
     let mut taken = 0;
     let mut finished = None;
+    let mut finished_at = None;
     for i in 0..120 {
-        let (f, _) = rec.step(&ctx, f64::from(i) * 0.05);
+        let now = f64::from(i) * 0.05;
+        let (f, _) = rec.step(&ctx, now);
+        if f.is_some() && finished.is_none() {
+            finished_at = Some(now);
+        }
         finished = finished.or(f);
         taken += started.shots.try_iter().count();
     }
     assert_eq!(finished, Some(Finished { asked: MAX_FRAMES, stopped: false }));
+    // Picture 19 is asked for at 4.75 s after picture 0 (pass 1 at 0.05 s): the worker hears at once, not at 5 s.
+    assert!(finished_at.is_some_and(|t| (t - 4.8).abs() < 1e-9), "the stop comes with the 20th picture: {finished_at:?}");
     assert_eq!(log.lock().unwrap().passes.len(), MAX_FRAMES as usize);
     assert_eq!(taken, MAX_FRAMES as usize);
     assert_eq!(started.counters.dropped.load(Ordering::SeqCst), 0);

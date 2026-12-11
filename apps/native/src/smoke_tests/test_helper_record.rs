@@ -8,8 +8,8 @@ use super::test_helper::{build_helper_harness, open_panel, outbox_files, press, 
 use super::test_helper_pick::{drag, editor_with_map};
 use super::{DEFAULT_SIZE, selection_count, total_hits};
 use crate::debug_drawer::test_helper::{
-    self as helper, BoxTool, DISCARD_LABEL, EguiFrames, FakeFrames, FrameLog, MASCOT_LABEL, MESSAGE_LABEL, NOTE_LABEL, RECORD_LABEL, RECORD_NOW_LABEL,
-    RecAction, SAVE_LABEL, STOP_LABEL, Stage,
+    self as helper, BoxTool, DISCARD_LABEL, EguiFrames, FakeFrames, FrameLog, MASCOT_LABEL, MESSAGE_LABEL, NOTE_LABEL, POINT_LABEL, RECORD_LABEL,
+    RECORD_NOW_LABEL, RecAction, SAVE_LABEL, STOP_LABEL, Stage,
 };
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
@@ -47,6 +47,9 @@ fn stage_name<S>(h: &Harness<'_, S>) -> &'static str {
 /// Opens the panel, presses "Record a bug" and checks the box tool is out.
 fn begin<S>(h: &mut Harness<'_, S>) {
     open_panel(h);
+    // The third button fits in the tools row (a wrap would break the panel's fixed height).
+    let (record, point) = (h.get_by_label(RECORD_LABEL).rect(), h.get_by_label(POINT_LABEL).rect());
+    assert!((record.center().y - point.center().y).abs() < 1.0, "one row: {record:?} and {point:?}");
     h.get_by_label(RECORD_LABEL).click();
     h.run_steps(2);
     assert_eq!(stage_name(h), "boxing");
@@ -163,6 +166,37 @@ fn helper_record_a_bug_collapses_the_panel_and_saves_the_box_and_the_map_path_on
 }
 
 #[test]
+fn helper_record_keeps_the_recording_after_a_failed_save_so_save_can_be_pressed_again() {
+    let scratch = Scratch::new("helper-record-save-fails");
+    let (mut h, root) = editor_with_map(&scratch);
+    install_fake(&h, true);
+    let timeline = h.state().view.drop_geom.timeline;
+    begin(&mut h);
+    drag(&mut h, timeline.center() - egui::vec2(60.0, 20.0), timeline.center() + egui::vec2(60.0, 20.0));
+    h.get_by_label(RECORD_NOW_LABEL).click();
+    h.run_steps(30);
+    h.get_by_label(STOP_LABEL).click();
+    step_until_helper(&mut h, WAIT, "the review", |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some()));
+    // A file where the bugs folder goes: the save fails.
+    let bugs = root.join("bugs");
+    fs::remove_dir(&bugs).unwrap();
+    fs::write(&bugs, b"").unwrap();
+    h.get_by_label(SAVE_LABEL).click();
+    step_until_helper(&mut h, WAIT, "the failure told", |p| p.panel.lines.iter().any(|l| l.text.contains("could not be saved")));
+    h.run_steps(2);
+    assert!(with_helper(&h, |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some() && !r.saving)), "the review stays after a failed save");
+    fs::remove_file(&bugs).unwrap();
+    fs::create_dir(&bugs).unwrap();
+    h.get_by_label(SAVE_LABEL).click();
+    step_until_helper(&mut h, WAIT, "the bug saved", |p| matches!(p.recorder.stage, Stage::Off));
+    let bug = only_bug(&root);
+    let meta: BugMeta = read_json(&bug.join("meta.json"));
+    assert!(meta.frame_count > 0 && bug.join(dawsu_test_helper::bug::frame_file(0)).is_file(), "the second Save wrote the kept frames");
+    let state: AppState = read_json(&bug.join("state.json"));
+    assert!(state.map_path.is_some(), "the state was kept for the second Save");
+}
+
+#[test]
 fn helper_record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
     let scratch = Scratch::new("helper-record-large");
     let data = scratch.path("data");
@@ -185,8 +219,16 @@ fn helper_record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
     h.run_steps(2);
     assert_eq!(stage_name(&h), "off");
     assert_eq!(with_helper(&h, |p| p.tools.boxes), BoxTool::Off);
-    assert!(h.query_by_label(TOO_LARGE).is_some(), "the panel says: make the window smaller to record");
+    // The whole sentence is on screen: it wraps inside the panel, never cut to one line.
+    let said = h.get_by_label(TOO_LARGE).rect();
+    let panel = h.ctx.memory(|m| m.area_rect(helper::panel_area_id())).expect("panel shown");
+    assert!(panel.contains_rect(said) && said.height() > 20.0, "the refusal wraps inside the panel: {said:?} in {panel:?}");
     assert_eq!(log.lock().unwrap().warm_ups, 0);
+    // Said once: closing the panel puts the refusal away.
+    with_helper(&h, |p| p.panel.open = false);
+    h.run_steps(2);
+    open_panel(&mut h);
+    assert!(h.query_by_label(TOO_LARGE).is_none(), "the refusal is gone after the panel closed");
 }
 
 /// A small app that keeps every key it sees, with the helper drawn at the end of the pass.

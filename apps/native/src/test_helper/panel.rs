@@ -180,6 +180,10 @@ impl Panel {
                 if let Some(text) = self.channel_off.as_ref().or(self.notice.as_ref()) {
                     ui.label(RichText::new(text).color(palette.warning));
                 }
+                // Wraps, so the owner reads all of "make the window smaller to record" (S4).
+                if let Some(text) = &rec.message {
+                    ui.add(egui::Label::new(RichText::new(text).color(palette.warning)).wrap());
+                }
                 ui.separator();
                 // A fixed height: new lines never move the header or the box (the panel grows
                 // up from the mascot, so a growing chat would shift every button under the pointer).

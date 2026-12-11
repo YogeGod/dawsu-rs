@@ -254,8 +254,9 @@ impl Worker {
                     continue;
                 }
                 Ok(ToWorker::SaveBug { note, state }) => {
-                    if let Some(c) = clip.take() {
-                        self.save_bug(&c, &note, &state, &outbox, &session, &mut notice);
+                    // Kept after a failed save, so the owner can try again or discard it.
+                    if clip.as_ref().is_some_and(|c| self.save_bug(c, &note, &state, &outbox, &session, &mut notice)) {
+                        clip = None;
                     }
                     continue;
                 }
@@ -279,9 +280,10 @@ impl Worker {
     }
 
     /// Writes the bug folder (`bugs\<utc-ms>\`), tells Claude (`bug_saved`) and the panel.
-    fn save_bug(&self, clip: &Clip, note: &str, state: &AppState, outbox: &Sender, session: &str, notice: &mut Option<String>) {
+    /// True when the folder was written.
+    fn save_bug(&self, clip: &Clip, note: &str, state: &AppState, outbox: &Sender, session: &str, notice: &mut Option<String>) -> bool {
         let state = AppState { session: session.into(), ..state.clone() };
-        let result = match clip.save(&self.root.join("bugs"), note, &state) {
+        let result = match clip.save(&HelperDirs::new(&self.root).bugs(), note, &state) {
             Ok(saved) => {
                 let dir = dawsu_foundation::display_path(&saved.dir);
                 self.send(outbox, session, Message::BugSaved { bug_id: saved.id.clone(), dir: dir.clone() }, notice);
@@ -289,7 +291,9 @@ impl Worker {
             }
             Err(e) => Err(e.to_string()),
         };
+        let saved = result.is_ok();
         self.tell(FromWorker::BugSaved { result });
+        saved
     }
 
     /// Writes one message to `outbox\`. True when it was written.

@@ -81,6 +81,13 @@ impl Deliver {
     }
 }
 
+#[cfg(test)]
+impl Deliver {
+    pub(crate) fn for_test(tx: Option<SyncSender<Shot>>, pixels_per_point: f32, counters: Arc<Counters>) -> Deliver {
+        Deliver { tx, pixels_per_point, counters }
+    }
+}
+
 /// Where pictures come from.
 pub(crate) trait FrameSource: Send {
     /// Asks for one picture of the main window; `deliver` gets it when it is ready.
@@ -321,7 +328,14 @@ impl Recorder {
         }
     }
 
-    /// The bug was saved (or could not be): the tool is done.
+    /// Saving failed: the review stays, Save may be pressed again.
+    pub(crate) fn save_failed(&mut self) {
+        if let Stage::Review(review) = &mut self.stage {
+            review.saving = false;
+        }
+    }
+
+    /// The bug was saved or discarded: the tool is done.
     pub(crate) fn saved(&mut self) {
         self.stage = Stage::Off;
         self.state = None;
