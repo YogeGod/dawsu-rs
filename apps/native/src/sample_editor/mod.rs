@@ -97,18 +97,18 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
             }
             let snap = fresh.as_ref().unwrap_or(&snap);
             ui.add_space(6.0);
-            waveform::show(ui, app, &snap, state);
+            waveform::show(ui, app, snap, state);
             ui.add_space(6.0);
-            show_tab_bar(ui, &snap, state);
+            show_tab_bar(ui, snap, state);
             ui.add_space(4.0);
             match state.tab {
-                SampleEditorTab::Cleanup => controls::show(ui, app, &snap, state),
-                SampleEditorTab::PitchTone => tone_dynamics::show_pitch_tone(ui, app, &snap, state),
-                SampleEditorTab::Dynamics => tone_dynamics::show_dynamics(ui, app, &snap, state),
-                SampleEditorTab::LayerB => layer_ui::show(ui, app, &snap, state),
+                SampleEditorTab::Cleanup => controls::show(ui, app, snap, state),
+                SampleEditorTab::PitchTone => tone_dynamics::show_pitch_tone(ui, app, snap, state),
+                SampleEditorTab::Dynamics => tone_dynamics::show_dynamics(ui, app, snap, state),
+                SampleEditorTab::LayerB => layer_ui::show(ui, app, snap, state),
             }
             ui.add_space(6.0);
-            show_health_strip(ui, &snap);
+            show_health_strip(ui, snap);
             if let Some(err) = &snap.error {
                 ui.add_space(4.0);
                 ui.label(RichText::new(err).color(crate::theme::palette().error));
@@ -118,7 +118,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
                 show_silent_confirm_banner(ui, app, state);
             }
             ui.add_space(6.0);
-            show_bounce_bar(ui, app, &snap, state);
+            show_bounce_bar(ui, app, snap, state);
         });
 
     let hovered = resp.as_ref().is_some_and(|r| r.response.hovered() || r.response.contains_pointer());
