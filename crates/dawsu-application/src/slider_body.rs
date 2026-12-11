@@ -649,6 +649,31 @@ mod tests {
     }
 
     #[test]
+    fn two_body_sound_changes_in_a_row_undo_and_redo_their_own_lanes() {
+        let (_fixture, _path, mut app) = open_tick_map("slider-body-undo-two-lanes", TICK_MAP);
+        let lanes_start = app.document().unwrap().composer.lanes.clone();
+
+        // Two double-clicks on the bar: Soft -> Drum -> Normal.
+        assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Soft).unwrap(), SampleSet::Drum);
+        let lanes_one = app.document().unwrap().composer.lanes.clone();
+        assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Drum).unwrap(), SampleSet::Normal);
+        let lanes_two = app.document().unwrap().composer.lanes.clone();
+        assert!(lanes_one.len() > lanes_start.len() && lanes_two.len() > lanes_one.len(), "each change adds its lane: {lanes_two:?}");
+
+        app.command("undo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_one, "the first Undo removes only the second change's lane");
+        app.command("undo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_start, "the second Undo removes the first change's lane");
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Soft));
+
+        app.command("redo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_one, "the first Redo shows the first lane again");
+        app.command("redo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_two, "the second Redo shows both lanes again");
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Normal));
+    }
+
+    #[test]
     fn edited_slider_cues_load_and_play_new_slide_whistle_and_tick_samples() {
         let fixture = Scratch::new("slider-preview-cues");
         let path = fixture.path("Slider.osu");

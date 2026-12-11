@@ -151,7 +151,8 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
             app.sample_editor_set_looping(looping);
         }
 
-        // A/B compares only when there is an edit; without one it plays the edited sound again.
+        // A/B shows only when the recipe or Layer B is edited. Without an edit, B is only the
+        // default render (with its safety limiter), which is no edit to compare against.
         if snap.is_dirty {
             ui.separator();
             let ab_label = if snap.ab_original { "A/B: Original" } else { "A/B: Edited" };
@@ -395,8 +396,15 @@ mod tests {
         harness.get_by_role_and_label(Role::Button, "Undo").click();
         harness.step();
         assert_eq!(leading_box(&harness), Some(Toggled::False), "Undo shows the old box value in the same frame");
-        // The toolbar above was drawn before the Undo ran; the repaint it asked for enables Redo.
+        // The toolbar above was drawn before the Undo ran: it asks for a repaint, which enables Redo.
+        // egui repaints after any click anyway, so check that the Sample Editor itself asked. egui
+        // moves a pass's repaint causes to `repaint_causes()` when the next pass begins.
         harness.step();
+        let causes = harness.ctx.repaint_causes();
+        // The re-render after Undo may keep asking for frames: stopping at the step cap is fine here.
+        let _ = harness.run_ok();
+        assert!(causes.iter().any(|c| c.file.contains("sample_editor")), "the Undo frame asks for a repaint of the toolbar: {causes:?}");
+        assert!(!harness.get_by_role_and_label(Role::Button, "Redo").accesskit_node().is_disabled(), "Redo is enabled after the repaint");
 
         harness.get_by_role_and_label(Role::Button, "Redo").click();
         harness.step();
