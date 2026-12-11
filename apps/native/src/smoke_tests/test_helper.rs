@@ -23,12 +23,18 @@ use std::time::{Duration, Instant};
 /// The app harness of `build_harness_with_size` plus the helper plugin, as `run_app` adds it
 /// (the plain harness builds `Native` without `run_app`). Returns the helper folder too.
 pub(crate) fn build_helper_harness(scratch: &Scratch, size: egui::Vec2) -> (Harness<'static, Native>, PathBuf) {
+    build_helper_harness_at(scratch, size, 1.0)
+}
+
+/// [`build_helper_harness`] at a display scale (`pixels_per_point`), as on a 125 % or 150 % screen.
+pub(crate) fn build_helper_harness_at(scratch: &Scratch, size: egui::Vec2, pixels_per_point: f32) -> (Harness<'static, Native>, PathBuf) {
     let data = scratch.path("data");
     let app = Application::headless_with_projects(data.clone());
     let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
     let root = data.join("test-helper");
     let harness = Harness::builder()
         .with_size(size)
+        .with_pixels_per_point(pixels_per_point)
         .with_step_dt(1.0 / 60.0)
         .allow_missing_glyphs()
         .with_context_setup(move |ctx| {
