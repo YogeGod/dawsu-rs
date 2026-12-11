@@ -55,8 +55,8 @@ pub(crate) struct PendingImport {
     pub(crate) idle: u8,
 }
 
-/// `(rows revision, integrity revision)` and the Master row's `▼` times for them.
-type MissingCache = ((u64, u64), Arc<[f64]>);
+/// `(overview generation, rows revision, integrity revision)` and the Master row's `▼` times for them.
+type MissingCache = ((u64, u64, u64), Arc<[f64]>);
 
 /// Session UI state for integrity popups and pending imports (stored on `overview_screen::State`).
 #[derive(Debug, Default)]
@@ -64,14 +64,15 @@ pub(crate) struct IntegrityUiState {
     pub(crate) pending_import: Option<PendingImport>,
     pub(crate) open_findings: Option<PathBuf>,
     pub(crate) selected_finding: Option<(PathBuf, usize)>,
-    /// `master_missing_times` for `(rows revision, integrity revision)`, so a frame never re-sorts.
+    /// `master_missing_times` for the overview's revisions, so a frame never re-sorts.
     missing: Option<MissingCache>,
 }
 
 impl IntegrityUiState {
     /// The Master row's `▼` times, rebuilt only when the rows or their reports change.
     pub(crate) fn missing_times(&mut self, ov: &MapsetOverview) -> Arc<[f64]> {
-        let key = (ov.revision, ov.integrity_revision);
+        // Both revisions restart at 0 in another folder; the generation does not.
+        let key = (ov.overview_generation, ov.revision, ov.integrity_revision);
         match &self.missing {
             Some((k, times)) if *k == key => times.clone(),
             _ => {
@@ -598,6 +599,31 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(master_missing_times(&ov), vec![1000.0, 2000.0]);
+    }
+
+    #[test]
+    fn missing_times_cache_does_not_carry_into_another_mapset() {
+        let miss = Finding {
+            time: SongTime::from_ms(1000.0),
+            place: Place::NoObject,
+            kind: FindingKind::Missing,
+            add: Vec::new(),
+            remove: Vec::new(),
+            volume: None,
+            mixed_gains: false,
+        };
+        let report = IntegrityReport { findings: vec![miss], missing: 1, covered: 1, child_objects: 1, ..Default::default() };
+        let first = MapsetOverview {
+            overview_generation: 1,
+            master: MasterPick::Auto(PathBuf::from("set/Hitsounds.osu")),
+            rows: vec![make_row("Hitsounds", RowIntegrity::Master), make_row("Hard", RowIntegrity::Report(Arc::new(report)))],
+            ..Default::default()
+        };
+        let mut st = IntegrityUiState::default();
+        assert_eq!(&*st.missing_times(&first), &[1000.0]);
+        // Another folder: both revisions restart at 0, only the generation moves on.
+        let second = MapsetOverview { overview_generation: 2, rows: vec![make_row("Hitsounds", RowIntegrity::Master)], ..first.clone() };
+        assert!(st.missing_times(&second).is_empty(), "the old mapset's arrows must not show");
     }
 
     #[test]

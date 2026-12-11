@@ -676,6 +676,50 @@ mod tests {
         assert!(matches!(row_by_version(&app, "Taiko").integrity, RowIntegrity::NotChecked(_)));
     }
 
+    /// Every file under `root` with its size and modified time.
+    fn tree(root: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(root).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                out.extend(tree(&path));
+            } else if let Ok(meta) = std::fs::metadata(&path) {
+                out.push((path, meta.len(), meta.modified().unwrap()));
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn checking_against_a_closed_master_writes_nothing() {
+        let scratch = Scratch::new("ov-int-readonly");
+        let set = scratch.path("set");
+        std::fs::create_dir_all(&set).unwrap();
+        write_osu(&set, "Hitsounds", 0, "256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,2,0:0:0:0:");
+        let child = write_osu(&set, "Hard", 0, "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        open_map(&mut app, &child);
+        // The open itself saves the child's original snapshot in the background: let it land.
+        let data = scratch.path("data");
+        let mut last = tree(&data);
+        for _ in 0..500 {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(40));
+            let now = tree(&data);
+            if now == last && !now.iter().any(|(p, ..)| p.extension().is_some_and(|e| e == "tmp")) {
+                break;
+            }
+            last = now;
+        }
+        let (set_before, data_before) = (tree(&set), tree(&data));
+        app.request_mapset_overview(true, None);
+        settle_all(&mut app);
+        assert!(matches!(row_by_version(&app, "Hard").integrity, RowIntegrity::Report(ref r) if r.missing == 2), "the closed master was read");
+        assert_eq!(tree(&set), set_before, "the mapset folder is untouched");
+        assert_eq!(tree(&data), data_before, "no project or pending file is written");
+    }
+
     #[test]
     fn hiding_the_overview_mid_check_still_drains_the_job() {
         let scratch = Scratch::new("ov-int-hide");

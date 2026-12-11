@@ -85,6 +85,32 @@ fn master_tag_menu_picks_another_master_and_rechecks() {
 }
 
 #[test]
+fn no_master_badge_opens_the_picker_and_picking_rechecks() {
+    let scratch = Scratch::new("ovs-int-ambiguous");
+    let set = scratch.path("mapset");
+    fs::create_dir_all(&set).unwrap();
+    let objects = "256,192,1000,1,8,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:";
+    write_osu(&set, "Hitsounds", objects);
+    let second = canonical(&write_osu(&set, "Hitsounds 2", objects));
+    let hard = canonical(&write_osu(&set, "Hard", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:"));
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, hard.clone());
+    settle_overview(&mut harness);
+    assert!(matches!(harness.state().app.mapset_master(), MasterPick::Ambiguous(_)), "two hitsound difficulties: no master yet");
+    assert!(harness.query_by_label(crate::overview_screen::integrity::MASTER_MENU).is_none(), "no Master tag without a master");
+
+    harness.get_by_label("Integrity Hard: Pick a master difficulty to compare").click();
+    harness.run_steps(2);
+    harness.get_by_label("Hitsounds 2").click();
+    harness.run_steps(2);
+    let picked = harness.state().app.mapset_master().clone();
+    assert!(matches!(&picked, MasterPick::User(p) if same_path(p, &second)), "Hitsounds 2 is the user's master: {picked:?}");
+    settle_overview(&mut harness);
+    let hard_row = harness.state().app.mapset_overview().rows.iter().find(|r| same_path(&r.path, &hard)).map(|r| r.integrity.clone());
+    assert!(matches!(hard_row, Some(RowIntegrity::Report(_))), "Hard is checked against the picked master: {hard_row:?}");
+}
+
+#[test]
 fn master_tag_menu_imports_into_every_flagged_child() {
     let scratch = Scratch::new("ovs-int-import-all");
     let (master, _clean, flagged) = integrity_mapset(&scratch);
