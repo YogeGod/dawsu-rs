@@ -214,8 +214,12 @@ fn now_ms() -> i64 {
 // ---------------------------------------------------------------------------------------------
 
 /// Native star rating of a difficulty (lazer filters and sorts converts by it too).
+pub fn native_stars(mode: u8, stats: &DiffStats) -> f64 {
+    stats.stars[usize::from(mode.min(3))]
+}
+
 /// True when a stats filter (stars, AR, HP, CS, OD, length, BPM, or the stars slider) leaves out
-/// the value 0, which is all a folder-scan index (no osu!.db) stores: then only osu!.db can match.
+/// 0, the only value a folder-scan index (no osu!.db) stores.
 fn stats_filter_excludes_zero(c: &Criteria, opts: &SongsFilterOptions) -> bool {
     fn excludes<T: PartialOrd + Copy + Default>(r: &Range<T>) -> bool {
         r.has_filter() && !r.is_in_range(T::default())
@@ -226,10 +230,6 @@ fn stats_filter_excludes_zero(c: &Criteria, opts: &SongsFilterOptions) -> bool {
         || excludes(&c.bpm)
         || opts.stars_min.is_some_and(|min| min > 0.0)
         || opts.stars_max.is_some_and(|max| max < 0.0)
-}
-
-pub fn native_stars(mode: u8, stats: &DiffStats) -> f64 {
-    stats.stars[usize::from(mode.min(3))]
 }
 
 fn floor2(v: f64) -> f64 {
