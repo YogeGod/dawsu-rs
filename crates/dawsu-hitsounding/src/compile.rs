@@ -606,7 +606,10 @@ impl Context<'_> {
                             Some(head_point.index())
                         } else {
                             // A head entry holding its own index keeps it; a green line cannot change it.
-                            (entry_index == 0 && crate::compile_skin::body_plays_same(&self.hitsounds.folder_files, b, body_index, want)).then_some(want)
+                            // A node read at or before the body (a zero-length slider's tail) would take it too.
+                            let node_reads_line = s.node_lookup_times.iter().skip(1).any(|&t| t <= answer.lookup_time);
+                            (entry_index == 0 && !node_reads_line && crate::compile_skin::body_plays_same(&self.hitsounds.folder_files, b, body_index, want))
+                                .then_some(want)
                         }
                     }
                     _ => None,

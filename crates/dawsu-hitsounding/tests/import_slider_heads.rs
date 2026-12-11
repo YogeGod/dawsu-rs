@@ -237,14 +237,56 @@ fn a_slide_file_at_index_2_refuses_and_a_hit_file_there_does_not() {
 
 #[test]
 fn a_zero_length_slider_never_saves_a_changed_tail() {
-    // The tail reads its line at the head's lookup, so the shared line reaches it too. Compile does
-    // not see that yet (same as before 2026-12-11 for the volume); Save's read-back must stop it.
+    // The tail reads its line at the head's lookup, so the shared line would reach it too: a new
+    // index stays refused there, and the row stays blocked rather than failing at Save.
     let file = map(0, 60, "100,100,1000,2,0,L|100:100,1,0");
     let h = imported(&file, &[]);
     let (out, problems) = comp(&file, &h);
-    if problems.is_empty() && verify_compiled_osu(&out.to_bytes(), &h, &[]).is_ok() {
-        other_nodes_unchanged(&dec(&file, &[]), &dec(&read(&out.to_bytes()), &[]));
-    }
+    assert!(body_blocked(&problems), "{problems:?}");
+    assert_eq!(out.change_summary().green_lines_added, 0);
+    let r = report(&map(1, 50, "100,100,1000,1,8,0:0:0:0:"), &file, &[]);
+    assert_eq!((r.blocking, r.blocking_slider_heads), (1, 1), "{r:?}");
+}
+
+#[test]
+fn a_head_going_back_to_index_0_needs_the_same_slide_too() {
+    // Child line index 1, master hits at index 0.
+    let file = map(1, 60, "100,100,1000,2,0,L|300:100,1,200");
+    let to_0 = |folder: &[String]| {
+        let mut h = imported(&file, folder);
+        let head = head(&h);
+        h.set_moment_state(head, 50, [(lane(Hitsound::Normal, 0), 50), (lane(Hitsound::Clap, 0), 50)]);
+        h
+    };
+    let h = to_0(&[]);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();
+    other_nodes_unchanged(&dec(&file, &[]), &dec(&read(&out.to_bytes()), &[]));
+
+    let slide = vec!["soft-sliderslide.wav".to_string()];
+    assert!(body_blocked(&comp(&file, &to_0(&slide)).1), "the slide file plays at index 1 only");
+}
+
+#[test]
+fn a_head_with_another_addition_set_keeps_the_slider_s_own_banks() {
+    let file = child(0);
+    let mut h = imported(&file, &[]);
+    let head_id = head(&h);
+    let drum_clap = SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+    h.set_moment_state(head_id, 50, [(lane(Hitsound::Normal, 1), 50), (drum_clap.clone(), 50)]);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();
+    let reread = dec(&read(&out.to_bytes()), &[]);
+    assert_eq!(reread.moment(head(&reread)).hits().cloned().collect::<Vec<_>>(), vec![lane(Hitsound::Normal, 1), drum_clap]);
+    let set = |s: &SampleIdentity| match s {
+        SampleIdentity::Standard { set, sound, .. } => Some((*set, *sound)),
+        SampleIdentity::File(_) => None,
+    };
+    let original = dec(&file, &[]);
+    let (before, after) = (&original.bodies()[0], &reread.bodies()[0]);
+    assert_eq!((set(after.slide()), set(&after.whistle_lane())), (set(before.slide()), set(&before.whistle_lane())));
 }
 
 /// The before/after count on copied real mapsets: set `DAWSU_IMPORT_CHECK` to a folder of mapset
