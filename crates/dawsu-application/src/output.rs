@@ -587,7 +587,7 @@ pub(super) fn generate_report_for_version(
                 moments: Vec::new(),
                 hs_mode_targets: vec![target.clone()],
                 sample_warnings: Vec::new(),
-                export_index_schema: Some(mixes.index_schema),
+                export_index_schema: (!mixes.index_schema.is_empty()).then_some(mixes.index_schema), // Empty: no index work, keep the mapset's.
                 tick_writes: Default::default(),
                 verification: Default::default(),
                 pending_snapshot: None,

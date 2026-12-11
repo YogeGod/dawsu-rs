@@ -42,6 +42,59 @@ fn save_two_hitnormals(scratch: &Scratch, normal: Vec<u8>, soft: Vec<u8>) -> App
     app
 }
 
+fn wait_save(app: &mut Application) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while app.busy {
+        app.poll();
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.error.is_none(), "{:?}", app.error);
+}
+
+/// A Save that wrote the 44-byte blank reopens without a decode warning for it, and a second
+/// Save keeps the blank and the `.osu` as they are.
+#[test]
+fn a_saved_blank_reopens_and_resaves_unchanged() {
+    let scratch = Scratch::new("mix-blank-round-trip");
+    let silence = || encode_wav16(&[0.0; 9600]).unwrap();
+    save_two_hitnormals(&scratch, silence(), silence());
+    let saved = std::fs::read(scratch.path("a.osu")).unwrap();
+    let files = dawsu_osu_format::list_folder(&scratch.path("")).unwrap();
+    let blank = files.iter().find(|name| name.contains("hitnormal2")).expect("the blank mix").clone();
+    assert_eq!(std::fs::read(scratch.path(&blank)).unwrap(), STANDARD_SILENT_WAV);
+
+    let mut reopened = Application::headless();
+    reopened.project_root = Some(scratch.path("sessions"));
+    open(&mut reopened, scratch.path("a.osu"));
+    assert!(!reopened.warnings.iter().any(|w| w.contains(blank.as_str())), "{:?}", reopened.warnings);
+    reopened.save_with_backups(scratch.path("backups"));
+    wait_save(&mut reopened);
+    assert_eq!(std::fs::read(scratch.path("a.osu")).unwrap(), saved);
+    assert_eq!(dawsu_osu_format::list_folder(&scratch.path("")).unwrap(), files);
+}
+
+/// A Generate that makes no indexed mix sends no index schema, so it never clears the mapset's
+/// (the schema keeps custom indexes stable for every difficulty's Export).
+#[test]
+fn a_generate_without_indexed_mixes_keeps_the_index_schema() {
+    let scratch = Scratch::new("mix-generate-keeps-schema");
+    let map = scratch.path("Artist - Song (Mapper) [Hard].osu");
+    let header = "osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:Hard\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n";
+    std::fs::write(scratch.path("a.wav"), sound(0, 4800, 0.3)).unwrap();
+    std::fs::write(scratch.path("b.wav"), sound(0, 4800, 0.3)).unwrap();
+    // No mix at all, then a file-name mix only (no custom index).
+    for objects in ["256,192,1000,1,0,0:0:0:50:a.wav\n", "256,192,1000,1,0,0:0:0:50:a.wav\n300,192,1000,1,0,0:0:0:50:b.wav\n"] {
+        std::fs::write(&map, format!("{header}{objects}")).unwrap();
+        let doc = Document::read(&map).unwrap();
+        let mut source = crate::output::Source::from_document(&doc);
+        source.export_index_schema = [("kept".to_string(), 7)].into();
+        let plan =
+            crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, false, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
+        assert!(plan.export_index_schema.as_ref().is_none_or(|schema| schema.contains_key("kept")), "{:?}", plan.export_index_schema);
+    }
+}
+
 /// Q2/Q10: a mix whose loudest part is still late after its own silence is trimmed is written,
 /// with one warning at the hit that plays it.
 #[test]

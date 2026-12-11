@@ -2133,6 +2133,8 @@ mod tests {
         wait_main(&mut app);
         assert!(app.error.is_none(), "{:?}", app.error);
         assert_eq!(std::fs::read(scratch.path(blank)).unwrap(), dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV);
+        // The blank loads for a listen like any new file; no "could not be read" warning.
+        assert!(!app.warnings.iter().any(|w| w.contains("could not be read")), "{:?}", app.warnings);
         settle_folder_watch(&mut app);
 
         app.request_export_preview(ogg).unwrap();
