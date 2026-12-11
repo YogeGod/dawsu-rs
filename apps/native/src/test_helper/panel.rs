@@ -40,6 +40,8 @@ pub(crate) const NOT_LISTENING: &str = "Claude not connected: start the test hel
 pub(crate) const SENT_OFFLINE: &str = "Sent. Claude will see it when it connects.";
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
 pub(crate) const CHAT_HEIGHT: f32 = 220.0;
+/// The thinking dots stop this long after a message with no reply (Claude may not be reading).
+pub(crate) const THINK_SECS: f64 = 60.0;
 const MARGIN: f32 = 12.0;
 
 pub(crate) fn mascot_area_id() -> egui::Id {
@@ -109,6 +111,8 @@ pub(crate) struct Panel {
     pub(crate) ideas: IdeasView,
     reply_arrived: bool,
     focus_draft: bool,
+    /// When the owner last sent a message (egui time), for the thinking dots' time limit.
+    sent_at: Option<f64>,
 }
 
 impl Panel {
@@ -207,9 +211,11 @@ impl Panel {
         }
     }
 
-    /// True while the owner's last message waits for Claude's reply (helper notes do not count).
-    pub(crate) fn thinking(&self) -> bool {
-        self.lines.iter().rev().find(|l| l.author != Author::Helper).is_some_and(|l| l.author == Author::You && !l.earlier)
+    /// True while the owner's last message, sent in this run, waits for Claude's reply (helper
+    /// notes do not count), for at most [`THINK_SECS`].
+    pub(crate) fn thinking(&self, now: f64) -> bool {
+        let waiting = self.lines.iter().rev().find(|l| l.author != Author::Helper).is_some_and(|l| l.author == Author::You && !l.earlier);
+        waiting && self.sent_at.is_some_and(|at| now - at < THINK_SECS)
     }
 
     /// How the mascot should move this frame: picking beats thinking beats idle.
@@ -217,7 +223,7 @@ impl Panel {
         if tools.pick_armed {
             let toward = ctx.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| ((p.x - mascot_rect.center().x) / 300.0).clamp(-1.0, 1.0));
             mascot::Mood::Picking { toward }
-        } else if self.thinking() {
+        } else if self.thinking(ctx.input(|i| i.time)) {
             mascot::Mood::Thinking
         } else {
             mascot::Mood::Idle
@@ -445,7 +451,7 @@ impl Panel {
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let send = ui.add_enabled(can_send && !self.draft.trim().is_empty(), floral::primary("Send"));
                     if send.clicked() || enter {
-                        self.send_draft(worker);
+                        self.send_draft(worker, ui.input(|i| i.time));
                         edit.request_focus();
                     }
                 });
@@ -501,12 +507,13 @@ impl Panel {
         });
     }
 
-    fn send_draft(&mut self, worker: Option<&WorkerHandle>) {
+    fn send_draft(&mut self, worker: Option<&WorkerHandle>, now: f64) {
         let text = self.draft.trim().to_owned();
         if text.is_empty() || self.channel_off.is_some() {
             return;
         }
         self.draft.clear();
+        self.sent_at = Some(now);
         self.lines.push_back(ChatLine { author: Author::You, text: text.clone(), earlier: false });
         self.trim();
         if self.listening != Some(true) {
@@ -538,5 +545,37 @@ impl Panel {
         if clicked_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.more_open = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent_at(now: f64) -> Panel {
+        let mut panel = Panel { draft: "is this right?".into(), ..Panel::default() };
+        panel.send_draft(None, now);
+        panel
+    }
+
+    #[test]
+    fn the_thinking_dots_last_until_the_reply_or_60_seconds() {
+        let panel = sent_at(100.0);
+        assert!(panel.thinking(100.0) && panel.thinking(100.0 + THINK_SECS - 1.0), "dots while the message waits");
+        assert!(!panel.thinking(100.0 + THINK_SECS + 1.0), "no reply in 60 s: the dots stop (Claude may not be reading)");
+
+        let mut panel = sent_at(100.0);
+        panel.apply(FromWorker::Line(ChatLine { author: Author::Claude, text: "yes".into(), earlier: false }));
+        assert!(!panel.thinking(101.0), "a reply stops the dots");
+        panel.draft = "and this?".into();
+        panel.send_draft(None, 200.0);
+        assert!(panel.thinking(200.0 + THINK_SECS - 1.0), "a new message starts a new 60 s");
+    }
+
+    #[test]
+    fn a_message_from_an_earlier_run_does_not_make_the_mascot_think() {
+        let mut panel = Panel::default();
+        panel.apply(FromWorker::History(vec![ChatLine { author: Author::You, text: "before the restart".into(), earlier: false }].into()));
+        assert!(!panel.thinking(1.0), "only a message sent in this run waits for a reply");
     }
 }
