@@ -137,6 +137,34 @@ fn blocked_row_badge_explains_green_line_fix() {
     assert!(texts_in(&harness, row_rect(&harness, "Hard")).iter().any(|t| t == "0 !"), "the blocked badge shows");
 }
 
+/// Owner 2026-12-11: [Hard]'s slider head sits on the child's index 0 and the master asks for
+/// index 1, where the folder has its own `soft-sliderslide.wav`: the body cannot follow, so the
+/// badge and the off Import button name the slider head, not a sample mix.
+#[test]
+fn blocked_slider_head_badge_and_import_hover_name_the_slider_head() {
+    let scratch = Scratch::new("ovi-blocked-head");
+    let folder = scratch.path("mapset");
+    fs::create_dir_all(&folder).unwrap();
+    let map = |version: &str, line: &str, object: &str| {
+        format!(
+            "osu file format v14\n\n[General]\nAudioFilename: audio.mp3\nSampleSet: Soft\nMode: 0\n\n[Metadata]\nTitle:Journey\nArtist:dawsu!\nCreator:Tests\nVersion:{version}\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n[TimingPoints]\n{line}\n\n[HitObjects]\n{object}\n"
+        )
+    };
+    fs::write(folder.join(file_name("Hitsounds")), map("Hitsounds", "0,500,4,2,1,50,1,0", "256,192,1000,1,8,0:0:0:0:")).unwrap();
+    fs::write(folder.join(file_name("Hard")), map("Hard", "0,500,4,2,0,60,1,0", "100,100,1000,2,0,L|300:100,1,200")).unwrap();
+    let mut wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0".to_vec();
+    wav.extend(100i16.to_le_bytes());
+    fs::write(folder.join("soft-sliderslide.wav"), wav).unwrap();
+    let harness = open_and_wait(&scratch, folder.join(file_name("Hitsounds")), 2, &["Hard"]);
+    let Some(RowIntegrity::Report(report)) = integrity_of(harness.state(), "Hard") else { panic!("no report") };
+    assert_eq!((report.blocking, report.blocking_slider_heads), (1, 1), "{report:?}");
+    let label = badge_label(&harness, "Hard").expect("a badge on [Hard]");
+    assert!(label.starts_with("Integrity Hard: Import blocked: 1 slider head needs a fix first."), "{label}");
+    assert!(harness.get_by_label(integrity::IMPORT).accesskit_node().is_disabled(), "the button is off");
+    let why = integrity::nothing_to_import(&harness.state().app);
+    assert_eq!(why, "Nothing to import:\n• 1 difficulty is blocked by slider heads that need a fix first (hover its red badge)");
+}
+
 #[test]
 fn master_picker_appears_when_ambiguous_and_picking_rechecks() {
     let scratch = Scratch::new("ovi-picker");
