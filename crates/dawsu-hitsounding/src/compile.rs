@@ -146,11 +146,14 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
         };
         match (objects.get(&id.0), answers.get(&id.0)) {
             (Some(obj), Some(answer)) => {
-                // An object's edits touch only its own line and green lines added in this compile(),
+                // An object's edits touch only its own line, green lines added in this compile() and
+                // existing green lines at the exact time it needs, edited in place (index and volume),
                 // so a refused edit is undone by putting the line back, removing lines added since
-                // `mark`, and re-inserting any earlier pending restore consumed during this object.
+                // `mark`, putting back the in-place edits (`GreenState::edited`), and re-inserting any
+                // earlier pending restore consumed during this object.
                 let (before, mark, saved_pending) = (out.snapshot_line(obj.line()), out.next_line_id(), green_state.pending.clone());
                 let mut removed_pending = Vec::new();
+                let edited_mark = green_state.edited.len();
                 let ok = match obj.kind() {
                     ObjectKind::Slider(fields) => {
                         ctx.slider(&mut out, &mut cp, &mut green_state, &mut removed_pending, obj, fields, answer, moments, *body, &mut problems)
@@ -159,7 +162,7 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
                 };
                 match ok {
                     Ok(true) => {
-                        if out.next_line_id() != mark || !removed_pending.is_empty() {
+                        if out.next_line_id() != mark || !removed_pending.is_empty() || green_state.edited.len() != edited_mark {
                             cp = ControlPoints::from_file(&out);
                         }
                     }
@@ -175,6 +178,10 @@ pub fn compile(file: &OsuFile, hitsounds: &Hitsounds, placement: Placement, canc
                             }
                         }
                         green_state.pending = restored_pending;
+                        // Existing green lines this object edited in place get their old text back.
+                        for snapshot in green_state.edited.drain(edited_mark..).rev() {
+                            out.restore_line(snapshot);
+                        }
                         if let Some(before) = before {
                             out.restore_line(before);
                         }
