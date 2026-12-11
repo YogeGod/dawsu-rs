@@ -2,11 +2,13 @@
 //! tool in the real app loop. A pick names the widget egui's own hit test found (never a hidden
 //! row or a widget behind a modal) and never clicks it; the box tool never drags in the editor.
 
-use super::test_helper::{build_helper_harness, build_helper_harness_at, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::test_helper::{
+    build_helper_harness, build_helper_harness_at, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper,
+};
 use super::{DEFAULT_SIZE, copy_fixture_map, open_copied_map, selection_count, total_hits};
+use crate::debug_drawer::test_helper::Tab;
 use crate::debug_drawer::test_helper::{self as helper, BoxTool, FORGET_LABEL, POINT_HINT, POINT_LABEL};
 use crate::{Native, theme};
-use crate::debug_drawer::test_helper::Tab;
 use dawsu_test_helper::checklist::{Checklist, Item, VERSION};
 use dawsu_test_helper::protocol::{Element, HighlightTarget};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};

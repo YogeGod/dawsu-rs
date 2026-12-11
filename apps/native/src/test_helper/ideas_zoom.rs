@@ -110,8 +110,7 @@ impl Zoom {
                 }
             });
         });
-        let outside = !open.fresh
-            && ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p)));
+        let outside = !open.fresh && ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p)));
         open.fresh = false;
         if close || outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.open = None;

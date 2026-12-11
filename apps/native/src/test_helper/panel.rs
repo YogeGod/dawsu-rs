@@ -66,7 +66,16 @@ pub(crate) fn more_area_id() -> egui::Id {
 
 /// True for the helper's own areas (the pointer tools leave clicks there alone).
 pub(crate) fn is_helper_area(id: egui::Id) -> bool {
-    [mascot_area_id(), panel_area_id(), more_area_id(), bubble::area_id(), ideas_zoom::area_id(), recorder_ui::record_area_id(), recorder_ui::collapsed_area_id()].contains(&id)
+    [
+        mascot_area_id(),
+        panel_area_id(),
+        more_area_id(),
+        bubble::area_id(),
+        ideas_zoom::area_id(),
+        recorder_ui::record_area_id(),
+        recorder_ui::collapsed_area_id(),
+    ]
+    .contains(&id)
 }
 
 /// The panel's state. Lives in the plugin; only the egui thread touches it.
