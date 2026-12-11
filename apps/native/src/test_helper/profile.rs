@@ -8,6 +8,7 @@ use dawsu_foundation::safe_write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The test builds' folder, next to the real data folder.
 pub(crate) const TEST_FOLDER: &str = "dawsu-rs-test";
@@ -15,12 +16,18 @@ const PROFILE: &str = "profile";
 /// The build id of the last test build that started (`<test folder>\build.txt`).
 const BUILD_FILE: &str = "build.txt";
 
+/// Why this start's reset failed, for the helper panel: a release test build has no console,
+/// so `eprintln!` shows nowhere. Empty until [`start`] runs; `None` inside when all went well.
+static RESET_ERROR: OnceLock<Option<String>> = OnceLock::new();
+
 /// What [`prepare`] did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Prepared {
     pub(crate) profile: PathBuf,
     /// The profile was emptied for this start.
     pub(crate) fresh: bool,
+    /// Why the reset failed; the app then goes on with the profile as it is.
+    pub(crate) error: Option<String>,
 }
 
 /// Points dawsu!'s data folder at the test profile. Called first in `run_app`, before anything
@@ -35,6 +42,7 @@ pub(crate) fn start() {
     if prepared.fresh {
         eprintln!("dawsu! test profile: emptied {} for build {}", prepared.profile.display(), super::build_id());
     }
+    let _ = RESET_ERROR.set(prepared.error);
     if !dawsu_application::set_data_folder_override(prepared.profile) {
         eprintln!("dawsu! test profile: the data folder was already set");
     }
@@ -48,17 +56,17 @@ pub(crate) fn prepare(test_root: &Path, build: &str) -> Prepared {
     let marker = test_root.join(BUILD_FILE);
     let last = fs::read_to_string(&marker).ok();
     if last.as_deref().map(str::trim) == Some(build) && profile.is_dir() {
-        return Prepared { profile, fresh: false };
+        return Prepared { profile, fresh: false, error: None };
     }
     let reset = reset(&profile).and_then(|()| safe_write::write_new(&marker, build.as_bytes()).map_err(|err| format!("{}: {err}", marker.display())));
     match reset {
-        Ok(()) => Prepared { profile, fresh: true },
+        Ok(()) => Prepared { profile, fresh: true, error: None },
         Err(err) => {
             eprintln!("dawsu! test profile: {err}; going on with the profile as it is");
             if let Err(err) = fs::create_dir_all(&profile) {
                 eprintln!("dawsu! test profile: {}: {err}", profile.display());
             }
-            Prepared { profile, fresh: false }
+            Prepared { profile, fresh: false, error: Some(err) }
         }
     }
 }
@@ -93,7 +101,15 @@ fn helper_root_for(app_root: &Path, profile_on: bool, base: impl FnOnce() -> Pat
 
 /// The helper panel's tooltip on the build id, when this build runs on a test profile.
 pub(crate) fn hover_text() -> Option<String> {
-    dawsu_application::data_folder_override().map(|_| format!("Test profile: fresh for build {}", super::build_id()))
+    let error = RESET_ERROR.get().and_then(Option::as_deref);
+    dawsu_application::data_folder_override().map(|_| status_text(super::build_id(), error))
+}
+
+fn status_text(build: &str, error: Option<&str>) -> String {
+    match error {
+        None => format!("Test profile: fresh for build {build}"),
+        Some(error) => format!("Test profile: NOT reset for build {build}, old settings kept ({error})"),
+    }
 }
 
 #[cfg(test)]
@@ -123,7 +139,7 @@ mod tests {
         let scratch = Scratch::new("profile-1");
         let (test_root, _) = local(&scratch);
         let prepared = prepare(&test_root, "abc123");
-        assert_eq!(prepared, Prepared { profile: test_root.join("profile"), fresh: true });
+        assert_eq!(prepared, Prepared { profile: test_root.join("profile"), fresh: true, error: None });
         assert!(prepared.profile.is_dir());
         assert_eq!(fs::read_dir(&prepared.profile).unwrap().count(), 0);
         assert_eq!(fs::read_to_string(test_root.join("build.txt")).unwrap(), "abc123");
@@ -188,6 +204,7 @@ mod tests {
         fill(&first.profile);
         let next = prepare(&wrong, "def456");
         assert!(!next.fresh);
+        assert!(next.error.as_deref().is_some_and(|e| e.contains("refused")), "the reason is kept: {:?}", next.error);
         assert!(next.profile.join("preferences.json").is_file(), "the refused profile is not touched");
         assert!(!wrong.join("build.txt").exists(), "no build id is recorded, so the next start tries again");
     }
@@ -197,5 +214,12 @@ mod tests {
         let real = PathBuf::from("C:/Local/dawsu-rs");
         assert_eq!(helper_root_for(Path::new("C:/Local/dawsu-rs-test/profile"), true, || real.clone()), real);
         assert_eq!(helper_root_for(Path::new("C:/scratch/data"), false, || real.clone()), PathBuf::from("C:/scratch/data"));
+    }
+
+    #[test]
+    fn the_panel_says_when_the_reset_failed() {
+        assert_eq!(status_text("abc123", None), "Test profile: fresh for build abc123");
+        let failed = status_text("abc123", Some("access denied"));
+        assert!(failed.contains("NOT reset") && failed.contains("access denied"), "{failed}");
     }
 }
