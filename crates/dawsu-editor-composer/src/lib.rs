@@ -222,14 +222,12 @@ impl Composer {
             for (key, _, _, _) in &values {
                 h.remove_hit(MomentId(key.moment), &key.lane);
             }
-            for (key, time, volume, color) in values {
-                let lane = destination.clone().unwrap_or(key.lane);
-                let moment = destination_at(h, time, volume, tolerance);
-                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), volume) } else { volume };
-                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    moved.push(HitKey { moment: moment.0, lane: placed });
-                }
-            }
+            let items: Vec<_> = values
+                .into_iter()
+                .map(|(key, time, volume, color)| (destination_at(h, time, volume, tolerance), destination.clone().unwrap_or(key.lane), volume, color))
+                .collect();
+            let placed = default_mode::put_back(h, &items, default_mode);
+            moved.extend(items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })));
         });
         if let Some(lane) = destination
             && !self.lanes.contains(&lane)
@@ -311,6 +309,7 @@ impl Composer {
             for (k, _, _, _) in &snapshot_values {
                 h.remove_hit(MomentId(k.moment), &k.lane);
             }
+            let mut items = Vec::with_capacity(snapshot_values.len());
             for (k, t, v, color) in snapshot_values {
                 let lane = if let Some(vis) = valid_vis.as_deref()
                     && let Some(old_vis) = vis.iter().position(|&r| lanes[r] == k.lane)
@@ -330,12 +329,10 @@ impl Composer {
                     }
                     lanes[row as usize].clone()
                 };
-                let moment = destination_at(h, (t + applied_delta).max(0.0), v, 5.0);
-                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), v) } else { v };
-                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    new.push(HitKey { moment: moment.0, lane: placed });
-                }
+                items.push((destination_at(h, (t + applied_delta).max(0.0), v, 5.0), lane, v, color));
             }
+            let placed = default_mode::put_back(h, &items, default_mode);
+            new.extend(items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })));
             Ok::<_, Infallible>(())
         });
         if rows != 0 {

@@ -1,7 +1,23 @@
 //! Copy and paste of hits.
 
 use crate::{Composer, HitKey, default_mode, destination_at};
-use dawsu_foundation::{SampleIdentity, SongTime, Sound};
+use dawsu_foundation::{CustomIndex, SampleIdentity, SongTime, Sound};
+use dawsu_hitsounding::{Hitsounds, MomentId};
+
+/// Whether moment `id` already has the hit a paste of `lane` would place. In default mode a skin
+/// lane is the canonical index-0 lane, and an index-1 skin hit of the same set and sound is the
+/// same default hit.
+fn already_there(h: &Hitsounds, id: MomentId, lane: &SampleIdentity, default_mode: bool) -> bool {
+    let moment = h.moment(id);
+    match *lane {
+        SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if default_mode && default_mode::is_default_skin_lane(h, lane) => {
+            let index_1 = SampleIdentity::Standard { set, sound: Sound::Hit(role), index: CustomIndex::new(1) };
+            moment.has_hit(&default_mode::canonical_default_lane(set, role))
+                || (moment.has_hit(&index_1) && default_mode::is_default_skin_lane(h, &index_1))
+        }
+        _ => moment.has_hit(lane),
+    }
+}
 
 /// What a paste did: the hits it placed, and the hits it skipped because their lane already had a
 /// hit at that moment (the existing hit keeps its volume and color).
@@ -35,25 +51,21 @@ impl Composer {
         let mut added: Vec<HitKey> = Vec::new();
         let mut skipped = 0;
         self.apply("Paste hits", |h| {
+            let mut items = Vec::new();
             for (time, (lane, v, color)) in clipboard {
                 let moment = destination_at(h, time.ms(), v, 5.0);
                 // Decide the skip before placing: in default mode the smart-swap would otherwise
                 // rewrite the existing hit's color and volume.
-                let target = match lane {
-                    SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if default_mode && default_mode::is_default_skin_lane(h, &lane) => {
-                        default_mode::canonical_default_lane(set, role)
-                    }
-                    _ => lane.clone(),
-                };
-                if h.moment(moment).has_hit(&target) {
+                if already_there(h, moment, &lane, default_mode) {
                     skipped += 1;
                     continue;
                 }
-                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), v) } else { v };
-                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    added.push(HitKey { moment: moment.0, lane: placed });
-                }
+                items.push((moment, lane, v, color));
             }
+            let placed = default_mode::put_back(h, &items, default_mode);
+            added = items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })).collect();
+            // Count only hits that exist after the paste, so the report and the selection match.
+            added.retain(|key| h.moment(MomentId(key.moment)).has_hit(&key.lane));
         });
         self.add_edit_lanes(added.iter().map(|key| key.lane.clone()).collect());
         let report = PasteReport { added: added.len(), skipped };
