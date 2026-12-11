@@ -251,7 +251,7 @@ fn visible_row(
     note: Option<String>,
     palette: &theme::Palette,
 ) -> Option<Change> {
-    let id = egui::Id::new(("dawsu-test-helper-row", &item.build, &item.hash));
+    let id = egui::Id::unique(("dawsu-test-helper-row", &item.build, &item.hash));
     let top = ui.next_widget_position().y;
     let open = draft.as_ref().is_some_and(|d| d.is_for(item));
     if let Some(height) = ui.data(|d| d.get_temp::<f32>(id))
