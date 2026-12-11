@@ -69,6 +69,9 @@ pub struct SampleEditorSnapshot {
     pub source_duration_ms: f64,
     pub view_start_frac: f32,
     pub view_end_frac: f32,
+    /// "Remove leading silence" is on, but the last render trimmed nothing: the sound starts
+    /// within 0.5 ms of the trim start (or the trim result is unclear, then `false`).
+    pub leading_silence_trims_nothing: bool,
 }
 
 struct RenderOutcome {
@@ -293,7 +296,25 @@ impl Application {
             source_duration_ms,
             view_start_frac: self.sample_editor.view_start_frac,
             view_end_frac: self.sample_editor.view_end_frac,
+            leading_silence_trims_nothing: self.leading_silence_trims_nothing(),
         })
+    }
+
+    /// Whether the last render had "Remove leading silence" on and still started at the manual trim
+    /// start. Only a finished, error-free, non-silent render counts. With zero-crossing snap and a
+    /// manual start above 0 the snap moves the start too, so the answer is unclear: `false`.
+    fn leading_silence_trims_nothing(&self) -> bool {
+        let editor = &self.sample_editor;
+        let recipe = &editor.recipe;
+        let Some(metrics) = editor.metrics else { return false };
+        if !recipe.remove_leading_silence || editor.render_rx.is_some() || editor.error.is_some() || metrics.is_silent {
+            return false;
+        }
+        if recipe.zero_cross_snap && recipe.trim_start_ms > 0.0 {
+            return false;
+        }
+        let manual_start = ((f64::from(recipe.trim_start_ms) * f64::from(metrics.sample_rate)) / 1000.0).round() as usize;
+        metrics.trim_start_frame <= manual_start
     }
 
     /// Updates the Sample Editor recipe without bumping `Application::view_revision`.
@@ -890,5 +911,52 @@ mod tests {
         let snap_cleared = wait_for_render(&mut app);
         assert!(snap_cleared.layer_b_label.is_none());
         assert!(snap_cleared.layer_b_waveform.columns.is_empty());
+    }
+
+    #[test]
+    fn leading_silence_says_nothing_to_trim_only_for_a_fast_onset() {
+        let scratch = dawsu_test_support::Scratch::new("se-leading-silence-nothing");
+        let fast = scratch.path("fast.wav");
+        std::fs::write(&fast, sine_wav(440.0, 4410, 0.4)).unwrap();
+        let mut late_samples = vec![0.0f32; 2205];
+        late_samples.extend((0..4410).map(|i| (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 44_100.0).sin() as f32 * 0.4));
+        let late = scratch.path("late.wav");
+        std::fs::write(&late, encode_pcm16_wav(&late_samples, 44_100, 1).unwrap()).unwrap();
+        let mut app = Application::headless();
+
+        app.open_sample_editor_for_file(&fast).unwrap();
+        assert!(!wait_for_render(&mut app).leading_silence_trims_nothing, "the box is off: no message");
+        app.sample_editor_set_recipe(SampleEditRecipe { remove_leading_silence: true, ..Default::default() }, true);
+        assert!(wait_for_render(&mut app).leading_silence_trims_nothing, "a fast onset trims nothing");
+
+        app.open_sample_editor_for_file(&late).unwrap();
+        wait_for_render(&mut app);
+        app.sample_editor_set_recipe(SampleEditRecipe { remove_leading_silence: true, ..Default::default() }, true);
+        let snap = wait_for_render(&mut app);
+        assert!(snap.metrics.unwrap().trim_start_frame > 0, "50 ms of silence is trimmed");
+        assert!(!snap.leading_silence_trims_nothing, "a trimmed start shows no message");
+    }
+
+    #[test]
+    fn leading_silence_message_follows_a_manual_start_above_0() {
+        let scratch = dawsu_test_support::Scratch::new("se-leading-silence-manual-start");
+        let tone = |i: usize| (2.0 * std::f64::consts::PI * 440.0 * i as f64 / 44_100.0).sin() as f32 * 0.4;
+        // 20 ms of silence, then a tone: a manual start of 30 ms is past it, one of 10 ms is not.
+        let mut samples = vec![0.0f32; 882];
+        samples.extend((0..4410).map(tone));
+        let path = scratch.path("late.wav");
+        std::fs::write(&path, encode_pcm16_wav(&samples, 44_100, 1).unwrap()).unwrap();
+        let mut app = Application::headless();
+        app.open_sample_editor_for_file(&path).unwrap();
+        wait_for_render(&mut app);
+
+        let leading =
+            |trim_start_ms: f32, zero_cross_snap: bool| SampleEditRecipe { remove_leading_silence: true, trim_start_ms, zero_cross_snap, ..Default::default() };
+        app.sample_editor_set_recipe(leading(30.0, false), true);
+        assert!(wait_for_render(&mut app).leading_silence_trims_nothing, "snap off, start past the onset: nothing to trim");
+        app.sample_editor_set_recipe(leading(10.0, false), true);
+        assert!(!wait_for_render(&mut app).leading_silence_trims_nothing, "snap off, start before the onset: the silence is trimmed");
+        app.sample_editor_set_recipe(leading(30.0, true), true);
+        assert!(!wait_for_render(&mut app).leading_silence_trims_nothing, "snap on, start above 0: unclear, so no message");
     }
 }

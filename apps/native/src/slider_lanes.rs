@@ -112,7 +112,7 @@ pub fn show(
     // Hint text on right header strip.
     let hint = match app.tool() {
         ToolKind::Draw => "Draw: Alt+Click slider body bar  ·  Click tick diamond to edit",
-        ToolKind::Select => "Select: Double-click slider body bar  ·  Click tick diamond to edit",
+        ToolKind::Select => "Double-click: change body sound (Normal, Soft, Drum)  ·  Click tick diamond to edit",
         _ => "Switch to Draw (Alt+Click) or Select (Double-click) to toggle slider bars",
     };
     painter.text(Pos2::new(header_right.left() + 10.0, header_right.center().y), Align2::LEFT_CENTER, hint, FontId::proportional(10.0), p.muted);
