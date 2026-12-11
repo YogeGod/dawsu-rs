@@ -54,7 +54,8 @@ fn area_heading(line: &str) -> Option<&str> {
 /// The steps a full-context diff of the steps file adds: `(area, text)` for every top-level
 /// `- ` bullet on a `+` line, with the `## <Area>` heading it sits under (empty before the first
 /// one). The diff must carry the whole file as context (`git diff --unified=<large>`) so every
-/// added line sees its heading. A bullet also removed in the same diff moved; it is not new.
+/// added line sees its heading. A bullet whose exact text is also removed in the same diff moved
+/// (another area, or another place in its area); it is not new. Every edited bullet is new.
 pub fn added_steps(diff: &str) -> Vec<(String, String)> {
     let mut added = Vec::new();
     let mut removed = HashSet::new();
@@ -87,13 +88,15 @@ pub fn added_steps(diff: &str) -> Vec<(String, String)> {
         match sign {
             "+" => added.push((area.clone(), text.to_owned())),
             "-" => {
-                removed.insert(normalise(text));
+                removed.insert(text.to_owned());
             }
             _ => {}
         }
     }
+    // Only the exact text counts as moved: an edit, even one that only changes case or a full
+    // stop, is a new step in its new wording.
     let mut seen = HashSet::new();
-    added.into_iter().filter(|(_, t)| !removed.contains(&normalise(t)) && seen.insert(normalise(t))).collect()
+    added.into_iter().filter(|(_, t)| !removed.contains(t) && seen.insert(normalise(t))).collect()
 }
 
 /// The `## <Area>` headings of the steps file, in file order, each once.

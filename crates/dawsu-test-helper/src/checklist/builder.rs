@@ -179,10 +179,12 @@ fn new_bullets(repo: &Path, anchor: &Anchor, dirty: bool) -> Result<Vec<String>,
 }
 
 /// The plain steps added to [`STEPS_FILE`] since `prev` (the last build's commit); every step
-/// when there is no last build or its commit is gone. For a dirty build, against the working tree.
+/// when there is no last build, or its commit is gone or not an ancestor of HEAD (a sibling
+/// branch: a diff against it would also count that branch's differences). For a dirty build,
+/// against the working tree.
 fn new_steps(repo: &Path, prev: Option<&str>, dirty: bool, build: &str) -> Result<Vec<Item>, String> {
     let base = match prev {
-        Some(c) if git_ok(repo, &["cat-file", "-e", &format!("{c}^{{commit}}")]) => c,
+        Some(c) if git_ok(repo, &["merge-base", "--is-ancestor", c, "HEAD"]) => c,
         _ => EMPTY_TREE,
     };
     let mut args = vec!["diff", WHOLE_FILE_CONTEXT, "--no-color", "--no-ext-diff", base];
