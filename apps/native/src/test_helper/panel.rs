@@ -5,6 +5,7 @@
 
 use super::bubble::{self, Bubble};
 use super::checklist_ui::{self, ChecklistView, Tab};
+use super::floral;
 use super::ideas_io::IdeaNews;
 use super::ideas_ui::{self, IdeasView};
 use super::layout::Layout;
@@ -98,6 +99,8 @@ pub(crate) struct Panel {
     pub(crate) bubble: Option<Bubble>,
     /// The event whose line shows on the next frame (the last event wins).
     say_due: Option<Event>,
+    pub(super) voice_due: Option<super::voice::Line>,
+    muted: bool,
     quips: quips::Picker,
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
@@ -176,6 +179,12 @@ impl Panel {
     /// `event` happened: the mascot says one of its lines on the next frame, replacing any bubble.
     pub(crate) fn say(&mut self, event: Event) {
         self.say_due = Some(event);
+    }
+
+    pub(super) fn speak(&mut self, line: super::voice::Line) {
+        if !self.muted {
+            self.voice_due = Some(line);
+        }
     }
 
     /// Puts the bubble away (a recording starts: nothing of the helper may be in its pictures).
@@ -259,7 +268,7 @@ impl Panel {
         if let Some(kind) = self.react_due.take() {
             self.react = Some(mascot::React { kind, from: now });
         }
-        let palette = theme::palette();
+        let palette = floral::palette();
         let screen = ctx.content_rect();
         let mascot_rect = self.mascot_rect(screen);
         let mood = self.mood(ctx, tools, mascot_rect);
@@ -275,6 +284,9 @@ impl Panel {
                 swing = (response.drag_delta().x * 0.03).clamp(-mascot::MAX_SWING, mascot::MAX_SWING);
             } else if response.clicked() {
                 self.open = !self.open;
+                if self.open {
+                    self.speak(super::voice::Line::Greeting);
+                }
                 self.focus_draft = self.open;
                 self.touch.click_from = Some(now);
                 self.say(Event::MascotClicked);
@@ -335,10 +347,10 @@ impl Panel {
         };
         let mut more_button = None;
         egui::Area::new(panel_area_id()).order(Order::Tooltip).pivot(pivot).fixed_pos(anchor).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            floral::paper(ui).show(ui, |ui| {
                 ui.set_width(PANEL_WIDTH);
                 ui.horizontal(|ui| {
-                    ui.strong("dawsu! TEST helper");
+                    floral::header(ui);
                     let build = ui.label(RichText::new(super::build_id()).small().color(palette.muted));
                     if let Some(text) = super::profile::hover_text() {
                         build.on_hover_text(text);
@@ -366,6 +378,8 @@ impl Panel {
                 }
                 ui.separator();
                 checklist_ui::tabs(ui, &mut self.tab);
+                let page = egui::Rect::from_min_size(ui.next_widget_position(), vec2(PANEL_WIDTH, CHAT_HEIGHT));
+                floral::page(ui, page);
                 // A fixed height: new lines never move the header or the box (the panel grows
                 // up from the mascot, so a growing chat would shift every button under the pointer).
                 // A bug recording waiting for review and the "What to test" list take the same place.
@@ -396,7 +410,12 @@ impl Panel {
                 } else {
                     scroll.stick_to_bottom(true).show(ui, |ui| {
                         if self.lines.is_empty() {
-                            ui.label(RichText::new("Write what you see. Claude answers here.").color(palette.muted));
+                            floral::orchard(ui, page);
+                            ui.add_space(12.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add_space(8.0);
+                                ui.label(RichText::new("Write what you see. Claude answers here.").color(palette.muted));
+                            });
                         }
                         for line in &self.lines {
                             let who = match (line.author, line.earlier) {
@@ -405,8 +424,7 @@ impl Panel {
                                 (Author::Claude, true) => "Claude (earlier reply)",
                                 (Author::Helper, _) => "Helper",
                             };
-                            ui.label(RichText::new(who).small().color(palette.muted));
-                            ui.label(&line.text);
+                            floral::message(ui, who, &line.text, line.author == Author::You);
                         }
                     });
                 }
@@ -425,7 +443,7 @@ impl Panel {
                         edit.request_focus();
                     }
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let send = ui.add_enabled(can_send && !self.draft.trim().is_empty(), egui::Button::new("Send"));
+                    let send = ui.add_enabled(can_send && !self.draft.trim().is_empty(), floral::primary("Send"));
                     if send.clicked() || enter {
                         self.send_draft(worker);
                         edit.request_focus();
@@ -504,7 +522,8 @@ impl Panel {
     fn show_more(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, button: egui::Rect) {
         let menu =
             egui::Area::new(more_area_id()).order(Order::Debug).pivot(Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + vec2(0.0, 4.0)).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                floral::paper(ui).show(ui, |ui| {
+                    ui.checkbox(&mut self.muted, "Mute mascot");
                     if ui.button(CLEAR_LABEL).clicked() {
                         self.lines.clear();
                         if let Some(worker) = worker {

@@ -267,7 +267,10 @@ fn helper_bug_saved_shows_a_bubble_from_the_bug_group_until_it_expires() {
     let ctx = context_with_helper(scratch.path("test-helper"), false);
     let _ = run(&ctx, at(10.0, vec![]));
     assert_eq!(bubble_now(&ctx), None, "no bubble before anything happens");
+    ctx.plugin::<HelperPlugin>().lock().helper().take_news(worker::FromWorker::BugSaved { result: Err("disk full".into()) });
+    assert_eq!(ctx.plugin::<HelperPlugin>().lock().helper().panel.voice_due, None);
     ctx.plugin::<HelperPlugin>().lock().helper().take_news(worker::FromWorker::BugSaved { result: Ok(("B-1".into(), "C:/bugs/B-1".into())) });
+    assert_eq!(ctx.plugin::<HelperPlugin>().lock().helper().panel.voice_due.take(), Some(voice::Line::BugSaved));
     let _ = run(&ctx, at(10.0, vec![]));
     let shown = bubble_now(&ctx).expect("a saved bug shows a bubble");
     assert_eq!(shown.event, quips::Event::BugSaved);
@@ -300,6 +303,7 @@ fn helper_bubble_lines_follow_their_events_and_a_click_puts_it_away() {
     let mascot = ctx.plugin::<HelperPlugin>().lock().helper().panel.mascot_rect(root_input().screen_rect.unwrap());
     let _ = run(&ctx, at(1.5, click(mascot.center())));
     let clicked = bubble_now(&ctx).expect("the click speaks");
+    assert_eq!(ctx.plugin::<HelperPlugin>().lock().helper().panel.voice_due.take(), Some(voice::Line::Greeting));
     assert_eq!(clicked.event, quips::Event::MascotClicked);
     assert!(ctx.plugin::<HelperPlugin>().lock().helper().panel.open, "the click still opens the panel");
     let _ = run(&ctx, at(1.6, vec![]));

@@ -1,6 +1,6 @@
 //! The helper's mascot: the owner's drum (owner design 2026-12-11, `dawsu-mascot.zip`). Every
-//! helper state has its own face (owner decision 2026-12-11, six cutouts): at rest two idle frames
-//! swap on every stick hit, the pointer on it rolls its eyes up (tongue out), it holds a magnifier
+//! helper state has its own face (owner decision 2026-12-11, six cutouts). At rest the drawn arms
+//! alternate strikes. The pointer on it rolls its eyes up (tongue out), it holds a magnifier
 //! while Claude answers, cries while a bug records, is angry while "Point at it" waits, and shows
 //! two short reactions over the state's face, happy tears when a bug is saved and a grin when a
 //! "What to test" step passes ([`Reaction`]).
@@ -11,7 +11,7 @@
 //! tilting head while thinking, fast drumming while a bug records, tiptoes toward the pointer while
 //! "Point at it" waits. Hovering perks it up after a wiggle, a click makes it jump, dragging swings
 //! it, a reply bounces it, and a reaction hops, squashes and settles.
-//! It moves on every frame the app draws anyway (mouse, playback) and asks for 30 frames per second
+//! It moves on every frame the app draws anyway (mouse, playback) and asks for 60 frames per second
 //! of its own only while the owner is active, the helper is open or Claude is thinking; an idle app
 //! stays idle. Pictures load with the `image` crate the app already uses (no `egui_extras`), once
 //! per face.
@@ -20,6 +20,8 @@ use crate::theme::Palette;
 use eframe::egui::{self, Color32, Vec2, pos2, vec2};
 use std::f64::consts::{PI, TAU};
 use std::time::Duration;
+
+mod drum;
 
 /// On-screen box in points. Every face is fitted into it, standing on its bottom centre.
 pub(crate) const SIZE: Vec2 = vec2(120.0, 96.0);
@@ -51,7 +53,7 @@ const REACT_HOP: f64 = 0.5;
 /// The most the mascot swings while dragged, in radians.
 pub(crate) const MAX_SWING: f32 = 0.3;
 /// Redraw rate while the mascot asks for its own frames.
-const FRAME_SECS: f64 = 1.0 / 30.0;
+const FRAME_SECS: f64 = 1.0 / 60.0;
 /// How long after the owner's last input (mouse, keys) the mascot keeps asking for its own frames.
 pub(crate) const AWAKE_SECS: f64 = 1.0;
 /// osu! pink, for the thinking dots and the speech bubble's border.
@@ -228,7 +230,10 @@ pub(crate) fn pose_in(now: f64, bounce_from: Option<f64>, mood: Mood) -> Pose {
     // Bob up between hits, land on each hit.
     let mut lift = bob * (PI * phase).sin();
     // Squash on the hit, then a quick springy rebound.
-    let spring = (-since_hit * 14.0).exp() * (since_hit * 38.0).cos();
+    // Ease down into the next hit so the shell never jumps from full height to flat.
+    let windup = (1.0 - (beat_secs - since_hit) / 0.075).clamp(0.0, 1.0);
+    let press = windup * windup * (3.0 - 2.0 * windup);
+    let spring = press + (1.0 - press) * (-since_hit * 14.0).exp() * (since_hit * 38.0).cos();
     // Slow breathing.
     let breath = (TAU * now / 2.8).sin();
     let mut stretch_y = 1.0 - squash * spring + 0.012 * breath;
@@ -281,8 +286,9 @@ fn react_motion(t: f64) -> (f64, f64, f64) {
         (0.0, 0.1 * (PI * t / REACT_CROUCH).sin(), 0.0)
     } else if t < REACT_CROUCH + REACT_HOP {
         // The hop, stretched tall in the air.
-        let up = (PI * (t - REACT_CROUCH) / REACT_HOP).sin();
-        (12.0 * up, -0.06 * up, 0.0)
+        let phase = (t - REACT_CROUCH) / REACT_HOP;
+        let up = 4.0 * phase * (1.0 - phase);
+        (14.0 * up, -0.08 * up, 0.1 * up * (TAU * phase).sin())
     } else {
         // Land with a springy squash and rock once, fading out by the end.
         let s = t - REACT_CROUCH - REACT_HOP;
@@ -342,7 +348,7 @@ impl Pose {
     }
 }
 
-/// When the mascot needs the next frame: every frame while it bounces, else at 30 frames per second.
+/// When the mascot needs the next frame: every frame while it bounces, else at 60 frames per second.
 pub(crate) fn next_repaint(now: f64, bounce_from: Option<f64>) -> Duration {
     if running(bounce_from, now, BOUNCE_SECS) {
         return Duration::ZERO;
@@ -391,6 +397,10 @@ fn fit(rect: egui::Rect, size: Vec2) -> egui::Rect {
 
 /// Paints the mascot into `rect`, standing on its bottom edge.
 pub(crate) fn paint(painter: &egui::Painter, rect: egui::Rect, _palette: &Palette, pose: Pose) {
+    if matches!(pose.face, Face::Idle1 | Face::Idle2) {
+        drum::idle(painter, rect, pose, painter.ctx().input(|i| i.time));
+        return;
+    }
     let Some(texture) = texture(painter.ctx(), pose.face) else { return };
     let k = rect.height() / SIZE.y;
     let fitted = fit(rect, texture.size_vec2());
@@ -441,6 +451,17 @@ mod tests {
 
     fn samples(from: f64, to: f64) -> impl Iterator<Item = (f64, Pose)> {
         samples_in(from, to, Mood::Idle)
+    }
+
+    #[test]
+    fn active_drum_moves_at_sixty_hz_without_snapping_at_the_beat() {
+        assert!(next_repaint(1.0, None) <= Duration::from_secs_f64(1.0 / 60.0));
+        for mood in MOODS {
+            let hit = mood.beat_secs();
+            let before = pose_in(hit - 0.0001, None, mood);
+            let after = pose_in(hit, None, mood);
+            assert!((before.stretch - after.stretch).length() < 0.005, "{mood:?} snaps at impact");
+        }
     }
 
     #[test]
@@ -553,7 +574,7 @@ mod tests {
     }
 
     #[test]
-    fn it_redraws_at_30_fps_and_every_frame_during_a_reply_bounce() {
+    fn it_redraws_at_60_fps_and_every_frame_during_a_reply_bounce() {
         assert_eq!(next_repaint(10.2, Some(10.0)), Duration::ZERO);
         assert!((next_repaint(11.01, Some(10.0)).as_secs_f64() - FRAME_SECS).abs() < 1e-9);
         assert!((next_repaint(100.0, None).as_secs_f64() - FRAME_SECS).abs() < 1e-9);
@@ -683,6 +704,33 @@ mod tests {
                 assert!(size.0 == 512 && (300..=480).contains(&size.1), "{face:?} is a 512 px wide cutout: {size:?}");
             }
         }
+    }
+
+    /// Optional motion proof at 2x, using the same painter and egui clock as the live mascot.
+    #[test]
+    fn render_mascot_motion() {
+        let Some(path) = std::env::var_os("DAWSU_DRUM_GIF") else { return };
+        let _guard = crate::smoke_tests::warp_snapshot_guard();
+        let mut h = egui_kittest::Harness::builder().with_size(vec2(168., 142.)).with_pixels_per_point(2.).with_step_dt(1. / 30.).build_ui(|ui| {
+            let rect = ui.ctx().content_rect();
+            let now = ui.input(|i| i.time);
+            let p = ui.painter();
+            p.rect_filled(rect, 0., Color32::from_rgb(255, 227, 238));
+            let spot = egui::Rect::from_center_size(rect.center() + vec2(0., 6.), SIZE);
+            paint(p, spot, &crate::theme::palette(), pose(now, None));
+        });
+        h.run_steps(3);
+        let mut bytes = Vec::new();
+        {
+            let mut gif = image::codecs::gif::GifEncoder::new_with_speed(&mut bytes, 10);
+            gif.set_repeat(image::codecs::gif::Repeat::Infinite).unwrap();
+            for frame in 0..90 {
+                h.step();
+                let delay = image::Delay::from_numer_denom_ms(if frame % 3 == 2 { 40 } else { 30 }, 1);
+                gif.encode_frame(image::Frame::from_parts(h.render().unwrap(), 0, 0, delay)).unwrap();
+            }
+        }
+        dawsu_foundation::safe_write::create(std::path::Path::new(&path), &bytes).unwrap();
     }
 
     /// Renders the faces (idle frame 1, hover, the moods, the reactions) as the app draws them into

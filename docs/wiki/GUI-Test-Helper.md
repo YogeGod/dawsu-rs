@@ -2,7 +2,9 @@
 
 [← README](../../README.md) &nbsp;|&nbsp; [Reporting Bugs](Reporting-Bugs.md) · **GUI Test Helper**
 
-The GUI Test Helper is a small musical-note mascot with a chat box. It lives only in **test builds** of dawsu!. Use it to show a Claude Code session on this PC what you see: point at an element, record a short clip of a bug, tick off what to test, and write down UI ideas.
+The GUI Test Helper is a pink drum with a floral chat panel. It lives only in **test builds** of dawsu!. You can point at an element, record a short clip of a bug, tick off what to test, and write down UI ideas.
+
+Click the drum to open the panel and hear “おっす！” The drum teases Yoge in Japanese after a bug report saves successfully. Both clips play locally through the sample preview output and can interrupt a preview. They stay out of your map and exports. Choose **More → Mute mascot** to silence both for this session.
 
 > [!NOTE]
 > This page is for the owner and testers. Normal dawsu! releases never contain the helper. The proof is in [Never in a release](#never-in-a-release).

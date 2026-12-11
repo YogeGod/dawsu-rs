@@ -13,7 +13,7 @@ use dawsu_test_helper::{AppLock, Envelope, HelperDirs, LockOutcome, Message, Sen
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -109,6 +109,28 @@ fn type_key(h: &mut Harness<'_, Native>, key: egui::Key, text: &str) {
     h.input_mut().events.push(Event::Text(text.into()));
     h.input_mut().events.push(Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
     h.run_steps(1);
+}
+
+#[test]
+fn render_helper_floral_panel() {
+    let Some(path) = std::env::var_os("DAWSU_HELPER_PREVIEW") else { return };
+    let _guard = super::warp_snapshot_guard();
+    let scratch = Scratch::new("helper-preview");
+    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    let original = h.ctx.global_style();
+    open_panel(&mut h);
+    h.input_mut().events.push(Event::PointerGone);
+    h.run_steps(34);
+    let panel = panel_rect(&h);
+    let img = h.render().expect("render helper");
+    let x = panel.left() as u32 - 24;
+    let y = panel.top() as u32 - 24;
+    let crop = image::imageops::crop_imm(&img, x, y, img.width() - x, img.height() - y).to_image();
+    crop.save(path).expect("save preview");
+    assert_eq!(h.ctx.global_style().visuals, original.visuals, "the editor keeps its theme");
+    let pink = crop.pixels().filter(|p| p[0] > 210 && p[0].saturating_sub(p[1]) > 15 && p[2] > p[1]).count();
+    assert!(pink > 15000, "expected pink panel surfaces, found {pink} pixels");
 }
 
 #[test]
@@ -454,6 +476,9 @@ fn helper_more_menu_opens_on_top_of_the_panel() {
     h.get_by_label(MORE_LABEL).click();
     h.run_steps(2);
     assert!(with_helper(&h, |p| p.panel.more_open), "a click on More opens the menu");
+    h.get_by_label("Mute mascot").click();
+    h.run_steps(2);
+    assert_eq!(h.get_by_label("Mute mascot").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     let item = h.get_by_label(CLEAR_LABEL).rect();
     assert!(panel_rect(&h).contains(item.center()), "the menu item {item:?} lies over the panel {:?}", panel_rect(&h));
     assert_eq!(h.ctx.layer_id_at(item.center()).map(|l| l.id), Some(more_area_id()), "the menu is drawn over the panel");

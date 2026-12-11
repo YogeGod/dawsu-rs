@@ -22,6 +22,7 @@ mod box_tool;
 mod bubble;
 mod checklist_ui;
 mod clip;
+mod floral;
 mod ideas_io;
 mod ideas_ui;
 mod layout;
@@ -35,6 +36,7 @@ mod recorder_ui;
 mod state;
 mod tokens;
 mod tools;
+mod voice;
 mod worker;
 
 use eframe::egui;
@@ -78,6 +80,9 @@ pub(crate) fn publish_state(ctx: &egui::Context, native: &crate::Native) {
     };
     let shared = Arc::clone(&plugin.lock().shared);
     let mut helper = lock(&shared);
+    if let Some(line) = helper.panel.voice_due.take() {
+        line.play(native);
+    }
     if std::mem::take(&mut helper.recorder.wants_state) {
         let last_pick = helper.last_pick.clone();
         helper.recorder.state = Some(state::app_state(ctx, native, last_pick));
@@ -137,7 +142,7 @@ impl Helper {
         } else {
             self.tools.paint(ctx, palette.focus);
             let action = self.panel.show(ctx, self.worker.as_ref(), &mut self.tools, &mut self.recorder);
-            action.or(recorder_ui::show_record_bar(ctx, &self.recorder, &self.tools.boxes, &palette))
+            action.or(recorder_ui::show_record_bar(ctx, &self.recorder, &self.tools.boxes, &floral::palette()))
         };
         if let Some(action) = action {
             self.act(ctx, action);
@@ -165,6 +170,7 @@ impl Helper {
             }
             worker::FromWorker::BugSaved { result: Ok((id, dir)) } => {
                 self.recorder.saved();
+                self.panel.speak(voice::Line::BugSaved);
                 self.panel.react(mascot::Reaction::BugSaved);
                 self.panel.say(quips::Event::BugSaved);
                 self.panel.note(format!("Bug {id} saved in {dir}."));

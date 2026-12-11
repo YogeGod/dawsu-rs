@@ -61,6 +61,7 @@ Plan slices S0-S8 are DONE, and so are these owner additions:
 | Owner's drum mascot, 6 faces (one per state) + motion per state | `289719be`, `ff96addc`, `037eb64e`, `41233429`, `98c97a49` |
 | T9: mascot + panel stop covering controls (saved spot, Minimize, nearest free corner while recording) | `65ec16c8`, `bcf1434c` |
 | Recording quip timing (Astra item 1) | Record and Enter trigger the line only on success. Hide it when the crop would catch it. |
+| Owner addition on Astra, 2026-12-11 | Pink floral helper, continuous idle drumming and Japanese greeting and bug-saved clips. The owner requested voice for these two events, superseding the earlier text-only decision. More → Mute mascot lasts for the session. |
 
 Note: S6 (UI ideas tab) was committed as `95e4b20e wip(...)`; later steps built on it and its tests pass, but give the ideas flow one manual check.
 

@@ -47,7 +47,7 @@ pub(crate) fn show_record_bar(ctx: &egui::Context, rec: &Recorder, boxes: &BoxTo
     };
     let mut action = None;
     egui::Area::new(record_area_id()).order(Order::Tooltip).pivot(pivot).fixed_pos(at).show(ctx, |ui| {
-        egui::Frame::popup(ui.style()).show(ui, |ui| {
+        super::floral::paper(ui).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button(RichText::new(RECORD_NOW_LABEL).color(palette.error)).clicked() {
                     action = Some(RecAction::Record);

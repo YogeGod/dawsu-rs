@@ -101,6 +101,7 @@ pub(crate) fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
                 *tab = this;
             }
         }
+        super::floral::sprig(ui);
     });
 }
 
