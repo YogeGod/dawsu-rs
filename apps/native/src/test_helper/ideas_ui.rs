@@ -14,6 +14,7 @@
 
 use super::box_tool::BoxTool;
 use super::ideas_io::{ContextPicture, IdeaCmd, IdeaNews};
+use super::ideas_zoom::{ZOOM_PREFIX, Zoom};
 use super::picker;
 use super::recorder::{Deliver, Recorder, Shot};
 use super::tools::Tools;
@@ -76,6 +77,8 @@ pub(crate) struct IdeasView {
     pub(crate) thumbs: ThumbCache,
     /// Decoded thumbnails that wait for a pass to become textures.
     arrived: Vec<(String, Arc<ColorImage>)>,
+    /// The picture shown bigger (a thumbnail click).
+    pub(crate) zoom: Zoom,
 }
 
 impl IdeasView {
@@ -105,6 +108,7 @@ impl IdeasView {
             }
             IdeaNews::Context(Ok(picture)) => self.picture = Some(picture),
             IdeaNews::Thumb { key, image: Some(image) } => self.arrived.push((key, image)),
+            IdeaNews::Picture { key, image } => self.zoom.arrived(&key, image),
             // Not asked again: the key stays in the cache's asked set.
             IdeaNews::Thumb { image: None, .. } | IdeaNews::Note(_) => {}
         }
@@ -268,10 +272,13 @@ pub(crate) fn show(
         ui.label(RichText::new(NO_IDEAS).color(palette.muted));
         return;
     }
-    let IdeasView { list, thumbs, selected, confirm_queue, busy, reveal, .. } = view;
+    let IdeasView { list, thumbs, selected, confirm_queue, busy, reveal, zoom, .. } = view;
     for idea in list.iter() {
-        if row(ui, idea, thumbs, selected, confirm_queue, worker, palette) {
-            *reveal = true;
+        let (picked, zoom_in) = row(ui, idea, thumbs, selected, confirm_queue, worker, palette);
+        *reveal |= picked;
+        if let (true, Some(source)) = (zoom_in, &idea.thumb) {
+            zoom.open(idea.id.clone(), title(idea).to_owned());
+            send(worker, IdeaCmd::Picture { key: idea.id.clone(), path: source.path.clone() });
         }
         if selected.as_deref() == Some(idea.id.as_str()) {
             let asking = confirm_queue.is_some();
@@ -316,7 +323,12 @@ fn editor(ui: &mut egui::Ui, view: &mut IdeasView, worker: Option<&WorkerHandle>
     }
 }
 
-/// One idea: thumbnail, first line (click selects) and status. True when it was clicked.
+fn title(idea: &IdeaSummary) -> &str {
+    if idea.first_line.is_empty() { "(no text)" } else { idea.first_line.as_str() }
+}
+
+/// One idea: thumbnail (click shows it bigger), first line (click selects) and status.
+/// Returns (the line was clicked, the thumbnail was clicked).
 fn row(
     ui: &mut egui::Ui,
     idea: &IdeaSummary,
@@ -325,10 +337,17 @@ fn row(
     confirm: &mut Option<String>,
     worker: Option<&WorkerHandle>,
     palette: &Palette,
-) -> bool {
+) -> (bool, bool) {
     let mut clicked = false;
+    let mut zoom = false;
     ui.horizontal(|ui| {
-        let (rect, _) = ui.allocate_exact_size(vec2(THUMB_SIZE[0] as f32, THUMB_SIZE[1] as f32), egui::Sense::hover());
+        let sense = if idea.thumb.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
+        let (rect, response) = ui.allocate_exact_size(vec2(THUMB_SIZE[0] as f32, THUMB_SIZE[1] as f32), sense);
+        if idea.thumb.is_some() {
+            let label = format!("{ZOOM_PREFIX}{}", title(idea));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
+            zoom = response.on_hover_cursor(egui::CursorIcon::ZoomIn).on_hover_text("Show the picture bigger").clicked();
+        }
         ui.painter().rect_filled(rect, 4.0, palette.control);
         // Rows out of view touch no texture: the cache keeps the rows drawn last.
         match &idea.thumb {
@@ -351,8 +370,7 @@ fn row(
         }
         ui.vertical(|ui| {
             let is_selected = selected.as_deref() == Some(idea.id.as_str());
-            let text = if idea.first_line.is_empty() { "(no text)" } else { idea.first_line.as_str() };
-            if ui.add(egui::Button::selectable(is_selected, text).truncate()).clicked() {
+            if ui.add(egui::Button::selectable(is_selected, title(idea)).truncate()).clicked() {
                 *selected = Some(idea.id.clone());
                 *confirm = None;
                 clicked = true;
@@ -360,7 +378,7 @@ fn row(
             ui.label(RichText::new(idea.status.label()).small().color(palette.muted));
         });
     });
-    clicked
+    (clicked, zoom)
 }
 
 /// The selected idea's buttons. "Send to queue" asks for a confirm click first.

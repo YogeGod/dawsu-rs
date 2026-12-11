@@ -2,14 +2,15 @@
 //! is saved with its text and box picture, "Create HTML/PNG mockup" writes exactly one request,
 //! "Send to queue" writes nothing before the confirm click and then one `queue_request`, Claude's
 //! answers move the status and an id outside `ideas\` changes nothing, the thumbnail cache stays
-//! at 24 textures, and the panel keeps one height on every tab.
+//! at 24 textures, a thumbnail click shows the picture bigger, and the panel keeps one height
+//! on every tab.
 
 use super::DEFAULT_SIZE;
-use super::test_helper::{build_helper_harness, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::test_helper::{build_helper_harness, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
     BoxShot, BoxTool, CHAT_TAB, FakeFrames, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MESSAGE_LABEL, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL,
-    QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL, THUMB_CACHE_CAP, Tab, panel_area_id,
+    QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL, THUMB_CACHE_CAP, Tab, ZOOM_CLOSE_LABEL, ZOOM_PREFIX, panel_area_id, zoom_area_id,
 };
 use dawsu_test_helper::ideas::store::{self, Event, NewIdea, Stage, load_status};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
@@ -295,4 +296,57 @@ fn helper_drag_a_box_saves_its_picture_and_never_shoots_the_panel() {
     let element: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("element.json")).unwrap()).unwrap();
     assert_eq!(element["box_points"]["min"], serde_json::json!([60.0, 120.0]), "{element}");
     assert!(with_helper(&h, |p| p.panel.ideas.picture.is_none()), "the context goes with one idea only");
+}
+
+/// Clicks the idea's thumbnail and waits until its picture is shown bigger.
+fn zoom_in(h: &mut Harness<'_, Native>, text: &str) -> egui::Rect {
+    h.get_by_label(&format!("{ZOOM_PREFIX}{text}")).click();
+    step_until_helper(h, WAIT, "the bigger picture arrives", |p| p.panel.ideas.zoom.has_picture());
+    h.run_steps(2);
+    assert!(h.query_by_label(ZOOM_CLOSE_LABEL).is_some(), "the bigger picture has its Close button");
+    h.ctx.memory(|m| m.area_rect(zoom_area_id())).expect("the bigger picture is drawn")
+}
+
+fn zoomed(h: &Harness<'_, Native>) -> bool {
+    with_helper(h, |p| p.panel.ideas.zoom.is_open()) || h.query_by_label(ZOOM_CLOSE_LABEL).is_some()
+}
+
+#[test]
+fn helper_a_thumbnail_click_shows_the_picture_bigger_and_close_esc_or_a_click_outside_put_it_away() {
+    let scratch = Scratch::new("helper-ideas-zoom");
+    let root = scratch.path("data").join("test-helper");
+    let png = dawsu_test_helper::recording::encode_png(&[120u8; 640 * 360 * 4], 640, 360).unwrap();
+    idea_on_disk(&root, 1_796_965_020_000, "Wider meter", Some(png));
+    let (mut h, _) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    step_until_helper(&mut h, WAIT, "the idea is listed", |p| p.panel.ideas.list.len() == 1);
+    open_panel(&mut h);
+    open_tab(&mut h, IDEAS_TAB);
+    step_until_helper(&mut h, WAIT, "the thumbnail arrives", |p| p.panel.ideas.thumbs.len() == 1);
+    h.run_steps(2);
+
+    let big = zoom_in(&mut h, "Wider meter");
+    assert!(big.width() >= 640.0 && big.height() >= 360.0, "the picture is shown at its own size, not 160x90: {big:?}");
+    assert!(h.ctx.content_rect().contains_rect(big), "it stays inside the window: {big:?}");
+    h.get_by_label(ZOOM_CLOSE_LABEL).click();
+    h.run_steps(2);
+    assert!(!zoomed(&h), "Close puts it away");
+
+    zoom_in(&mut h, "Wider meter");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!zoomed(&h), "Esc puts it away");
+
+    let big = zoom_in(&mut h, "Wider meter");
+    click_at(&mut h, egui::pos2(big.left() / 2.0, big.top() / 2.0));
+    assert!(!zoomed(&h), "a click outside puts it away");
+
+    // The picture may cover the tab buttons, so the tab is changed in the state.
+    zoom_in(&mut h, "Wider meter");
+    with_helper(&h, |p| p.panel.tab = Tab::Chat);
+    h.run_steps(2);
+    assert!(!zoomed(&h), "leaving the tab puts it away");
+    with_helper(&h, |p| p.panel.tab = Tab::Ideas);
+    h.run_steps(2);
+    assert!(!zoomed(&h), "and it does not come back by itself");
 }

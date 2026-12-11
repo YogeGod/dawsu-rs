@@ -8,6 +8,7 @@ use super::checklist_ui::{self, ChecklistView, Tab};
 use super::floral;
 use super::ideas_io::IdeaNews;
 use super::ideas_ui::{self, IdeasView};
+use super::ideas_zoom;
 use super::layout::Layout;
 use super::mascot;
 use super::picker;
@@ -63,7 +64,7 @@ pub(crate) fn more_area_id() -> egui::Id {
 
 /// True for the helper's own areas (the pointer tools leave clicks there alone).
 pub(crate) fn is_helper_area(id: egui::Id) -> bool {
-    [mascot_area_id(), panel_area_id(), more_area_id(), bubble::area_id(), recorder_ui::record_area_id(), recorder_ui::collapsed_area_id()].contains(&id)
+    [mascot_area_id(), panel_area_id(), more_area_id(), bubble::area_id(), ideas_zoom::area_id(), recorder_ui::record_area_id(), recorder_ui::collapsed_area_id()].contains(&id)
 }
 
 /// The panel's state. Lives in the plugin; only the egui thread touches it.
@@ -203,6 +204,7 @@ impl Panel {
     /// Puts the bubble away (a recording starts: nothing of the helper may be in its pictures).
     pub(crate) fn hush(&mut self) {
         self.bubble = None;
+        self.ideas.zoom.close();
         self.say_due = None;
     }
 
@@ -323,6 +325,11 @@ impl Panel {
             action = self.show_panel(ctx, worker, tools, rec, mascot_rect, &palette);
         } else {
             self.more_open = false;
+        }
+        if self.open && self.tab == Tab::Ideas {
+            self.ideas.zoom.show(ctx, &palette);
+        } else {
+            self.ideas.zoom.close();
         }
         if let Some(event) = self.say_due.take() {
             self.start_line(event, now);

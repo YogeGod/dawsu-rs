@@ -25,6 +25,7 @@ mod clip;
 mod floral;
 mod ideas_io;
 mod ideas_ui;
+mod ideas_zoom;
 mod layout;
 mod mascot;
 mod panel;
@@ -334,6 +335,8 @@ pub(crate) use ideas_ui::{
     BoxShot, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL, QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL,
     THUMB_CACHE_CAP,
 };
+#[cfg(test)]
+pub(crate) use ideas_zoom::{ZOOM_CLOSE_LABEL, ZOOM_PREFIX, area_id as zoom_area_id};
 #[cfg(test)]
 pub(crate) use mascot::Reaction as MascotReaction;
 #[cfg(test)]
