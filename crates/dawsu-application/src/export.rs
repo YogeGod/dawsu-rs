@@ -3173,6 +3173,69 @@ mod tests {
         }
     }
 
+    /// Present behaviour, owner question open (review of 96d965f9, 2026-12-11): an older dawsu!'s
+    /// tiny per-role hitnormal beside a default copy.
+    /// - Copy written before: the hit is kept whole at its index, so the review no longer offers
+    ///   the copy to leave out.
+    /// - Copy left out before (not on disk): nothing is kept; the hit moves to a new index and the
+    ///   copy is offered again.
+    #[test]
+    fn a_kept_legacy_hit_keeps_its_written_default_copy() {
+        use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+        for written in [true, false] {
+            let scratch = Scratch::new(&format!("export-keep-legacy-copy-{written}"));
+            std::fs::write(
+                scratch.path("Source.osu"),
+                MAP.replace("DIFF", "Source").replace("EVENTS", "").replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,0,1:0:3:100:"),
+            )
+            .unwrap();
+            std::fs::write(scratch.path("Target.osu"), MAP.replace("DIFF", "Target").replace("EVENTS", "")).unwrap();
+            std::fs::write(scratch.path("normal-hitnormal3.wav"), dawsu_export::mixdown::encode_wav16(&[0.25; 4]).unwrap()).unwrap();
+            std::fs::write(scratch.path("soft-hitnormal4.wav"), dawsu_export::mixdown::encode_wav16(&[0.125; 4]).unwrap()).unwrap();
+            let source = scratch.path("Source.osu").canonicalize().unwrap();
+            let target = scratch.path("Target.osu").canonicalize().unwrap();
+            let mut app = opened(&source);
+            // Two hitnormals make a mix that mastering pads; the default soft clap is a copy.
+            for (set, sound, index) in [(SampleSet::Soft, Hitsound::Normal, 4), (SampleSet::Soft, Hitsound::Clap, 1)] {
+                let identity = SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
+                app.document.as_mut().unwrap().composer.add(1000.0, identity, 100, 1.0);
+            }
+            let options =
+                ExportOptions { targets: vec![target.clone()], copy: CopyOptions { leniency: 5.0, ..CopyOptions::default() }, ..ExportOptions::default() };
+            let names = |app: &Application| -> Vec<String> {
+                app.export_status().preview.unwrap().plan.mix_paths().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            };
+            let id = app.request_export_preview(options.clone()).unwrap();
+            wait_preview(&mut app);
+            let copy = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
+            app.choose_default_copy(Some(&copy), written);
+            let first = names(&app);
+            app.run_export(id).unwrap();
+            wait_main(&mut app);
+            assert_eq!(app.export_status().write_error, None);
+            assert_eq!(scratch.path(&copy).is_file(), written);
+            settle_folder_watch(&mut app);
+            let hitnormal = first.iter().find(|name| name.contains("hitnormal")).unwrap_or_else(|| panic!("{first:?}")).clone();
+            // An older dawsu! wrote the hitnormal unpadded, at the same index.
+            let mastered = dawsu_audio::decode(&scratch.path(&hitnormal)).unwrap().samples.to_vec();
+            assert!(mastered.len() >= 2 * 1200 && mastered[4..].iter().all(|sample| *sample == 0.0), "padded");
+            std::fs::write(scratch.path(&hitnormal), dawsu_export::mixdown::encode_wav16(&mastered[..4]).unwrap()).unwrap();
+            settle_folder_watch(&mut app);
+
+            app.request_export_preview(options).unwrap();
+            wait_preview(&mut app);
+            let preview = app.export_status().preview.unwrap();
+            if written {
+                assert!(preview.default_copies.is_empty() && preview.held_copies.is_empty(), "the kept copy is not offered");
+                assert!(names(&app).contains(&hitnormal) && names(&app).contains(&copy), "{:?}", names(&app));
+                assert!(preview.plan.mixes.iter().all(|mix| mix.is_reused()), "the hit is kept whole");
+            } else {
+                assert!(!names(&app).contains(&hitnormal), "a new index: {:?}", names(&app));
+                assert!(preview.default_copies.len() == 1 && preview.default_copies[0].file_name != copy, "offered again at a new index");
+            }
+        }
+    }
+
     /// A failed reviewed write that keeps one of its new mixes (a rollback that could not remove
     /// it) marks that file as published, so the folder watch does not take it in as an edit.
     #[test]

@@ -211,3 +211,69 @@ fn a_copy_keeps_an_earlier_tiny_per_role_mix_at_its_index() {
     assert_eq!(fs::read(mapset.join(merged)).unwrap(), old, "byte for byte");
     assert_eq!(dawsu_osu_format::list_folder(&mapset).unwrap(), folder, "no new file");
 }
+
+/// The per-role Copy fixture above: a mapset with a circle at 1000 ms whose hitnormal, soft
+/// hitnormal and soft clap (custom index `clap`) Copy merges per role into the target.
+fn per_role_copy_source(mapset: &Path, clap: u32) -> crate::output::Source {
+    let source_path = mapset.join("source.osu");
+    let mut document = Document::read(&source_path).unwrap();
+    for (set, sound, index) in [(SampleSet::Soft, Hitsound::Normal, 3), (SampleSet::Soft, Hitsound::Clap, clap)] {
+        document.composer.add(1000.0, SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: dawsu_foundation::CustomIndex::new(index) }, 100, 1.0);
+    }
+    crate::output::Source::from_document(&document)
+}
+
+fn per_role_copy_mapset(scratch: &Scratch) -> (PathBuf, PathBuf) {
+    let mapset = scratch.path("mapset");
+    fs::create_dir(&mapset).unwrap();
+    let target = mapset.join("target.osu");
+    fs::write(mapset.join("source.osu"), format!("{HEADER}256,192,1000,1,0,1:0:2:100:\n")).unwrap();
+    fs::write(&target, format!("{HEADER}100,100,1000,1,0,0:0:0:0:\n")).unwrap();
+    for (name, level) in [("normal-hitnormal2.wav", 0.25), ("soft-hitnormal3.wav", 0.125), ("soft-hitclap4.wav", 0.5), ("soft-hitclap5.wav", 0.375)] {
+        fs::write(mapset.join(name), encode_wav16(&[level; 2]).unwrap()).unwrap();
+    }
+    (mapset, target)
+}
+
+/// A hit that changed is never kept by the keep rule: after an older dawsu!'s tiny per-role
+/// files are on disk, a Copy with another clap sound re-makes the moment at a new index and
+/// leaves the earlier files as they are.
+#[test]
+fn a_copy_re_makes_a_per_role_mix_whose_sound_changed() {
+    let scratch = Scratch::new("mix-keep-copy-roles-edited");
+    let (mapset, target) = per_role_copy_mapset(&scratch);
+    let backups = scratch.path("backups");
+    let copy =
+        |clap: u32| crate::output::copy(&per_role_copy_source(&mapset, clap), std::slice::from_ref(&target), &CopyOptions::default(), &|| false).unwrap();
+
+    let plan = copy(4);
+    let first = names(&plan);
+    plan.apply(&backups, &|| false).unwrap();
+    let merged = first.iter().find(|name| name.contains("hitnormal")).unwrap_or_else(|| panic!("a merged hitnormal: {first:?}")).clone();
+    let old = earlier(&unpadded(&mapset.join(&merged), 1));
+    fs::write(mapset.join(&merged), &old).unwrap();
+
+    let changed = copy(5);
+    assert!(!names(&changed).contains(&merged), "{:?}", names(&changed));
+    assert!(changed.mixes.iter().all(|mix| !mix.is_reused()), "re-made");
+    assert_eq!(fs::read(mapset.join(&merged)).unwrap(), old, "the earlier file is not touched by the plan");
+}
+
+/// Present behaviour, owner question open (review of 96d965f9, 2026-12-11): a repeat Copy of a
+/// per-role moment whose files this dawsu! wrote (mastered, so mastering changes nothing) does
+/// not find them at the circle's index, and moves the moment to a new custom index.
+#[test]
+fn a_repeat_copy_moves_a_mastered_per_role_mix_to_a_new_index() {
+    let scratch = Scratch::new("mix-keep-copy-roles-repeat");
+    let (mapset, target) = per_role_copy_mapset(&scratch);
+    let backups = scratch.path("backups");
+    let copy = || crate::output::copy(&per_role_copy_source(&mapset, 4), std::slice::from_ref(&target), &CopyOptions::default(), &|| false).unwrap();
+
+    let plan = copy();
+    let first = names(&plan);
+    plan.apply(&backups, &|| false).unwrap();
+
+    let repeat = copy();
+    assert_ne!(names(&repeat), first, "a new custom index");
+    assert!(repeat.mixes.iter().all(|mix| !mix.is_reused()), "the written files are not reused");
+}
