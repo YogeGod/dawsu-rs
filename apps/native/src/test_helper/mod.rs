@@ -102,6 +102,7 @@ impl Helper {
                     }
                     worker::FromWorker::BugSaved { result: Ok((id, dir)) } => {
                         self.recorder.saved();
+                        self.panel.cheer();
                         self.panel.note(format!("Bug {id} saved in {dir}."));
                     }
                     // The recording stays for another try or Discard.

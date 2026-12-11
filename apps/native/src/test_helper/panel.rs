@@ -65,6 +65,11 @@ pub(crate) struct Panel {
     pub(crate) touch: mascot::Touch,
     /// Until when (egui time) the mascot asks for its own frames after the owner's last input.
     awake_until: f64,
+    /// The mascot's swing while dragged (radians), eased toward the drag speed and back to 0.
+    drag_lean: f32,
+    /// When the last bug was saved (egui time), for the cheer.
+    pub(crate) cheer_from: Option<f64>,
+    cheer_due: bool,
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
     pub(crate) checklist: ChecklistView,
@@ -113,6 +118,28 @@ impl Panel {
         self.trim();
     }
 
+    /// A bug was saved: the mascot cheers on the next frame.
+    pub(crate) fn cheer(&mut self) {
+        self.cheer_due = true;
+    }
+
+    /// True while the owner's last message waits for Claude's reply (helper notes do not count).
+    pub(crate) fn thinking(&self) -> bool {
+        self.lines.iter().rev().find(|l| l.author != Author::Helper).is_some_and(|l| l.author == Author::You && !l.earlier)
+    }
+
+    /// How the mascot should move this frame: picking beats thinking beats idle.
+    fn mood(&self, ctx: &egui::Context, tools: &Tools, mascot_rect: egui::Rect) -> mascot::Mood {
+        if tools.pick_armed {
+            let toward = ctx.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| ((p.x - mascot_rect.center().x) / 300.0).clamp(-1.0, 1.0));
+            mascot::Mood::Picking { toward }
+        } else if self.thinking() {
+            mascot::Mood::Thinking
+        } else {
+            mascot::Mood::Idle
+        }
+    }
+
     fn trim(&mut self) {
         while self.lines.len() > HISTORY_KEEP {
             self.lines.pop_front();
@@ -134,21 +161,36 @@ impl Panel {
         if std::mem::take(&mut self.reply_arrived) {
             self.bounce_from = Some(now);
         }
+        if std::mem::take(&mut self.cheer_due) {
+            self.cheer_from = Some(now);
+        }
         let palette = theme::palette();
         let screen = ctx.content_rect();
         let mascot_rect = self.mascot_rect(screen);
+        let mood = self.mood(ctx, tools, mascot_rect);
         egui::Area::new(mascot_area_id()).order(Order::Tooltip).fixed_pos(mascot_rect.min).show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(mascot_rect.size(), egui::Sense::click_and_drag());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MASCOT_LABEL));
+            let mut swing = 0.0;
             if response.dragged() {
                 self.mascot_at = Some(mascot_rect.min + response.drag_delta());
+                swing = (response.drag_delta().x * 0.03).clamp(-mascot::MAX_SWING, mascot::MAX_SWING);
             } else if response.clicked() {
                 self.open = !self.open;
                 self.focus_draft = self.open;
                 self.touch.click_from = Some(now);
             }
+            // Ease toward the drag speed; after the drop it swings back to rest.
+            self.drag_lean += (swing - self.drag_lean) * 0.25;
+            if self.drag_lean.abs() < 0.002 {
+                self.drag_lean = 0.0;
+            }
             self.touch.hover(now, response.hovered());
-            mascot::paint(ui.painter(), rect, &palette, mascot::pose(now, self.bounce_from).touched(now, &self.touch));
+            let pose = mascot::pose_in(now, self.bounce_from, mood).touched(now, &self.touch).dangled(self.drag_lean).cheered(now, self.cheer_from);
+            mascot::paint(ui.painter(), rect, &palette, pose);
+            if mood == mascot::Mood::Thinking {
+                mascot::paint_thinking(ui.painter(), rect, now);
+            }
         });
         let mut action = None;
         if self.open {
@@ -162,9 +204,9 @@ impl Panel {
         if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
             self.awake_until = now + mascot::AWAKE_SECS;
         }
-        if self.touch.moving(now) {
+        if self.touch.moving(now) || mascot::running(self.cheer_from, now, mascot::CHEER_SECS) || self.drag_lean != 0.0 {
             ctx.request_repaint();
-        } else if self.open || now < self.awake_until || self.bounce_from.is_some_and(|t| (0.0..mascot::BOUNCE_SECS).contains(&(now - t))) {
+        } else if self.open || now < self.awake_until || mood == mascot::Mood::Thinking || mascot::running(self.bounce_from, now, mascot::BOUNCE_SECS) {
             ctx.request_repaint_after(mascot::next_repaint(now, self.bounce_from));
         }
         action
