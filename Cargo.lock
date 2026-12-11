@@ -1336,7 +1336,7 @@ dependencies = [
 
 [[package]]
 name = "dawsu-test-helper"
-version = "2.0.0-beta.2"
+version = "2.0.0-beta.3"
 dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
