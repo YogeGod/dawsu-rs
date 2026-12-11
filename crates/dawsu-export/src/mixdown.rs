@@ -252,7 +252,8 @@ pub fn render_role_merge(
         scales = headrooms(&kinds);
     }
     let together = scales.iter().copied().fold(1.0_f32, f32::min);
-    let volume = if make_up { ((loudest as f32 / together).round() as i32).clamp(loudest, 100) } else { loudest };
+    // A `.osu` sound volume over 100 (osu! reads it as written) is never lowered and cannot rise.
+    let volume = if make_up { ((loudest as f32 / together).round() as i32).clamp(loudest, loudest.max(100)) } else { loudest };
     let mut rendered = RenderedRoleMerge { volume, files: Vec::with_capacity(merge.files.len()), notes: Vec::new(), skin_slots: BTreeSet::new() };
     for (orig_idx, (file, kind)) in merge.files.iter().zip(kinds).enumerate() {
         let (output, notes) = match kind {
@@ -321,7 +322,7 @@ pub fn render_role_merge_unmastered(
         let file_peak = samples.iter().fold(0.0_f32, |p, s| p.max(s.abs())) * file.layers.len() as f32;
         peak = peak.max(file_peak);
     }
-    let volume = if peak > 1.0 { ((loudest as f32 * peak - 1e-3).ceil() as i32).clamp(loudest, 100) } else { loudest };
+    let volume = if peak > 1.0 { ((loudest as f32 * peak - 1e-3).ceil() as i32).clamp(loudest, loudest.max(100)) } else { loudest };
     let mut files = Vec::with_capacity(merge.files.len());
     let mut skin_slots = BTreeSet::new();
     for (orig_idx, file) in merge.files.iter().enumerate() {

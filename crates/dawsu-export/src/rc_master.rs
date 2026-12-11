@@ -259,6 +259,40 @@ mod tests {
         assert!(frames as f64 >= MIN_DURATION_MS * 48.0, "{frames}");
     }
 
+    /// Mono 44.1 kHz sources of odd length, one with NaN: mixed to 48 kHz stereo, mastered whole
+    /// frames, cleaned, trimmed and padded like any other file.
+    #[test]
+    fn mono_44k_odd_length_and_nan_sources_master_cleanly() {
+        let mono = |silence: usize, frames: usize, level: f32| -> Vec<f32> {
+            let mut pcm = vec![0.0; silence];
+            pcm.extend((0..frames).map(|i| level * (2.0 * std::f32::consts::PI * i as f32 / 44.1).sin()));
+            pcm
+        };
+        let mono_cue = |samples: Vec<f32>| ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: Arc::new(AudioClip { samples, channels: 1, sample_rate: 44_100 }),
+            gain: 1.0,
+            strip_id: 0,
+        };
+        let mut broken = mono(441, 221, 0.9);
+        broken[500] = f32::NAN;
+        broken.push(f32::INFINITY);
+        let pcm = mix_unclamped(vec![mono_cue(mono(441, 1101, 0.9)), mono_cue(broken)], &|| false).unwrap();
+        let scale = headroom(&pcm, WAV_CEILING);
+        assert!(scale < 1.0, "two 0.9 layers are turned down: {scale}");
+        let finished = finish(pcm, scale);
+        assert!(!finished.silent);
+        assert!(finished.pcm.iter().all(|s| s.is_finite()));
+        assert_eq!(finished.pcm.len() % MIX_CHANNELS, 0);
+        assert!((finished.notes.trimmed_ms - 9.5).abs() < 0.1, "{:?}", finished.notes);
+        assert!(finished.pcm.len() / MIX_CHANNELS >= frames_for_ms(MIN_DURATION_MS));
+        let wav = encode(&finished, MixFormat::Wav16).unwrap().1;
+        assert!(decoded_peak(&wav, "wav") <= WAV_CEILING + 1.0e-4);
+        // An odd sample count (half a frame) is cut to whole frames before anything else.
+        assert_eq!(finish(burst(0, 1200, 0.5).into_iter().chain([0.5]).collect(), 1.0).pcm.len() % MIX_CHANNELS, 0);
+    }
+
     #[test]
     fn a_blank_file_is_recognised_on_disk() {
         let scratch = dawsu_test_support::Scratch::new("rc-master-blank");

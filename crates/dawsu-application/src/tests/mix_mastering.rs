@@ -52,6 +52,25 @@ fn wait_save(app: &mut Application) {
     assert!(app.error.is_none(), "{:?}", app.error);
 }
 
+/// A hit sample volume over 100 in the `.osu` (osu! reads it, dawsu! keeps it) on a mix that is
+/// turned down: Save makes the mix and plays it at 100 instead of stopping.
+#[test]
+fn a_mix_at_a_volume_over_100_saves() {
+    let scratch = Scratch::new("mix-volume-over-100");
+    let path = scratch.path("a.osu");
+    std::fs::write(&path, b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,70,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:150:\n").unwrap();
+    std::fs::write(scratch.path("normal-hitnormal3.wav"), sound(0, 4800, 0.9)).unwrap();
+    std::fs::write(scratch.path("soft-hitnormal3.wav"), sound(0, 4800, 0.9)).unwrap();
+    let mut app = Application::headless();
+    app.project_root = Some(scratch.path("sessions"));
+    open(&mut app, path);
+    let volume = app.document.as_ref().unwrap().composer.hitsounds().moments()[0].volume();
+    let layers = [(hitnormal(SampleSet::Normal), volume), (hitnormal(SampleSet::Soft), volume)];
+    app.document.as_mut().unwrap().composer.apply("Hits", |hits| hits.set_moment_state(dawsu_hitsounding::MomentId(0), volume, layers.iter().cloned()));
+    app.save_with_backups(scratch.path("backups"));
+    wait_save(&mut app);
+}
+
 /// A Save that wrote the 44-byte blank reopens without a decode warning for it, and a second
 /// Save keeps the blank and the `.osu` as they are.
 #[test]
