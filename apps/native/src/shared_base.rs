@@ -857,4 +857,33 @@ mod tests {
         assert_ne!(std::fs::read(&target).unwrap(), target_before);
         assert!(harness.query_by_label("Shared Base").is_some(), "toast fallback must appear when modal closed mid-apply");
     }
+
+    /// Build 3 finding 86 (T10): the difficulty tab and this window give one matched count for one
+    /// map and one leniency.
+    #[test]
+    fn kittest_the_tab_and_the_window_count_the_same_matches() {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
+        use std::time::Duration;
+        let scratch = dawsu_test_support::Scratch::new("kittest-shared-base-matched-agree");
+        let (source, target) = copy_synthetic_multi_diff(&scratch);
+        // Hard's first object sits 3 ms after the Base moment: matched at 5 ms, not at 1 ms.
+        let moved = std::fs::read_to_string(&target).unwrap().replace("128,192,1000,", "128,192,1003,");
+        std::fs::write(&target, moved).unwrap();
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source);
+        harness.state_mut().app.shared_base_capture_current().expect("capture the Base");
+        harness.state_mut().app.shared_base_set_enabled(true).expect("use the Base");
+        harness.state_mut().shared_base.show_window();
+        harness.state_mut().shared_base.leniency = "1".into();
+        let hard = |n: &crate::Native| -> (Option<usize>, Option<usize>) {
+            let window = n.shared_base.cached_projections.iter().find(|t| t.version == "Hard" && !t.loading).map(|t| t.matched);
+            let tab = n.strip_matched.iter().find(|(p, _)| crate::strip::label(p) == "Hard").map(|(_, &c)| c);
+            (window, tab)
+        };
+        step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_shared_base_scanning() && hard(n).0.is_some() && hard(n).1.is_some());
+        harness.run_steps(3);
+        let (window, tab) = hard(harness.state());
+        assert_eq!(window, Some(3), "the window counts Hard's matches at 1 ms");
+        assert_eq!(tab, window, "the Hard tab and the Shared Base window give the same matched count");
+    }
 }

@@ -643,4 +643,47 @@ mod tests {
         let _ = step(&mut app, click(center_of("Side Panel")));
         assert_eq!(app.preferences().show_browser, !before_rz, "Right Zone button must toggle show_browser");
     }
+
+    /// Build 3 findings 57/11 (T7) and 9 (T8), in the real window.
+    mod chrome_journey {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        use dawsu_application::WorkspacePreset;
+        use dawsu_test_support::Scratch;
+        use eframe::egui::{self, accesskit::Role};
+        use egui_kittest::kittest::Queryable;
+
+        #[test]
+        fn the_workspace_toggle_shows_in_both_modes_and_goes_back_to_focus() {
+            let scratch = Scratch::new("kittest-workspace-toggle");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().app.set_workspace_preset(WorkspacePreset::Focus);
+            open_copied_map(&mut harness, source);
+            assert!(harness.query_by_role_and_label(Role::Button, "Focus").is_some(), "Focus mode shows the Focus side of the toggle");
+            harness.get_by_role_and_label(Role::Button, "Studio").click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio);
+            assert!(harness.query_by_role_and_label(Role::Button, "Studio").is_some(), "Studio mode still shows the toggle");
+            harness.get_by_role_and_label(Role::Button, "Focus").click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Focus, "the toggle goes back to Focus");
+        }
+
+        #[test]
+        fn space_plays_after_a_button_click_and_does_not_press_the_button_again() {
+            let scratch = Scratch::new("kittest-space-after-click");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
+            harness.get_by_label("Compact toolbar").click();
+            harness.run_steps(2);
+            let compact = harness.state().app.preferences().compact_toolbar;
+            assert!(harness.ctx.memory(|m| m.focused().is_some()), "the click leaves the button focused");
+            harness.key_press(egui::Key::Space);
+            harness.run_steps(2);
+            assert!(harness.state().app.is_playing(), "Space plays");
+            assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button again");
+        }
+    }
 }

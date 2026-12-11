@@ -847,6 +847,8 @@ mod review_tests {
             harness.state_mut().app.copy_hitsounds(vec![target], CopyOptions { leniency: 5.0, ..CopyOptions::default() });
             step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_some());
             harness.run_steps(3);
+            // Build 3 finding 90: the review names the copy's source and target, not only the open map.
+            assert!(harness.query_by_label("Copy from Hitsounds to Hard").is_some(), "the review header names the target difficulty");
             let name = harness.state().app.output_default_copies().0[0].file_name.clone();
             assert!(harness.state().app.output_default_copies().1.is_empty(), "Leave it out by default");
 
