@@ -100,7 +100,7 @@ fn helper_pick_names_the_button_and_never_clicks_it() {
     let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.event));
     assert_eq!(said, Some(helper::QuipEvent::Picked), "the mascot says a line about the pick");
     step_until_helper(&mut h, WAIT, "the pick is outlined", |p| p.tools.shown.is_some());
-    assert!(h.query_by_label("Pointing at: Button \"Count\"").is_some());
+    assert!(h.query_by_label("Pointing at: \"Count\"").is_some(), "the label without the raw role (finding 46)");
     // The pick goes out as `element_picked` and with the next chat message.
     let deadline = std::time::Instant::now() + WAIT;
     while outbox_files(&root, "element_picked").is_empty() {
