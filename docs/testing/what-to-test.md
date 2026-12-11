@@ -61,4 +61,4 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 ## Version
 
-- Open File, then Preferences…, then Updates — it shows dawsu! v2.0.0-beta.3.
+- Open File, then Preferences…, then Updates — it shows the version of this test build.
