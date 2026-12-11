@@ -140,6 +140,8 @@ pub struct FilterOutcome {
     pub groups: Vec<GroupSummary>,
     pub open_group: Option<String>,
     pub skipped: Vec<String>,
+    /// A map stats filter leaves out 0, but the index has no stats (no osu!.db: the folder scan stores 0).
+    pub needs_osu_db: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -214,6 +216,20 @@ fn now_ms() -> i64 {
 /// Native star rating of a difficulty (lazer filters and sorts converts by it too).
 pub fn native_stars(mode: u8, stats: &DiffStats) -> f64 {
     stats.stars[usize::from(mode.min(3))]
+}
+
+/// True when a stats filter (stars, AR, HP, CS, OD, length, BPM, or the stars slider) leaves out
+/// 0, the only value a folder-scan index (no osu!.db) stores.
+fn stats_filter_excludes_zero(c: &Criteria, opts: &SongsFilterOptions) -> bool {
+    fn excludes<T: PartialOrd + Copy + Default>(r: &Range<T>) -> bool {
+        r.has_filter() && !r.is_in_range(T::default())
+    }
+    excludes(&c.stars)
+        || [&c.ar, &c.hp, &c.cs, &c.od].into_iter().any(excludes)
+        || excludes(&c.length)
+        || excludes(&c.bpm)
+        || opts.stars_min.is_some_and(|min| min > 0.0)
+        || opts.stars_max.is_some_and(|max| max < 0.0)
 }
 
 fn floor2(v: f64) -> f64 {
@@ -615,12 +631,14 @@ impl SongsIndex {
         };
         let open_cards: &[Card] = open.map_or(&[], |i| &buckets[i].1);
         let matches = open_cards.iter().take(limit).map(|card| self.card_entry(card)).collect();
+        let needs_osu_db = self.source_kind != crate::songs_index::SOURCE_OSU_DB && stats_filter_excludes_zero(&criteria, opts);
         FilterOutcome {
             matches,
             matching: open_cards.len(),
             groups,
             open_group: if grouped { open.map(|i| buckets[i].0.title.clone()) } else { None },
             skipped: criteria.skipped,
+            needs_osu_db,
         }
     }
 
@@ -732,6 +750,26 @@ mod filter_tests {
 
     fn opts() -> SongsFilterOptions {
         SongsFilterOptions::default()
+    }
+
+    /// Finding 1: without osu!.db the folder scan stores BPM and stars as 0, so a BPM or stars
+    /// filter showed an empty list with no reason.
+    #[test]
+    fn bpm_and_stars_filters_say_they_need_osu_db_when_the_index_has_no_stats() {
+        let mut idx = fixture();
+        assert!(!run(&idx, "bpm>200", &opts()).needs_osu_db, "an osu!.db index has stats");
+        idx.source_kind = crate::songs_index::SOURCE_FOLDER_SCAN;
+        assert!(run(&idx, "bpm>200", &opts()).needs_osu_db);
+        assert!(run(&idx, "stars>5", &opts()).needs_osu_db);
+        assert!(run(&idx, "", &SongsFilterOptions { stars_min: Some(4.5), ..opts() }).needs_osu_db);
+        assert!(!run(&idx, "camellia", &opts()).needs_osu_db, "a text search needs no stats");
+        for q in ["ar>9", "hp>=5", "cs=4", "od>8", "length>60"] {
+            assert!(run(&idx, q, &opts()).needs_osu_db, "{q}");
+        }
+        // A range that keeps 0 matches folder-scan maps: an empty list then is a text miss.
+        let slider_max = SongsFilterOptions { stars_max: Some(6.0), ..opts() };
+        assert!(!run(&idx, "zzz", &slider_max).needs_osu_db, "slider max keeps 0 stars");
+        assert!(!run(&idx, "bpm<200 zzz", &opts()).needs_osu_db, "bpm<200 keeps 0 BPM");
     }
 
     #[test]

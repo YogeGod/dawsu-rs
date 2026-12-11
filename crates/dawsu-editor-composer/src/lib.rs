@@ -15,10 +15,12 @@ mod colors;
 pub mod default_mode;
 mod lane_edit;
 mod paint;
+mod paste;
 mod sound_sets;
 mod workflows;
 pub use batch::{BatchCounts, BatchHit, BatchOptions, BatchPlan, BatchRefusal, BatchReport, BatchRow, Lands, Policy};
 pub use paint::MAX_PAINT_STROKE_STEPS;
+pub use paste::PasteReport;
 pub use sound_sets::{MOMENT_HITNORMAL, SetHitnormal};
 pub use workflows::{RangeOperation, VolumeScope};
 
@@ -51,6 +53,9 @@ pub struct Composer {
     pub preview: ToolPreview,
     clipboard: Clipboard<(SampleIdentity, i32, Option<String>)>,
     move_stroke: Option<MoveStroke>,
+    /// Lanes an edit added only to give its new hits a row; undo drops them again while they
+    /// have no hits, redo brings them back (see `paste.rs`).
+    edit_lanes: Vec<SampleIdentity>,
 }
 
 type MoveStroke = (Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
@@ -103,6 +108,7 @@ impl Composer {
             preview: ToolPreview::None,
             clipboard: Clipboard::new(),
             move_stroke: None,
+            edit_lanes: Vec::new(),
         }
     }
     pub fn hitsounds(&self) -> &Hitsounds {
@@ -124,11 +130,13 @@ impl Composer {
     pub fn undo(&mut self) {
         self.move_stroke = None;
         self.history.undo();
+        self.sync_edit_lanes();
         self.prune_selection();
     }
     pub fn redo(&mut self) {
         self.move_stroke = None;
         self.history.redo();
+        self.sync_edit_lanes();
         self.prune_selection();
     }
     pub fn apply(&mut self, label: &str, edit: impl FnOnce(&mut Hitsounds)) {
@@ -214,14 +222,12 @@ impl Composer {
             for (key, _, _, _) in &values {
                 h.remove_hit(MomentId(key.moment), &key.lane);
             }
-            for (key, time, volume, color) in values {
-                let lane = destination.clone().unwrap_or(key.lane);
-                let moment = destination_at(h, time, volume, tolerance);
-                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), volume) } else { volume };
-                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    moved.push(HitKey { moment: moment.0, lane: placed });
-                }
-            }
+            let items: Vec<_> = values
+                .into_iter()
+                .map(|(key, time, volume, color)| (destination_at(h, time, volume, tolerance), destination.clone().unwrap_or(key.lane), volume, color))
+                .collect();
+            let placed = default_mode::put_back(h, &items, default_mode);
+            moved.extend(items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })));
         });
         if let Some(lane) = destination
             && !self.lanes.contains(&lane)
@@ -303,6 +309,7 @@ impl Composer {
             for (k, _, _, _) in &snapshot_values {
                 h.remove_hit(MomentId(k.moment), &k.lane);
             }
+            let mut items = Vec::with_capacity(snapshot_values.len());
             for (k, t, v, color) in snapshot_values {
                 let lane = if let Some(vis) = valid_vis.as_deref()
                     && let Some(old_vis) = vis.iter().position(|&r| lanes[r] == k.lane)
@@ -322,12 +329,10 @@ impl Composer {
                     }
                     lanes[row as usize].clone()
                 };
-                let moment = destination_at(h, (t + applied_delta).max(0.0), v, 5.0);
-                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), v) } else { v };
-                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    new.push(HitKey { moment: moment.0, lane: placed });
-                }
+                items.push((destination_at(h, (t + applied_delta).max(0.0), v, 5.0), lane, v, color));
             }
+            let placed = default_mode::put_back(h, &items, default_mode);
+            new.extend(items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })));
             Ok::<_, Infallible>(())
         });
         if rows != 0 {
@@ -673,6 +678,7 @@ impl Composer {
             return false;
         }
         let default_mode = self.default_hitsound_mode;
+        let mut placed_lanes = Vec::new();
         self.apply("Toggle addition", |hits| {
             for (id, lane) in &removals {
                 hits.remove_hit(*id, lane);
@@ -686,9 +692,11 @@ impl Composer {
                 } else {
                     lane.clone()
                 };
-                let _ = default_mode::place_hit(hits, *id, target_lane, *vol, None, default_mode);
+                placed_lanes.extend(default_mode::place_hit(hits, *id, target_lane, *vol, None, default_mode));
             }
         });
+        // The addition shares the hit's custom index (osu! rule), so its lane may be new: give it a row.
+        self.add_edit_lanes(placed_lanes);
         if !removals.is_empty() {
             let kept: Vec<HitKey> =
                 self.selected.items().iter().filter(|key| !removals.iter().any(|(id, lane)| id.0 == key.moment && lane == &key.lane)).cloned().collect();
@@ -762,38 +770,6 @@ impl Composer {
                 .flat_map(|(i, m)| m.hits().map(move |lane| HitKey { moment: i, lane: lane.clone() }))
                 .collect::<Vec<_>>(),
         );
-    }
-    pub fn copy(&mut self) {
-        let items: Vec<_> = self
-            .selected_keys_in_order()
-            .into_iter()
-            .map(|k| {
-                let m = &self.hitsounds().moments()[k.moment];
-                (m.time(), (k.lane.clone(), m.hit_volume(&k.lane), m.hit_color(&k.lane).map(str::to_owned)))
-            })
-            .collect();
-        self.clipboard.copy(items);
-    }
-    pub fn paste(&mut self, at: f64) {
-        if self.clipboard.is_empty() {
-            return;
-        }
-        let default_mode = self.default_hitsound_mode;
-        let clipboard = self.clipboard.paste_at(SongTime::from_ms(at));
-        let mut added = Vec::new();
-        self.apply("Paste hits", |h| {
-            for (time, (lane, v, color)) in clipboard {
-                let moment = destination_at(h, time.ms(), v, 5.0);
-                let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), v) } else { v };
-                if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    added.push(HitKey { moment: moment.0, lane: placed });
-                }
-            }
-        });
-        self.selected.replace(added);
-        if default_mode {
-            self.prune_selection();
-        }
     }
 }
 
@@ -1048,6 +1024,80 @@ mod tests {
 
     fn lane_clap() -> SampleIdentity {
         SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }
+    }
+
+    /// T3 (build 3 findings 14, 64): paste onto a lane-time that already has a hit keeps that hit,
+    /// says so, and selects only the hits that exist.
+    #[test]
+    fn paste_onto_an_existing_hit_keeps_it_and_reports_the_skip() {
+        let mut composer = empty_composer();
+        let clap = lane_clap();
+        composer.add(1000.0, clap.clone(), 80, 5.0);
+        composer.add(1500.0, clap.clone(), 40, 5.0);
+        composer.select_all();
+        composer.copy();
+
+        let report = composer.paste(1500.0);
+
+        assert_eq!(report, PasteReport { added: 1, skipped: 1 });
+        let at = |ms: f64| composer.hitsounds().moments().iter().position(|m| (m.time().ms() - ms).abs() < 1.0);
+        let kept = at(1500.0).unwrap();
+        assert_eq!(composer.hitsounds().moments()[kept].hit_volume(&clap), 40, "the existing hit keeps its volume");
+        let new = at(2000.0).expect("the second hit lands at 2000 ms");
+        assert_eq!(composer.selected_keys_in_order(), vec![HitKey { moment: new, lane: clap.clone() }], "only the pasted hit is selected");
+    }
+
+    /// T3 in default mode: the existing hit keeps its color and volume (no smart-swap over it).
+    #[test]
+    fn default_mode_paste_onto_an_existing_hit_keeps_its_color_and_volume() {
+        let mut composer = empty_composer();
+        composer.default_hitsound_mode = true;
+        let clap = lane_clap();
+        composer.add(1000.0, clap.clone(), 80, 5.0);
+        composer.add(1500.0, clap.clone(), 40, 5.0);
+        let at = |c: &Composer, ms: f64| c.hitsounds().moments().iter().position(|m| (m.time().ms() - ms).abs() < 1.0).unwrap();
+        let (first, kept) = (at(&composer, 1000.0), at(&composer, 1500.0));
+        composer.apply("colors", |h| {
+            h.set_hit_color(dawsu_hitsounding::MomentId(first), &clap, Some("#FF0000"));
+            h.set_hit_color(dawsu_hitsounding::MomentId(kept), &clap, Some("#00FF00"));
+        });
+        let kept_color = composer.hitsounds().moments()[kept].hit_color(&clap).map(str::to_owned);
+        assert!(kept_color.is_some(), "the fixture hit has a color");
+        let kept_volume = composer.hitsounds().moments()[kept].hit_volume(&clap);
+        composer.selected.replace([HitKey { moment: first, lane: clap.clone() }]);
+        composer.copy();
+
+        let report = composer.paste(1500.0);
+
+        assert_eq!(report, PasteReport { added: 0, skipped: 1 });
+        let kept = at(&composer, 1500.0);
+        assert_eq!(composer.hitsounds().moments()[kept].hit_color(&clap).map(str::to_owned), kept_color, "the existing hit keeps its color");
+        assert_eq!(composer.hitsounds().moments()[kept].hit_volume(&clap), kept_volume, "the existing hit keeps its volume");
+        assert!(composer.selected_keys_in_order().is_empty(), "nothing new was placed, so nothing is selected");
+    }
+
+    #[test]
+    fn paste_of_an_empty_clipboard_reports_nothing() {
+        let mut composer = empty_composer();
+        assert_eq!(composer.paste(1000.0), PasteReport::default());
+    }
+
+    /// T4 (build 3 finding 40): the whistle shares the hit's custom index, and its lane gets a row.
+    #[test]
+    fn a_whistle_on_an_index_2_hit_adds_its_lane_row() {
+        let mut composer = empty_composer();
+        let normal2 = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(2) };
+        let whistle2 = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(2) };
+        composer.add(1000.0, normal2, 80, 5.0);
+        assert!(composer.toggle_selection_addition(Hitsound::Whistle));
+        assert!(composer.hitsounds().moments()[0].has_hit(&whistle2));
+        assert!(composer.lanes.contains(&whistle2), "the new lane has a composer row");
+        let rows = composer.lanes.len();
+        composer.undo();
+        assert_eq!(composer.lanes.len(), rows - 1, "undo leaves no empty lane row behind");
+        assert!(!composer.lanes.contains(&whistle2));
+        composer.redo();
+        assert!(composer.lanes.contains(&whistle2), "redo shows the lane row again");
     }
 
     #[test]

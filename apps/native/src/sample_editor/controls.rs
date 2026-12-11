@@ -5,6 +5,9 @@ use dawsu_application::Application;
 use dawsu_application::sample_editor::{FadeCurve, NormalizeMode, SampleEditRecipe, SampleEditorSnapshot};
 use eframe::egui::{self, RichText};
 
+/// Shown next to "Remove leading silence" when the trim removed nothing.
+pub(crate) const NOTHING_TO_TRIM: &str = "Nothing to trim: the sound starts within 0.5 ms";
+
 pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
     let p = crate::theme::palette();
     let dur_ms = snap.source_duration_ms.max(1.0) as f32;
@@ -31,9 +34,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             }
             track_drag(&end_resp, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-            if ui.checkbox(&mut recipe.remove_leading_silence, "Remove leading silence (-60 dB)").changed() {
-                immediate_commit = true;
-            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.checkbox(&mut recipe.remove_leading_silence, "Remove leading silence (-60 dB)").changed() {
+                    immediate_commit = true;
+                }
+                if snap.leading_silence_trims_nothing && recipe.remove_leading_silence {
+                    ui.label(RichText::new(NOTHING_TO_TRIM).size(11.0).color(p.muted));
+                }
+            });
             if ui.checkbox(&mut recipe.zero_cross_snap, "Zero-crossing snap (±5 ms)").changed() {
                 immediate_commit = true;
             }

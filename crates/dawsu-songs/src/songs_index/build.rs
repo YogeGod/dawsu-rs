@@ -300,29 +300,33 @@ pub fn discover_osu_db_with_candidates(songs_dir: &Path, osu_roots: &[PathBuf]) 
     let songs_norm = clean_path_for_compare(songs_dir);
     for root in osu_roots {
         let db_path = root.join("osu!.db");
-        if !db_path.is_file() {
-            continue;
-        }
-        let Ok(entries) = fs::read_dir(root) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if !(name == "osu!.cfg" || (name.starts_with("osu!.") && name.ends_with(".cfg"))) {
-                continue;
-            }
-            let Ok(bytes) = fs::read(entry.path()) else {
-                continue;
-            };
-            let text = String::from_utf8_lossy(&bytes);
-            if let Some(beatmap_dir) = parse_beatmap_directory_from_cfg(&text, root)
-                && clean_path_for_compare(&beatmap_dir) == songs_norm
-            {
-                return Some(db_path);
-            }
+        if db_path.is_file() && beatmap_directories_in_osu_folder(root).iter().any(|dir| clean_path_for_compare(dir) == songs_norm) {
+            return Some(db_path);
         }
     }
     None
+}
+
+/// The `BeatmapDirectory` of each `osu!.cfg` / `osu!.<user>.cfg` in an osu!stable folder (a
+/// relative value is resolved against `osu_root`). Reads only; the folders need not exist.
+pub fn beatmap_directories_in_osu_folder(osu_root: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(osu_root) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if !(name == "osu!.cfg" || (name.starts_with("osu!.") && name.ends_with(".cfg"))) {
+            continue;
+        }
+        let Ok(bytes) = fs::read(entry.path()) else {
+            continue;
+        };
+        if let Some(beatmap_dir) = parse_beatmap_directory_from_cfg(&String::from_utf8_lossy(&bytes), osu_root) {
+            out.push(beatmap_dir);
+        }
+    }
+    out
 }
 
 fn default_osu_roots() -> Vec<PathBuf> {

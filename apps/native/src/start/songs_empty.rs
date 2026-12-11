@@ -5,9 +5,14 @@ use super::{GroupMode, STARS_MAX, SortMode, Start};
 use dawsu_application::Application;
 use eframe::egui::{self, RichText};
 
+/// The text when a map stats filter (BPM, stars, AR, length …) meets an index without osu!.db stats (all 0).
+pub(super) const NEEDS_OSU_DB: &str = "BPM, stars and other map stats need osu!.db (not found)";
+
 /// The line under the Songs card when no mapset shows.
-pub(super) fn empty_text(query: &str, filters: &[String], hide_offline: bool) -> String {
-    if !query.is_empty() {
+pub(super) fn empty_text(query: &str, filters: &[String], hide_offline: bool, needs_osu_db: bool) -> String {
+    if needs_osu_db {
+        NEEDS_OSU_DB.to_string()
+    } else if !query.is_empty() {
         "No matching mapsets".to_string()
     } else if !filters.is_empty() {
         format!("No mapsets match these filters: {}.", filters.join(", "))
@@ -40,9 +45,9 @@ fn plain_folder_error(error: &str) -> String {
 }
 
 /// No cards: the reason, and Clear filters when filters hide them.
-pub(super) fn show(ui: &mut egui::Ui, start: &mut Start, query: &str, filters: &[String], busy: bool) {
+pub(super) fn show(ui: &mut egui::Ui, start: &mut Start, query: &str, filters: &[String], busy: bool, needs_osu_db: bool) {
     let p = crate::theme::palette();
-    ui.label(RichText::new(empty_text(query, filters, start.hide_offline)).color(p.secondary));
+    ui.label(RichText::new(empty_text(query, filters, start.hide_offline, needs_osu_db)).color(p.secondary));
     if !filters.is_empty() && ui.add_enabled(!busy, egui::Button::new("Clear filters")).clicked() {
         start.mode = None;
         start.converts = true;
@@ -76,6 +81,15 @@ fn choose_songs_folder(app: &mut Application) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Finding 1: a BPM or stars filter on an index without osu!.db said nothing useful.
+    #[test]
+    fn a_bpm_or_stars_filter_without_osu_db_says_why_the_list_is_empty() {
+        let stars = ["Stars 4.5 to no limit".to_string()];
+        assert_eq!(empty_text("bpm>200", &[], false, true), NEEDS_OSU_DB);
+        assert_eq!(empty_text("", &stars, false, true), NEEDS_OSU_DB);
+        assert_eq!(empty_text("bpm>200", &[], false, false), "No matching mapsets");
+    }
 
     #[test]
     fn folder_errors_read_in_plain_words() {

@@ -272,6 +272,48 @@ fn volume_lane_marquee_all_eight_modes_undo_escape_and_alt_swap() {
     assert!(harness.state().app.error().is_none());
 }
 
+/// Build 3 finding 9: Space with a button focused during an open Volume-lane stroke does not play
+/// and does not press the button.
+#[test]
+fn space_during_a_volume_stroke_does_not_play() {
+    let scratch = Scratch::new("kittest-vol-space-stroke");
+    let map = write_three_hit_map(&scratch, [40, 60, 80]);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+    harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
+    let tl = time_left(harness.state());
+    let from = egui::pos2(tl + harness.state().view.x_of(850.0), volume_lane_mid_y(&harness));
+    let to = egui::pos2(tl + harness.state().view.x_of(2150.0), volume_lane_mid_y(&harness));
+    // Press and move, but do not release: the marquee stroke stays open.
+    harness.input_mut().events.push(egui::Event::PointerMoved(from));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.step();
+    harness.input_mut().events.push(egui::Event::PointerMoved(to));
+    harness.step();
+    harness.get_by_label("Compact toolbar").focus();
+    harness.step();
+    assert!(harness.state().view.vol_handles.is_active(), "the Volume stroke is open");
+    assert!(harness.ctx.memory(|m| m.focused().is_some()), "a button has the focus");
+    let compact = harness.state().app.preferences().compact_toolbar;
+    harness.key_press(egui::Key::Space);
+    harness.step();
+    assert!(!harness.state().app.is_playing(), "Space does not play during a stroke");
+    assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button");
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+}
+
 #[test]
 fn narrow_selection_renders_option_x_rail_and_cramped_viewport_stays_in_bounds() {
     let scratch = Scratch::new("kittest-vol-narrow-cramped");
@@ -453,6 +495,11 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
     assert_eq!(harness.state().scene.as_ref().unwrap().insert_volume, 35, "Toolbar Insert Vol preset must sync scene.insert_volume");
 
     // Switch Snap from Objects to Grid via the real toolbar pill so empty grid slots accept hits.
+    // The toolbar scrolls sideways; at 1600 px the Focus | Studio toggle leaves Snap past its edge.
+    if let Some(btn) = harness.query_by_label("Objects") {
+        btn.scroll_to_me();
+        harness.run_steps(3);
+    }
     if let Some(btn) = harness.query_by_label("Objects") {
         btn.click();
         harness.run_steps(2);
