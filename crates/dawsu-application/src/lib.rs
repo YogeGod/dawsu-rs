@@ -14,6 +14,7 @@ mod commands;
 mod commands_catalogue;
 mod controller;
 mod controller_transform;
+mod data_folder;
 mod default_copies;
 mod default_hitsound_mode;
 mod default_sounds;
@@ -212,15 +213,7 @@ fn open_preferred_audio(preferences: &Preferences, buffer_ms: Option<u32>) -> Re
 /// folder is saved ([`Application::for_desktop`]). On other computers the folder is missing
 /// and nothing changes.
 const LOCAL_DEFAULT_SAMPLES: &str = "E:/GitHub/dawsu-hitsounding-editor/src/OsuHitsound.Audio/DefaultSamples";
-pub fn data_folder() -> PathBuf {
-    if let Some(path) = std::env::var_os("LOCALAPPDATA") {
-        PathBuf::from(path).join("dawsu-rs")
-    } else if let Some(path) = std::env::var_os("XDG_DATA_HOME") {
-        PathBuf::from(path).join("dawsu")
-    } else {
-        PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share/dawsu")
-    }
-}
+pub use data_folder::{base_data_folder, data_folder, data_folder_override, set_data_folder_override};
 #[derive(Debug, Clone)]
 pub enum PlatformRequest {
     OpenMap,
@@ -567,7 +560,7 @@ impl Application {
     }
     pub fn with_data_root(data_root: PathBuf) -> Self {
         let file = data_root.join("preferences.json");
-        let legacy = std::env::var_os("LOCALAPPDATA").map(|base| PathBuf::from(base).join("OsuHitsoundEditor").join("preferences.json"));
+        let legacy = data_folder::legacy_editor_folder().map(|base| base.join("preferences.json"));
         let (mut preferences, first_launch) = preferences::load(&file, legacy.as_deref());
         preferences::detect_songs_folder_if_empty(&mut preferences);
         preferences.master_gain = preferences.master_gain.clamp(0.2, 1.0);

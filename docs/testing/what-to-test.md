@@ -62,3 +62,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 ## Version
 
 - Open File, then Preferences…, then Updates — it shows the version of this test build.
+
+## Fresh start
+
+- Open a new test build — dawsu! starts like it does for a new user (first-run screens, default panels); your normal dawsu! settings are not changed.

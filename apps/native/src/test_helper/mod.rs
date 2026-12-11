@@ -27,6 +27,7 @@ mod ideas_ui;
 mod mascot;
 mod panel;
 mod picker;
+pub(crate) mod profile;
 mod quips;
 mod recorder;
 mod recorder_ui;

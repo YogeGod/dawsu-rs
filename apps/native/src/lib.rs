@@ -125,6 +125,9 @@ use std::path::PathBuf;
 pub(crate) use osu_link_ui::resolve_dropped_path;
 
 pub fn run_app() -> eframe::Result {
+    // Test builds: own data folder, emptied once per new build. Before anything reads it.
+    #[cfg(feature = "test-helper")]
+    debug_drawer::test_helper::profile::start();
     crash::install();
     let mut app = Application::new();
     if let Some(map) = std::env::args_os().nth(1) {

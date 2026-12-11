@@ -275,7 +275,10 @@ impl Panel {
                 ui.set_width(PANEL_WIDTH);
                 ui.horizontal(|ui| {
                     ui.strong("dawsu! TEST helper");
-                    ui.label(RichText::new(super::build_id()).small().color(palette.muted));
+                    let build = ui.label(RichText::new(super::build_id()).small().color(palette.muted));
+                    if let Some(text) = super::profile::hover_text() {
+                        build.on_hover_text(text);
+                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let more = ui.button(MORE_LABEL);
                         if more.clicked() {
