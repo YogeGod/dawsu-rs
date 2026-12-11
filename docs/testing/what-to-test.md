@@ -12,10 +12,10 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Leave the mascot alone for a few seconds — it bobs and does small hops.
 - Move the mouse over the mascot — it perks up.
 - Click the mascot — it jumps and the helper panel opens.
-- Drag the mascot to a new place — it swings while you move it.
-- Send a message to Claude — while Claude thinks, the mascot tilts and shows 3 pink dots.
-- Start a bug recording — the mascot drums until the recording ends.
-- Press Point at it — the mascot leans.
+- Drag the mascot — it swings while you drag it.
+- Send a message to Claude — while Claude thinks, the mascot tilts its head and 3 pink dots bounce above it.
+- Start a bug recording — the mascot drums fast until the recording ends.
+- Press Point at it — the mascot stands on tiptoe and leans toward the mouse.
 - Save a bug — the mascot cheers.
 - Save a bug, then press Point at it and click something — each time a pink speech bubble with a tsundere line shows.
 - Save a UI idea, start a recording, click the mascot, or get a Claude reply — each time a pink speech bubble shows.
@@ -52,7 +52,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 ## Drum Map Setup
 
-- Open a copy of a map and keep the Drums view off. Open the Kit menu, then Drum Map Setup… — no default kit row shows Unassigned.
+- Open a copied map with the Drums view off. Click the box icon next to Drums, then Drum Map Setup… — no default kit row shows Unassigned.
 
 ## Slider ticks
 
