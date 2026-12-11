@@ -197,7 +197,7 @@ impl DrumView {
         }
         let lanes = visible_lanes(app);
         let mut preset = read_and_bind_builtin(DEFAULT_OSU_KIT_NAME, &lanes)?;
-        defaults::with_sound_defaults(&mut preset, app);
+        defaults::take_sound_defaults(&mut preset, app);
         self.mapsets.insert(folder, Kit { preset, enabled: false, auto_detected: false });
         self.bump_revision();
         Ok(())

@@ -73,8 +73,8 @@ pub(super) fn take_sound_defaults(preset: &mut DrumMap, app: &mut Application) {
     show_custom_index_lanes(app, preset);
 }
 
-/// [`take_sound_defaults`] without showing a lane: for a built-in drum map loaded on its own
-/// (first Drums view on, Drum Map Setup opened first). The lanes show when the Drums view is on.
+/// [`take_sound_defaults`] without showing a lane, for `toggle` (it has no `&mut Application`):
+/// the first Drums view on. `open_or_toggle_and_sync` shows the lanes right after.
 pub(super) fn with_sound_defaults(preset: &mut DrumMap, app: &Application) {
     DrumFamily::apply_sound_defaults(preset, true, &DrumFamily::sound_table(app.drum_sound_choices()));
 }
@@ -279,6 +279,35 @@ mod tests {
         assert!(assert_custom_index_rows_assigned(&app, &drums, name) > 0, "{name} has rows on a custom index");
         open(&mut app, &mut drums, map);
         assert!(assert_custom_index_rows_assigned(&app, &drums, "reopened") > 0);
+    }
+
+    /// Owner 2026-12-08 (r1): Drum Map Setup opened while the Drums view is still off loads the
+    /// built-in drum map on the defaults, and every row it puts on a custom index (`Snare 2` on
+    /// `soft-hitclap2`) shows on its lane in Setup, never as unassigned.
+    #[test]
+    fn setup_opened_with_the_drums_view_off_shows_custom_index_rows_assigned() {
+        let scratch = Scratch::new("drum-defaults-setup-off");
+        let folder = scratch.path("mapset");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        let mut drums = DrumView::for_editor();
+        let map = open(&mut app, &mut drums, {
+            let path = folder.join("Test - Drums (Me) [Hard].osu");
+            std::fs::write(&path, MAP).unwrap();
+            path
+        });
+        drums.ensure_initialized(&mut app, &map).unwrap();
+        assert!(drums.active_map(&app).is_none(), "the Drums view stays off");
+        let (_, view) = drums.rows_even_when_off(&app).expect("Setup shows the drum rows");
+        let custom = |key: &str| {
+            dawsu_hitsounding::drums::DrumFamily::osu_lane_of_key(key)
+                .is_some_and(|lane| matches!(lane, dawsu_foundation::SampleIdentity::Standard { index, .. } if index.get() > 0))
+        };
+        let rows: Vec<_> = view.drum_view.rows.iter().filter(|row| row.lane_key.as_deref().is_some_and(custom)).collect();
+        assert!(!rows.is_empty(), "the defaults put rows on a custom index");
+        for row in rows {
+            assert!(row.assigned, "{} is unassigned ({:?})", row.name, row.lane_key);
+        }
     }
 
     /// Owner 2026-12-08 (r1): a built-in drum map loaded on its own also takes the current
