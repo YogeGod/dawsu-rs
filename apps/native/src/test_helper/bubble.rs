@@ -180,8 +180,9 @@ mod tests {
         }
     }
 
-    /// T9 item 3: wherever the owner drops the mascot, its bubble sits beside it, on a side with
-    /// room, and never under it.
+    /// Guard test for T9 item 3 (it passed before T9; `place` needed no change): wherever the
+    /// owner drops the mascot, its bubble sits beside it, on a side with room, and never under it.
+    /// A window narrower than about 604 pt (two bubbles and the mascot) can still overlap.
     #[test]
     fn bubble_never_covers_a_dragged_mascot_anywhere_in_the_window() {
         for screen in [Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0)), Rect::from_min_size(Pos2::ZERO, vec2(1024.0, 600.0))] {

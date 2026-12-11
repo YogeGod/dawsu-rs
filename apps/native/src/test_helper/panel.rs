@@ -66,6 +66,9 @@ pub(crate) struct Panel {
     pub(crate) mascot_at: Option<Pos2>,
     /// The layout `panel.json` holds (or will hold once the worker wrote it).
     saved: Layout,
+    /// The worker read `panel.json` (or found none). Nothing is saved before, so an early click
+    /// or drag never overwrites the saved place with the start values.
+    loaded: bool,
     /// The owner is dragging the mascot (its place is saved on the drop, not on every frame).
     dragging: bool,
     pub(crate) draft: String,
@@ -123,15 +126,21 @@ impl Panel {
             FromWorker::Notice(text) => self.notice = Some(text),
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
             FromWorker::Listening(on) => self.listening = Some(on),
-            FromWorker::Layout(saved) => {
-                // The owner's own changes before the file arrived win (they are saved next frame).
+            FromWorker::Layout(saved) if !self.loaded => {
+                // Field by field: what the owner changed before the file was read wins (saved on
+                // the next frame), the rest comes from the file. `self.saved` still holds the
+                // start values here, as nothing is saved before the file was read.
                 // A restored open panel does not take the keyboard: keys keep reaching the editor.
-                if self.layout() == self.saved {
+                if self.mascot_at.is_none() {
                     self.mascot_at = saved.mascot_at();
+                }
+                if self.open == self.saved.open {
                     self.open = saved.open;
                 }
                 self.saved = saved;
+                self.loaded = true;
             }
+            FromWorker::Layout(_) => {}
             FromWorker::Checklist { list, ticks } => self.checklist.set(list, ticks),
             FromWorker::Idea(IdeaNews::Note(text)) => self.note(text),
             FromWorker::Idea(news) => {
@@ -227,10 +236,11 @@ impl Panel {
         Layout::new(self.mascot_at, self.open)
     }
 
-    /// Asks the worker to save the layout when it changed; never mid-drag.
+    /// Asks the worker to save the layout when it changed; never mid-drag, and never before the
+    /// saved one was read.
     fn save_layout(&mut self, worker: Option<&WorkerHandle>) {
         let now = self.layout();
-        if self.dragging || now == self.saved {
+        if !self.loaded || self.dragging || now == self.saved {
             return;
         }
         if let Some(worker) = worker {

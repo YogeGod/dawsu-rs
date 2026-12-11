@@ -122,7 +122,7 @@ pub(crate) enum FromWorker {
     Checklist { list: Result<Option<Checklist>, String>, ticks: Ticks },
     /// News for the "UI ideas" tab (S6).
     Idea(IdeaNews),
-    /// The saved `panel.json` (T9), once at start when there is one.
+    /// The saved `panel.json` (T9; the default when there is none), once at start.
     Layout(Layout),
 }
 
@@ -228,9 +228,8 @@ impl Worker {
                 return;
             }
         };
-        if let Some(saved) = layout::load(&self.root) {
-            self.tell(FromWorker::Layout(saved));
-        }
+        // Always sent (the default when there is no file): the panel saves nothing before it.
+        self.tell(FromWorker::Layout(layout::load(&self.root).unwrap_or_default()));
         let mut history = History::load(self.root.join("chat.jsonl"));
         if !history.lines.is_empty() {
             self.tell(FromWorker::History(history.lines.iter().cloned().collect()));
@@ -337,7 +336,10 @@ impl Worker {
                 self.check_listener(&mut listener);
             }
         }
-        // The app is closing: a mascot dropped just before still gets its place saved.
+        // Saves the loop read are written in order. But `stop()` raises the stop flag before it
+        // sends Stop, and the loop checks the flag before it reads the queue, so a save still
+        // queued when the app closes (a drop just before exit) is not read there: the last one
+        // is written here.
         if let Some(last) = self.rx.try_iter().filter_map(|m| if let ToWorker::SaveLayout(l) = m { Some(l) } else { None }).last() {
             let _ = layout::save(&self.root, &last);
         }

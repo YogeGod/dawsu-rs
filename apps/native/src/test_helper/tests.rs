@@ -368,6 +368,42 @@ fn helper_harness(root: PathBuf, size: egui::Vec2) -> egui_kittest::Harness<'sta
         })
 }
 
+/// [`helper_harness`] with the panel opened before the first pass, as an owner's click that comes
+/// before the worker has read `panel.json`.
+fn helper_harness_opened_early(root: PathBuf, size: egui::Vec2) -> egui_kittest::Harness<'static> {
+    egui_kittest::Harness::builder()
+        .with_size(size)
+        .with_step_dt(1.0 / 60.0)
+        .allow_missing_glyphs()
+        .with_context_setup(move |ctx| {
+            crate::theme::apply(ctx);
+            let plugin = HelperPlugin::new(root.clone());
+            plugin.helper().panel.open = true;
+            ctx.add_plugin(plugin);
+        })
+        .build_ui(|ui| {
+            ui.label("app");
+            end_frame(ui.ctx());
+        })
+}
+
+/// T9 review: a change made before the saved layout is read (here: the panel opened) never
+/// overwrites the saved mascot spot; the spot is restored and saved again with the change.
+#[test]
+fn helper_a_change_before_the_saved_layout_is_read_keeps_the_saved_mascot_spot() {
+    let scratch = Scratch::new("helper-layout-early-change");
+    let root = scratch.path("test-helper");
+    std::fs::create_dir_all(&root).unwrap();
+    let spot = pos2(300.0, 200.0);
+    layout::save(&root, &layout::Layout::new(Some(spot), false)).unwrap();
+    let mut h = helper_harness_opened_early(root.clone(), egui::vec2(1600.0, 900.0));
+    step_harness_until(&mut h, "the saved spot restored", |h| with_harness_helper(h, |p| p.panel.mascot_at) == Some(spot));
+    assert!(with_harness_helper(&h, |p| p.panel.open), "the owner's early change stays");
+    step_harness_until(&mut h, "the spot and the change saved together", |_| layout::load(&root) == Some(layout::Layout::new(Some(spot), true)));
+    h.run_steps(5);
+    assert_eq!(layout::load(&root), Some(layout::Layout::new(Some(spot), true)), "the saved spot was never lost");
+}
+
 fn with_harness_helper<R>(h: &egui_kittest::Harness<'_>, f: impl FnOnce(&mut Helper) -> R) -> R {
     let plugin = h.ctx.plugin::<HelperPlugin>();
     let plugin = plugin.lock();
@@ -439,9 +475,8 @@ fn helper_mascot_stays_where_dropped_and_is_restored_inside_the_window() {
     let at_edge = mascot_now(&h).center();
     drag_mascot(&mut h, at_edge, dropped.center());
     let dropped = mascot_now(&h);
-    // Only the first drop's save is waited for: the last one may still be queued when the app
-    // closes, and the worker saves it on its way out.
-    wait_for_layout_file(&mut h, &root, "mascot");
+    // The last drop's exact spot is on disk before the restart (an earlier drop's does not count).
+    step_harness_until(&mut h, "the last drop saved", |_| layout::load(&root).and_then(|l| l.mascot_at()) == Some(dropped.min));
     drop(h);
 
     // A restart in the same window size: the mascot comes back where it was dropped.
