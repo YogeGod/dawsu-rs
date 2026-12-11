@@ -189,7 +189,13 @@ pub(crate) struct IntegrityState {
     /// Test log: every child path a job checked (cache misses).
     #[cfg(test)]
     pub(crate) checked: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    /// Test hook: runs between a child's stamp and its read.
+    #[cfg(test)]
+    pub(crate) before_read: BeforeRead,
 }
+
+#[cfg(test)]
+pub(crate) type BeforeRead = Arc<std::sync::Mutex<Option<Box<dyn FnMut(&Path) + Send>>>>;
 
 impl IntegrityState {
     /// Another folder opened (or the map closed): the pick and every result go. `next_rev` stays,
@@ -199,6 +205,8 @@ impl IntegrityState {
             next_rev: self.next_rev,
             #[cfg(test)]
             checked: self.checked.clone(),
+            #[cfg(test)]
+            before_read: self.before_read.clone(),
             ..Self::default()
         };
     }
@@ -216,6 +224,8 @@ pub(super) struct StepInput {
     ui_thread: ThreadId,
     #[cfg(test)]
     checked: Arc<std::sync::Mutex<Vec<PathBuf>>>,
+    #[cfg(test)]
+    before_read: BeforeRead,
 }
 
 pub(super) struct StepOutput {
@@ -224,6 +234,8 @@ pub(super) struct StepOutput {
     results: Vec<(PathBuf, RowIntegrity)>,
     cache: Cache,
     timing: IntegrityTiming,
+    /// A child changed on disk while it was read: its result is not cached and a rerun follows.
+    stale_read: bool,
 }
 
 /// A row the job read, as the integrity step needs it.
@@ -250,6 +262,7 @@ pub(super) fn run_step(input: &StepInput, children: Vec<Child>, generation: u64,
     let mut cache = Cache::new();
     let mut results = Vec::with_capacity(children.len());
     let mut timing = IntegrityTiming::default();
+    let mut stale_read = false;
     for child in children {
         if cancelled() {
             return None;
@@ -261,26 +274,36 @@ pub(super) fn run_step(input: &StepInput, children: Vec<Child>, generation: u64,
                 // The stamp is taken before the read: a later write gives a new stamp.
                 let stamp = file_stamp(&child.path);
                 let current = input.cache.get(&child.path).filter(|e| stamp.is_some() && e.stamp == stamp && e.key == input.key);
-                let integrity = match current {
+                let (integrity, cacheable) = match current {
                     Some(entry) => {
                         timing.reused += 1;
-                        entry.integrity.clone()
+                        (entry.integrity.clone(), true)
                     }
                     None => {
                         timing.checked += 1;
                         #[cfg(test)]
                         input.checked.lock().unwrap().push(child.path.clone());
-                        check_child(input, &child.path, &cancelled)?
+                        #[cfg(test)]
+                        if let Some(hook) = input.before_read.lock().unwrap().as_mut() {
+                            hook(&child.path);
+                        }
+                        let integrity = check_child(input, &child.path, &cancelled)?;
+                        // A write during the read gives a new stamp: the result may mix both versions.
+                        (integrity, file_stamp(&child.path) == stamp)
                     }
                 };
-                cache.insert(child.path.clone(), CacheEntry { key: input.key.clone(), stamp, integrity: integrity.clone() });
+                if cacheable {
+                    cache.insert(child.path.clone(), CacheEntry { key: input.key.clone(), stamp, integrity: integrity.clone() });
+                } else {
+                    stale_read = true;
+                }
                 integrity
             }
         };
         results.push((child.path, integrity));
     }
     timing.ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    Some(StepOutput { generation, key: input.key.clone(), results, cache, timing })
+    Some(StepOutput { generation, key: input.key.clone(), results, cache, timing, stale_read })
 }
 
 /// One child read from disk and checked. `None` when cancelled.
@@ -422,6 +445,8 @@ impl Application {
             ui_thread: std::thread::current().id(),
             #[cfg(test)]
             checked: st.integrity.checked.clone(),
+            #[cfg(test)]
+            before_read: st.integrity.before_read.clone(),
         })
     }
 
@@ -429,6 +454,9 @@ impl Application {
     pub(super) fn apply_overview_integrity(&mut self, out: StepOutput) {
         if out.generation != self.async_jobs.mapset_overview.overview.overview_generation {
             return;
+        }
+        if out.stale_read {
+            self.async_jobs.mapset_overview.rerun_requested = true;
         }
         let live = self.open_master_key();
         let state = &mut self.async_jobs.mapset_overview.integrity;

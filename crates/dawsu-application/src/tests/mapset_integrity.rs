@@ -245,6 +245,35 @@ fn child_rewritten_on_disk_rechecks_only_that_child() {
 }
 
 #[test]
+fn write_between_stat_and_read_is_not_cached_and_reruns() {
+    let mut s = set("integrity-stale-read", &[("Hitsounds", HS), ("Easy", SAME)]);
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
+    settle(&mut s.app);
+    // The folder watch stays quiet: only the guard can ask for the rerun.
+    s.app.osu_watch.set_timings(Duration::from_secs(3600), Duration::from_secs(3600));
+    s.app.poll();
+    settle(&mut s.app);
+    take_checked(&s.app);
+    let folder = s.folder.clone();
+    let mut fired = false;
+    *s.app.async_jobs.mapset_overview.integrity.before_read.lock().unwrap() = Some(Box::new(move |path: &Path| {
+        if !fired && path.to_string_lossy().contains("[Easy]") {
+            fired = true;
+            std::thread::sleep(Duration::from_millis(40));
+            write_diff(&folder, "Easy", NO_CLAPS);
+        }
+    }));
+    // Same content, new stamp: the next job misses the cache and reads Easy.
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&s.folder, "Easy", SAME);
+    trigger(&mut s.app);
+    poll_until(&mut s.app, "the rerun after the write", |a| report(a, "Easy").missing == 2);
+    settle(&mut s.app);
+    let easy = row(&s.app, "Easy").path;
+    assert_eq!(take_checked(&s.app), vec![easy.clone(), easy], "the child is read again after the write");
+}
+
+#[test]
 fn dirty_open_child_is_not_checked() {
     let mut s = set("integrity-dirty-child", &[("Hard", NO_CLAPS), ("Hitsounds", HS), ("Easy", SAME)]);
     set_open_volume(&mut s.app, 30);
