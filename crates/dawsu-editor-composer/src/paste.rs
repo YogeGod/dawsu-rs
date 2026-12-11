@@ -12,8 +12,7 @@ fn already_there(h: &Hitsounds, id: MomentId, lane: &SampleIdentity, default_mod
     match *lane {
         SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if default_mode && default_mode::is_default_skin_lane(h, lane) => {
             let index_1 = SampleIdentity::Standard { set, sound: Sound::Hit(role), index: CustomIndex::new(1) };
-            moment.has_hit(&default_mode::canonical_default_lane(set, role))
-                || (moment.has_hit(&index_1) && default_mode::is_default_skin_lane(h, &index_1))
+            moment.has_hit(&default_mode::canonical_default_lane(set, role)) || (moment.has_hit(&index_1) && default_mode::is_default_skin_lane(h, &index_1))
         }
         _ => moment.has_hit(lane),
     }
