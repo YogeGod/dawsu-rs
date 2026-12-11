@@ -59,6 +59,8 @@ pub(crate) struct Panel {
     pub(crate) attached: Option<Element>,
     /// When the last reply arrived (egui time), for the 1 s bounce.
     pub(crate) bounce_from: Option<f64>,
+    /// When the pointer last came onto the mascot (for the hover wiggle), and when it was last clicked (the jump).
+    pub(crate) touch: mascot::Touch,
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
     pub(crate) checklist: ChecklistView,
@@ -135,8 +137,10 @@ impl Panel {
             } else if response.clicked() {
                 self.open = !self.open;
                 self.focus_draft = self.open;
+                self.touch.jump_from = Some(now);
             }
-            mascot::paint(ui.painter(), rect, &palette, mascot::pose(now, self.open, self.bounce_from));
+            self.touch.hover(now, response.hovered());
+            mascot::paint(ui.painter(), rect, &palette, mascot::pose(now, self.open, self.bounce_from).touched(now, &self.touch));
         });
         let mut action = None;
         if self.open {
@@ -144,7 +148,9 @@ impl Panel {
         } else {
             self.more_open = false;
         }
-        if let Some(delay) = mascot::next_repaint(now, self.open, self.bounce_from) {
+        if self.touch.moving(now) {
+            ctx.request_repaint();
+        } else if let Some(delay) = mascot::next_repaint(now, self.open, self.bounce_from) {
             ctx.request_repaint_after(delay);
         }
         action
