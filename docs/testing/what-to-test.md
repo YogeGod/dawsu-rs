@@ -21,6 +21,8 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Save a UI idea, start a recording, click the mascot, or get a Claude reply — each time a pink speech bubble shows.
 - Do two of these quickly — only one speech bubble shows at a time, and it fades after a few seconds.
 - Click a speech bubble — it closes at once.
+- Open More and tick Beta tester lines, then save a bug or click the mascot — the speech bubble never calls you Onii-sama.
+- Send a message and close Claude Code before it answers — the 3 pink dots stop after about a minute.
 
 ## Chat
 
@@ -31,6 +33,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 - Press Point at it, then click a button in the app — the button gets an outline and goes with your next message.
 - Press Forget it — the button is no longer attached to your next message.
+- Press Point at it and click a button — the line under the chat shows the button's name in quotes, for example Pointing at: "Snap 1/4".
 
 ## Record a bug
 
@@ -41,6 +44,8 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 ## What to test
 
 - Open the What to test tab — the steps show grouped under area headings such as Mascot and Chat.
+- Make the dawsu! window tall (1600x900 or more) and open What to test — about 14 steps show at once.
+- Click ✗ on a step — the mascot says a short line about the failed step.
 - Tick a step, close dawsu! and open it again — the tick is still there.
 - Click the ✗ box next to a step — the step turns red with a cross; click it again to clear it.
 - Click ✗ on a step — a box opens; write what is broken and press Save — your note shows under the step.
@@ -51,6 +56,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 
 - Open the UI ideas tab, write an idea and press Save idea — the idea shows in the list.
 - Press Create HTML/PNG mockup on an idea — once Claude has made it, a picture shows on the idea.
+- Click the picture on an idea — it shows bigger in the middle of the window. Press Close picture, Esc or click outside it — it closes, and nothing in the map changes.
 - Press Send to queue, then Yes, add it — the idea is added to the work queue once, never twice.
 
 ## Drum Map Setup

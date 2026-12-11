@@ -88,6 +88,7 @@ Order: B1 first (it is the safety net), then B2, B3, B4, B5, B6, B7. About 14 ho
 - **Reporter has no GitHub account.** The issue page asks them to sign in; the wiki says so. Fallback: "Show the GIF" + "Copy report text" so they can post on Discord or the osu! forum thread.
 - **Spam or duplicate issues.** One issue per press; the issue template asks to search first. No automation posts anything.
 - **Mascot picture in public builds.** Owner decision (2026-12-11, "Mascot final, revised") keeps the current picture in all builds; no change here.
+- **Two features that refuse each other break `--all-features`.** If `beta-helper` and `test-helper` cannot be on together (`compile_error!`), any `cargo ... --all-features` step fails. The red-team checks `tools/verify-handoff.mjs`, the CI workflows and the release jobs for such a step before B2.
 - **`open_external_url` must run on the UI thread** (folders.rs:95-98): call it from the button handler, not the worker.
 - **Issue-roast comments** (separate owner decision) run on every new issue; they must roast only the owner, never the beta reporter. Out of scope here; listed so the template text does not invite roasts of the reporter.
 
