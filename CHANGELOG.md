@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+## 2.0.0-beta.3 (2026-12-11)
+
 ### Added
 - **Song object W / E / R selection:** Select Song objects and press `W`, `E` or `R` to toggle whistle, finish or clap on them, each in one Undo step; `Esc` clears the selection.
 - **Collapsible SliderSamples lanes:** Slider slide, whistle and tick sounds get their own collapsible lanes, with per-tick custom samples written as osu!-legal green lines.
