@@ -7,7 +7,7 @@ Plan 2026-12-11-gui-test-helper, section 3.6. In this order:
   1. Refuses the `inspection` feature (Claude never clicks in the app), refuses a target folder
      inside <repo>\target, and stops when a dawsu-native.exe or dawsu-helper.exe from -OutDir
      still runs (the copy would fail).
-  2. Builds dawsu-native (release, --features test-helper) and the dawsu-helper CLI into
+  2. Builds dawsu-native (profile testbuild, --features test-helper) and the dawsu-helper CLI into
      -TargetDir, never <repo>\target\release, so a package script can never pick up a test exe.
      DAWSU_BUILD_COMMIT is the build id the app shows: <short sha>, or <short sha>-dirty.
   3. Checks that dawsu-native.exe holds the test-build marker (plan 3.9 item 4), then copies
@@ -74,11 +74,11 @@ $env:DAWSU_BUILD_COMMIT = $buildId
 Push-Location -LiteralPath $Repo
 try {
     if (-not $ChecklistOnly) {
-        & $Cargo build -p dawsu-native --release --locked --features ($features -join ',') --target-dir $TargetDir
+        & $Cargo build -p dawsu-native --profile testbuild --locked --features ($features -join ',') --target-dir $TargetDir
         if ($LASTEXITCODE -ne 0) { throw "The app build failed (exit $LASTEXITCODE). builds.json is not changed." }
     }
     # A dependency's [[bin]] is not built by `-p dawsu-native`.
-    & $Cargo build -p dawsu-test-helper --release --locked --bin dawsu-helper --target-dir $TargetDir
+    & $Cargo build -p dawsu-test-helper --profile testbuild --locked --bin dawsu-helper --target-dir $TargetDir
     if ($LASTEXITCODE -ne 0) { throw "The dawsu-helper build failed (exit $LASTEXITCODE). builds.json is not changed." }
 }
 finally {
@@ -86,7 +86,9 @@ finally {
     $env:DAWSU_BUILD_COMMIT = $oldCommit
 }
 
-$release = Join-Path $TargetDir 'release'
+# [profile.testbuild] in Cargo.toml: no LTO, 16 codegen units, incremental. Release packages
+# use target\release; a test build never writes there.
+$release = Join-Path $TargetDir 'testbuild'
 
 # 2b. The test exe must carry the marker that every release package script refuses (plan 3.9
 # item 4, crates/dawsu-test-helper/src/marker.rs). Without it a test exe could pass as a release.
