@@ -9,7 +9,7 @@ use super::DEFAULT_SIZE;
 use super::test_helper::{build_helper_harness, open_panel, step_until_helper, type_text, wait_for_hello, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
-    BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, MascotReaction, NO_LIST, SAVE_NOTE_LABEL, Tab, panel_area_id,
+    BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, MascotReaction, NO_LIST, QuipEvent, SAVE_NOTE_LABEL, Tab, panel_area_id,
 };
 use dawsu_test_helper::checklist::{Checklist, Item, Mark, Source, Tick, Ticks, VERSION};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
@@ -187,6 +187,10 @@ fn a_failed_step_shows_a_cross_takes_a_note_of_what_is_broken_and_clears_again()
     h.get_by_label(&format!("{FAILED_PREFIX}{CLICK_STEP}")).click();
     h.run_steps(2);
     wait_for_ticks(&mut h, &dirs, "the fail", |t| t.mark(&click, "b2") == Some(Mark::Failed));
+    // Finding 48: a cross gets its own mascot line, and never the grin of a passed step.
+    let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| (b.event, b.text)));
+    assert!(said.is_some_and(|(e, text)| e == QuipEvent::StepFailed && QuipEvent::StepFailed.lines().contains(&text)), "a cross makes the mascot say a fail line: {said:?}");
+    assert_ne!(with_helper(&h, |p| p.panel.react.map(|r| r.kind)), Some(MascotReaction::StepPassed), "a cross is not a pass");
     assert!(h.query_by_label_contains("0 passed, 1 failed, of 2").is_some());
     assert!(h.query_by_label(BROKEN_HINT).is_some(), "a cross opens the box");
     assert_eq!(panel_rect(&h), chat, "the open box keeps the panel height");
