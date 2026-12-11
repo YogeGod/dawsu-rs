@@ -700,18 +700,12 @@ mod tests {
         let child = write_osu(&set, "Hard", 0, "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:");
         let mut app = Application::headless_with_projects(scratch.path("data"));
         open_map(&mut app, &child);
-        // The open itself saves the child's original snapshot in the background: let it land.
+        // The open's own background work (the original-file snapshots) lands first. Its
+        // `snapshot-meta.json` is written last (as in `curve_edit_never_writes_an_osu_file`).
         let data = scratch.path("data");
-        let mut last = tree(&data);
-        for _ in 0..500 {
-            app.poll();
-            std::thread::sleep(Duration::from_millis(40));
-            let now = tree(&data);
-            if now == last && !now.iter().any(|(p, ..)| p.extension().is_some_and(|e| e == "tmp")) {
-                break;
-            }
-            last = now;
-        }
+        poll_until(&mut app, "the original-file snapshot", |_| {
+            std::fs::read_dir(data.join("original-snapshots")).is_ok_and(|dirs| dirs.flatten().any(|d| d.path().join("snapshot-meta.json").is_file()))
+        });
         let (set_before, data_before) = (tree(&set), tree(&data));
         app.request_mapset_overview(true, None);
         settle_all(&mut app);
