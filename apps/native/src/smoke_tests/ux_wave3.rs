@@ -302,11 +302,12 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
         for hidden in ["Event Color", "Object lines", "Follow", "Center", "Return on stop", "Kit ▾"] {
             assert!(harness.query_by_label(hidden).is_none(), "Focus Hitsounds (compact={compact}) must hide {hidden}");
         }
-        // Essential controls + Studio ▸ switch stay visible inside 1024x720 with zero overlap.
-        let studio_rect = harness.get_by_label("Studio ▸").rect();
-        assert_rect_in_viewport(studio_rect, viewport, &format!("Studio ▸ (compact={compact})"));
+        // Essential controls + the Focus | Studio toggle stay visible inside 1024x720 with zero overlap.
+        let focus_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus").rect();
+        let studio_rect = focus_rect.union(harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio").rect());
+        assert_rect_in_viewport(studio_rect, viewport, &format!("Focus | Studio (compact={compact})"));
         let compact_rect = harness.get_by_label("Compact toolbar").rect();
-        assert!(studio_rect.right() <= compact_rect.left() + 0.5, "Studio ▸ must sit left of Compact toolbar");
+        assert!(studio_rect.right() <= compact_rect.left() + 0.5, "Focus | Studio must sit left of Compact toolbar");
 
         let visible_without_scroll: &[&str] = if compact {
             &["Hitsounds", "Drums", "Keysounds", "Select", "Draw", "Erase", "Insert volume presets", "Audition"]
@@ -345,11 +346,11 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").click();
     harness.run_steps(3);
 
-    // Clicking Studio ▸ switches immediately back to Studio mode.
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio ▸").click();
+    // Clicking Studio switches immediately back to Studio mode; the toggle stays to go back.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio").click();
     harness.run_steps(3);
     assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio);
-    assert!(harness.query_by_label("Studio ▸").is_none());
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Focus").is_some());
     assert!(harness.query_by_label("Event Color").is_some());
     assert!(harness.query_by_label("Object lines").is_some());
     assert!(harness.query_by_label("Follow").is_some());

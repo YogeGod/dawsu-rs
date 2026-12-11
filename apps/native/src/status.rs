@@ -32,8 +32,11 @@ pub fn problem_tooltip(messages: &[&str]) -> String {
 }
 
 /// `hitLaneCounts`.
-pub fn hit_lane_counts(hits: usize, lanes: usize) -> String {
-    format!("{hits} {} · {lanes} {}", if hits == 1 { "hit" } else { "hits" }, if lanes == 1 { "lane" } else { "lanes" })
+/// One word per count (build 3 finding 35): a "moment" is a time with one or more sounds, a
+/// "sound" is one lane at one moment.
+pub fn sound_moment_lane_counts(sounds: usize, moments: usize, lanes: usize) -> String {
+    let n = |count: usize, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
+    format!("{} · {} · {} shown", n(sounds, "sound", "sounds"), n(moments, "moment", "moments"), n(lanes, "lane", "lanes"))
 }
 
 /// `audioLabel`: the device's name, or "Audio output".
@@ -198,8 +201,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.set_error(Some(error));
                     }
                 }
-                let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).size(12.5).color(p.secondary));
+                let (sounds, moments) = scene.moments.hits_by_time().fold((0, 0), |(sounds, moments), (_, _, hits)| {
+                    let n = hits.count();
+                    (sounds + n, moments + usize::from(n > 0))
+                });
+                let counts = sound_moment_lane_counts(sounds, moments, scene.lane_order.len());
+                ui.label(RichText::new(counts).size(12.5).color(p.secondary));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
@@ -345,6 +352,12 @@ mod tests {
                 assert_eq!(got[i], x[1][name].as_bool().unwrap(), "{x} {name}");
             }
         }
+    }
+
+    #[test]
+    fn the_counts_use_one_word_each() {
+        assert_eq!(sound_moment_lane_counts(15, 10, 4), "15 sounds · 10 moments · 4 lanes shown");
+        assert_eq!(sound_moment_lane_counts(1, 1, 1), "1 sound · 1 moment · 1 lane shown");
     }
 
     #[test]

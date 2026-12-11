@@ -291,6 +291,24 @@ fn modal(ctx: &egui::Context, title: &str, body: impl FnOnce(&mut egui::Ui), but
     modal_sized(ctx, title, 520.0, 420.0, body, buttons).0
 }
 
+/// The review's first line. Copy hitsounds writes other difficulties than the open one, so it
+/// names both sides: "Copy from Normal to Hard" (build 3 finding 90); other reviews say "Editing <map>".
+fn review_heading(review: &serde_json::Value, map: &str) -> String {
+    if review["label"].as_str() != Some("Copy hitsounds") {
+        return format!("Editing {map}");
+    }
+    let targets: Vec<String> = review["files"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| file["path"].as_str())
+        .map(std::path::Path::new)
+        .filter(|path| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("osu")))
+        .map(crate::strip::label)
+        .collect();
+    format!("Copy from {} to {}", crate::strip::label(std::path::Path::new(map)), targets.join(", "))
+}
+
 fn draw_output_review(
     ctx: &egui::Context,
     review: &serde_json::Value,
@@ -308,7 +326,7 @@ fn draw_output_review(
         520.0,
         |ui| {
             if let Some(map) = map {
-                ui.label(format!("Editing {map}"));
+                ui.label(review_heading(review, map));
             }
             ui.label(RichText::new("Files this action will write").strong());
             for file in review["files"].as_array().into_iter().flatten() {

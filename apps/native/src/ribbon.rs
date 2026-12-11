@@ -8,7 +8,7 @@
 
 use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools, workspace_preset};
 use dawsu_application::{
-    Application, WorkspacePreset,
+    Application,
     drum_view::{DrumView, DrumViewSnapshot},
     view::SceneSnapshot,
 };
@@ -82,7 +82,7 @@ pub fn show(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
 pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
     let compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
-    let right_w = workspace_preset::right_group_width(preset, RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
+    let right_w = workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
     let gap = if compact { 1.5 } else { 6.0 };
     let row_rect = ui.max_rect();
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
@@ -170,18 +170,16 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
         });
     }
 
-    // 3. Pinned Right: optional Studio ▸ switch (Focus mode) + Compact toggle + 3-zone switches well.
+    // 3. Pinned Right: Focus | Studio toggle + Compact toggle + 3-zone switches well.
     if right_rect.width() > 1.0 {
         ui.scope_builder(egui::UiBuilder::new().id_salt("ribbon-right").max_rect(right_rect), |ui| {
             ui.set_clip_rect(right_rect);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                if vis.studio_switch {
-                    if workspace_preset::studio_switch_pill(ui).clicked() {
-                        ctx.app.set_workspace_preset(WorkspacePreset::Studio);
-                    }
-                    ui.add_space(RIGHT_INNER_GAP);
+                if let Some(mode) = workspace_preset::workspace_toggle(ui, preset) {
+                    ctx.app.set_workspace_preset(mode);
                 }
+                ui.add_space(RIGHT_INNER_GAP);
                 if compact_toggle_button(ui, compact).clicked() {
                     ctx.app.set_compact_toolbar(!compact);
                 }
@@ -677,6 +675,9 @@ mod tests {
             open_copied_map(&mut harness, source);
             harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
             harness.get_by_label("Compact toolbar").click();
+            harness.run_steps(2);
+            // A real click on a button leaves it with the keyboard focus; the test pointer does not.
+            harness.get_by_label("Compact toolbar").focus();
             harness.run_steps(2);
             let compact = harness.state().app.preferences().compact_toolbar;
             assert!(harness.ctx.memory(|m| m.focused().is_some()), "the click leaves the button focused");

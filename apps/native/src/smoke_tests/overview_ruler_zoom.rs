@@ -393,7 +393,7 @@ fn info_strip_shows_selected_row_stats() {
     let hits = hits_of(&harness, "Hard");
     let average = (hits.iter().map(|h| f64::from(h.1)).sum::<f64>() / hits.len() as f64).round();
     let at_playhead = hits.iter().rev().find(|h| h.0 <= 1700.0).unwrap().1;
-    let text = format!("Hard: {} hits · Average volume {average}% · Volume at playhead {at_playhead}%", hits.len());
+    let text = format!("Hard: {} moments · Average volume {average}% · Volume at playhead {at_playhead}%", hits.len());
     let row = harness.state().app.mapset_overview().rows.iter().find(|r| r.version == "Hard").unwrap().clone();
     assert_eq!(info_text(&row, &hits, 1700.0), text);
     assert!(harness.query_by_label(&text).is_some(), "the strip shows {text:?}");
@@ -524,7 +524,7 @@ fn header_with_zoom_fits_at_1024x640() {
     assert_label_in_viewport(&harness, "Open in editor", "Overview header at 1024x640");
     let zoom = harness.query_all_by_label_contains("Zoom").next().expect("zoom slider").rect();
     assert_rect_in_viewport(zoom, viewport, "zoom slider at 1024x640");
-    let info = harness.query_by_label_contains("Hard: 4 hits").expect("info strip for the anchor row").rect();
+    let info = harness.query_by_label_contains("Hard: 4 moments").expect("info strip for the anchor row").rect();
     assert_rect_in_viewport(info, viewport, "info strip at 1024x640");
 }
 
@@ -796,7 +796,7 @@ fn master_header_shows_its_hit_count() {
     let (harness, _) = open(&scratch);
     let rect = row_rect(&harness, "Hitsounds");
     let count = harness.state().app.mapset_overview().rows.iter().find(|r| r.is_hs).unwrap().hits.len();
-    let wanted = format!("{count} hits");
+    let wanted = format!("{count} moments");
     let tag = shapes(&harness)
         .iter()
         .find_map(|s| match s {

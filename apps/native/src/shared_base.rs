@@ -171,6 +171,11 @@ impl SharedBase {
         self.open
     }
 
+    /// The match leniency in ms this window counts at; the difficulty tabs count at it too.
+    pub fn leniency(&self) -> f64 {
+        clamp_leniency(&self.leniency)
+    }
+
     pub fn show_window(&mut self) {
         *self = SharedBase {
             open: true,
@@ -862,7 +867,7 @@ mod tests {
     /// map and one leniency.
     #[test]
     fn kittest_the_tab_and_the_window_count_the_same_matches() {
-        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
         use std::time::Duration;
         let scratch = dawsu_test_support::Scratch::new("kittest-shared-base-matched-agree");
         let (source, target) = copy_synthetic_multi_diff(&scratch);
@@ -880,8 +885,17 @@ mod tests {
             let tab = n.strip_matched.iter().find(|(p, _)| crate::strip::label(p) == "Hard").map(|(_, &c)| c);
             (window, tab)
         };
-        step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_shared_base_scanning() && hard(n).0.is_some() && hard(n).1.is_some());
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::time::Instant::now() < deadline
+            && (harness.state().app.is_shared_base_scanning() || hard(harness.state()).0.is_none() || hard(harness.state()).1.is_none())
+        {
+            harness.step();
+            std::thread::sleep(Duration::from_millis(2));
+        }
         harness.run_steps(3);
+        let n = harness.state();
+        let window_tabs: Vec<_> = n.shared_base.cached_projections.iter().map(|t| (t.version.clone(), t.matched, t.loading)).collect();
+        assert!(hard(n).0.is_some() && hard(n).1.is_some(), "window {window_tabs:?}, tabs {:?}, enabled {}", n.strip_matched, n.app.shared_base_enabled());
         let (window, tab) = hard(harness.state());
         assert_eq!(window, Some(3), "the window counts Hard's matches at 1 ms");
         assert_eq!(tab, window, "the Hard tab and the Shared Base window give the same matched count");
