@@ -59,6 +59,8 @@ mod menus;
 mod menus_data;
 mod midi_import;
 mod mixer;
+#[cfg(test)]
+mod mockups;
 mod mode_tabs;
 mod osu_link_ui;
 mod overview_screen;

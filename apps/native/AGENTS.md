@@ -8,4 +8,5 @@ Pure-Rust `eframe`/`egui` desktop frontend (Layer 7): rendering, input routing, 
 - Keep `eframe::App::update` strictly non-blocking (<16 ms): no `thread::sleep`, synchronous image decode, full-folder scans, pipe reads, or raw `fs::write` over live files; cap GPU texture caches.
 - Module cap: <=600 target, 800 hard non-test LOC per `.rs` file (`#[cfg(test)]` excluded). Split large views (`timeline.rs`, `export.rs`, `start.rs`, `main.rs`, `inspector.rs`) into cohesive submodules before adding features (+25 LOC hotfix margin in ratchet).
 - Cover new UI flows in `src/smoke_tests/` (`egui_kittest`) alongside manual copied-map checks for OS window/audio/picker behavior.
+- Spec images: render real-UI mockups (test-only `src/mockups/`) per [docs/MOCKUPS.md](../../docs/MOCKUPS.md).
 - New egui companion crate: check it targets egui 0.37 (same minor) before adding it; mixed minors give duplicate `egui::Ui` types.
