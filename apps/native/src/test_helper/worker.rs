@@ -89,6 +89,8 @@ pub(crate) enum ToWorker {
     },
     /// The "UI ideas" tab (S6, `ideas_io.rs`).
     Idea(IdeaCmd),
+    /// The bytes of `design-tokens.json` (S7), built on the first ROOT pass.
+    Tokens(Vec<u8>),
     Stop,
 }
 
@@ -290,6 +292,11 @@ impl Worker {
                 }
                 Ok(ToWorker::Idea(cmd)) => {
                     self.idea(cmd, &outbox, &session, &mut notice);
+                    continue;
+                }
+                Ok(ToWorker::Tokens(json)) => {
+                    // A failure only means no mockup tokens; `tokens-css` says the file is missing.
+                    let _ = super::tokens::save(&self.root, &json);
                     continue;
                 }
                 Ok(ToWorker::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,

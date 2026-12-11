@@ -259,8 +259,13 @@ impl egui::Plugin for HelperPlugin {
         if !self.title_sent {
             self.title_sent = true;
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(TITLE.into()));
-            // Mockup tokens (S7): here, not in `setup`, so `pixels_per_point` is the window's.
-            let _ = tokens::write(ui.ctx(), &self.root);
+            // Mockup tokens (S7): here, not in `setup`, so `pixels_per_point` is the window's. The
+            // worker writes the file (fsync and retries stay off the egui thread).
+            if let Ok(json) = tokens::json(ui.ctx())
+                && let Some(worker) = lock(&self.shared).worker.as_ref()
+            {
+                worker.send(worker::ToWorker::Tokens(json));
+            }
         }
     }
 

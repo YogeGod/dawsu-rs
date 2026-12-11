@@ -1,6 +1,6 @@
-//! `design-tokens.json` for UI mockups (plan 3.7, S7). Written once, on the helper's first ROOT
-//! pass (when `pixels_per_point` is final), into the helper folder. `dawsu-helper tokens-css`
-//! makes the mockup CSS from it.
+//! `design-tokens.json` for UI mockups (plan 3.7, S7). Built once, on the helper's first ROOT
+//! pass (when `pixels_per_point` is final), and written into the helper folder by the worker.
+//! `dawsu-helper tokens-css` makes the mockup CSS from it.
 //!
 //! Mockups use the default palette (`theme::DARK`, owner decision); the live palette is in the
 //! file for reference. Each palette is read by destructuring `Palette` with no `..`, so a new
@@ -203,13 +203,17 @@ pub(crate) fn design_tokens(ctx: &egui::Context, live: &Palette) -> DesignTokens
     }
 }
 
-/// Writes `design-tokens.json` in the helper folder `root` (a few KB, once per start). A failure
-/// only means no mockup tokens; `dawsu-helper tokens-css` then says the file is missing.
-pub(crate) fn write(ctx: &egui::Context, root: &Path) -> Result<(), String> {
-    let tokens = design_tokens(ctx, &theme::palette());
-    let json = serde_json::to_vec_pretty(&tokens).map_err(|e| e.to_string())?;
+/// The bytes of `design-tokens.json` (a few KB), built on the egui thread from its context.
+pub(crate) fn json(ctx: &egui::Context) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(&design_tokens(ctx, &theme::palette())).map_err(|e| e.to_string())
+}
+
+/// Writes `json` as `design-tokens.json` in the helper folder `root`. On the worker only: it
+/// fsyncs and may wait for a reader. A failure only means no mockup tokens; `dawsu-helper
+/// tokens-css` then says the file is missing.
+pub(crate) fn save(root: &Path, json: &[u8]) -> Result<(), String> {
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    dawsu_foundation::safe_write::write_new(&root.join(TOKENS_FILE), &json).map_err(|e| e.to_string())
+    dawsu_foundation::safe_write::write_new(&root.join(TOKENS_FILE), json).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -334,12 +338,12 @@ mod tests {
     fn write_puts_a_readable_design_tokens_json_in_the_helper_folder() {
         let scratch = Scratch::new("helper-tokens");
         let root = scratch.path("test-helper");
-        write(&ctx(), &root).unwrap();
+        save(&root, &json(&ctx()).unwrap()).unwrap();
         let bytes = std::fs::read(root.join(TOKENS_FILE)).unwrap();
         let tokens = dawsu_test_helper::tokens::read_tokens(&bytes).unwrap();
         assert_eq!(tokens.default_palette.len(), 43);
         if let Some(out) = std::env::var_os("DAWSU_TOKENS_OUT") {
-            write(&ctx(), Path::new(&out)).unwrap();
+            save(Path::new(&out), &json(&ctx()).unwrap()).unwrap();
         }
     }
 }

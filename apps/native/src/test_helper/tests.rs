@@ -211,6 +211,39 @@ fn a_second_window_turns_its_channel_off() {
     first.on_exit();
 }
 
+/// `design-tokens.json` is written by the worker, never by the egui thread (file IO and fsync stay
+/// off the 60 Hz thread). A window whose worker cannot own the channel writes no file.
+#[test]
+fn design_tokens_are_written_by_the_worker_not_the_egui_thread() {
+    use dawsu_test_helper::tokens::{TOKENS_FILE, read_tokens};
+    let scratch = Scratch::new("helper-tokens-worker");
+    let root = scratch.path("test-helper");
+    // Another window owns the channel, so this window's worker stops before its loop.
+    let dirs = HelperDirs::new(&root);
+    dirs.ensure().unwrap();
+    let LockOutcome::Held(other) = AppLock::acquire(&dirs.lock_file()).unwrap() else { panic!("lock taken") };
+    let ctx = context_with_helper(root.clone(), true);
+    run_until(&ctx, "channel off", |h| h.panel.channel_off.as_deref() == Some(OTHER_WINDOW));
+    for _ in 0..3 {
+        let _ = run(&ctx, root_input());
+    }
+    assert!(!root.join(TOKENS_FILE).exists(), "the egui thread wrote design-tokens.json");
+    ctx.on_exit();
+    drop(other);
+
+    // Control: a worker that owns the channel writes a readable file.
+    let ctx = context_with_helper(root.clone(), false);
+    let _ = run(&ctx, root_input());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !root.join(TOKENS_FILE).is_file() {
+        assert!(Instant::now() < deadline, "the worker never wrote {TOKENS_FILE}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ctx.on_exit();
+    let tokens = read_tokens(&std::fs::read(root.join(TOKENS_FILE)).unwrap()).unwrap();
+    assert_eq!(tokens.default_palette.len(), 43);
+}
+
 #[test]
 fn a_full_outbox_shows_claude_is_not_reading() {
     let scratch = Scratch::new("helper-full-outbox");
