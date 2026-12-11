@@ -444,9 +444,8 @@ impl ToolTarget for DrumRowTarget<'_> {
                 };
                 let dest_ms = (t + applied_delta).max(0.0);
                 if let Some(existing) = nearest_moment(h, dest_ms, 5.0)
-                    && let Some(existing_lane) = dest_members.iter().find(|l| {
-                        h.moments()[existing.0].has_hit(l) || items.iter().any(|(m, lane, ..)| *m == existing && lane == *l)
-                    })
+                    && let Some(existing_lane) =
+                        dest_members.iter().find(|l| h.moments()[existing.0].has_hit(l) || items.iter().any(|(m, lane, ..)| *m == existing && lane == *l))
                 {
                     keys.push(Some(HitKey { moment: existing.0, lane: existing_lane.clone() }));
                     continue;
