@@ -685,6 +685,30 @@ mod tests {
             harness.run_steps(2);
             assert!(harness.state().app.is_playing(), "Space plays");
             assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button again");
+            assert!(harness.ctx.memory(|m| m.focused().is_some()), "the button keeps its focus, so the Tab order stays");
+        }
+
+        /// Space in a text field types a space and does not play.
+        #[test]
+        fn space_in_a_text_field_types_and_does_not_play() {
+            let scratch = Scratch::new("kittest-space-in-text");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
+            harness.state_mut().app.update_preferences(|p| p.show_browser = true);
+            harness.run_steps(2);
+            // The Browser's search field: a text field in the editor with no dialog open.
+            harness.query_all_by_role(Role::TextInput).next().expect("a text field in the editor").focus();
+            harness.run_steps(2);
+            assert!(harness.ctx.text_edit_focused(), "a text field has the keyboard");
+            harness.key_press(egui::Key::Space);
+            harness.event(egui::Event::Text(" ".into()));
+            harness.run_steps(2);
+            assert!(!harness.state().app.is_playing(), "Space in a text field does not play");
+            let text = harness.query_all_by_role(Role::TextInput).next().and_then(|n| n.value()).unwrap_or_default();
+            assert_eq!(text, " ", "the text field gets the space");
+            assert!(harness.ctx.text_edit_focused(), "the text field keeps the keyboard");
         }
     }
 }

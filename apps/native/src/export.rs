@@ -522,7 +522,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
             let source = document.path.clone();
             let source_name = difficulty_name(&source);
             let source_lanes = document.composer.lanes.len();
-            let source_moments = document.composer.hitsounds().moments().len();
+            let source_moments = crate::status::moment_count(app);
             let backups_display = crate::prompts::display_path(&app.backups_folder().to_string_lossy());
             let is_busy = app.is_busy();
             let status = app.export_status();

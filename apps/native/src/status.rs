@@ -39,6 +39,11 @@ pub fn sound_moment_lane_counts(sounds: usize, moments: usize, lanes: usize) -> 
     format!("{} · {} · {} shown", n(sounds, "sound", "sounds"), n(moments, "moment", "moments"), n(lanes, "lane", "lanes"))
 }
 
+/// The open difficulty's moments: the one count the status bar and Export say "moments" for.
+pub fn moment_count(app: &Application) -> usize {
+    app.document().map_or(0, |document| document.composer.hitsounds().moments().len())
+}
+
 /// `audioLabel`: the device's name, or "Audio output".
 pub fn audio_label(device: &str) -> (String, String) {
     if device.is_empty() { ("Audio output".into(), "Audio output".into()) } else { (device.into(), format!("Audio output: {device}")) }
@@ -201,11 +206,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.set_error(Some(error));
                     }
                 }
-                let (sounds, moments) = scene.moments.hits_by_time().fold((0, 0), |(sounds, moments), (_, _, hits)| {
-                    let n = hits.count();
-                    (sounds + n, moments + usize::from(n > 0))
-                });
-                let counts = sound_moment_lane_counts(sounds, moments, scene.lane_order.len());
+                let sounds = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+                let counts = sound_moment_lane_counts(sounds, moment_count(app), scene.lane_order.len());
                 ui.label(RichText::new(counts).size(12.5).color(p.secondary));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -358,6 +360,26 @@ mod tests {
     fn the_counts_use_one_word_each() {
         assert_eq!(sound_moment_lane_counts(15, 10, 4), "15 sounds · 10 moments · 4 lanes shown");
         assert_eq!(sound_moment_lane_counts(1, 1, 1), "1 sound · 1 moment · 1 lane shown");
+    }
+
+    /// Build 3 finding 35: the status bar's "moments" is the same count Export says, and a stacked
+    /// moment (two sounds at one time) counts once as a moment and twice as sounds.
+    #[test]
+    fn kittest_the_status_bar_counts_moments_like_export() {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-status-moments");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source);
+        harness.run_steps(2);
+        let n = harness.state();
+        let moments = moment_count(&n.app);
+        let scene = n.scene.as_ref().expect("a scene");
+        let sounds: usize = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+        assert!(moments > 0 && sounds > moments, "the map has a stacked moment: {sounds} sounds, {moments} moments");
+        let label = sound_moment_lane_counts(sounds, moments, scene.lane_order.len());
+        assert!(harness.query_by_label(&label).is_some(), "the status bar says {label}");
     }
 
     #[test]

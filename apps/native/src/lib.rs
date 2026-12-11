@@ -761,15 +761,33 @@ impl Native {
             && !self.slider_popover.is_open()
             && !self.folder_menu.is_open()
             && !list_filter::is_active(&ctx);
-        // Space plays unless a text field has the keyboard: a focused button gives up its focus first,
-        // so egui does not turn Space into a second click on it (build 3 finding 9).
-        if keys_open
-            && !self.browser.row_focused
-            && !ctx.text_edit_focused()
-            && ctx.input(|i| i.key_pressed(egui::Key::Space))
-            && let Some(id) = ctx.memory(|m| m.focused())
-        {
-            ctx.memory_mut(|m| m.surrender_focus(id));
+        // Space plays unless a text field has the keyboard (build 3 finding 9). With a button focused,
+        // the Space press is taken out before the widgets run, so egui does not turn it into a second
+        // click; the button keeps its focus, so the Tab order stays where the user left it.
+        if keys_open && !self.browser.row_focused && !ctx.text_edit_focused() && !self.app.is_stroke_open() && ctx.memory(|m| m.focused().is_some()) {
+            let spaces: Vec<egui::Modifiers> = ctx.input_mut(|i| {
+                let mut spaces = Vec::new();
+                i.events.retain(|e| match e {
+                    egui::Event::Key { key: egui::Key::Space, pressed: true, repeat, modifiers, .. } => {
+                        if !*repeat {
+                            spaces.push(*modifiers);
+                        }
+                        false
+                    }
+                    _ => true,
+                });
+                spaces
+            });
+            for modifiers in spaces {
+                if self.keys_mode {
+                    // Keysounds mode plays on plain Space only (keysound_keys::handle).
+                    if !(modifiers.shift || modifiers.ctrl || modifiers.command || modifiers.alt) {
+                        self.app.command("play");
+                    }
+                } else if let Some(chord) = input::chord(egui::Key::Space, modifiers) {
+                    self.app.key(chord);
+                }
+            }
         }
         let keys_free = keys_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
