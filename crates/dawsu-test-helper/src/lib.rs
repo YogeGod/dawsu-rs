@@ -16,6 +16,7 @@ pub mod cli;
 pub mod ideas;
 pub mod lock;
 pub mod mailbox;
+pub mod marker;
 pub mod protocol;
 pub mod recording;
 

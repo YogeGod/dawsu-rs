@@ -3,7 +3,8 @@
     Builds and packages dawsu! for Windows x64 GitHub Releases.
 
 .DESCRIPTION
-    1. Optionally builds `dawsu-native.exe` (via `cargo build --locked`).
+    1. Optionally builds `dawsu-native.exe` (via `cargo build --locked`). Refuses an exe that is a
+       GUI Test Helper test build (it holds DAWSU_TEST_HELPER_MARKER), also with -SkipBuild.
     2. Stages `dawsu-native.exe` as `dawsu.exe`, `dawsu_vst3_host.exe` (if built), and docs into a flat folder.
     3. Produces `dawsu-v<version>-windows-x64-portable.zip`.
     4. Invokes Inno Setup (`ISCC.exe`) if installed to produce `dawsu-v<version>-windows-x64-setup.exe`.
@@ -39,6 +40,15 @@ function Assert-FlatStageDir {
     if ($dirs.Count -gt 0) {
         throw "Stage folder $StageDir must be flat but contains subfolder(s): $(($dirs | ForEach-Object { $_.Name }) -join ', ')"
     }
+}
+
+# True when the file holds the GUI Test Helper's test-build marker bytes. Latin-1 maps each byte
+# to one char, so an ordinal search finds the ASCII marker anywhere in a binary (PowerShell 5.1 too).
+function Test-TestBuildMarker {
+    param([Parameter(Mandatory)][string]$Path)
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $text = [System.Text.Encoding]::GetEncoding(28591).GetString($bytes)
+    return $text.IndexOf("DAWSU_TEST_HELPER_MARKER", [System.StringComparison]::Ordinal) -ge 0
 }
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
@@ -91,6 +101,11 @@ $TargetDir = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Pa
 $AppExe = Join-Path $TargetDir "$Profile\dawsu-native.exe"
 if (-not (Test-Path $AppExe)) {
     throw "Expected binary not found at $AppExe (run without -SkipBuild first)."
+}
+# A GUI Test Helper test build carries DAWSU_TEST_HELPER_MARKER. Never package one, also with
+# -SkipBuild. Checked before anything is staged.
+if (Test-TestBuildMarker $AppExe) {
+    throw "Refusing to package ${AppExe}: it is a test build (DAWSU_TEST_HELPER_MARKER found). Build the release without extra features."
 }
 
 # Locate optional VST3 sidecar host next to target binary or in native/vst3-host build dirs.

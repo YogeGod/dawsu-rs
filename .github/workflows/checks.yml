@@ -148,6 +148,16 @@ jobs:
         if: ${{ !cancelled() }}
         run: cargo check -p dawsu-native --no-default-features --locked
 
+      # The GUI Test Helper is built only with its feature on (test builds), so the steps above
+      # never lint or test its code. Never in a release build (tools/verify-handoff.test.mjs).
+      - name: GUI Test Helper lints
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
+
+      - name: GUI Test Helper tests
+        if: ${{ !cancelled() }}
+        run: cargo test -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --locked --no-fail-fast
+
       # The tool tests; the first one also checks that --no-default-features leaves the sounds out.
       - name: Verifier tests
         if: ${{ !cancelled() }}
