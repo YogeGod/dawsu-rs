@@ -3,9 +3,10 @@
 //! Mirrors the Win32 `Local\<name>`, `Local\<name>-req`, and `Local\<name>-done` objects
 //! expected by `native/vst3-host/host.cpp` (Protocol v4).
 
-use crate::host::{
-    HostError, MAX_EVENTS, MAX_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION, SHM_FLAG_BYPASSED, SHM_FLAG_HAS_AUDIO_IN, ShmBlock, ShmEvent, ShmProcessContext,
-};
+use crate::host::{HostError, ShmEvent, ShmProcessContext};
+// Only the Win32 shared-memory channel reads the block layout; elsewhere the channel is a stub.
+#[cfg(windows)]
+use crate::host::{MAX_EVENTS, MAX_FRAMES, PROTOCOL_MAGIC, PROTOCOL_VERSION, SHM_FLAG_BYPASSED, SHM_FLAG_HAS_AUDIO_IN, ShmBlock};
 
 #[cfg(windows)]
 mod imp {

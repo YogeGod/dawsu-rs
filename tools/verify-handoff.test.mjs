@@ -202,7 +202,8 @@ test("autoSkipsRustChecks skips only when a non-empty change set has no Rust-aff
 // IDEA-1: the CC BY-NC osu! default sounds (assets/osu-defaults-cc-by-nc/) must stay behind
 // `bundle-osu-defaults`, so a `--no-default-features` build of the editor embeds none of them.
 function cargoTree(args) {
-  const res = spawnSync("cargo", ["tree", "-p", "dawsu-native", "--locked", ...args], {
+  // --color never: CI sets CARGO_TERM_COLOR=always, and colour codes break the line parsing below.
+  const res = spawnSync("cargo", ["tree", "-p", "dawsu-native", "--locked", "--color", "never", ...args], {
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,

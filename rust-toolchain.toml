@@ -1,2 +1,4 @@
 [toolchain]
 channel = "1.100.0"
+# CI's `rustup toolchain install --component ...` installs only what this file lists.
+components = ["clippy", "rustfmt"]

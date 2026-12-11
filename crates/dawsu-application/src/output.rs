@@ -1035,7 +1035,12 @@ mod tests {
 
     #[test]
     fn a_refused_copy_target_is_named_by_its_difficulty_not_its_path() {
-        let path = Path::new(r"\\?\F:\osu!\Songs\1 A - B\A - B (C) [Insane].osu");
+        // A canonical difficulty path as the platform gives it (a `\` path is one file name off Windows).
+        let path = if cfg!(windows) {
+            Path::new(r"\\?\F:\osu!\Songs\1 A - B\A - B (C) [Insane].osu")
+        } else {
+            Path::new("/home/a/osu!/Songs/1 A - B/A - B (C) [Insane].osu")
+        };
         let named = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion:Akitoshi's Insane\n".to_vec()).file;
         assert_eq!(difficulty_label(&named, path), "Akitoshi's Insane");
         let unnamed = OsuFile::read(b"osu file format v14\n[Metadata]\nVersion: \n".to_vec()).file;

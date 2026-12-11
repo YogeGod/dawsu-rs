@@ -98,7 +98,10 @@ impl Scratch {
         let dir = std::env::temp_dir().join(format!("dawsu-test-{name}-{}-{n}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("scratch folder");
-        Scratch(dir)
+        // The real path, as the app sees a file after it opens it: CI temp folders reach it through
+        // a Windows 8.3 short name (`RUNNER~1`) or the macOS `/var` -> `/private/var` link.
+        let real = dir.canonicalize().expect("scratch folder path");
+        Scratch(dawsu_foundation::path::plain_os_path(&real))
     }
 
     pub fn dir(&self) -> &Path {

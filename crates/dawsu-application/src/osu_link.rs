@@ -1,4 +1,8 @@
-use std::fs::{self, OpenOptions};
+use std::fs;
+// Only the Windows MTIPC pipe reader uses these.
+#[cfg(windows)]
+use std::fs::OpenOptions;
+#[cfg(windows)]
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -7,6 +11,9 @@ use std::path::{Path, PathBuf};
 /// 2. osu!lazer `File -> Edit externally` mounted temp folder (cross-platform)
 /// 3. osu!stable window title matched against the Songs folder (Windows)
 pub fn find_open_osu_map(songs_folder: Option<&Path>) -> Result<PathBuf, String> {
+    // The Songs folder only resolves the Windows-only MTIPC and window-title routes.
+    #[cfg(not(windows))]
+    let _ = songs_folder;
     #[cfg(windows)]
     if let Some((folder, osu_file)) = try_read_mtipc() {
         return resolve_in_songs(&folder, &osu_file, songs_folder, "osu! (MTIPC)");

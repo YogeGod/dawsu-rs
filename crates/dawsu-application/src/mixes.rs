@@ -1054,13 +1054,14 @@ mod tests {
         ];
         let publication = publish(&staged, Some(&ledger), &|| false).unwrap();
         // One file can't be removed: it stays, and so does its entry, so a cleanup can retry it.
-        // Windows: another program holds it open without sharing deletion. Unix: the folder is read-only.
         let locked = &staged[0].path;
+        // Windows: another program holds it open without sharing deletion.
         #[cfg(windows)]
         let holder = {
             use std::os::windows::fs::OpenOptionsExt;
             fs::OpenOptions::new().read(true).share_mode(1).open(locked).unwrap()
         };
+        // Unix has no per-file lock against deletion: a read-only folder keeps every file in it.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1075,9 +1076,18 @@ mod tests {
             fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
         }
         assert!(locked.exists(), "locked stays");
-        assert!(!staged[1].path.exists(), "the other goes");
-        let names: Vec<_> = ledger.entries().unwrap().into_iter().map(|entry| entry.name).collect();
-        assert_eq!(names, ["dawsu-mix-a-1.wav"]);
+        let mut names: Vec<_> = ledger.entries().unwrap().into_iter().map(|entry| entry.name).collect();
+        names.sort();
+        #[cfg(windows)]
+        {
+            assert!(!staged[1].path.exists(), "the other goes");
+            assert_eq!(names, ["dawsu-mix-a-1.wav"]);
+        }
+        #[cfg(unix)]
+        {
+            assert!(staged[1].path.exists(), "the read-only folder keeps the other too");
+            assert_eq!(names, ["dawsu-mix-a-1.wav", "dawsu-mix-b-1.wav"]);
+        }
     }
 
     #[test]

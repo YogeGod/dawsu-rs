@@ -217,8 +217,9 @@ mod tests {
         }
     }
 
+    /// Where the platform installs a VST3 plug-in (a `\` path is one file name off Windows).
     fn kontakt() -> &'static Path {
-        Path::new(r"C:\Program Files\Common Files\VST3\Kontakt 7.vst3")
+        if cfg!(windows) { Path::new(r"C:\Program Files\Common Files\VST3\Kontakt 7.vst3") } else { Path::new("/Library/Audio/Plug-Ins/VST3/Kontakt 7.vst3") }
     }
 
     fn app_with_status(status: &str) -> crate::Application {
