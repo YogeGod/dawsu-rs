@@ -136,7 +136,8 @@ fn noise(n: f64) -> f64 {
 }
 
 /// The idle pose with its life motion. `bounce_from`: when the last reply arrived.
-pub(crate) fn pose(now: f64, bounce_from: Option<f64>) -> Pose {
+#[cfg(test)]
+fn pose(now: f64, bounce_from: Option<f64>) -> Pose {
     pose_in(now, bounce_from, Mood::Idle)
 }
 
