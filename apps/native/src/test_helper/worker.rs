@@ -11,7 +11,7 @@
 use dawsu_foundation::safe_write;
 use dawsu_test_helper::{
     AppLock, Direction, Envelope, HelperDirs, INBOUND_PER_TICK, LockOutcome, MailError, Message, OUTBOX_CAP, Receiver, SendOutcome, Sender,
-    protocol::new_session_id,
+    protocol::{Element, HighlightTarget, new_session_id},
 };
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -37,6 +37,8 @@ pub(crate) const OTHER_WINDOW: &str = "Helper is open in another window.";
 pub(crate) enum Author {
     You,
     Claude,
+    /// The helper itself (for example "not on screen"); never saved.
+    Helper,
 }
 
 /// One line of the chat, as kept in `chat.jsonl`.
@@ -51,7 +53,13 @@ pub(crate) struct ChatLine {
 
 /// From the panel to the worker.
 pub(crate) enum ToWorker {
-    Chat(String),
+    /// A chat message, with the element the owner pointed at.
+    Chat {
+        text: String,
+        element: Option<Element>,
+    },
+    /// The owner pointed at an element (`element_picked`).
+    Picked(Element),
     ClearHistory,
     Stop,
 }
@@ -67,6 +75,8 @@ pub(crate) enum FromWorker {
     Notice(String),
     /// The channel is off for this app run (another window owns it, or the folder failed).
     ChannelOff(String),
+    /// Claude asks to light up an element (this session only; seconds not yet clamped).
+    Highlight { target: HighlightTarget, seconds: f32 },
 }
 
 /// The panel's side of the worker. `Send + Sync`, as `egui::Plugin` needs.
@@ -185,10 +195,14 @@ impl Worker {
         let mut next_poll = Instant::now();
         while !self.stopped() {
             match self.rx.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
-                Ok(ToWorker::Chat(text)) => {
-                    if self.send(&outbox, &session, Message::Chat { text: text.clone(), element: None, bug_id: None }, &mut notice) {
+                Ok(ToWorker::Chat { text, element }) => {
+                    if self.send(&outbox, &session, Message::Chat { text: text.clone(), element, bug_id: None }, &mut notice) {
                         history.push(ChatLine { author: Author::You, text, earlier: false });
                     }
+                    continue;
+                }
+                Ok(ToWorker::Picked(element)) => {
+                    self.send(&outbox, &session, Message::ElementPicked { element }, &mut notice);
                     continue;
                 }
                 Ok(ToWorker::ClearHistory) => {
@@ -244,12 +258,18 @@ impl Worker {
             }
         };
         for received in &report.messages {
-            // `highlight` (S3), `mockup_ready` and `queued` (S6) and `checklist_reload` (S5) are
-            // handled by later slices; until then they are read and set aside.
-            if let Message::Reply { text } = &received.envelope.message {
-                let line = ChatLine { author: Author::Claude, text: text.clone(), earlier: received.envelope.session != session };
-                history.push(line.clone());
-                self.tell(FromWorker::Line(line));
+            let this_session = received.envelope.session == session;
+            // `mockup_ready` and `queued` (S6) and `checklist_reload` (S5) are handled by later
+            // slices; until then they are read and set aside.
+            match &received.envelope.message {
+                Message::Reply { text } => {
+                    let line = ChatLine { author: Author::Claude, text: text.clone(), earlier: !this_session };
+                    history.push(line.clone());
+                    self.tell(FromWorker::Line(line));
+                }
+                // Node ids are valid for one app session only: another session's highlight is dropped.
+                Message::Highlight { target, seconds } if this_session => self.tell(FromWorker::Highlight { target: target.clone(), seconds: *seconds }),
+                _ => {}
             }
             let _ = inbox.finish(received);
         }

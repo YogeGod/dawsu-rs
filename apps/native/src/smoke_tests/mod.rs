@@ -48,6 +48,8 @@ mod start_prefs;
 mod start_songs_height;
 #[cfg(feature = "test-helper")]
 mod test_helper;
+#[cfg(feature = "test-helper")]
+mod test_helper_pick;
 mod timeline_inspector_edit;
 mod track_event_colors;
 mod ui_polish_palette_c;

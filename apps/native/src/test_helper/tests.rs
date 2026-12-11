@@ -65,8 +65,10 @@ fn the_title_is_set_on_the_first_root_pass_and_only_once() {
 #[test]
 fn hooks_in_another_viewport_draw_nothing_swallow_nothing_and_send_no_command() {
     let scratch = Scratch::new("helper-not-root");
-    // The panel is open, so a missing ROOT check would draw it (and set the title) here.
+    // The panel is open and "Point at it" armed, so a missing ROOT check would draw the panel,
+    // set the title or take the press here.
     let ctx = context_with_helper(scratch.path("test-helper"), true);
+    ctx.plugin::<HelperPlugin>().lock().helper().tools.arm_pick();
     let preview = ViewportId::from_hash_of("map-preview");
     let events = vec![
         Event::PointerMoved(pos2(1500.0, 800.0)),
@@ -100,6 +102,61 @@ fn hooks_in_another_viewport_draw_nothing_swallow_nothing_and_send_no_command() 
         .filter(|l| [panel_area_id(), panel::mascot_area_id(), more_area_id()].contains(&l.id))
         .collect();
     assert!(helper_layers.is_empty(), "no helper area: {helper_layers:?}");
+    let helper = ctx.plugin::<HelperPlugin>().lock().helper().tools.pick_armed;
+    assert!(helper, "pick mode is still waiting for a click in the main window");
+    assert!(ctx.plugin::<HelperPlugin>().lock().helper().tools.probe.is_none(), "no pick was made in another viewport");
+    ctx.on_exit();
+}
+
+/// An immediate viewport (Map Preview) runs its whole pass inside the main window's pass, and
+/// `Context::viewport_id()` reads ROOT again in its `output_hook`. Pick mode must still ignore a
+/// click there, a waiting highlight must be resolved in the main window's tree (not in the
+/// preview's), and the main window's own pass must still pick.
+#[test]
+fn a_click_in_an_immediate_viewport_inside_the_main_pass_is_not_taken() {
+    let scratch = Scratch::new("helper-immediate");
+    let ctx = context_with_helper(scratch.path("test-helper"), false);
+    {
+        let plugin = ctx.plugin::<HelperPlugin>();
+        let helper = plugin.lock();
+        let mut helper = helper.helper();
+        helper.tools.arm_pick();
+        helper.tools.highlight(dawsu_test_helper::protocol::HighlightTarget::Label { label: "Main button".into(), role: None }, 2.0);
+    }
+    let preview = ViewportId::from_hash_of("map-preview");
+    let click = vec![
+        Event::PointerMoved(pos2(100.0, 100.0)),
+        Event::PointerButton { pos: pos2(100.0, 100.0), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+        Event::PointerButton { pos: pos2(100.0, 100.0), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+    ];
+    let mut seen = Vec::new();
+    let mut output = ctx.run_ui(root_input(), |ui| {
+        let mut input = root_input();
+        input.viewport_id = preview;
+        input.viewports.entry(preview).or_default().parent = Some(ViewportId::ROOT);
+        input.events = click.clone();
+        // What eframe does for an immediate viewport: a nested pass on the same context.
+        let mut inner = ui.ctx().run_ui(input, |ui| seen = ui.input(|i| i.events.clone()));
+        inner.textures_delta.clear();
+        let _ = ui.button("Main button");
+        end_frame(ui.ctx());
+    });
+    output.textures_delta.clear();
+    assert_eq!(seen, click, "the preview's click reaches the preview unchanged");
+    let helper = ctx.plugin::<HelperPlugin>();
+    assert!(helper.lock().helper().tools.pick_armed, "still waiting for a click in the main window");
+    let shown = helper.lock().helper().tools.shown.clone();
+    let notes: Vec<String> = helper.lock().helper().panel.lines.iter().map(|l| l.text.clone()).collect();
+    assert!(shown.is_some() && notes.is_empty(), "the highlight was found in the main window's tree: {shown:?} {notes:?}");
+    let mut root = root_input();
+    root.events = click.clone();
+    let mut output = ctx.run_ui(root, |ui| {
+        seen = ui.input(|i| i.events.clone());
+        end_frame(ui.ctx());
+    });
+    output.textures_delta.clear();
+    assert!(!seen.iter().any(|e| matches!(e, Event::PointerButton { .. })), "the main window's click is taken: {seen:?}");
+    assert!(!helper.lock().helper().tools.pick_armed, "and makes the pick");
     ctx.on_exit();
 }
 

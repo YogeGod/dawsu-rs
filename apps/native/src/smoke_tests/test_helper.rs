@@ -41,14 +41,14 @@ pub(crate) fn build_helper_harness(scratch: &Scratch, size: egui::Vec2) -> (Harn
 }
 
 /// Runs `f` on the helper's state between passes (never during one).
-fn with_helper<R>(h: &Harness<'_, Native>, f: impl FnOnce(&mut Helper) -> R) -> R {
+pub(super) fn with_helper<S, R>(h: &Harness<'_, S>, f: impl FnOnce(&mut Helper) -> R) -> R {
     let plugin = h.ctx.plugin::<HelperPlugin>();
     let plugin = plugin.lock();
     f(&mut plugin.helper())
 }
 
 /// Steps until `ready(helper)` holds; panics after `timeout` (time, not a frame count).
-fn step_until_helper(h: &mut Harness<'_, Native>, timeout: Duration, what: &str, mut ready: impl FnMut(&Helper) -> bool) {
+pub(super) fn step_until_helper<S>(h: &mut Harness<'_, S>, timeout: Duration, what: &str, mut ready: impl FnMut(&Helper) -> bool) {
     let deadline = Instant::now() + timeout;
     loop {
         h.step();
@@ -60,18 +60,23 @@ fn step_until_helper(h: &mut Harness<'_, Native>, timeout: Duration, what: &str,
     }
 }
 
-fn outbox_files(root: &Path, kind: &str) -> Vec<PathBuf> {
+pub(super) fn outbox_files(root: &Path, kind: &str) -> Vec<PathBuf> {
     let outbox = HelperDirs::new(root).outbox();
     dawsu_test_helper::mailbox::pending_names(&outbox).unwrap().into_iter().filter(|n| n.kind == kind).map(|n| outbox.join(n.file_name())).collect()
 }
 
-fn wait_for_hello(h: &mut Harness<'_, Native>, root: &Path) -> String {
-    step_until(h, Duration::from_secs(3), |_| !outbox_files(root, "hello").is_empty());
+pub(super) fn wait_for_hello<S>(h: &mut Harness<'_, S>, root: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while outbox_files(root, "hello").is_empty() {
+        assert!(Instant::now() < deadline, "no hello within 3 s");
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let bytes = fs::read(&outbox_files(root, "hello")[0]).unwrap();
     serde_json::from_slice::<Envelope>(&bytes).unwrap().session
 }
 
-fn open_panel(h: &mut Harness<'_, Native>) {
+pub(super) fn open_panel<S>(h: &mut Harness<'_, S>) {
     h.get_by_label(MASCOT_LABEL).click();
     h.run_steps(2);
     assert!(with_helper(h, |p| p.panel.open), "a click on the mascot opens the panel");
@@ -81,18 +86,18 @@ fn panel_rect(h: &Harness<'_, Native>) -> egui::Rect {
     h.ctx.memory(|m| m.area_rect(panel_area_id())).expect("panel shown")
 }
 
-fn press(h: &mut Harness<'_, Native>, pos: egui::Pos2, pressed: bool) {
+pub(super) fn press<S>(h: &mut Harness<'_, S>, pos: egui::Pos2, pressed: bool) {
     h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
 }
 
-fn click_at(h: &mut Harness<'_, Native>, pos: egui::Pos2) {
+pub(super) fn click_at<S>(h: &mut Harness<'_, S>, pos: egui::Pos2) {
     h.input_mut().events.push(Event::PointerMoved(pos));
     press(h, pos, true);
     press(h, pos, false);
     h.run_steps(2);
 }
 
-fn type_text(h: &mut Harness<'_, Native>, text: &str) {
+pub(super) fn type_text<S>(h: &mut Harness<'_, S>, text: &str) {
     h.input_mut().events.push(Event::Text(text.into()));
     h.run_steps(1);
 }

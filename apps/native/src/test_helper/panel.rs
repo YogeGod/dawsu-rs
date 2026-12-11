@@ -4,8 +4,11 @@
 //! `Order::Debug`: egui puts menus and combo boxes at `Order::Foreground`, under the panel.
 
 use super::mascot;
+use super::picker;
+use super::tools::Tools;
 use super::worker::{Author, ChatLine, FromWorker, HISTORY_KEEP, ToWorker, WorkerHandle};
 use crate::theme;
+use dawsu_test_helper::protocol::Element;
 use eframe::egui::{self, Align2, Order, Pos2, RichText, vec2};
 use std::collections::VecDeque;
 
@@ -13,6 +16,10 @@ pub(crate) const MASCOT_LABEL: &str = "Test helper";
 pub(crate) const MESSAGE_LABEL: &str = "Message to Claude";
 pub(crate) const MORE_LABEL: &str = "More";
 pub(crate) const CLEAR_LABEL: &str = "Clear chat";
+pub(crate) const POINT_LABEL: &str = "Point at it";
+pub(crate) const FORGET_LABEL: &str = "Forget it";
+/// The line under the chat while "Point at it" waits for the click.
+pub(crate) const POINT_HINT: &str = "Click the element you mean. Esc cancels.";
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
 const CHAT_HEIGHT: f32 = 220.0;
 const MARGIN: f32 = 12.0;
@@ -25,6 +32,11 @@ pub(crate) fn panel_area_id() -> egui::Id {
 }
 pub(crate) fn more_area_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-more")
+}
+
+/// True for the helper's own areas (the pointer tools leave clicks there alone).
+pub(crate) fn is_helper_area(id: egui::Id) -> bool {
+    [mascot_area_id(), panel_area_id(), more_area_id()].contains(&id)
 }
 
 /// The panel's state. Lives in the plugin; only the egui thread touches it.
@@ -40,6 +52,8 @@ pub(crate) struct Panel {
     /// Why the channel is off for this run (another window owns it).
     pub(crate) channel_off: Option<String>,
     pub(crate) more_open: bool,
+    /// What the next message points at ("Point at it").
+    pub(crate) attached: Option<Element>,
     /// When the last reply arrived (egui time), for the 1 s bounce.
     pub(crate) bounce_from: Option<f64>,
     reply_arrived: bool,
@@ -63,7 +77,23 @@ impl Panel {
             }
             FromWorker::Notice(text) => self.notice = Some(text),
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
+            // `Helper::show` hands highlights to the pointer tools before they get here.
+            FromWorker::Highlight { .. } => {}
         }
+    }
+
+    /// The owner pointed at `element`: it goes with the next message, and the message box
+    /// takes the keyboard again (the "Point at it" click took it).
+    pub(crate) fn attach(&mut self, element: Element) {
+        self.attached = Some(element);
+        self.focus_draft = self.open;
+    }
+
+    /// A line from the helper itself, for example "Claude pointed at ..., but it is not on screen".
+    /// Shown in this run only; not saved in `chat.jsonl`.
+    pub(crate) fn note(&mut self, text: String) {
+        self.lines.push_back(ChatLine { author: Author::Helper, text, earlier: false });
+        self.trim();
     }
 
     fn trim(&mut self) {
@@ -81,7 +111,7 @@ impl Panel {
         egui::Rect::from_min_size(at.clamp(screen.min, max), size)
     }
 
-    pub(crate) fn show(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>) {
+    pub(crate) fn show(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, tools: &mut Tools) {
         let now = ctx.input(|i| i.time);
         if std::mem::take(&mut self.reply_arrived) {
             self.bounce_from = Some(now);
@@ -101,7 +131,7 @@ impl Panel {
             mascot::paint(ui.painter(), rect, &palette, mascot::pose(now, self.open, self.bounce_from));
         });
         if self.open {
-            self.show_panel(ctx, worker, mascot_rect, &palette);
+            self.show_panel(ctx, worker, tools, mascot_rect, &palette);
         } else {
             self.more_open = false;
         }
@@ -110,7 +140,7 @@ impl Panel {
         }
     }
 
-    fn show_panel(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, mascot_rect: egui::Rect, palette: &theme::Palette) {
+    fn show_panel(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, tools: &mut Tools, mascot_rect: egui::Rect, palette: &theme::Palette) {
         // Above the mascot, right edges lined up; below it when the mascot is near the top.
         let above = mascot_rect.top() > ctx.content_rect().center().y;
         let (pivot, anchor) = if above {
@@ -150,6 +180,7 @@ impl Panel {
                                 (Author::You, _) => "You",
                                 (Author::Claude, false) => "Claude",
                                 (Author::Claude, true) => "Claude (earlier reply)",
+                                (Author::Helper, _) => "Helper",
                             };
                             ui.label(RichText::new(who).small().color(palette.muted));
                             ui.label(&line.text);
@@ -157,6 +188,7 @@ impl Panel {
                     },
                 );
                 ui.separator();
+                self.show_tools(ui, tools, palette);
                 let can_send = self.channel_off.is_none();
                 ui.horizontal(|ui| {
                     let edit =
@@ -181,6 +213,31 @@ impl Panel {
         }
     }
 
+    /// "Point at it", "Forget it" and one line saying what the next message points at. Always
+    /// the same height, so nothing below or above it moves (see the fixed chat height).
+    fn show_tools(&mut self, ui: &mut egui::Ui, tools: &mut Tools, palette: &theme::Palette) {
+        ui.horizontal(|ui| {
+            let point = ui.add(egui::Button::new(POINT_LABEL).selected(tools.pick_armed));
+            if point.clicked() {
+                if tools.pick_armed {
+                    tools.pick_armed = false;
+                } else {
+                    tools.arm_pick();
+                }
+            }
+            if ui.add_enabled(self.attached.is_some(), egui::Button::new(FORGET_LABEL)).clicked() {
+                self.attached = None;
+            }
+        });
+        let (text, color) = match (&self.attached, tools.pick_armed) {
+            (_, true) => (POINT_HINT.to_owned(), palette.focus),
+            (Some(element), false) => (format!("Pointing at: {}", picker::describe(element)), palette.text),
+            (None, false) => ("Point at an element to send it with your message.".to_owned(), palette.muted),
+        };
+        ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
+        ui.separator();
+    }
+
     fn send_draft(&mut self, worker: Option<&WorkerHandle>) {
         let text = self.draft.trim().to_owned();
         if text.is_empty() || self.channel_off.is_some() {
@@ -189,8 +246,9 @@ impl Panel {
         self.draft.clear();
         self.lines.push_back(ChatLine { author: Author::You, text: text.clone(), earlier: false });
         self.trim();
+        let element = self.attached.take();
         if let Some(worker) = worker {
-            worker.send(ToWorker::Chat(text));
+            worker.send(ToWorker::Chat { text, element });
         }
     }
 
