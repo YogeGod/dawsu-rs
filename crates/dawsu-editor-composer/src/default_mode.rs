@@ -1,5 +1,5 @@
 //! Default Hitsounding mode constraint engine: keeps interactive edits within osu!stable-native
-//! default skin combinations (zero custom sample mixes, zero per-hit volume overrides).
+//! default skin combinations (zero custom sample mixes, one volume for the skin hits of a moment).
 //!
 //! Rules enforced on every edited moment when `Composer::default_hitsound_mode` is enabled:
 //! - New hits (click, paint, toggle) go only on default skin hit lanes (`Standard { set, sound:
@@ -8,14 +8,18 @@
 //!   or paste puts them back as they are, and a move across the "Other lanes in this map" divider
 //!   onto such a row makes that lane's hit (owner decision, 2026-12-11). Placing a skin hit on a
 //!   moment never strips them; the rules below apply to the skin hits of the moment only.
+//!   Such a kept hit stays unchanged, its own volume and color too: placing, nudging, moving or
+//!   pasting a skin hit onto its moment never resets it to the moment volume (orchestrator
+//!   reading of the owner's "keep the other hit", 2026-12-11).
 //! - At most one `hitnormal` bank per moment: placing a different `hitnormal` smart-swaps the old
 //!   one (even when `protect_normals == true`, since a `hitnormal` stays on the moment).
 //! - At most one addition bank shared across `hitwhistle`, `hitfinish`, and `hitclap` on a moment:
 //!   placing an addition from bank `S` re-banks any existing additions on that moment to `S`, and
 //!   ensures a default `hitnormal` exists (using `fallback_normal_set`, i.e., `S`) so
 //!   `MixReason::NoHitnormal` cannot occur.
-//! - One uniform volume per moment via `Hitsounds::set_volume(id, target_volume)` so
-//!   `MixReason::VolumesDiffer` cannot occur.
+//! - One uniform volume for the skin hits of a moment via `Hitsounds::set_volume(id,
+//!   target_volume)`, so the skin hits cannot cause `MixReason::VolumesDiffer`. A kept hit on
+//!   another lane keeps its own volume as a per-hit override.
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::{Hitsounds, LaneSource, MomentId};
@@ -59,6 +63,20 @@ pub fn insert_volume_for(hits: &Hitsounds, existing: Option<MomentId>, fallback:
         }
     }
     fallback.clamp(floor, 100)
+}
+
+/// The (lane, volume) of each hit on moment `id` that is not a default skin hit.
+fn other_lane_volumes(hits: &Hitsounds, id: MomentId) -> Vec<(SampleIdentity, i32)> {
+    let m = hits.moment(id);
+    m.hits().filter(|h| !is_default_skin_lane(hits, h)).map(|h| (h.clone(), m.hit_volume(h))).collect()
+}
+
+/// Sets the moment volume of `id` for its skin hits; the hits on other lanes keep `kept` volumes.
+fn set_skin_volume(hits: &mut Hitsounds, id: MomentId, vol: i32, kept: Vec<(SampleIdentity, i32)>) {
+    hits.set_volume(id, vol);
+    for (lane, volume) in kept {
+        hits.set_hit_volume(id, &lane, volume);
+    }
 }
 
 /// Inserts `lane` on moment `id` under osu!stable Default Hitsounding smart-swap rules.
@@ -142,8 +160,9 @@ pub fn apply_default_insert(
         }
     }
 
-    // Unify moment volume unconditionally so `has_hit_volume_overrides()` is always false.
-    hits.set_volume(id, vol);
+    // One volume for the skin hits, so they never differ; hits on other lanes keep theirs.
+    let kept = other_lane_volumes(hits, id);
+    set_skin_volume(hits, id, vol, kept);
     Some(canonical)
 }
 
@@ -189,7 +208,8 @@ pub fn put_back(hits: &mut Hitsounds, items: &[(MomentId, SampleIdentity, i32, O
 
 /// Normalizes an already-populated moment after move, paste, duplicate, or repeat so it conforms
 /// to osu!stable Default Hitsounding rules (at most 1 default hitnormal, at most 1 addition bank,
-/// hitnormal present whenever additions exist, and 1 uniform volume).
+/// hitnormal present whenever additions exist, and 1 uniform volume for the skin hits). Hits on
+/// other lanes are left unchanged, their volume too.
 pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addition_set: Option<SampleSet>, target_volume: i32) {
     let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
     let vol = target_volume.clamp(floor, 100);
@@ -238,7 +258,8 @@ pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addi
             hits.add_hit_with_volume(id, canonical_default_lane(aset, role), vol);
         }
     }
-    hits.set_volume(id, vol);
+    let kept = other_lane_volumes(hits, id);
+    set_skin_volume(hits, id, vol, kept);
 }
 
 #[cfg(test)]
@@ -449,6 +470,47 @@ mod tests {
         let m = &c.hitsounds().moments()[0];
         assert!(m.has_hit(normal2), "the index-2 hit at 1000 ms is still there");
         assert_eq!(m.hit_color(normal2), Some("#123456"), "it keeps its color");
+        assert_eq!(m.hit_volume(normal2), 30, "it keeps its own volume");
+    }
+
+    /// Fix round 5 item 3: a skin hitnormal of another bank does not smart-swap an index-2 hitnormal.
+    #[test]
+    fn default_mode_drum_hitnormal_keeps_an_index_2_hitnormal() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let row = row_of(&c, SampleSet::Drum, Hitsound::Normal);
+        c.begin("Insert");
+        c.insert(SongTime::from_ms(1000.0), row as i32).expect("placed");
+        c.commit();
+        assert!(c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Drum, Hitsound::Normal)));
+        assert_index_2_hit_kept(&c, &normal2);
+    }
+
+    /// Fix round 5 item 4: Ctrl+Enter (move_selection_to) rebuilds the skin hits of the
+    /// destination moment and leaves its index-2 hit as it is.
+    #[test]
+    fn default_mode_move_selection_to_keeps_an_index_2_hit_on_the_moment() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        let placed = c.insert(SongTime::from_ms(1500.0), row as i32).expect("placed");
+        c.commit();
+        c.selected.replace([crate::HitKey { moment: placed.moment, lane: placed.lane }]);
+        assert_eq!(c.move_selection_to(1000.0), Ok(true));
+        assert!(c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)), "the clap moved");
+        assert_index_2_hit_kept(&c, &normal2);
+    }
+
+    /// Fix round 5 item 7: a map-file hit on the moment is kept like an index-2 hit.
+    #[test]
+    fn default_mode_place_keeps_a_file_lane_hit_on_the_moment() {
+        let mut c = test_composer();
+        let snare = SampleIdentity::File("custom-snare.wav".to_owned());
+        c.apply("fixture", |h| h.add_hit_with_volume_and_color(MomentId(0), snare.clone(), 30, Some("#123456")));
+        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        c.insert(SongTime::from_ms(1000.0), row as i32).expect("placed");
+        c.commit();
+        assert_index_2_hit_kept(&c, &snare);
     }
 
     #[test]
@@ -514,7 +576,8 @@ mod tests {
         let before = hit_at(&c, 1000.0, &normal2).expect("fixture hit");
         c.selected.replace([crate::HitKey { moment: 0, lane: normal2.clone() }, crate::HitKey { moment: 0, lane: skin.clone() }]);
         c.nudge_ms(250.0);
-        assert!(hit_at(&c, 1250.0, &skin).is_some(), "the skin hit moved");
+        // Skin first: the skin hit keeps 60; a one-pass put_back would give it the index-2 hit's 30.
+        assert_eq!(hit_at(&c, 1250.0, &skin).map(|(volume, _)| volume), Some(60), "the skin hit moved with its volume");
         assert_eq!(hit_at(&c, 1250.0, &normal2), Some(before), "the index-2 hit survived the move");
     }
 
@@ -526,7 +589,7 @@ mod tests {
         c.selected.replace([crate::HitKey { moment: 0, lane: normal2.clone() }, crate::HitKey { moment: 0, lane: skin.clone() }]);
         c.copy();
         assert_eq!(c.paste(3000.0), crate::PasteReport { added: 2, skipped: 0 });
-        assert!(hit_at(&c, 3000.0, &skin).is_some(), "the skin hit was pasted");
+        assert_eq!(hit_at(&c, 3000.0, &skin).map(|(volume, _)| volume), Some(60), "the skin hit was pasted with its volume");
         assert_eq!(hit_at(&c, 3000.0, &normal2), Some(before), "the index-2 hit was pasted and kept");
     }
 

@@ -421,6 +421,10 @@ impl ToolTarget for DrumRowTarget<'_> {
                 h.remove_hit(MomentId(k.moment), &k.lane);
             }
             let max_c = self.ctx.coord_lanes.len() as i32 - 1;
+            // The hits to place, and their slot in `keys` (the selection keeps its order). They go
+            // in with one put_back, so skin lanes are placed before the others.
+            let (mut keys, mut slots) = (Vec::<Option<HitKey>>::new(), Vec::new());
+            let mut items: Vec<(MomentId, SampleIdentity, i32, Option<String>)> = Vec::new();
             for (k, t, v, color) in snapshot_values {
                 let orig_g = self.ctx.group_of_identity.get(&k.lane).copied();
                 let dest_members: &[SampleIdentity] = if let Some(g) = orig_g
@@ -440,18 +444,26 @@ impl ToolTarget for DrumRowTarget<'_> {
                 };
                 let dest_ms = (t + applied_delta).max(0.0);
                 if let Some(existing) = nearest_moment(h, dest_ms, 5.0)
-                    && let Some(existing_lane) = dest_members.iter().find(|l| h.moments()[existing.0].has_hit(l))
+                    && let Some(existing_lane) = dest_members.iter().find(|l| {
+                        h.moments()[existing.0].has_hit(l) || items.iter().any(|(m, lane, ..)| *m == existing && lane == *l)
+                    })
                 {
-                    new.push(HitKey { moment: existing.0, lane: existing_lane.clone() });
+                    keys.push(Some(HitKey { moment: existing.0, lane: existing_lane.clone() }));
                     continue;
                 }
                 let preferred = (applied_rows == 0).then_some(&k.lane);
                 let lane = choose_member_lane(h, self.file, dest_ms, dest_members, preferred);
                 let moment = nearest_moment(h, dest_ms, 5.0).unwrap_or_else(|| h.add_moment(SongTime::from_ms(dest_ms), v));
-                // put_back keeps a hit on a lane outside the default skin (index 2+, a map file).
-                let placed = dawsu_editor_composer::default_mode::put_back(h, &[(moment, lane, v, color)], default_mode);
-                new.extend(placed.into_iter().flatten().map(|lane| HitKey { moment: moment.0, lane }));
+                slots.push(keys.len());
+                keys.push(None);
+                items.push((moment, lane, v, color));
             }
+            // put_back keeps a hit on a lane outside the default skin (index 2+, a map file).
+            let placed = dawsu_editor_composer::default_mode::put_back(h, &items, default_mode);
+            for ((slot, (moment, ..)), lane) in slots.into_iter().zip(&items).zip(placed) {
+                keys[slot] = lane.map(|lane| HitKey { moment: moment.0, lane });
+            }
+            new.extend(keys.into_iter().flatten());
             Ok::<_, Infallible>(())
         });
         if rows != 0 {
@@ -878,6 +890,34 @@ mod tests {
         let moved = moment_at(&composer, 1250.0).unwrap();
         assert_eq!(composer.hitsounds().moments()[moved].hit_volume(&kick_b()), 70, "it keeps its volume");
         assert_eq!(composer.selected.items().len(), 1, "it stays selected");
+    }
+
+    /// Fix round 5 item 2: a file hit (primary, volume 30) dragged with a skin hit (volume 60) in
+    /// default mode: each keeps its own volume (the skin hit is placed first).
+    #[test]
+    fn default_mode_drag_of_a_file_hit_and_a_skin_hit_keeps_both_volumes() {
+        let (mut composer, file, groups) = grouped_fixture();
+        composer.default_hitsound_mode = true;
+        let m = composer.hitsounds().moments().len();
+        composer.history.update_external(|h| {
+            let id = h.add_moment(SongTime::from_ms(1000.0), 30);
+            h.add_hit_with_volume(id, kick_b(), 30);
+            h.add_hit_with_volume(id, normal(), 60);
+        });
+        let keys = [HitKey { moment: m, lane: kick_b() }, HitKey { moment: m, lane: normal() }];
+        composer.selected.replace(keys.clone());
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+
+        target.begin("Move");
+        target.move_by(&keys, 250.0, 0);
+        target.commit();
+        let moved = moment_at(&composer, 1250.0).expect("the hits moved");
+        let at = &composer.hitsounds().moments()[moved];
+        assert_eq!(at.hit_volume(&normal()), 60, "the skin hit keeps its volume");
+        assert_eq!(at.hit_volume(&kick_b()), 30, "the file hit keeps its volume");
+        assert_eq!(composer.selected.primary(), Some(&HitKey { moment: moved, lane: kick_b() }), "the primary stays first");
     }
 
     #[test]
