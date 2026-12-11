@@ -180,6 +180,8 @@ pub(crate) struct IntegrityState {
     user_pick: Option<PathBuf>,
     /// Per child path: its result and its `integrity_rev`.
     results: HashMap<PathBuf, (RowIntegrity, u64)>,
+    /// The open master's key the stored results were made against.
+    results_key: Option<MasterKey>,
     next_rev: u64,
     cache: Cache,
     seen: Trigger,
@@ -335,6 +337,15 @@ impl Application {
         self.async_jobs.mapset_overview.integrity.results.get(path).map_or(0, |(_, rev)| *rev)
     }
 
+    /// The stored results were made against another state of the open master than the live one
+    /// (an edit, a new listing, or the master closed): they show until a re-check lands. Worked out
+    /// on read (no `view_revision` bump of its own); it hashes the master's listing, so call it once
+    /// per frame.
+    pub fn mapset_integrity_stale(&self) -> bool {
+        let state = &self.async_jobs.mapset_overview.integrity;
+        !state.results.is_empty() && state.results_key != self.open_master_key()
+    }
+
     /// How long the last integrity step took.
     pub fn mapset_integrity_timing(&self) -> Option<IntegrityTiming> {
         self.async_jobs.mapset_overview.integrity.timing
@@ -373,6 +384,7 @@ impl Application {
         let old = std::mem::replace(&mut st.integrity.seen, trigger);
         if old.0 != st.integrity.seen.0 && !st.integrity.results.is_empty() {
             st.integrity.results.clear();
+            st.integrity.results_key = None;
             self.bump_view_revision();
         }
         let st = &mut self.async_jobs.mapset_overview;
@@ -436,6 +448,7 @@ impl Application {
             next.insert(path, (integrity, rev));
         }
         state.results = next;
+        state.results_key = Some(out.key);
         state.timing = Some(out.timing);
         if changed {
             self.bump_view_revision();

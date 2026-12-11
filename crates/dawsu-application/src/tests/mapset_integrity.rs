@@ -445,3 +445,21 @@ fn catalyst_integrity_step_timing() {
     );
     assert_eq!(timing.checked + timing.reused, CHILDREN);
 }
+
+/// S6: after a master edit the old reports stay shown until the new ones arrive; the overview
+/// marks them out of date meanwhile (`mapset_integrity_stale`).
+#[test]
+fn master_edit_marks_shown_results_stale_until_the_recheck_lands() {
+    let mut s = set("integrity-stale", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    assert!(!s.app.mapset_integrity_stale(), "no results yet: nothing out of date");
+    poll_until(&mut s.app, "the reports", |a| matches!(integrity(a, "Easy"), RowIntegrity::Report(_)));
+    settle(&mut s.app);
+    assert!(!s.app.mapset_integrity_stale(), "fresh results");
+    set_open_volume(&mut s.app, 30);
+    s.app.poll();
+    assert!(s.app.mapset_integrity_stale(), "the master changed: the shown results are out of date");
+    assert!(matches!(integrity(&s.app, "Easy"), RowIntegrity::Report(_)), "the old report still shows");
+    std::thread::sleep(Duration::from_millis(350));
+    poll_until(&mut s.app, "the re-check", |a| report(a, "Easy").volume_only == 1);
+    assert!(!s.app.mapset_integrity_stale(), "the re-check matches the master again");
+}
