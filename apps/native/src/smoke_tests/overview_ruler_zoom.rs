@@ -797,6 +797,11 @@ fn master_header_shows_its_hit_count() {
     let rect = row_rect(&harness, "Hitsounds");
     let count = harness.state().app.mapset_overview().rows.iter().find(|r| r.is_hs).unwrap().hits.len();
     let wanted = format!("{count} moments");
+    // One meaning of "moments": the open difficulty's Overview row counts what the status bar and Export count.
+    let app = &harness.state().app;
+    let open_path = app.document().expect("a map is open").path.clone();
+    let open_row = app.mapset_overview().rows.iter().find(|r| r.path == open_path).expect("the open difficulty's row");
+    assert_eq!(open_row.hits.len(), crate::status::moment_count(app), "Overview and the status bar count the same moments");
     let tag = shapes(&harness)
         .iter()
         .find_map(|s| match s {

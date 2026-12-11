@@ -764,7 +764,9 @@ impl Native {
         // Space plays unless a text field has the keyboard (build 3 finding 9). With a button focused,
         // the Space press is taken out before the widgets run, so egui does not turn it into a second
         // click; the button keeps its focus, so the Tab order stays where the user left it.
-        if keys_open && !self.browser.row_focused && !ctx.text_edit_focused() && !self.app.is_stroke_open() && ctx.memory(|m| m.focused().is_some()) {
+        // While a stroke is open the press is still taken, but nothing runs (as the keymap path).
+        if keys_open && !self.browser.row_focused && !ctx.text_edit_focused() && ctx.memory(|m| m.focused().is_some()) {
+            let stroke_open = self.app.is_stroke_open() || self.view.vol_handles.is_active() || (self.keys_mode && self.roll.has_active_stroke());
             let spaces: Vec<egui::Modifiers> = ctx.input_mut(|i| {
                 let mut spaces = Vec::new();
                 i.events.retain(|e| match e {
@@ -778,7 +780,7 @@ impl Native {
                 });
                 spaces
             });
-            for modifiers in spaces {
+            for modifiers in spaces.into_iter().filter(|_| !stroke_open) {
                 if self.keys_mode {
                     // Keysounds mode plays on plain Space only (keysound_keys::handle).
                     if !(modifiers.shift || modifiers.ctrl || modifiers.command || modifiers.alt) {
