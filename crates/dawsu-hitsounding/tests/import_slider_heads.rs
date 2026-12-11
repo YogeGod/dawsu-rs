@@ -159,6 +159,94 @@ fn a_blocked_slider_head_is_counted_as_one_slider_head() {
     assert!(!r.import_would_change());
 }
 
+/// A soft map with its own timing lines (one per line of `lines`).
+fn map_with(lines: &str, objects: &str) -> OsuFile {
+    read(format!(
+        "osu file format v14\r\n\r\n[General]\r\nSampleSet: Soft\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n{lines}\r\n\r\n[HitObjects]\r\n{objects}\r\n"
+    )
+    .as_bytes())
+}
+
+/// Every slider part other than the head re-reads with exactly the sounds and volume it had.
+fn other_nodes_unchanged(before: &Hitsounds, after: &Hitsounds) {
+    let nodes = |h: &Hitsounds| -> Vec<_> {
+        h.moments()
+            .iter()
+            .filter(|m| !matches!(m.place(), Place::SliderNode { node: 0, .. }))
+            .map(|m| (m.time().ms(), m.volume(), m.hits().cloned().collect::<Vec<_>>()))
+            .collect()
+    };
+    assert_eq!(nodes(after), nodes(before));
+}
+
+#[test]
+fn the_read_back_catches_a_tick_file_at_the_head_s_new_index() {
+    // Saved with no tick file; a soft-slidertick.wav at index 1 by read-back time changes the ticks.
+    let file = child(0);
+    let h = imported(&file, &[]);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    let mismatch = verify_compiled_osu(&out.to_bytes(), &h, &["soft-slidertick.wav".to_string()]).unwrap_err();
+    assert!(mismatch.detail.contains("slider tick"), "{mismatch}");
+}
+
+#[test]
+fn repeats_and_ticks_keep_their_index_and_volume() {
+    let file = map(0, 60, "100,100,1000,2,0,L|300:100,2,200");
+    let h = imported(&file, &[]);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();
+    let reread = dec(&read(&out.to_bytes()), &[]);
+    other_nodes_unchanged(&dec(&file, &[]), &reread);
+    assert_eq!(reread.bodies()[0].ticks().len(), dec(&file, &[]).bodies()[0].ticks().len());
+}
+
+#[test]
+fn the_shared_line_keeps_slider_velocity_and_kiai() {
+    let file = map_with("0,500,4,2,0,60,1,0\r\n800,-50,4,2,0,60,0,1", "100,100,1000,2,0,L|300:100,1,200");
+    let (out, problems) = comp(&file, &imported(&file, &[]));
+    assert!(problems.is_empty(), "{problems:?}");
+    let summary = out.change_summary();
+    let added: Vec<&str> = summary.lines.iter().filter_map(|l| l.2.as_deref()).collect();
+    assert_eq!(added[0], "1000,-50,4,2,1,50,0,1", "{added:?}");
+    assert!(added[1].ends_with(",-50,4,2,0,60,0,1"), "{added:?}");
+    assert_eq!(dec(&read(&out.to_bytes()), &[]).bodies()[0].end(), dec(&file, &[]).bodies()[0].end(), "the slider keeps its length");
+}
+
+#[test]
+fn a_slide_file_at_index_2_refuses_and_a_hit_file_there_does_not() {
+    let file = child(0);
+    let index_2 = |h: &mut Hitsounds| {
+        let head = head(h);
+        h.set_moment_state(head, 50, [(lane(Hitsound::Normal, 2), 50), (lane(Hitsound::Clap, 2), 50)]);
+    };
+    let slide = vec!["soft-sliderslide2.wav".to_string()];
+    let mut h = imported(&file, &slide);
+    index_2(&mut h);
+    assert!(body_blocked(&comp(&file, &h).1));
+
+    let clap = vec!["soft-hitclap2.wav".to_string()];
+    let mut h = imported(&file, &clap);
+    index_2(&mut h);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, &clap).unwrap();
+    other_nodes_unchanged(&dec(&file, &clap), &dec(&read(&out.to_bytes()), &clap));
+}
+
+#[test]
+fn a_zero_length_slider_never_saves_a_changed_tail() {
+    // The tail reads its line at the head's lookup, so the shared line reaches it too. Compile does
+    // not see that yet (same as before 2026-12-11 for the volume); Save's read-back must stop it.
+    let file = map(0, 60, "100,100,1000,2,0,L|100:100,1,0");
+    let h = imported(&file, &[]);
+    let (out, problems) = comp(&file, &h);
+    if problems.is_empty() && verify_compiled_osu(&out.to_bytes(), &h, &[]).is_ok() {
+        other_nodes_unchanged(&dec(&file, &[]), &dec(&read(&out.to_bytes()), &[]));
+    }
+}
+
 /// The before/after count on copied real mapsets: set `DAWSU_IMPORT_CHECK` to a folder of mapset
 /// folders (copies, never the osu! Songs folder) and run with `--ignored --nocapture`. Each mapset's
 /// master is its `[Hitsounds]` difficulty; every other difficulty is checked against it.

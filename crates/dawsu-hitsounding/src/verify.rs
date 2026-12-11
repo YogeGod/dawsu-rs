@@ -240,6 +240,13 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
                 detail: format!("expected slider slide {}, but re-reading produced {}", format_sample(exp.slide()), format_sample(act.slide()),),
             });
         }
+        // Ticks read the body's index too: once the slide may move index, they are compared on their own.
+        if !exp.ticks().is_empty() && !same_body_sound(exp.tick(), act.tick(), &actual.folder_files) {
+            return Err(VerificationMismatch {
+                time_ms: Some(exp.start().ms()),
+                detail: format!("expected slider tick {}, but re-reading produced {}", format_sample(exp.tick()), format_sample(act.tick()),),
+            });
+        }
         if exp.whistle() != act.whistle() {
             return Err(VerificationMismatch {
                 time_ms: Some(exp.start().ms()),
