@@ -196,7 +196,8 @@ impl DrumView {
             return Ok(());
         }
         let lanes = visible_lanes(app);
-        let preset = read_and_bind_builtin(DEFAULT_OSU_KIT_NAME, &lanes)?;
+        let mut preset = read_and_bind_builtin(DEFAULT_OSU_KIT_NAME, &lanes)?;
+        defaults::with_sound_defaults(&mut preset, app);
         self.mapsets.insert(folder, Kit { preset, enabled: false, auto_detected: false });
         self.bump_revision();
         Ok(())
@@ -573,7 +574,8 @@ impl DrumView {
                 self.auto_detect_now(app, expected_map)?;
             } else {
                 let lanes = visible_lanes(app);
-                let preset = read_and_bind_builtin(BUILTIN_DRUM_MAPS[0].0, &lanes)?;
+                let mut preset = read_and_bind_builtin(BUILTIN_DRUM_MAPS[0].0, &lanes)?;
+                defaults::with_sound_defaults(&mut preset, app);
                 self.mapsets.insert(folder, Kit { preset, enabled: true, auto_detected: false });
                 self.bump_revision();
             }
@@ -589,6 +591,7 @@ impl DrumView {
             Some(path) => return self.request_import(app, expected_map, path, false),
             None => {
                 self.toggle(app, expected_map, on)?;
+                self.show_active_row_lanes(app);
                 self.persist_per_diff(app);
             }
         }

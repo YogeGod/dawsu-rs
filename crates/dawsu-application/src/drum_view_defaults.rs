@@ -69,8 +69,14 @@ impl DrumView {
 /// rows only change their lane: no note moves. A row the defaults put on a custom index (`Snare 2`
 /// on `soft-hitclap2`) gets that lane shown, so it never shows as unassigned.
 pub(super) fn take_sound_defaults(preset: &mut DrumMap, app: &mut Application) {
-    DrumFamily::apply_sound_defaults(preset, true, &DrumFamily::sound_table(app.drum_sound_choices()));
+    with_sound_defaults(preset, app);
     show_custom_index_lanes(app, preset);
+}
+
+/// [`take_sound_defaults`] without showing a lane: for a built-in drum map loaded on its own
+/// (first Drums view on, Drum Map Setup opened first). The lanes show when the Drums view is on.
+pub(super) fn with_sound_defaults(preset: &mut DrumMap, app: &Application) {
+    DrumFamily::apply_sound_defaults(preset, true, &DrumFamily::sound_table(app.drum_sound_choices()));
 }
 
 impl DrumView {
@@ -273,5 +279,38 @@ mod tests {
         assert!(assert_custom_index_rows_assigned(&app, &drums, name) > 0, "{name} has rows on a custom index");
         open(&mut app, &mut drums, map);
         assert!(assert_custom_index_rows_assigned(&app, &drums, "reopened") > 0);
+    }
+
+    /// Owner 2026-12-08 (r1): a built-in drum map loaded on its own also takes the current
+    /// defaults: the first Drums view on with Auto-detect off, and Drum Map Setup opened before
+    /// the Drums view. (Auto-detect builds its rows from the mapset's lanes, not a built-in.)
+    #[test]
+    fn a_built_in_drum_map_loaded_on_its_own_takes_the_current_defaults() {
+        for setup_first in [false, true] {
+            let scratch = Scratch::new("drum-defaults-auto-load");
+            let folder = scratch.path("mapset");
+            std::fs::create_dir_all(&folder).unwrap();
+            let mut app = Application::headless_with_projects(scratch.path("data"));
+            let mut drums = DrumView::for_editor();
+            let map = open(&mut app, &mut drums, {
+                let path = folder.join("Test - Drums (Me) [Hard].osu");
+                std::fs::write(&path, MAP).unwrap();
+                path
+            });
+            app.set_drum_sound_default("kick", "soft-hitwhistle").unwrap();
+            if setup_first {
+                drums.ensure_initialized(&mut app, &map).unwrap();
+            } else {
+                drums.set_auto_detect(&mut app, &map, false).unwrap();
+            }
+            drums.open_or_toggle_and_sync(&mut app, &map, None, true).unwrap();
+            let kick = active_lanes(&app, &drums)
+                .into_iter()
+                .zip(drums.active_map(&app).unwrap().rows.iter().map(|r| r.name.clone()))
+                .find_map(|(lane, name)| name.ends_with("Kick").then_some(lane))
+                .expect("a Kick row");
+            assert_eq!(kick.as_deref(), Some("Skin|soft-hitwhistle"), "Setup first: {setup_first}");
+            assert!(assert_custom_index_rows_assigned(&app, &drums, "Drums view on") > 0, "Setup first: {setup_first}");
+        }
     }
 }
