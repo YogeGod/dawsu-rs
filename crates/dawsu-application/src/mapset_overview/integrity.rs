@@ -109,19 +109,8 @@ struct CacheKey {
 }
 
 enum OpenMasterSource {
-    Open {
-        path: PathBuf,
-        generation: u64,
-        history_version: u64,
-        hits: Box<Hitsounds>,
-        file: Box<OsuFile>,
-        pending_names: Vec<String>,
-    },
-    Disk {
-        path: PathBuf,
-        project_root: Option<PathBuf>,
-        defaults: PathBuf,
-    },
+    Open { path: PathBuf, generation: u64, history_version: u64, hits: Box<Hitsounds>, file: Box<OsuFile>, pending_names: Vec<String> },
+    Disk { path: PathBuf, project_root: Option<PathBuf>, defaults: PathBuf },
 }
 
 struct ChildTarget {
@@ -227,7 +216,6 @@ impl Application {
     /// Polls the background integrity worker and starts a new check when rows, master, dirty
     /// state or folder files change (while the overview is visible).
     pub(crate) fn poll_mapset_integrity(&mut self) {
-        self.receive_integrity_msgs();
         let open_dirty = self.document.as_ref().map(|_| self.is_dirty());
         let folder_files_len = self.document.as_ref().map(|d| d.files.len());
         let st = &mut self.async_jobs.mapset_overview;
@@ -235,10 +223,7 @@ impl Application {
             return;
         }
         let rows_rev = st.overview.revision;
-        if rows_rev != st.integrity.last_rows_revision
-            || open_dirty != st.integrity.last_open_dirty
-            || folder_files_len != st.integrity.last_folder_files_len
-        {
+        if rows_rev != st.integrity.last_rows_revision || open_dirty != st.integrity.last_open_dirty || folder_files_len != st.integrity.last_folder_files_len {
             st.integrity.last_rows_revision = rows_rev;
             st.integrity.last_open_dirty = open_dirty;
             st.integrity.last_folder_files_len = folder_files_len;
@@ -327,7 +312,9 @@ impl Application {
         std::thread::spawn(move || run_integrity_job(input, &send));
     }
 
-    fn receive_integrity_msgs(&mut self) {
+    /// Drains a finished check every frame, also while the overview is hidden, so a job that
+    /// ends after the screen flips never stays in flight.
+    pub(super) fn receive_integrity_msgs(&mut self) {
         let msg = {
             let st = &mut self.async_jobs.mapset_overview;
             let Some(recv) = st.integrity.job.as_ref() else { return };
@@ -555,8 +542,8 @@ fn run_integrity_job(input: IntegrityJobInput, send: &mpsc::Sender<IntegrityJobM
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mapset_overview::{OverviewHit, RowSource, is_hs_row};
     use crate::OpenSource;
+    use crate::mapset_overview::{OverviewHit, RowSource, is_hs_row};
     use dawsu_test_support::Scratch;
     use std::sync::atomic::Ordering::SeqCst;
     use std::time::Duration;
@@ -627,11 +614,7 @@ mod tests {
 
     #[test]
     fn two_hs_diffs_make_master_ambiguous_and_show_no_findings() {
-        let rows = vec![
-            make_row("Hitsounds", RowStatus::Ready, 4),
-            make_row("Hitsounds 2", RowStatus::Ready, 4),
-            make_row("Hard", RowStatus::Ready, 10),
-        ];
+        let rows = vec![make_row("Hitsounds", RowStatus::Ready, 4), make_row("Hitsounds 2", RowStatus::Ready, 4), make_row("Hard", RowStatus::Ready, 10)];
         assert!(matches!(pick_master(&rows, None), MasterPick::Ambiguous(ref p) if p.len() == 2));
     }
 
@@ -691,6 +674,28 @@ mod tests {
             other => panic!("ExtraWhistle expected Report, got {other:?}"),
         }
         assert!(matches!(row_by_version(&app, "Taiko").integrity, RowIntegrity::NotChecked(_)));
+    }
+
+    #[test]
+    fn hiding_the_overview_mid_check_still_drains_the_job() {
+        let scratch = Scratch::new("ov-int-hide");
+        let set = scratch.path("set");
+        std::fs::create_dir_all(&set).unwrap();
+        let master = write_osu(&set, "Hitsounds", 0, "256,192,1000,1,8,0:0:0:0:");
+        write_osu(&set, "Hard", 0, "256,192,1000,1,0,0:0:0:0:");
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        open_map(&mut app, &master);
+        app.request_mapset_overview(true, None);
+        poll_until(&mut app, "integrity job to start", |a| a.async_jobs.mapset_overview.integrity.is_active());
+        // The screen flips to the editor while the check runs: nothing may stay in flight.
+        for _ in 0..5000 {
+            app.request_mapset_overview(false, None);
+            if !app.mapset_overview_in_flight() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("integrity job never drained while the overview was hidden");
     }
 
     #[test]

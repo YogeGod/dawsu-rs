@@ -392,6 +392,7 @@ impl Application {
         }
         self.overview_follow_open_document();
         self.receive_overview_msgs();
+        self.receive_integrity_msgs();
         self.poll_overview_listen();
         self.poll_volume_curves();
         if !self.async_jobs.mapset_overview.visible {

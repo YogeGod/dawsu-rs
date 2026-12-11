@@ -17,6 +17,7 @@ const SETS: [(&str, Option<SampleSet>); 4] =
     [("Keep", None), ("Normal", Some(SampleSet::Normal)), ("Soft", Some(SampleSet::Soft)), ("Drum", Some(SampleSet::Drum))];
 
 /// The dialog's fields, as Tauri's inputs start them.
+#[derive(Clone)]
 pub struct CopyDialog {
     pub open: bool,
     open_id: u64,
@@ -130,6 +131,12 @@ impl CopyDialog {
         CopyDialog { open: true, open_id, source: source.to_path_buf(), targets, keep_unmatched: true, import_mode: true, ..CopyDialog::default() }
     }
 
+    /// The ticked target paths (smoke tests).
+    #[cfg(test)]
+    pub(crate) fn ticked_targets(&self) -> Vec<PathBuf> {
+        self.targets.iter().filter(|t| t.1).map(|t| t.0.clone()).collect()
+    }
+
     /// Slider tick and slide audio only applies while unmatched hits are kept and hitsounds and sample sets are copied.
     fn slider_audio(&self) -> bool {
         self.keep_unmatched && self.hitsounds && self.sets
@@ -137,39 +144,8 @@ impl CopyDialog {
 
     /// True when the dialog's current copy options differ from `integrity::import_options()` (m4).
     pub(crate) fn options_differ_from_import_defaults(&self) -> bool {
-        let mut probe = CopyDialog {
-            targets: vec![(PathBuf::from("probe.osu"), true)],
-            ..CopyDialog {
-                open: self.open,
-                open_id: self.open_id,
-                source: self.source.clone(),
-                targets: Vec::new(),
-                leniency: self.leniency,
-                keep_unmatched: self.keep_unmatched,
-                later_wins: self.later_wins,
-                hitsounds: self.hitsounds,
-                bodies: self.bodies,
-                sets: self.sets,
-                volumes: self.volumes,
-                keep5: self.keep5,
-                start_index: self.start_index,
-                never_silent: self.never_silent,
-                storyboard: self.storyboard,
-                ticks: self.ticks,
-                slides: self.slides,
-                satisfied: self.satisfied,
-                whenever: self.whenever,
-                mute: self.mute,
-                divisors: self.divisors.clone(),
-                muted_divisors: self.muted_divisors.clone(),
-                min_length: self.min_length,
-                muted_index: self.muted_index.clone(),
-                muted_set: self.muted_set,
-                import_mode: self.import_mode,
-                fail: String::new(),
-            }
-        };
-        probe.targets = vec![(PathBuf::from("probe.osu"), true)];
+        // `check` needs one ticked target; the options do not depend on which.
+        let probe = CopyDialog { targets: vec![(PathBuf::from("probe.osu"), true)], ..self.clone() };
         probe.check().map_or(true, |(_, opts)| opts != dawsu_hitsounding::integrity::import_options())
     }
 
@@ -277,11 +253,7 @@ impl CopyDialog {
                                 .weak(),
                         );
                         if self.options_differ_from_import_defaults() {
-                            ui.label(
-                                RichText::new("The overview check uses the Import defaults.")
-                                    .small()
-                                    .color(crate::theme::palette().warning),
-                            );
+                            ui.label(RichText::new("The overview check uses the Import defaults.").small().color(crate::theme::palette().warning));
                         }
                     }
                     for ((_, on), (label, name)) in self.targets.iter_mut().zip(&target_labels) {
@@ -561,11 +533,7 @@ mod tests {
     #[test]
     fn start_import_ticks_targets_and_submits_integrity_import_options() {
         let source = PathBuf::from("set/Song [Hitsounds].osu");
-        let diffs = vec![
-            source.clone(),
-            PathBuf::from("set/Song [Hard].osu"),
-            PathBuf::from("set/Song [Easy].osu"),
-        ];
+        let diffs = vec![source.clone(), PathBuf::from("set/Song [Hard].osu"), PathBuf::from("set/Song [Easy].osu")];
         let d = CopyDialog::start_import_paths(&source, &diffs, &[PathBuf::from("set/Song [Hard].osu")]);
         assert!(d.open && d.import_mode);
         let (targets, opts) = d.check().expect("valid import dialog");

@@ -2,6 +2,8 @@
 
 use super::*;
 use crate::overview_screen::Screen;
+use dawsu_application::mapset_overview::integrity::same_path;
+use dawsu_application::mapset_overview::{MasterPick, RowIntegrity};
 
 fn settle_overview(harness: &mut Harness<'_, Native>) {
     step_until(harness, Duration::from_secs(10), |n| {
@@ -52,7 +54,7 @@ fn row_badges_and_import_button_show_for_flagged_child() {
 #[test]
 fn import_on_child_with_master_open_opens_copy_dialog_with_target_ticked() {
     let scratch = Scratch::new("ovs-int-import-open");
-    let (master, _clean, _flagged) = integrity_mapset(&scratch);
+    let (master, _clean, flagged) = integrity_mapset(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map_to_overview(&mut harness, master);
     settle_overview(&mut harness);
@@ -60,6 +62,42 @@ fn import_on_child_with_master_open_opens_copy_dialog_with_target_ticked() {
     harness.get_by_label("Import master hitsounds: Flagged").click();
     harness.run_steps(3);
     assert!(harness.state().copy.open, "Import with master open should open CopyDialog immediately");
+    assert_eq!(harness.state().copy.ticked_targets(), vec![flagged], "only the clicked child is ticked");
+}
+
+#[test]
+fn master_tag_menu_picks_another_master_and_rechecks() {
+    let scratch = Scratch::new("ovs-int-pick");
+    let (master, clean, _flagged) = integrity_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, master.clone());
+    settle_overview(&mut harness);
+
+    harness.get_by_label(crate::overview_screen::integrity::MASTER_MENU).click();
+    harness.run_steps(2);
+    harness.get_by_label("Clean").click();
+    harness.run_steps(2);
+    let picked = harness.state().app.mapset_master().clone();
+    assert!(matches!(&picked, MasterPick::User(p) if same_path(p, &clean)), "Clean is the user's master: {picked:?}");
+    settle_overview(&mut harness);
+    let old = harness.state().app.mapset_overview().rows.iter().find(|r| same_path(&r.path, &master)).map(|r| r.integrity.clone());
+    assert!(matches!(old, Some(RowIntegrity::Report(_))), "the old master is now checked against Clean: {old:?}");
+}
+
+#[test]
+fn master_tag_menu_imports_into_every_flagged_child() {
+    let scratch = Scratch::new("ovs-int-import-all");
+    let (master, _clean, flagged) = integrity_mapset(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, master);
+    settle_overview(&mut harness);
+
+    harness.get_by_label(crate::overview_screen::integrity::MASTER_MENU).click();
+    harness.run_steps(2);
+    harness.get_by_label("Import into all flagged (1)…").click();
+    harness.run_steps(3);
+    assert!(harness.state().copy.open, "Import into all flagged opens the Copy review");
+    assert_eq!(harness.state().copy.ticked_targets(), vec![flagged], "only the flagged child is ticked, never Clean");
 }
 
 #[test]
@@ -84,11 +122,7 @@ fn pending_import_cleared_when_overview_hidden() {
     open_copied_map_to_overview(&mut harness, flagged.clone());
     settle_overview(&mut harness);
 
-    harness.state_mut().overview.integrity.pending_import = Some(crate::overview_screen::integrity::PendingImport {
-        master,
-        targets: vec![flagged],
-        idle: 0,
-    });
+    harness.state_mut().overview.integrity.pending_import = Some(crate::overview_screen::integrity::PendingImport { master, targets: vec![flagged], idle: 0 });
     harness.state_mut().overview.screen = Screen::Editor;
     harness.run_steps(2);
     assert!(harness.state().overview.integrity.pending_import.is_none());

@@ -15,6 +15,7 @@ use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 use dawsu_hitsounding::integrity::{Finding, FindingKind, IntegrityReport};
 use eframe::egui::{self, Color32, Rect, RichText, Sense, Stroke, pos2, vec2};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// Cap on rows rendered inside the findings popup (plan § 3.4).
 const MAX_FINDING_ROWS: usize = 2_000;
@@ -54,15 +55,33 @@ pub(crate) struct PendingImport {
     pub(crate) idle: u8,
 }
 
+/// `(rows revision, integrity revision)` and the Master row's `▼` times for them.
+type MissingCache = ((u64, u64), Arc<[f64]>);
+
 /// Session UI state for integrity popups and pending imports (stored on `overview_screen::State`).
 #[derive(Debug, Default)]
 pub(crate) struct IntegrityUiState {
     pub(crate) pending_import: Option<PendingImport>,
     pub(crate) open_findings: Option<PathBuf>,
     pub(crate) selected_finding: Option<(PathBuf, usize)>,
+    /// `master_missing_times` for `(rows revision, integrity revision)`, so a frame never re-sorts.
+    missing: Option<MissingCache>,
 }
 
 impl IntegrityUiState {
+    /// The Master row's `▼` times, rebuilt only when the rows or their reports change.
+    pub(crate) fn missing_times(&mut self, ov: &MapsetOverview) -> Arc<[f64]> {
+        let key = (ov.revision, ov.integrity_revision);
+        match &self.missing {
+            Some((k, times)) if *k == key => times.clone(),
+            _ => {
+                let times: Arc<[f64]> = master_missing_times(ov).into();
+                self.missing = Some((key, times.clone()));
+                times
+            }
+        }
+    }
+
     /// Clears any pending import (e.g. when the Overview is hidden or Keysounds mode starts, m6).
     pub(crate) fn clear_pending_import(&mut self) {
         self.pending_import = None;
@@ -83,13 +102,7 @@ impl IntegrityUiState {
 }
 
 /// Drives the pending Import flow once per frame (plan § 3.4, m5, m6).
-pub(crate) fn drive_import(
-    app: &mut Application,
-    copy: &mut CopyDialog,
-    scene: Option<&SceneSnapshot>,
-    st: &mut IntegrityUiState,
-    ask: Option<ImportAsk>,
-) {
+pub(crate) fn drive_import(app: &mut Application, copy: &mut CopyDialog, scene: Option<&SceneSnapshot>, st: &mut IntegrityUiState, ask: Option<ImportAsk>) {
     if let Some(req) = ask {
         if app.document().is_some_and(|d| same_path(&d.path, &req.master)) {
             if app.is_busy() {
@@ -134,50 +147,49 @@ pub(crate) fn drive_import(
 }
 
 fn show_busy_toast() {
-    crate::toasts::show(crate::toasts::Input {
-        tone: "warning",
-        title: "Busy".into(),
-        body: "Busy — try again in a moment.".into(),
-        ..Default::default()
-    });
+    crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Busy".into(), body: "Busy — try again in a moment.".into(), ..Default::default() });
 }
 
-/// Draws the Master picker and "Import into all flagged (N)…" controls in the Overview header.
-pub(crate) fn header_controls(ui: &mut egui::Ui, ov: &MapsetOverview) -> Option<IntegrityAsk> {
+/// The Master tag on the active master row. A click opens the master menu, so the picker and
+/// "Import into all flagged (N)…" take no room in the top bar (plan § 3.4).
+pub(crate) fn master_tag(ui: &egui::Ui, tag: Rect, ov: &MapsetOverview) -> Option<IntegrityAsk> {
+    let p = crate::theme::palette();
+    let resp = ui.interact(tag, egui::Id::unique("overview-master-tag"), Sense::CLICK);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MASTER_MENU));
+    let painter = ui.painter_at(tag);
+    painter.rect_filled(tag, 3.0, p.warning);
+    painter.text(tag.center(), egui::Align2::CENTER_CENTER, super::MASTER, crate::theme::semibold(10.0), p.accent_ink);
+    let resp = resp.on_hover_text("Pick the master difficulty, or import its hitsounds into the flagged difficulties");
+    master_menu(&resp, ov)
+}
+
+/// The accessible name of the Master tag's menu button.
+pub(crate) const MASTER_MENU: &str = "Master difficulty menu";
+
+/// The master menu under `resp`: every readable difficulty to pick as master (session only),
+/// then "Import into all flagged (N)…" while a master is active.
+fn master_menu(resp: &egui::Response, ov: &MapsetOverview) -> Option<IntegrityAsk> {
+    egui::Popup::menu(resp).show(|ui| master_menu_items(ui, ov)).and_then(|r| r.inner)
+}
+
+fn master_menu_items(ui: &mut egui::Ui, ov: &MapsetOverview) -> Option<IntegrityAsk> {
     let mut ask = None;
     let p = crate::theme::palette();
-    let ready_rows: Vec<&DiffSummary> = ov.rows.iter().filter(|r| r.status == RowStatus::Ready).collect();
-    if ready_rows.len() < 2 {
-        return None;
-    }
     let active_master = ov.master.path();
-    let selected_text = match &ov.master {
-        MasterPick::Auto(path) | MasterPick::User(path) => {
-            let name = ov.rows.iter().find(|r| same_path(&r.path, path)).map_or("Master", |r| r.version.as_str());
-            RichText::new(format!("Master: {name}")).size(11.0).color(p.text)
-        }
-        MasterPick::Ambiguous(_) | MasterPick::None => RichText::new("Pick a master").size(11.0).color(p.warning),
+    let hint = match &ov.master {
+        MasterPick::Ambiguous(_) => "Several hitsound difficulties: pick the master",
+        MasterPick::None => "Pick a master difficulty to compare against",
+        _ => "Master difficulty (this session only)",
     };
-    let combo = egui::ComboBox::from_id_salt("overview-master-picker")
-        .selected_text(selected_text)
-        .show_ui(ui, |ui| {
-            for row in &ready_rows {
-                let is_selected = active_master.is_some_and(|mp| same_path(mp, &row.path));
-                if ui.selectable_label(is_selected, &row.version).clicked() && !is_selected {
-                    ask = Some(IntegrityAsk::SetMaster(row.path.clone()));
-                }
-            }
-        });
-    if combo.response.has_focus() {
-        combo.response.surrender_focus();
+    ui.label(RichText::new(hint).size(11.0).color(if active_master.is_some() { p.muted } else { p.warning }));
+    for row in ov.rows.iter().filter(|r| r.status == RowStatus::Ready) {
+        let is_selected = active_master.is_some_and(|mp| same_path(mp, &row.path));
+        if ui.selectable_label(is_selected, &row.version).clicked() && !is_selected {
+            ask = Some(IntegrityAsk::SetMaster(row.path.clone()));
+        }
     }
-    combo.response.on_hover_text(match &ov.master {
-        MasterPick::Ambiguous(_) => "Multiple hitsound difficulties found. Pick which difficulty acts as the master.",
-        MasterPick::None => "No [Hitsounds] difficulty found. Pick a master difficulty to compare against.",
-        _ => "Choose the master difficulty for cross-difficulty integrity checks (session only).",
-    });
-
     if let Some(master_path) = active_master {
+        ui.separator();
         let mut targets = Vec::new();
         let mut blocked_count = 0usize;
         let mut pending_count = 0usize;
@@ -197,27 +209,22 @@ pub(crate) fn header_controls(ui: &mut egui::Ui, ov: &MapsetOverview) -> Option<
                 _ => {}
             }
         }
-        if !targets.is_empty() || blocked_count > 0 || pending_count > 0 {
-            let enabled = pending_count == 0 && !targets.is_empty();
-            let label = format!("Import into all flagged ({})…", targets.len());
-            let mut tip = if targets.is_empty() {
-                "No flagged difficulties can be imported.".to_string()
-            } else {
-                format!("Open Copy review with {} flagged difficulties pre-ticked.", targets.len())
-            };
-            if blocked_count > 0 {
-                tip.push_str(&format!(" Skips {blocked_count} blocked difficulty(ies) that need a green-line fix first."));
-            }
-            if pending_count > 0 {
-                tip = "Waiting for integrity checks to finish…".to_string();
-            }
-            let btn = ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(11.0)));
-            if btn.has_focus() {
-                btn.surrender_focus();
-            }
-            if btn.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
-                ask = Some(IntegrityAsk::Import(ImportAsk { master: master_path.to_path_buf(), targets }));
-            }
+        let enabled = pending_count == 0 && !targets.is_empty();
+        let label = format!("Import into all flagged ({})…", targets.len());
+        let mut tip = if targets.is_empty() {
+            "No flagged difficulties can be imported.".to_string()
+        } else {
+            format!("Open Copy review with {} flagged difficulties pre-ticked.", targets.len())
+        };
+        if blocked_count > 0 {
+            tip.push_str(&format!(" Skips {blocked_count} blocked difficulty(ies) that need a green-line fix first."));
+        }
+        if pending_count > 0 {
+            tip = "Waiting for integrity checks to finish…".to_string();
+        }
+        let btn = ui.add_enabled(enabled, egui::Button::new(RichText::new(label).size(11.0)));
+        if btn.on_hover_text(&tip).on_disabled_hover_text(&tip).clicked() {
+            ask = Some(IntegrityAsk::Import(ImportAsk { master: master_path.to_path_buf(), targets }));
         }
     }
     ask
@@ -239,9 +246,7 @@ pub(crate) fn row_header_controls(
         return None;
     }
     let p = crate::theme::palette();
-    let master_name = master_path
-        .and_then(|mp| ov.rows.iter().find(|r| same_path(&r.path, mp)))
-        .map_or("Master", |r| r.version.as_str());
+    let master_name = master_path.and_then(|mp| ov.rows.iter().find(|r| same_path(&r.path, mp))).map_or("Master", |r| r.version.as_str());
 
     let mut ask = None;
 
@@ -282,13 +287,20 @@ pub(crate) fn row_header_controls(
     let badge_w = (badge_text.len() as f32 * 6.5 + 10.0).clamp(20.0, 44.0);
     let badge_rect = Rect::from_min_size(pos2(*name_right - badge_w, rect.top() + 6.0), vec2(badge_w, 16.0));
     *name_right = badge_rect.left() - 4.0;
-    let resp = ui.interact(badge_rect, egui::Id::unique(("overview-integrity-badge", &diff.path)), if clickable { Sense::CLICK } else { Sense::hover() });
+    // With no master, the `–` badge opens the master menu (the picker has no other home then).
+    let picks_master = diff.integrity == RowIntegrity::NoMaster;
+    let sense = if clickable || picks_master { Sense::CLICK } else { Sense::hover() };
+    let resp = ui.interact(badge_rect, egui::Id::unique(("overview-integrity-badge", &diff.path)), sense);
     let info_text = format!("Integrity {}: {}", diff.version, tooltip);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, clickable, info_text.clone()));
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, clickable || picks_master, info_text.clone()));
     let painter = ui.painter_at(badge_rect);
     painter.rect_filled(badge_rect, 3.0, fill);
     painter.text(badge_rect.center(), egui::Align2::CENTER_CENTER, badge_text, crate::theme::semibold(10.0), ink);
-    if resp.on_hover_text(tooltip).clicked() && clickable {
+    let resp = resp.on_hover_text(tooltip);
+    if picks_master {
+        return master_menu(&resp, ov).or(ask);
+    }
+    if resp.clicked() && clickable {
         if st.open_findings.as_ref().is_some_and(|p| same_path(p, &diff.path)) {
             st.open_findings = None;
         } else {
@@ -427,12 +439,7 @@ pub(crate) fn paint_master_arrows(painter: &egui::Painter, inside: Rect, m: &Map
 }
 
 /// Shows the findings popup window for the clicked row's badge (capped at 2,000 rows).
-pub(crate) fn show_findings_window(
-    ctx: &egui::Context,
-    ov: &MapsetOverview,
-    anchor: Option<&Path>,
-    st: &mut IntegrityUiState,
-) -> Option<IntegrityAsk> {
+pub(crate) fn show_findings_window(ctx: &egui::Context, ov: &MapsetOverview, anchor: Option<&Path>, st: &mut IntegrityUiState) -> Option<IntegrityAsk> {
     let target_path = st.open_findings.clone()?;
     let row = ov.rows.iter().find(|r| same_path(&r.path, &target_path))?;
     let RowIntegrity::Report(report) = &row.integrity else {
@@ -452,11 +459,7 @@ pub(crate) fn show_findings_window(
         .resizable(true)
         .default_size(vec2(460.0, 320.0))
         .show(ctx, |ui| {
-            let hint = if is_open {
-                "Click a finding to seek the playhead."
-            } else {
-                "Click to select, double-click to open this difficulty at that time."
-            };
+            let hint = if is_open { "Click a finding to seek the playhead." } else { "Click to select, double-click to open this difficulty at that time." };
             ui.label(RichText::new(hint).size(11.0).color(p.muted));
             if report.findings.len() > MAX_FINDING_ROWS {
                 ui.label(RichText::new(format!("Showing first {MAX_FINDING_ROWS} of {} findings.", report.findings.len())).size(11.0).color(p.warning));

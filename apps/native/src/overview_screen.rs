@@ -381,10 +381,6 @@ pub(crate) fn show(
         ui.set_height(32.0);
         ui.add_space(8.0);
         ask = listen::header(ui, app, &ov.rows, anchor.as_deref(), &anchor_name);
-        ui.add_space(8.0);
-        if let Some(ia) = integrity::header_controls(ui, &ov) {
-            ask = Some(Ask::Integrity(ia));
-        }
         ui.add_space(12.0);
         // The editor ribbon's own playhead group: Follow (amber while suspended), Centre, Return
         // on stop, on the shared preferences.
@@ -507,7 +503,7 @@ pub(crate) fn show(
     actions.extend(ruler.actions);
     let rows_top = ui.cursor().top();
     let grid = ruler::grid_marks(app, &st.editor_view, lane_w);
-    let missing_times = integrity::master_missing_times(&ov);
+    let missing_times = st.integrity.missing_times(&ov);
     let cx = RowCx { app, ov: &ov, duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars, grid: &grid, missing_times: &missing_times };
     st.drawn_hits = 0;
     // The hitsound difficulty stays pinned under the ruler, in the top bar's color, and a thicker
@@ -600,15 +596,13 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     );
     let text_right = rect.left() + HEADER_W - 8.0;
     let mut name_right = text_right;
-    let mut integrity_ask = None;
-    if is_active_master {
+    let integrity_ask = if is_active_master {
         let tag = Rect::from_min_size(pos2(text_right - 48.0, rect.top() + 6.0), vec2(48.0, 16.0));
-        painter.rect_filled(tag, 3.0, p.warning);
-        painter.text(tag.center(), egui::Align2::CENTER_CENTER, MASTER, crate::theme::semibold(10.0), p.accent_ink);
         name_right = tag.left() - 4.0;
+        integrity::master_tag(ui, tag, cx.ov)
     } else {
-        integrity_ask = integrity::row_header_controls(ui, rect, diff, cx.ov, &mut st.integrity, &mut name_right);
-    }
+        integrity::row_header_controls(ui, rect, diff, cx.ov, &mut st.integrity, &mut name_right)
+    };
     let clip = |right: f32| painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.bottom())).intersect(painter.clip_rect()));
     clip(name_right).text(pos2(badge.right() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
     // The `Vol` toggle (P3-05 S6) at the header's bottom right; the detail line stops before it.
