@@ -2,8 +2,8 @@
 //! `test-helper` feature. The channel, protocol and CLI live in `dawsu-test-helper`; this
 //! module holds the in-app parts: the `HelperPlugin` (window title, worker lifetime, input and
 //! output hooks), the mascot and chat panel, the worker thread, and the pointer tools ("Point at
-//! it", the box tool, Claude's highlights). Later slices add the recorder, the checklist and the
-//! ideas tab.
+//! it", the box tool, Claude's highlights) and "Record a bug" (S4). Later slices add the checklist
+//! and the ideas tab.
 //!
 //! The helper works in the main window only: every entry point returns early unless the pass
 //! belongs to `ViewportId::ROOT` (Map Preview opens its own viewport, and plugin hooks run there).
@@ -19,9 +19,13 @@
 //! mutex, never locked from a plugin hook while drawing.
 
 mod box_tool;
+mod clip;
 mod mascot;
 mod panel;
 mod picker;
+mod recorder;
+mod recorder_ui;
+mod state;
 mod tools;
 mod worker;
 
@@ -55,10 +59,30 @@ pub(crate) fn end_frame(ctx: &egui::Context) {
     lock(&shared).show(ctx);
 }
 
+/// Takes the app's state for a bug when a recording just started (`state.json`). Called from
+/// `Native::finish_frame` before [`end_frame`]; does nothing otherwise.
+pub(crate) fn publish_state(ctx: &egui::Context, native: &crate::Native) {
+    if !is_root(ctx) {
+        return;
+    }
+    let Some(plugin) = ctx.plugin_opt::<HelperPlugin>() else {
+        return;
+    };
+    let shared = Arc::clone(&plugin.lock().shared);
+    let mut helper = lock(&shared);
+    if std::mem::take(&mut helper.recorder.wants_state) {
+        let last_pick = helper.last_pick.clone();
+        helper.recorder.state = Some(state::app_state(ctx, native, last_pick));
+    }
+}
+
 /// The helper's state: the panel, the pointer tools and the worker. Only the egui thread touches it.
 pub(crate) struct Helper {
     pub(crate) panel: panel::Panel,
     pub(crate) tools: tools::Tools,
+    pub(crate) recorder: recorder::Recorder,
+    /// The owner's last "Point at it" pick (for `state.json`).
+    last_pick: Option<dawsu_test_helper::protocol::Element>,
     worker: Option<worker::WorkerHandle>,
 }
 
@@ -68,19 +92,91 @@ impl Helper {
             for news in worker.drain() {
                 match news {
                     worker::FromWorker::Highlight { target, seconds } => self.tools.highlight(target, seconds),
+                    worker::FromWorker::RecordEnded { frames, reason } => {
+                        self.recorder.ended(frames, reason);
+                        self.panel.open = true;
+                    }
+                    worker::FromWorker::BugSaved { result } => {
+                        self.recorder.saved();
+                        self.panel.note(match result {
+                            Ok((id, dir)) => format!("Bug {id} saved in {dir}."),
+                            Err(e) => format!("The bug could not be saved: {e}"),
+                        });
+                    }
                     news => self.panel.apply(news),
                 }
             }
+        }
+        self.recorder.sync(&mut self.tools.boxes);
+        if self.recorder.take_enter() {
+            self.act(ctx, recorder_ui::RecAction::Record);
         }
         self.tools.capture(ctx, |id| ctx.read_response(id).is_some_and(|r| panel::is_helper_area(r.layer_id.id)));
         if let Some(element) = self.tools.take_picked() {
             if let Some(worker) = self.worker.as_ref() {
                 worker.send(worker::ToWorker::Picked(element.clone()));
             }
+            self.last_pick = Some(element.clone());
             self.panel.attach(element);
         }
-        self.tools.paint(ctx, crate::theme::palette().focus);
-        self.panel.show(ctx, self.worker.as_ref(), &mut self.tools);
+        let palette = crate::theme::palette();
+        let action = if self.recorder.is_recording() {
+            // Collapsed: no panel, no box tool, no highlight in the pictures.
+            recorder_ui::show_recording(ctx, &self.recorder, &palette)
+        } else {
+            self.tools.paint(ctx, palette.focus);
+            let action = self.panel.show(ctx, self.worker.as_ref(), &mut self.tools, &mut self.recorder);
+            action.or(recorder_ui::show_record_bar(ctx, &self.recorder, &self.tools.boxes, &palette))
+        };
+        if let Some(action) = action {
+            self.act(ctx, action);
+        }
+        let (finished, wake) = self.recorder.step(ctx, ctx.input(|i| i.time));
+        if let (Some(finished), Some(worker)) = (finished, self.worker.as_ref()) {
+            worker.send(worker::ToWorker::RecordFinish { asked: finished.asked, stopped: finished.stopped });
+        }
+        match wake {
+            recorder::Wake::Now => ctx.request_repaint(),
+            recorder::Wake::After(delay) => ctx.request_repaint_after(delay),
+            recorder::Wake::None => {}
+        }
+    }
+
+    /// Does what the owner asked "Record a bug" to do.
+    fn act(&mut self, ctx: &egui::Context, action: recorder_ui::RecAction) {
+        use recorder_ui::RecAction;
+        match action {
+            RecAction::Begin if matches!(self.recorder.stage, recorder::Stage::Boxing) => self.recorder.cancel(&mut self.tools.boxes),
+            RecAction::Begin => {
+                self.tools.pick_armed = false;
+                let _ = self.recorder.begin(ctx, &mut self.tools.boxes);
+            }
+            RecAction::Cancel => self.recorder.cancel(&mut self.tools.boxes),
+            RecAction::Redrag => self.tools.boxes.arm(),
+            RecAction::Record => {
+                let (screen, ppp) = recorder::window(ctx);
+                let Some(worker) = self.worker.as_ref() else { return };
+                if let Ok(started) = self.recorder.start(screen, ppp, &mut self.tools.boxes) {
+                    self.tools.shown = None;
+                    self.panel.more_open = false;
+                    worker.send(worker::ToWorker::RecordStart(clip::Clip::new(started.shots, started.counters, started.box_points)));
+                }
+            }
+            RecAction::Stop => self.recorder.stop(),
+            RecAction::Save => {
+                let state = self.recorder.state.take().unwrap_or_else(|| state::basic_state(ctx, self.last_pick.clone()));
+                if let (recorder::Stage::Review(review), Some(worker)) = (&mut self.recorder.stage, self.worker.as_ref()) {
+                    review.saving = true;
+                    worker.send(worker::ToWorker::SaveBug { note: review.note.clone(), state: Box::new(state) });
+                }
+            }
+            RecAction::Discard => {
+                if let Some(worker) = self.worker.as_ref() {
+                    worker.send(worker::ToWorker::DiscardBug);
+                }
+                self.recorder.saved();
+            }
+        }
     }
 
     fn stop_worker(&mut self) {
@@ -105,7 +201,8 @@ pub(crate) struct HelperPlugin {
 
 impl HelperPlugin {
     pub(crate) fn new(root: PathBuf) -> HelperPlugin {
-        let helper = Helper { panel: panel::Panel::default(), tools: tools::Tools::default(), worker: None };
+        let helper =
+            Helper { panel: panel::Panel::default(), tools: tools::Tools::default(), recorder: recorder::Recorder::default(), last_pick: None, worker: None };
         HelperPlugin { root, shared: Arc::new(Mutex::new(helper)), title_sent: false, passes: Vec::new() }
     }
 }
@@ -143,14 +240,19 @@ impl egui::Plugin for HelperPlugin {
         }
     }
 
-    /// Takes the owner's clicks for "Point at it" and the box tool (main window only).
+    /// Takes the owner's clicks for "Point at it" and the box tool, and Enter and Esc for
+    /// "Record a bug" (main window only).
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         self.passes.push(input.viewport_id);
         if input.viewport_id != egui::ViewportId::ROOT {
             return;
         }
         let over_helper = |pos| ctx.layer_id_at(pos).is_some_and(|l| panel::is_helper_area(l.id));
-        lock(&self.shared).tools.input(ctx, input, over_helper);
+        let nothing_focused = ctx.memory(|m| m.focused().is_none());
+        let mut helper = lock(&self.shared);
+        let helper = &mut *helper;
+        helper.recorder.input(input, &helper.tools.boxes, nothing_focused);
+        helper.tools.input(ctx, input, over_helper);
     }
 
     /// Resolves a pick or a highlight in the pass's AccessKit tree (main window only).
@@ -176,6 +278,12 @@ pub(crate) use box_tool::BoxTool;
 #[cfg(test)]
 pub(crate) use panel::{CLEAR_LABEL, FORGET_LABEL, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, POINT_HINT, POINT_LABEL, more_area_id, panel_area_id};
 #[cfg(test)]
+pub(crate) use recorder::fake::{FakeFrames, Log as FrameLog};
+#[cfg(test)]
+pub(crate) use recorder::{DISCARD_LABEL, EguiFrames, NOTE_LABEL, RECORD_LABEL, RECORD_NOW_LABEL, SAVE_LABEL, STOP_LABEL, Stage};
+#[cfg(test)]
+pub(crate) use recorder_ui::RecAction;
+#[cfg(test)]
 pub(crate) use worker::{Author, NOT_READING, OTHER_WINDOW, saved_history};
 
 #[cfg(test)]
@@ -191,6 +299,11 @@ impl Helper {
     /// The worker's "still running" flag (false once it ended).
     pub(crate) fn worker_alive(&self) -> Arc<std::sync::atomic::AtomicBool> {
         self.worker.as_ref().expect("worker started in setup").alive_flag()
+    }
+
+    /// Does a "Record a bug" action as its button would.
+    pub(crate) fn act_for_test(&mut self, ctx: &egui::Context, action: recorder_ui::RecAction) {
+        self.act(ctx, action);
     }
 
     /// Hands a chat message to the worker, as the Send button does.

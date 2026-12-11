@@ -183,7 +183,7 @@ fn helper_highlight_by_label_outlines_the_element_and_other_sessions_are_dropped
 }
 
 /// A copied map with hits, open in the editor.
-fn editor_with_map(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
+pub(super) fn editor_with_map(scratch: &Scratch) -> (Harness<'static, Native>, PathBuf) {
     let map = copy_fixture_map(scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
     let (mut h, root) = build_helper_harness(scratch, DEFAULT_SIZE);
     wait_for_hello(&mut h, &root);
@@ -233,7 +233,7 @@ fn helper_pick_behind_the_closing_modal_names_nothing_from_the_editor() {
 }
 
 /// Presses at `from`, moves in steps to `to` and releases there.
-fn drag(h: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2) {
+pub(super) fn drag(h: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2) {
     h.input_mut().events.push(Event::PointerMoved(from));
     press(h, from, true);
     h.run_steps(1);

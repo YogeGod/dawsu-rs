@@ -242,4 +242,11 @@ test("a default dawsu-native build never contains the GUI Test Helper", () => {
   assert.doesNotMatch(plain, /dawsu-test-helper/);
   const helper = cargoTree(["-e", "normal", "--prefix", "none", "--features", "test-helper"]);
   assert.match(helper, /dawsu-test-helper/, "positive control: the test-helper feature pulls in the crate");
+  // The bug recorder's GIF writer (S4) is test-build only: `gif` and `color_quant` come in
+  // through dawsu-test-helper's `image` features and never into a default build.
+  for (const krate of ["gif", "color_quant"]) {
+    const line = new RegExp(`^${krate} v`, "m");
+    assert.doesNotMatch(plain, line, `${krate} in a default build`);
+    assert.match(helper, line, `positive control: the test-helper feature pulls in ${krate}`);
+  }
 });

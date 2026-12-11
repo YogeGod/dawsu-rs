@@ -69,6 +69,18 @@ fn hooks_in_another_viewport_draw_nothing_swallow_nothing_and_send_no_command() 
     // set the title or take the press here.
     let ctx = context_with_helper(scratch.path("test-helper"), true);
     ctx.plugin::<HelperPlugin>().lock().helper().tools.arm_pick();
+    // A recording runs, past its Record pass: a missing ROOT check would ask for a picture here (S4).
+    let _started = {
+        let plugin = ctx.plugin::<HelperPlugin>();
+        let plugin = plugin.lock();
+        let mut helper = plugin.helper();
+        let helper = &mut *helper;
+        helper.recorder.stage = recorder::Stage::Boxing;
+        helper.tools.boxes = BoxTool::Done(egui::Rect::from_min_size(pos2(10.0, 10.0), egui::vec2(100.0, 100.0)));
+        let started = helper.recorder.start(root_input().screen_rect.unwrap(), 1.0, &mut helper.tools.boxes).unwrap();
+        let _ = helper.recorder.step(&ctx, 0.0);
+        started
+    };
     let preview = ViewportId::from_hash_of("map-preview");
     let events = vec![
         Event::PointerMoved(pos2(1500.0, 800.0)),
@@ -105,6 +117,10 @@ fn hooks_in_another_viewport_draw_nothing_swallow_nothing_and_send_no_command() 
     let helper = ctx.plugin::<HelperPlugin>().lock().helper().tools.pick_armed;
     assert!(helper, "pick mode is still waiting for a click in the main window");
     assert!(ctx.plugin::<HelperPlugin>().lock().helper().tools.probe.is_none(), "no pick was made in another viewport");
+    // Control: the main window's next pass asks for the picture.
+    let output = run(&ctx, root_input());
+    let shots = output.viewport_output[&ViewportId::ROOT].commands.iter().filter(|c| matches!(c, egui::ViewportCommand::Screenshot(_))).count();
+    assert_eq!(shots, 1, "control: a main-window pass asks for picture 0");
     ctx.on_exit();
 }
 

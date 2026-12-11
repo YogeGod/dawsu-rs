@@ -22,6 +22,10 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::clip::{self, Clip};
+use dawsu_test_helper::bug::AppState;
+use dawsu_test_helper::recording::EndReason;
+
 /// How often the worker reads `inbox\` and checks its stop flag.
 pub(crate) const TICK: Duration = Duration::from_millis(250);
 /// Chat lines kept in `chat.jsonl` and in the panel.
@@ -61,6 +65,20 @@ pub(crate) enum ToWorker {
     /// The owner pointed at an element (`element_picked`).
     Picked(Element),
     ClearHistory,
+    /// Record was pressed: pictures come through `shots` (S4).
+    RecordStart(Clip),
+    /// The egui side stopped asking for pictures after `asked`; `stopped`: the owner stopped it.
+    RecordFinish {
+        asked: u32,
+        stopped: bool,
+    },
+    /// Save the recording with the owner's note and the app's state at Record.
+    SaveBug {
+        note: String,
+        state: Box<AppState>,
+    },
+    /// Discard the recording (frees its pictures).
+    DiscardBug,
     Stop,
 }
 
@@ -77,6 +95,10 @@ pub(crate) enum FromWorker {
     ChannelOff(String),
     /// Claude asks to light up an element (this session only; seconds not yet clamped).
     Highlight { target: HighlightTarget, seconds: f32 },
+    /// The recording ended: `frames` pictures kept.
+    RecordEnded { frames: u32, reason: EndReason },
+    /// The bug folder was written (`dir` as shown to the owner), or `error` says why not.
+    BugSaved { result: Result<(String, String), String> },
 }
 
 /// The panel's side of the worker. `Send + Sync`, as `egui::Plugin` needs.
@@ -193,8 +215,20 @@ impl Worker {
         let mut notice = None;
         self.send(&outbox, &session, hello, &mut notice);
         let mut next_poll = Instant::now();
+        let mut clip: Option<Clip> = None;
         while !self.stopped() {
-            match self.rx.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
+            // While a recording runs, pictures are taken every few ms (one full picture at a time).
+            let wake = match clip.as_ref() {
+                Some(c) if c.running() => next_poll.min(Instant::now() + clip::PUMP_EVERY),
+                _ => next_poll,
+            };
+            let received = self.rx.recv_timeout(wake.saturating_duration_since(Instant::now()));
+            if let Some(c) = clip.as_mut()
+                && let Some((frames, reason)) = c.pump()
+            {
+                self.tell(FromWorker::RecordEnded { frames, reason });
+            }
+            match received {
                 Ok(ToWorker::Chat { text, element }) => {
                     if self.send(&outbox, &session, Message::Chat { text: text.clone(), element, bug_id: None }, &mut notice) {
                         history.push(ChatLine { author: Author::You, text, earlier: false });
@@ -209,15 +243,53 @@ impl Worker {
                     history.clear();
                     continue;
                 }
+                Ok(ToWorker::RecordStart(new)) => {
+                    clip = Some(new);
+                    continue;
+                }
+                Ok(ToWorker::RecordFinish { asked, stopped }) => {
+                    if let Some(c) = clip.as_mut() {
+                        c.finish_asking(asked, stopped);
+                    }
+                    continue;
+                }
+                Ok(ToWorker::SaveBug { note, state }) => {
+                    if let Some(c) = clip.take() {
+                        self.save_bug(&c, &note, &state, &outbox, &session, &mut notice);
+                    }
+                    continue;
+                }
+                Ok(ToWorker::DiscardBug) => {
+                    clip = None;
+                    continue;
+                }
                 Ok(ToWorker::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
             if self.stopped() {
                 break;
             }
+            if Instant::now() < next_poll {
+                // Woken early to take pictures; the inbox waits for its tick.
+                continue;
+            }
             next_poll = Instant::now() + TICK;
             self.poll_inbox(&mut inbox, &session, &mut history, &mut notice);
         }
+    }
+
+    /// Writes the bug folder (`bugs\<utc-ms>\`), tells Claude (`bug_saved`) and the panel.
+    fn save_bug(&self, clip: &Clip, note: &str, state: &AppState, outbox: &Sender, session: &str, notice: &mut Option<String>) {
+        let state = AppState { session: session.into(), ..state.clone() };
+        let result = match clip.save(&self.root.join("bugs"), note, &state) {
+            Ok(saved) => {
+                let dir = dawsu_foundation::display_path(&saved.dir);
+                self.send(outbox, session, Message::BugSaved { bug_id: saved.id.clone(), dir: dir.clone() }, notice);
+                Ok((saved.id, dir))
+            }
+            Err(e) => Err(e.to_string()),
+        };
+        self.tell(FromWorker::BugSaved { result });
     }
 
     /// Writes one message to `outbox\`. True when it was written.

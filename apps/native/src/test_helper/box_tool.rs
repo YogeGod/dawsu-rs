@@ -65,7 +65,6 @@ pub(crate) enum BoxTool {
 }
 
 impl BoxTool {
-    #[cfg_attr(not(test), expect(dead_code, reason = "armed by Record a bug (S4) and UI ideas (S6)"))]
     pub(crate) fn arm(&mut self) {
         *self = BoxTool::Armed;
     }

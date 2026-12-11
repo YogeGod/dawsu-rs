@@ -5,15 +5,18 @@
 //! `outbox\` and reads `inbox\`; the `dawsu-helper` CLI does the opposite. No network.
 //!
 //! This crate holds the protocol, the folder IO (unique names, claim by rename, `done\`
-//! rotation, caps), the single-instance lock, the idea folder rules and the CLI. It has no
+//! rotation, caps), the single-instance lock, the idea folder rules, the bug recorder and bug
+//! folders (crop, PNG, GIF), and the CLI. It has no
 //! egui, no editor state and no audio. dawsu-native uses it only behind its `test-helper`
 //! feature, which no release build turns on.
 
+pub mod bug;
 pub mod cli;
 pub mod ideas;
 pub mod lock;
 pub mod mailbox;
 pub mod protocol;
+pub mod recording;
 
 pub use ideas::{IdeaError, QueueClaim, is_valid_idea_id, queue_claim, resolve_idea_dir};
 pub use lock::{AppLock, LockOutcome};

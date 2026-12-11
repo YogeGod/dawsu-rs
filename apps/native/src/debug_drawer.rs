@@ -109,6 +109,8 @@ impl crate::Native {
             ctx.request_repaint_after(delay);
         }
         #[cfg(feature = "test-helper")]
+        test_helper::publish_state(ctx, self);
+        #[cfg(feature = "test-helper")]
         test_helper::end_frame(ctx);
     }
 }

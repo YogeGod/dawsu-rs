@@ -5,6 +5,8 @@
 
 use super::mascot;
 use super::picker;
+use super::recorder::{Recorder, Stage};
+use super::recorder_ui::{self, RecAction};
 use super::tools::Tools;
 use super::worker::{Author, ChatLine, FromWorker, HISTORY_KEEP, ToWorker, WorkerHandle};
 use crate::theme;
@@ -21,7 +23,7 @@ pub(crate) const FORGET_LABEL: &str = "Forget it";
 /// The line under the chat while "Point at it" waits for the click.
 pub(crate) const POINT_HINT: &str = "Click the element you mean. Esc cancels.";
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
-const CHAT_HEIGHT: f32 = 220.0;
+pub(crate) const CHAT_HEIGHT: f32 = 220.0;
 const MARGIN: f32 = 12.0;
 
 pub(crate) fn mascot_area_id() -> egui::Id {
@@ -36,7 +38,7 @@ pub(crate) fn more_area_id() -> egui::Id {
 
 /// True for the helper's own areas (the pointer tools leave clicks there alone).
 pub(crate) fn is_helper_area(id: egui::Id) -> bool {
-    [mascot_area_id(), panel_area_id(), more_area_id()].contains(&id)
+    [mascot_area_id(), panel_area_id(), more_area_id(), recorder_ui::record_area_id(), recorder_ui::collapsed_area_id()].contains(&id)
 }
 
 /// The panel's state. Lives in the plugin; only the egui thread touches it.
@@ -77,8 +79,8 @@ impl Panel {
             }
             FromWorker::Notice(text) => self.notice = Some(text),
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
-            // `Helper::show` hands highlights to the pointer tools before they get here.
-            FromWorker::Highlight { .. } => {}
+            // `Helper::show` hands these to the pointer tools and the recorder before they get here.
+            FromWorker::Highlight { .. } | FromWorker::RecordEnded { .. } | FromWorker::BugSaved { .. } => {}
         }
     }
 
@@ -111,7 +113,8 @@ impl Panel {
         egui::Rect::from_min_size(at.clamp(screen.min, max), size)
     }
 
-    pub(crate) fn show(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, tools: &mut Tools) {
+    /// Draws the mascot and (when open) the panel. Returns what the owner asked "Record a bug" to do.
+    pub(crate) fn show(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, tools: &mut Tools, rec: &mut Recorder) -> Option<RecAction> {
         let now = ctx.input(|i| i.time);
         if std::mem::take(&mut self.reply_arrived) {
             self.bounce_from = Some(now);
@@ -130,17 +133,28 @@ impl Panel {
             }
             mascot::paint(ui.painter(), rect, &palette, mascot::pose(now, self.open, self.bounce_from));
         });
+        let mut action = None;
         if self.open {
-            self.show_panel(ctx, worker, tools, mascot_rect, &palette);
+            action = self.show_panel(ctx, worker, tools, rec, mascot_rect, &palette);
         } else {
             self.more_open = false;
         }
         if let Some(delay) = mascot::next_repaint(now, self.open, self.bounce_from) {
             ctx.request_repaint_after(delay);
         }
+        action
     }
 
-    fn show_panel(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, tools: &mut Tools, mascot_rect: egui::Rect, palette: &theme::Palette) {
+    fn show_panel(
+        &mut self,
+        ctx: &egui::Context,
+        worker: Option<&WorkerHandle>,
+        tools: &mut Tools,
+        rec: &mut Recorder,
+        mascot_rect: egui::Rect,
+        palette: &theme::Palette,
+    ) -> Option<RecAction> {
+        let mut action = None;
         // Above the mascot, right edges lined up; below it when the mascot is near the top.
         let above = mascot_rect.top() > ctx.content_rect().center().y;
         let (pivot, anchor) = if above {
@@ -169,9 +183,16 @@ impl Panel {
                 ui.separator();
                 // A fixed height: new lines never move the header or the box (the panel grows
                 // up from the mascot, so a growing chat would shift every button under the pointer).
-                egui::ScrollArea::vertical().min_scrolled_height(CHAT_HEIGHT).max_height(CHAT_HEIGHT).stick_to_bottom(true).auto_shrink([false, false]).show(
-                    ui,
-                    |ui| {
+                // A bug recording waiting for review takes the same place.
+                let review = match &mut rec.stage {
+                    Stage::Review(review) => Some(review),
+                    _ => None,
+                };
+                let scroll = egui::ScrollArea::vertical().min_scrolled_height(CHAT_HEIGHT).max_height(CHAT_HEIGHT).auto_shrink([false, false]);
+                if let Some(review) = review {
+                    scroll.id_salt("dawsu-test-helper-review").show(ui, |ui| action = recorder_ui::show_review(ui, review, palette));
+                } else {
+                    scroll.stick_to_bottom(true).show(ui, |ui| {
                         if self.lines.is_empty() {
                             ui.label(RichText::new("Write what you see. Claude answers here.").color(palette.muted));
                         }
@@ -185,10 +206,10 @@ impl Panel {
                             ui.label(RichText::new(who).small().color(palette.muted));
                             ui.label(&line.text);
                         }
-                    },
-                );
+                    });
+                }
                 ui.separator();
-                self.show_tools(ui, tools, palette);
+                action = action.or(self.show_tools(ui, tools, rec, palette));
                 let can_send = self.channel_off.is_none();
                 ui.horizontal(|ui| {
                     let edit =
@@ -211,11 +232,13 @@ impl Panel {
         {
             self.show_more(ctx, worker, button);
         }
+        action
     }
 
     /// "Point at it", "Forget it" and one line saying what the next message points at. Always
     /// the same height, so nothing below or above it moves (see the fixed chat height).
-    fn show_tools(&mut self, ui: &mut egui::Ui, tools: &mut Tools, palette: &theme::Palette) {
+    fn show_tools(&mut self, ui: &mut egui::Ui, tools: &mut Tools, rec: &Recorder, palette: &theme::Palette) -> Option<RecAction> {
+        let mut action = None;
         ui.horizontal(|ui| {
             let point = ui.add(egui::Button::new(POINT_LABEL).selected(tools.pick_armed));
             if point.clicked() {
@@ -228,14 +251,17 @@ impl Panel {
             if ui.add_enabled(self.attached.is_some(), egui::Button::new(FORGET_LABEL)).clicked() {
                 self.attached = None;
             }
+            action = recorder_ui::record_button(ui, rec, self.channel_off.is_none());
         });
-        let (text, color) = match (&self.attached, tools.pick_armed) {
-            (_, true) => (POINT_HINT.to_owned(), palette.focus),
-            (Some(element), false) => (format!("Pointing at: {}", picker::describe(element)), palette.text),
-            (None, false) => ("Point at an element to send it with your message.".to_owned(), palette.muted),
+        let (text, color) = match (&self.attached, tools.pick_armed, recorder_ui::hint(rec, &tools.boxes, palette)) {
+            (_, true, _) => (POINT_HINT.to_owned(), palette.focus),
+            (_, false, Some(hint)) => hint,
+            (Some(element), false, None) => (format!("Pointing at: {}", picker::describe(element)), palette.text),
+            (None, false, None) => ("Point at an element to send it with your message.".to_owned(), palette.muted),
         };
         ui.add(egui::Label::new(RichText::new(text).color(color)).truncate());
         ui.separator();
+        action
     }
 
     fn send_draft(&mut self, worker: Option<&WorkerHandle>) {
