@@ -19,7 +19,8 @@ pub use binary::{parse_collection_db, parse_osu_db, parse_osu_db_with_folders};
 #[cfg(test)]
 use build::finalize_songs_index;
 pub use build::{
-    build_songs_index, build_songs_index_from_cache, build_songs_index_with_source, collection_db_stamp, discover_osu_db, discover_osu_db_with_candidates,
+    beatmap_directories_in_osu_folder, build_songs_index, build_songs_index_from_cache, build_songs_index_with_source, collection_db_stamp, discover_osu_db,
+    discover_osu_db_with_candidates,
     load_or_build_songs_index, read_collection_db, read_file_with_share_retry, system_time_stamp,
 };
 use build::{clean_path_for_compare, folder_mtime, is_safe_folder_name, is_safe_osu_filename, stat_osu_db};
@@ -189,6 +190,8 @@ pub struct SongsSearchResult {
     pub collections: Vec<crate::songs_filter::CollectionSummary>,
     /// Search keywords osu!stable cannot back (`ranked`, `created`, `submitted`, `divisor`).
     pub skipped: Vec<String>,
+    /// A BPM or stars filter is set but no osu!.db was found, so every BPM and star value is 0.
+    pub needs_osu_db: bool,
 }
 
 /// Size and modification timestamp used to detect changes without hashing whole files.

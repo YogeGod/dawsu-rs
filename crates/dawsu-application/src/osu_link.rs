@@ -5,6 +5,8 @@ use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+mod running_osu;
+
 /// Finds the beatmap currently open in an osu! client:
 /// 1. un!stable / Mapping Tools IPC (`\\.\pipe\mtipc`, Windows)
 /// 2. osu!lazer `File -> Edit externally` mounted temp folder (cross-platform)
@@ -23,22 +25,27 @@ pub fn find_open_osu_map(songs_folder: Option<&Path>) -> Result<PathBuf, String>
     }
 
     #[cfg(windows)]
-    if let Some(title) = find_osu_window_title()
-        && let Some(found) = match_window_title_in_songs(&title, songs_folder)
-    {
-        return Ok(found);
+    if let Some((hwnd, title)) = find_osu_window() {
+        let candidates = candidate_songs_folders(songs_folder, running_osu::osu_folder_of_window(hwnd).as_deref());
+        return match_window_title_in_songs(&title, &candidates).ok_or_else(|| running_osu::window_map_not_found(&title, &candidates));
     }
 
     Err("No open osu! map found. Open a map in un!stable or osu!stable's editor, or use File → Edit externally in osu!lazer.".into())
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
-fn candidate_songs_folders(songs_folder: Option<&Path>) -> Vec<PathBuf> {
+fn candidate_songs_folders(songs_folder: Option<&Path>, osu_folder: Option<&Path>) -> Vec<PathBuf> {
     let mut out = Vec::new();
     if let Some(s) = songs_folder
         && s.is_dir()
     {
         out.push(s.to_path_buf());
+    }
+    // The running osu!'s own folder: osu! may be installed anywhere, not only in %LOCALAPPDATA%.
+    for p in osu_folder.map(running_osu::songs_folders_of_osu_folder).unwrap_or_default() {
+        if !out.contains(&p) {
+            out.push(p);
+        }
     }
     #[cfg(windows)]
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
@@ -73,7 +80,8 @@ fn is_songs_relative(rel: &str) -> bool {
 
 #[cfg(windows)]
 fn resolve_in_songs(folder: &str, osu_file: &str, songs_folder: Option<&Path>, client: &str) -> Result<PathBuf, String> {
-    let candidates = candidate_songs_folders(songs_folder);
+    let osu_folder = find_osu_window().and_then(|(hwnd, _)| running_osu::osu_folder_of_window(hwnd));
+    let candidates = candidate_songs_folders(songs_folder, osu_folder.as_deref());
     if candidates.is_empty() {
         return Err(format!("Set the osu! Songs folder in Preferences so dawsu! can locate {client}'s map."));
     }
@@ -193,8 +201,9 @@ fn try_read_mtipc() -> Option<(String, String)> {
     parse_mtipc_beatmap(&buf[..n])
 }
 
+/// The first visible osu!stable window: its handle and title.
 #[cfg(windows)]
-fn find_osu_window_title() -> Option<String> {
+fn find_osu_window() -> Option<(isize, String)> {
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
 
@@ -217,17 +226,17 @@ fn find_osu_window_title() -> Option<String> {
             }
             let title = OsString::from_wide(&buf[..len as usize]).to_string_lossy().into_owned();
             if title.starts_with("osu!  - ") || title.starts_with("osu! - ") {
-                let slot = &mut *(lparam as *mut Option<String>);
-                *slot = Some(title);
+                let slot = &mut *(lparam as *mut Option<(isize, String)>);
+                *slot = Some((hwnd, title));
                 return 0;
             }
             1
         }
     }
 
-    let mut found: Option<String> = None;
+    let mut found: Option<(isize, String)> = None;
     unsafe {
-        EnumWindows(callback, (&mut found as *mut Option<String>) as isize);
+        EnumWindows(callback, (&mut found as *mut Option<(isize, String)>) as isize);
     }
     found
 }
@@ -239,15 +248,15 @@ fn is_plain_osu_file_name(name: &str) -> bool {
 }
 
 #[cfg(windows)]
-fn match_window_title_in_songs(title: &str, songs_folder: Option<&Path>) -> Option<PathBuf> {
+fn match_window_title_in_songs(title: &str, candidates: &[PathBuf]) -> Option<PathBuf> {
     // osu! window titles look like: "osu!  - Artist - Title [Difficulty]"
     let rest = title.strip_prefix("osu!  - ").or_else(|| title.strip_prefix("osu! - "))?;
     // The editor's title is the .osu file name itself ("Artist - Title (Creator) [Diff].osu"):
     // look for that exact file first, since the folder name need not hold the creator.
     let file_name = rest.trim();
     if is_plain_osu_file_name(file_name) {
-        for songs in candidate_songs_folders(songs_folder) {
-            let Ok(dirs) = fs::read_dir(&songs) else {
+        for songs in candidates {
+            let Ok(dirs) = fs::read_dir(songs) else {
                 continue;
             };
             for dir in dirs.flatten() {
@@ -267,8 +276,8 @@ fn match_window_title_in_songs(title: &str, songs_folder: Option<&Path>) -> Opti
     let song_part = rest[..bracket_start].trim().to_lowercase();
     let title_token = song_part.split(" - ").last().unwrap_or(&song_part).trim().to_string();
 
-    for songs in candidate_songs_folders(songs_folder) {
-        let Ok(dirs) = fs::read_dir(&songs) else {
+    for songs in candidates {
+        let Ok(dirs) = fs::read_dir(songs) else {
             continue;
         };
         for dir in dirs.flatten() {
@@ -723,7 +732,10 @@ mod tests {
         fs::write(&wanted, "osu file format v14\n").unwrap();
         fs::write(decoy.join("Ludicin - Echoes of Memoria (Shinjuko) [The Beginning Before The End].osu"), "x").unwrap();
 
-        let found = match_window_title_in_songs("osu!  - Ludicin - Echoes of Memoria (Shinjuko) [Eternal Reflections of Memory].osu", Some(&songs));
+        let found = match_window_title_in_songs(
+            "osu!  - Ludicin - Echoes of Memoria (Shinjuko) [Eternal Reflections of Memory].osu",
+            &candidate_songs_folders(Some(&songs), None),
+        );
         let _ = fs::remove_dir_all(&songs);
         assert_eq!(found, Some(wanted));
     }
@@ -739,6 +751,27 @@ mod tests {
         for name in refused {
             assert!(!is_plain_osu_file_name(name), "{name}");
         }
+    }
+
+    /// Finding 94: osu! installed outside %LOCALAPPDATA% (the owner's is F:\osu!). The running
+    /// osu!'s own Songs folder and the `BeatmapDirectory` of its `osu!.<user>.cfg` were never searched.
+    #[test]
+    fn open_from_osu_searches_the_running_osu_folder_and_its_cfg_beatmap_directory() {
+        let scratch = dawsu_test_support::Scratch::new("osu-link-running-osu");
+        let osu = scratch.path("osu!");
+        let elsewhere = osu.join("Maps Elsewhere");
+        let set = elsewhere.join("4242 Dawsu Unique - Running Osu Set");
+        fs::create_dir_all(osu.join("Songs")).unwrap();
+        fs::create_dir_all(&set).unwrap();
+        fs::write(osu.join("osu!.Tester.cfg"), "VolumeMusic = 80\nBeatmapDirectory = Maps Elsewhere\n").unwrap();
+        let map = set.join("Dawsu Unique - Running Osu Set (Tester) [Hard].osu");
+        fs::write(&map, "osu file format v14\n").unwrap();
+
+        let candidates = candidate_songs_folders(None, Some(&osu));
+        assert!(candidates.contains(&osu.join("Songs")), "{candidates:?}");
+        assert!(candidates.contains(&elsewhere), "{candidates:?}");
+        #[cfg(windows)]
+        assert_eq!(match_window_title_in_songs("osu!  - Dawsu Unique - Running Osu Set (Tester) [Hard].osu", &candidates), Some(map));
     }
 
     #[test]

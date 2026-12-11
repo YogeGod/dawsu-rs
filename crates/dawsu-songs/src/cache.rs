@@ -98,6 +98,7 @@ impl SongsIndexCache {
             open_group: outcome.open_group,
             collections: collections.iter().map(|c| CollectionSummary { name: c.name.clone(), count: c.md5s.len() }).collect(),
             skipped: outcome.skipped,
+            needs_osu_db: outcome.needs_osu_db,
         }
     }
 
