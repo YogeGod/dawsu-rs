@@ -31,6 +31,9 @@ pub(crate) enum Event {
     Ticked,
 }
 
+/// How many events there are; sizes the picker's "last line" memory, so a new event cannot index past it.
+const EVENT_COUNT: usize = Event::Ticked as usize + 1;
+
 #[cfg(test)]
 pub(crate) const ALL: [Event; 7] = [Event::BugSaved, Event::Picked, Event::IdeaSaved, Event::RecordBegun, Event::MascotClicked, Event::Reply, Event::Ticked];
 
@@ -139,7 +142,7 @@ impl Event {
 #[derive(Debug, Clone)]
 pub(crate) struct Picker {
     state: u64,
-    last: [Option<usize>; 7],
+    last: [Option<usize>; EVENT_COUNT],
 }
 
 impl Default for Picker {
@@ -150,7 +153,7 @@ impl Default for Picker {
 
 impl Picker {
     pub(crate) fn new(seed: u64) -> Picker {
-        Picker { state: seed.max(1), last: [None; 7] }
+        Picker { state: seed.max(1), last: [None; EVENT_COUNT] }
     }
 
     fn next(&mut self) -> u64 {
@@ -171,6 +174,7 @@ impl Picker {
     pub(crate) fn pick(&mut self, event: Event) -> &'static str {
         let lines = event.lines();
         let n = lines.len() as u64;
+        debug_assert!(n > 0, "every quip group has at least one line");
         let i = match self.last[event.slot()] {
             // One of the other n - 1 lines: skip past the last one.
             Some(last) if n > 1 => {
@@ -247,5 +251,15 @@ mod tests {
         zero.stir(0);
         let _ = zero.pick(Event::Ticked); // a zero state would stay zero forever
         assert_ne!(zero.state, 0);
+    }
+
+    #[test]
+    fn picker_memory_covers_every_event() {
+        assert_eq!(ALL.len(), EVENT_COUNT);
+        let mut p = Picker::new(7);
+        for e in ALL {
+            assert!(e.slot() < EVENT_COUNT);
+            let _ = p.pick(e);
+        }
     }
 }
