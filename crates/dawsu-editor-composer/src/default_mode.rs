@@ -2,8 +2,12 @@
 //! default skin combinations (zero custom sample mixes, zero per-hit volume overrides).
 //!
 //! Rules enforced on every edited moment when `Composer::default_hitsound_mode` is enabled:
-//! - Only default skin hit lanes (`Standard { set, sound: Sound::Hit(_), index: 0 }`, or
-//!   unshadowed skin index `1` canonicalized to `0`) may be placed.
+//! - New hits (click, paint, toggle) go only on default skin hit lanes (`Standard { set, sound:
+//!   Sound::Hit(_), index: 0 }`, or unshadowed skin index `1` canonicalized to `0`).
+//! - Hits that already exist on other lanes (custom index 2+, a map file) are kept: a move, nudge
+//!   or paste puts them back as they are, and a move across the "Other lanes in this map" divider
+//!   onto such a row makes that lane's hit (owner decision, 2026-12-11). Placing a skin hit on a
+//!   moment never strips them; the rules below apply to the skin hits of the moment only.
 //! - At most one `hitnormal` bank per moment: placing a different `hitnormal` smart-swaps the old
 //!   one (even when `protect_normals == true`, since a `hitnormal` stays on the moment).
 //! - At most one addition bank shared across `hitwhistle`, `hitfinish`, and `hitclap` on a moment:
@@ -76,18 +80,18 @@ pub fn apply_default_insert(
     let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
     let vol = target_volume.clamp(floor, 100);
 
-    // Strip non-default / custom / slider hits on this edited moment only.
-    let stale: Vec<SampleIdentity> = hits.moment(id).hits().filter(|h| !is_default_skin_lane(hits, h)).cloned().collect();
-    for h in stale {
-        hits.remove_hit(id, &h);
-    }
+    // Hits on other lanes (custom index 2+, a map file) stay as they are (owner decision,
+    // 2026-12-11): the swaps below touch skin hits only.
+    let skin = |hits: &Hitsounds, h: &SampleIdentity| is_default_skin_lane(hits, h);
 
     // Canonicalize any existing index-1 skin hits on this moment to index 0.
     let idx1_skin: Vec<(SampleIdentity, SampleIdentity)> = hits
         .moment(id)
         .hits()
         .filter_map(|h| match *h {
-            SampleIdentity::Standard { set: s, sound: Sound::Hit(r), index } if index.get() == 1 => Some((h.clone(), canonical_default_lane(s, r))),
+            SampleIdentity::Standard { set: s, sound: Sound::Hit(r), index } if index.get() == 1 && skin(hits, h) => {
+                Some((h.clone(), canonical_default_lane(s, r)))
+            }
             _ => None,
         })
         .collect();
@@ -102,7 +106,7 @@ pub fn apply_default_insert(
             let other_normals: Vec<SampleIdentity> = hits
                 .moment(id)
                 .hits()
-                .filter(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }) && *h != &canonical)
+                .filter(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }) && *h != &canonical && skin(hits, h))
                 .cloned()
                 .collect();
             for old in other_normals {
@@ -116,7 +120,7 @@ pub fn apply_default_insert(
                 .moment(id)
                 .hits()
                 .filter_map(|h| match *h {
-                    SampleIdentity::Standard { set: s, sound: Sound::Hit(r @ (Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap)), .. } if s != set => {
+                    SampleIdentity::Standard { set: s, sound: Sound::Hit(r @ (Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap)), .. } if s != set && skin(hits, h) => {
                         Some((h.clone(), r))
                     }
                     _ => None,
@@ -129,7 +133,7 @@ pub fn apply_default_insert(
             hits.add_hit_with_volume(id, canonical.clone(), vol);
 
             // Ensure a default hitnormal exists so `MixReason::NoHitnormal` cannot occur.
-            let has_normal = hits.moment(id).hits().any(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
+            let has_normal = hits.moment(id).hits().any(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }) && skin(hits, h));
             if !has_normal {
                 hits.add_hit_with_volume(id, canonical_default_lane(fallback_normal_set, Hitsound::Normal), vol);
             }
@@ -187,7 +191,9 @@ pub fn put_back(hits: &mut Hitsounds, items: &[(MomentId, SampleIdentity, i32, O
 pub fn enforce_default_moment(hits: &mut Hitsounds, id: MomentId, preferred_addition_set: Option<SampleSet>, target_volume: i32) {
     let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
     let vol = target_volume.clamp(floor, 100);
-    let existing: Vec<SampleIdentity> = hits.moment(id).hits().cloned().collect();
+    // Only the skin hits are rebuilt; hits on other lanes stay as they are (owner decision,
+    // 2026-12-11).
+    let existing: Vec<SampleIdentity> = hits.moment(id).hits().filter(|h| is_default_skin_lane(hits, h)).cloned().collect();
     if existing.is_empty() {
         return;
     }
@@ -433,6 +439,93 @@ mod tests {
         c.nudge_ms(250.0);
         assert!(hit_at(&c, 1250.0, &skin).is_some(), "the skin hit moved");
         assert_eq!(hit_at(&c, 1250.0, &normal2), Some(before), "the smart-swap did not strip the index-2 hit");
+    }
+
+    /// Fix round 4 item 1 (owner answer A): a skin hit placed on a moment with an index-2 hit
+    /// keeps that hit, for place, nudge, drag move and paste.
+    fn assert_index_2_hit_kept(c: &Composer, normal2: &SampleIdentity) {
+        let m = &c.hitsounds().moments()[0];
+        assert!(m.has_hit(normal2), "the index-2 hit at 1000 ms is still there");
+        assert_eq!(m.hit_color(normal2), Some("#123456"), "it keeps its color");
+    }
+
+    #[test]
+    fn default_mode_place_keeps_an_index_2_hit_on_the_moment() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        c.insert(SongTime::from_ms(1000.0), row as i32).expect("placed");
+        c.commit();
+        assert!(c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)));
+        assert_index_2_hit_kept(&c, &normal2);
+    }
+
+    #[test]
+    fn default_mode_nudge_onto_a_moment_keeps_its_index_2_hit() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        // The skin clap of a new 1500 ms hit, nudged onto 1000 ms.
+        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        let placed = c.insert(SongTime::from_ms(1500.0), row as i32).expect("placed");
+        c.commit();
+        c.selected.replace([crate::HitKey { moment: placed.moment, lane: placed.lane }]);
+        c.nudge_ms(-500.0);
+        assert!(c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)), "the clap moved");
+        assert_index_2_hit_kept(&c, &normal2);
+    }
+
+    #[test]
+    fn default_mode_drag_move_onto_a_moment_keeps_its_index_2_hit() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        let placed = c.insert(SongTime::from_ms(2000.0), row as i32).expect("placed");
+        c.commit();
+        c.begin("Move hits");
+        c.move_items_in_view(&[crate::HitKey { moment: placed.moment, lane: placed.lane }], -1000.0, 0, None);
+        c.commit();
+        assert!(c.hitsounds().moments()[0].has_hit(&canonical_default_lane(SampleSet::Soft, Hitsound::Clap)), "the clap moved");
+        assert_index_2_hit_kept(&c, &normal2);
+    }
+
+    #[test]
+    fn default_mode_paste_onto_a_moment_keeps_its_index_2_hit() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let soft_clap = canonical_default_lane(SampleSet::Soft, Hitsound::Clap);
+        let row = row_of(&c, SampleSet::Soft, Hitsound::Clap);
+        c.begin("Insert");
+        let placed = c.insert(SongTime::from_ms(2000.0), row as i32).expect("placed");
+        c.commit();
+        c.selected.replace([crate::HitKey { moment: placed.moment, lane: soft_clap.clone() }]);
+        c.copy();
+        assert_eq!(c.paste(1000.0), crate::PasteReport { added: 1, skipped: 0 });
+        assert!(c.hitsounds().moments()[0].has_hit(&soft_clap));
+        assert_index_2_hit_kept(&c, &normal2);
+    }
+
+    /// Fix round 4 item 3: the index-2 hit first (primary) in the selection; a one-pass
+    /// `put_back` would place it, then let the skin hit's smart-swap strip it.
+    #[test]
+    fn default_mode_move_with_the_index_2_hit_first_keeps_both() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let skin = canonical_default_lane(SampleSet::Normal, Hitsound::Normal);
+        let before = hit_at(&c, 1000.0, &normal2).expect("fixture hit");
+        c.selected.replace([crate::HitKey { moment: 0, lane: normal2.clone() }, crate::HitKey { moment: 0, lane: skin.clone() }]);
+        c.nudge_ms(250.0);
+        assert!(hit_at(&c, 1250.0, &skin).is_some(), "the skin hit moved");
+        assert_eq!(hit_at(&c, 1250.0, &normal2), Some(before), "the index-2 hit survived the move");
+    }
+
+    #[test]
+    fn default_mode_paste_with_the_index_2_hit_first_keeps_both() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let skin = canonical_default_lane(SampleSet::Normal, Hitsound::Normal);
+        let before = hit_at(&c, 1000.0, &normal2).expect("fixture hit");
+        c.selected.replace([crate::HitKey { moment: 0, lane: normal2.clone() }, crate::HitKey { moment: 0, lane: skin.clone() }]);
+        c.copy();
+        assert_eq!(c.paste(3000.0), crate::PasteReport { added: 2, skipped: 0 });
+        assert!(hit_at(&c, 3000.0, &skin).is_some(), "the skin hit was pasted");
+        assert_eq!(hit_at(&c, 3000.0, &normal2), Some(before), "the index-2 hit was pasted and kept");
     }
 
     #[test]
