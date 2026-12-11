@@ -406,14 +406,9 @@ pub fn read_file_with_share_retry(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 fn is_share_or_lock_error(err: &io::Error) -> bool {
-    if err.kind() == ErrorKind::PermissionDenied {
-        return true;
-    }
-    #[cfg(windows)]
-    if matches!(err.raw_os_error(), Some(32 | 33)) {
-        return true;
-    }
-    false
+    // One expression, not a `#[cfg(windows)] if`: off Windows that left `if .. { return true } false`
+    // (clippy::needless_bool on Linux/macOS).
+    err.kind() == ErrorKind::PermissionDenied || (cfg!(windows) && matches!(err.raw_os_error(), Some(32 | 33)))
 }
 
 /// Converts `SystemTime` into a monotonically ordered `(secs, nanos)` tuple (including pre-1970).
