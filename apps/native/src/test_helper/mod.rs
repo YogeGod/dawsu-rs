@@ -2,8 +2,8 @@
 //! `test-helper` feature. The channel, protocol and CLI live in `dawsu-test-helper`; this
 //! module holds the in-app parts: the `HelperPlugin` (window title, worker lifetime, input and
 //! output hooks), the mascot and chat panel, the worker thread, and the pointer tools ("Point at
-//! it", the box tool, Claude's highlights) and "Record a bug" (S4). Later slices add the checklist
-//! and the ideas tab.
+//! it", the box tool, Claude's highlights), "Record a bug" (S4) and the "What to test" tab (S5).
+//! A later slice adds the ideas tab.
 //!
 //! The helper works in the main window only: every entry point returns early unless the pass
 //! belongs to `ViewportId::ROOT` (Map Preview opens its own viewport, and plugin hooks run there).
@@ -19,6 +19,7 @@
 //! mutex, never locked from a plugin hook while drawing.
 
 mod box_tool;
+mod checklist_ui;
 mod clip;
 mod mascot;
 mod panel;
@@ -281,6 +282,8 @@ impl Drop for HelperPlugin {
 
 #[cfg(test)]
 pub(crate) use box_tool::BoxTool;
+#[cfg(test)]
+pub(crate) use checklist_ui::{CHAT_TAB, CHECKLIST_TAB, EARLIER, NO_LIST, Tab};
 #[cfg(test)]
 pub(crate) use panel::{CLEAR_LABEL, FORGET_LABEL, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, POINT_HINT, POINT_LABEL, more_area_id, panel_area_id};
 #[cfg(test)]

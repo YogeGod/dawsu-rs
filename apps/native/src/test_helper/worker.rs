@@ -1,6 +1,7 @@
 //! The helper's worker thread (plan 3.2): all file IO of the GUI Test Helper runs here, never on
 //! the egui thread. It makes the folders, holds `app.lock`, sends `hello`, writes chat messages
-//! to `outbox\`, reads `inbox\` every [`TICK`] and keeps the chat history in `chat.jsonl`.
+//! to `outbox\`, reads `inbox\` every [`TICK`] and keeps the chat history in `chat.jsonl`. It
+//! reads `checklist.json` at start and on `checklist_reload`, and saves the owner's ticks (S5).
 //!
 //! It holds a clone of the egui `Context` only to call `request_repaint_of(ROOT)` when it has
 //! news for the panel, so an idle app is woken by a reply and otherwise stays idle. That clone
@@ -11,6 +12,7 @@
 use dawsu_foundation::safe_write;
 use dawsu_test_helper::{
     AppLock, Direction, Envelope, HelperDirs, INBOUND_PER_TICK, LockOutcome, MailError, Message, OUTBOX_CAP, Receiver, SendOutcome, Sender,
+    checklist::{Checklist, Item, Ticks},
     protocol::{Element, HighlightTarget, new_session_id},
 };
 use eframe::egui;
@@ -79,6 +81,11 @@ pub(crate) enum ToWorker {
     },
     /// Discard the recording (frees its pictures).
     DiscardBug,
+    /// The owner ticked (`true`) or unticked a checklist item; saved in `ticks.json` (S5).
+    Tick {
+        item: Item,
+        on: bool,
+    },
     Stop,
 }
 
@@ -99,6 +106,8 @@ pub(crate) enum FromWorker {
     RecordEnded { frames: u32, reason: EndReason },
     /// The bug folder was written (`dir` as shown to the owner), or `error` says why not.
     BugSaved { result: Result<(String, String), String> },
+    /// `checklist.json` (none yet, or why it could not be read) and the saved ticks (S5).
+    Checklist { list: Result<Option<Checklist>, String>, ticks: Ticks },
 }
 
 /// The panel's side of the worker. `Send + Sync`, as `egui::Plugin` needs.
@@ -207,6 +216,7 @@ impl Worker {
         if !history.lines.is_empty() {
             self.tell(FromWorker::History(history.lines.iter().cloned().collect()));
         }
+        let mut ticks = self.load_checklist(&dirs);
         let session = new_session_id();
         let outbox = Sender::new(dirs.outbox(), Some(OUTBOX_CAP));
         let mut inbox = Receiver::new(dirs.inbox(), Direction::ToApp);
@@ -264,6 +274,14 @@ impl Worker {
                     clip = None;
                     continue;
                 }
+                Ok(ToWorker::Tick { item, on }) => {
+                    if ticks.set(&item, on)
+                        && let Err(e) = ticks.save(&dirs.ticks())
+                    {
+                        self.notice(&mut notice, format!("The tick could not be saved: {e}"));
+                    }
+                    continue;
+                }
                 Ok(ToWorker::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -275,8 +293,17 @@ impl Worker {
                 continue;
             }
             next_poll = Instant::now() + TICK;
-            self.poll_inbox(&mut inbox, &session, &mut history, &mut notice);
+            if self.poll_inbox(&mut inbox, &session, &mut history, &mut notice) {
+                ticks = self.load_checklist(&dirs);
+            }
         }
+    }
+
+    /// Reads `checklist.json` and `ticks.json` and hands both to the panel; returns the ticks.
+    fn load_checklist(&self, dirs: &HelperDirs) -> Ticks {
+        let ticks = Ticks::load(&dirs.ticks());
+        self.tell(FromWorker::Checklist { list: Checklist::load(&dirs.checklist()), ticks: ticks.clone() });
+        ticks
     }
 
     /// Writes the bug folder (`bugs\<utc-ms>\`), tells Claude (`bug_saved`) and the panel.
@@ -325,18 +352,21 @@ impl Worker {
         }
     }
 
-    fn poll_inbox(&self, inbox: &mut Receiver, session: &str, history: &mut History, notice: &mut Option<String>) {
+    /// Handles up to [`INBOUND_PER_TICK`] inbound messages. True when Claude asked to reload the
+    /// checklist (from any app session: it only rereads a file).
+    fn poll_inbox(&self, inbox: &mut Receiver, session: &str, history: &mut History, notice: &mut Option<String>) -> bool {
         let report = match inbox.take(INBOUND_PER_TICK) {
             Ok(report) => report,
             Err(e) => {
                 self.notice(notice, inbox_error(&e));
-                return;
+                return false;
             }
         };
+        let mut reload = false;
         for received in &report.messages {
             let this_session = received.envelope.session == session;
-            // `mockup_ready` and `queued` (S6) and `checklist_reload` (S5) are handled by later
-            // slices; until then they are read and set aside.
+            // `mockup_ready` and `queued` (S6) are handled by a later slice; until then they are
+            // read and set aside.
             match &received.envelope.message {
                 Message::Reply { text } => {
                     let line = ChatLine { author: Author::Claude, text: text.clone(), earlier: !this_session };
@@ -345,10 +375,12 @@ impl Worker {
                 }
                 // Node ids are valid for one app session only: another session's highlight is dropped.
                 Message::Highlight { target, seconds } if this_session => self.tell(FromWorker::Highlight { target: target.clone(), seconds: *seconds }),
+                Message::ChecklistReload => reload = true,
                 _ => {}
             }
             let _ = inbox.finish(received);
         }
+        reload
     }
 }
 

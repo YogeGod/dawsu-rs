@@ -3,6 +3,7 @@
 //! `layer_id_at(..) == Background` guards see them. Popups opened from the panel use
 //! `Order::Debug`: egui puts menus and combo boxes at `Order::Foreground`, under the panel.
 
+use super::checklist_ui::{self, ChecklistView, Tab};
 use super::mascot;
 use super::picker;
 use super::recorder::{Recorder, Stage};
@@ -58,6 +59,9 @@ pub(crate) struct Panel {
     pub(crate) attached: Option<Element>,
     /// When the last reply arrived (egui time), for the 1 s bounce.
     pub(crate) bounce_from: Option<f64>,
+    /// Chat or "What to test" (S5).
+    pub(crate) tab: Tab,
+    pub(crate) checklist: ChecklistView,
     reply_arrived: bool,
     focus_draft: bool,
 }
@@ -79,6 +83,7 @@ impl Panel {
             }
             FromWorker::Notice(text) => self.notice = Some(text),
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
+            FromWorker::Checklist { list, ticks } => self.checklist.set(list, ticks),
             // `Helper::show` hands these to the pointer tools and the recorder before they get here.
             FromWorker::Highlight { .. } | FromWorker::RecordEnded { .. } | FromWorker::BugSaved { .. } => {}
         }
@@ -185,9 +190,10 @@ impl Panel {
                     ui.add(egui::Label::new(RichText::new(text).color(palette.warning)).wrap());
                 }
                 ui.separator();
+                checklist_ui::tabs(ui, &mut self.tab);
                 // A fixed height: new lines never move the header or the box (the panel grows
                 // up from the mascot, so a growing chat would shift every button under the pointer).
-                // A bug recording waiting for review takes the same place.
+                // A bug recording waiting for review and the "What to test" list take the same place.
                 let review = match &mut rec.stage {
                     Stage::Review(review) => Some(review),
                     _ => None,
@@ -195,6 +201,11 @@ impl Panel {
                 let scroll = egui::ScrollArea::vertical().min_scrolled_height(CHAT_HEIGHT).max_height(CHAT_HEIGHT).auto_shrink([false, false]);
                 if let Some(review) = review {
                     scroll.id_salt("dawsu-test-helper-review").show(ui, |ui| action = recorder_ui::show_review(ui, review, palette));
+                } else if self.tab == Tab::Checklist {
+                    let changed = scroll.id_salt("dawsu-test-helper-checklist").show(ui, |ui| checklist_ui::show(ui, &mut self.checklist, palette)).inner;
+                    if let (Some((item, on)), Some(worker)) = (changed, worker) {
+                        worker.send(ToWorker::Tick { item, on });
+                    }
                 } else {
                     scroll.stick_to_bottom(true).show(ui, |ui| {
                         if self.lines.is_empty() {

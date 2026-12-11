@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -249,4 +250,53 @@ test("a default dawsu-native build never contains the GUI Test Helper", () => {
     assert.doesNotMatch(plain, line, `${krate} in a default build`);
     assert.match(helper, line, `positive control: the test-helper feature pulls in ${krate}`);
   }
+});
+
+// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.6, S5): tools/make-test-build.ps1 appends to
+// builds.json only after the build and the copy both worked, refuses the inspection feature and
+// a target folder inside <repo>\target. A fake cargo stands in for the real one: it records each
+// call and fails, so no real build runs.
+const hasPwsh = process.platform === "win32" && spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
+
+function makeTestBuild(extraArgs, targetDir) {
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-make-test-build-"));
+  const cargo = join(dir, "fake-cargo.cmd");
+  writeFileSync(cargo, `@echo %* >> "%~dp0cargo-calls.txt"\r\n@exit /b 1\r\n`);
+  const data = join(dir, "data");
+  const out = join(dir, "out");
+  const args = ["-NoProfile", "-File", join(repoRoot, "tools", "make-test-build.ps1"), "-Repo", repoRoot, "-RunsDir", join(dir, "runs"),
+    "-DataDir", data, "-OutDir", out, "-TargetDir", targetDir ?? join(dir, "target"), "-Cargo", cargo, ...extraArgs];
+  const res = spawnSync("pwsh", args, { encoding: "utf8" });
+  const result = {
+    status: res.status,
+    output: `${res.stdout}\n${res.stderr}`,
+    cargoCalled: existsSync(join(dir, "cargo-calls.txt")),
+    cargoCalls: existsSync(join(dir, "cargo-calls.txt")) ? readFileSync(join(dir, "cargo-calls.txt"), "utf8").trim().split(/\r?\n/) : [],
+    buildsJson: existsSync(join(data, "builds.json")),
+    checklistJson: existsSync(join(data, "checklist.json")),
+    copied: existsSync(join(out, "dawsu-native.exe")) || existsSync(join(out, "dawsu-helper.exe")),
+  };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+test("make-test-build.ps1 writes no builds.json entry when the build fails", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
+  const run = makeTestBuild([]);
+  assert.notEqual(run.status, 0, run.output);
+  assert.ok(run.cargoCalled, `positive control: the script reached the build\n${run.output}`);
+  assert.match(run.output, /The app build failed/);
+  assert.equal(run.cargoCalls.length, 1, `the script stops at the first failed build\n${run.cargoCalls.join("\n")}`);
+  assert.ok(!run.buildsJson && !run.checklistJson, "no list and no builds.json after a failed build");
+  assert.ok(!run.copied, "nothing copied after a failed build");
+});
+
+test("make-test-build.ps1 refuses the inspection feature and a target folder inside <repo>\\target", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
+  const inspection = makeTestBuild(["-Features", "inspection"]);
+  assert.notEqual(inspection.status, 0);
+  assert.match(inspection.output, /inspection/);
+  assert.ok(!inspection.cargoCalled, "refused before any build");
+  const inRepo = makeTestBuild([], join(repoRoot, "target", "test-helper"));
+  assert.notEqual(inRepo.status, 0);
+  assert.match(inRepo.output, /must be outside/);
+  assert.ok(!inRepo.cargoCalled, "refused before any build");
 });

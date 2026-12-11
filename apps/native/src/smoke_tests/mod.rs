@@ -49,6 +49,8 @@ mod start_songs_height;
 #[cfg(feature = "test-helper")]
 mod test_helper;
 #[cfg(feature = "test-helper")]
+mod test_helper_checklist;
+#[cfg(feature = "test-helper")]
 mod test_helper_pick;
 #[cfg(feature = "test-helper")]
 mod test_helper_record;
