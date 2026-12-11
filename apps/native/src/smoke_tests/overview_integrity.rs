@@ -201,6 +201,14 @@ fn pinned_row_follows_master_pick_not_first_is_hs() {
     harness.run_steps(3);
     assert_eq!(master_row(&harness, &["Hitsounds", "Hard"]), ["Hard"]);
     assert!(row_rect(&harness, "Hard").top() < row_rect(&harness, "Hitsounds").top(), "the pick is pinned on top");
+    // Up/Down walk the rows in screen order: the pinned pick first (review fix).
+    harness.state_mut().overview.selected = None;
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(2);
+    assert_eq!(harness.state().overview.selected.as_ref(), Some(&canonical(&hard)), "Down starts at the pinned row");
+    harness.key_press(egui::Key::ArrowDown);
+    harness.run_steps(2);
+    assert_eq!(harness.state().overview.selected.as_ref(), Some(&canonical(&hs)), "Down moves to the row under it");
 }
 
 #[test]

@@ -219,7 +219,10 @@ impl Native {
     /// and only the Space, Save, Open, Help and Group editing commands of the keymap run. Nothing else reaches the editor's keymap.
     pub(crate) fn overview_keys(&mut self, ctx: &egui::Context) -> Option<Ask> {
         let ov = self.app.mapset_overview();
-        let paths: Vec<PathBuf> = ov.rows.iter().map(|r| r.path.clone()).collect();
+        // In screen order: the pinned master pick first (P3-03 S6).
+        let pick = self.app.mapset_master();
+        let pinned = ov.rows.iter().filter(|r| Some(r.path.as_path()) == pick.path());
+        let paths: Vec<PathBuf> = pinned.chain(ov.rows.iter().filter(|r| Some(r.path.as_path()) != pick.path())).map(|r| r.path.clone()).collect();
         let step = ctx.input_mut(|i| {
             if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
                 -1

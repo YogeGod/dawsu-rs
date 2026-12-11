@@ -463,3 +463,69 @@ fn master_edit_marks_shown_results_stale_until_the_recheck_lands() {
     poll_until(&mut s.app, "the re-check", |a| report(a, "Easy").volume_only == 1);
     assert!(!s.app.mapset_integrity_stale(), "the re-check matches the master again");
 }
+
+/// Review: a non-standard difficulty and a file that is not an osu! difficulty are never compared.
+#[test]
+fn unsupported_and_unreadable_rows_are_not_checked() {
+    let mut s = set("integrity-unsupported", &[("Hitsounds", HS), ("Hard", NO_CLAPS)]);
+    std::fs::write(s.folder.join("Artist - Song (m) [Taiko].osu"), map("Taiko", HS).replace("Mode:0", "Mode:1")).unwrap();
+    std::fs::write(s.folder.join("Artist - Song (m) [Junk].osu"), "not an osu file").unwrap();
+    trigger(&mut s.app);
+    poll_until(&mut s.app, "the reports", |a| a.mapset_overview().rows.len() == 4 && has_report(a, "Hard") && a.overview_settled());
+    let reasons: Vec<RowIntegrity> = s
+        .app
+        .mapset_overview()
+        .rows
+        .iter()
+        .filter(|r| !matches!(r.status, crate::mapset_overview::RowStatus::Ready))
+        .map(|r| s.app.mapset_row_integrity(&r.path))
+        .collect();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    assert!(reasons.iter().all(|r| matches!(r, RowIntegrity::NotChecked(_))), "{reasons:?}");
+    let checked = take_checked(&s.app);
+    assert!(checked.iter().all(|p| p == &row(&s.app, "Hard").path), "only [Hard] is read for a check: {checked:?}");
+}
+
+/// Review: a hidden overview runs no job, so no check; showing it again checks the changed child.
+#[test]
+fn no_check_runs_while_overview_hidden() {
+    let mut s = set("integrity-hidden", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    poll_until(&mut s.app, "the reports", |a| has_report(a, "Easy"));
+    settle(&mut s.app);
+    take_checked(&s.app);
+    s.app.request_mapset_overview(false, None);
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&s.folder, "Easy", NO_CLAPS);
+    s.app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
+    set_open_volume(&mut s.app, 30);
+    for _ in 0..200 {
+        s.app.request_mapset_overview(false, None);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(take_checked(&s.app).is_empty(), "no check while hidden");
+    assert!(!s.app.mapset_overview_in_flight());
+    s.app.request_mapset_overview(true, None);
+    poll_until(&mut s.app, "the re-check", |a| report(a, "Easy").missing == 2);
+}
+
+/// Review: `integrity_rev` never repeats for a path after another folder was open, so a cache
+/// keyed on `(path, integrity_rev)` (the native marker lists) never shows an old result.
+#[test]
+fn integrity_rev_never_repeats_after_folder_round_trip() {
+    let mut s = set("integrity-rev-round-trip", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    poll_until(&mut s.app, "the reports", |a| has_report(a, "Hard") && has_report(a, "Easy"));
+    settle(&mut s.app);
+    let master = row(&s.app, "Hitsounds").path;
+    let before = s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path);
+    let other = s.scratch.path("Songs/Other");
+    std::fs::create_dir_all(&other).unwrap();
+    s.app.request_open(write_diff(&other, "Insane", HS));
+    poll_until(&mut s.app, "the other folder", |a| !a.busy);
+    settle(&mut s.app);
+    std::thread::sleep(Duration::from_millis(40));
+    write_diff(&s.folder, "Hard", SAME);
+    s.app.request_open(master);
+    poll_until(&mut s.app, "the first folder again", |a| !a.busy);
+    poll_until(&mut s.app, "the new report", |a| has_report(a, "Hard") && report(a, "Hard").is_clean());
+    assert!(s.app.mapset_row_integrity_rev(&row(&s.app, "Hard").path) > before, "a new result never reuses an old integrity_rev");
+}

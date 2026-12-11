@@ -192,9 +192,11 @@ pub(crate) struct IntegrityState {
 }
 
 impl IntegrityState {
-    /// Another folder opened (or the map closed): the pick and every result go.
+    /// Another folder opened (or the map closed): the pick and every result go. `next_rev` stays,
+    /// so a path's `integrity_rev` never repeats (native caches marker lists on it).
     pub(super) fn reset(&mut self) {
         *self = Self {
+            next_rev: self.next_rev,
             #[cfg(test)]
             checked: self.checked.clone(),
             ..Self::default()
