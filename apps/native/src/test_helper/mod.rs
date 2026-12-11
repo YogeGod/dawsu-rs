@@ -327,7 +327,10 @@ pub(crate) use ideas_ui::{
     THUMB_CACHE_CAP,
 };
 #[cfg(test)]
-pub(crate) use panel::{CLEAR_LABEL, FORGET_LABEL, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, POINT_HINT, POINT_LABEL, more_area_id, panel_area_id};
+pub(crate) use panel::{
+    CLEAR_LABEL, FORGET_LABEL, LISTENING, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, NOT_LISTENING, POINT_HINT, POINT_LABEL, SENT_OFFLINE, more_area_id,
+    panel_area_id,
+};
 #[cfg(test)]
 pub(crate) use quips::Event as QuipEvent;
 #[cfg(test)]

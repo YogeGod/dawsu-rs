@@ -28,6 +28,12 @@ pub(crate) const POINT_LABEL: &str = "Point at it";
 pub(crate) const FORGET_LABEL: &str = "Forget it";
 /// The line under the chat while "Point at it" waits for the click.
 pub(crate) const POINT_HINT: &str = "Click the element you mean. Esc cancels.";
+/// The status line above the message box while a Claude Code session reads the messages.
+pub(crate) const LISTENING: &str = "Claude: listening";
+/// The status line while no session reads them (owner decision: only that Claude Code chat answers).
+pub(crate) const NOT_LISTENING: &str = "Claude not connected: start the test helper in Claude Code (/test-helper)";
+/// The note under a message sent while no session reads.
+pub(crate) const SENT_OFFLINE: &str = "Sent. Claude will see it when it connects.";
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
 pub(crate) const CHAT_HEIGHT: f32 = 220.0;
 const MARGIN: f32 = 12.0;
@@ -59,6 +65,9 @@ pub(crate) struct Panel {
     pub(crate) notice: Option<String>,
     /// Why the channel is off for this run (another window owns it).
     pub(crate) channel_off: Option<String>,
+    /// Whether a Claude Code session reads the messages (`listener.json`); `None` until the
+    /// worker's first look, shown as not connected.
+    pub(crate) listening: Option<bool>,
     pub(crate) more_open: bool,
     /// What the next message points at ("Point at it").
     pub(crate) attached: Option<Element>,
@@ -104,6 +113,7 @@ impl Panel {
             }
             FromWorker::Notice(text) => self.notice = Some(text),
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
+            FromWorker::Listening(on) => self.listening = Some(on),
             FromWorker::Checklist { list, ticks } => self.checklist.set(list, ticks),
             FromWorker::Idea(IdeaNews::Note(text)) => self.note(text),
             FromWorker::Idea(news) => {
@@ -338,6 +348,10 @@ impl Panel {
                 ui.separator();
                 action = action.or(self.show_tools(ui, tools, rec, palette));
                 let can_send = self.channel_off.is_none();
+                // With the channel off the line above says why; nothing here would be true.
+                if can_send {
+                    self.show_status(ui, palette);
+                }
                 ui.horizontal(|ui| {
                     let edit =
                         ui.add_enabled(can_send, egui::TextEdit::singleline(&mut self.draft).hint_text("Write to Claude").desired_width(PANEL_WIDTH - 64.0));
@@ -391,6 +405,19 @@ impl Panel {
         action
     }
 
+    /// "Claude: listening" or "Claude not connected: ...". Both take two lines of small text, so
+    /// a change never moves the box or the buttons (the panel grows up from the mascot).
+    fn show_status(&self, ui: &mut egui::Ui, palette: &theme::Palette) {
+        let (text, color) = if self.listening == Some(true) { (LISTENING, palette.accent) } else { (NOT_LISTENING, palette.warning) };
+        let height = 2.0 * ui.text_style_height(&egui::TextStyle::Small);
+        let size = vec2(ui.available_width(), height);
+        ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.set_min_size(size);
+            ui.set_max_height(height);
+            ui.add(egui::Label::new(RichText::new(text).small().color(color)).wrap());
+        });
+    }
+
     fn send_draft(&mut self, worker: Option<&WorkerHandle>) {
         let text = self.draft.trim().to_owned();
         if text.is_empty() || self.channel_off.is_some() {
@@ -399,6 +426,9 @@ impl Panel {
         self.draft.clear();
         self.lines.push_back(ChatLine { author: Author::You, text: text.clone(), earlier: false });
         self.trim();
+        if self.listening != Some(true) {
+            self.note(SENT_OFFLINE.into());
+        }
         let element = self.attached.take();
         if let Some(worker) = worker {
             worker.send(ToWorker::Chat { text, element });

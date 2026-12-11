@@ -28,7 +28,12 @@ The script stops with "Close the test build first" when the test build is still 
 
 Open a Claude Code session in the repo and ask it to use the **test-helper** skill. The session waits for your messages with `dawsu-helper wait` and answers in the chat box. The app and the session talk only through files on this PC (see [Where the files are](#where-the-files-are)). There is no network port and no API key in the app.
 
-When no session reads the messages, the panel shows "Claude is not reading".
+Only that Claude Code session answers. A line above the message box shows whether it reads your messages:
+
+- **Claude: listening** — the session runs `dawsu-helper wait` (or answered in the last 15 seconds).
+- **Claude not connected: start the test helper in Claude Code (/test-helper)** — nobody reads. A message you send now still goes out, with the note "Sent. Claude will see it when it connects."
+
+Replies that Claude wrote while dawsu! was closed show in the chat the next time it starts, marked "Claude (earlier reply)". When the message folder fills up with no session reading it, the panel shows "Claude is not reading".
 
 ## 3. The helper panel
 
@@ -88,6 +93,7 @@ Everything is in `%LOCALAPPDATA%\dawsu-rs\test-helper\`:
 | `ideas\<id>\` | One folder per UI idea, with `mockup.html` and `mockup.png` when Claude made a mockup. |
 | `checklist.json`, `ticks.json`, `builds.json` | The "What to test" list, your ticks and the list of test builds. |
 | `chat.jsonl` | The last 200 chat lines. |
+| `listener.json` | When the Claude Code session last showed it reads the messages (for "Claude: listening"). |
 
 The helper never deletes bug or idea folders. Delete old ones yourself when you no longer need them.
 

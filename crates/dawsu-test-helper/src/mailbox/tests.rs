@@ -323,3 +323,28 @@ fn wait_returns_when_a_message_lands_and_times_out_otherwise() {
     std::fs::write(dirs2.outbox().join(".1765430000123-1-0-chat.json.tmp"), b"{}").unwrap();
     assert!(!wait_for_pending(&dirs2.outbox(), Some(Duration::from_millis(60)), poll).unwrap());
 }
+
+#[test]
+fn a_beating_wait_beats_at_start_and_again_while_it_waits() {
+    let scratch = Scratch::new("helper-wait-beat");
+    let dirs = dirs(&scratch);
+    let mut beats = Vec::new();
+    let started = Instant::now();
+    let found = wait_for_pending_beating(&dirs.outbox(), Some(Duration::from_millis(300)), Duration::from_millis(5), Duration::from_millis(30), &mut || {
+        beats.push(started.elapsed())
+    })
+    .unwrap();
+    assert!(!found);
+    assert!(beats.first().is_some_and(|b| *b < Duration::from_millis(30)), "a beat at start: {beats:?}");
+    assert!(beats.len() >= 4, "a beat at least every 30 ms over 300 ms: {beats:?}");
+    // A poll slower than the beat still beats on time.
+    let mut count = 0;
+    let _ = wait_for_pending_beating(&dirs.outbox(), Some(Duration::from_millis(200)), Duration::from_secs(5), Duration::from_millis(40), &mut || count += 1)
+        .unwrap();
+    assert!(count >= 3, "the beat does not wait for a slow poll: {count}");
+    // A message already waiting: one beat at start, then it returns.
+    Sender::new(dirs.outbox(), None).send(&chat("s", "here")).unwrap();
+    let mut count = 0;
+    assert!(wait_for_pending_beating(&dirs.outbox(), None, Duration::from_millis(5), Duration::from_millis(30), &mut || count += 1).unwrap());
+    assert_eq!(count, 1);
+}

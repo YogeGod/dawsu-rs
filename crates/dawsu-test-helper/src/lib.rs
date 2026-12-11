@@ -14,6 +14,7 @@ pub mod bug;
 pub mod checklist;
 pub mod cli;
 pub mod ideas;
+pub mod listener;
 pub mod lock;
 pub mod mailbox;
 pub mod marker;

@@ -25,6 +25,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 ## Chat
 
 - Write a message to Claude and press Send — an answer from Claude shows in the chat.
+- Open the helper's chat with no Claude Code session running — it says "Claude not connected". Start /test-helper in Claude Code — within a few seconds it says "Claude: listening".
 
 ## Point at it
 

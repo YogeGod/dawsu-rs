@@ -65,6 +65,10 @@ impl HelperDirs {
     pub fn cli_state(&self) -> PathBuf {
         self.root.join("cli-state.json")
     }
+    /// The heartbeat of the Claude Code session that reads `outbox\` (`listener.rs`).
+    pub fn listener(&self) -> PathBuf {
+        self.root.join("listener.json")
+    }
     /// The "What to test" list (written by `dawsu-helper checklist build`, read by the app).
     pub fn checklist(&self) -> PathBuf {
         self.root.join("checklist.json")
@@ -230,7 +234,15 @@ pub fn pending_names(dir: &Path) -> Result<Vec<MessageName>, MailError> {
 /// Waits until a message file waits in `dir`, checking every `poll`. True when one does;
 /// false after `timeout` (`None`: wait for ever). Returns at once while one waits already.
 pub fn wait_for_pending(dir: &Path, timeout: Option<Duration>, poll: Duration) -> Result<bool, MailError> {
+    wait_for_pending_beating(dir, timeout, poll, Duration::MAX, &mut || {})
+}
+
+/// [`wait_for_pending`] that also calls `beat` at start and at least every `every` while it
+/// waits (the listener heartbeat of `dawsu-helper wait`).
+pub fn wait_for_pending_beating(dir: &Path, timeout: Option<Duration>, poll: Duration, every: Duration, beat: &mut dyn FnMut()) -> Result<bool, MailError> {
     let started = Instant::now();
+    beat();
+    let mut last_beat = Instant::now();
     loop {
         if !pending_names(dir)?.is_empty() {
             return Ok(true);
@@ -238,7 +250,14 @@ pub fn wait_for_pending(dir: &Path, timeout: Option<Duration>, poll: Duration) -
         if timeout.is_some_and(|t| started.elapsed() >= t) {
             return Ok(false);
         }
-        std::thread::sleep(poll);
+        if last_beat.elapsed() >= every {
+            beat();
+            last_beat = Instant::now();
+        }
+        // A poll slower than the beat would let the heartbeat go stale.
+        let next_beat = every.saturating_sub(last_beat.elapsed());
+        let left = timeout.map_or(Duration::MAX, |t| t.saturating_sub(started.elapsed()));
+        std::thread::sleep(poll.min(next_beat).min(left).max(Duration::from_millis(1)));
     }
 }
 

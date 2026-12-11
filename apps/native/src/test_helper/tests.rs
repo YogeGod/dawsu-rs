@@ -312,6 +312,42 @@ fn helper_bubble_lines_follow_their_events_and_a_click_puts_it_away() {
     ctx.on_exit();
 }
 
+/// Claude replied while the app was closed: the reply waits in `inbox\` and shows in the chat
+/// when the app starts (marked as an earlier reply), and the file is taken from `inbox\`.
+#[test]
+fn a_reply_written_while_the_app_was_closed_shows_at_start() {
+    use dawsu_test_helper::{Envelope, Message, Sender};
+    let scratch = Scratch::new("helper-inbox-at-start");
+    let root = scratch.path("test-helper");
+    let dirs = HelperDirs::new(&root);
+    dirs.ensure().unwrap();
+    Sender::new(dirs.inbox(), None).send(&Envelope::new("0123456789abcdef", Message::Reply { text: "Answered while you were away".into() })).unwrap();
+    let ctx = context_with_helper(root.clone(), false);
+    run_until(&ctx, "the waiting reply in the chat", |h| !h.panel.lines.is_empty());
+    let lines: Vec<_> = ctx.plugin::<HelperPlugin>().lock().helper().panel.lines.iter().map(|l| (l.author, l.text.clone(), l.earlier)).collect();
+    assert_eq!(lines, vec![(Author::Claude, "Answered while you were away".to_owned(), true)]);
+    assert!(dawsu_test_helper::mailbox::pending_names(&dirs.inbox()).unwrap().is_empty(), "the reply left inbox");
+    ctx.on_exit();
+    assert_eq!(saved_history(&root).len(), 1, "and is kept in chat.jsonl");
+}
+
+/// The worker reads `listener.json` (never the egui thread) and keeps the last good state while
+/// the file cannot be read (the CLI replaces it every 2 s).
+#[test]
+fn the_worker_reports_the_listener_state_and_keeps_it_through_a_broken_file() {
+    let scratch = Scratch::new("helper-listener-worker");
+    let root = scratch.path("test-helper");
+    let ctx = context_with_helper(root.clone(), false);
+    run_until(&ctx, "not connected at start", |h| h.panel.listening == Some(false));
+    dawsu_test_helper::listener::beat(&HelperDirs::new(&root).listener(), dawsu_test_helper::utc_now_ms()).unwrap();
+    run_until(&ctx, "listening", |h| h.panel.listening == Some(true));
+    std::fs::write(HelperDirs::new(&root).listener(), b"{\"v\":1,").unwrap();
+    std::thread::sleep(Duration::from_millis(2_500));
+    let _ = run(&ctx, root_input());
+    assert_eq!(ctx.plugin::<HelperPlugin>().lock().helper().panel.listening, Some(true), "an unreadable file keeps 'listening'");
+    ctx.on_exit();
+}
+
 #[test]
 fn a_full_outbox_shows_claude_is_not_reading() {
     let scratch = Scratch::new("helper-full-outbox");

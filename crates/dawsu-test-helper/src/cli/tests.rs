@@ -133,6 +133,60 @@ fn wait_exits_at_once_while_a_message_waits_and_times_out_otherwise() {
     assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "5"], "").code, EXIT_OK);
 }
 
+fn last_seen(dirs: &HelperDirs) -> Option<u64> {
+    crate::listener::read(&dirs.listener()).unwrap().map(|l| l.last_seen_ms)
+}
+
+/// Puts an old heartbeat in place, so a refresh shows as a newer `last_seen_ms`.
+fn old_beat(dirs: &HelperDirs) {
+    crate::listener::beat(&dirs.listener(), 1_000).unwrap();
+}
+
+#[test]
+fn wait_and_the_answering_commands_refresh_the_listener_heartbeat() {
+    let (_s, dirs) = setup("cli-listener");
+    assert_eq!(last_seen(&dirs), None);
+    let before = crate::utc_now_ms();
+    assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "0", "--poll-ms", "10"], "").code, EXIT_TIMEOUT);
+    assert!(last_seen(&dirs).is_some_and(|ms| ms >= before), "wait writes listener.json at start");
+    app_says(&dirs, "s1", Message::Chat { text: "hi".into(), element: None, bug_id: None });
+    old_beat(&dirs);
+    assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "5"], "").code, EXIT_OK);
+    assert!(last_seen(&dirs).is_some_and(|ms| ms >= before), "a wait that finds a message keeps listener.json, fresh");
+    for args in [&["read"][..], &["reply", "ok"], &["highlight", "--label", "Play"]] {
+        old_beat(&dirs);
+        let r = cli(&dirs, args, "");
+        assert_eq!(r.code, EXIT_OK, "{args:?}: {}", r.err);
+        assert!(last_seen(&dirs).is_some_and(|ms| ms >= before), "{args:?} refreshes listener.json");
+    }
+    // `mockup-ready` and `queued` count even when they refuse (any use by Claude is a sign of life).
+    for args in [&["mockup-ready", "no-such-idea"][..], &["queued", "no-such-idea", "T-1"]] {
+        old_beat(&dirs);
+        let _ = cli(&dirs, args, "");
+        assert!(last_seen(&dirs).is_some_and(|ms| ms >= before), "{args:?} refreshes listener.json");
+    }
+}
+
+#[test]
+fn checklist_build_never_writes_the_heartbeat() {
+    let (s, dirs) = setup("cli-listener-not");
+    let repo = s.path("no-repo");
+    let _ = cli(&dirs, &["checklist", "build", "--repo", repo.to_str().unwrap()], "");
+    assert_eq!(last_seen(&dirs), None, "the test build script runs it with no Claude session");
+}
+
+#[test]
+fn a_failed_heartbeat_write_never_changes_the_exit_code() {
+    let (_s, dirs) = setup("cli-listener-fail");
+    // A folder where listener.json should be: every write fails.
+    std::fs::create_dir_all(dirs.listener()).unwrap();
+    assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "0", "--poll-ms", "10"], "").code, EXIT_TIMEOUT);
+    app_says(&dirs, "s1", Message::Chat { text: "hi".into(), element: None, bug_id: None });
+    assert_eq!(cli(&dirs, &["wait", "--timeout-secs", "5"], "").code, EXIT_OK);
+    let r = cli(&dirs, &["read"], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+}
+
 #[test]
 fn checklist_reload_asks_the_last_read_session_and_checklist_build_needs_a_repo() {
     let (_s, dirs) = setup("cli-checklist");

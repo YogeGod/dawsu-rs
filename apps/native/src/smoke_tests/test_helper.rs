@@ -155,6 +155,69 @@ fn helper_reply_from_the_inbox_shows_in_the_chat_and_bounces_the_mascot() {
     assert!(h.query_by_label("Claude (earlier reply)").is_some());
 }
 
+/// A fake `listener.json`, as `dawsu-helper wait` writes it, last seen `age_ms` ago.
+fn fake_listener(root: &Path, age_ms: u64) {
+    let last_seen_ms = dawsu_test_helper::utc_now_ms() - age_ms;
+    fs::write(HelperDirs::new(root).listener(), format!(r#"{{"v":1,"pid":1,"last_seen_ms":{last_seen_ms}}}"#)).unwrap();
+}
+
+/// Steps until a widget labelled `label` is shown; panics after 5 s (the worker reads
+/// `listener.json` about once a second).
+fn step_until_shown(h: &mut Harness<'_, Native>, label: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        h.step();
+        if h.query_by_label(label).is_some() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {label:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn helper_chat_shows_whether_claude_is_listening() {
+    let scratch = Scratch::new("helper-listening");
+    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    open_panel(&mut h);
+    // No Claude Code session has ever run: not connected.
+    step_until_shown(&mut h, helper::NOT_LISTENING);
+    assert!(h.query_by_label(helper::LISTENING).is_none());
+    let height_off = panel_rect(&h).height();
+    // A message sent now says when Claude will see it.
+    type_text(&mut h, "anyone there?");
+    h.get_by_label("Send").click();
+    h.run_steps(2);
+    let lines = with_helper(&h, |p| p.panel.lines.iter().map(|l| (l.author, l.text.clone())).collect::<Vec<_>>());
+    assert_eq!(lines, vec![(Author::You, "anyone there?".to_owned()), (Author::Helper, helper::SENT_OFFLINE.to_owned())], "{lines:?}");
+
+    // `wait` runs: listening within a few seconds, in the same panel height (no layout shift).
+    fake_listener(&root, 0);
+    step_until_shown(&mut h, helper::LISTENING);
+    assert!(h.query_by_label(helper::NOT_LISTENING).is_none());
+    assert_eq!(panel_rect(&h).height(), height_off, "the status line keeps its height");
+    type_text(&mut h, "now?");
+    h.get_by_label("Send").click();
+    h.run_steps(2);
+    assert_eq!(
+        with_helper(&h, |p| p.panel.lines.back().map(|l| (l.author, l.text.clone()))),
+        Some((Author::You, "now?".to_owned())),
+        "no note while Claude listens"
+    );
+
+    // The last beat is 14 s old and no new one comes (`wait` ended): it goes stale by the clock
+    // alone, with no change to the file.
+    fake_listener(&root, 14_000);
+    step_until_shown(&mut h, helper::LISTENING);
+    step_until_shown(&mut h, helper::NOT_LISTENING);
+    // A file that is 60 s old reads as not connected at once.
+    fake_listener(&root, 0);
+    step_until_shown(&mut h, helper::LISTENING);
+    fake_listener(&root, 60_000);
+    step_until_shown(&mut h, helper::NOT_LISTENING);
+}
+
 #[test]
 fn helper_closed_and_idle_schedules_no_repaint_faster_than_the_app() {
     let plain_scratch = Scratch::new("helper-idle-plain");
@@ -357,7 +420,8 @@ fn helper_more_menu_opens_on_top_of_the_panel() {
     type_text(&mut h, "first note");
     h.get_by_label("Send").click();
     h.run_steps(2);
-    assert_eq!(with_helper(&h, |p| p.panel.lines.len()), 1);
+    // The sent line and the "Claude will see it when it connects" note (no Claude session here).
+    assert_eq!(with_helper(&h, |p| p.panel.lines.len()), 2);
     h.get_by_label(MORE_LABEL).click();
     h.run_steps(2);
     assert!(with_helper(&h, |p| p.panel.more_open), "a click on More opens the menu");

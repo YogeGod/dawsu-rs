@@ -15,11 +15,12 @@
 //!
 //! `--data-dir` is the helper folder (`%LOCALAPPDATA%\dawsu-rs\test-helper`). `read` prints one
 //! JSON line per message (`{"file":..,"message":{..}}`, or `{"file":..,"skipped":..}`) and
-//! remembers the app session, which `reply` and `highlight` then use.
+//! remembers the app session, which `reply` and `highlight` then use. `wait` and the commands in
+//! `CLAUDE_COMMANDS` write `listener.json` (`listener.rs`).
 
 use crate::checklist::builder::{BuildInput, build};
 use crate::ideas::{QUEUE_CLAIM_FILE, QueueClaim, queue_claim, resolve_idea_dir};
-use crate::mailbox::{HelperDirs, Receiver, SendOutcome, Sender, wait_for_pending};
+use crate::mailbox::{HelperDirs, Receiver, SendOutcome, Sender, wait_for_pending_beating};
 use crate::protocol::{Direction, Envelope, HighlightTarget, Message, Rect, split_reply};
 use dawsu_foundation::safe_write;
 use std::io::{Read, Write};
@@ -97,6 +98,10 @@ pub fn run(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write, err: &mut
         let _ = writeln!(err, "cannot create {}: {e}", dawsu_foundation::display_path(dirs.root()));
         return EXIT_ERROR;
     }
+    // A sign of life for the app's "Claude: listening" line (`wait` beats while it waits).
+    if CLAUDE_COMMANDS.contains(&args.command.as_str()) {
+        heartbeat(&dirs);
+    }
     let result = match args.command.as_str() {
         "wait" => wait(&dirs, &args),
         "read" => read(&dirs, &args, out),
@@ -120,6 +125,16 @@ pub fn run(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write, err: &mut
 
 type CliResult = Result<i32, (i32, String)>;
 
+/// Commands only a Claude Code session runs; each refreshes `listener.json`. Not `checklist
+/// build`: `tools/make-test-build.ps1` runs it with no session.
+const CLAUDE_COMMANDS: [&str; 5] = ["read", "reply", "highlight", "mockup-ready", "queued"];
+
+/// Writes `listener.json`. A failure only leaves the app's status at "not connected", so it
+/// never changes the command's exit code.
+fn heartbeat(dirs: &HelperDirs) {
+    let _ = crate::listener::beat(&dirs.listener(), crate::utc_now_ms());
+}
+
 fn usage(message: String) -> (i32, String) {
     (EXIT_USAGE, format!("{message}\n{USAGE}"))
 }
@@ -132,7 +147,8 @@ fn wait(dirs: &HelperDirs, args: &Args) -> CliResult {
     let timeout =
         args.get("--timeout-secs").map(|v| v.parse::<u64>().map(Duration::from_secs)).transpose().map_err(|_| usage("--timeout-secs: not a number".into()))?;
     let poll = Duration::from_millis(number(args, "--poll-ms", 250u64).map_err(usage)?.max(10));
-    match wait_for_pending(&dirs.outbox(), timeout, poll) {
+    // On exit `listener.json` stays: after a found message Claude is about to `read`.
+    match wait_for_pending_beating(&dirs.outbox(), timeout, poll, crate::listener::BEAT_EVERY, &mut || heartbeat(dirs)) {
         Ok(true) => Ok(EXIT_OK),
         Ok(false) => Err((EXIT_TIMEOUT, "no message before the timeout".into())),
         Err(e) => Err(failed(e)),

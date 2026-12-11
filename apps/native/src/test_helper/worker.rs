@@ -13,6 +13,7 @@ use dawsu_foundation::safe_write;
 use dawsu_test_helper::{
     AppLock, Direction, Envelope, HelperDirs, INBOUND_PER_TICK, LockOutcome, MailError, Message, OUTBOX_CAP, Receiver, SendOutcome, Sender,
     checklist::{Checklist, Ticks},
+    listener,
     protocol::{Element, HighlightTarget, new_session_id},
 };
 use eframe::egui;
@@ -32,6 +33,8 @@ use dawsu_test_helper::recording::EndReason;
 
 /// How often the worker reads `inbox\` and checks its stop flag.
 pub(crate) const TICK: Duration = Duration::from_millis(250);
+/// How often the worker reads `listener.json`.
+const LISTENER_CHECK: Duration = Duration::from_secs(1);
 /// Chat lines kept in `chat.jsonl` and in the panel.
 pub(crate) const HISTORY_KEEP: usize = 200;
 /// Shown when the outbox is full: no Claude Code session reads it.
@@ -104,6 +107,8 @@ pub(crate) enum FromWorker {
     Notice(String),
     /// The channel is off for this app run (another window owns it, or the folder failed).
     ChannelOff(String),
+    /// Whether a Claude Code session reads `outbox\` (`listener.json`); sent at start and on change.
+    Listening(bool),
     /// Claude asks to light up an element (this session only; seconds not yet clamped).
     Highlight { target: HighlightTarget, seconds: f32 },
     /// The recording ended: `frames` pictures kept.
@@ -231,6 +236,8 @@ impl Worker {
         let mut notice = None;
         self.send(&outbox, &session, hello, &mut notice);
         self.idea(IdeaCmd::List, &outbox, &session, &mut notice);
+        let mut listener = ListenerWatch::new(dirs.listener());
+        self.check_listener(&mut listener);
         let mut next_poll = Instant::now();
         let mut clip: Option<Clip> = None;
         while !self.stopped() {
@@ -312,6 +319,17 @@ impl Worker {
             if self.poll_inbox(&mut inbox, &session, &mut history, &mut notice) {
                 ticks = self.load_checklist(&dirs);
             }
+            if Instant::now() >= listener.next {
+                self.check_listener(&mut listener);
+            }
+        }
+    }
+
+    /// Reads `listener.json` and tells the panel when "Claude: listening" changed (also by the
+    /// clock alone, when the last beat grows too old).
+    fn check_listener(&self, watch: &mut ListenerWatch) {
+        if let Some(on) = watch.check(dawsu_test_helper::utc_now_ms()) {
+            self.tell(FromWorker::Listening(on));
         }
     }
 
@@ -410,6 +428,37 @@ impl Worker {
             let _ = inbox.finish(received);
         }
         reload
+    }
+}
+
+/// The worker's view of `listener.json`.
+struct ListenerWatch {
+    path: PathBuf,
+    /// The last good `last_seen_ms`; kept while the file cannot be read (it is replaced every 2 s).
+    last_seen: Option<u64>,
+    /// What the panel was told last.
+    shown: Option<bool>,
+    /// When to read the file again.
+    next: Instant,
+}
+
+impl ListenerWatch {
+    fn new(path: PathBuf) -> ListenerWatch {
+        ListenerWatch { path, last_seen: None, shown: None, next: Instant::now() }
+    }
+
+    /// Reads the file; the new state when it differs from the one shown (always on the first call).
+    fn check(&mut self, now_ms: u64) -> Option<bool> {
+        self.next = Instant::now() + LISTENER_CHECK;
+        // An error is a write in progress, or a scanner holding the file: keep the last good value.
+        if let Ok(found) = listener::read(&self.path) {
+            self.last_seen = found.map(|l| l.last_seen_ms);
+        }
+        let on = self.last_seen.is_some_and(|ms| listener::connected(ms, now_ms));
+        (self.shown != Some(on)).then(|| {
+            self.shown = Some(on);
+            on
+        })
     }
 }
 
