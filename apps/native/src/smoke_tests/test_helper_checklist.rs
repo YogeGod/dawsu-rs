@@ -6,7 +6,7 @@
 //! height whatever the tab and the list.
 
 use super::DEFAULT_SIZE;
-use super::test_helper::{build_helper_harness, open_panel, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::test_helper::{build_helper_harness, build_helper_harness_at, open_panel, step_until_helper, type_text, wait_for_hello, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
     BROKEN_HINT, MORE_LABEL, PASSED_PREFIX, POINT_LABEL, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, MascotReaction, NO_LIST, QuipEvent, SAVE_NOTE_LABEL, Tab, panel_area_id,
@@ -285,4 +285,30 @@ fn checklist_rows_scrolled_out_of_view_have_no_screen_reader_box() {
     assert!(last.last().is_some_and(|(label, _)| label.contains("Step 39")), "scrolling reaches the last step: {last:?}");
     assert!(last.iter().all(|(label, _)| !label.contains("Step 00")), "the first step is gone at the bottom");
     assert_eq!(panel_rect(&h), panel, "the panel keeps its height");
+}
+
+/// Finding 45 (queue idea R-HELPER-LIST-HEIGHT): the list showed about 2 steps. The page above
+/// the tools takes up to 440 points when the window has room (about 12 one-line steps), the
+/// same height on every tab, and shrinks so the panel stays inside a small window.
+#[test]
+fn the_list_is_taller_when_the_window_has_room_and_the_panel_stays_inside_a_small_one() {
+    for (size, min_steps) in [(DEFAULT_SIZE, 14), (egui::vec2(1000.0, 600.0), 1)] {
+        let scratch = Scratch::new("helper-list-height");
+        let short: Vec<Item> = (0..40).map(|i| Item::step("Mascot", &format!("Step {i:02}"), "b2")).collect();
+        write_list(&scratch, short);
+        let (mut h, root) = build_helper_harness_at(&scratch, size, 1.0);
+        wait_for_hello(&mut h, &root);
+        open_panel(&mut h);
+        let chat = panel_rect(&h);
+        h.run_steps(3);
+        assert_eq!(panel_rect(&h), chat, "{size:?}: the panel does not move after it opens");
+        open_tab(&mut h, CHECKLIST_TAB);
+        step_until_helper(&mut h, WAIT, "the list is read", |p| p.panel.checklist.list.is_some());
+        h.run_steps(3);
+        let shown = mark_boxes(&h).len();
+        assert!(shown >= min_steps, "{size:?}: {shown} steps in view, want {min_steps} or more");
+        let panel = panel_rect(&h);
+        assert_eq!(panel, chat, "{size:?}: the tabs keep one panel height");
+        assert!(panel.top() >= 0.0 && panel.bottom() <= size.y, "{size:?}: the panel {panel:?} stays inside the window");
+    }
 }

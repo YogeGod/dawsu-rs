@@ -39,7 +39,14 @@ pub(crate) const NOT_LISTENING: &str = "Claude not connected: start the test hel
 /// The note under a message sent while no session reads.
 pub(crate) const SENT_OFFLINE: &str = "Sent. Claude will see it when it connects.";
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
+/// The page (chat, "What to test", "UI ideas") is never lower than this...
 pub(crate) const CHAT_HEIGHT: f32 = 220.0;
+/// ...and takes up to this when the window has room (build-3 finding 45: the list showed
+/// about 2 steps; the owner's mockup has a list about 440 px tall).
+pub(crate) const PAGE_MAX: f32 = 440.0;
+/// The panel's height without its page, before the first frame measured it (measured: about
+/// 234 points with no warning line). A close guess keeps the panel still on its first frames.
+const CHROME_GUESS: f32 = 234.0;
 /// The thinking dots stop this long after a message with no reply (Claude may not be reading).
 pub(crate) const THINK_SECS: f64 = 60.0;
 const MARGIN: f32 = 12.0;
@@ -113,6 +120,8 @@ pub(crate) struct Panel {
     focus_draft: bool,
     /// When the owner last sent a message (egui time), for the thinking dots' time limit.
     sent_at: Option<f64>,
+    /// The panel's height without its page, as last drawn.
+    chrome: Option<f32>,
 }
 
 impl Panel {
@@ -351,8 +360,13 @@ impl Panel {
         } else {
             (Align2::RIGHT_TOP, mascot_rect.right_bottom() + vec2(0.0, 6.0))
         };
+        let screen = ctx.content_rect();
+        let room = if above { anchor.y - screen.top() } else { screen.bottom() - anchor.y } - MARGIN;
+        // One height for every tab, so switching never moves a button.
+        // Whole points: a sub-point change of the measured chrome never moves the panel.
+        let page_height = (room - self.chrome.unwrap_or(CHROME_GUESS)).floor().clamp(CHAT_HEIGHT, PAGE_MAX);
         let mut more_button = None;
-        egui::Area::new(panel_area_id()).order(Order::Tooltip).pivot(pivot).fixed_pos(anchor).show(ctx, |ui| {
+        let shown = egui::Area::new(panel_area_id()).order(Order::Tooltip).pivot(pivot).fixed_pos(anchor).show(ctx, |ui| {
             floral::paper(ui).show(ui, |ui| {
                 ui.set_width(PANEL_WIDTH);
                 ui.horizontal(|ui| {
@@ -384,7 +398,7 @@ impl Panel {
                 }
                 ui.separator();
                 checklist_ui::tabs(ui, &mut self.tab);
-                let page = egui::Rect::from_min_size(ui.next_widget_position(), vec2(PANEL_WIDTH, CHAT_HEIGHT));
+                let page = egui::Rect::from_min_size(ui.next_widget_position(), vec2(PANEL_WIDTH, page_height));
                 floral::page(ui, page);
                 // A fixed height: new lines never move the header or the box (the panel grows
                 // up from the mascot, so a growing chat would shift every button under the pointer).
@@ -393,7 +407,7 @@ impl Panel {
                     Stage::Review(review) => Some(review),
                     _ => None,
                 };
-                let scroll = egui::ScrollArea::vertical().min_scrolled_height(CHAT_HEIGHT).max_height(CHAT_HEIGHT).auto_shrink([false, false]);
+                let scroll = egui::ScrollArea::vertical().min_scrolled_height(page_height).max_height(page_height).auto_shrink([false, false]);
                 if let Some(review) = review {
                     scroll.id_salt("dawsu-test-helper-review").show(ui, |ui| action = recorder_ui::show_review(ui, review, palette));
                 } else if self.tab == Tab::Checklist {
@@ -457,6 +471,7 @@ impl Panel {
                 });
             });
         });
+        self.chrome = Some((shown.response.rect.height() - page_height).max(0.0));
         if self.more_open
             && let Some(button) = more_button
         {
