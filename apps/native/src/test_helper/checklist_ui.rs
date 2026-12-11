@@ -128,7 +128,8 @@ fn mark_box(ui: &mut egui::Ui, on: bool, cross: bool, label: String, palette: &t
         let visuals = ui.style().interact(&response);
         let frame = rect.expand(visuals.expansion);
         let stroke = if on && cross { egui::Stroke::new(visuals.bg_stroke.width.max(1.0), palette.error) } else { visuals.bg_stroke };
-        ui.painter().rect(frame, visuals.corner_radius, visuals.bg_fill, stroke, egui::StrokeKind::Inside);
+        // A small radius: the theme's 6 px would make a 14 px box look like a radio button.
+        ui.painter().rect(frame, egui::CornerRadius::same(3), visuals.bg_fill, stroke, egui::StrokeKind::Inside);
         if on {
             let inner = rect.shrink(size * 0.25);
             let color: Color32 = if cross { palette.error } else { visuals.fg_stroke.color };
@@ -170,13 +171,15 @@ fn row(
     let failed = mark == Some(Mark::Failed);
     let mut clicked = None;
     ui.horizontal_top(|ui| {
-        let pass = mark_box(ui, mark == Some(Mark::Passed), false, format!("{PASSED_PREFIX}{}", item.text), palette);
-        let fail = mark_box(ui, failed, true, format!("{FAILED_PREFIX}{}", item.text), palette);
+        let mut pass = mark_box(ui, mark == Some(Mark::Passed), false, format!("{PASSED_PREFIX}{}", item.text), palette);
+        let mut fail = mark_box(ui, failed, true, format!("{FAILED_PREFIX}{}", item.text), palette);
         // Only the colour changes on a fail, so the row keeps its size.
         let text = if failed { RichText::new(&item.text).color(palette.error) } else { RichText::new(&item.text) };
         let mut label = ui.add(egui::Label::new(text).wrap().sense(egui::Sense::click()));
         if !item.detail.is_empty() {
             label = label.on_hover_text(&item.detail);
+            pass = pass.on_hover_text(&item.detail);
+            fail = fail.on_hover_text(&item.detail);
         }
         if pass.clicked() || label.clicked() {
             clicked = Some(if mark == Some(Mark::Passed) { None } else { Some(Mark::Passed) });
