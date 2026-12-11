@@ -61,7 +61,9 @@ Plan slices S0-S8 are DONE, and so are these owner additions:
 | Owner's drum mascot, 6 faces (one per state) + motion per state | `289719be`, `ff96addc`, `037eb64e`, `41233429`, `98c97a49` |
 | T9: mascot + panel stop covering controls (saved spot, Minimize, nearest free corner while recording) | `65ec16c8`, `bcf1434c` |
 | Recording quip timing (Astra item 1) | Record and Enter trigger the line only on success. Hide it when the crop would catch it. |
-| Owner addition on Astra, 2026-12-11 | Pink floral helper, continuous idle drumming and Japanese greeting and bug-saved clips. The owner requested voice for these two events, superseding the earlier text-only decision. More → Mute mascot lasts for the session. |
+| Owner addition on Astra, 2026-12-11 | Pink floral helper, continuous idle drumming and Japanese greeting and bug-saved clips. The owner requested voice for these two events, superseding the earlier text-only decision. More → Mute mascot lasts for the session. (`ef065653`, `b337d062`) |
+| Backlog items 2-9 (Claude Opus 5.5, after Astra ran out) | `3dc6c578` (2), `e2cfecfb` (3), `5733d348` (4), `e6c3c6d9` (5), `c26791dd` (6), `6f6e6771` (7), `91ee89b4` + `8eebd243` (8), `4aa99e03` (9), `d072cc89` (fmt) |
+| Item 10: beta-user helper plan, waiting for the owner | `264637d1` (`docs/plans/2026-12-11-beta-helper.md`) |
 
 Note: S6 (UI ideas tab) was committed as `95e4b20e wip(...)`; later steps built on it and its tests pass, but give the ideas flow one manual check.
 
@@ -70,15 +72,15 @@ Note: S6 (UI ideas tab) was committed as `95e4b20e wip(...)`; later steps built 
 Do these on `feat/gui-helper-astra`, tests first, one commit per item. Items 1-6 are small and found in build 3 testing; 7-10 are bigger owner ideas.
 
 1. **Recording quip timing. Done.** Five recording smoke tests passed, including the tight crop and early stop.
-2. **✗ gets a mascot reaction (48).** Add a "step failed" quip set (sympathetic tsundere, same voice as the others) and trigger it on ✗.
-3. **"Point at it" top edge (47).** The first click at the button's top edge did nothing. Use the full button rect for the click area.
-4. **Pick label (46).** Status says `Pointing at: Unknown "Snap 1/4"`. Drop the raw role name: `Pointing at: "Snap 1/4"`.
-5. **Thinking dots.** Three bouncing pink dots above the mascot while Claude is thinking (after a chat is sent, until a reply or 60 s).
-6. **Checklist accessibility (97).** A row scrolled out of view keeps its AccessKit box over the "More" button, so a screen-reader click toggles a step. Do not register widgets for rows outside the visible scroll area.
-7. **List height (45).** "What to test" shows about 2 steps at a time. Queue task `R-HELPER-LIST-HEIGHT` has a mockup (`ravenseat info R-HELPER-LIST-HEIGHT --json`, read only). Tell the owner when you do it, so the queue task is closed; never run other `ravenseat` write commands.
-8. **Mockup thumbnail.** About 120 px and does not open bigger. Click opens the PNG in a larger window.
-9. **Tsundere step 2: public line set.** Owner decision: step 1 was a large TEST set (done). Step 2 is a public/beta set that includes the owner's tested lines. Roast only the owner (the dev), never the user. Keep it built in, no AI at runtime.
-10. **Beta-user helper: PLAN ONLY, no code.** Owner decision ("Beta-user helper", DECISIONS.md): a separate build flavour for beta users with bug report + box recording, Point at it, UI ideas (no mockups) and the mascot; no Claude chat, no checklist. Delivery: the helper pre-fills a GitHub issue (text + app info) and opens it in the user's browser; the user attaches the GIF and presses Submit (no server, no key in the app). Write `docs/plans/<date>-beta-helper.md` and stop for the owner's approval. It changes the "test builds only" release proof (3.9), so it needs a red-team review before any code.
+2. **✗ gets a mascot reaction (48). Done** (the line set and trigger were in `4c885f44`; `3dc6c578` adds the smoke check). Add a "step failed" quip set (sympathetic tsundere, same voice as the others) and trigger it on ✗.
+3. **"Point at it" top edge (47). Not reproduced:** a click at every edge arms it at 1x, 1.25x and 1.5x, with a full list and a long chat (`e2cfecfb`, guard test only). Re-check on build 4. The first click at the button's top edge did nothing. Use the full button rect for the click area.
+4. **Pick label (46). Done.** Status says `Pointing at: Unknown "Snap 1/4"`. Drop the raw role name: `Pointing at: "Snap 1/4"`.
+5. **Thinking dots. Done** (the dots existed; they now stop after 60 s, and an earlier run's message does not start them). Three bouncing pink dots above the mascot while Claude is thinking (after a chat is sent, until a reply or 60 s).
+6. **Checklist accessibility (97). Done.** A row scrolled out of view keeps its AccessKit box over the "More" button, so a screen-reader click toggles a step. Do not register widgets for rows outside the visible scroll area.
+7. **List height (45). Done:** the list grows with the room above or below the mascot, up to 440 pt (about 14 steps at 1600x900); the drag grip was left out. The owner can close `R-HELPER-LIST-HEIGHT`. "What to test" shows about 2 steps at a time. Queue task `R-HELPER-LIST-HEIGHT` has a mockup (`ravenseat info R-HELPER-LIST-HEIGHT --json`, read only). Tell the owner when you do it, so the queue task is closed; never run other `ravenseat` write commands.
+8. **Mockup thumbnail. Done:** a click on the thumbnail shows the picture up to 85% of the window. About 120 px and does not open bigger. Click opens the PNG in a larger window.
+9. **Tsundere step 2: public line set. Done:** `LineSet::Public`, 54 lines (47 tested TEST lines + 7 new), previewed with More → Beta tester lines. Owner decision: step 1 was a large TEST set (done). Step 2 is a public/beta set that includes the owner's tested lines. Roast only the owner (the dev), never the user. Keep it built in, no AI at runtime.
+10. **Beta-user helper: PLAN ONLY, no code. Plan written** (`docs/plans/2026-12-11-beta-helper.md`); next: owner approval, then `/plan-review`. Owner decision ("Beta-user helper", DECISIONS.md): a separate build flavour for beta users with bug report + box recording, Point at it, UI ideas (no mockups) and the mascot; no Claude chat, no checklist. Delivery: the helper pre-fills a GitHub issue (text + app info) and opens it in the user's browser; the user attaches the GIF and presses Submit (no server, no key in the app). Write `docs/plans/<date>-beta-helper.md` and stop for the owner's approval. It changes the "test builds only" release proof (3.9), so it needs a red-team review before any code.
 
 Not yours (owner decided elsewhere, leave alone): the GitHub issue roast agent (generated by an agent per issue, not in the app), the crate-split plan, the UX Lab (`E:\dev-caches\wt-ux-lab`), queue tracks in `F:\GitHub\dawsu-rs`.
 

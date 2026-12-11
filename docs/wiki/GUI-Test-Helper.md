@@ -4,7 +4,7 @@
 
 The GUI Test Helper is a pink drum with a floral chat panel. It lives only in **test builds** of dawsu!. You can point at an element, record a short clip of a bug, tick off what to test, and write down UI ideas.
 
-Click the drum to open the panel and hear “おっす！” The drum teases Yoge in Japanese after a bug report saves successfully. Both clips play locally through the sample preview output and can interrupt a preview. They stay out of your map and exports. Choose **More → Mute mascot** to silence both for this session.
+Click the drum to open the panel and hear “おっす！” The drum teases Yoge in Japanese after a bug report saves successfully. Both clips play locally through the sample preview output and can interrupt a preview. They stay out of your map and exports. Choose **More → Mute mascot** to silence both for this session. **More → Beta tester lines** makes the drum's speech bubbles use the lines planned for beta builds, so you can try them (this session only).
 
 > [!NOTE]
 > This page is for the owner and testers. Normal dawsu! releases never contain the helper. The proof is in [Never in a release](#never-in-a-release).
@@ -43,11 +43,11 @@ Click the mascot in the main window to open or close the panel. Drag the mascot 
 
 | Tool | What it does |
 | :--- | :--- |
-| **Chat** | Write what you see and press **Send**. Claude answers in the same box. Claude can also light up an element with a short outline. |
-| **Point at it** | Click the element you mean (Esc cancels). The click does not reach the app. The element goes with your next message. On a drawn area (timeline, waveform) the helper sends the spot and a small box around it. |
+| **Chat** | Write what you see and press **Send**. Claude answers in the same box. While Claude thinks, three pink dots bounce above the mascot; they stop when the reply comes, or after 60 s if no reply comes. Claude can also light up an element with a short outline. |
+| **Point at it** | Click the element you mean (Esc cancels). The click does not reach the app. The status line names it, for example `Pointing at: "Snap 1/4"`. The element goes with your next message. On a drawn area (timeline, waveform) the helper sends the spot and a small box around it. |
 | **Record a bug** | Drag a box over the bug, then press **Record** (or Enter). See [Recording a bug](#4-recording-a-bug). |
-| **What to test** | Plain click-and-check steps for what is new since the last test build, grouped by area (Mascot, Chat, Drum Map Setup and so on). The steps come from `docs/testing/what-to-test.md`. Tick the ✓ box when a step works. Tick the ✗ box when it is broken: the step turns red and a box opens for what is broken (Enter or **Save** keeps the note; Shift+Enter makes a new line). Click ✗ again to clear it. Steps you did not tick come back in the next build, marked "from an earlier build"; broken steps come back too, marked "failed in an earlier build" with your note. Notes for developers (commits, CHANGELOG lines, agent run-log steps) stay hidden; **Show developer notes** at the bottom opens them. |
-| **UI ideas** | Write a UI idea, if you like with **Point at it** or a dragged box. **Create HTML/PNG mockup** asks Claude for a mockup in dawsu!'s own look (default dark palette). **Send to queue** turns the idea into a work-queue proposal, only after you confirm the click. Each idea shows a thumbnail and a status: new, mockup asked, mockup ready, sent to queue. |
+| **What to test** | Plain click-and-check steps for what is new since the last test build, grouped by area (Mascot, Chat, Drum Map Setup and so on). The steps come from `docs/testing/what-to-test.md`. In a tall window the list grows to show more steps at once (about 14 at 1600x900); in a small window the panel stays inside the window. Tick the ✓ box when a step works. Tick the ✗ box when it is broken: the step turns red and a box opens for what is broken (Enter or **Save** keeps the note; Shift+Enter makes a new line). Click ✗ again to clear it. Steps you did not tick come back in the next build, marked "from an earlier build"; broken steps come back too, marked "failed in an earlier build" with your note. Notes for developers (commits, CHANGELOG lines, agent run-log steps) stay hidden; **Show developer notes** at the bottom opens them. |
+| **UI ideas** | Write a UI idea, if you like with **Point at it** or a dragged box. **Create HTML/PNG mockup** asks Claude for a mockup in dawsu!'s own look (default dark palette). **Send to queue** turns the idea into a work-queue proposal, only after you confirm the click. Each idea shows a thumbnail and a status: new, mockup asked, mockup ready, sent to queue. Click a thumbnail to see the picture bigger; **Close picture**, Esc or a click outside closes it. |
 
 ## 4. Recording a bug
 
