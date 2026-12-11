@@ -21,7 +21,7 @@ pub struct DebugDrawer {
 /// GUI Test Helper plugin (plan 3.2; mounted here so lib.rs stays unchanged).
 pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
     #[cfg(feature = "test-helper")]
-    test_helper::install(&cc.egui_ctx, app.data_root());
+    test_helper::install(&cc.egui_ctx, &test_helper::profile::helper_data_root(app.data_root()));
     bind_hwnd(cc, app);
 }
 
