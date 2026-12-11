@@ -1,7 +1,8 @@
 //! An idea's picture shown bigger (handoff item 8: the 160 px thumbnail is too small to judge
 //! a mockup). Clicking a thumbnail asks the worker for the picture scaled to fit [`ZOOM_FIT`]; it
-//! shows centred over the app on `Order::Debug`, at most 85 % of the window. "Close picture",
-//! Esc or a click outside put it away. Leaving the tab, closing the panel or a recording put it
+//! shows centred over the app on `Order::Debug`, at most 85 % of the window, over a dimmed
+//! backdrop that takes every click outside it, so the closing click never reaches the editor.
+//! "Close picture", Esc or a click outside put it away. Leaving the tab, closing the panel or a recording put it
 //! away too, so it is never in a recorded picture.
 //!
 //! Drawing only: the worker decodes the file (`IdeaCmd::Picture`). One texture at most, dropped
@@ -23,6 +24,12 @@ const MAX_UPSCALE: f32 = 2.0;
 
 pub(crate) fn area_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-idea-zoom")
+}
+
+/// The dimmed layer under the picture, over the whole window. It takes the clicks outside the
+/// picture, so they never reach the editor.
+pub(crate) fn backdrop_id() -> egui::Id {
+    egui::Id::unique("dawsu-test-helper-idea-zoom-backdrop")
 }
 
 /// The picture shown bigger, if any.
@@ -84,6 +91,11 @@ impl Zoom {
         let screen = ctx.content_rect();
         let room = screen.size() * SCREEN_SHARE;
         let mut close = false;
+        let backdrop = egui::Area::new(backdrop_id()).order(Order::Debug).fixed_pos(screen.min).show(ctx, |ui| {
+            let (rect, response) = ui.allocate_exact_size(screen.size(), egui::Sense::click());
+            ui.painter().rect_filled(rect, 0.0, egui::Color32::from_black_alpha(96));
+            response
+        });
         let shown = egui::Area::new(area_id()).order(Order::Debug).pivot(Align2::CENTER_CENTER).fixed_pos(screen.center()).show(ctx, |ui| {
             floral::paper(ui).show(ui, |ui| {
                 ui.set_max_width(room.x);
@@ -110,7 +122,9 @@ impl Zoom {
                 }
             });
         });
-        let outside = !open.fresh && ctx.input(|i| i.pointer.primary_clicked() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p)));
+        // A click on the backdrop lifts it; the picture always stays above it.
+        ctx.move_to_top(shown.response.layer_id);
+        let outside = !open.fresh && backdrop.inner.clicked();
         open.fresh = false;
         if close || outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.open = None;

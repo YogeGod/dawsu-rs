@@ -72,6 +72,7 @@ pub(crate) fn is_helper_area(id: egui::Id) -> bool {
         more_area_id(),
         bubble::area_id(),
         ideas_zoom::area_id(),
+        ideas_zoom::backdrop_id(),
         recorder_ui::record_area_id(),
         recorder_ui::collapsed_area_id(),
     ]
@@ -625,7 +626,7 @@ mod tests {
     #[test]
     fn a_message_from_an_earlier_run_does_not_make_the_mascot_think() {
         let mut panel = Panel::default();
-        panel.apply(FromWorker::History(vec![ChatLine { author: Author::You, text: "before the restart".into(), earlier: false }].into()));
+        panel.apply(FromWorker::History(vec![ChatLine { author: Author::You, text: "before the restart".into(), earlier: false }]));
         assert!(!panel.thinking(1.0), "only a message sent in this run waits for a reply");
     }
 }
