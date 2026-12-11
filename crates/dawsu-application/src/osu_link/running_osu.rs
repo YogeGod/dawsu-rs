@@ -30,7 +30,7 @@ pub(super) fn window_map_not_found(title: &str, searched: &[PathBuf]) -> String 
 #[cfg(windows)]
 pub(super) fn osu_folder_of_window(hwnd: isize) -> Option<PathBuf> {
     let exe = process_image_of_window(hwnd)?;
-    let exe = dawsu_foundation::plain_os_path(&exe);
+    let exe = dawsu_foundation::path::plain_os_path(&exe);
     let is_osu = exe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case("osu!.exe"));
     if is_osu { exe.parent().map(Path::to_path_buf) } else { None }
 }

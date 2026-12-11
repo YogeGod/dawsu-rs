@@ -20,8 +20,7 @@ pub use binary::{parse_collection_db, parse_osu_db, parse_osu_db_with_folders};
 use build::finalize_songs_index;
 pub use build::{
     beatmap_directories_in_osu_folder, build_songs_index, build_songs_index_from_cache, build_songs_index_with_source, collection_db_stamp, discover_osu_db,
-    discover_osu_db_with_candidates,
-    load_or_build_songs_index, read_collection_db, read_file_with_share_retry, system_time_stamp,
+    discover_osu_db_with_candidates, load_or_build_songs_index, read_collection_db, read_file_with_share_retry, system_time_stamp,
 };
 use build::{clean_path_for_compare, folder_mtime, is_safe_folder_name, is_safe_osu_filename, stat_osu_db};
 use scan::scan_single_folder;
