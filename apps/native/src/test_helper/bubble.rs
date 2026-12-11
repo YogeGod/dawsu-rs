@@ -118,12 +118,16 @@ fn luminance(c: Color32) -> f64 {
 }
 
 /// Draws `bubble` next to `mascot`. Returns true when the owner clicked it away.
-pub(crate) fn show(ctx: &egui::Context, bubble: &Bubble, mascot: Rect, now: f64) -> bool {
+pub(crate) fn show(ctx: &egui::Context, bubble: &Bubble, mascot: Rect, now: f64, crop: Option<Rect>) -> bool {
     let alpha = bubble.alpha(now);
     let galley =
         ctx.fonts_mut(|f| f.layout(bubble.text.to_owned(), egui::FontId::proportional(FONT_SIZE), TEXT.gamma_multiply(alpha), MAX_WIDTH - 2.0 * PADDING.x));
     let size = galley.size() + 2.0 * PADDING;
     let spot = place(mascot, size, ctx.content_rect());
+    // Include the tail, outline and pixel rounding. The mascot alone may fit beside the crop.
+    if crop.is_some_and(|r| r.intersects(spot.rect.union(mascot).expand(3.0))) {
+        return false;
+    }
     let mut clicked = false;
     egui::Area::new(area_id()).order(Order::Tooltip).fixed_pos(spot.rect.min).show(ctx, |ui| {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());

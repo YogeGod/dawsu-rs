@@ -5,8 +5,10 @@
 
 use super::bubble::{self, Bubble};
 use super::checklist_ui::{self, ChecklistView, Tab};
+use super::floral;
 use super::ideas_io::IdeaNews;
 use super::ideas_ui::{self, IdeasView};
+use super::ideas_zoom;
 use super::layout::Layout;
 use super::mascot;
 use super::picker;
@@ -38,8 +40,19 @@ pub(crate) const NOT_LISTENING: &str = "Claude not connected: start the test hel
 /// The note under a message sent while no session reads.
 pub(crate) const SENT_OFFLINE: &str = "Sent. Claude will see it when it connects.";
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
+/// The page (chat, "What to test", "UI ideas") is never lower than this...
 pub(crate) const CHAT_HEIGHT: f32 = 220.0;
+/// ...and takes up to this when the window has room (build-3 finding 45: the list showed
+/// about 2 steps; the owner's mockup has a list about 440 px tall).
+pub(crate) const PAGE_MAX: f32 = 440.0;
+/// The panel's height without its page, before the first frame measured it (measured: about
+/// 234 points with no warning line). A close guess keeps the panel still on its first frames.
+const CHROME_GUESS: f32 = 234.0;
+/// The thinking dots stop this long after a message with no reply (Claude may not be reading).
+pub(crate) const THINK_SECS: f64 = 60.0;
 const MARGIN: f32 = 12.0;
+
+pub(crate) const BETA_LINES_LABEL: &str = "Beta tester lines";
 
 pub(crate) fn mascot_area_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-mascot")
@@ -53,7 +66,17 @@ pub(crate) fn more_area_id() -> egui::Id {
 
 /// True for the helper's own areas (the pointer tools leave clicks there alone).
 pub(crate) fn is_helper_area(id: egui::Id) -> bool {
-    [mascot_area_id(), panel_area_id(), more_area_id(), bubble::area_id(), recorder_ui::record_area_id(), recorder_ui::collapsed_area_id()].contains(&id)
+    [
+        mascot_area_id(),
+        panel_area_id(),
+        more_area_id(),
+        bubble::area_id(),
+        ideas_zoom::area_id(),
+        ideas_zoom::backdrop_id(),
+        recorder_ui::record_area_id(),
+        recorder_ui::collapsed_area_id(),
+    ]
+    .contains(&id)
 }
 
 /// The panel's state. Lives in the plugin; only the egui thread touches it.
@@ -98,6 +121,10 @@ pub(crate) struct Panel {
     pub(crate) bubble: Option<Bubble>,
     /// The event whose line shows on the next frame (the last event wins).
     say_due: Option<Event>,
+    pub(super) voice_due: Option<super::voice::Line>,
+    muted: bool,
+    /// "Beta tester lines" (More menu): the mascot says the public set, to preview it.
+    beta_lines: bool,
     quips: quips::Picker,
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
@@ -106,6 +133,10 @@ pub(crate) struct Panel {
     pub(crate) ideas: IdeasView,
     reply_arrived: bool,
     focus_draft: bool,
+    /// When the owner last sent a message (egui time), for the thinking dots' time limit.
+    sent_at: Option<f64>,
+    /// The panel's height without its page, as last drawn.
+    chrome: Option<f32>,
 }
 
 impl Panel {
@@ -178,19 +209,27 @@ impl Panel {
         self.say_due = Some(event);
     }
 
+    pub(super) fn speak(&mut self, line: super::voice::Line) {
+        if !self.muted {
+            self.voice_due = Some(line);
+        }
+    }
+
     /// Puts the bubble away (a recording starts: nothing of the helper may be in its pictures).
     pub(crate) fn hush(&mut self) {
         self.bubble = None;
+        self.ideas.zoom.close();
         self.say_due = None;
     }
 
-    /// Shows the due line, then draws the bubble until it expires or is clicked away.
-    fn show_bubble(&mut self, ctx: &egui::Context, mascot_rect: egui::Rect, now: f64) {
-        if let Some(event) = self.say_due.take() {
-            self.quips.stir(now.to_bits());
-            self.bubble = Some(Bubble::new(event, self.quips.pick(event), now));
-        }
-        if self.bubble.as_ref().is_some_and(|b| !b.shown(now) || bubble::show(ctx, b, mascot_rect, now)) {
+    pub(crate) fn start_line(&mut self, event: Event, now: f64) {
+        self.quips.stir(now.to_bits());
+        let set = if self.beta_lines { quips::LineSet::Public } else { quips::LineSet::Test };
+        self.bubble = Some(Bubble::new(event, self.quips.pick(set, event), now));
+    }
+
+    pub(crate) fn show_bubble(&mut self, ctx: &egui::Context, mascot_rect: egui::Rect, now: f64, crop: Option<egui::Rect>) {
+        if self.bubble.as_ref().is_some_and(|b| !b.shown(now) || bubble::show(ctx, b, mascot_rect, now, crop)) {
             self.bubble = None;
         }
         if let Some(wake) = self.bubble.as_ref().and_then(|b| b.wake(now)) {
@@ -198,9 +237,11 @@ impl Panel {
         }
     }
 
-    /// True while the owner's last message waits for Claude's reply (helper notes do not count).
-    pub(crate) fn thinking(&self) -> bool {
-        self.lines.iter().rev().find(|l| l.author != Author::Helper).is_some_and(|l| l.author == Author::You && !l.earlier)
+    /// True while the owner's last message, sent in this run, waits for Claude's reply (helper
+    /// notes do not count), for at most [`THINK_SECS`].
+    pub(crate) fn thinking(&self, now: f64) -> bool {
+        let waiting = self.lines.iter().rev().find(|l| l.author != Author::Helper).is_some_and(|l| l.author == Author::You && !l.earlier);
+        waiting && self.sent_at.is_some_and(|at| now - at < THINK_SECS)
     }
 
     /// How the mascot should move this frame: picking beats thinking beats idle.
@@ -208,7 +249,7 @@ impl Panel {
         if tools.pick_armed {
             let toward = ctx.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| ((p.x - mascot_rect.center().x) / 300.0).clamp(-1.0, 1.0));
             mascot::Mood::Picking { toward }
-        } else if self.thinking() {
+        } else if self.thinking(ctx.input(|i| i.time)) {
             mascot::Mood::Thinking
         } else {
             mascot::Mood::Idle
@@ -259,7 +300,7 @@ impl Panel {
         if let Some(kind) = self.react_due.take() {
             self.react = Some(mascot::React { kind, from: now });
         }
-        let palette = theme::palette();
+        let palette = floral::palette();
         let screen = ctx.content_rect();
         let mascot_rect = self.mascot_rect(screen);
         let mood = self.mood(ctx, tools, mascot_rect);
@@ -275,6 +316,9 @@ impl Panel {
                 swing = (response.drag_delta().x * 0.03).clamp(-mascot::MAX_SWING, mascot::MAX_SWING);
             } else if response.clicked() {
                 self.open = !self.open;
+                if self.open {
+                    self.speak(super::voice::Line::Greeting);
+                }
                 self.focus_draft = self.open;
                 self.touch.click_from = Some(now);
                 self.say(Event::MascotClicked);
@@ -297,7 +341,15 @@ impl Panel {
         } else {
             self.more_open = false;
         }
-        self.show_bubble(ctx, mascot_rect, now);
+        if self.open && self.tab == Tab::Ideas {
+            self.ideas.zoom.show(ctx, &palette);
+        } else {
+            self.ideas.zoom.close();
+        }
+        if let Some(event) = self.say_due.take() {
+            self.start_line(event, now);
+        }
+        self.show_bubble(ctx, mascot_rect, now, None);
         self.save_layout(worker);
         // The life motion uses every frame the app draws anyway (input, playback). The mascot asks
         // for frames of its own only while the owner is active or the helper is in use, so an idle
@@ -330,12 +382,17 @@ impl Panel {
         } else {
             (Align2::RIGHT_TOP, mascot_rect.right_bottom() + vec2(0.0, 6.0))
         };
+        let screen = ctx.content_rect();
+        let room = if above { anchor.y - screen.top() } else { screen.bottom() - anchor.y } - MARGIN;
+        // One height for every tab, so switching never moves a button.
+        // Whole points: a sub-point change of the measured chrome never moves the panel.
+        let page_height = (room - self.chrome.unwrap_or(CHROME_GUESS)).floor().clamp(CHAT_HEIGHT, PAGE_MAX);
         let mut more_button = None;
-        egui::Area::new(panel_area_id()).order(Order::Tooltip).pivot(pivot).fixed_pos(anchor).show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+        let shown = egui::Area::new(panel_area_id()).order(Order::Tooltip).pivot(pivot).fixed_pos(anchor).show(ctx, |ui| {
+            floral::paper(ui).show(ui, |ui| {
                 ui.set_width(PANEL_WIDTH);
                 ui.horizontal(|ui| {
-                    ui.strong("dawsu! TEST helper");
+                    floral::header(ui);
                     let build = ui.label(RichText::new(super::build_id()).small().color(palette.muted));
                     if let Some(text) = super::profile::hover_text() {
                         build.on_hover_text(text);
@@ -363,6 +420,8 @@ impl Panel {
                 }
                 ui.separator();
                 checklist_ui::tabs(ui, &mut self.tab);
+                let page = egui::Rect::from_min_size(ui.next_widget_position(), vec2(PANEL_WIDTH, page_height));
+                floral::page(ui, page);
                 // A fixed height: new lines never move the header or the box (the panel grows
                 // up from the mascot, so a growing chat would shift every button under the pointer).
                 // A bug recording waiting for review and the "What to test" list take the same place.
@@ -370,7 +429,7 @@ impl Panel {
                     Stage::Review(review) => Some(review),
                     _ => None,
                 };
-                let scroll = egui::ScrollArea::vertical().min_scrolled_height(CHAT_HEIGHT).max_height(CHAT_HEIGHT).auto_shrink([false, false]);
+                let scroll = egui::ScrollArea::vertical().min_scrolled_height(page_height).max_height(page_height).auto_shrink([false, false]);
                 if let Some(review) = review {
                     scroll.id_salt("dawsu-test-helper-review").show(ui, |ui| action = recorder_ui::show_review(ui, review, palette));
                 } else if self.tab == Tab::Checklist {
@@ -393,7 +452,12 @@ impl Panel {
                 } else {
                     scroll.stick_to_bottom(true).show(ui, |ui| {
                         if self.lines.is_empty() {
-                            ui.label(RichText::new("Write what you see. Claude answers here.").color(palette.muted));
+                            floral::orchard(ui, page);
+                            ui.add_space(12.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.add_space(8.0);
+                                ui.label(RichText::new("Write what you see. Claude answers here.").color(palette.muted));
+                            });
                         }
                         for line in &self.lines {
                             let who = match (line.author, line.earlier) {
@@ -402,8 +466,7 @@ impl Panel {
                                 (Author::Claude, true) => "Claude (earlier reply)",
                                 (Author::Helper, _) => "Helper",
                             };
-                            ui.label(RichText::new(who).small().color(palette.muted));
-                            ui.label(&line.text);
+                            floral::message(ui, who, &line.text, line.author == Author::You);
                         }
                     });
                 }
@@ -422,14 +485,15 @@ impl Panel {
                         edit.request_focus();
                     }
                     let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let send = ui.add_enabled(can_send && !self.draft.trim().is_empty(), egui::Button::new("Send"));
+                    let send = ui.add_enabled(can_send && !self.draft.trim().is_empty(), floral::primary("Send"));
                     if send.clicked() || enter {
-                        self.send_draft(worker);
+                        self.send_draft(worker, ui.input(|i| i.time));
                         edit.request_focus();
                     }
                 });
             });
         });
+        self.chrome = Some((shown.response.rect.height() - page_height).max(0.0));
         if self.more_open
             && let Some(button) = more_button
         {
@@ -480,12 +544,13 @@ impl Panel {
         });
     }
 
-    fn send_draft(&mut self, worker: Option<&WorkerHandle>) {
+    fn send_draft(&mut self, worker: Option<&WorkerHandle>, now: f64) {
         let text = self.draft.trim().to_owned();
         if text.is_empty() || self.channel_off.is_some() {
             return;
         }
         self.draft.clear();
+        self.sent_at = Some(now);
         self.lines.push_back(ChatLine { author: Author::You, text: text.clone(), earlier: false });
         self.trim();
         if self.listening != Some(true) {
@@ -501,7 +566,9 @@ impl Panel {
     fn show_more(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, button: egui::Rect) {
         let menu =
             egui::Area::new(more_area_id()).order(Order::Debug).pivot(Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + vec2(0.0, 4.0)).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
+                floral::paper(ui).show(ui, |ui| {
+                    ui.checkbox(&mut self.muted, "Mute mascot");
+                    ui.checkbox(&mut self.beta_lines, BETA_LINES_LABEL);
                     if ui.button(CLEAR_LABEL).clicked() {
                         self.lines.clear();
                         if let Some(worker) = worker {
@@ -516,5 +583,50 @@ impl Panel {
         if clicked_outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.more_open = false;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sent_at(now: f64) -> Panel {
+        let mut panel = Panel { draft: "is this right?".into(), ..Panel::default() };
+        panel.send_draft(None, now);
+        panel
+    }
+
+    #[test]
+    fn the_thinking_dots_last_until_the_reply_or_60_seconds() {
+        let panel = sent_at(100.0);
+        assert!(panel.thinking(100.0) && panel.thinking(100.0 + THINK_SECS - 1.0), "dots while the message waits");
+        assert!(!panel.thinking(100.0 + THINK_SECS + 1.0), "no reply in 60 s: the dots stop (Claude may not be reading)");
+
+        let mut panel = sent_at(100.0);
+        panel.apply(FromWorker::Line(ChatLine { author: Author::Claude, text: "yes".into(), earlier: false }));
+        assert!(!panel.thinking(101.0), "a reply stops the dots");
+        panel.draft = "and this?".into();
+        panel.send_draft(None, 200.0);
+        assert!(panel.thinking(200.0 + THINK_SECS - 1.0), "a new message starts a new 60 s");
+    }
+
+    #[test]
+    fn beta_tester_lines_come_from_the_public_set() {
+        let mut panel = Panel::default();
+        let said = |panel: &Panel| panel.bubble.as_ref().map(|b| b.text).unwrap();
+        panel.start_line(Event::StepFailed, 1.0);
+        assert!(Event::StepFailed.lines(quips::LineSet::Test).contains(&said(&panel)), "test builds say the TEST set");
+        panel.beta_lines = true;
+        for i in 0..40 {
+            panel.start_line(Event::StepFailed, 2.0 + f64::from(i));
+            assert!(Event::StepFailed.lines(quips::LineSet::Public).contains(&said(&panel)), "{}", said(&panel));
+        }
+    }
+
+    #[test]
+    fn a_message_from_an_earlier_run_does_not_make_the_mascot_think() {
+        let mut panel = Panel::default();
+        panel.apply(FromWorker::History(vec![ChatLine { author: Author::You, text: "before the restart".into(), earlier: false }]));
+        assert!(!panel.thinking(1.0), "only a message sent in this run waits for a reply");
     }
 }

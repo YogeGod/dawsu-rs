@@ -2,10 +2,14 @@
 //! tool in the real app loop. A pick names the widget egui's own hit test found (never a hidden
 //! row or a widget behind a modal) and never clicks it; the box tool never drags in the editor.
 
-use super::test_helper::{build_helper_harness, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::test_helper::{
+    build_helper_harness, build_helper_harness_at, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper,
+};
 use super::{DEFAULT_SIZE, copy_fixture_map, open_copied_map, selection_count, total_hits};
+use crate::debug_drawer::test_helper::Tab;
 use crate::debug_drawer::test_helper::{self as helper, BoxTool, FORGET_LABEL, POINT_HINT, POINT_LABEL};
 use crate::{Native, theme};
+use dawsu_test_helper::checklist::{Checklist, Item, VERSION};
 use dawsu_test_helper::protocol::{Element, HighlightTarget};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
 use dawsu_test_support::Scratch;
@@ -98,7 +102,7 @@ fn helper_pick_names_the_button_and_never_clicks_it() {
     let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.event));
     assert_eq!(said, Some(helper::QuipEvent::Picked), "the mascot says a line about the pick");
     step_until_helper(&mut h, WAIT, "the pick is outlined", |p| p.tools.shown.is_some());
-    assert!(h.query_by_label("Pointing at: Button \"Count\"").is_some());
+    assert!(h.query_by_label("Pointing at: \"Count\"").is_some(), "the label without the raw role (finding 46)");
     // The pick goes out as `element_picked` and with the next chat message.
     let deadline = std::time::Instant::now() + WAIT;
     while outbox_files(&root, "element_picked").is_empty() {
@@ -266,4 +270,51 @@ fn helper_box_tool_swallows_its_drag_over_the_timeline() {
         total_hits(h.state()) != hits || selection_count(h.state()) != selected,
         "control: the drag from {from:?} to {to:?} on the timeline adds or selects (hits {hits}, selected {selected})"
     );
+}
+
+/// Finding 47: the first click on "Point at it" at its top edge did nothing. Every point of the
+/// button arms pick mode, edges and corners too, on the first click after the panel opens.
+#[test]
+fn helper_point_at_it_arms_from_every_edge_of_the_button() {
+    for ppp in [1.0, 1.25, 1.5] {
+        for tab in [Tab::Chat, Tab::Checklist] {
+            point_at_it_edges(ppp, tab);
+        }
+    }
+}
+
+/// A long list or chat fills the page above the button.
+fn point_at_it_edges(ppp: f32, tab: Tab) {
+    let scratch = Scratch::new("helper-point-edges");
+    let dirs = HelperDirs::new(scratch.path("data").join("test-helper"));
+    fs::create_dir_all(dirs.root()).unwrap();
+    let items = (0..40).map(|i| Item::step("Mascot", &format!("Step {i}, long enough to wrap onto a second line in the panel"), "b2")).collect();
+    Checklist { v: VERSION, build: "b2".into(), made_ms: 1, items, unmatched: vec![], areas: vec!["Mascot".into()] }.save(&dirs.checklist()).unwrap();
+    let (mut h, root) = build_helper_harness_at(&scratch, DEFAULT_SIZE, ppp);
+    let session = wait_for_hello(&mut h, &root);
+    for i in 0..30 {
+        inbox(&root).send(&Envelope::new(&session, Message::Reply { text: format!("Reply {i}") })).unwrap();
+    }
+    step_until_helper(&mut h, WAIT, "the list and the replies", |p| p.panel.checklist.list.is_some() && p.panel.lines.len() >= 30);
+    with_helper(&h, |p| p.panel.tab = tab);
+    let rect = {
+        open_panel(&mut h);
+        h.get_by_label(POINT_LABEL).rect()
+    };
+    let (l, r, t, b) = (rect.left() + 0.5, rect.right() - 0.5, rect.top() + 0.5, rect.bottom() - 0.5);
+    let points = [(rect.center_top().x, t), (l, t), (r, t), (l, rect.center().y), (r, rect.center().y), (rect.center_bottom().x, b), (l, b), (r, b)];
+    for (x, y) in points {
+        // A fresh panel each time: the finding was the first click after it opened.
+        with_helper(&h, |p| {
+            p.panel.open = false;
+            p.tools.pick_armed = false;
+        });
+        h.run_steps(2);
+        open_panel(&mut h);
+        assert_eq!(h.get_by_label(POINT_LABEL).rect(), rect, "the button stays put");
+        h.input_mut().events.push(Event::PointerMoved(egui::pos2(x, y)));
+        h.run_steps(1);
+        click_at(&mut h, egui::pos2(x, y));
+        assert!(with_helper(&h, |p| p.tools.pick_armed), "a click at {x},{y} on {rect:?} at {ppp}x on {tab:?} arms pick mode");
+    }
 }

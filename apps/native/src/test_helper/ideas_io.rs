@@ -9,6 +9,7 @@
 //! found with the containment check (`resolve_idea_dir`), and an answer never moves an idea
 //! the owner did not click.
 
+use super::ideas_zoom::ZOOM_FIT;
 use dawsu_foundation::display_path;
 use dawsu_test_helper::ideas::IdeaError;
 use dawsu_test_helper::ideas::store::{self, Event, IdeaSummary, NewIdea, THUMB_SIZE};
@@ -33,6 +34,8 @@ pub(crate) enum IdeaCmd {
     AskQueue(String),
     /// Decode a thumbnail (`path` comes from this worker's own list).
     Thumb { key: String, path: PathBuf },
+    /// Decode an idea's picture for the bigger view (`key` is the idea id).
+    Picture { key: String, path: PathBuf },
 }
 
 /// The box picture, ready to be saved with the idea.
@@ -55,6 +58,11 @@ pub(crate) enum IdeaNews {
         key: String,
         image: Option<Arc<ColorImage>>,
     },
+    /// The picture for the bigger view; `None`: it could not be read.
+    Picture {
+        key: String,
+        image: Option<Arc<ColorImage>>,
+    },
     /// One line for the chat (not saved).
     Note(String),
 }
@@ -74,12 +82,14 @@ pub(crate) fn handle(ideas: &Path, cmd: IdeaCmd, send: &mut dyn FnMut(Message) -
         IdeaCmd::Shot { image, pixels_per_point, box_points } => vec![IdeaNews::Context(crop(&image, pixels_per_point, box_points))],
         IdeaCmd::AskMockup(id) => ask(ideas, &id, Event::AskMockup, send),
         IdeaCmd::AskQueue(id) => ask(ideas, &id, Event::AskQueue, send),
-        IdeaCmd::Thumb { key, path } => {
-            let image =
-                store::thumbnail(&path, THUMB_SIZE).ok().map(|([w, h], rgba)| Arc::new(ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)));
-            vec![IdeaNews::Thumb { key, image }]
-        }
+        IdeaCmd::Thumb { key, path } => vec![IdeaNews::Thumb { key, image: decode(&path, THUMB_SIZE) }],
+        IdeaCmd::Picture { key, path } => vec![IdeaNews::Picture { key, image: decode(&path, ZOOM_FIT) }],
     }
+}
+
+/// The PNG at `path` scaled down to fit `fit`, or `None` when it cannot be read.
+fn decode(path: &Path, fit: [u32; 2]) -> Option<Arc<ColorImage>> {
+    store::thumbnail(path, fit).ok().map(|([w, h], rgba)| Arc::new(ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)))
 }
 
 /// Claude's `mockup_ready` or `queued` (from any app session: the status is on disk). Other

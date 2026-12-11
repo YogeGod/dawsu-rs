@@ -164,14 +164,17 @@ impl Probe {
     }
 }
 
-/// One line for the panel: what the next message points at.
+/// One line for the panel: what the next message points at. The label alone, without
+/// AccessKit's raw role name (build-3 finding 46: `Unknown "Snap 1/4"`); Claude still gets the
+/// role in the message. With no label, a real role names it; else where it is.
 pub(crate) fn describe(element: &Element) -> String {
     let at = element.pointer.map(|[x, y]| format!("at {x:.0},{y:.0}"));
-    match (&element.label, &element.role, &element.inside) {
-        (Some(label), Some(role), _) => format!("{role} \"{label}\""),
-        (None, Some(role), _) => role.clone(),
-        (_, _, Some(inside)) => format!("inside: {inside}, {}", at.unwrap_or_default()),
-        _ => at.unwrap_or_else(|| "an area".into()),
+    let role = element.role.as_deref().filter(|r| *r != role_name(accesskit::Role::Unknown));
+    match (&element.label, role, &element.inside) {
+        (Some(label), _, _) => format!("\"{label}\""),
+        (None, Some(role), _) => role.to_owned(),
+        (None, None, Some(inside)) => format!("inside: {inside}, {}", at.unwrap_or_default()),
+        (None, None, None) => at.unwrap_or_else(|| "an area".into()),
     }
 }
 
@@ -245,10 +248,26 @@ mod tests {
         assert_eq!((element.node_id, element.role.as_deref(), element.label.as_deref()), (Some(2), Some("Button"), Some("Next")));
         assert_eq!(element.rect_points, WireRect { min: [400.0, 350.0], max: [480.0, 380.0] });
         assert_eq!(element.rect_pixels, WireRect { min: [800.0, 700.0], max: [960.0, 760.0] });
-        assert_eq!(describe(&element), "Button \"Next\"");
+        // Finding 46: the owner sees the label only; Claude still gets the role in the message.
+        assert_eq!(describe(&element), "\"Next\"");
         // No tree at all: the fallback box, nothing inside.
         let element = probe.resolve(None);
         assert_eq!((element.node_id, element.inside.as_deref()), (None, None));
+    }
+
+    #[test]
+    fn the_pick_line_names_the_label_without_the_raw_role() {
+        let at = |role: Option<&str>, label: Option<&str>| Element {
+            role: role.map(str::to_owned),
+            label: label.map(str::to_owned),
+            inside: Some("Timeline".into()),
+            pointer: Some([812.0, 430.0]),
+            ..element(Rect::from_min_max(pos2(0.0, 0.0), pos2(10.0, 10.0)), 1.0)
+        };
+        assert_eq!(describe(&at(Some("Unknown"), Some("Snap 1/4"))), "\"Snap 1/4\"", "build-3 finding 46");
+        assert_eq!(describe(&at(None, Some("Snap 1/4"))), "\"Snap 1/4\"", "a label with no role still shows");
+        assert_eq!(describe(&at(Some("Button"), None)), "Button", "no label: the role is all there is");
+        assert_eq!(describe(&at(Some("Unknown"), None)), "inside: Timeline, at 812,430", "no label and no real role: where it is");
     }
 
     #[test]

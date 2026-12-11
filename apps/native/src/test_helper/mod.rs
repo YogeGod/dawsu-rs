@@ -22,8 +22,10 @@ mod box_tool;
 mod bubble;
 mod checklist_ui;
 mod clip;
+mod floral;
 mod ideas_io;
 mod ideas_ui;
+mod ideas_zoom;
 mod layout;
 mod mascot;
 mod panel;
@@ -35,6 +37,7 @@ mod recorder_ui;
 mod state;
 mod tokens;
 mod tools;
+mod voice;
 mod worker;
 
 use eframe::egui;
@@ -78,6 +81,9 @@ pub(crate) fn publish_state(ctx: &egui::Context, native: &crate::Native) {
     };
     let shared = Arc::clone(&plugin.lock().shared);
     let mut helper = lock(&shared);
+    if let Some(line) = helper.panel.voice_due.take() {
+        line.play(native);
+    }
     if std::mem::take(&mut helper.recorder.wants_state) {
         let last_pick = helper.last_pick.clone();
         helper.recorder.state = Some(state::app_state(ctx, native, last_pick));
@@ -129,7 +135,7 @@ impl Helper {
             // Collapsed: no panel, no box tool, no highlight in the pictures. The mascot stays
             // where the owner left it unless the box covers it.
             let home = self.panel.mascot_rect(ctx.content_rect());
-            recorder_ui::show_recording(ctx, &self.recorder, &palette, home)
+            recorder_ui::show_recording(ctx, &self.recorder, &palette, home, &mut self.panel)
         } else if self.panel.ideas.shot_due() {
             // An idea's box picture: this pass draws no part of the helper (S6).
             self.panel.ideas.take_shot(ctx, &mut self.recorder);
@@ -137,7 +143,7 @@ impl Helper {
         } else {
             self.tools.paint(ctx, palette.focus);
             let action = self.panel.show(ctx, self.worker.as_ref(), &mut self.tools, &mut self.recorder);
-            action.or(recorder_ui::show_record_bar(ctx, &self.recorder, &self.tools.boxes, &palette))
+            action.or(recorder_ui::show_record_bar(ctx, &self.recorder, &self.tools.boxes, &floral::palette()))
         };
         if let Some(action) = action {
             self.act(ctx, action);
@@ -160,10 +166,12 @@ impl Helper {
             worker::FromWorker::Highlight { target, seconds } => self.tools.highlight(target, seconds),
             worker::FromWorker::RecordEnded { frames, reason } => {
                 self.recorder.ended(frames, reason);
+                self.panel.bubble = None;
                 self.panel.open = true;
             }
             worker::FromWorker::BugSaved { result: Ok((id, dir)) } => {
                 self.recorder.saved();
+                self.panel.speak(voice::Line::BugSaved);
                 self.panel.react(mascot::Reaction::BugSaved);
                 self.panel.say(quips::Event::BugSaved);
                 self.panel.note(format!("Bug {id} saved in {dir}."));
@@ -185,11 +193,7 @@ impl Helper {
             RecAction::Begin => {
                 self.tools.pick_armed = false;
                 self.panel.ideas.cancel_box(&mut self.tools.boxes);
-                // The line shows now, while the box is dragged: during the recording itself the
-                // helper draws nothing but the collapsed mascot.
-                if self.recorder.begin(ctx, &mut self.tools.boxes).is_ok() {
-                    self.panel.say(quips::Event::RecordBegun);
-                }
+                let _ = self.recorder.begin(ctx, &mut self.tools.boxes);
             }
             RecAction::Cancel => self.recorder.cancel(&mut self.tools.boxes),
             RecAction::Redrag => self.tools.boxes.arm(),
@@ -200,6 +204,7 @@ impl Helper {
                     self.tools.shown = None;
                     self.panel.more_open = false;
                     self.panel.hush();
+                    self.panel.start_line(quips::Event::RecordBegun, ctx.input(|i| i.time));
                     worker.send(worker::ToWorker::RecordStart(clip::Clip::new(started.shots, started.counters, started.box_points)));
                 }
             }
@@ -324,12 +329,14 @@ impl Drop for HelperPlugin {
 #[cfg(test)]
 pub(crate) use box_tool::BoxTool;
 #[cfg(test)]
-pub(crate) use checklist_ui::{BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, NO_LIST, SAVE_NOTE_LABEL, Tab};
+pub(crate) use checklist_ui::{BROKEN_HINT, CHAT_TAB, CHECKLIST_TAB, EARLIER, FAILED_EARLIER, FAILED_PREFIX, NO_LIST, PASSED_PREFIX, SAVE_NOTE_LABEL, Tab};
 #[cfg(test)]
 pub(crate) use ideas_ui::{
     BoxShot, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL, QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL,
     THUMB_CACHE_CAP,
 };
+#[cfg(test)]
+pub(crate) use ideas_zoom::{ZOOM_CLOSE_LABEL, ZOOM_PREFIX, area_id as zoom_area_id};
 #[cfg(test)]
 pub(crate) use mascot::Reaction as MascotReaction;
 #[cfg(test)]
@@ -338,7 +345,7 @@ pub(crate) use panel::{
     panel_area_id,
 };
 #[cfg(test)]
-pub(crate) use quips::Event as QuipEvent;
+pub(crate) use quips::{Event as QuipEvent, LineSet as QuipLineSet};
 #[cfg(test)]
 pub(crate) use recorder::fake::{FakeFrames, Log as FrameLog};
 #[cfg(test)]

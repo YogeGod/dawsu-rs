@@ -13,7 +13,7 @@ use dawsu_test_helper::{AppLock, Envelope, HelperDirs, LockOutcome, Message, Sen
 use dawsu_test_support::Scratch;
 use eframe::egui::{self, Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -23,12 +23,18 @@ use std::time::{Duration, Instant};
 /// The app harness of `build_harness_with_size` plus the helper plugin, as `run_app` adds it
 /// (the plain harness builds `Native` without `run_app`). Returns the helper folder too.
 pub(crate) fn build_helper_harness(scratch: &Scratch, size: egui::Vec2) -> (Harness<'static, Native>, PathBuf) {
+    build_helper_harness_at(scratch, size, 1.0)
+}
+
+/// [`build_helper_harness`] at a display scale (`pixels_per_point`), as on a 125 % or 150 % screen.
+pub(crate) fn build_helper_harness_at(scratch: &Scratch, size: egui::Vec2, pixels_per_point: f32) -> (Harness<'static, Native>, PathBuf) {
     let data = scratch.path("data");
     let app = Application::headless_with_projects(data.clone());
     let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
     let root = data.join("test-helper");
     let harness = Harness::builder()
         .with_size(size)
+        .with_pixels_per_point(pixels_per_point)
         .with_step_dt(1.0 / 60.0)
         .allow_missing_glyphs()
         .with_context_setup(move |ctx| {
@@ -112,6 +118,28 @@ fn type_key(h: &mut Harness<'_, Native>, key: egui::Key, text: &str) {
 }
 
 #[test]
+fn render_helper_floral_panel() {
+    let Some(path) = std::env::var_os("DAWSU_HELPER_PREVIEW") else { return };
+    let _guard = super::warp_snapshot_guard();
+    let scratch = Scratch::new("helper-preview");
+    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    let original = h.ctx.global_style();
+    open_panel(&mut h);
+    h.input_mut().events.push(Event::PointerGone);
+    h.run_steps(34);
+    let panel = panel_rect(&h);
+    let img = h.render().expect("render helper");
+    let x = panel.left() as u32 - 24;
+    let y = panel.top() as u32 - 24;
+    let crop = image::imageops::crop_imm(&img, x, y, img.width() - x, img.height() - y).to_image();
+    crop.save(path).expect("save preview");
+    assert_eq!(h.ctx.global_style().visuals, original.visuals, "the editor keeps its theme");
+    let pink = crop.pixels().filter(|p| p[0] > 210 && p[0].saturating_sub(p[1]) > 15 && p[2] > p[1]).count();
+    assert!(pink > 15000, "expected pink panel surfaces, found {pink} pixels");
+}
+
+#[test]
 fn helper_panel_opens_and_send_writes_one_chat_message() {
     let scratch = Scratch::new("helper-send");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
@@ -149,7 +177,10 @@ fn helper_reply_from_the_inbox_shows_in_the_chat_and_bounces_the_mascot() {
     assert!(lines.contains(&(Author::Claude, "Answer from before the restart".into(), true)), "another session's reply is marked earlier: {lines:?}");
     assert!(with_helper(&h, |p| p.panel.bounce_from.is_some()), "a reply bounces the mascot");
     let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.text));
-    assert!(said.is_some_and(|text| helper::QuipEvent::Reply.lines().contains(&text)), "a reply makes the mascot say a reply line: {said:?}");
+    assert!(
+        said.is_some_and(|text| helper::QuipEvent::Reply.lines(helper::QuipLineSet::Test).contains(&text)),
+        "a reply makes the mascot say a reply line: {said:?}"
+    );
     open_panel(&mut h);
     assert!(h.query_by_label("Which screen is it on?").is_some());
     assert!(h.query_by_label("Claude (earlier reply)").is_some());
@@ -454,6 +485,9 @@ fn helper_more_menu_opens_on_top_of_the_panel() {
     h.get_by_label(MORE_LABEL).click();
     h.run_steps(2);
     assert!(with_helper(&h, |p| p.panel.more_open), "a click on More opens the menu");
+    h.get_by_label("Mute mascot").click();
+    h.run_steps(2);
+    assert_eq!(h.get_by_label("Mute mascot").accesskit_node().toggled(), Some(egui::accesskit::Toggled::True));
     let item = h.get_by_label(CLEAR_LABEL).rect();
     assert!(panel_rect(&h).contains(item.center()), "the menu item {item:?} lies over the panel {:?}", panel_rect(&h));
     assert_eq!(h.ctx.layer_id_at(item.center()).map(|l| l.id), Some(more_area_id()), "the menu is drawn over the panel");

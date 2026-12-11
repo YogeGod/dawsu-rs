@@ -2,14 +2,15 @@
 //! is saved with its text and box picture, "Create HTML/PNG mockup" writes exactly one request,
 //! "Send to queue" writes nothing before the confirm click and then one `queue_request`, Claude's
 //! answers move the status and an id outside `ideas\` changes nothing, the thumbnail cache stays
-//! at 24 textures, and the panel keeps one height on every tab.
+//! at 24 textures, a thumbnail click shows the picture bigger, and the panel keeps one height
+//! on every tab.
 
-use super::DEFAULT_SIZE;
-use super::test_helper::{build_helper_harness, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::test_helper::{build_helper_harness, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::{CTRL, DEFAULT_SIZE, copy_fixture_map, open_copied_map, selection_count, total_hits};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
     BoxShot, BoxTool, CHAT_TAB, FakeFrames, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MESSAGE_LABEL, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL,
-    QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL, THUMB_CACHE_CAP, Tab, panel_area_id,
+    QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL, THUMB_CACHE_CAP, Tab, ZOOM_CLOSE_LABEL, ZOOM_PREFIX, panel_area_id, zoom_area_id,
 };
 use dawsu_test_helper::ideas::store::{self, Event, NewIdea, Stage, load_status};
 use dawsu_test_helper::{Envelope, HelperDirs, Message, Sender};
@@ -295,4 +296,111 @@ fn helper_drag_a_box_saves_its_picture_and_never_shoots_the_panel() {
     let element: serde_json::Value = serde_json::from_slice(&fs::read(dir.join("element.json")).unwrap()).unwrap();
     assert_eq!(element["box_points"]["min"], serde_json::json!([60.0, 120.0]), "{element}");
     assert!(with_helper(&h, |p| p.panel.ideas.picture.is_none()), "the context goes with one idea only");
+}
+
+/// Clicks the idea's thumbnail and waits until its picture is shown bigger.
+fn zoom_in(h: &mut Harness<'_, Native>, text: &str) -> egui::Rect {
+    h.get_by_label(&format!("{ZOOM_PREFIX}{text}")).click();
+    step_until_helper(h, WAIT, "the bigger picture arrives", |p| p.panel.ideas.zoom.has_picture());
+    h.run_steps(2);
+    assert!(h.query_by_label(ZOOM_CLOSE_LABEL).is_some(), "the bigger picture has its Close button");
+    h.ctx.memory(|m| m.area_rect(zoom_area_id())).expect("the bigger picture is drawn")
+}
+
+fn zoomed(h: &Harness<'_, Native>) -> bool {
+    with_helper(h, |p| p.panel.ideas.zoom.is_open()) || h.query_by_label(ZOOM_CLOSE_LABEL).is_some()
+}
+
+#[test]
+fn helper_a_thumbnail_click_shows_the_picture_bigger_and_close_esc_or_a_click_outside_put_it_away() {
+    let scratch = Scratch::new("helper-ideas-zoom");
+    let root = scratch.path("data").join("test-helper");
+    let png = dawsu_test_helper::recording::encode_png(&[120u8; 640 * 360 * 4], 640, 360).unwrap();
+    idea_on_disk(&root, 1_796_965_020_000, "Wider meter", Some(png));
+    let (mut h, _) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    step_until_helper(&mut h, WAIT, "the idea is listed", |p| p.panel.ideas.list.len() == 1);
+    open_panel(&mut h);
+    open_tab(&mut h, IDEAS_TAB);
+    step_until_helper(&mut h, WAIT, "the thumbnail arrives", |p| p.panel.ideas.thumbs.len() == 1);
+    h.run_steps(2);
+
+    let big = zoom_in(&mut h, "Wider meter");
+    assert!(big.width() >= 640.0 && big.height() >= 360.0, "the picture is shown at its own size, not 160x90: {big:?}");
+    assert!(h.ctx.content_rect().contains_rect(big), "it stays inside the window: {big:?}");
+    h.get_by_label(ZOOM_CLOSE_LABEL).click();
+    h.run_steps(2);
+    assert!(!zoomed(&h), "Close puts it away");
+
+    zoom_in(&mut h, "Wider meter");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(!zoomed(&h), "Esc puts it away");
+
+    let big = zoom_in(&mut h, "Wider meter");
+    click_at(&mut h, egui::pos2(big.left() / 2.0, big.top() / 2.0));
+    assert!(!zoomed(&h), "a click outside puts it away");
+
+    // The picture may cover the tab buttons, so the tab is changed in the state.
+    zoom_in(&mut h, "Wider meter");
+    with_helper(&h, |p| p.panel.tab = Tab::Chat);
+    h.run_steps(2);
+    assert!(!zoomed(&h), "leaving the tab puts it away");
+    with_helper(&h, |p| p.panel.tab = Tab::Ideas);
+    h.run_steps(2);
+    assert!(!zoomed(&h), "and it does not come back by itself");
+}
+
+#[test]
+fn helper_a_click_outside_the_bigger_picture_closes_it_and_never_reaches_the_timeline() {
+    let scratch = Scratch::new("helper-ideas-zoom-click");
+    let root = scratch.path("data").join("test-helper");
+    // A small picture (drawn at most 2x, so 320x180 points), so the timeline has room around it.
+    let png = dawsu_test_helper::recording::encode_png(&[120u8; 160 * 90 * 4], 160, 90).unwrap();
+    idea_on_disk(&root, 1_796_965_020_000, "Wider meter", Some(png));
+    let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
+    let (mut h, _) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    open_copied_map(&mut h, map);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+    let timeline = h.state().view.drop_geom.timeline;
+    // Select before the panel opens: the open chat box takes the keyboard.
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(2);
+    let (hits, selected) = (total_hits(h.state()), selection_count(h.state()));
+    assert!(selected > 0, "Ctrl+A selected the hits");
+    // Control first: find a spot in the lanes where a click changes the map or the selection,
+    // then undo that change. Spots where the picture or the panel will be are skipped.
+    let picture_zone = egui::Rect::from_center_size(h.ctx.content_rect().center(), egui::vec2(420.0, 300.0));
+    let candidates = (1..12)
+        .flat_map(|i| [0.3, 0.4, 0.5].map(|x| (x, i)))
+        .map(|(x, i)| egui::pos2(timeline.left() + timeline.width() * x, timeline.top() + timeline.height() * i as f32 / 12.0));
+    let mut spot = None;
+    for at in candidates.filter(|at| !picture_zone.contains(*at)) {
+        click_at(&mut h, at);
+        if (total_hits(h.state()), selection_count(h.state())) != (hits, selected) {
+            if total_hits(h.state()) != hits {
+                h.key_press_modifiers(CTRL, egui::Key::Z);
+            }
+            h.key_press_modifiers(CTRL, egui::Key::A);
+            h.run_steps(2);
+            spot = Some(at);
+            break;
+        }
+    }
+    let spot = spot.expect("control: a click somewhere in the timeline lanes changes the map or the selection");
+    assert_eq!((total_hits(h.state()), selection_count(h.state())), (hits, selected), "the control click was undone");
+    step_until_helper(&mut h, WAIT, "the idea is listed", |p| p.panel.ideas.list.len() == 1);
+    open_panel(&mut h);
+    open_tab(&mut h, IDEAS_TAB);
+    step_until_helper(&mut h, WAIT, "the thumbnail arrives", |p| p.panel.ideas.thumbs.len() == 1);
+    h.run_steps(2);
+
+    let big = zoom_in(&mut h, "Wider meter");
+    assert!(!big.contains(spot) && !panel_rect(&h).contains(spot), "the spot {spot:?} is on the timeline {timeline:?}, outside the picture {big:?}");
+    click_at(&mut h, spot);
+    assert!(!zoomed(&h), "a click outside puts the picture away");
+    assert_eq!(total_hits(h.state()), hits, "no hit added by the closing click");
+    assert_eq!(selection_count(h.state()), selected, "selection unchanged by the closing click");
 }
