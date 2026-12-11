@@ -264,6 +264,46 @@ fn the_first_build_takes_every_step_even_when_the_history_is_longer_than_the_com
 }
 
 #[test]
+fn an_edited_step_shows_its_new_wording_as_a_new_step() {
+    let r = repo("checklist-steps-edited");
+    r.commit_steps("## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n- Drag it — it swings.\n", "docs: steps", NOW - 7200);
+    r.build(NOW - 7000);
+    let mut ticks = Ticks::default();
+    ticks.set(r.list().items.iter().find(|i| i.text == "Click it — it jumps.").unwrap(), true);
+    ticks.save(&r.dirs.ticks()).unwrap();
+    // One real rewording, one change only in case and full stop (same hash), one untouched.
+    r.commit_steps("## Mascot\n- Click it — it jumps high.\n- hover it — it perks up\n- Drag it — it swings.\n", "docs: reword", NOW - 5000);
+
+    let report = r.build(NOW);
+    assert_eq!(
+        steps(&r.list()),
+        [step("Mascot", "Click it — it jumps high.", false), step("Mascot", "hover it — it perks up", false), step("Mascot", "Drag it — it swings.", true)],
+        "every edited bullet is new in the new wording; the untouched one carries over"
+    );
+    assert_eq!(report.steps, 2);
+}
+
+#[test]
+fn a_last_build_on_a_sibling_branch_takes_every_step_of_this_branch() {
+    let r = repo("checklist-steps-sibling");
+    r.commit_steps("## Mascot\n- Click it — it jumps.\n", "docs: steps", NOW - 7200);
+    let base = r.head();
+    r.commit_steps("## Mascot\n- Click it — it jumps.\n- Only on branch A — a.\n", "docs: a", NOW - 7000);
+    r.build(NOW - 6900);
+    run_git(&r.dir, &["checkout", "-q", "-b", "b", &base], NOW - 6800);
+    r.commit_steps("## Mascot\n- Click it — it jumps.\n- Only on branch B — b.\n", "docs: b", NOW - 6700);
+
+    let report = r.build(NOW);
+    let fresh: Vec<(String, String, bool)> = steps(&r.list()).into_iter().filter(|s| !s.2).collect();
+    assert_eq!(
+        fresh,
+        [step("Mascot", "Click it — it jumps.", false), step("Mascot", "Only on branch B — b.", false)],
+        "the last build is not an ancestor of HEAD, so every step of this branch is new"
+    );
+    assert_eq!(report.steps, 2);
+}
+
+#[test]
 fn a_later_build_takes_only_the_steps_added_since_the_last_build_and_carries_unticked_ones() {
     let r = repo("checklist-steps-later");
     r.commit_steps("## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n", "docs: steps", NOW - 7200);
