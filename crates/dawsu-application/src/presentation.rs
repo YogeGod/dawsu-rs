@@ -465,9 +465,10 @@ pub fn group_mix(app: &mut Application, set: &str, operation: &str) {
 pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentity) -> bool) -> (Vec<usize>, HashMap<usize, &'a SampleIdentity>) {
     let c = &document.composer;
     if c.default_hitsound_mode {
-        let lane_order = (0..c.lanes.len())
-            .filter(|&row| matches!(c.lanes[row], SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(_), index, .. } if index.get() == 0))
-            .collect();
+        let skin = |row: usize| matches!(c.lanes[row], SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(_), index, .. } if index.get() == 0);
+        // The 12 skin lanes, then every other lane with hits ("Other lanes in this map"): a user
+        // never sees fewer hits than the map has (build 3 findings 73, 40).
+        let lane_order = (0..c.lanes.len()).filter(|&row| skin(row)).chain((0..c.lanes.len()).filter(|&row| !skin(row) && used(&c.lanes[row]))).collect();
         return (lane_order, HashMap::new());
     }
     let model = c.hitsounds();
@@ -586,6 +587,17 @@ pub fn lane_add_candidate_list(app: &Application, map: &Path) -> Result<Vec<(Sam
         .collect())
 }
 
+/// The status line after a paste: "Pasted 1 hit · 1 already there (kept)". `None` when the paste
+/// did nothing (an empty clipboard).
+pub fn paste_status(report: dawsu_editor_composer::PasteReport) -> Option<String> {
+    let hits = |n: usize| if n == 1 { "1 hit".to_owned() } else { format!("{n} hits") };
+    match (report.added, report.skipped) {
+        (0, 0) => None,
+        (added, 0) => Some(format!("Pasted {}", hits(added))),
+        (added, skipped) => Some(format!("Pasted {} · {skipped} already there (kept)", hits(added))),
+    }
+}
+
 #[cfg(test)]
 mod modding_timestamp_tests {
     use super::*;
@@ -655,5 +667,120 @@ mod modding_timestamp_tests {
         assert_eq!(selection_timestamp(&app).as_deref(), Some("00:03:000 (2) -"));
         select_at(&mut app, &[tail]);
         assert_eq!(selection_timestamp(&app).as_deref(), Some("00:03:000 (2) -"), "a tail alone stamps the slider's start");
+    }
+}
+
+/// T2/T4 (build 3 findings 73, 40): a user never sees fewer hits than the map has.
+#[cfg(test)]
+mod hidden_hits_tests {
+    use super::*;
+    use crate::drum_view::DrumView;
+    use dawsu_editor_composer::HitKey;
+    use dawsu_foundation::{CustomIndex, Hitsound, Sound};
+    use dawsu_test_support::Scratch;
+    use std::time::{Duration, Instant};
+
+    // One circle at 1000 ms on custom index 2 (normal-hitnormal2), one plain circle at 1500 ms.
+    const MAP: &[u8] = b"osu file format v14\r\n\r\n[General]\r\nMode:0\r\n\r\n[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:2:0:\r\n256,192,1500,1,0,0:0:0:0:\r\n";
+
+    fn opened(scratch: &Scratch) -> Application {
+        let path = scratch.path("map.osu");
+        std::fs::write(&path, MAP).unwrap();
+        let mut app = Application::headless_persistent(scratch.path("data"));
+        app.request_open(path);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.document().is_some(), "{:?}", app.error);
+        app
+    }
+
+    fn index2(sound: Hitsound) -> SampleIdentity {
+        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(2) }
+    }
+
+    /// The scene row (composer lane row) of `lane`, when the lane header list shows it.
+    fn shown_row(app: &Application, lane: &SampleIdentity) -> Option<usize> {
+        let scene = crate::view::snapshot_scene(app, false)?;
+        let row = scene.lanes.iter().position(|l| l.source_key == scene_lane_key(lane))?;
+        scene.lane_order.contains(&row).then_some(row)
+    }
+
+    #[test]
+    fn default_mode_shows_a_row_for_a_custom_index_lane_with_hits() {
+        let scratch = Scratch::new("hidden-hits-default-mode");
+        let mut app = opened(&scratch);
+        app.set_default_hitsound_mode(true);
+        let lane = index2(Hitsound::Normal);
+        assert!(shown_row(&app, &lane).is_some(), "the index-2 hitnormal lane has a header row in default mode");
+        let numbers = header_numbers(&app);
+        assert!(numbers.contains_key(&lane), "the lane gets a display number");
+    }
+
+    #[test]
+    fn a_whistle_added_on_an_index_2_hit_has_a_row_in_both_views() {
+        let scratch = Scratch::new("hidden-hits-inspector-whistle");
+        let mut app = opened(&scratch);
+        let normal2 = index2(Hitsound::Normal);
+        let whistle2 = index2(Hitsound::Whistle);
+        {
+            let c = &mut app.document.as_mut().unwrap().composer;
+            let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
+            c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
+        }
+        assert!(app.toggle_selection_addition(Hitsound::Whistle));
+        assert!(app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.has_hit(&whistle2)), "the whistle shares the hit's index");
+
+        let row = shown_row(&app, &whistle2).expect("Hitsounds view: the index-2 whistle lane has a row");
+
+        let path = app.document().unwrap().path.clone();
+        let mut drums = DrumView::default();
+        drums.ensure_initialized(&mut app, &path).unwrap();
+        drums.toggle(&app, &path, true).unwrap();
+        let shown = drums.build_view(&app, true).and_then(|view| view.drum_rows).expect("Drums view rows");
+        assert!(shown.iter().any(|r| r.row == Some(row) || r.rows.contains(&row)), "Drums view: the index-2 whistle lane has a row: {shown:?}");
+    }
+
+    /// T3: paste onto a lane-time that has a hit tells the user what it kept.
+    #[test]
+    fn paste_tells_how_many_hits_were_already_there() {
+        let scratch = Scratch::new("hidden-hits-paste-status");
+        let mut app = opened(&scratch);
+        let normal2 = index2(Hitsound::Normal);
+        {
+            // Index-2 hitnormals at 1000 and 1500 ms, both selected.
+            let c = &mut app.document.as_mut().unwrap().composer;
+            c.add(1500.0, normal2.clone(), 70, 5.0);
+            let keys: Vec<HitKey> = c
+                .hitsounds()
+                .moments()
+                .iter()
+                .enumerate()
+                .filter(|(_, m)| m.has_hit(&normal2))
+                .map(|(moment, _)| HitKey { moment, lane: normal2.clone() })
+                .collect();
+            assert_eq!(keys.len(), 2);
+            c.selected.replace(keys);
+        }
+        app.command("copy");
+        app.seek(1500.0);
+        app.command("paste");
+        assert_eq!(app.status, "Pasted 1 hit · 1 already there (kept)");
+        let selected = app.document().unwrap().composer.selected.items().clone();
+        let moments = app.document().unwrap().composer.hitsounds().moments();
+        assert_eq!(selected.len(), 1, "only the placed hit is selected");
+        assert!(selected.iter().all(|key| moments[key.moment].has_hit(&key.lane)), "the selection holds real hits");
+    }
+
+    #[test]
+    fn paste_status_words() {
+        use dawsu_editor_composer::PasteReport;
+        assert_eq!(paste_status(PasteReport { added: 0, skipped: 0 }), None);
+        assert_eq!(paste_status(PasteReport { added: 2, skipped: 0 }).as_deref(), Some("Pasted 2 hits"));
+        assert_eq!(paste_status(PasteReport { added: 1, skipped: 1 }).as_deref(), Some("Pasted 1 hit · 1 already there (kept)"));
+        assert_eq!(paste_status(PasteReport { added: 0, skipped: 3 }).as_deref(), Some("Pasted 0 hits · 3 already there (kept)"));
     }
 }
