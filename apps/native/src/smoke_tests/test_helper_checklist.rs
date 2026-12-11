@@ -121,7 +121,8 @@ fn checklist_tab_shows_plain_steps_by_area_hides_developer_notes_and_a_tick_surv
     wait_for_hello(&mut h, &root);
     step_until_helper(&mut h, WAIT, "the list is read again", |p| p.panel.checklist.list.is_some());
     assert!(with_helper(&h, |p| p.panel.checklist.ticks.mark(&earlier, "b2") == Some(Mark::Passed)), "the tick is still there after a restart");
-    open_panel(&mut h);
+    // T9: the panel was open at exit, so it comes back open (`panel.json`); no click needed.
+    step_until_helper(&mut h, WAIT, "the panel restored open", |p| p.panel.open);
     open_tab(&mut h, CHECKLIST_TAB);
     assert!(h.query_by_label_contains("1 of 2 passed").is_some());
 }

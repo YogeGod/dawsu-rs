@@ -400,13 +400,20 @@ pub(crate) fn outline_rect(box_points: Rect) -> Rect {
     box_points.expand(OUTLINE_GAP)
 }
 
-/// Where the collapsed mascot goes while recording: the window corner farthest from the box
-/// whose square stays clear of the box and its outline. `None`: no corner is clear (a
-/// whole-window box), so the mascot, red dot and countdown are hidden.
-pub(crate) fn collapsed_rect(screen: Rect, box_points: Rect) -> Option<Rect> {
+/// Where the collapsed mascot goes while recording: where the mascot is now (`home`, centred on
+/// it), so it never jumps over the app's controls (T9). Only when that spot touches the box or
+/// its outline does it move, to the window corner nearest `home` that stays clear of both.
+/// `None`: no corner is clear (a whole-window box), so the mascot, red dot and countdown are hidden.
+pub(crate) fn collapsed_rect(screen: Rect, box_points: Rect, home: Rect) -> Option<Rect> {
     let keep_out = box_points.expand(OUTLINE_GAP + OUTLINE_WIDTH + 1.0);
-    let m = vec2(CORNER_MARGIN, CORNER_MARGIN);
     let size = COLLAPSED_SIZE;
+    let clear = |r: &Rect| screen.contains_rect(*r) && !r.intersects(keep_out);
+    let max = (screen.max - size).max(screen.min);
+    let stay = Rect::from_min_size((home.center() - size / 2.0).clamp(screen.min, max), size);
+    if clear(&stay) {
+        return Some(stay);
+    }
+    let m = vec2(CORNER_MARGIN, CORNER_MARGIN);
     let corners = [
         screen.right_bottom() - size - m,
         screen.left_top() + m,
@@ -416,8 +423,8 @@ pub(crate) fn collapsed_rect(screen: Rect, box_points: Rect) -> Option<Rect> {
     corners
         .into_iter()
         .map(|min| Rect::from_min_size(min, size))
-        .filter(|r| screen.contains_rect(*r) && !r.intersects(keep_out))
-        .max_by(|a, b| a.center().distance(box_points.center()).total_cmp(&b.center().distance(box_points.center())))
+        .filter(clear)
+        .min_by(|a, b| a.center().distance(home.center()).total_cmp(&b.center().distance(home.center())))
 }
 
 #[cfg(test)]

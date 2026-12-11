@@ -198,6 +198,8 @@ fn the_outline_never_touches_the_box() {
 #[test]
 fn the_collapsed_mascot_stays_clear_of_the_box_and_hides_for_a_whole_window_box() {
     let s = screen();
+    // The mascot in its usual bottom-right corner.
+    let home = Rect::from_min_size(s.right_bottom() - super::super::mascot::SIZE - vec2(12.0, 12.0), super::super::mascot::SIZE);
     let boxes = [
         Rect::from_min_size(pos2(1300.0, 600.0), vec2(280.0, 280.0)), // over the usual bottom-right corner
         Rect::from_min_size(pos2(10.0, 10.0), vec2(300.0, 300.0)),
@@ -205,13 +207,19 @@ fn the_collapsed_mascot_stays_clear_of_the_box_and_hides_for_a_whole_window_box(
         Rect::from_min_size(pos2(700.0, 0.0), vec2(200.0, 900.0)),
     ];
     for b in boxes {
-        let mascot = collapsed_rect(s, b).unwrap_or_else(|| panic!("a corner is free for {b:?}"));
+        let mascot = collapsed_rect(s, b, home).unwrap_or_else(|| panic!("a corner is free for {b:?}"));
         assert!(!mascot.intersects(outline_rect(b).expand(OUTLINE_WIDTH)), "{mascot:?} touches {b:?}");
         assert!(s.contains_rect(mascot));
     }
-    let far = collapsed_rect(s, boxes[0]).unwrap();
-    assert!(far.center().x < 800.0 && far.center().y < 450.0, "the corner farthest from a bottom-right box is top-left: {far:?}");
-    assert_eq!(collapsed_rect(s, s), None, "a whole-window box hides the mascot");
+    // T9: a box over the mascot moves it to the free corner nearest to it, not the farthest one.
+    let moved = collapsed_rect(s, boxes[0], home).unwrap();
+    assert!(moved.center().x > 800.0 && moved.center().y < 450.0, "the free corner nearest a bottom-right mascot is top-right: {moved:?}");
+    // T9: a box away from the mascot leaves it where it is.
+    for b in &boxes[1..] {
+        let stay = collapsed_rect(s, *b, home).unwrap();
+        assert!(home.contains_rect(stay), "{b:?} is clear of the mascot, so it stays at {home:?}: {stay:?}");
+    }
+    assert_eq!(collapsed_rect(s, s, home), None, "a whole-window box hides the mascot");
 }
 
 #[test]

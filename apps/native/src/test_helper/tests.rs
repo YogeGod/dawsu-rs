@@ -2,6 +2,7 @@ use super::*;
 use dawsu_test_helper::{AppLock, HelperDirs, LockOutcome};
 use dawsu_test_support::Scratch;
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput, ViewportCommand, ViewportId, pos2};
+use egui_kittest::kittest::Queryable;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -348,6 +349,190 @@ fn the_worker_reports_the_listener_state_and_keeps_it_through_a_broken_file() {
     let _ = run(&ctx, root_input());
     assert_eq!(ctx.plugin::<HelperPlugin>().lock().helper().panel.listening, Some(true), "an unreadable file keeps 'listening'");
     ctx.on_exit();
+}
+
+/// A small kittest app that draws one label and the helper at the end of its pass, as the real
+/// app does; the helper folder is `root`.
+fn helper_harness(root: PathBuf, size: egui::Vec2) -> egui_kittest::Harness<'static> {
+    egui_kittest::Harness::builder()
+        .with_size(size)
+        .with_step_dt(1.0 / 60.0)
+        .allow_missing_glyphs()
+        .with_context_setup(move |ctx| {
+            crate::theme::apply(ctx);
+            ctx.add_plugin(HelperPlugin::new(root.clone()));
+        })
+        .build_ui(|ui| {
+            ui.label("app");
+            end_frame(ui.ctx());
+        })
+}
+
+fn with_harness_helper<R>(h: &egui_kittest::Harness<'_>, f: impl FnOnce(&mut Helper) -> R) -> R {
+    let plugin = h.ctx.plugin::<HelperPlugin>();
+    let plugin = plugin.lock();
+    f(&mut plugin.helper())
+}
+
+fn mascot_now(h: &egui_kittest::Harness<'_>) -> egui::Rect {
+    let screen = h.ctx.content_rect();
+    with_harness_helper(h, |p| p.panel.mascot_rect(screen))
+}
+
+fn press_at(h: &mut egui_kittest::Harness<'_>, pos: egui::Pos2, pressed: bool) {
+    h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+}
+
+/// Press at `from`, move to `to` in four steps (one pass each), release, then idle passes.
+fn drag_mascot(h: &mut egui_kittest::Harness<'_>, from: egui::Pos2, to: egui::Pos2) {
+    h.input_mut().events.push(Event::PointerMoved(from));
+    press_at(h, from, true);
+    h.run_steps(1);
+    for t in [0.05, 0.3, 0.7, 1.0] {
+        h.input_mut().events.push(Event::PointerMoved(from + (to - from) * t));
+        h.run_steps(1);
+    }
+    press_at(h, to, false);
+    h.run_steps(5);
+}
+
+/// Steps the harness until `ready` holds; panics after 10 s (the worker shares the machine with
+/// every other test of the run).
+fn step_harness_until(h: &mut egui_kittest::Harness<'_>, what: &str, mut ready: impl FnMut(&mut egui_kittest::Harness<'_>) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        h.step();
+        if ready(h) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The helper's saved layout file in `root`, waited for (the worker writes it).
+fn wait_for_layout_file(h: &mut egui_kittest::Harness<'_>, root: &Path, contains: &str) {
+    let file = root.join(layout::FILE);
+    step_harness_until(h, &format!("{} holding {contains}", file.display()), |_| std::fs::read_to_string(&file).is_ok_and(|t| t.contains(contains)));
+}
+
+/// T9 item 1: a dragged mascot stays where it was dropped, also after a restart, and is never
+/// off-screen (dragged past the edge, or restored in a smaller window).
+#[test]
+fn helper_mascot_stays_where_dropped_and_is_restored_inside_the_window() {
+    let scratch = Scratch::new("helper-mascot-drag");
+    let root = scratch.path("test-helper");
+    let mut h = helper_harness(root.clone(), egui::vec2(1600.0, 900.0));
+    h.run_steps(2);
+    let start = mascot_now(&h);
+    let (from, to) = (start.center(), start.center() - egui::vec2(700.0, 400.0));
+    drag_mascot(&mut h, from, to);
+    let dropped = mascot_now(&h);
+    assert!((dropped.center() - to).length() < 12.0, "the mascot follows the pointer: {dropped:?}, pointer at {to:?}");
+    h.run_steps(10);
+    assert_eq!(mascot_now(&h), dropped, "it stays where it was dropped");
+    assert!(!with_harness_helper(&h, |p| p.panel.open), "a drag is not a click");
+    // Past the right and bottom edges: the mascot stays fully inside the window.
+    let screen = h.ctx.content_rect();
+    drag_mascot(&mut h, dropped.center(), egui::pos2(1700.0, 980.0));
+    assert!(screen.contains_rect(mascot_now(&h)), "inside the window after a drag past the edge: {:?}", mascot_now(&h));
+    let at_edge = mascot_now(&h).center();
+    drag_mascot(&mut h, at_edge, dropped.center());
+    let dropped = mascot_now(&h);
+    // Only the first drop's save is waited for: the last one may still be queued when the app
+    // closes, and the worker saves it on its way out.
+    wait_for_layout_file(&mut h, &root, "mascot");
+    drop(h);
+
+    // A restart in the same window size: the mascot comes back where it was dropped.
+    let mut h = helper_harness(root.clone(), egui::vec2(1600.0, 900.0));
+    step_harness_until(&mut h, "the saved spot", |h| (mascot_now(h).min - dropped.min).length() < 1.0);
+    assert!(!with_harness_helper(&h, |p| p.panel.open), "the restored panel stays closed");
+    drop(h);
+
+    // A restart in a smaller window with the mascot saved near the old bottom-right corner.
+    std::fs::write(root.join(layout::FILE), br#"{"mascot":[1450.0,780.0],"open":false}"#).unwrap();
+    let mut h = helper_harness(root.clone(), egui::vec2(800.0, 500.0));
+    step_harness_until(&mut h, "the saved spot loaded", |h| with_harness_helper(h, |p| p.panel.mascot_at.is_some()));
+    h.run_steps(2);
+    let small = h.ctx.content_rect();
+    assert!(small.contains_rect(mascot_now(&h)), "never off-screen after a resize: {:?} in {small:?}", mascot_now(&h));
+    assert!(small.contains(mascot_now(&h).center()) && h.query_by_label(MASCOT_LABEL).is_some());
+}
+
+/// T9 item 2: "Minimize" folds the panel to the mascot; a click on the mascot opens it again; the
+/// folded or open state is kept across a restart.
+#[test]
+fn helper_minimize_folds_the_panel_to_the_mascot_and_is_remembered() {
+    let scratch = Scratch::new("helper-minimize");
+    let root = scratch.path("test-helper");
+    let mut h = helper_harness(root.clone(), egui::vec2(1600.0, 900.0));
+    h.run_steps(2);
+    h.get_by_label(MASCOT_LABEL).click();
+    h.run_steps(3);
+    assert!(h.query_by_label(MESSAGE_LABEL).is_some(), "the mascot opens the panel");
+    wait_for_layout_file(&mut h, &root, "\"open\":true");
+    drop(h);
+
+    // Open at exit: open again at start, without taking the keyboard.
+    let mut h = helper_harness(root.clone(), egui::vec2(1600.0, 900.0));
+    step_harness_until(&mut h, "the panel restored open", |h| h.query_by_label(MESSAGE_LABEL).is_some());
+    assert!(h.ctx.memory(|m| m.focused()).is_none(), "a restored panel does not take the keyboard");
+    h.get_by_label(panel::MINIMIZE_LABEL).click();
+    h.run_steps(3);
+    let panel_shown = h.ctx.memory(|m| m.areas().visible_layer_ids()).iter().any(|l| l.id == panel_area_id());
+    assert!(!panel_shown && h.query_by_label(MESSAGE_LABEL).is_none(), "Minimize folds the panel away");
+    assert!(h.query_by_label(MASCOT_LABEL).is_some(), "the mascot stays");
+    wait_for_layout_file(&mut h, &root, "\"open\":false");
+    drop(h);
+
+    // Folded at exit: folded at start; the mascot opens it again.
+    let mut h = helper_harness(root.clone(), egui::vec2(1600.0, 900.0));
+    h.run_steps(10);
+    assert!(h.query_by_label(MESSAGE_LABEL).is_none(), "still folded after a restart");
+    h.get_by_label(MASCOT_LABEL).click();
+    h.run_steps(3);
+    assert!(h.query_by_label(MESSAGE_LABEL).is_some(), "a click on the mascot opens it again");
+}
+
+/// Starts a recording of `box_points` with a fake picture source, and returns where the
+/// collapsed mascot is drawn.
+fn record_and_find_collapsed(h: &mut egui_kittest::Harness<'_>, box_points: egui::Rect) -> egui::Rect {
+    let ctx = h.ctx.clone();
+    with_harness_helper(h, |p| {
+        p.recorder.source = Box::new(recorder::fake::FakeFrames::new(true).0);
+        p.recorder.stage = recorder::Stage::Boxing;
+        p.tools.boxes = BoxTool::Done(box_points);
+        p.act_for_test(&ctx, RecAction::Record);
+    });
+    h.run_steps(4);
+    assert!(with_harness_helper(h, |p| p.recorder.is_recording()), "the recording runs");
+    h.ctx.memory(|m| m.area_rect(recorder_ui::collapsed_area_id())).expect("the collapsed mascot is drawn")
+}
+
+/// T9 item 4: while recording, the mascot stays where it was; only a box over it moves it, to the
+/// nearest corner outside the box.
+#[test]
+fn helper_recording_keeps_the_mascot_in_place_or_moves_it_to_the_nearest_free_corner() {
+    let scratch = Scratch::new("helper-record-spot");
+    let mut h = helper_harness(scratch.path("test-helper"), egui::vec2(1600.0, 900.0));
+    h.run_steps(2);
+    let home = mascot_now(&h);
+    // A box in the upper right, clear of the mascot in its bottom-right corner.
+    let collapsed = record_and_find_collapsed(&mut h, egui::Rect::from_min_max(egui::pos2(1200.0, 50.0), egui::pos2(1500.0, 300.0)));
+    assert!(home.contains(collapsed.center()), "the mascot stays where it was: {collapsed:?}, mascot at {home:?}");
+    drop(h);
+
+    // The mascot dragged to the left; the box covers it: the nearest free corner is top-left.
+    let scratch = Scratch::new("helper-record-spot-moved");
+    let mut h = helper_harness(scratch.path("test-helper"), egui::vec2(1600.0, 900.0));
+    h.run_steps(2);
+    with_harness_helper(&h, |p| p.panel.mascot_at = Some(egui::pos2(100.0, 250.0)));
+    h.run_steps(2);
+    let box_points = egui::Rect::from_min_max(egui::pos2(50.0, 150.0), egui::pos2(450.0, 450.0));
+    let collapsed = record_and_find_collapsed(&mut h, box_points);
+    assert!(!collapsed.intersects(box_points.expand(4.0)), "clear of the box: {collapsed:?}");
+    assert!(collapsed.center().x < 200.0 && collapsed.center().y < 150.0, "in the top-left corner, nearest the mascot: {collapsed:?}");
 }
 
 #[test]

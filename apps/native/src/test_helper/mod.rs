@@ -24,6 +24,7 @@ mod checklist_ui;
 mod clip;
 mod ideas_io;
 mod ideas_ui;
+mod layout;
 mod mascot;
 mod panel;
 mod picker;
@@ -125,8 +126,10 @@ impl Helper {
         }
         let palette = crate::theme::palette();
         let action = if self.recorder.is_recording() {
-            // Collapsed: no panel, no box tool, no highlight in the pictures.
-            recorder_ui::show_recording(ctx, &self.recorder, &palette)
+            // Collapsed: no panel, no box tool, no highlight in the pictures. The mascot stays
+            // where the owner left it unless the box covers it.
+            let home = self.panel.mascot_rect(ctx.content_rect());
+            recorder_ui::show_recording(ctx, &self.recorder, &palette, home)
         } else if self.panel.ideas.shot_due() {
             // An idea's box picture: this pass draws no part of the helper (S6).
             self.panel.ideas.take_shot(ctx, &mut self.recorder);

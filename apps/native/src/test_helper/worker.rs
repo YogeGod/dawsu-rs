@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use super::checklist_ui::Change;
 use super::clip::{self, Clip};
 use super::ideas_io::{self, IdeaCmd, IdeaNews};
+use super::layout::{self, Layout};
 use dawsu_test_helper::bug::AppState;
 use dawsu_test_helper::recording::EndReason;
 
@@ -93,6 +94,8 @@ pub(crate) enum ToWorker {
     Idea(IdeaCmd),
     /// The bytes of `design-tokens.json` (S7), built on the first ROOT pass.
     Tokens(Vec<u8>),
+    /// The mascot was dropped, or the panel opened or minimized: save `panel.json` (T9).
+    SaveLayout(Layout),
     Stop,
 }
 
@@ -119,6 +122,8 @@ pub(crate) enum FromWorker {
     Checklist { list: Result<Option<Checklist>, String>, ticks: Ticks },
     /// News for the "UI ideas" tab (S6).
     Idea(IdeaNews),
+    /// The saved `panel.json` (T9), once at start when there is one.
+    Layout(Layout),
 }
 
 /// The panel's side of the worker. `Send + Sync`, as `egui::Plugin` needs.
@@ -223,6 +228,9 @@ impl Worker {
                 return;
             }
         };
+        if let Some(saved) = layout::load(&self.root) {
+            self.tell(FromWorker::Layout(saved));
+        }
         let mut history = History::load(self.root.join("chat.jsonl"));
         if !history.lines.is_empty() {
             self.tell(FromWorker::History(history.lines.iter().cloned().collect()));
@@ -305,6 +313,12 @@ impl Worker {
                     let _ = super::tokens::save(&self.root, &json);
                     continue;
                 }
+                Ok(ToWorker::SaveLayout(saved)) => {
+                    if let Err(e) = layout::save(&self.root, &saved) {
+                        self.notice(&mut notice, format!("The helper's place could not be saved: {e}"));
+                    }
+                    continue;
+                }
                 Ok(ToWorker::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -322,6 +336,10 @@ impl Worker {
             if Instant::now() >= listener.next {
                 self.check_listener(&mut listener);
             }
+        }
+        // The app is closing: a mascot dropped just before still gets its place saved.
+        if let Some(last) = self.rx.try_iter().filter_map(|m| if let ToWorker::SaveLayout(l) = m { Some(l) } else { None }).last() {
+            let _ = layout::save(&self.root, &last);
         }
     }
 

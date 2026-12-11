@@ -385,6 +385,35 @@ fn helper_panel_clicks_over_the_timeline_never_reach_it() {
     );
 }
 
+/// T9: in the real app loop, over an open map, a dragged mascot stays where it is dropped and the
+/// drag changes nothing in the editor under it.
+#[test]
+fn helper_mascot_drag_over_the_editor_stays_where_dropped() {
+    let scratch = Scratch::new("helper-mascot-drag-app");
+    let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
+    wait_for_hello(&mut h, &root);
+    open_copied_map(&mut h, wer_map(&scratch));
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+    let (hits, selected) = (total_hits(h.state()), selection_count(h.state()));
+    let screen = h.ctx.content_rect();
+    let start = with_helper(&h, |p| p.panel.mascot_rect(screen));
+    let to = h.state().view.drop_geom.timeline.center();
+    h.input_mut().events.push(Event::PointerMoved(start.center()));
+    press(&mut h, start.center(), true);
+    h.run_steps(1);
+    for t in [0.05, 0.3, 0.7, 1.0] {
+        h.input_mut().events.push(Event::PointerMoved(start.center() + (to - start.center()) * t));
+        h.run_steps(1);
+    }
+    press(&mut h, to, false);
+    h.run_steps(10);
+    let dropped = with_helper(&h, |p| p.panel.mascot_rect(screen));
+    assert!((dropped.center() - to).length() < 12.0, "the mascot stays where it was dropped: {dropped:?}, dropped at {to:?}");
+    assert!(!with_helper(&h, |p| p.panel.open), "a drag is not a click");
+    assert_eq!((total_hits(h.state()), selection_count(h.state())), (hits, selected), "the drag changed nothing in the editor");
+}
+
 #[test]
 fn helper_send_works_with_an_app_modal_open() {
     let scratch = Scratch::new("helper-modal");

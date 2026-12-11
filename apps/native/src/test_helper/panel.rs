@@ -7,6 +7,7 @@ use super::bubble::{self, Bubble};
 use super::checklist_ui::{self, ChecklistView, Tab};
 use super::ideas_io::IdeaNews;
 use super::ideas_ui::{self, IdeasView};
+use super::layout::Layout;
 use super::mascot;
 use super::picker;
 use super::quips::{self, Event};
@@ -26,6 +27,8 @@ pub(crate) const MORE_LABEL: &str = "More";
 pub(crate) const CLEAR_LABEL: &str = "Clear chat";
 pub(crate) const POINT_LABEL: &str = "Point at it";
 pub(crate) const FORGET_LABEL: &str = "Forget it";
+/// The header button that folds the panel to the mascot (T9).
+pub(crate) const MINIMIZE_LABEL: &str = "Minimize";
 /// The line under the chat while "Point at it" waits for the click.
 pub(crate) const POINT_HINT: &str = "Click the element you mean. Esc cancels.";
 /// The status line above the message box while a Claude Code session reads the messages.
@@ -56,9 +59,15 @@ pub(crate) fn is_helper_area(id: egui::Id) -> bool {
 /// The panel's state. Lives in the plugin; only the egui thread touches it.
 #[derive(Default)]
 pub(crate) struct Panel {
+    /// The panel is shown; false: minimized to the mascot. Kept in `panel.json`.
     pub(crate) open: bool,
-    /// Top-left of the mascot, set when the owner drags it; `None`: bottom-right corner.
+    /// Top-left of the mascot, set when the owner drags it; `None`: bottom-right corner. Kept in
+    /// `panel.json`, and clamped into the window when drawn.
     pub(crate) mascot_at: Option<Pos2>,
+    /// The layout `panel.json` holds (or will hold once the worker wrote it).
+    saved: Layout,
+    /// The owner is dragging the mascot (its place is saved on the drop, not on every frame).
+    dragging: bool,
     pub(crate) draft: String,
     pub(crate) lines: VecDeque<ChatLine>,
     /// One line about a problem, for example "Claude is not reading".
@@ -114,6 +123,15 @@ impl Panel {
             FromWorker::Notice(text) => self.notice = Some(text),
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
             FromWorker::Listening(on) => self.listening = Some(on),
+            FromWorker::Layout(saved) => {
+                // The owner's own changes before the file arrived win (they are saved next frame).
+                // A restored open panel does not take the keyboard: keys keep reaching the editor.
+                if self.layout() == self.saved {
+                    self.mascot_at = saved.mascot_at();
+                    self.open = saved.open;
+                }
+                self.saved = saved;
+            }
             FromWorker::Checklist { list, ticks } => self.checklist.set(list, ticks),
             FromWorker::Idea(IdeaNews::Note(text)) => self.note(text),
             FromWorker::Idea(news) => {
@@ -194,13 +212,31 @@ impl Panel {
         }
     }
 
-    /// The mascot's square this frame.
+    /// The mascot's square this frame, always inside `screen` (a smaller window or a drag past
+    /// the edge never puts it off-screen).
     pub(crate) fn mascot_rect(&self, screen: egui::Rect) -> egui::Rect {
         let size = mascot::SIZE;
         let default = screen.right_bottom() - size - vec2(MARGIN, MARGIN);
         let at = self.mascot_at.unwrap_or(default);
         let max = (screen.right_bottom() - size).max(screen.min);
         egui::Rect::from_min_size(at.clamp(screen.min, max), size)
+    }
+
+    /// What `panel.json` should hold now.
+    fn layout(&self) -> Layout {
+        Layout::new(self.mascot_at, self.open)
+    }
+
+    /// Asks the worker to save the layout when it changed; never mid-drag.
+    fn save_layout(&mut self, worker: Option<&WorkerHandle>) {
+        let now = self.layout();
+        if self.dragging || now == self.saved {
+            return;
+        }
+        if let Some(worker) = worker {
+            worker.send(ToWorker::SaveLayout(now));
+        }
+        self.saved = now;
     }
 
     /// Draws the mascot and (when open) the panel. Returns what the owner asked "Record a bug" to do.
@@ -221,8 +257,11 @@ impl Panel {
             let (rect, response) = ui.allocate_exact_size(mascot_rect.size(), egui::Sense::click_and_drag());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MASCOT_LABEL));
             let mut swing = 0.0;
+            self.dragging = response.dragged();
             if response.dragged() {
-                self.mascot_at = Some(mascot_rect.min + response.drag_delta());
+                // Kept inside the window, so the saved place is always on screen.
+                let max = (screen.right_bottom() - mascot_rect.size()).max(screen.min);
+                self.mascot_at = Some((mascot_rect.min + response.drag_delta()).clamp(screen.min, max));
                 swing = (response.drag_delta().x * 0.03).clamp(-mascot::MAX_SWING, mascot::MAX_SWING);
             } else if response.clicked() {
                 self.open = !self.open;
@@ -249,6 +288,7 @@ impl Panel {
             self.more_open = false;
         }
         self.show_bubble(ctx, mascot_rect, now);
+        self.save_layout(worker);
         // The life motion uses every frame the app draws anyway (input, playback). The mascot asks
         // for frames of its own only while the owner is active or the helper is in use, so an idle
         // app with a closed helper stays idle.
@@ -296,6 +336,12 @@ impl Panel {
                             self.more_open = !self.more_open;
                         }
                         more_button = Some(more.rect);
+                        // A narrow "—" keeps the header on one line next to a long build id.
+                        let minimize = ui.button("—").on_hover_text("Minimize: show only the mascot. Click the mascot to open the panel again.");
+                        ui.ctx().accesskit_node_builder(minimize.id, |b| b.set_label(MINIMIZE_LABEL));
+                        if minimize.clicked() {
+                            self.open = false;
+                        }
                     });
                 });
                 if let Some(text) = self.channel_off.as_ref().or(self.notice.as_ref()) {

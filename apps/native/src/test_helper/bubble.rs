@@ -180,6 +180,24 @@ mod tests {
         }
     }
 
+    /// T9 item 3: wherever the owner drops the mascot, its bubble sits beside it, on a side with
+    /// room, and never under it.
+    #[test]
+    fn bubble_never_covers_a_dragged_mascot_anywhere_in_the_window() {
+        for screen in [Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 900.0)), Rect::from_min_size(Pos2::ZERO, vec2(1024.0, 600.0))] {
+            let far = screen.max - mascot::SIZE;
+            for i in 0..=20 {
+                for j in 0..=10 {
+                    let min = pos2(far.x * i as f32 / 20.0, far.y * j as f32 / 10.0);
+                    let mascot = mascot_at(min);
+                    let spot = place(mascot, SIZE, screen);
+                    assert!(!spot.rect.intersects(mascot), "mascot at {min:?}: bubble {:?} covers it", spot.rect);
+                    assert!(screen.contains_rect(spot.rect), "mascot at {min:?}: bubble {:?} leaves {screen:?}", spot.rect);
+                }
+            }
+        }
+    }
+
     #[test]
     fn bubble_flips_to_the_right_near_the_left_edge() {
         let at_left = place(mascot_at(pos2(10.0, 300.0)), SIZE, SCREEN);
