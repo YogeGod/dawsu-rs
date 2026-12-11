@@ -33,11 +33,11 @@ Still open:
 
 ## Stack
 
-- **Workspace crates (`crates/` — 18 crates):**
+- **Workspace crates (`crates/` — 19 crates):**
   - *Foundation & osu! adapters:* `dawsu-foundation` (stdlib only, zero third-party deps), `dawsu-osu-format`, `dawsu-songs`.
   - *Domain:* `dawsu-hitsounding`, `dawsu-keysounding`.
   - *Engines:* `dawsu-audio` (`cpal`, `symphonia`, `signalsmith-stretch`), `dawsu-export` (`vorbis_rs`), `dawsu-audio-instruments` (`midir`, `.sf2`/`.sfz`, Protocol v4 VST3 host client), `dawsu-stems` (optional on-demand local CPU `ort` ONNX stems), `dawsu-media-pool`, `dawsu-sound-sets`, `dawsu-sample-analysis`, `dawsu-sample-editor`, `dawsu-updater` (`reqwest`, `sha2`).
-  - *Editing & orchestration:* `dawsu-editor`, `dawsu-editor-composer`, `dawsu-application` (thin orchestrator owning session state, async jobs, `ViewStateToken`, and command dispatch), plus `dawsu-test-support`.
+  - *Editing & orchestration:* `dawsu-editor`, `dawsu-editor-composer`, `dawsu-application` (thin orchestrator owning session state, async jobs, `ViewStateToken`, and command dispatch), plus `dawsu-test-support` and `dawsu-test-helper` (the [GUI Test Helper](wiki/GUI-Test-Helper.md): test builds only, never in a release).
 - **Desktop apps (`apps/` — 2 binaries) & sidecar:** `apps/native` (`dawsu-native`, pure-Rust `eframe`/`egui` `0.37.0`, `rfd`, `image`, O(1) `ViewStateToken` + direct `SceneSnapshot`), `apps/ui-workbench` (zero-audio visual fixture harness), and `native/vst3-host` (C++17 VST3 sidecar built against Steinberg VST 3 SDK).
 - **Oracles:** `tools/lazer-oracle` pinning osu!lazer (`ppy.osu.Game` `2026.1026.0`, `.NET 10`) as the behavioural reference, and `tools/mv-oracle` for Mapset Verifier checks.
 
