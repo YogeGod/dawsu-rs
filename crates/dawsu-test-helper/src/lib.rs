@@ -19,6 +19,7 @@ pub mod mailbox;
 pub mod marker;
 pub mod protocol;
 pub mod recording;
+pub mod tokens;
 
 pub use ideas::{IdeaError, QueueClaim, is_valid_idea_id, queue_claim, resolve_idea_dir};
 pub use lock::{AppLock, LockOutcome};

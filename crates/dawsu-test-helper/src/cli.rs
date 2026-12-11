@@ -8,6 +8,9 @@
 //! dawsu-helper --data-dir <dir> queue-claim <idea_id>
 //! dawsu-helper --data-dir <dir> checklist build --repo <repo> [--runs <vault>\agents\runs] [--build <id>]
 //! dawsu-helper --data-dir <dir> checklist reload [--session S]
+//! dawsu-helper --data-dir <dir> tokens-css [--out <file>]
+//! dawsu-helper --data-dir <dir> mockup-ready [--session S] [--html-only] <idea_id>
+//! dawsu-helper --data-dir <dir> queued [--session S] <idea_id> <task_id>
 //! ```
 //!
 //! `--data-dir` is the helper folder (`%LOCALAPPDATA%\dawsu-rs\test-helper`). `read` prints one
@@ -15,7 +18,7 @@
 //! remembers the app session, which `reply` and `highlight` then use.
 
 use crate::checklist::builder::{BuildInput, build};
-use crate::ideas::{QueueClaim, queue_claim};
+use crate::ideas::{QUEUE_CLAIM_FILE, QueueClaim, queue_claim, resolve_idea_dir};
 use crate::mailbox::{HelperDirs, Receiver, SendOutcome, Sender, wait_for_pending};
 use crate::protocol::{Direction, Envelope, HighlightTarget, Message, Rect, split_reply};
 use dawsu_foundation::safe_write;
@@ -30,7 +33,7 @@ pub const EXIT_TIMEOUT: i32 = 3;
 pub const EXIT_ALREADY_CLAIMED: i32 = 4;
 pub const EXIT_NO_SESSION: i32 = 5;
 
-const USAGE: &str = "usage: dawsu-helper --data-dir <dir> (wait [--timeout-secs N] [--poll-ms N] | read [--max N] | reply [--session S] (<text> | --stdin) | highlight [--session S] (--node-id N | --label L [--role R] | --rect x0,y0,x1,y1) [--seconds S] | queue-claim <idea_id> | checklist build --repo <repo> [--runs <dir>] [--build <id>] | checklist reload [--session S])";
+const USAGE: &str = "usage: dawsu-helper --data-dir <dir> (wait [--timeout-secs N] [--poll-ms N] | read [--max N] | reply [--session S] (<text> | --stdin) | highlight [--session S] (--node-id N | --label L [--role R] | --rect x0,y0,x1,y1) [--seconds S] | queue-claim <idea_id> | checklist build --repo <repo> [--runs <dir>] [--build <id>] | checklist reload [--session S] | tokens-css [--out <file>] | mockup-ready [--session S] [--html-only] <idea_id> | queued [--session S] <idea_id> <task_id>)";
 
 /// Longest highlight, in seconds (plan 3.4).
 const MAX_HIGHLIGHT_SECONDS: f32 = 10.0;
@@ -50,7 +53,7 @@ impl Args {
     }
 }
 
-const FLAGS: [&str; 1] = ["--stdin"];
+const FLAGS: [&str; 2] = ["--stdin", "--html-only"];
 
 fn parse(args: &[String]) -> Result<(HelperDirs, Args), String> {
     let mut data_dir = None;
@@ -101,6 +104,9 @@ pub fn run(args: &[String], stdin: &mut dyn Read, out: &mut dyn Write, err: &mut
         "highlight" => highlight(&dirs, &args),
         "queue-claim" => claim(&dirs, &args, out),
         "checklist" => checklist(&dirs, &args, out),
+        "tokens-css" => tokens_css(&dirs, &args, out),
+        "mockup-ready" => mockup_ready(&dirs, &args),
+        "queued" => queued(&dirs, &args),
         other => Err((EXIT_USAGE, format!("unknown command `{other}`\n{USAGE}"))),
     };
     match result {
@@ -263,6 +269,72 @@ fn checklist(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
         }
         _ => Err(usage("checklist needs `build` or `reload`".into())),
     }
+}
+
+/// The app's fonts (`apps/native/assets/fonts/`, as `theme::apply` embeds them), for the
+/// `@font-face` rules of `tokens-css`.
+const FONTS: [(&str, &[u8]); 2] = [
+    ("Inter-Variable.ttf", include_bytes!("../../../apps/native/assets/fonts/Inter-Variable.ttf")),
+    ("RobotoMono-Regular.ttf", include_bytes!("../../../apps/native/assets/fonts/RobotoMono-Regular.ttf")),
+];
+
+/// `tokens-css`: `design-tokens.json` (written by the test build) to `dawsu-tokens.css`. The CSS
+/// holds the fonts as base64 (about 1.2 MB), so it goes to a file, never to stdout.
+fn tokens_css(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
+    use crate::tokens::{CSS_FILE, TOKENS_FILE, read_tokens};
+    let source = dirs.root().join(TOKENS_FILE);
+    let bytes = std::fs::read(&source).map_err(|e| {
+        failed(format!("cannot read {}: {e}; open the helper in the test build once, it writes this file", dawsu_foundation::display_path(&source)))
+    })?;
+    let tokens = read_tokens(&bytes).map_err(failed)?;
+    let css = crate::tokens::tokens_css(&tokens, &FONTS).map_err(failed)?;
+    let target = args.get("--out").map_or_else(|| dirs.root().join(CSS_FILE), std::path::PathBuf::from);
+    safe_write::write_new(&target, css.as_bytes()).map_err(failed)?;
+    writeln!(out, "wrote {} ({} KB)", dawsu_foundation::display_path(&target), css.len() / 1024).map_err(failed)?;
+    Ok(EXIT_OK)
+}
+
+/// The idea id of `mockup-ready` / `queued`, resolved to its folder (never a path).
+fn idea_dir(dirs: &HelperDirs, idea_id: &str) -> Result<std::path::PathBuf, (i32, String)> {
+    resolve_idea_dir(&dirs.ideas(), idea_id).map_err(failed)
+}
+
+/// `mockup-ready`: tells the app a mockup is in the idea folder. Refuses when `mockup.html` is
+/// missing, when `mockup.png` is missing without `--html-only`, or when the page (or the tokens
+/// CSS beside it) names a network URL.
+fn mockup_ready(dirs: &HelperDirs, args: &Args) -> CliResult {
+    let [idea_id] = &args.positional[..] else { return Err(usage("mockup-ready needs one idea id".into())) };
+    let dir = idea_dir(dirs, idea_id)?;
+    for (name, needed) in [("mockup.html", true), (crate::tokens::CSS_FILE, false)] {
+        let text = match std::fs::read(dir.join(name)) {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(_) if !needed => continue,
+            Err(e) => return Err(failed(format!("no {name} in {}: {e}", dawsu_foundation::display_path(&dir)))),
+        };
+        if let Some(url) = crate::tokens::find_network_url(&text) {
+            return Err(failed(format!("{name} names a network URL ({url}); a mockup loads nothing from the network")));
+        }
+    }
+    let html_only = args.has("--html-only");
+    if !html_only && !dir.join("mockup.png").is_file() {
+        return Err(failed(format!("no mockup.png in {}; pass --html-only when no browser made one", dawsu_foundation::display_path(&dir))));
+    }
+    let session = session(dirs, args)?;
+    send_to_app(&Sender::new(dirs.inbox(), None), &session, Message::MockupReady { idea_id: idea_id.clone(), html_only })?;
+    Ok(EXIT_OK)
+}
+
+/// `queued`: tells the app which queue task an idea became. Only after `queue-claim` won for
+/// this idea, so the order is claim, `ravenseat add`, then `queued`.
+fn queued(dirs: &HelperDirs, args: &Args) -> CliResult {
+    let [idea_id, task_id] = &args.positional[..] else { return Err(usage("queued needs an idea id and a task id".into())) };
+    let dir = idea_dir(dirs, idea_id)?;
+    if !dir.join(QUEUE_CLAIM_FILE).is_file() {
+        return Err(failed(format!("{idea_id} has no {QUEUE_CLAIM_FILE}: run queue-claim first")));
+    }
+    let session = session(dirs, args)?;
+    send_to_app(&Sender::new(dirs.inbox(), None), &session, Message::Queued { idea_id: idea_id.clone(), task_id: task_id.clone() })?;
+    Ok(EXIT_OK)
 }
 
 #[cfg(test)]

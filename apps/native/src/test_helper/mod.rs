@@ -27,6 +27,7 @@ mod picker;
 mod recorder;
 mod recorder_ui;
 mod state;
+mod tokens;
 mod tools;
 mod worker;
 
@@ -244,6 +245,8 @@ impl egui::Plugin for HelperPlugin {
         if !self.title_sent {
             self.title_sent = true;
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(TITLE.into()));
+            // Mockup tokens (S7): here, not in `setup`, so `pixels_per_point` is the window's.
+            let _ = tokens::write(ui.ctx(), &self.root);
         }
     }
 

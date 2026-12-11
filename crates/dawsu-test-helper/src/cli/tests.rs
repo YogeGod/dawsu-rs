@@ -151,6 +151,102 @@ fn checklist_reload_asks_the_last_read_session_and_checklist_build_needs_a_repo(
 }
 
 #[test]
+fn tokens_css_embeds_the_app_fonts_and_writes_a_file_not_stdout() {
+    let (_s, dirs) = setup("cli-tokens-css");
+    let missing = cli(&dirs, &["tokens-css"], "");
+    assert_eq!(missing.code, EXIT_ERROR);
+    assert!(missing.err.contains("open the helper"), "{}", missing.err);
+
+    let json = serde_json::to_string(&crate::tokens::tests::sample()).unwrap();
+    std::fs::write(dirs.root().join(crate::tokens::TOKENS_FILE), json).unwrap();
+    let r = cli(&dirs, &["tokens-css"], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    assert!(r.out.len() < 400, "the base64 fonts never go to stdout: {} bytes", r.out.len());
+    let path = dirs.root().join(crate::tokens::CSS_FILE);
+    assert!(r.out.contains(crate::tokens::CSS_FILE), "{}", r.out);
+    let css = std::fs::read_to_string(&path).unwrap();
+    // A TrueType file starts with 00 01 00 00, which is "AAEAAA" in base64.
+    assert_eq!(css.matches("url(data:font/ttf;base64,AAEAAA").count(), 2, "Inter and Roboto Mono, the app's own files");
+    assert!(css.contains("--dawsu-canvas: #0e0e10;"));
+    assert!(crate::tokens::find_network_url(&css).is_none());
+
+    let other = dirs.root().join("ideas").join("x.css");
+    let r = cli(&dirs, &["tokens-css", "--out", other.to_str().unwrap()], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), css, "--out writes the same CSS elsewhere");
+}
+
+const IDEA: &str = "20261211T045700123Z";
+
+fn idea_with(dirs: &HelperDirs, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let dir = dirs.ideas().join(IDEA);
+    std::fs::create_dir_all(&dir).unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn mockup_ready_checks_the_files_and_refuses_a_network_url() {
+    let (_s, dirs) = setup("cli-mockup-ready");
+    assert_eq!(cli(&dirs, &["mockup-ready", "--session", "s1", r"..\x"], "").code, EXIT_ERROR, "never a path");
+    let dir = idea_with(&dirs, &[("mockup.html", "<html><body>Panel</body></html>")]);
+    let r = cli(&dirs, &["mockup-ready", "--session", "s1", IDEA], "");
+    assert_eq!(r.code, EXIT_ERROR, "no mockup.png and no --html-only");
+    assert!(r.err.contains("mockup.png"), "{}", r.err);
+    assert!(app_receives(&dirs).is_empty());
+
+    let r = cli(&dirs, &["mockup-ready", "--session", "s1", "--html-only", IDEA], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    std::fs::write(dir.join("mockup.png"), b"png").unwrap();
+    let r = cli(&dirs, &["mockup-ready", "--session", "s1", IDEA], "");
+    assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    let got: Vec<Message> = app_receives(&dirs).into_iter().map(|e| e.message).collect();
+    assert_eq!(
+        got,
+        vec![Message::MockupReady { idea_id: IDEA.into(), html_only: true }, Message::MockupReady { idea_id: IDEA.into(), html_only: false }]
+    );
+
+    std::fs::write(dir.join("mockup.html"), "<link href=\"https://fonts.example/x.css\">").unwrap();
+    let r = cli(&dirs, &["mockup-ready", "--session", "s1", IDEA], "");
+    assert_eq!(r.code, EXIT_ERROR);
+    assert!(r.err.contains("https://"), "{}", r.err);
+    std::fs::write(dir.join("mockup.html"), "<p>ok</p>").unwrap();
+    std::fs::write(dir.join(crate::tokens::CSS_FILE), "a { background: url(//cdn/x.png) }").unwrap();
+    assert_eq!(cli(&dirs, &["mockup-ready", "--session", "s1", IDEA], "").code, EXIT_ERROR, "the CSS beside it is checked too");
+    assert!(app_receives(&dirs).is_empty());
+}
+
+/// The queue step of the skill with a stub in place of `ravenseat add`: claim, add (stub), then
+/// `queued`; a second delivery of the same request stops at the claim.
+#[test]
+fn queued_needs_the_claim_and_a_repeated_request_never_adds_twice() {
+    let (_s, dirs) = setup("cli-queued");
+    idea_with(&dirs, &[("idea.md", "Bigger play button")]);
+    let early = cli(&dirs, &["queued", "--session", "s1", IDEA, "T-12"], "");
+    assert_eq!(early.code, EXIT_ERROR, "no claim yet");
+    assert!(early.err.contains("queue-claim"), "{}", early.err);
+
+    let mut added = Vec::new();
+    for _delivery in 0..2 {
+        let claim = cli(&dirs, &["queue-claim", IDEA], "");
+        if claim.code == EXIT_ALREADY_CLAIMED {
+            continue;
+        }
+        assert_eq!(claim.code, EXIT_OK, "{}", claim.err);
+        added.push("T-12"); // stub for `ravenseat add`
+        let r = cli(&dirs, &["queued", "--session", "s1", IDEA, "T-12"], "");
+        assert_eq!(r.code, EXIT_OK, "{}", r.err);
+    }
+    assert_eq!(added.len(), 1, "added once");
+    let got: Vec<Message> = app_receives(&dirs).into_iter().map(|e| e.message).collect();
+    assert_eq!(got, vec![Message::Queued { idea_id: IDEA.into(), task_id: "T-12".into() }]);
+    assert_eq!(cli(&dirs, &["queued", "--session", "s1", IDEA, r"..\x"], "").code, EXIT_USAGE, "a task id is never a path");
+    assert_eq!(cli(&dirs, &["queued", "--session", "s1", IDEA], "").code, EXIT_USAGE);
+}
+
+#[test]
 fn bad_arguments_give_usage() {
     let (mut out, mut err) = (Vec::new(), Vec::new());
     assert_eq!(run(&["read".to_owned()], &mut "".as_bytes(), &mut out, &mut err), EXIT_USAGE, "no --data-dir");
