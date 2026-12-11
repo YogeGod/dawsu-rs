@@ -64,7 +64,12 @@ fn texts_in(harness: &Harness<'_, Native>, rect: egui::Rect) -> Vec<String> {
 
 /// The master picker's shown value.
 fn picker(harness: &Harness<'_, Native>) -> Option<String> {
-    harness.query_by(|n| n.role() == egui::accesskit::Role::ComboBox && n.value().is_some_and(|v| v == integrity::PICK || v.starts_with("Hitsounds") || v.starts_with("Hard"))).and_then(|n| n.value())
+    harness
+        .query_by(|n| {
+            n.role() == egui::accesskit::Role::ComboBox
+                && n.value().is_some_and(|v| v == integrity::PICK || v.starts_with("Hitsounds") || v.starts_with("Hard"))
+        })
+        .and_then(|n| n.value())
 }
 
 fn click_picker(harness: &mut Harness<'_, Native>) {

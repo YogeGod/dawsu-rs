@@ -125,7 +125,15 @@ pub(crate) fn marker_shapes(markers: &Markers, inside: Rect, m: &Mapping, missin
 }
 
 /// Paints a row's markers when it has a report. `stale`: the results are being made again.
-pub(crate) fn paint_markers(painter: &egui::Painter, cache: &mut MarkerCache, app: &Application, diff: &DiffSummary, integrity: &RowIntegrity, lanes: (Rect, &Mapping), stale: bool) {
+pub(crate) fn paint_markers(
+    painter: &egui::Painter,
+    cache: &mut MarkerCache,
+    app: &Application,
+    diff: &DiffSummary,
+    integrity: &RowIntegrity,
+    lanes: (Rect, &Mapping),
+    stale: bool,
+) {
     let Some(report) = integrity.report() else { return };
     let (inside, m) = lanes;
     let p = crate::theme::palette();
@@ -234,7 +242,11 @@ pub(crate) fn show_badge(ui: &egui::Ui, slot: Rect, diff: &DiffSummary, integrit
 pub(crate) fn master_line(ui: &mut egui::Ui, app: &Application, rows: &[DiffSummary], stale: bool) -> Option<Ask> {
     let p = crate::theme::palette();
     let pick = app.mapset_master();
-    let name = |path: &Path| rows.iter().find(|r| r.path == path).map_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
+    let name = |path: &Path| {
+        rows.iter()
+            .find(|r| r.path == path)
+            .map_or_else(|| path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone())
+    };
     let shown = match &pick {
         MasterPick::Auto(path) => format!("{} (automatic)", name(path)),
         MasterPick::User(path) => name(path),
@@ -304,17 +316,24 @@ pub(crate) fn findings_panel(ui: &mut egui::Ui, app: &Application, selected: Opt
     let integrity = app.mapset_row_integrity(&row.path);
     let report = integrity.report().filter(|r| !r.findings.is_empty() || !r.pile_ups.is_empty())?;
     let p = crate::theme::palette();
-    let mut items: Vec<Item<'_>> = report.findings.iter().map(Item::Finding).chain(report.pile_ups.iter().map(|u| Item::Layered(u.time.ms(), u.layers.len()))).collect();
+    let mut items: Vec<Item<'_>> =
+        report.findings.iter().map(Item::Finding).chain(report.pile_ups.iter().map(|u| Item::Layered(u.time.ms(), u.layers.len()))).collect();
     items.sort_by(|a, b| a.ms().total_cmp(&b.ms()));
     items.truncate(MAX_FINDINGS);
     let mut ask = None;
-    egui::Panel::right("overview-findings").exact_size(FINDINGS_W).resizable(false).frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::same(8))).show(
-        ui,
-        |ui| {
+    egui::Panel::right("overview-findings")
+        .exact_size(FINDINGS_W)
+        .resizable(false)
+        .frame(egui::Frame::new().fill(p.panel).inner_margin(egui::Margin::same(8)))
+        .show(ui, |ui| {
             ui.label(egui::RichText::new(format!("Differences in [{}]", row.version)).strong().color(p.text));
             ui.label(egui::RichText::new(summary(report)).size(11.0).color(p.secondary));
             if app.document().is_none_or(|d| d.path != row.path) {
-                ui.label(egui::RichText::new(format!("Clicking opens [{}] and closes the master. Open the master again to see these results.", row.version)).size(11.0).color(p.muted));
+                ui.label(
+                    egui::RichText::new(format!("Clicking opens [{}] and closes the master. Open the master again to see these results.", row.version))
+                        .size(11.0)
+                        .color(p.muted),
+                );
             }
             ui.separator();
             let height = ui.text_style_height(&egui::TextStyle::Button) + ui.spacing().item_spacing.y;
@@ -330,8 +349,7 @@ pub(crate) fn findings_panel(ui: &mut egui::Ui, app: &Application, selected: Opt
                     }
                 }
             });
-        },
-    );
+        });
     ask
 }
 
@@ -383,8 +401,8 @@ pub(crate) fn sound_name(lane: &SampleIdentity) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::view::View;
+    use super::*;
     use dawsu_foundation::{CustomIndex, SongTime};
     use dawsu_hitsounding::integrity::PileUp;
     use dawsu_hitsounding::model::Place;
@@ -398,7 +416,15 @@ mod tests {
     }
 
     fn finding(ms: f64, kind: FindingKind) -> Finding {
-        Finding { time: SongTime::from_ms(ms), place: Place::NoObject, kind, add: vec![whistle()], remove: vec![whistle()], volume: Some((70, 80)), mixed_gains: false }
+        Finding {
+            time: SongTime::from_ms(ms),
+            place: Place::NoObject,
+            kind,
+            add: vec![whistle()],
+            remove: vec![whistle()],
+            volume: Some((70, 80)),
+            mixed_gains: false,
+        }
     }
 
     fn report() -> IntegrityReport {
