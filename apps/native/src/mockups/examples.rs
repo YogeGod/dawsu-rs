@@ -55,11 +55,13 @@ fn overview_integrity(h: &mut Harness<'static, Native>) {
     assert!(h.query_by_label("Integrity Insane: Matches the master").is_some(), "the [Insane] clean badge");
 }
 
-/// Draws `add` in a foreground area at `rect` (screen points), filled and outlined with the real
-/// palette: the place for a not-yet-built panel or a mark inside an existing one.
+/// Draws `add` in a foreground area at `rect`, given in PNG pixels (the harness margin that the
+/// render crops is added here), filled and outlined with the real palette: the place for a
+/// not-yet-built panel or a mark inside an existing one.
 pub(crate) fn overlay_area(ui: &egui::Ui, id: &str, rect: egui::Rect, add: impl FnOnce(&mut egui::Ui)) {
     let p = theme::palette();
-    egui::Area::new(egui::Id::unique(("mockup-overlay", id))).order(egui::Order::Foreground).fixed_pos(rect.min).show(ui.ctx(), |ui| {
+    let at = rect.min + egui::Vec2::splat(super::harness::MARGIN as f32);
+    egui::Area::new(egui::Id::unique(("mockup-overlay", id))).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
         egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).inner_margin(6.0).show(ui, |ui| {
             ui.set_min_size(rect.size() - egui::vec2(12.0, 12.0));
             add(ui);

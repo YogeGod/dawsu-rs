@@ -28,7 +28,7 @@ The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
    Put any map you write under `harness::data_root_path()`, so no user path shows in the image.
 3. For UI that does not exist yet, set `overlay: Some(my_overlay)`. The overlay is a
    `fn(&mut egui::Ui, &Native)` that runs after the app every frame. Call
-   `examples::overlay_area(ui, "id", rect, |ui| ...)` and use `theme::palette()` colors and
+   `examples::overlay_area(ui, "id", rect, |ui| ...)` (`rect` in PNG pixels) and use `theme::palette()` colors and
    `theme::semibold` fonts. Leave `overlay: None` to show the app as it is.
 4. In `apps/native/src/mockups/mod.rs`, add
    `#[test] fn render_mockup_my_thing() { render_to_gallery(&examples::MY_THING); }`.
@@ -40,7 +40,8 @@ The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
 
 - `/plan-doc`: copy the PNG to `docs/plans/img/<plan-id>-<name>.png` and link it in the plan
   with `![what it shows](img/<plan-id>-<name>.png)`. Never link into `target/`: it is not committed.
-- `/grill-with-pics`: show the PNG to the owner before the question popup opens. For two options,
+- `/grill-with-pics`: first copy the PNG to `docs/plans/img/` (agents may not read `target/`),
+  then show it to the owner before the question popup opens. For two options,
   make one mockup per option (`my-thing-a`, `my-thing-b`) and render both in one run.
 - When the feature ships, delete its overlay. The same mockup then shows the real UI.
 
