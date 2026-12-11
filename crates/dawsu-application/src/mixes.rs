@@ -4,7 +4,7 @@ use crate::pending::{Pending, listing};
 use crate::{ExportSettings, export_settings, lane_name, sample_path};
 use dawsu_audio::{AudioClip, ScheduledSound};
 use dawsu_export::mix_index::{IndexedMixes, has_contents, reserve_name, timing_set as resolve_timing_set};
-use dawsu_export::mixdown::{decode_staged_clip, is_synthetic_silent_normal, render_layers, render_roles, render_tick_sample as export_render_tick_sample};
+use dawsu_export::mixdown::{RenderedMix, RenderedRoleWaves, decode_staged_clip, is_synthetic_silent_normal, render_tick_sample as export_render_tick_sample};
 use dawsu_export::rc_master::MixNotes;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex, safe_write};
 use dawsu_hitsounding::{
@@ -16,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-mod keep;
+pub(super) mod keep;
 
 pub use dawsu_export::MixFormat;
 pub(crate) use dawsu_export::mix_index::{mix_place, name_is_reserved, replace_moment_with_volume};
@@ -37,6 +37,18 @@ fn read_indexed_mixes(
     let mut reserved = occupied_indexes(root, pending)?;
     reserved.extend(already_staged.iter().filter_map(|mix| mix.index));
     Ok(IndexedMixes::from_expected_file(reserved, expected, start_index, schema))
+}
+
+/// The custom indexes the circles of `expected` play, where an earlier write's per-role files sit.
+fn circle_indexes(expected: &OsuFile) -> BTreeSet<u32> {
+    expected
+        .hit_objects()
+        .iter()
+        .filter_map(|object| object.hit_sample())
+        .map(|sample| sample.index)
+        .filter(|index| *index > 1)
+        .map(|index| index as u32)
+        .collect()
 }
 
 #[derive(Default)]
@@ -81,18 +93,23 @@ impl StagedMix {
         wav: Vec<u8>,
         notes: MixNotes,
         ext: &str,
-        mut existing: impl Iterator<Item = &'a String>,
+        existing: impl Iterator<Item = &'a String>,
         names: &mut BTreeSet<String>,
     ) -> Result<(String, Self), String> {
-        let suffix = format!(".{ext}");
-        let stem = format!("{PREFIX}{}-", sha256_hex(&wav));
-        let reusable = existing.find(|name| name.starts_with(&stem) && name.ends_with(&suffix) && has_contents(root, name, &wav));
+        let reusable = Self::on_disk(root, &wav, ext, existing);
         let name = match reusable {
             Some(name) => name.clone(),
-            None => reserve_name(&stem, ext, names)?,
+            None => reserve_name(&format!("{PREFIX}{}-", sha256_hex(&wav)), ext, names)?,
         };
         let mix = Self { path: root.join(&name), wav, reuse: reusable.is_some(), index: None, notes, default_copy: None };
         Ok((name, mix))
+    }
+
+    /// The name an earlier write gave these bytes, among the names the map refers to, when the file
+    /// still holds them.
+    pub(super) fn on_disk<'a>(root: &Path, wav: &[u8], ext: &str, mut existing: impl Iterator<Item = &'a String>) -> Option<&'a String> {
+        let (stem, suffix) = (format!("{PREFIX}{}-", sha256_hex(wav)), format!(".{ext}"));
+        existing.find(|name| name.starts_with(&stem) && name.ends_with(&suffix) && has_contents(root, name, wav))
     }
 
     /// Stages a pre-built indexed sample (such as a 44-byte silent hitnormal or `slidertick` file).
@@ -192,7 +209,8 @@ pub(super) fn stage_in_file_with_options(
     };
     let mut files = MixFiles::default();
     if let Some(settings) = settings {
-        // Generate always masters its mixes: the Auto-fix box only re-encodes single-sound copies.
+        // Generate always masters its mixes: the Auto-fix box only re-encodes single-sound copies,
+        // and tells how an older dawsu! wrote the earlier files a hit keeps.
         files.prepare_export(
             source,
             &mut hits,
@@ -206,6 +224,7 @@ pub(super) fn stage_in_file_with_options(
             previous_mixes,
             pending,
             index_schema,
+            auto_fix,
             cancel,
         )?;
     } else {
@@ -263,6 +282,7 @@ impl MixFiles {
         previous_mixes: &[String],
         pending: &Pending,
         index_schema: &BTreeMap<String, u32>,
+        auto_fix: bool,
         cancel: &dyn Fn() -> bool,
     ) -> Result<(), String> {
         settings.validate()?;
@@ -383,9 +403,13 @@ impl MixFiles {
                 // Paired samples write no hitnormal file for a moment without one: the object keeps
                 // its normal set and the player's skin plays it, as Save does (Yoge 2026-11-20).
                 let roles = roles.into_iter().filter(|(_, _, cues, _)| !(settings.pair_samples && cues.is_empty())).collect();
-                let waves = render_roles(roles, format, cancel)?;
-                let wave_bytes: Vec<(SampleSet, Hitsound, Vec<u8>)> =
-                    waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect();
+                let bytes_of = |waves: &RenderedRoleWaves| -> Vec<(SampleSet, Hitsound, Vec<u8>)> {
+                    waves.iter().map(|(bank, role, rendered)| (*bank, *role, rendered.bytes.clone())).collect()
+                };
+                let waves = keep::roles(roles, format, auto_fix, cancel, |waves| {
+                    indexes.export_on_disk(root, &folder_files, &bytes_of(waves), format, &previous_mixes)
+                })?;
+                let wave_bytes = bytes_of(&waves);
                 let (index, reused) = indexes.allocate_export(root, &folder_files, &wave_bytes, format, &previous_mixes)?;
                 let outputs: Vec<_> = slots
                     .iter()
@@ -443,15 +467,7 @@ impl MixFiles {
             target.moments().iter().enumerate().filter_map(|(index, moment)| Some((mix_place(moment.place())?, MomentId(index)))).collect();
         let mut indexes = read_indexed_mixes(root, &expected, &[], 2, pending, BTreeMap::new())?;
         // A circle holds its index on its own line, so an earlier Save's files are found there too.
-        indexes.extend_reuse(
-            expected
-                .hit_objects()
-                .iter()
-                .filter_map(|object| object.hit_sample())
-                .map(|sample| sample.index)
-                .filter(|index| *index > 1)
-                .map(|index| index as u32),
-        );
+        indexes.extend_reuse(circle_indexes(&expected));
         let mut roles = RoleMerges::default();
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
@@ -498,7 +514,7 @@ impl MixFiles {
             None => {
                 let resolve = |lane: &Lane| sample_path(lane, assets.root, assets.pending, assets.defaults, &assets.defaults_list);
                 let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal } =
-                    keep::merge(assets, indexes, target, &merge, object_normal, &resolve, &mut roles.clips, skip_same_slot_skin, cancel)?;
+                    keep::merge(assets, indexes, &roles.earlier_at, target, &merge, object_normal, &resolve, &mut roles.clips, skip_same_slot_skin, cancel)?;
                 let (index, reuse, to_stage) =
                     indexes.allocate_roles_packed(assets.root, assets.folder_files, &assets.folder_index, &outputs, &skin_slots, needs_skin_hitnormal)?;
                 let before = self.staged.len();
@@ -579,7 +595,7 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let mut roles = RoleMerges::default();
+        let mut roles = RoleMerges { earlier_at: circle_indexes(&expected), ..RoleMerges::default() };
 
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
@@ -607,7 +623,12 @@ impl MixFiles {
                     (SampleIdentity::File(name), staged)
                 } else {
                     let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
-                    let mixed = render_layers(source, Some(target), layers, &resolve, &mut clips, format, silent_normal_index, cancel)?;
+                    let slider_indexes = indexes.as_ref().filter(|_| slider);
+                    let on_disk = |mixed: &RenderedMix| match slider_indexes {
+                        Some(indexes) => indexes.reusable(root, &mixed.bytes, format).is_some(),
+                        None => StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some(),
+                    };
+                    let mixed = keep::layers(source, Some(target), layers, &resolve, &mut clips, format, silent_normal_index, auto_fix, cancel, on_disk)?;
                     if let Some(indexes) = indexes.as_mut().filter(|_| slider) {
                         let (index, reuse) = indexes.allocate(root, &mixed.bytes, format)?;
                         let identity = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(index) };
@@ -720,7 +741,8 @@ pub(super) fn stage_timed_copy_with_options(
                 (ext, bytes, MixNotes::default())
             } else {
                 let resolve = |lane: &Lane| sample_path(lane, root, pending, defaults, &defaults_list);
-                let mixed = render_layers(source, None, layers, &resolve, &mut clips, format, None, cancel)?;
+                let on_disk = |mixed: &RenderedMix| StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some();
+                let mixed = keep::layers(source, None, layers, &resolve, &mut clips, format, None, auto_fix, cancel, on_disk)?;
                 (mixed.extension.to_string(), mixed.bytes, mixed.notes)
             };
             let name = if let Some(previous) = staged[own_from..].iter().find(|mix| mix.index.is_none() && mix.wav == bytes) {
@@ -761,6 +783,8 @@ struct RoleMerges<'l> {
     by_layers: HashMap<RoleLayerKey<'l>, (u32, i32)>,
     clips: HashMap<SampleIdentity, Arc<AudioClip>>,
     sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
+    /// Where Copy and Generate find an earlier write's files that mastering would now re-make.
+    earlier_at: BTreeSet<u32>,
 }
 
 struct Assets<'a> {

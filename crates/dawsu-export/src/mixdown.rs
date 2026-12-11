@@ -131,6 +131,37 @@ pub fn render_layers(
     silent_normal_index: Option<u32>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<RenderedMix, String> {
+    let cues = layer_cues(source, target, layers, resolve_lane_path, clips, silent_normal_index, cancel)?;
+    match layers {
+        [(identity, _)] if plays_default(source, target, identity) => render_plain(cues, format, cancel),
+        _ => rc_master::master(cues, format, cancel),
+    }
+}
+
+/// `render_layers`' sound as dawsu! mixed it before mastering: clamped, not trimmed or padded, not
+/// yet encoded. A write keeps an unchanged hit's earlier file when it is on disk (owner Q11).
+#[allow(clippy::too_many_arguments)]
+pub fn mix_layers_unmastered(
+    source: &Hitsounds,
+    target: Option<&Hitsounds>,
+    layers: &[(SampleIdentity, i32)],
+    resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
+    clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
+    silent_normal_index: Option<u32>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<f32>, String> {
+    mix(layer_cues(source, target, layers, resolve_lane_path, clips, silent_normal_index, cancel)?, cancel)
+}
+
+fn layer_cues(
+    source: &Hitsounds,
+    target: Option<&Hitsounds>,
+    layers: &[(SampleIdentity, i32)],
+    resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
+    clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
+    silent_normal_index: Option<u32>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Vec<ScheduledSound>, String> {
     let mut cues = Vec::with_capacity(layers.len());
     for (identity, volume) in layers {
         cues.push(ScheduledSound {
@@ -141,10 +172,7 @@ pub fn render_layers(
             strip_id: 0,
         });
     }
-    match layers {
-        [(identity, _)] if plays_default(source, target, identity) => render_plain(cues, format, cancel),
-        _ => rc_master::master(cues, format, cancel),
-    }
+    Ok(cues)
 }
 
 /// One encoded sample per role, each sound at its cue's gain, each file mastered on its own. A role
@@ -163,6 +191,19 @@ pub fn render_roles(roles: Vec<RoleCues>, format: MixFormat, cancel: &dyn Fn() -
         waves.push((bank, role, rendered));
     }
     Ok(waves)
+}
+
+/// `render_roles`' sounds as dawsu! mixed them before mastering, not yet encoded: clamped, and an
+/// empty role one silent frame instead of the blank (owner Q11).
+pub fn mix_roles_unmastered(roles: Vec<RoleCues>, cancel: &dyn Fn() -> bool) -> Result<Vec<(SampleSet, Hitsound, Vec<f32>)>, String> {
+    let silent = || ScheduledSound {
+        at_ms: 0.0,
+        end_ms: None,
+        gain: 1.0,
+        clip: Arc::new(AudioClip { samples: vec![0.0; MIX_CHANNELS], channels: MIX_CHANNELS, sample_rate: MIX_SAMPLE_RATE }),
+        strip_id: 0,
+    };
+    roles.into_iter().map(|(bank, role, cues, _)| Ok((bank, role, mix(if cues.is_empty() { vec![silent()] } else { cues }, cancel)?))).collect()
 }
 
 /// Result of rendering one per-role merge: the object volume, kept role files with their original
