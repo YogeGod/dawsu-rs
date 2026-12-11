@@ -208,8 +208,8 @@ pub fn catalogue() -> CommandCatalog<Application> {
         areas::HS_HIT_EDITING,
         |app| {
             let at = app.position_ms();
-            if let Some(d) = app.document.as_mut() {
-                d.composer.paste(at);
+            if let Some(text) = app.document.as_mut().and_then(|d| crate::presentation::paste_status(d.composer.paste(at))) {
+                app.status = text;
             }
             Ok(())
         },
