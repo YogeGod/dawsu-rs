@@ -17,9 +17,10 @@ pub(crate) fn build_id() -> &'static str {
 mod tests {
     #[test]
     fn build_id_is_the_build_commit_or_unknown() {
-        match std::env::var("DAWSU_BUILD_COMMIT") {
-            Ok(commit) if !commit.trim().is_empty() => assert_eq!(super::build_id(), commit.trim()),
-            _ => assert_eq!(super::build_id(), "unknown"),
-        }
+        // Same rule as `apps/native/build.rs`: 1-64 ASCII letters, digits or `-`, else `unknown`.
+        let commit = std::env::var("DAWSU_BUILD_COMMIT").unwrap_or_default();
+        let commit = commit.trim();
+        let valid = !commit.is_empty() && commit.len() <= 64 && commit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+        assert_eq!(super::build_id(), if valid { commit } else { "unknown" });
     }
 }
