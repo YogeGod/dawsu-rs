@@ -140,6 +140,8 @@ pub struct FilterOutcome {
     pub groups: Vec<GroupSummary>,
     pub open_group: Option<String>,
     pub skipped: Vec<String>,
+    /// A BPM or stars filter is set but the index has no stats (no osu!.db: the folder scan stores 0).
+    pub needs_osu_db: bool,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -615,12 +617,15 @@ impl SongsIndex {
         };
         let open_cards: &[Card] = open.map_or(&[], |i| &buckets[i].1);
         let matches = open_cards.iter().take(limit).map(|card| self.card_entry(card)).collect();
+        let stats_filter = criteria.bpm.has_filter() || criteria.stars.has_filter() || opts.stars_min.is_some() || opts.stars_max.is_some();
+        let needs_osu_db = stats_filter && self.source_kind != crate::songs_index::SOURCE_OSU_DB;
         FilterOutcome {
             matches,
             matching: open_cards.len(),
             groups,
             open_group: if grouped { open.map(|i| buckets[i].0.title.clone()) } else { None },
             skipped: criteria.skipped,
+            needs_osu_db,
         }
     }
 
@@ -732,6 +737,20 @@ mod filter_tests {
 
     fn opts() -> SongsFilterOptions {
         SongsFilterOptions::default()
+    }
+
+    /// Finding 1: without osu!.db the folder scan stores BPM and stars as 0, so a BPM or stars
+    /// filter showed an empty list with no reason.
+    #[test]
+    fn bpm_and_stars_filters_say_they_need_osu_db_when_the_index_has_no_stats() {
+        let mut idx = fixture();
+        assert!(!run(&idx, "bpm>200", &opts()).needs_osu_db, "an osu!.db index has stats");
+        idx.source_kind = crate::songs_index::SOURCE_FOLDER_SCAN;
+        assert!(run(&idx, "bpm>200", &opts()).needs_osu_db);
+        assert!(run(&idx, "stars>5", &opts()).needs_osu_db);
+        assert!(run(&idx, "", &SongsFilterOptions { stars_min: Some(4.5), ..opts() }).needs_osu_db);
+        assert!(run(&idx, "", &SongsFilterOptions { stars_max: Some(6.0), ..opts() }).needs_osu_db);
+        assert!(!run(&idx, "camellia", &opts()).needs_osu_db, "a text search needs no stats");
     }
 
     #[test]
