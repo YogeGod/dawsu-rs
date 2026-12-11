@@ -295,6 +295,24 @@ fn closed_master_rows_are_not_checked() {
 }
 
 #[test]
+fn import_targets_are_the_flagged_children_of_the_open_master() {
+    let mut s = set("integrity-import-targets", &[("Hitsounds", HS), ("Hard", NO_CLAPS), ("Easy", SAME)]);
+    // [Normal] plays the master's sounds at 60 % instead of 100 %: volume only, badge ✓.
+    std::fs::write(s.folder.join("Artist - Song (m) [Normal].osu"), map("Normal", SAME).replace("0,500,4,1,0,100,1,0", "0,500,4,1,0,60,1,0")).unwrap();
+    trigger(&mut s.app);
+    settle(&mut s.app);
+    poll_until(&mut s.app, "the reports", |a| ["Hard", "Easy", "Normal"].iter().all(|v| has_report(a, v)));
+    let normal = report(&s.app, "Normal");
+    assert!(normal.is_clean() && normal.volume_only > 0, "{normal:?}");
+    assert_eq!(s.app.mapset_import_targets(), vec![row(&s.app, "Hard").path], "only the flagged child; the clean ones and the master stay out");
+    // The master closed: nothing is compared, so nothing is flagged (Q3 b).
+    s.app.request_open(row(&s.app, "Easy").path);
+    poll_until(&mut s.app, "the switch", |a| !a.busy);
+    settle(&mut s.app);
+    assert!(s.app.mapset_import_targets().is_empty());
+}
+
+#[test]
 fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
     let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS)]);
     assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
