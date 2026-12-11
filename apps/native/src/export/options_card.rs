@@ -74,7 +74,7 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
             ui.spacing_mut().item_spacing.y = 8.0;
 
             ui.horizontal(|ui| {
-                truncated_pill(ui, source_name, (inner - 180.0).max(120.0), p.selected, Stroke::NONE, p.text, source_name);
+                truncated_pill(ui, source_name, (inner - 260.0).max(120.0), p.selected, Stroke::NONE, p.text, source_name);
                 ui.label(RichText::new("Source").size(12.0).color(p.muted));
                 // The column sets no item gap, so keep "Source" and the counts apart here.
                 ui.add_space(6.0);
