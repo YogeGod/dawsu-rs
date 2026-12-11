@@ -5,8 +5,8 @@
 //! at 24 textures, a thumbnail click shows the picture bigger, and the panel keeps one height
 //! on every tab.
 
-use super::{CTRL, DEFAULT_SIZE, copy_fixture_map, open_copied_map, selection_count, total_hits};
 use super::test_helper::{build_helper_harness, click_at, open_panel, outbox_files, press, step_until_helper, type_text, wait_for_hello, with_helper};
+use super::{CTRL, DEFAULT_SIZE, copy_fixture_map, open_copied_map, selection_count, total_hits};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
     BoxShot, BoxTool, CHAT_TAB, FakeFrames, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MESSAGE_LABEL, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL,
@@ -373,9 +373,9 @@ fn helper_a_click_outside_the_bigger_picture_closes_it_and_never_reaches_the_tim
     // Control first: find a spot in the lanes where a click changes the map or the selection,
     // then undo that change. Spots where the picture or the panel will be are skipped.
     let picture_zone = egui::Rect::from_center_size(h.ctx.content_rect().center(), egui::vec2(420.0, 300.0));
-    let candidates = (1..12).flat_map(|i| [0.3, 0.4, 0.5].map(|x| (x, i))).map(|(x, i)| {
-        egui::pos2(timeline.left() + timeline.width() * x, timeline.top() + timeline.height() * i as f32 / 12.0)
-    });
+    let candidates = (1..12)
+        .flat_map(|i| [0.3, 0.4, 0.5].map(|x| (x, i)))
+        .map(|(x, i)| egui::pos2(timeline.left() + timeline.width() * x, timeline.top() + timeline.height() * i as f32 / 12.0));
     let mut spot = None;
     for at in candidates.filter(|at| !picture_zone.contains(*at)) {
         click_at(&mut h, at);
