@@ -7,6 +7,7 @@
 //! time mapping in `view` (P3-02b SCR-1b). The ruler, grid lines, playhead, cycle and follow are
 //! the editor's own (R-OVX-SHARED-RULER).
 
+pub(crate) mod integrity;
 pub(crate) mod listen;
 pub(crate) mod rows;
 pub(crate) mod ruler;
@@ -78,6 +79,8 @@ pub(crate) enum Ask {
         start: f64,
         end: f64,
     },
+    /// Picks the integrity master (`None`: the automatic pick again; P3-03 S6). Never the document.
+    Master(Option<PathBuf>),
 }
 
 /// The screen's state (native only, never in `Application`).
@@ -216,7 +219,10 @@ impl Native {
     /// and only the Space, Save, Open, Help and Group editing commands of the keymap run. Nothing else reaches the editor's keymap.
     pub(crate) fn overview_keys(&mut self, ctx: &egui::Context) -> Option<Ask> {
         let ov = self.app.mapset_overview();
-        let paths: Vec<PathBuf> = ov.rows.iter().map(|r| r.path.clone()).collect();
+        // In screen order: the pinned master pick first (P3-03 S6).
+        let pick = self.app.mapset_master();
+        let pinned = ov.rows.iter().filter(|r| Some(r.path.as_path()) == pick.path());
+        let paths: Vec<PathBuf> = pinned.chain(ov.rows.iter().filter(|r| Some(r.path.as_path()) != pick.path())).map(|r| r.path.clone()).collect();
         let step = ctx.input_mut(|i| {
             if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) {
                 -1
@@ -319,6 +325,7 @@ impl Native {
                     crate::toasts::show(crate::toasts::Input { tone: "warning", title: "Cycle".into(), body, ..Default::default() });
                 }
             }
+            Some(Ask::Master(path)) => self.app.set_mapset_master(path),
             None => {}
         }
     }
@@ -442,6 +449,7 @@ pub(crate) fn show(
             });
         },
     );
+    ask = integrity::findings_panel(ui, app, selected).or(ask);
     // Shift + wheel over the ruler and lanes scrolls the view sideways.
     let lanes = Rect::from_min_max(pos2(ui.max_rect().left() + HEADER_W, ui.cursor().top()), ui.max_rect().max);
     let lane_w = (ui.available_width() - HEADER_W).max(0.0);
@@ -478,18 +486,21 @@ pub(crate) fn show(
             ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
         }
     }
+    let stale = app.mapset_integrity_stale();
+    ask = integrity::master_line(ui, app, &ov.rows, stale).or(ask);
     ui.spacing_mut().item_spacing.y = 0.0;
     let ruler = ruler::show(ui, app, &mut st.view, &mut st.editor_view, &mut st.sections, duration);
     ask = ruler.ask.or(ask);
     actions.extend(ruler.actions);
     let rows_top = ui.cursor().top();
     let grid = ruler::grid_marks(app, &st.editor_view, lane_w);
-    let cx = RowCx { app, duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars, grid: &grid };
+    let cx = RowCx { app, duration, playhead, anchor: anchor.as_ref(), stars: &ov.stars, grid: &grid, stale };
     st.drawn_hits = 0;
     // The hitsound difficulty stays pinned under the ruler, in the top bar's color, and a thicker
     // divider closes the top bar under it (R-OVX-REGIONS).
-    // `order_rows` puts it first; a second hitsound-like row stays with the others.
-    let master = ov.rows.first().filter(|r| r.is_hs);
+    // The pinned row is the integrity master pick (P3-03 S6, M2); Ambiguous or None pins nothing.
+    let pick = app.mapset_master();
+    let master = ov.rows.iter().find(|r| Some(r.path.as_path()) == pick.path());
     if let Some(diff) = master {
         ask = diff_row(ui, &cx, st, &mut tex, diff, true).or(ask);
         ask = volume_lane::under_row(ui, app, &st.view, &mut st.vol, diff, duration).or(ask);
@@ -498,7 +509,7 @@ pub(crate) fn show(
     }
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = ROW_GAP;
-        for diff in ov.rows.iter().skip(usize::from(master.is_some())) {
+        for diff in ov.rows.iter().filter(|r| Some(r.path.as_path()) != pick.path()) {
             ask = diff_row(ui, &cx, st, &mut tex, diff, false).or(ask.take());
             ask = volume_lane::under_row(ui, app, &st.view, &mut st.vol, diff, duration).or(ask.take());
         }
@@ -538,6 +549,8 @@ struct RowCx<'a> {
     stars: &'a std::collections::HashMap<PathBuf, Option<f64>>,
     /// The editor's lane grid marks for this frame (x from the lane's left).
     grid: &'a [crate::grid::Mark],
+    /// The integrity results are being made again (P3-03 S6).
+    stale: bool,
 }
 
 /// One difficulty row: the header (star badge, name, hit count and mapper, the Master tag) and the
@@ -568,11 +581,17 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     );
     let text_right = rect.left() + HEADER_W - 8.0;
     let mut name_right = text_right;
+    let tag = Rect::from_min_size(pos2(text_right - integrity::BADGE.x, rect.top() + 6.0), integrity::BADGE);
+    let checked = cx.app.mapset_row_integrity(&diff.path);
     if is_master {
-        let tag = Rect::from_min_size(pos2(text_right - 48.0, rect.top() + 6.0), vec2(48.0, 16.0));
         painter.rect_filled(tag, 3.0, p.warning);
         painter.text(tag.center(), egui::Align2::CENTER_CENTER, MASTER, crate::theme::semibold(10.0), p.accent_ink);
         name_right = tag.left() - 4.0;
+    } else if let Some(badge) = integrity::show_badge(ui, tag, diff, &checked, cx.stale) {
+        name_right = tag.left() - 4.0;
+        if badge.clicked() {
+            st.selected = Some(diff.path.clone());
+        }
     }
     let clip = |right: f32| painter.with_clip_rect(Rect::from_min_max(rect.min, pos2(right, rect.bottom())).intersect(painter.clip_rect()));
     clip(name_right).text(pos2(badge.right() + 6.0, rect.top() + 14.0), egui::Align2::LEFT_CENTER, diff.version.clone(), crate::theme::semibold(12.0), p.text);
@@ -601,6 +620,7 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
                 lane_painter.add(egui::Shape::mesh(mesh));
             }
             st.drawn_hits += drawn;
+            integrity::paint_markers(&lane_painter, &mut tex.markers, cx.app, diff, &checked, (inside, &m), cx.stale);
         }
         status => {
             crate::grid::paint_lines(&painter, lane, cx.grid, lane.left(), &p);

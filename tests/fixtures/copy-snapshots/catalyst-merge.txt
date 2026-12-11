@@ -1,12 +1,1 @@
 matched,changed,kept_from_silent,merged,muted,fallback_applied: (2218, 811, 0, 0, 0, 0)
-problem SaveProblem { time: SongTime(204792.5), place: SliderNode { object: ObjectId(LineId(1983)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(204979.5), place: SliderNode { object: ObjectId(LineId(1984)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(215292.49999880797), place: SliderNode { object: ObjectId(LineId(2027)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(219401.87500143057), place: SliderNode { object: ObjectId(LineId(2045)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(220167.5000019074), place: SliderNode { object: ObjectId(LineId(2049)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(220542.5000019074), place: SliderNode { object: ObjectId(LineId(2051)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(221745.6249973179), place: SliderNode { object: ObjectId(LineId(2058)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(253573.74999642372), place: SliderNode { object: ObjectId(LineId(2249)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(253667.49999284744), place: SliderNode { object: ObjectId(LineId(2249)), node: 2 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(268542.5), place: SliderNode { object: ObjectId(LineId(2344)), node: 1 }, kind: LookupWindowTaken }
-problem SaveProblem { time: SongTime(268667.5), place: SliderNode { object: ObjectId(LineId(2344)), node: 3 }, kind: LookupWindowTaken }

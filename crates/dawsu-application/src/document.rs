@@ -299,7 +299,7 @@ pub(crate) fn compile_for_save(
     cancel: &dyn Fn() -> bool,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(OsuFile, Vec<SaveProblem>, BTreeSet<LineId>), String> {
-    compile_pass(file, hits, hs, owned, loose_hits_saved_in_project, cancel, progress).map(|pass| (pass.out, pass.problems, pass.owned))
+    super::compile_pass(file, hits, hs, owned, loose_hits_saved_in_project, cancel, progress).map(|pass| (pass.out, pass.problems, pass.owned))
 }
 /// One compile of Save: the patched difficulty, its problems, the HS circles it owns, and the HS
 /// group (by its file time) of each circle it made.
@@ -310,7 +310,7 @@ pub(crate) struct Pass {
     pub(crate) circles: std::collections::BTreeMap<LineId, i64>,
     pub(crate) removed_circles: BTreeSet<LineId>,
 }
-pub(crate) fn compile_pass(
+pub(crate) fn compile_once(
     file: &OsuFile,
     hits: &Hitsounds,
     hs: bool,
@@ -440,7 +440,7 @@ pub(crate) fn prepare_save(
     {
         return Err(gain_recovery_without_project(hits, pending));
     }
-    // Save adds the green lines a hit needs in HS mode too (Yoge 2026-11-28), as `compile_pass` does.
+    // Save adds the green lines a hit needs in HS mode too (Yoge 2026-11-28), as `compile_once` does.
     let placement = Placement::GreenLines;
     let mut mix_files = mixes::MixFiles::default();
     let mut final_mix_target: Option<Hitsounds> = None;
@@ -476,7 +476,7 @@ pub(crate) fn prepare_save(
                 diagnostics.extend(mixable.iter().map(|problem| OutputProblem::new(problem, path, path).with_message(&error)));
                 return Err(error);
             }
-            match compile(&pass.out, &target, placement, cancel, &mut |_, _| {}) {
+            match crate::tick_sounds::compile_mix(&pass.out, &target, placement, cancel) {
                 Compiled::Done { file, problems } if problems.is_empty() => {
                     final_mix_target = Some(target);
                     Ok(Ok(file))
@@ -500,9 +500,13 @@ pub(crate) fn prepare_save(
     }
     let (mut out, owned, effective, left_out, circles, removed_circles) =
         (rolled.out, rolled.owned, rolled.effective, rolled.left_out, rolled.circles, rolled.removed_circles);
+    // Drop earlier green lines at the exact same millisecond superseded by green lines this Save added.
+    let before_save = OsuFile::read(expected.clone()).file;
+    let dedup = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&before_save, &out);
+    out = dedup.file;
     // The green lines this Save adds to the difficulty on disk, before any redundant ones go.
     let green_lines = |f: &OsuFile| f.timing_points().iter().filter(|tp| !tp.uninherited()).count();
-    let added_greenlines = green_lines(&out).saturating_sub(green_lines(&OsuFile::read(expected.clone()).file));
+    let added_greenlines = green_lines(&out).saturating_sub(green_lines(&before_save));
     let cleaned_greenlines = if clean_redundant_greenlines {
         let cleanup = dawsu_hitsounding::cleanup::clean_up_green_lines(&out);
         out = cleanup.file;

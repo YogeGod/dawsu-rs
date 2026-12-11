@@ -154,6 +154,8 @@ pub(crate) struct State {
     marks: HashMap<PathBuf, ((u64, usize), RowMarks)>,
     /// How many times a row's marks were built, for the smoke tests.
     pub(crate) builds: usize,
+    /// The integrity marker times per row (P3-03 S6), keyed on its `integrity_rev`.
+    pub(crate) markers: super::integrity::MarkerCache,
     /// The overview revision and history version the row duration was taken at.
     seen: Option<(u64, Option<u64>)>,
     duration_ms: f64,
@@ -169,8 +171,10 @@ impl State {
         if self.folder != ov.folder {
             self.folder = ov.folder.clone();
             self.marks.clear();
+            self.markers.clear();
         }
         self.marks.retain(|path, _| ov.rows.iter().any(|r| &r.path == path));
+        self.markers.retain(|path| ov.rows.iter().any(|r| r.path == path));
     }
 
     /// The row's lane-sorted marks, built again only when its revision (or hit count) changes.

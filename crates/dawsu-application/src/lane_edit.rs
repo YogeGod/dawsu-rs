@@ -280,22 +280,26 @@ impl Application {
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
+        let mut undo_key = None;
         {
             let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
             doc.composer.undo();
-            if doc.composer.history.position() < before_pos
-                && is_reorder
-                && let Some((prev_order, _)) = doc.lane_order_history.get(&before_key).cloned()
-            {
-                let mut layout = doc.lane_layout.clone().unwrap_or_default();
-                set_orders(&mut layout, prev_order);
-                layout.normalise();
-                doc.lane_layout = Some(layout);
-                layout_changed = true;
+            if doc.composer.history.position() < before_pos {
+                undo_key = Some(before_key);
+                if is_reorder && let Some((prev_order, _)) = doc.lane_order_history.get(&before_key).cloned() {
+                    let mut layout = doc.lane_layout.clone().unwrap_or_default();
+                    set_orders(&mut layout, prev_order);
+                    layout.normalise();
+                    doc.lane_layout = Some(layout);
+                    layout_changed = true;
+                }
             }
+        }
+        if let Some(key) = undo_key {
+            self.apply_tick_override_undo(key);
         }
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);
@@ -310,6 +314,7 @@ impl Application {
         let slot = self.active_lane_slot();
         let colors_before = self.snapshot_colors_for_history();
         let mut layout_changed = false;
+        let mut redo_key = None;
         {
             let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
             let before_pos = doc.composer.history.position();
@@ -317,6 +322,7 @@ impl Application {
             let after_pos = doc.composer.history.position();
             if after_pos > before_pos {
                 let after_key = doc.composer.history.evicted().saturating_add(after_pos as u64);
+                redo_key = Some(after_key);
                 let is_reorder = after_pos > 0 && doc.composer.history.steps().get(after_pos - 1).copied().is_some_and(is_layout_step);
                 if is_reorder && let Some((_, next_order)) = doc.lane_order_history.get(&after_key).cloned() {
                     let mut layout = doc.lane_layout.clone().unwrap_or_default();
@@ -326,6 +332,9 @@ impl Application {
                     layout_changed = true;
                 }
             }
+        }
+        if let Some(key) = redo_key {
+            self.apply_tick_override_redo(key);
         }
         self.sync_colors_after_history_step(colors_before);
         self.restore_active_lane(slot);

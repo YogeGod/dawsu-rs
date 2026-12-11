@@ -1,6 +1,7 @@
 //! Working hits and lanes that can be reopened without compiling or writing the difficulty.
 
 use super::{Document, compile_snapshot};
+use crate::tick_sounds::{TickChange, tick_changes};
 use dawsu_editor::EditHistory;
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound, digest::sha256_hex, safe_write};
 use dawsu_hitsounding::{Hitsounds, MomentId};
@@ -127,6 +128,7 @@ struct WorkingSnapshot {
     row_order: Vec<SampleIdentity>,
     dirty: bool,
     hs_mode: bool,
+    ticks: Vec<TickChange>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -153,6 +155,9 @@ struct LastSave {
     // True when that Save removed redundant green lines after compiling.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     cleaned_greenlines: bool,
+    // Tick sounds changed since `original` was opened, which that Save wrote. Earlier copies have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ticks: Vec<TickChange>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -161,6 +166,9 @@ struct Working {
     row_order: Vec<Sample>,
     dirty: bool,
     hs_mode: bool,
+    // Tick sounds changed since the file was opened. Earlier copies have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    ticks: Vec<TickChange>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -322,6 +330,7 @@ impl Checkpoint {
             drawn: (drawn != hits).then(|| WorkingHits::capture(drawn)),
             mixed,
             cleaned_greenlines,
+            ticks: tick_changes(document),
         }));
         checkpoint
     }
@@ -385,6 +394,7 @@ impl WorkingSnapshot {
             row_order: document.composer.lanes.clone(),
             dirty: document.composer.dirty(),
             hs_mode: document.hs_mode,
+            ticks: tick_changes(document),
         }
     }
 
@@ -394,6 +404,7 @@ impl WorkingSnapshot {
             row_order: self.row_order.iter().cloned().map(Sample).collect(),
             dirty: self.dirty,
             hs_mode: self.hs_mode,
+            ticks: self.ticks.clone(),
         }
     }
 }
@@ -538,9 +549,11 @@ impl RecoveryCopy {
         let working = &self.checkpoint.working;
         let base = document.composer.hitsounds();
         let restored = working.hits.apply(base.clone(), cancel)?;
+        let (opened, saved_ticks) = (document.compile_base.clone(), self.checkpoint.last_save.as_ref().map_or(&[][..], |save| &save.ticks));
         let saved = if let Some(last_save) = &self.checkpoint.last_save {
             let reproduce_err = || -> Result<(), String> { Err("The recovery copy could not reproduce the last saved difficulty.".into()) };
             let hits = last_save.hits.apply(base.clone(), cancel)?;
+            crate::tick_sounds::replay(&mut document.compile_base, &last_save.ticks);
             let (mut file, problems) = compile_snapshot(document, &hits, last_save.hs_mode, loose_hits_saved_in_project, &|| cancel.load(Ordering::Relaxed))?;
             // Save places mixes on green lines in both modes.
             let placement = dawsu_hitsounding::Placement::GreenLines;
@@ -591,7 +604,7 @@ impl RecoveryCopy {
                 if applied_places.len() != problem_places.len() {
                     reproduce_err()?;
                 }
-                file = match dawsu_hitsounding::compile(&file, &target, placement, &|| cancel.load(Ordering::Relaxed), &mut |_, _| {}) {
+                file = match crate::tick_sounds::compile_mix(&file, &target, placement, &|| cancel.load(Ordering::Relaxed)) {
                     dawsu_hitsounding::Compiled::Done { file, problems } if problems.is_empty() => file,
                     dawsu_hitsounding::Compiled::Done { .. } => {
                         reproduce_err()?;
@@ -602,6 +615,7 @@ impl RecoveryCopy {
                     }
                 };
             }
+            file = dawsu_hitsounding::cleanup::remove_superseded_same_time_green_lines(&document.file, &file).file;
             if last_save.cleaned_greenlines {
                 file = dawsu_hitsounding::cleanup::clean_up_green_lines(&file).file;
             }
@@ -618,6 +632,7 @@ impl RecoveryCopy {
             document.written = base.clone();
             base.clone()
         };
+        crate::tick_sounds::restore(document, opened, saved_ticks, &working.ticks);
 
         if working.dirty {
             document.composer.history = EditHistory::new(saved);
@@ -868,12 +883,14 @@ mod tests {
                         })
                         .collect(),
                     cleaned_greenlines: save.cleaned_greenlines,
+                    ticks: save.ticks.clone(),
                 }),
                 working: Working {
                     hits: WorkingHits::capture(document.composer.hitsounds()),
                     row_order: document.composer.lanes.iter().cloned().map(Sample).collect(),
                     dirty: document.composer.dirty(),
                     hs_mode: document.hs_mode,
+                    ticks: tick_changes(document),
                 },
                 pending: pending_list(document),
             },

@@ -77,6 +77,8 @@ pub struct View {
     pub(crate) zero_rect_retried: bool,
     /// Zoom in/out steps (G/H, View menu, palette) still to apply, like the corner − / + buttons.
     pub(crate) zoom_steps: i32,
+    /// Per-window UI state for the collapsible `SliderSamples` drawer above `Song · objects`.
+    pub(crate) slider_lanes: crate::slider_lanes::SliderLanesState,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
 }
@@ -129,6 +131,7 @@ impl Default for View {
             cycle_drag: None,
             zero_rect_retried: false,
             zoom_steps: 0,
+            slider_lanes: Default::default(),
             cache: RenderCache::default(),
         }
     }
@@ -762,6 +765,23 @@ pub enum Action {
         object: usize,
         at: Pos2,
     },
+    /// Left-click on a circle, slider, or spinner in the Song objects bar to select it (`Shift` multi-select).
+    SelectSongObject {
+        object: usize,
+        shift: bool,
+    },
+    /// Expand or collapse the `SliderSamples` drawer above `Song · objects`.
+    ToggleSliderSamplesDrawer,
+    /// Toggle/cycle a slider's `sliderslide` bar (`Alt+Click` Draw / `Double-click` Select).
+    ToggleSliderSlideLane {
+        body_index: usize,
+        set: dawsu_foundation::SampleSet,
+    },
+    /// Toggle a slider's `sliderwhistle` bar (`Alt+Click` Draw / `Double-click` Select).
+    ToggleSliderWhistleLane {
+        body_index: usize,
+        set: dawsu_foundation::SampleSet,
+    },
     /// A Browser sample let go on a lane row (its scene row).
     DropSample {
         row: usize,
@@ -1026,15 +1046,16 @@ pub fn show(
     let volume_scope = volume_rows(lanes_data, app.active_lane());
     let mut actions = Vec::new();
     let guide_h = crate::timeline_guide::height(app, keys.is_some());
-    let song_top = rect.top() + RULER_H;
-    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, guide_h, OVERVIEW_H);
+    let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some());
+    let song_top = rect.top() + RULER_H + slider_drawer_h;
+    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H + slider_drawer_h, guide_h, OVERVIEW_H);
     let song_splitter_active =
         crate::timeline_ux::update_song_bar_splitter(ui, song_top, song_top + prev_song_h, rect.left(), rect.right(), view, &mut actions);
-    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, guide_h, OVERVIEW_H);
+    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H + slider_drawer_h, guide_h, OVERVIEW_H);
     // The overview row's right end holds the time-zoom strip (P2-02 S3).
     let overview =
         Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
-    let max_lower = (rect.height() - RULER_H - song_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
+    let max_lower = (rect.height() - RULER_H - slider_drawer_h - song_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
     let lower_h = if !app.preferences().show_controller {
         0.0
     } else if view.mixer {
@@ -1169,7 +1190,20 @@ pub fn show(
     }
     crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
-    let ruler_blocked = song_splitter_active || view.pressing || view.vol_handles.is_active() || view.volume_line.is_dragging() || roll_dragging;
+    let slider_drawer_rect = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + RULER_H), Pos2::new(main.right(), song_top));
+    let over_slider_drawer = !view.ruler_scrubbing
+        && slider_drawer_h > 0.5
+        && ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| slider_drawer_rect.contains(p));
+    let allow_song_click = !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy();
+    let song_obj_clicked =
+        keys.is_none() && crate::song_objects_ui::hit_test_song_object_click(ui, song_row, time_left, main.right(), view, song, allow_song_click, &mut actions);
+    let ruler_blocked = song_splitter_active
+        || over_slider_drawer
+        || song_obj_clicked
+        || view.pressing
+        || view.vol_handles.is_active()
+        || view.volume_line.is_dragging()
+        || roll_dragging;
     crate::cycle_ruler::update_cycle_band(ui, app, view, response.hovered(), ruler_blocked, time_left, main.right(), main.top(), &mut actions);
     crate::follow_ui::update_ruler_scrub(
         ui,
@@ -1479,6 +1513,7 @@ pub fn show(
     // Timeline bands themed from `theme::palette()`.
     let ruler_band = Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H));
     painter.rect_filled(ruler_band, 0.0, p.ruler);
+    crate::slider_lanes::show(ui, &painter, app, view, slider_drawer_rect, time_left, &mut actions);
     painter.rect_filled(song_row, 0.0, crate::timeline_ux::blend(p.canvas, p.teal, 0.08));
     // Rows across the timeline: active lane, striped canvas/alternate_row, folder group, border divider.
     if keys.is_none() {
@@ -1630,7 +1665,7 @@ pub fn show(
             time_left,
             view,
             song,
-            spans,
+            spans.clone(),
             object_y,
             diameter,
             !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy(),
@@ -1673,6 +1708,20 @@ pub fn show(
                 }
             }
         }
+        crate::song_objects_ui::paint_selected_song_objects(
+            &painter,
+            &objects_painter,
+            song_row,
+            lanes,
+            time_left,
+            main.right(),
+            view,
+            app,
+            song,
+            radii,
+            shown,
+            spans,
+        );
     }
 
     let reduced_motion = app.preferences().reduced_motion || ui.style().animation_time == 0.0;

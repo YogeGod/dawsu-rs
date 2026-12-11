@@ -79,11 +79,13 @@ mod sample_editor;
 pub mod schemes;
 mod shared_base;
 mod skin;
+mod slider_lanes;
 mod slider_popover;
 #[cfg(test)]
 mod smoke_tests;
 mod snap;
 mod song_cull;
+mod song_objects_ui;
 mod sound_sets;
 mod spectrum;
 mod start;
@@ -1000,6 +1002,8 @@ impl Native {
                 let copies = !self.app.is_busy()
                     && self.scene.as_ref().and_then(|s| s.selection.as_ref()).is_some_and(|s| s.count > 0)
                     && presses.iter().any(|chord| self.app.keymap().commands_for(chord.combination()).any(|id| matches!(id, "copy" | "cut")));
+                let timeline_w = (self.view.drop_geom.timeline.right() - self.view.drop_geom.time_left).max(200.0);
+                let presses = song_objects_ui::handle_song_object_keys(&mut self.app, &mut self.view, timeline_w, presses);
                 for chord in presses.into_iter().filter(|chord| coverage_step.is_none() || chord.key != dawsu_editor::keys::Key::N) {
                     self.app.key(chord);
                 }
@@ -1537,6 +1541,7 @@ impl Native {
             self.keys_mode,
         );
         slider_popover::show_popover(&ctx, &mut self.app, &mut self.slider_popover, showing_start || other_modal || self.palette.is_open());
+        slider_lanes::show_tick_popover(&ctx, &mut self.app, &mut self.view.slider_lanes, showing_start || other_modal || self.palette.is_open());
         folder_dnd::show_folder_menu(
             &ctx,
             &mut self.app,

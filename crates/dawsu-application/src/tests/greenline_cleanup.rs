@@ -211,4 +211,50 @@ mod greenline_cleanup_tests {
         assert_eq!(app.document().unwrap().composer.hitsounds().moments(), before_moments.as_slice());
         assert_eq!(app.document().unwrap().composer.hitsounds().lanes(), before_lanes.as_slice());
     }
+
+    #[test]
+    fn resaving_slider_node_volume_deduplicates_same_ms_greenlines_without_touching_other_lines() {
+        let scratch = Scratch::new("resave-dedup-same-ms");
+        let path = scratch.path("Artist - Song (Mapper) [Hard].osu");
+        let original = concat!(
+            "osu file format v14\n",
+            "[General]\n",
+            "Mode:0\n",
+            "SampleSet:Normal\n",
+            "[Metadata]\n",
+            "Version:Hard\n",
+            "[Difficulty]\n",
+            "SliderMultiplier:1.4\n",
+            "SliderTickRate:1\n",
+            "[TimingPoints]\n",
+            "0,500,4,1,0,60,1,0\n",
+            "500,-100,4,1,0,50,0,0\n",
+            "500,-100,4,1,0,60,0,0\n",
+            "[HitObjects]\n",
+            "100,100,1000,2,0,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        std::fs::write(&path, original).unwrap();
+        let backups = scratch.path("backups");
+
+        for target_vol in [80, 90, 75] {
+            let mut doc = Document::read(&path).unwrap();
+            doc.composer.apply("Set tail volume", |hits| {
+                let tail = dawsu_hitsounding::MomentId(
+                    hits.moments().iter().position(|m| matches!(m.place(), dawsu_hitsounding::Place::SliderNode { node: 1, .. })).unwrap(),
+                );
+                hits.set_volume(tail, target_vol);
+            });
+            let report = save_document(&doc, backups.clone()).unwrap();
+            assert_eq!(report.cleaned_greenlines, 0, "full cleanup is off");
+        }
+
+        let final_file = dawsu_osu_format::OsuFile::read(std::fs::read(&path).unwrap()).file;
+        let greens: Vec<(f64, i32)> =
+            final_file.timing_points().into_iter().filter(|t| !t.uninherited()).map(|t| (t.time(), t.volume().unwrap_or(0))).collect();
+        // Untouched 500 ms mapper pair stays untouched; tail timestamp has exactly 1 green line (75%).
+        assert_eq!(greens.len(), 3, "no stacked duplicate green lines at tail timestamp: {greens:?}");
+        assert_eq!(greens[0], (500.0, 50));
+        assert_eq!(greens[1], (500.0, 60));
+        assert_eq!(greens[2].1, 75);
+    }
 }

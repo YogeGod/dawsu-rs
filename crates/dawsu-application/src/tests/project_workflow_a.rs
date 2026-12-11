@@ -1968,7 +1968,7 @@ fn a_recovery_copy_after_a_save_with_a_mix_on_a_slider_node_restores() {
         let drawn = tail_hits(&app);
         save_through_summary(&mut app, scratch.path("backups"));
         assert!(app.document().unwrap().left_out.is_empty(), "hs {hs}");
-        assert!(app.status.contains("Added 2 green lines"), "hs {hs}: {}", app.status);
+        assert!(app.status.contains("Added 1 green line"), "hs {hs}: {}", app.status);
         app.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
         app.poll();
         let offer = app.write_recovery_copy().unwrap().unwrap();
@@ -2001,9 +2001,9 @@ fn hs_save_adds_the_green_line_a_skin_sound_needs_and_says_so() {
     assert!(app.output_problems().is_empty(), "nothing is listed as left out before the Save");
     save_through_summary(&mut app, scratch.path("backups"));
     assert!(app.output_problems().is_empty(), "{:?}", app.output_problems().into_iter().map(|p| p.message).collect::<Vec<_>>());
-    assert!(app.status.contains("Added 2 green lines so every hit plays as drawn."), "{}", app.status);
+    assert!(app.status.contains("Added 1 green line so every hit plays as drawn."), "{}", app.status);
     let text = String::from_utf8(std::fs::read(&map).unwrap()).unwrap();
-    assert!(text.contains("3000,-100,4,2,0,70,0,0\r\n3006,-100,4,2,2,70,0,0\r\n"), "{text}");
+    assert!(text.contains("3000,-100,4,2,0,70,0,0\r\n") && !text.contains("3006,"), "{text}");
     assert!(text.contains("256,192,3000,1,8,0:0:0:80:"), "{text}");
     let reopened = reopen(&app, &map);
     let circle = reopened.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms() == 3000.0).unwrap();

@@ -463,8 +463,8 @@ mod tests {
         assert_eq!(rolled.circles.len(), 1);
         let text = String::from_utf8(rolled.out.to_bytes()).unwrap();
         assert!(text.contains("256,192,3000,1,"), "{text}");
-        // The line gives index 0 just before the circle's lookup and gives index 2 back 6 ms later.
-        assert!(text.contains("3000,-100,4,2,0,70,0,0\r\n3006,-100,4,2,2,70,0,0\r\n"), "{text}");
+        // The line gives index 0 at the circle's timestamp; as the last object, no +6 ms restore is needed.
+        assert!(text.contains("3000,-100,4,2,0,70,0,0\r\n") && !text.contains("3006,"), "{text}");
     }
 
     #[test]

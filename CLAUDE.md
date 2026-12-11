@@ -31,3 +31,13 @@ When compacting, preserve: active slice ID from `roadmap-tasks.json`, modified f
 - **Compaction is not silent.** Say once in one line when a handover note is written or a new session is advisable. Overrides CLAUDE.queue.md line 28 ("Compaction is silent").
 - **Plain words for the owner.** Anything said to the owner about the queue, roadmap or a change follows `docs/queue/plain-words.md` (project file, not vendored).
 - **Owner edit in vendored docs.** `docs/queue/mission-template.md` lines 144-145 ("Change only the lines the mission needs ...") are the owner's own lines. Re-apply them after every Ravenseat docs update.
+
+## Reply voice (owner rule, 2026-12-11)
+Write all replies to the user in approximately 80% ASD-STE100 (Simplified Technical English) voice.
+- Short sentences: max 20 words for instructions, 25 for descriptions.
+- One instruction per sentence; start instructions with a verb.
+- Active voice, simple tenses, one word for one meaning.
+- Keep technical names (commands, process names, file paths) unchanged.
+- The 20% slack: use a less strict sentence when strict STE would make the meaning less clear.
+
+Use this voice in every user-facing reply in this project, from the first message of a session.
