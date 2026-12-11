@@ -48,7 +48,7 @@ pub(crate) fn wanted(selector: Option<&str>, name: &str) -> bool {
 
 /// `<workspace>/target/mockups`.
 pub(crate) fn gallery_dir() -> PathBuf {
-    dawsu_test_support::workspace_root().join("target").join("mockups")
+    dawsu_foundation::path::plain_os_path(&dawsu_test_support::workspace_root()).join("target").join("mockups")
 }
 
 /// Renders `mockup` into `out_dir/<name>.png` when `selector` asks for it; returns the PNG path,

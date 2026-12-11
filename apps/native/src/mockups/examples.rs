@@ -9,6 +9,7 @@ use crate::smoke_tests::{copy_synthetic_multi_diff, open_copied_map_to_overview,
 use crate::theme;
 use eframe::egui;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
 use std::time::Duration;
 
 const SIZE: egui::Vec2 = egui::vec2(1600.0, 900.0);
@@ -49,6 +50,9 @@ fn overview_integrity(h: &mut Harness<'static, Native>) {
     step_until(h, Duration::from_secs(20), |n| !n.app.mapset_overview_in_flight() && !n.app.mapset_integrity_stale());
     h.run_steps(3);
     assert_eq!(h.state().overview.screen, Screen::Overview);
+    // The real badges are on screen: a count on [Hard], a clean mark on [Insane].
+    assert!(h.query_by_label_contains("Integrity Hard: 4 differences from the master").is_some(), "the [Hard] count badge");
+    assert!(h.query_by_label("Integrity Insane: Matches the master").is_some(), "the [Insane] clean badge");
 }
 
 /// Draws `add` in a foreground area at `rect` (screen points), filled and outlined with the real
