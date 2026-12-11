@@ -23,6 +23,9 @@ pub(crate) struct TickOverrideUndoLog {
     /// `Application::opens` the entries belong to: a Save keeps them, opening a map drops them.
     opens: u64,
     entries: BTreeMap<u64, TickOverrideStep>,
+    /// Lanes a `BODY_STEP` history step added to the lane list, keyed like `entries`: Undo removes
+    /// them again and Redo puts them back, so a body sound change leaves no empty lane behind.
+    added_lanes: BTreeMap<u64, Vec<SampleIdentity>>,
 }
 
 /// One tick-sound change, kept as the sound before and after rather than whole files: Undo and Redo
@@ -39,9 +42,13 @@ impl TickOverrideUndoLog {
         if self.opens != opens {
             self.opens = opens;
             self.entries.clear();
+            self.added_lanes.clear();
         }
     }
 }
+
+/// History label of a slider body sound step (keys `TickOverrideUndoLog::added_lanes` entries).
+const BODY_STEP: &str = "Slider body sounds";
 
 /// Read-only snapshot of a single slider's body, whistle, and tick sound settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,7 +172,12 @@ impl Application {
             return Ok(());
         }
         let default_mode = doc.composer.default_hitsound_mode;
-        doc.composer.apply("Slider body sounds", |hits| {
+        self.tick_overrides.sync_doc(self.opens);
+        let old_evicted = doc.composer.history.evicted();
+        let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
+        self.tick_overrides.added_lanes.retain(|&step, _| step > old_evicted && step <= old_global);
+        let lanes_before = doc.composer.lanes.clone();
+        doc.composer.apply(BODY_STEP, |hits| {
             if let Some(set) = changed_set {
                 hits.set_body_set(index, set);
             }
@@ -201,6 +213,19 @@ impl Application {
         };
         for id in playable_lanes.into_iter().flatten() {
             let _ = self.ensure_slider_lane_clip(&id, true);
+        }
+        // The lanes this step added belong to it: Undo removes them (`put_tick_step`).
+        if let Some(doc) = self.document.as_ref() {
+            let history = &doc.composer.history;
+            let new_evicted = history.evicted();
+            let new_global = new_evicted.saturating_add(history.position() as u64);
+            let added: Vec<SampleIdentity> = doc.composer.lanes.iter().filter(|lane| !lanes_before.contains(lane)).cloned().collect();
+            if new_global != old_global {
+                self.tick_overrides.added_lanes.retain(|&step, _| step > new_evicted && step < new_global);
+            }
+            if !added.is_empty() && new_global != old_global {
+                self.tick_overrides.added_lanes.insert(new_global, added);
+            }
         }
         self.sync_audio();
         self.bump_view_revision();
@@ -479,15 +504,46 @@ impl Application {
     /// Whether history step `key` (`evicted + position`) is still a tick-override step: an entry
     /// left from a redo branch that another edit replaced never applies.
     fn is_tick_step(&self, key: u64) -> bool {
+        self.step_label_is(key, TICK_STEP)
+    }
+
+    fn step_label_is(&self, key: u64, label: &str) -> bool {
         self.document.as_ref().is_some_and(|d| {
             let history = &d.composer.history;
             let index = key.checked_sub(history.evicted()).and_then(|p| usize::try_from(p).ok()).and_then(|p| p.checked_sub(1));
-            index.and_then(|i| history.steps().get(i).copied()) == Some(TICK_STEP)
+            index.and_then(|i| history.steps().get(i).copied()) == Some(label)
         })
     }
 
     pub(crate) fn apply_tick_override_undo(&mut self, before_key: u64) {
         self.put_tick_step(before_key, |step| step.before);
+        self.put_added_lanes(before_key, false);
+    }
+
+    /// Removes (`show == false`) or puts back the lanes body sound step `key` added. A lane that
+    /// still has hits is never removed, and an entry left from a replaced redo branch never applies.
+    fn put_added_lanes(&mut self, key: u64, show: bool) {
+        self.tick_overrides.sync_doc(self.opens);
+        if !self.step_label_is(key, BODY_STEP) {
+            return;
+        }
+        let Some(lanes) = self.tick_overrides.added_lanes.get(&key).cloned() else { return };
+        let Some(doc) = self.document.as_mut() else { return };
+        let hits = doc.composer.history.document();
+        let mut changed = false;
+        for lane in lanes {
+            let in_list = doc.composer.lanes.contains(&lane);
+            if show && !in_list && hits.lane(&lane).is_some() {
+                doc.composer.lanes.push(lane);
+                changed = true;
+            } else if !show && in_list && hits.lane(&lane).is_none() {
+                doc.composer.lanes.retain(|l| *l != lane);
+                changed = true;
+            }
+        }
+        if changed {
+            self.bump_view_revision();
+        }
     }
 
     /// Re-applies the tick sound history step `key` names (`pick` chooses before or after) to the
@@ -521,6 +577,7 @@ impl Application {
 
     pub(crate) fn apply_tick_override_redo(&mut self, after_key: u64) {
         self.put_tick_step(after_key, |step| step.after);
+        self.put_added_lanes(after_key, true);
     }
 }
 
@@ -563,6 +620,32 @@ mod tests {
         let head = hits.moments().iter().find(|m| m.place() == Place::SliderNode { object, node: 0 }).expect("the slider has a head");
         assert_eq!(head.volume(), 5, "the head moves with the body and stops at 5");
         assert!(head.hits().all(|lane| head.hit_volume(lane) >= 5));
+    }
+
+    #[test]
+    fn undoing_a_slider_body_sound_change_removes_the_lane_it_added() {
+        let (_fixture, _path, mut app) = open_tick_map("slider-body-undo-lane", TICK_MAP);
+        let lanes_before = app.document().unwrap().composer.lanes.clone();
+        let set_before = app.slider_body_info(0).unwrap().set;
+
+        assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Soft).unwrap(), SampleSet::Drum);
+        let lanes_after = app.document().unwrap().composer.lanes.clone();
+        assert!(lanes_after.len() > lanes_before.len(), "the changed body sound adds its lane: {lanes_after:?}");
+
+        app.command("undo");
+        assert_eq!(app.slider_body_info(0).unwrap().set, set_before, "Undo puts the body sound back");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_before, "Undo removes the lane the body sound change added");
+
+        app.command("redo");
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Drum), "Redo changes the body sound again");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_after, "Redo shows the lane again");
+
+        // A History panel jump back removes it too.
+        let at = app.document().unwrap().composer.history.position();
+        app.go_to_history(at - 1);
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_before, "a History jump back removes the added lane");
+        app.go_to_history(at);
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_after, "a History jump forward shows it again");
     }
 
     #[test]
