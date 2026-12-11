@@ -3,11 +3,13 @@
 //! `layer_id_at(..) == Background` guards see them. Popups opened from the panel use
 //! `Order::Debug`: egui puts menus and combo boxes at `Order::Foreground`, under the panel.
 
+use super::bubble::{self, Bubble};
 use super::checklist_ui::{self, ChecklistView, Tab};
 use super::ideas_io::IdeaNews;
 use super::ideas_ui::{self, IdeasView};
 use super::mascot;
 use super::picker;
+use super::quips::{self, Event};
 use super::recorder::{Recorder, Stage};
 use super::recorder_ui::{self, RecAction};
 use super::tools::Tools;
@@ -41,7 +43,7 @@ pub(crate) fn more_area_id() -> egui::Id {
 
 /// True for the helper's own areas (the pointer tools leave clicks there alone).
 pub(crate) fn is_helper_area(id: egui::Id) -> bool {
-    [mascot_area_id(), panel_area_id(), more_area_id(), recorder_ui::record_area_id(), recorder_ui::collapsed_area_id()].contains(&id)
+    [mascot_area_id(), panel_area_id(), more_area_id(), bubble::area_id(), recorder_ui::record_area_id(), recorder_ui::collapsed_area_id()].contains(&id)
 }
 
 /// The panel's state. Lives in the plugin; only the egui thread touches it.
@@ -70,6 +72,11 @@ pub(crate) struct Panel {
     /// When the last bug was saved (egui time), for the cheer.
     pub(crate) cheer_from: Option<f64>,
     cheer_due: bool,
+    /// The mascot's speech bubble, if one is shown (`bubble.rs`, lines from `quips.rs`).
+    pub(crate) bubble: Option<Bubble>,
+    /// The event whose line shows on the next frame (the last event wins).
+    say_due: Option<Event>,
+    quips: quips::Picker,
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
     pub(crate) checklist: ChecklistView,
@@ -98,7 +105,12 @@ impl Panel {
             FromWorker::ChannelOff(text) => self.channel_off = Some(text),
             FromWorker::Checklist { list, ticks } => self.checklist.set(list, ticks),
             FromWorker::Idea(IdeaNews::Note(text)) => self.note(text),
-            FromWorker::Idea(news) => self.ideas.apply(news),
+            FromWorker::Idea(news) => {
+                if matches!(news, IdeaNews::Saved(Ok(_))) {
+                    self.say(Event::IdeaSaved);
+                }
+                self.ideas.apply(news);
+            }
             // `Helper::show` hands these to the pointer tools and the recorder before they get here.
             FromWorker::Highlight { .. } | FromWorker::RecordEnded { .. } | FromWorker::BugSaved { .. } => {}
         }
@@ -121,6 +133,31 @@ impl Panel {
     /// A bug was saved: the mascot cheers on the next frame.
     pub(crate) fn cheer(&mut self) {
         self.cheer_due = true;
+    }
+
+    /// `event` happened: the mascot says one of its lines on the next frame, replacing any bubble.
+    pub(crate) fn say(&mut self, event: Event) {
+        self.say_due = Some(event);
+    }
+
+    /// Puts the bubble away (a recording starts: nothing of the helper may be in its pictures).
+    pub(crate) fn hush(&mut self) {
+        self.bubble = None;
+        self.say_due = None;
+    }
+
+    /// Shows the due line, then draws the bubble until it expires or is clicked away.
+    fn show_bubble(&mut self, ctx: &egui::Context, mascot_rect: egui::Rect, now: f64) {
+        if let Some(event) = self.say_due.take() {
+            self.quips.stir(now.to_bits());
+            self.bubble = Some(Bubble::new(event, self.quips.pick(event), now));
+        }
+        if self.bubble.as_ref().is_some_and(|b| !b.shown(now) || bubble::show(ctx, b, mascot_rect, now)) {
+            self.bubble = None;
+        }
+        if let Some(wake) = self.bubble.as_ref().and_then(|b| b.wake(now)) {
+            ctx.request_repaint_after(wake);
+        }
     }
 
     /// True while the owner's last message waits for Claude's reply (helper notes do not count).
@@ -160,6 +197,7 @@ impl Panel {
         let now = ctx.input(|i| i.time);
         if std::mem::take(&mut self.reply_arrived) {
             self.bounce_from = Some(now);
+            self.say(Event::Reply);
         }
         if std::mem::take(&mut self.cheer_due) {
             self.cheer_from = Some(now);
@@ -179,6 +217,7 @@ impl Panel {
                 self.open = !self.open;
                 self.focus_draft = self.open;
                 self.touch.click_from = Some(now);
+                self.say(Event::MascotClicked);
             }
             // Ease toward the drag speed; after the drop it swings back to rest.
             self.drag_lean += (swing - self.drag_lean) * 0.25;
@@ -198,6 +237,7 @@ impl Panel {
         } else {
             self.more_open = false;
         }
+        self.show_bubble(ctx, mascot_rect, now);
         // The life motion uses every frame the app draws anyway (input, playback). The mascot asks
         // for frames of its own only while the owner is active or the helper is in use, so an idle
         // app with a closed helper stays idle.
@@ -265,6 +305,9 @@ impl Panel {
                     scroll.id_salt("dawsu-test-helper-review").show(ui, |ui| action = recorder_ui::show_review(ui, review, palette));
                 } else if self.tab == Tab::Checklist {
                     let changed = scroll.id_salt("dawsu-test-helper-checklist").show(ui, |ui| checklist_ui::show(ui, &mut self.checklist, palette)).inner;
+                    if let Some((_, true)) = changed {
+                        self.say(Event::Ticked);
+                    }
                     if let (Some((item, on)), Some(worker)) = (changed, worker) {
                         worker.send(ToWorker::Tick { item, on });
                     }

@@ -244,6 +244,74 @@ fn design_tokens_are_written_by_the_worker_not_the_egui_thread() {
     assert_eq!(tokens.default_palette.len(), 43);
 }
 
+fn at(time: f64, events: Vec<Event>) -> RawInput {
+    RawInput { time: Some(time), events, ..root_input() }
+}
+
+fn click(pos: egui::Pos2) -> Vec<Event> {
+    vec![
+        Event::PointerMoved(pos),
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+        Event::PointerButton { pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE },
+    ]
+}
+
+fn bubble_now(ctx: &egui::Context) -> Option<bubble::Bubble> {
+    ctx.plugin::<HelperPlugin>().lock().helper().panel.bubble.clone()
+}
+
+#[test]
+fn helper_bug_saved_shows_a_bubble_from_the_bug_group_until_it_expires() {
+    let scratch = Scratch::new("helper-bubble-bug");
+    let ctx = context_with_helper(scratch.path("test-helper"), false);
+    let _ = run(&ctx, at(10.0, vec![]));
+    assert_eq!(bubble_now(&ctx), None, "no bubble before anything happens");
+    ctx.plugin::<HelperPlugin>().lock().helper().take_news(worker::FromWorker::BugSaved { result: Ok(("B-1".into(), "C:/bugs/B-1".into())) });
+    let _ = run(&ctx, at(10.0, vec![]));
+    let shown = bubble_now(&ctx).expect("a saved bug shows a bubble");
+    assert_eq!(shown.event, quips::Event::BugSaved);
+    assert!(quips::Event::BugSaved.lines().contains(&shown.text), "{shown:?}");
+    // egui sizes a new area on its first pass; on the second it is on screen, beside the mascot.
+    let _ = run(&ctx, at(10.1, vec![]));
+    let rect = ctx.memory(|m| m.area_rect(bubble::area_id())).expect("the bubble is drawn");
+    let mascot = ctx.plugin::<HelperPlugin>().lock().helper().panel.mascot_rect(root_input().screen_rect.unwrap());
+    assert!(rect.right() < mascot.left(), "left of the mascot in its corner: {rect:?} {mascot:?}");
+    // After the cheer it asks for one wake at the fade, not for every frame.
+    let output = run(&ctx, at(12.0, vec![]));
+    let delay = output.viewport_output[&ViewportId::ROOT].repaint_delay.as_secs_f64();
+    assert!(delay <= shown.secs() - bubble::FADE_SECS - 2.0 + 1e-6, "the bubble wakes the app for its fade: {delay}");
+    let _ = run(&ctx, at(10.0 + shown.secs() + 0.01, vec![]));
+    assert_eq!(bubble_now(&ctx), None, "gone after its time");
+    ctx.on_exit();
+}
+
+#[test]
+fn helper_bubble_lines_follow_their_events_and_a_click_puts_it_away() {
+    let scratch = Scratch::new("helper-bubble-events");
+    let ctx = context_with_helper(scratch.path("test-helper"), false);
+    let _ = run(&ctx, at(1.0, vec![]));
+    ctx.plugin::<HelperPlugin>().lock().helper().panel.apply(worker::FromWorker::Idea(ideas_io::IdeaNews::Saved(Ok("I-1".into()))));
+    let _ = run(&ctx, at(1.0, vec![]));
+    assert_eq!(bubble_now(&ctx).map(|b| b.event), Some(quips::Event::IdeaSaved), "a saved idea speaks");
+    // A click on the mascot replaces the line (one bubble at a time).
+    let mascot = ctx.plugin::<HelperPlugin>().lock().helper().panel.mascot_rect(root_input().screen_rect.unwrap());
+    let _ = run(&ctx, at(1.5, click(mascot.center())));
+    let clicked = bubble_now(&ctx).expect("the click speaks");
+    assert_eq!(clicked.event, quips::Event::MascotClicked);
+    assert!(ctx.plugin::<HelperPlugin>().lock().helper().panel.open, "the click still opens the panel");
+    let _ = run(&ctx, at(1.6, vec![]));
+    let rect = ctx.memory(|m| m.area_rect(bubble::area_id())).expect("the bubble is drawn");
+    let _ = run(&ctx, at(1.7, click(rect.center())));
+    assert_eq!(bubble_now(&ctx), None, "a click on the bubble puts it away");
+    assert!(ctx.plugin::<HelperPlugin>().lock().helper().panel.open, "and changes nothing else");
+    // Starting a recording puts a due line away too.
+    ctx.plugin::<HelperPlugin>().lock().helper().panel.say(quips::Event::RecordBegun);
+    ctx.plugin::<HelperPlugin>().lock().helper().panel.hush();
+    let _ = run(&ctx, at(1.8, vec![]));
+    assert_eq!(bubble_now(&ctx), None);
+    ctx.on_exit();
+}
+
 #[test]
 fn a_full_outbox_shows_claude_is_not_reading() {
     let scratch = Scratch::new("helper-full-outbox");

@@ -89,6 +89,8 @@ fn helper_record_a_bug_collapses_the_panel_and_saves_the_box_and_the_map_path_on
     let (hits, selected) = (total_hits(h.state()), selection_count(h.state()));
     begin(&mut h);
     assert_eq!(log.lock().unwrap().warm_ups, 1, "one warm-up shot when the box tool opens");
+    let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.event));
+    assert_eq!(said, Some(helper::QuipEvent::RecordBegun), "the mascot says a line while the box is dragged");
     drag(&mut h, from, to);
     let box_points = egui::Rect::from_two_pos(from, to);
     assert_eq!(with_helper(&h, |p| p.tools.boxes), BoxTool::Done(box_points));
@@ -119,6 +121,7 @@ fn helper_record_a_bug_collapses_the_panel_and_saves_the_box_and_the_map_path_on
     let asked = log.lock().unwrap().passes.len();
     assert!((5..=7).contains(&asked), "about 1.5 s of pictures at 4 per second: {asked}");
     assert_eq!(with_helper(&h, |p| p.tools.boxes), BoxTool::Off, "Record used up the box");
+    assert!(with_helper(&h, |p| p.panel.bubble.is_none()), "Record put the speech bubble away");
     // A click on the collapsed mascot stops the recording.
     h.get_by_label(STOP_LABEL).click();
     step_until_helper(&mut h, WAIT, "the review", |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some()));

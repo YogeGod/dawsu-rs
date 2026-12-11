@@ -94,6 +94,9 @@ fn helper_pick_names_the_button_and_never_clicks_it() {
     assert_eq!(element.rect_points.min, [count.min.x, count.min.y]);
     assert_eq!(h.state().count, 1, "the pick did not click the button");
     assert!(!with_helper(&h, |p| p.tools.pick_armed), "one click, one pick");
+    h.run_steps(1);
+    let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.event));
+    assert_eq!(said, Some(helper::QuipEvent::Picked), "the mascot says a line about the pick");
     step_until_helper(&mut h, WAIT, "the pick is outlined", |p| p.tools.shown.is_some());
     assert!(h.query_by_label("Pointing at: Button \"Count\"").is_some());
     // The pick goes out as `element_picked` and with the next chat message.

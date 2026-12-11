@@ -19,6 +19,7 @@
 //! mutex, never locked from a plugin hook while drawing.
 
 mod box_tool;
+mod bubble;
 mod checklist_ui;
 mod clip;
 mod ideas_io;
@@ -26,6 +27,7 @@ mod ideas_ui;
 mod mascot;
 mod panel;
 mod picker;
+mod quips;
 mod recorder;
 mod recorder_ui;
 mod state;
@@ -94,24 +96,7 @@ impl Helper {
     fn show(&mut self, ctx: &egui::Context) {
         if let Some(worker) = self.worker.as_ref() {
             for news in worker.drain() {
-                match news {
-                    worker::FromWorker::Highlight { target, seconds } => self.tools.highlight(target, seconds),
-                    worker::FromWorker::RecordEnded { frames, reason } => {
-                        self.recorder.ended(frames, reason);
-                        self.panel.open = true;
-                    }
-                    worker::FromWorker::BugSaved { result: Ok((id, dir)) } => {
-                        self.recorder.saved();
-                        self.panel.cheer();
-                        self.panel.note(format!("Bug {id} saved in {dir}."));
-                    }
-                    // The recording stays for another try or Discard.
-                    worker::FromWorker::BugSaved { result: Err(e) } => {
-                        self.recorder.save_failed();
-                        self.panel.note(format!("The bug could not be saved: {e}"));
-                    }
-                    news => self.panel.apply(news),
-                }
+                self.take_news(news);
             }
         }
         self.recorder.sync(&mut self.tools.boxes);
@@ -129,6 +114,7 @@ impl Helper {
                 worker.send(worker::ToWorker::Picked(element.clone()));
             }
             self.last_pick = Some(element.clone());
+            self.panel.say(quips::Event::Picked);
             // On the "UI ideas" tab the pick goes with the next idea, else with the next message.
             if self.panel.tab == checklist_ui::Tab::Ideas {
                 self.panel.ideas.element = Some(element);
@@ -164,6 +150,29 @@ impl Helper {
         }
     }
 
+    /// Takes one piece of news from the worker.
+    fn take_news(&mut self, news: worker::FromWorker) {
+        match news {
+            worker::FromWorker::Highlight { target, seconds } => self.tools.highlight(target, seconds),
+            worker::FromWorker::RecordEnded { frames, reason } => {
+                self.recorder.ended(frames, reason);
+                self.panel.open = true;
+            }
+            worker::FromWorker::BugSaved { result: Ok((id, dir)) } => {
+                self.recorder.saved();
+                self.panel.cheer();
+                self.panel.say(quips::Event::BugSaved);
+                self.panel.note(format!("Bug {id} saved in {dir}."));
+            }
+            // The recording stays for another try or Discard.
+            worker::FromWorker::BugSaved { result: Err(e) } => {
+                self.recorder.save_failed();
+                self.panel.note(format!("The bug could not be saved: {e}"));
+            }
+            news => self.panel.apply(news),
+        }
+    }
+
     /// Does what the owner asked "Record a bug" to do.
     fn act(&mut self, ctx: &egui::Context, action: recorder_ui::RecAction) {
         use recorder_ui::RecAction;
@@ -172,7 +181,11 @@ impl Helper {
             RecAction::Begin => {
                 self.tools.pick_armed = false;
                 self.panel.ideas.cancel_box(&mut self.tools.boxes);
-                let _ = self.recorder.begin(ctx, &mut self.tools.boxes);
+                // The line shows now, while the box is dragged: during the recording itself the
+                // helper draws nothing but the collapsed mascot.
+                if self.recorder.begin(ctx, &mut self.tools.boxes).is_ok() {
+                    self.panel.say(quips::Event::RecordBegun);
+                }
             }
             RecAction::Cancel => self.recorder.cancel(&mut self.tools.boxes),
             RecAction::Redrag => self.tools.boxes.arm(),
@@ -182,6 +195,7 @@ impl Helper {
                 if let Ok(started) = self.recorder.start(screen, ppp, &mut self.tools.boxes) {
                     self.tools.shown = None;
                     self.panel.more_open = false;
+                    self.panel.hush();
                     worker.send(worker::ToWorker::RecordStart(clip::Clip::new(started.shots, started.counters, started.box_points)));
                 }
             }
@@ -314,6 +328,8 @@ pub(crate) use ideas_ui::{
 };
 #[cfg(test)]
 pub(crate) use panel::{CLEAR_LABEL, FORGET_LABEL, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, POINT_HINT, POINT_LABEL, more_area_id, panel_area_id};
+#[cfg(test)]
+pub(crate) use quips::Event as QuipEvent;
 #[cfg(test)]
 pub(crate) use recorder::fake::{FakeFrames, Log as FrameLog};
 #[cfg(test)]

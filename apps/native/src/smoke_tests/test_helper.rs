@@ -148,6 +148,8 @@ fn helper_reply_from_the_inbox_shows_in_the_chat_and_bounces_the_mascot() {
     assert!(lines.contains(&(Author::Claude, "Which screen is it on?".into(), false)), "{lines:?}");
     assert!(lines.contains(&(Author::Claude, "Answer from before the restart".into(), true)), "another session's reply is marked earlier: {lines:?}");
     assert!(with_helper(&h, |p| p.panel.bounce_from.is_some()), "a reply bounces the mascot");
+    let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.text));
+    assert!(said.is_some_and(|text| helper::QuipEvent::Reply.lines().contains(&text)), "a reply makes the mascot say a reply line: {said:?}");
     open_panel(&mut h);
     assert!(h.query_by_label("Which screen is it on?").is_some());
     assert!(h.query_by_label("Claude (earlier reply)").is_some());
@@ -164,6 +166,9 @@ fn helper_closed_and_idle_schedules_no_repaint_faster_than_the_app() {
     Sender::new(HelperDirs::new(&root).inbox(), None).send(&Envelope::new(&session, Message::Reply { text: "hi".into() })).unwrap();
     step_until_helper(&mut h, Duration::from_secs(3), "reply", |p| !p.panel.lines.is_empty());
     assert!(with_helper(&h, |p| p.panel.bounce_from.is_some()), "the reply bounced the mascot");
+    // The reply's speech bubble stays up for the whole calm check below: it may wake the app
+    // once for its fade, never every frame.
+    assert!(with_helper(&h, |p| p.panel.bubble.is_some()), "the reply shows a speech bubble");
     // egui time moves 1/60 s per harness step: 70 steps end the 1 s bounce.
     h.run_steps(70);
     // The two apps' own start-up work ends at different times under load, so wait for three calm

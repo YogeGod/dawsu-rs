@@ -46,8 +46,8 @@ pub(crate) const MAX_SWING: f32 = 0.3;
 const FRAME_SECS: f64 = 1.0 / 30.0;
 /// How long after the owner's last input (mouse, keys) the mascot keeps asking for its own frames.
 pub(crate) const AWAKE_SECS: f64 = 1.0;
-/// osu! pink, for the thinking dots.
-const PINK: Color32 = Color32::from_rgb(255, 102, 170);
+/// osu! pink, for the thinking dots and the speech bubble's border.
+pub(crate) const PINK: Color32 = Color32::from_rgb(255, 102, 170);
 
 /// Which picture the mascot shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
