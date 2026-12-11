@@ -689,8 +689,7 @@ mod tests {
             assert!(harness.state().app.is_playing(), "Space plays");
             assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button again");
             assert_eq!(harness.ctx.memory(|m| m.focused()), Some(button), "the same button keeps its focus, so the Tab order stays");
-            harness.event(space(true, true));
-            harness.step();
+            // One repeat: if it toggled, play would stop.
             harness.event(space(true, true));
             harness.step();
             harness.event(space(false, false));
