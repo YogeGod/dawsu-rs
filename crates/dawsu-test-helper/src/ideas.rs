@@ -2,6 +2,8 @@
 //! they are checked against one allowlist and then resolved under the helper's own `ideas\`
 //! folder with a containment check, so no message can point at another file.
 
+pub mod store;
+
 use dawsu_foundation::safe_write;
 use std::fmt;
 use std::io::ErrorKind;
@@ -26,6 +28,12 @@ pub enum IdeaError {
     /// The folder resolves outside `ideas\` (a link).
     Outside(PathBuf),
     Io(String),
+    /// An idea needs some text (S6).
+    Empty,
+    /// The status `from` does not take `event` (for example a second queue request, S6).
+    Refused { from: &'static str, event: &'static str },
+    /// A picture could not be read (S6 thumbnails).
+    Image(String),
 }
 
 impl fmt::Display for IdeaError {
@@ -35,6 +43,9 @@ impl fmt::Display for IdeaError {
             IdeaError::Missing(p) => write!(f, "no idea folder {}", dawsu_foundation::display_path(p)),
             IdeaError::Outside(p) => write!(f, "{} is outside the ideas folder", dawsu_foundation::display_path(p)),
             IdeaError::Io(e) => f.write_str(e),
+            IdeaError::Empty => f.write_str("write the idea first"),
+            IdeaError::Refused { from, event } => write!(f, "an idea that is \"{from}\" takes no {event}"),
+            IdeaError::Image(e) => write!(f, "the picture could not be read: {e}"),
         }
     }
 }

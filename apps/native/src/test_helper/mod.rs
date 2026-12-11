@@ -2,8 +2,8 @@
 //! `test-helper` feature. The channel, protocol and CLI live in `dawsu-test-helper`; this
 //! module holds the in-app parts: the `HelperPlugin` (window title, worker lifetime, input and
 //! output hooks), the mascot and chat panel, the worker thread, and the pointer tools ("Point at
-//! it", the box tool, Claude's highlights), "Record a bug" (S4) and the "What to test" tab (S5).
-//! A later slice adds the ideas tab.
+//! it", the box tool, Claude's highlights), "Record a bug" (S4), the "What to test" tab (S5) and
+//! the "UI ideas" tab (S6).
 //!
 //! The helper works in the main window only: every entry point returns early unless the pass
 //! belongs to `ViewportId::ROOT` (Map Preview opens its own viewport, and plugin hooks run there).
@@ -21,6 +21,8 @@
 mod box_tool;
 mod checklist_ui;
 mod clip;
+mod ideas_io;
+mod ideas_ui;
 mod mascot;
 mod panel;
 mod picker;
@@ -112,6 +114,7 @@ impl Helper {
             }
         }
         self.recorder.sync(&mut self.tools.boxes);
+        self.panel.ideas.sync(&mut self.tools.boxes);
         if !self.panel.open && matches!(self.recorder.stage, recorder::Stage::Off) {
             // A refusal is said once; closing the panel puts it away.
             self.recorder.message = None;
@@ -125,12 +128,21 @@ impl Helper {
                 worker.send(worker::ToWorker::Picked(element.clone()));
             }
             self.last_pick = Some(element.clone());
-            self.panel.attach(element);
+            // On the "UI ideas" tab the pick goes with the next idea, else with the next message.
+            if self.panel.tab == checklist_ui::Tab::Ideas {
+                self.panel.ideas.element = Some(element);
+            } else {
+                self.panel.attach(element);
+            }
         }
         let palette = crate::theme::palette();
         let action = if self.recorder.is_recording() {
             // Collapsed: no panel, no box tool, no highlight in the pictures.
             recorder_ui::show_recording(ctx, &self.recorder, &palette)
+        } else if self.panel.ideas.shot_due() {
+            // An idea's box picture: this pass draws no part of the helper (S6).
+            self.panel.ideas.take_shot(ctx, &mut self.recorder);
+            None
         } else {
             self.tools.paint(ctx, palette.focus);
             let action = self.panel.show(ctx, self.worker.as_ref(), &mut self.tools, &mut self.recorder);
@@ -139,6 +151,7 @@ impl Helper {
         if let Some(action) = action {
             self.act(ctx, action);
         }
+        self.panel.ideas.poll_shot(ctx, self.worker.as_ref());
         let (finished, wake) = self.recorder.step(ctx, ctx.input(|i| i.time));
         if let (Some(finished), Some(worker)) = (finished, self.worker.as_ref()) {
             worker.send(worker::ToWorker::RecordFinish { asked: finished.asked, stopped: finished.stopped });
@@ -157,6 +170,7 @@ impl Helper {
             RecAction::Begin if matches!(self.recorder.stage, recorder::Stage::Boxing) => self.recorder.cancel(&mut self.tools.boxes),
             RecAction::Begin => {
                 self.tools.pick_armed = false;
+                self.panel.ideas.cancel_box(&mut self.tools.boxes);
                 let _ = self.recorder.begin(ctx, &mut self.tools.boxes);
             }
             RecAction::Cancel => self.recorder.cancel(&mut self.tools.boxes),
@@ -287,6 +301,11 @@ impl Drop for HelperPlugin {
 pub(crate) use box_tool::BoxTool;
 #[cfg(test)]
 pub(crate) use checklist_ui::{CHAT_TAB, CHECKLIST_TAB, EARLIER, NO_LIST, Tab};
+#[cfg(test)]
+pub(crate) use ideas_ui::{
+    BoxShot, IDEA_BOX_LABEL, IDEA_TEXT_LABEL, IDEAS_TAB, MOCKUP_LABEL, NO_IDEAS, QUEUE_CONFIRM, QUEUE_LABEL,
+    QUEUE_NO_LABEL, QUEUE_YES_LABEL, SAVE_IDEA_LABEL, THUMB_CACHE_CAP,
+};
 #[cfg(test)]
 pub(crate) use panel::{CLEAR_LABEL, FORGET_LABEL, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, POINT_HINT, POINT_LABEL, more_area_id, panel_area_id};
 #[cfg(test)]

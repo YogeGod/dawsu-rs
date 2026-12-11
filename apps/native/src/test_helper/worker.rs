@@ -25,6 +25,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use super::clip::{self, Clip};
+use super::ideas_io::{self, IdeaCmd, IdeaNews};
 use dawsu_test_helper::bug::AppState;
 use dawsu_test_helper::recording::EndReason;
 
@@ -86,6 +87,8 @@ pub(crate) enum ToWorker {
         item: Item,
         on: bool,
     },
+    /// The "UI ideas" tab (S6, `ideas_io.rs`).
+    Idea(IdeaCmd),
     Stop,
 }
 
@@ -108,6 +111,8 @@ pub(crate) enum FromWorker {
     BugSaved { result: Result<(String, String), String> },
     /// `checklist.json` (none yet, or why it could not be read) and the saved ticks (S5).
     Checklist { list: Result<Option<Checklist>, String>, ticks: Ticks },
+    /// News for the "UI ideas" tab (S6).
+    Idea(IdeaNews),
 }
 
 /// The panel's side of the worker. `Send + Sync`, as `egui::Plugin` needs.
@@ -224,6 +229,7 @@ impl Worker {
             Message::Hello { version: env!("CARGO_PKG_VERSION").into(), build: super::build_id().into(), data_dir: dawsu_foundation::display_path(&self.root) };
         let mut notice = None;
         self.send(&outbox, &session, hello, &mut notice);
+        self.idea(IdeaCmd::List, &outbox, &session, &mut notice);
         let mut next_poll = Instant::now();
         let mut clip: Option<Clip> = None;
         while !self.stopped() {
@@ -282,6 +288,10 @@ impl Worker {
                     }
                     continue;
                 }
+                Ok(ToWorker::Idea(cmd)) => {
+                    self.idea(cmd, &outbox, &session, &mut notice);
+                    continue;
+                }
                 Ok(ToWorker::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -304,6 +314,14 @@ impl Worker {
         let ticks = Ticks::load(&dirs.ticks());
         self.tell(FromWorker::Checklist { list: Checklist::load(&dirs.checklist()), ticks: ticks.clone() });
         ticks
+    }
+
+    /// Does one "UI ideas" command and tells the panel what came of it (S6).
+    fn idea(&self, cmd: IdeaCmd, outbox: &Sender, session: &str, notice: &mut Option<String>) {
+        let ideas = HelperDirs::new(&self.root).ideas();
+        for news in ideas_io::handle(&ideas, cmd, &mut |message| self.send(outbox, session, message, notice)) {
+            self.tell(FromWorker::Idea(news));
+        }
     }
 
     /// Writes the bug folder (`bugs\<utc-ms>\`), tells Claude (`bug_saved`) and the panel.
@@ -363,11 +381,16 @@ impl Worker {
             }
         };
         let mut reload = false;
+        let ideas = HelperDirs::new(&self.root).ideas();
         for received in &report.messages {
             let this_session = received.envelope.session == session;
-            // `mockup_ready` and `queued` (S6) are handled by a later slice; until then they are
-            // read and set aside.
             match &received.envelope.message {
+                // From any app session: the idea's status is on disk (S6).
+                message @ (Message::MockupReady { .. } | Message::Queued { .. }) => {
+                    for news in ideas_io::inbound(&ideas, message) {
+                        self.tell(FromWorker::Idea(news));
+                    }
+                }
                 Message::Reply { text } => {
                     let line = ChatLine { author: Author::Claude, text: text.clone(), earlier: !this_session };
                     history.push(line.clone());

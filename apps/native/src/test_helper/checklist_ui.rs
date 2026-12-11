@@ -17,6 +17,8 @@ pub(crate) enum Tab {
     #[default]
     Chat,
     Checklist,
+    /// "UI ideas" (S6, `ideas_ui.rs`).
+    Ideas,
 }
 
 /// The list and ticks as the worker last read them.
@@ -41,7 +43,7 @@ impl ChecklistView {
 /// The tab row. Always one line, so nothing under it moves.
 pub(crate) fn tabs(ui: &mut egui::Ui, tab: &mut Tab) {
     ui.horizontal(|ui| {
-        for (this, label) in [(Tab::Chat, CHAT_TAB), (Tab::Checklist, CHECKLIST_TAB)] {
+        for (this, label) in [(Tab::Chat, CHAT_TAB), (Tab::Checklist, CHECKLIST_TAB), (Tab::Ideas, super::ideas_ui::IDEAS_TAB)] {
             if ui.selectable_label(*tab == this, label).clicked() {
                 *tab = this;
             }
