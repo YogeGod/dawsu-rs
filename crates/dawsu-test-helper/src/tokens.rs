@@ -178,9 +178,8 @@ pub fn tokens_css(tokens: &DesignTokens, fonts: &[(&str, &[u8])]) -> Result<Stri
     var("modal-backdrop", &tokens.modal.backdrop.css);
     var("modal-header-height", &format!("{}px", number(tokens.modal.header_height)));
     var("pixels-per-point", &number(tokens.pixels_per_point));
-    let family = |role: &str, generic: &str| {
-        tokens.fonts.iter().find(|f| f.role == role).map_or_else(|| generic.to_owned(), |f| format!("\"{}\", {generic}", f.family))
-    };
+    let family =
+        |role: &str, generic: &str| tokens.fonts.iter().find(|f| f.role == role).map_or_else(|| generic.to_owned(), |f| format!("\"{}\", {generic}", f.family));
     var("font-ui", &family("proportional", "sans-serif"));
     var("font-mono", &family("monospace", "monospace"));
     Ok(format!(

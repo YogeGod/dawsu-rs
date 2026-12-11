@@ -31,7 +31,10 @@ pub enum IdeaError {
     /// An idea needs some text (S6).
     Empty,
     /// The status `from` does not take `event` (for example a second queue request, S6).
-    Refused { from: &'static str, event: &'static str },
+    Refused {
+        from: &'static str,
+        event: &'static str,
+    },
     /// A picture could not be read (S6 thumbnails).
     Image(String),
 }

@@ -51,7 +51,10 @@ pub(crate) enum IdeaNews {
     Saved(Result<String, String>),
     Context(Result<ContextPicture, String>),
     /// A decoded thumbnail; `None`: it could not be read (it is not asked for again).
-    Thumb { key: String, image: Option<Arc<ColorImage>> },
+    Thumb {
+        key: String,
+        image: Option<Arc<ColorImage>>,
+    },
     /// One line for the chat (not saved).
     Note(String),
 }
@@ -72,7 +75,8 @@ pub(crate) fn handle(ideas: &Path, cmd: IdeaCmd, send: &mut dyn FnMut(Message) -
         IdeaCmd::AskMockup(id) => ask(ideas, &id, Event::AskMockup, send),
         IdeaCmd::AskQueue(id) => ask(ideas, &id, Event::AskQueue, send),
         IdeaCmd::Thumb { key, path } => {
-            let image = store::thumbnail(&path, THUMB_SIZE).ok().map(|([w, h], rgba)| Arc::new(ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)));
+            let image =
+                store::thumbnail(&path, THUMB_SIZE).ok().map(|([w, h], rgba)| Arc::new(ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba)));
             vec![IdeaNews::Thumb { key, image }]
         }
     }
@@ -190,7 +194,11 @@ mod tests {
     #[test]
     fn the_box_picture_is_cropped_to_the_box_in_pixels() {
         let image = Arc::new(ColorImage::filled([400, 300], Color32::from_rgb(1, 2, 3)));
-        let news = handle(Path::new("unused"), IdeaCmd::Shot { image, pixels_per_point: 1.25, box_points: WireRect { min: [8.0, 8.0], max: [48.0, 32.0] } }, &mut |_| true);
+        let news = handle(
+            Path::new("unused"),
+            IdeaCmd::Shot { image, pixels_per_point: 1.25, box_points: WireRect { min: [8.0, 8.0], max: [48.0, 32.0] } },
+            &mut |_| true,
+        );
         let IdeaNews::Context(Ok(picture)) = &news[0] else { panic!("{news:?}") };
         assert_eq!(picture.size, [50, 30]);
         let decoded = image::load_from_memory(&picture.png).unwrap();

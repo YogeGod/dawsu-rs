@@ -250,7 +250,15 @@ impl ThumbCache {
 }
 
 /// Draws the tab inside the panel's fixed-height scroll area.
-pub(crate) fn show(ui: &mut egui::Ui, view: &mut IdeasView, worker: Option<&WorkerHandle>, tools: &mut Tools, rec: &mut Recorder, channel_on: bool, palette: &Palette) {
+pub(crate) fn show(
+    ui: &mut egui::Ui,
+    view: &mut IdeasView,
+    worker: Option<&WorkerHandle>,
+    tools: &mut Tools,
+    rec: &mut Recorder,
+    channel_on: bool,
+    palette: &Palette,
+) {
     for (key, image) in std::mem::take(&mut view.arrived) {
         view.thumbs.insert(ui.ctx(), key, image);
     }
@@ -279,9 +287,8 @@ pub(crate) fn show(ui: &mut egui::Ui, view: &mut IdeasView, worker: Option<&Work
 }
 
 fn editor(ui: &mut egui::Ui, view: &mut IdeasView, worker: Option<&WorkerHandle>, tools: &mut Tools, rec: &mut Recorder, channel_on: bool, palette: &Palette) {
-    let edit = ui.add(
-        egui::TextEdit::multiline(&mut view.draft).desired_rows(2).desired_width(f32::INFINITY).hint_text("What should look or work differently?"),
-    );
+    let edit =
+        ui.add(egui::TextEdit::multiline(&mut view.draft).desired_rows(2).desired_width(f32::INFINITY).hint_text("What should look or work differently?"));
     ui.ctx().accesskit_node_builder(edit.id, |b| b.set_label(IDEA_TEXT_LABEL));
     ui.horizontal(|ui| {
         let boxing = matches!(view.shot, BoxShot::Boxing);

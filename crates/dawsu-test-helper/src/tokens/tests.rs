@@ -53,9 +53,7 @@ fn fonts() -> Vec<(&'static str, &'static [u8])> {
 
 #[test]
 fn base64_matches_the_rfc_4648_vectors() {
-    for (input, expected) in
-        [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")]
-    {
+    for (input, expected) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("foob", "Zm9vYg=="), ("fooba", "Zm9vYmE="), ("foobar", "Zm9vYmFy")] {
         assert_eq!(base64(input.as_bytes()), expected, "{input:?}");
     }
     assert_eq!(base64(&[0xfb, 0xff, 0xfe]), "+//+", "the two last alphabet letters");

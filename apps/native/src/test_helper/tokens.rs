@@ -7,7 +7,9 @@
 //! palette field stops the build until it is added here. Alpha is kept.
 
 use crate::theme::{self, Palette};
-use dawsu_test_helper::tokens::{Colour, DesignTokens, FontToken, ModalTokens, Radii, Spacing, Stroke, TOKENS_FILE, TOKENS_VERSION, TextStyleToken, WidgetState};
+use dawsu_test_helper::tokens::{
+    Colour, DesignTokens, FontToken, ModalTokens, Radii, Spacing, Stroke, TOKENS_FILE, TOKENS_VERSION, TextStyleToken, WidgetState,
+};
 use eframe::egui::{self, Color32};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -175,7 +177,8 @@ pub(crate) fn design_tokens(ctx: &egui::Context, live: &Palette) -> DesignTokens
     .map(|(name, c)| (name.to_owned(), colour(c)))
     .collect();
     let style = ctx.global_style();
-    let text_styles = style.text_styles.iter().map(|(s, font)| (style_name(s), TextStyleToken { size: font.size, family: family_name(&font.family) })).collect();
+    let text_styles =
+        style.text_styles.iter().map(|(s, font)| (style_name(s), TextStyleToken { size: font.size, family: family_name(&font.family) })).collect();
     let spacing = Spacing { item_spacing: style.spacing.item_spacing.into(), button_padding: style.spacing.button_padding.into() };
     let modal = crate::chrome::ModalSpec::new("", "", 0.0);
     // The backdrop colour of `chrome.rs` (`backdrop_color(Color32::from_rgba_unmultiplied(6, 8, 13, ..))`).

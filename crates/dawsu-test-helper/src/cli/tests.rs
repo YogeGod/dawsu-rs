@@ -203,10 +203,7 @@ fn mockup_ready_checks_the_files_and_refuses_a_network_url() {
     let r = cli(&dirs, &["mockup-ready", "--session", "s1", IDEA], "");
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
     let got: Vec<Message> = app_receives(&dirs).into_iter().map(|e| e.message).collect();
-    assert_eq!(
-        got,
-        vec![Message::MockupReady { idea_id: IDEA.into(), html_only: true }, Message::MockupReady { idea_id: IDEA.into(), html_only: false }]
-    );
+    assert_eq!(got, vec![Message::MockupReady { idea_id: IDEA.into(), html_only: true }, Message::MockupReady { idea_id: IDEA.into(), html_only: false }]);
 
     std::fs::write(dir.join("mockup.html"), "<link href=\"https://fonts.example/x.css\">").unwrap();
     let r = cli(&dirs, &["mockup-ready", "--session", "s1", IDEA], "");
