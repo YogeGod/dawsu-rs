@@ -120,7 +120,9 @@ pub fn apply_default_insert(
                 .moment(id)
                 .hits()
                 .filter_map(|h| match *h {
-                    SampleIdentity::Standard { set: s, sound: Sound::Hit(r @ (Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap)), .. } if s != set && skin(hits, h) => {
+                    SampleIdentity::Standard { set: s, sound: Sound::Hit(r @ (Hitsound::Whistle | Hitsound::Finish | Hitsound::Clap)), .. }
+                        if s != set && skin(hits, h) =>
+                    {
                         Some((h.clone(), r))
                     }
                     _ => None,

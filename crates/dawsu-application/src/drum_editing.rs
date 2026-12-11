@@ -448,10 +448,9 @@ impl ToolTarget for DrumRowTarget<'_> {
                 let preferred = (applied_rows == 0).then_some(&k.lane);
                 let lane = choose_member_lane(h, self.file, dest_ms, dest_members, preferred);
                 let moment = nearest_moment(h, dest_ms, 5.0).unwrap_or_else(|| h.add_moment(SongTime::from_ms(dest_ms), v));
-                let vol = if default_mode { dawsu_editor_composer::default_mode::insert_volume_for(h, Some(moment), v) } else { v };
-                if let Some(placed) = dawsu_editor_composer::default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    new.push(HitKey { moment: moment.0, lane: placed });
-                }
+                // put_back keeps a hit on a lane outside the default skin (index 2+, a map file).
+                let placed = dawsu_editor_composer::default_mode::put_back(h, &[(moment, lane, v, color)], default_mode);
+                new.extend(placed.into_iter().flatten().map(|lane| HitKey { moment: moment.0, lane }));
             }
             Ok::<_, Infallible>(())
         });
@@ -857,6 +856,28 @@ mod tests {
 
         composer.undo();
         assert!(has(&composer, 1000.0, &kick_b()));
+    }
+
+    /// R-B3-HIDDEN-HITS fix round 4 item 2: a Drums-view nudge in default mode keeps a hit on a
+    /// lane outside the default skin (here a map file) with its volume.
+    #[test]
+    fn default_mode_nudge_keeps_a_file_lane_hit() {
+        let (mut composer, file, groups) = grouped_fixture();
+        composer.default_hitsound_mode = true;
+        let m = seed(&mut composer, 1000.0, &[kick_b()], 70);
+        let key = HitKey { moment: m, lane: kick_b() };
+        composer.selected.replace([key.clone()]);
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+
+        target.begin("Nudge");
+        target.move_by(std::slice::from_ref(&key), 250.0, 0);
+        target.commit();
+        assert!(has(&composer, 1250.0, &kick_b()), "the nudged file-lane hit still exists");
+        let moved = moment_at(&composer, 1250.0).unwrap();
+        assert_eq!(composer.hitsounds().moments()[moved].hit_volume(&kick_b()), 70, "it keeps its volume");
+        assert_eq!(composer.selected.items().len(), 1, "it stays selected");
     }
 
     #[test]
