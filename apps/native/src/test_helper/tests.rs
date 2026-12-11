@@ -1,0 +1,156 @@
+use super::*;
+use dawsu_test_helper::{AppLock, HelperDirs, LockOutcome};
+use dawsu_test_support::Scratch;
+use eframe::egui::{Event, Modifiers, PointerButton, RawInput, ViewportCommand, ViewportId, pos2};
+use std::time::{Duration, Instant};
+
+#[test]
+fn build_id_is_the_build_commit_or_unknown() {
+    // Same rule as `apps/native/build.rs`: 1-64 ASCII letters, digits or `-`, else `unknown`.
+    let commit = std::env::var("DAWSU_BUILD_COMMIT").unwrap_or_default();
+    let commit = commit.trim();
+    let valid = !commit.is_empty() && commit.len() <= 64 && commit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-');
+    assert_eq!(super::build_id(), if valid { commit } else { "unknown" });
+}
+
+fn context_with_helper(root: PathBuf, open: bool) -> egui::Context {
+    let ctx = egui::Context::default();
+    let plugin = HelperPlugin::new(root);
+    plugin.helper().panel.open = open;
+    ctx.add_plugin(plugin);
+    ctx
+}
+
+/// One pass of an app that only calls [`end_frame`] at its end, as `Native::finish_frame` does;
+/// the texture changes are dropped (no renderer here).
+fn run(ctx: &egui::Context, input: RawInput) -> egui::FullOutput {
+    let mut output = ctx.run_ui(input, |ui| end_frame(ui.ctx()));
+    output.textures_delta.clear();
+    output
+}
+
+fn root_input() -> RawInput {
+    RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1600.0, 900.0))), ..Default::default() }
+}
+
+/// Runs ROOT passes until `ready` holds for the helper, or panics after 3 s.
+fn run_until(ctx: &egui::Context, what: &str, mut ready: impl FnMut(&Helper) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let _ = run(ctx, root_input());
+        if ready(&ctx.plugin::<HelperPlugin>().lock().helper()) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn outbox_kinds(root: &Path) -> Vec<String> {
+    dawsu_test_helper::mailbox::pending_names(&HelperDirs::new(root).outbox()).unwrap().into_iter().map(|n| n.kind).collect()
+}
+
+#[test]
+fn the_title_is_set_on_the_first_root_pass_and_only_once() {
+    let scratch = Scratch::new("helper-title");
+    let ctx = context_with_helper(scratch.path("test-helper"), false);
+    let first = run(&ctx, root_input());
+    let commands = &first.viewport_output[&ViewportId::ROOT].commands;
+    assert!(commands.contains(&ViewportCommand::Title(TITLE.into())), "first ROOT pass sets the title: {commands:?}");
+    let second = run(&ctx, root_input());
+    assert!(!second.viewport_output[&ViewportId::ROOT].commands.iter().any(|c| matches!(c, ViewportCommand::Title(_))));
+    ctx.on_exit();
+}
+
+#[test]
+fn hooks_in_another_viewport_draw_nothing_swallow_nothing_and_send_no_command() {
+    let scratch = Scratch::new("helper-not-root");
+    // The panel is open, so a missing ROOT check would draw it (and set the title) here.
+    let ctx = context_with_helper(scratch.path("test-helper"), true);
+    let preview = ViewportId::from_hash_of("map-preview");
+    let events = vec![
+        Event::PointerMoved(pos2(1500.0, 800.0)),
+        Event::PointerButton { pos: pos2(1500.0, 800.0), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
+        Event::Key { key: egui::Key::W, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE },
+        Event::Text("w".into()),
+    ];
+    let mut input = root_input();
+    input.viewport_id = preview;
+    input.viewports.entry(preview).or_default().parent = Some(ViewportId::ROOT);
+    input.events = events.clone();
+    let mut seen = Vec::new();
+    let mut output = ctx.run_ui(input, |ui| {
+        seen = ui.input(|i| i.events.clone());
+        end_frame(ui.ctx());
+    });
+    output.textures_delta.clear();
+    assert_eq!(seen, events, "the app gets every event unchanged");
+    assert!(output.shapes.is_empty(), "nothing drawn in another viewport: {} shapes", output.shapes.len());
+    // egui itself sends `SetTheme` on a first pass; the helper's commands are the title and (S4) screenshots.
+    let commands: Vec<_> = output
+        .viewport_output
+        .values()
+        .flat_map(|v| v.commands.iter())
+        .filter(|c| matches!(c, egui::ViewportCommand::Title(_) | egui::ViewportCommand::Screenshot(_)))
+        .collect();
+    assert!(commands.is_empty(), "no title and no screenshot request: {commands:?}");
+    let helper_layers: Vec<_> = ctx
+        .memory(|m| m.areas().visible_layer_ids())
+        .into_iter()
+        .filter(|l| [panel_area_id(), panel::mascot_area_id(), more_area_id()].contains(&l.id))
+        .collect();
+    assert!(helper_layers.is_empty(), "no helper area: {helper_layers:?}");
+    ctx.on_exit();
+}
+
+#[test]
+fn the_worker_says_hello_on_start_and_stops_on_exit() {
+    let scratch = Scratch::new("helper-hello");
+    let root = scratch.path("test-helper");
+    let ctx = context_with_helper(root.clone(), false);
+    let alive = ctx.plugin::<HelperPlugin>().lock().helper().worker_alive();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !outbox_kinds(&root).contains(&"hello".to_owned()) {
+        assert!(Instant::now() < deadline, "no hello in {:?}", outbox_kinds(&root));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(alive.load(std::sync::atomic::Ordering::SeqCst));
+    ctx.on_exit();
+    assert!(!alive.load(std::sync::atomic::Ordering::SeqCst), "on_exit joins the worker");
+    assert!(matches!(AppLock::acquire(&HelperDirs::new(&root).lock_file()).unwrap(), LockOutcome::Held(_)), "the worker let go of app.lock");
+    ctx.on_exit(); // a second call (kittest drop after eframe exit) is harmless
+}
+
+#[test]
+fn a_second_window_turns_its_channel_off() {
+    let scratch = Scratch::new("helper-second-window");
+    let root = scratch.path("test-helper");
+    let first = context_with_helper(root.clone(), false);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !outbox_kinds(&root).contains(&"hello".to_owned()) {
+        assert!(Instant::now() < deadline, "first window never started");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let second = context_with_helper(root.clone(), true);
+    run_until(&second, "second window channel off", |h| h.panel.channel_off.as_deref() == Some(OTHER_WINDOW));
+    assert_eq!(outbox_kinds(&root), vec!["hello".to_owned()], "the second window sends nothing");
+    second.on_exit();
+    first.on_exit();
+}
+
+#[test]
+fn a_full_outbox_shows_claude_is_not_reading() {
+    let scratch = Scratch::new("helper-full-outbox");
+    let root = scratch.path("test-helper");
+    let outbox = HelperDirs::new(&root).outbox();
+    std::fs::create_dir_all(&outbox).unwrap();
+    for i in 0..dawsu_test_helper::OUTBOX_CAP {
+        std::fs::write(outbox.join(format!("1765400000000-1-{i}-chat.json")), b"{}").unwrap();
+    }
+    let ctx = context_with_helper(root.clone(), true);
+    ctx.plugin::<HelperPlugin>().lock().helper().send_chat_for_test("anyone there?");
+    run_until(&ctx, "not reading notice", |h| h.panel.notice.as_deref() == Some(NOT_READING));
+    assert_eq!(outbox_kinds(&root).len(), dawsu_test_helper::OUTBOX_CAP, "nothing more was written");
+    assert!(saved_history(&root).is_empty(), "a refused message is not saved as sent");
+    ctx.on_exit();
+}

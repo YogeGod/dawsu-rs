@@ -1,0 +1,349 @@
+//! The helper's worker thread (plan 3.2): all file IO of the GUI Test Helper runs here, never on
+//! the egui thread. It makes the folders, holds `app.lock`, sends `hello`, writes chat messages
+//! to `outbox\`, reads `inbox\` every [`TICK`] and keeps the chat history in `chat.jsonl`.
+//!
+//! It holds a clone of the egui `Context` only to call `request_repaint_of(ROOT)` when it has
+//! news for the panel, so an idle app is woken by a reply and otherwise stays idle. That clone
+//! keeps the `Context` (and the plugin in it) alive, so the plugin stops the worker in
+//! `Plugin::on_exit` (eframe and the kittest harness both call it) and again in its `Drop`.
+//! The worker never touches the plugin: `on_exit` joins it while egui holds the plugin's lock.
+
+use dawsu_foundation::safe_write;
+use dawsu_test_helper::{
+    AppLock, Direction, Envelope, HelperDirs, INBOUND_PER_TICK, LockOutcome, MailError, Message, OUTBOX_CAP, Receiver, SendOutcome, Sender,
+    protocol::new_session_id,
+};
+use eframe::egui;
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+/// How often the worker reads `inbox\` and checks its stop flag.
+pub(crate) const TICK: Duration = Duration::from_millis(250);
+/// Chat lines kept in `chat.jsonl` and in the panel.
+pub(crate) const HISTORY_KEEP: usize = 200;
+/// Shown when the outbox is full: no Claude Code session reads it.
+pub(crate) const NOT_READING: &str = "Claude is not reading. Start the test-helper skill in a Claude Code session.";
+/// Shown when another dawsu! test build owns the helper folder.
+pub(crate) const OTHER_WINDOW: &str = "Helper is open in another window.";
+
+/// Who wrote a chat line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Author {
+    You,
+    Claude,
+}
+
+/// One line of the chat, as kept in `chat.jsonl`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ChatLine {
+    pub(crate) author: Author,
+    pub(crate) text: String,
+    /// A reply to an earlier app session (the app restarted mid-chat).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) earlier: bool,
+}
+
+/// From the panel to the worker.
+pub(crate) enum ToWorker {
+    Chat(String),
+    ClearHistory,
+    Stop,
+}
+
+/// From the worker to the panel.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum FromWorker {
+    /// The saved history, once at start.
+    History(Vec<ChatLine>),
+    /// A reply from Claude.
+    Line(ChatLine),
+    /// A problem the panel shows in one line ("Claude is not reading").
+    Notice(String),
+    /// The channel is off for this app run (another window owns it, or the folder failed).
+    ChannelOff(String),
+}
+
+/// The panel's side of the worker. `Send + Sync`, as `egui::Plugin` needs.
+pub(crate) struct WorkerHandle {
+    to_worker: mpsc::Sender<ToWorker>,
+    from_worker: Mutex<mpsc::Receiver<FromWorker>>,
+    stop: Arc<AtomicBool>,
+    #[cfg_attr(not(test), expect(dead_code, reason = "read by tests through `alive_flag`"))]
+    alive: Arc<AtomicBool>,
+    join: Option<JoinHandle<()>>,
+}
+
+impl WorkerHandle {
+    pub(crate) fn send(&self, message: ToWorker) {
+        let _ = self.to_worker.send(message);
+    }
+
+    /// Everything the worker sent since the last call.
+    pub(crate) fn drain(&self) -> Vec<FromWorker> {
+        let rx = self.from_worker.lock().unwrap_or_else(|e| e.into_inner());
+        rx.try_iter().collect()
+    }
+
+    /// True while the worker thread runs (cleared by a drop guard, also on a panic).
+    #[cfg(test)]
+    pub(crate) fn alive_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.alive)
+    }
+
+    /// Sets the stop flag, wakes the worker and waits for it. Safe to call more than once.
+    pub(crate) fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let _ = self.to_worker.send(ToWorker::Stop);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+/// Starts the worker for the helper folder `root` (`<data_root>\test-helper`).
+pub(crate) fn spawn(root: PathBuf, ctx: egui::Context) -> WorkerHandle {
+    let (to_worker, worker_rx) = mpsc::channel();
+    let (worker_tx, from_worker) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let alive = Arc::new(AtomicBool::new(true));
+    let worker = Worker { root, ctx, rx: worker_rx, tx: worker_tx, stop: Arc::clone(&stop) };
+    let guard = AliveGuard(Arc::clone(&alive));
+    let join = std::thread::Builder::new()
+        .name("dawsu-test-helper".into())
+        .spawn(move || {
+            let _alive = guard;
+            worker.run();
+        })
+        .map_err(|_| alive.store(false, Ordering::SeqCst))
+        .ok();
+    WorkerHandle { to_worker, from_worker: Mutex::new(from_worker), stop, alive, join }
+}
+
+/// Clears the "worker runs" flag when the worker ends, also when it panics.
+struct AliveGuard(Arc<AtomicBool>);
+
+impl Drop for AliveGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+struct Worker {
+    root: PathBuf,
+    ctx: egui::Context,
+    rx: mpsc::Receiver<ToWorker>,
+    tx: mpsc::Sender<FromWorker>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Worker {
+    /// Sends news to the panel and wakes the UI once.
+    fn tell(&self, news: FromWorker) {
+        if self.tx.send(news).is_ok() {
+            self.ctx.request_repaint_of(egui::ViewportId::ROOT);
+        }
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::SeqCst)
+    }
+
+    fn run(self) {
+        let dirs = HelperDirs::new(&self.root);
+        if let Err(e) = dirs.ensure() {
+            self.tell(FromWorker::ChannelOff(format!("The helper folder could not be made: {e}")));
+            return;
+        }
+        let _lock = match AppLock::acquire(&dirs.lock_file()) {
+            Ok(LockOutcome::Held(lock)) => lock,
+            Ok(LockOutcome::InUse) => {
+                self.tell(FromWorker::ChannelOff(OTHER_WINDOW.into()));
+                return;
+            }
+            Err(e) => {
+                self.tell(FromWorker::ChannelOff(format!("The helper lock could not be taken: {e}")));
+                return;
+            }
+        };
+        let mut history = History::load(self.root.join("chat.jsonl"));
+        if !history.lines.is_empty() {
+            self.tell(FromWorker::History(history.lines.iter().cloned().collect()));
+        }
+        let session = new_session_id();
+        let outbox = Sender::new(dirs.outbox(), Some(OUTBOX_CAP));
+        let mut inbox = Receiver::new(dirs.inbox(), Direction::ToApp);
+        let hello =
+            Message::Hello { version: env!("CARGO_PKG_VERSION").into(), build: super::build_id().into(), data_dir: dawsu_foundation::display_path(&self.root) };
+        let mut notice = None;
+        self.send(&outbox, &session, hello, &mut notice);
+        let mut next_poll = Instant::now();
+        while !self.stopped() {
+            match self.rx.recv_timeout(next_poll.saturating_duration_since(Instant::now())) {
+                Ok(ToWorker::Chat(text)) => {
+                    if self.send(&outbox, &session, Message::Chat { text: text.clone(), element: None, bug_id: None }, &mut notice) {
+                        history.push(ChatLine { author: Author::You, text, earlier: false });
+                    }
+                    continue;
+                }
+                Ok(ToWorker::ClearHistory) => {
+                    history.clear();
+                    continue;
+                }
+                Ok(ToWorker::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if self.stopped() {
+                break;
+            }
+            next_poll = Instant::now() + TICK;
+            self.poll_inbox(&mut inbox, &session, &mut history, &mut notice);
+        }
+    }
+
+    /// Writes one message to `outbox\`. True when it was written.
+    fn send(&self, outbox: &Sender, session: &str, message: Message, notice: &mut Option<String>) -> bool {
+        let droppable = message.droppable();
+        match outbox.send(&Envelope::new(session, message)) {
+            Ok(SendOutcome::Sent(_)) => {
+                *notice = None;
+                true
+            }
+            // A dropped `hello` changes nothing the owner can see; a refused chat does.
+            Ok(SendOutcome::DroppedFull) if droppable => false,
+            Ok(SendOutcome::DroppedFull) => {
+                self.notice(notice, NOT_READING.into());
+                false
+            }
+            Err(e) => {
+                self.notice(notice, format!("The message could not be written: {e}"));
+                false
+            }
+        }
+    }
+
+    /// Shows `text` once; the same problem on every tick is not repeated.
+    fn notice(&self, last: &mut Option<String>, text: String) {
+        if last.as_deref() != Some(text.as_str()) {
+            *last = Some(text.clone());
+            self.tell(FromWorker::Notice(text));
+        }
+    }
+
+    fn poll_inbox(&self, inbox: &mut Receiver, session: &str, history: &mut History, notice: &mut Option<String>) {
+        let report = match inbox.take(INBOUND_PER_TICK) {
+            Ok(report) => report,
+            Err(e) => {
+                self.notice(notice, inbox_error(&e));
+                return;
+            }
+        };
+        for received in &report.messages {
+            // `highlight` (S3), `mockup_ready` and `queued` (S6) and `checklist_reload` (S5) are
+            // handled by later slices; until then they are read and set aside.
+            if let Message::Reply { text } = &received.envelope.message {
+                let line = ChatLine { author: Author::Claude, text: text.clone(), earlier: received.envelope.session != session };
+                history.push(line.clone());
+                self.tell(FromWorker::Line(line));
+            }
+            let _ = inbox.finish(received);
+        }
+    }
+}
+
+fn inbox_error(e: &MailError) -> String {
+    format!("The helper inbox could not be read: {e}")
+}
+
+/// The last [`HISTORY_KEEP`] chat lines, saved to `chat.jsonl` after every change.
+struct History {
+    path: PathBuf,
+    lines: VecDeque<ChatLine>,
+}
+
+impl History {
+    /// Reads `path`; lines that do not parse are left out (the file is rewritten on the next change).
+    fn load(path: PathBuf) -> History {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut lines: VecDeque<ChatLine> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+        while lines.len() > HISTORY_KEEP {
+            lines.pop_front();
+        }
+        History { path, lines }
+    }
+
+    fn push(&mut self, line: ChatLine) {
+        self.lines.push_back(line);
+        while self.lines.len() > HISTORY_KEEP {
+            self.lines.pop_front();
+        }
+        self.save();
+    }
+
+    fn clear(&mut self) {
+        self.lines.clear();
+        self.save();
+    }
+
+    fn save(&self) {
+        let mut text = String::new();
+        for line in &self.lines {
+            if let Ok(json) = serde_json::to_string(line) {
+                text.push_str(&json);
+                text.push('\n');
+            }
+        }
+        let _ = safe_write::write_new(&self.path, text.as_bytes());
+    }
+}
+
+/// The saved chat history of the helper folder `root` (tests and the panel's first frame).
+#[cfg(test)]
+pub(crate) fn saved_history(root: &std::path::Path) -> Vec<ChatLine> {
+    History::load(root.join("chat.jsonl")).lines.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dawsu_test_support::Scratch;
+
+    fn line(author: Author, text: &str) -> ChatLine {
+        ChatLine { author, text: text.into(), earlier: false }
+    }
+
+    #[test]
+    fn chat_history_keeps_the_last_200_lines_and_skips_broken_ones() {
+        let scratch = Scratch::new("helper-history");
+        let root = scratch.path("test-helper");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut history = History::load(root.join("chat.jsonl"));
+        for i in 0..205 {
+            history.push(line(if i % 2 == 0 { Author::You } else { Author::Claude }, &format!("line {i}")));
+        }
+        let saved = saved_history(&root);
+        assert_eq!(saved.len(), HISTORY_KEEP);
+        assert_eq!(saved[0].text, "line 5");
+        assert_eq!(saved[HISTORY_KEEP - 1].text, "line 204");
+        let mut text = std::fs::read_to_string(root.join("chat.jsonl")).unwrap();
+        text.push_str("not json\n");
+        std::fs::write(root.join("chat.jsonl"), text).unwrap();
+        assert_eq!(saved_history(&root).len(), HISTORY_KEEP);
+        history.clear();
+        assert!(saved_history(&root).is_empty());
+    }
+
+    #[test]
+    fn an_earlier_reply_flag_survives_the_round_trip_and_is_left_out_when_false() {
+        let json = serde_json::to_string(&line(Author::You, "hi")).unwrap();
+        assert_eq!(json, r#"{"author":"you","text":"hi"}"#);
+        let earlier = ChatLine { author: Author::Claude, text: "old".into(), earlier: true };
+        let back: ChatLine = serde_json::from_str(&serde_json::to_string(&earlier).unwrap()).unwrap();
+        assert_eq!(back, earlier);
+    }
+}

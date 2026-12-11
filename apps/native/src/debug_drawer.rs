@@ -17,10 +17,18 @@ pub struct DebugDrawer {
     was_focused: Option<bool>,
 }
 
+/// Startup hook with the creation context: binds the main window and, in test builds, adds the
+/// GUI Test Helper plugin (plan 3.2; mounted here so lib.rs stays unchanged).
+pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
+    #[cfg(feature = "test-helper")]
+    test_helper::install(&cc.egui_ctx, app.data_root());
+    bind_hwnd(cc, app);
+}
+
 /// Retained startup hook for the Win32 main-window `HWND` (`set_owner_hwnd` is a no-op because
 /// cross-process `GWLP_HWNDPARENT` links Win32 input queues and deadlocks synchronous commands).
 #[cfg(target_os = "windows")]
-pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
+fn bind_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
     use eframe::wgpu::rwh::{HasWindowHandle, RawWindowHandle};
     if let Ok(handle) = cc.window_handle()
         && let RawWindowHandle::Win32(win32) = handle.as_raw()
@@ -30,7 +38,7 @@ pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut 
 }
 
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn bind_main_window_hwnd(_cc: &eframe::CreationContext<'_>, _app: &mut dawsu_application::Application) {}
+fn bind_hwnd(_cc: &eframe::CreationContext<'_>, _app: &mut dawsu_application::Application) {}
 
 impl crate::Native {
     /// Creates a `Native` shell for `apps/ui-workbench` with zero network/audio overhead.
@@ -100,6 +108,8 @@ impl crate::Native {
         if let Some(delay) = crate::repaint::repaint_policy(state) {
             ctx.request_repaint_after(delay);
         }
+        #[cfg(feature = "test-helper")]
+        test_helper::end_frame(ctx);
     }
 }
 
