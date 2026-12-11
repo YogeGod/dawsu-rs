@@ -274,7 +274,7 @@ fn helper_bug_saved_shows_a_bubble_from_the_bug_group_until_it_expires() {
     let _ = run(&ctx, at(10.0, vec![]));
     let shown = bubble_now(&ctx).expect("a saved bug shows a bubble");
     assert_eq!(shown.event, quips::Event::BugSaved);
-    assert!(quips::Event::BugSaved.lines().contains(&shown.text), "{shown:?}");
+    assert!(quips::Event::BugSaved.lines(quips::LineSet::Test).contains(&shown.text), "{shown:?}");
     let react = ctx.plugin::<HelperPlugin>().lock().helper().panel.react;
     assert_eq!(react, Some(mascot::React { kind: mascot::Reaction::BugSaved, from: 10.0 }), "the mascot shows its bug-saved face");
     // egui sizes a new area on its first pass; on the second it is on screen, beside the mascot.

@@ -177,7 +177,7 @@ fn helper_reply_from_the_inbox_shows_in_the_chat_and_bounces_the_mascot() {
     assert!(lines.contains(&(Author::Claude, "Answer from before the restart".into(), true)), "another session's reply is marked earlier: {lines:?}");
     assert!(with_helper(&h, |p| p.panel.bounce_from.is_some()), "a reply bounces the mascot");
     let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.text));
-    assert!(said.is_some_and(|text| helper::QuipEvent::Reply.lines().contains(&text)), "a reply makes the mascot say a reply line: {said:?}");
+    assert!(said.is_some_and(|text| helper::QuipEvent::Reply.lines(helper::QuipLineSet::Test).contains(&text)), "a reply makes the mascot say a reply line: {said:?}");
     open_panel(&mut h);
     assert!(h.query_by_label("Which screen is it on?").is_some());
     assert!(h.query_by_label("Claude (earlier reply)").is_some());

@@ -52,6 +52,8 @@ const CHROME_GUESS: f32 = 234.0;
 pub(crate) const THINK_SECS: f64 = 60.0;
 const MARGIN: f32 = 12.0;
 
+pub(crate) const BETA_LINES_LABEL: &str = "Beta tester lines";
+
 pub(crate) fn mascot_area_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-mascot")
 }
@@ -111,6 +113,8 @@ pub(crate) struct Panel {
     say_due: Option<Event>,
     pub(super) voice_due: Option<super::voice::Line>,
     muted: bool,
+    /// "Beta tester lines" (More menu): the mascot says the public set, to preview it.
+    beta_lines: bool,
     quips: quips::Picker,
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
@@ -210,7 +214,8 @@ impl Panel {
 
     pub(crate) fn start_line(&mut self, event: Event, now: f64) {
         self.quips.stir(now.to_bits());
-        self.bubble = Some(Bubble::new(event, self.quips.pick(event), now));
+        let set = if self.beta_lines { quips::LineSet::Public } else { quips::LineSet::Test };
+        self.bubble = Some(Bubble::new(event, self.quips.pick(set, event), now));
     }
 
     pub(crate) fn show_bubble(&mut self, ctx: &egui::Context, mascot_rect: egui::Rect, now: f64, crop: Option<egui::Rect>) {
@@ -553,6 +558,7 @@ impl Panel {
             egui::Area::new(more_area_id()).order(Order::Debug).pivot(Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + vec2(0.0, 4.0)).show(ctx, |ui| {
                 floral::paper(ui).show(ui, |ui| {
                     ui.checkbox(&mut self.muted, "Mute mascot");
+                    ui.checkbox(&mut self.beta_lines, BETA_LINES_LABEL);
                     if ui.button(CLEAR_LABEL).clicked() {
                         self.lines.clear();
                         if let Some(worker) = worker {
@@ -592,6 +598,19 @@ mod tests {
         panel.draft = "and this?".into();
         panel.send_draft(None, 200.0);
         assert!(panel.thinking(200.0 + THINK_SECS - 1.0), "a new message starts a new 60 s");
+    }
+
+    #[test]
+    fn beta_tester_lines_come_from_the_public_set() {
+        let mut panel = Panel::default();
+        let said = |panel: &Panel| panel.bubble.as_ref().map(|b| b.text).unwrap();
+        panel.start_line(Event::StepFailed, 1.0);
+        assert!(Event::StepFailed.lines(quips::LineSet::Test).contains(&said(&panel)), "test builds say the TEST set");
+        panel.beta_lines = true;
+        for i in 0..40 {
+            panel.start_line(Event::StepFailed, 2.0 + f64::from(i));
+            assert!(Event::StepFailed.lines(quips::LineSet::Public).contains(&said(&panel)), "{}", said(&panel));
+        }
     }
 
     #[test]

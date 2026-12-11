@@ -345,7 +345,7 @@ pub(crate) use panel::{
     panel_area_id,
 };
 #[cfg(test)]
-pub(crate) use quips::Event as QuipEvent;
+pub(crate) use quips::{Event as QuipEvent, LineSet as QuipLineSet};
 #[cfg(test)]
 pub(crate) use recorder::fake::{FakeFrames, Log as FrameLog};
 #[cfg(test)]
