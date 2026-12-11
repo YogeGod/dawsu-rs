@@ -293,6 +293,38 @@ fn opening_another_row_under_the_import_dialog_closes_it() {
     assert!(!import_dialog_drawn(&harness));
 }
 
+/// The button is drawn but off while the master is closed, and while no difficulty is flagged; a
+/// click opens nothing (review: the off states had no UI test).
+#[test]
+fn import_button_is_off_when_master_closed_or_nothing_flagged() {
+    let import_off = |harness: &mut Harness<'_, Native>| {
+        assert!(harness.get_by_label(integrity::IMPORT).accesskit_node().is_disabled(), "the button is off");
+        harness.get_by_label(integrity::IMPORT).click();
+        harness.run_steps(3);
+        assert!(!harness.state().copy.open, "an off button opens nothing");
+        assert!(!import_dialog_drawn(harness));
+    };
+    // The master ([Hitsounds], automatic) is closed: [Hard] is the open document.
+    let scratch = Scratch::new("ovi-import-off-closed");
+    let hs = mapset(&scratch, &[]);
+    let mut harness = build_harness(&scratch);
+    open_copied_map_to_overview(&mut harness, hs.with_file_name(file_name("Hard")));
+    step_until(&mut harness, Duration::from_secs(20), |n| n.app.mapset_overview().rows.len() == 2 && !n.app.mapset_overview_in_flight());
+    harness.run_steps(3);
+    assert_eq!(harness.state().overview.screen, Screen::Overview);
+    assert!(harness.state().app.mapset_master().path().is_some(), "a master is picked");
+    import_off(&mut harness);
+    // The master is open and [Hard] is a clean copy of it: nothing is flagged.
+    let scratch = Scratch::new("ovi-import-off-clean");
+    let hs = mapset(&scratch, &[]);
+    let text = fs::read_to_string(&hs).unwrap();
+    fs::write(hs.with_file_name(file_name("Hard")), text.replace("Version:Hitsounds", "Version:Hard")).unwrap();
+    let mut harness = open_and_wait(&scratch, hs, 2, &["Hard"]);
+    assert!(matches!(integrity_of(harness.state(), "Hard"), Some(RowIntegrity::Report(r)) if r.is_clean()));
+    assert!(harness.state().app.mapset_import_targets().is_empty());
+    import_off(&mut harness);
+}
+
 /// The whole Import runs from the Overview: dialog, Copy's review, write. [Hard] comes out clean
 /// with the same objects, and the master's file is untouched.
 #[test]
