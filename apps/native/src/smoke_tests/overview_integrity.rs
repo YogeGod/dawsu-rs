@@ -235,6 +235,86 @@ fn finding_click_on_other_diff_opens_and_centres() {
     assert_eq!(osu_bytes(&hs), before, "no .osu file changed");
 }
 
+/// Clicks the master line's "Import master hitsounds…".
+fn click_import(harness: &mut Harness<'_, Native>) {
+    harness.get_by_label(integrity::IMPORT).click();
+    harness.run_steps(3);
+}
+
+/// The Import dialog's heading is drawn this frame.
+fn import_dialog_drawn(harness: &Harness<'_, Native>) -> bool {
+    harness.query_by_label(crate::copy_dialog::IMPORT_TITLE).is_some()
+}
+
+/// The hit objects of a `.osu` file, as written.
+fn object_lines(path: &std::path::Path) -> Vec<String> {
+    let text = fs::read_to_string(path).unwrap();
+    text.lines().skip_while(|l| l.trim() != "[HitObjects]").skip(1).filter(|l| !l.trim().is_empty()).map(str::to_string).collect()
+}
+
+/// [Hard] is flagged and [Insane] is a clean copy of the master: Import shows the Copy dialog on
+/// the Overview itself, titled for the import, with only [Hard] ticked. Cancel closes it.
+#[test]
+fn import_master_hitsounds_shows_dialog_on_overview_with_flagged_ticked() {
+    let scratch = Scratch::new("ovi-import");
+    let hs = mapset(&scratch, &["Insane"]);
+    let mut harness = open_and_wait(&scratch, hs.clone(), 3, &["Hard", "Insane"]);
+    let before = osu_bytes(&hs);
+    let hard = row_path(harness.state(), "Hard").unwrap();
+    assert_eq!(harness.state().app.mapset_import_targets(), vec![hard.clone()]);
+    click_import(&mut harness);
+    assert_eq!(harness.state().overview.screen, Screen::Overview, "Import stays on the Overview");
+    let copy = &harness.state().copy;
+    assert!(copy.open && copy.import_mode, "the Copy dialog opens in import mode");
+    assert_eq!(copy.ticked_targets(), vec![hard], "only the flagged difficulty is ticked");
+    assert!(import_dialog_drawn(&harness), "the Import dialog is drawn on the Overview, not only held open");
+    harness.get_by_label("Cancel").click();
+    harness.run_steps(3);
+    assert!(!harness.state().copy.open, "Cancel closes the dialog");
+    assert!(!import_dialog_drawn(&harness));
+    assert_eq!(harness.state().overview.screen, Screen::Overview);
+    assert_eq!(osu_bytes(&hs), before, "no .osu file changed");
+}
+
+/// Opening another difficulty under the Import dialog closes it, so Review output never plans
+/// from a source other than the master.
+#[test]
+fn opening_another_row_under_the_import_dialog_closes_it() {
+    let scratch = Scratch::new("ovi-import-switch");
+    let hs = mapset(&scratch, &["Insane"]);
+    let mut harness = open_and_wait(&scratch, hs, 3, &["Hard", "Insane"]);
+    click_import(&mut harness);
+    assert!(harness.state().copy.open);
+    let insane = row_path(harness.state(), "Insane").unwrap();
+    harness.state_mut().overview_open(insane.clone(), 500.0);
+    step_until(&mut harness, Duration::from_secs(10), |n| n.app.document().is_some_and(|d| d.path == insane) && !n.app.is_busy());
+    harness.run_steps(3);
+    assert!(!harness.state().copy.open, "the Import dialog closes when its master is no longer open");
+    assert!(!import_dialog_drawn(&harness));
+}
+
+/// The whole Import runs from the Overview: dialog, Copy's review, write. [Hard] comes out clean
+/// with the same objects, and the master's file is untouched.
+#[test]
+fn import_master_hitsounds_writes_through_the_review_and_rechecks_clean() {
+    let scratch = Scratch::new("ovi-import-write");
+    let hs = mapset(&scratch, &[]);
+    let mut harness = open_and_wait(&scratch, hs.clone(), 2, &["Hard"]);
+    let hard = row_path(harness.state(), "Hard").unwrap();
+    let (master_before, objects_before) = (fs::read(&hs).unwrap(), object_lines(&hard).len());
+    click_import(&mut harness);
+    harness.get_by_label("Review output").click();
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_some());
+    harness.run_steps(2);
+    harness.get_by_label("Write files").click();
+    step_until(&mut harness, Duration::from_secs(10), |n| !n.app.is_busy() && n.app.output_review().is_none());
+    assert!(harness.state().app.error().is_none(), "Import writes with no error: {:?}", harness.state().app.error());
+    step_until(&mut harness, Duration::from_secs(20), |n| matches!(integrity_of(n, "Hard"), Some(RowIntegrity::Report(r)) if r.is_clean()));
+    assert_eq!(harness.state().overview.screen, Screen::Overview);
+    assert_eq!(object_lines(&hard).len(), objects_before, "Import never adds or removes hit objects");
+    assert_eq!(fs::read(&hs).unwrap(), master_before, "the master's file is untouched");
+}
+
 #[test]
 fn integrity_markers_do_not_draw_over_volume_lane() {
     let _palette = palette_lock();

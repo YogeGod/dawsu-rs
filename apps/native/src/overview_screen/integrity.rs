@@ -13,6 +13,10 @@
 //! - **Findings list** beside the rows for the selected difficulty: each item opens that
 //!   difficulty at its time. Layered moments (pile-ups) show as "layered, not compared".
 //!
+//! - **Import master hitsounds…** on the master line: opens Copy hitsounds in import mode, the
+//!   open master as the source and the flagged difficulties ticked (OD5). The write is Copy's own
+//!   reviewed one.
+//!
 //! Read-only: nothing here edits a map or writes a file (osu! Ranking Criteria).
 
 use super::Ask;
@@ -281,12 +285,47 @@ pub(crate) fn master_line(ui: &mut egui::Ui, app: &Application, rows: &[DiffSumm
             _ if stale || app.mapset_overview_in_flight() => (CHECKING.to_string(), p.muted),
             _ => ("Badges compare each difficulty's hitsounds with the master's".to_string(), p.muted),
         };
-        if text == CHECKING {
+        let checking = text == CHECKING;
+        if checking {
             ui.spinner();
         }
         ui.label(egui::RichText::new(text).size(11.0).color(color));
+        if pick.path().is_some() {
+            ask = import_button(ui, app, open_master, checking).or(ask.take());
+        }
     });
     ask
+}
+
+/// The master line's button label.
+pub(crate) const IMPORT: &str = "Import master hitsounds…";
+
+/// "Import master hitsounds…": asks for Copy hitsounds in import mode with the flagged
+/// difficulties ticked (`Ask::Import`). Off, with the reason on hover, until the open master's
+/// results are current and something is flagged.
+fn import_button(ui: &mut egui::Ui, app: &Application, open_master: bool, checking: bool) -> Option<Ask> {
+    let targets = app.mapset_import_targets();
+    let why_not = if !open_master {
+        Some("Open the master first: the other difficulties are compared while it is open")
+    } else if checking {
+        Some("Wait for the check to finish")
+    } else if targets.is_empty() {
+        Some("Nothing to import: no difficulty differs from the master in a way Import can fix")
+    } else {
+        None
+    };
+    let button = ui.add_enabled(why_not.is_none(), egui::Button::new(egui::RichText::new(IMPORT).size(11.0)));
+    // A focused button would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
+    if button.has_focus() {
+        button.surrender_focus();
+    }
+    let n = targets.len();
+    let tip = format!(
+        "Opens Copy hitsounds from the master with {n} flagged {} ticked. Nothing is written until you review and apply.",
+        if n == 1 { "difficulty" } else { "difficulties" }
+    );
+    let clicked = button.on_hover_text(tip).on_disabled_hover_text(why_not.unwrap_or_default()).clicked();
+    clicked.then_some(Ask::Import(targets))
 }
 
 /// The picker's text when no master is picked.
