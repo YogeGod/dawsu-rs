@@ -1,4 +1,4 @@
-use super::sources::{changelog_bullets, is_feat_or_fix, parse_run_log};
+use super::sources::{added_steps, changelog_bullets, is_feat_or_fix, parse_run_log, step_areas};
 use super::*;
 use dawsu_test_support::Scratch;
 
@@ -15,7 +15,127 @@ fn item(text: &str, build: &str) -> Item {
 }
 
 fn list(build: &str, items: Vec<Item>) -> Checklist {
-    Checklist { v: VERSION, build: build.into(), made_ms: 1, items, unmatched: Vec::new() }
+    Checklist { v: VERSION, build: build.into(), made_ms: 1, items, unmatched: Vec::new(), areas: Vec::new() }
+}
+
+/// A full-context diff of the steps file, as `git diff --unified=<large>` gives it.
+const STEPS_DIFF: &str = "diff --git a/docs/testing/what-to-test.md b/docs/testing/what-to-test.md\r
+index 1111111..2222222 100644\r
+--- a/docs/testing/what-to-test.md\r
++++ b/docs/testing/what-to-test.md\r
+@@ -1,9 +1,13 @@\r
+ # What to test\r
+ \r
++- A step before any area heading — it has no area.\r
+ ## Mascot\r
+ - Hover it — it perks up.\r
++- Click it — it jumps.\r
+ \r
+ ## Chat\r
+-- An old step that moved — x.\r
++- Write to Claude and press Send — an answer appears.\r
++  - an indented line is not a step\r
++### A sub heading keeps the area\r
++- Press Send twice — two answers.\r
+ ## Drum Map Setup\r
++- An old step that moved — x.\r
++- **Open** Drum Map Setup — no row says Unassigned.\r
+";
+
+#[test]
+fn added_steps_are_only_the_added_bullets_each_with_the_area_heading_it_sits_under() {
+    let steps = added_steps(STEPS_DIFF);
+    let got: Vec<(&str, &str)> = steps.iter().map(|(a, t)| (a.as_str(), t.as_str())).collect();
+    assert_eq!(
+        got,
+        [
+            ("", "A step before any area heading — it has no area."),
+            ("Mascot", "Click it — it jumps."),
+            ("Chat", "Write to Claude and press Send — an answer appears."),
+            ("Chat", "Press Send twice — two answers."),
+            ("Drum Map Setup", "**Open** Drum Map Setup — no row says Unassigned."),
+        ],
+        "context bullets, indented lines and a moved bullet are not new"
+    );
+    assert!(added_steps("").is_empty(), "no change, no steps");
+}
+
+#[test]
+fn step_areas_are_the_level_two_headings_in_file_order_once_each() {
+    let text = "# What to test\n\n## Mascot\n- a — b\n### Not an area\n## Chat\n- c — d\n## Mascot\n##NoSpace\n";
+    assert_eq!(step_areas(text), ["Mascot", "Chat"]);
+}
+
+#[test]
+fn developer_only_text_is_found_by_tool_words_and_backticks() {
+    for dev in [
+        "In GitHub Actions after a push: \"GUI Test Helper lints/tests\" green on all three OSes",
+        "Run `pwsh tools/make-test-build.ps1` for real: it passes the marker check and copies the exes.",
+        "Ask to queue an idea: `ravenseat add` runs once",
+        "cargo nextest run passes",
+        "Run the make-test-build.ps1 script",
+        "Actions tab is green",
+    ] {
+        assert!(developer_only(dev), "{dev}");
+    }
+    for plain in ["Click the mascot — it jumps.", "Undo two actions — both come back.", "Open Drum Map Setup — no row says Unassigned."] {
+        assert!(!developer_only(plain), "{plain}");
+    }
+}
+
+#[test]
+fn only_plain_steps_are_normal_items_and_everything_else_is_a_developer_note() {
+    let plain = Item::step("Mascot", "Click it — it jumps.", "b1");
+    assert_eq!((plain.source, plain.area.as_str()), (Source::Steps, "Mascot"));
+    assert_eq!(plain.hash, item_hash("Click it — it jumps."), "the area is not part of the hash");
+    assert!(!plain.is_developer_note());
+    assert!(Item::step("Chat", "Run `cargo test` — green.", "b1").is_developer_note(), "a developer-only step in the steps file");
+    for source in [Source::Changelog, Source::Commit, Source::RunLog] {
+        assert!(Item::new(source, "x", "Open a map", "", "b1").is_developer_note(), "{source:?}");
+    }
+}
+
+#[test]
+fn plain_groups_follow_the_file_order_with_unknown_areas_last_and_notes_apart() {
+    let mut l = list(
+        "b2",
+        vec![
+            Item::new(Source::Commit, "abc1234", "fix(app): keep the playhead", "", "b2"),
+            Item::step("Chat", "Press Send — an answer appears.", "b2"),
+            Item::step("Old area", "A carried step — still here.", "b1"),
+            Item::step("Mascot", "Click it — it jumps.", "b2"),
+            Item::step("", "No area — first.", "b2"),
+            Item::step("Mascot", "Run `pwsh x.ps1` — ok.", "b2"),
+            Item::step("Chat", "Write twice — two answers.", "b2"),
+        ],
+    );
+    l.areas = vec!["Mascot".into(), "Chat".into(), "Empty area".into()];
+    let groups: Vec<(&str, Vec<&str>)> = l.plain_groups().into_iter().map(|(a, items)| (a, items.iter().map(|i| i.text.as_str()).collect())).collect();
+    assert_eq!(
+        groups,
+        [
+            ("", vec!["No area — first."]),
+            ("Mascot", vec!["Click it — it jumps."]),
+            ("Chat", vec!["Press Send — an answer appears.", "Write twice — two answers."]),
+            ("Old area", vec!["A carried step — still here."]),
+        ]
+    );
+    let notes: Vec<&str> = l.developer_notes().iter().map(|i| i.text.as_str()).collect();
+    assert_eq!(notes, ["fix(app): keep the playhead", "Run `pwsh x.ps1` — ok."]);
+}
+
+#[test]
+fn an_old_checklist_json_without_area_or_areas_still_loads() {
+    let scratch = Scratch::new("checklist-old-format");
+    let path = scratch.path("checklist.json");
+    let old = r#"{"v":1,"build":"17fd2c11","made_ms":1,"items":[{"hash":"0123456789abcdef","text":"fix(x): y","source":"commit","label":"17fd2c1","build":"17fd2c11"}],"unmatched":[]}"#;
+    std::fs::write(&path, old).unwrap();
+    let list = Checklist::load(&path).unwrap().expect("loads");
+    assert_eq!(list.items[0].area, "");
+    assert!(list.areas.is_empty());
+    assert!(list.items[0].is_developer_note());
+    let json = String::from_utf8(serde_json::to_vec(&list.items[0]).unwrap()).unwrap();
+    assert!(!json.contains("area"), "an empty area is not written: {json}");
 }
 
 #[test]

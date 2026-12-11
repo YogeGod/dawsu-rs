@@ -39,7 +39,7 @@ Click the mascot in the main window to open or close the panel. Drag the mascot 
 | **Chat** | Write what you see and press **Send**. Claude answers in the same box. Claude can also light up an element with a short outline. |
 | **Point at it** | Click the element you mean (Esc cancels). The click does not reach the app. The element goes with your next message. On a drawn area (timeline, waveform) the helper sends the spot and a small box around it. |
 | **Record a bug** | Drag a box over the bug, then press **Record** (or Enter). See [Recording a bug](#4-recording-a-bug). |
-| **What to test** | A list of what changed since the last test build: new CHANGELOG lines, `feat`/`fix` commits and the manual test steps from agent run logs. Tick each item when you have checked it. Items you did not tick come back in the next build, marked "from an earlier build". |
+| **What to test** | Plain click-and-check steps for what is new since the last test build, grouped by area (Mascot, Chat, Drum Map Setup and so on). The steps come from `docs/testing/what-to-test.md`. Tick each step when you have checked it. Steps you did not tick come back in the next build, marked "from an earlier build". Notes for developers (commits, CHANGELOG lines, agent run-log steps) stay hidden; **Show developer notes** at the bottom opens them. |
 | **UI ideas** | Write a UI idea, if you like with **Point at it** or a dragged box. **Create HTML/PNG mockup** asks Claude for a mockup in dawsu!'s own look (default dark palette). **Send to queue** turns the idea into a work-queue proposal, only after you confirm the click. Each idea shows a thumbnail and a status: new, mockup asked, mockup ready, sent to queue. |
 
 ## 4. Recording a bug

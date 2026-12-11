@@ -46,6 +46,12 @@ impl Repo {
         run_git(&self.dir, &["commit", "-q", "-m", subject], secs);
     }
 
+    /// Commits `docs/testing/what-to-test.md` with `text`.
+    fn commit_steps(&self, text: &str, subject: &str, secs: u64) {
+        fs::create_dir_all(self.dir.join("docs/testing")).unwrap();
+        self.commit(STEPS_FILE, text, subject, secs);
+    }
+
     fn build(&self, now: u64) -> BuildReport {
         let input = BuildInput { repo: &self.dir, runs: Some(&self.runs), dirs: &self.dirs, build: None, now_ms: now * 1000 };
         build(&input).unwrap()
@@ -226,6 +232,82 @@ fn two_different_dirty_states_get_different_fingerprints() {
         assert!(!seen.contains(&t.fingerprint), "{change:?} gave a fingerprint seen before");
         seen.push(t.fingerprint);
     }
+}
+
+/// `(area, text, earlier)` of the plain steps, in list order.
+fn steps(list: &Checklist) -> Vec<(String, String, bool)> {
+    list.items.iter().filter(|i| i.source == Source::Steps).map(|i| (i.area.clone(), i.text.clone(), list.is_earlier(i))).collect()
+}
+
+fn step(area: &str, text: &str, earlier: bool) -> (String, String, bool) {
+    (area.to_owned(), text.to_owned(), earlier)
+}
+
+#[test]
+fn the_first_build_takes_every_step_even_when_the_history_is_longer_than_the_commit_window() {
+    let r = repo("checklist-steps-first");
+    r.commit_steps("# What to test\n\n## Mascot\n- Click it — it jumps.\n", "docs: steps", NOW - 9000);
+    for n in 0..FIRST_BUILD_COMMITS + 2 {
+        r.commit("a.txt", &n.to_string(), &format!("feat: change {n}"), NOW - 8000 + n as u64);
+    }
+    r.commit_steps("# What to test\n\n## Mascot\n- Click it — it jumps.\n\n## Chat\n- Press Send — an answer appears.\n", "docs: more steps", NOW - 7000);
+
+    let report = r.build(NOW);
+    let list = r.list();
+    assert_eq!(
+        steps(&list),
+        [step("Mascot", "Click it — it jumps.", false), step("Chat", "Press Send — an answer appears.", false)],
+        "the first build takes all bullets"
+    );
+    assert_eq!(list.areas, ["Mascot", "Chat"]);
+    assert_eq!(report.steps, 2);
+}
+
+#[test]
+fn a_later_build_takes_only_the_steps_added_since_the_last_build_and_carries_unticked_ones() {
+    let r = repo("checklist-steps-later");
+    r.commit_steps("## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n", "docs: steps", NOW - 7200);
+    r.build(NOW - 7000);
+    let first = r.list();
+    let mut ticks = Ticks::default();
+    ticks.set(first.items.iter().find(|i| i.text == "Hover it — it perks up.").unwrap(), true);
+    ticks.save(&r.dirs.ticks()).unwrap();
+    r.commit_steps(
+        "## Chat\n- Press Send — an answer appears.\n\n## Mascot\n- Click it — it jumps.\n- Hover it — it perks up.\n- Drag it — it swings.\n",
+        "docs: more steps",
+        NOW - 5000,
+    );
+
+    let report = r.build(NOW);
+    let list = r.list();
+    assert_eq!(
+        steps(&list),
+        [step("Chat", "Press Send — an answer appears.", false), step("Mascot", "Drag it — it swings.", false), step("Mascot", "Click it — it jumps.", true)],
+        "only added lines are new; the unticked old step carries over, the ticked one drops off"
+    );
+    assert_eq!(list.areas, ["Chat", "Mascot"], "the order of the headings in the file now");
+    assert_eq!(report.steps, 2);
+    assert!(list.items.iter().filter(|i| i.source == Source::Commit).all(crate::checklist::Item::is_developer_note));
+}
+
+#[test]
+fn an_unknown_last_commit_takes_every_step_and_a_dirty_build_reads_the_working_tree() {
+    let r = repo("checklist-steps-gone");
+    r.commit_steps("## Mascot\n- Click it — it jumps.\n", "docs: steps", NOW - 7200);
+    let gone = BuildEntry {
+        build: "1234567".into(),
+        commit: "1234567890abcdef1234567890abcdef12345678".into(),
+        fingerprint: String::new(),
+        time_ms: (NOW - 6000) * 1000,
+    };
+    Builds::default().append(gone, &r.dirs.builds()).unwrap();
+    r.build(NOW - 5000);
+    assert_eq!(steps(&r.list()), [step("Mascot", "Click it — it jumps.", false)]);
+
+    fs::write(r.dir.join(STEPS_FILE), "## Mascot\n- Click it — it jumps.\n- Not committed yet — still listed.\n").unwrap();
+    r.build(NOW);
+    let list = r.list();
+    assert_eq!(steps(&list), [step("Mascot", "Not committed yet — still listed.", false), step("Mascot", "Click it — it jumps.", true)]);
 }
 
 #[test]

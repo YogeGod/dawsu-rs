@@ -1,5 +1,6 @@
-//! The three sources of the checklist as pure text parsers (plan 3.6): a `CHANGELOG.md` diff,
-//! commit subjects, and agent run-log entries. Git and the file system are in [`super::builder`].
+//! The sources of the checklist as pure text parsers (plan 3.6): a diff of the plain test steps
+//! file (`docs/testing/what-to-test.md`), a `CHANGELOG.md` diff, commit subjects, and agent
+//! run-log entries. Git and the file system are in [`super::builder`].
 
 use super::normalise;
 use std::collections::HashSet;
@@ -43,6 +44,67 @@ pub fn changelog_bullets(diff: &str) -> Vec<String> {
     }
     let mut seen = HashSet::new();
     added.into_iter().filter(|t| !removed.contains(&normalise(t)) && seen.insert(normalise(t))).collect()
+}
+
+/// The `## <Area>` heading text of a line, or `None` (`#` and `###` are not areas).
+fn area_heading(line: &str) -> Option<&str> {
+    heading(line).filter(|(level, _)| *level == 2).map(|(_, text)| text)
+}
+
+/// The steps a full-context diff of the steps file adds: `(area, text)` for every top-level
+/// `- ` bullet on a `+` line, with the `## <Area>` heading it sits under (empty before the first
+/// one). The diff must carry the whole file as context (`git diff --unified=<large>`) so every
+/// added line sees its heading. A bullet also removed in the same diff moved; it is not new.
+pub fn added_steps(diff: &str) -> Vec<(String, String)> {
+    let mut added = Vec::new();
+    let mut removed = HashSet::new();
+    let mut area = String::new();
+    let mut in_hunk = false;
+    for line in diff.lines().map(|l| l.trim_end_matches('\r')) {
+        if line.starts_with("diff ") {
+            in_hunk = false;
+            area.clear();
+            continue;
+        }
+        if line.starts_with("@@") {
+            in_hunk = true;
+            continue;
+        }
+        if !in_hunk {
+            continue;
+        }
+        let (sign, rest) = match line.split_at_checked(1) {
+            Some((s @ (" " | "+" | "-"), rest)) => (s, rest),
+            _ => continue,
+        };
+        if sign != "-"
+            && let Some(title) = area_heading(rest)
+        {
+            title.clone_into(&mut area);
+            continue;
+        }
+        let Some(text) = rest.strip_prefix("- ").map(str::trim).filter(|t| !t.is_empty()) else { continue };
+        match sign {
+            "+" => added.push((area.clone(), text.to_owned())),
+            "-" => {
+                removed.insert(normalise(text));
+            }
+            _ => {}
+        }
+    }
+    let mut seen = HashSet::new();
+    added.into_iter().filter(|(_, t)| !removed.contains(&normalise(t)) && seen.insert(normalise(t))).collect()
+}
+
+/// The `## <Area>` headings of the steps file, in file order, each once.
+pub fn step_areas(text: &str) -> Vec<String> {
+    let mut areas: Vec<String> = Vec::new();
+    for title in text.lines().map(|l| l.trim_end_matches('\r')).filter_map(area_heading) {
+        if !title.is_empty() && !areas.iter().any(|a| a == title) {
+            areas.push(title.to_owned());
+        }
+    }
+    areas
 }
 
 /// The text of a Markdown bullet line (`- x` or `* x`, any indent), or `None`.
