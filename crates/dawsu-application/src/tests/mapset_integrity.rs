@@ -267,7 +267,9 @@ fn write_between_stat_and_read_is_not_cached_and_reruns() {
     std::thread::sleep(Duration::from_millis(40));
     write_diff(&s.folder, "Easy", SAME);
     trigger(&mut s.app);
-    poll_until(&mut s.app, "the rerun after the write", |a| report(a, "Easy").missing == 2);
+    // The first (stale) job already shows the new content: wait for the second read itself.
+    poll_until(&mut s.app, "the rerun after the write", |a| a.async_jobs.mapset_overview.integrity.checked.lock().unwrap().len() >= 2);
+    assert_eq!(report(&s.app, "Easy").missing, 2);
     settle(&mut s.app);
     let easy = row(&s.app, "Easy").path;
     assert_eq!(take_checked(&s.app), vec![easy.clone(), easy], "the child is read again after the write");
