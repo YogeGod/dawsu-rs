@@ -826,7 +826,7 @@ impl Application {
             )
             .map_err(|e| envelopes.refused(e))
             .and_then(|mut plan| {
-                if !thread_options.allow_schema_growth && prev_schema_len > 0 && plan.export_index_schema.len() > prev_schema_len {
+                if !thread_options.allow_schema_growth && prev_schema_len > 0 && plan.export_index_schema.as_ref().map_or(0, |s| s.len()) > prev_schema_len {
                     return Err(
                         "Export needed new custom sample indices, but schema growth is locked. Turn on Allow schema growth to allocate new indices.".into()
                     );
@@ -3100,5 +3100,27 @@ mod tests {
         assert!(files.binary_search(&"dawsu-mix-kept.wav".to_string()).is_ok(), "{files:?}");
         assert!(files.binary_search(&"dawsu-mix-removed.wav".to_string()).is_err(), "{files:?}");
         assert!(app.export.publishing.is_empty());
+    }
+
+    /// A mix-aware write replaces the mapset's index schema: a new schema drops stale keys, an
+    /// empty one clears it, and a write without mixes (no schema) leaves it as it was.
+    #[test]
+    fn a_reviewed_write_replaces_the_index_schema() {
+        use std::collections::BTreeMap;
+        let map = mapset("export-schema-replace");
+        let mut app = opened(&map.source);
+        let schema = |pairs: &[(&str, u32)]| pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>();
+        let finish = |app: &mut Application, written: Option<BTreeMap<String, u32>>| {
+            let (send, receive) = mpsc::channel();
+            app.jobs = Some(receive);
+            app.busy = true;
+            send.send(crate::JobResult::Output(Ok((0, None, Vec::new(), written)))).unwrap();
+            wait_main(app);
+            app.document.as_ref().unwrap().export_index_schema.clone()
+        };
+        app.document.as_mut().unwrap().export_index_schema = schema(&[("stale", 3), ("kept", 4)]);
+        assert_eq!(finish(&mut app, Some(schema(&[("kept", 4), ("new", 5)]))), schema(&[("kept", 4), ("new", 5)]));
+        assert_eq!(finish(&mut app, None), schema(&[("kept", 4), ("new", 5)]));
+        assert_eq!(finish(&mut app, Some(BTreeMap::new())), BTreeMap::new());
     }
 }

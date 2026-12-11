@@ -429,8 +429,9 @@ impl Application {
                         }
                         self.start_sweep(false);
                         if let Some(d) = self.document.as_mut() {
-                            if !index_schema.is_empty() {
-                                d.export_index_schema.extend(index_schema);
+                            // A mix-aware write replaces the schema (an empty one clears it); `None` keeps it.
+                            if let Some(schema) = index_schema {
+                                d.export_index_schema = schema;
                             }
                             if let Ok(entries) = std::fs::read_dir(d.path.parent().unwrap()) {
                                 let difficulties: Vec<PathBuf> = entries

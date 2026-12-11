@@ -91,8 +91,8 @@ pub struct WritePlan {
     pub(super) hs_mode_targets: Vec<PathBuf>,
     /// Non-blocking osu! Ranking Criteria & playback warnings for newly staged mixes.
     pub sample_warnings: Vec<crate::sample_checks::SampleHealthReport>,
-    /// Updated custom-index stability schema produced while staging mixes.
-    pub(super) export_index_schema: std::collections::BTreeMap<String, u32>,
+    /// The custom-index schema after this write, which replaces the mapset's; `None` without mixes.
+    pub(super) export_index_schema: Option<std::collections::BTreeMap<String, u32>>,
     /// Slider tick green lines injected by `TickPolicy::Render`, keyed by target filename.
     pub(super) tick_writes: std::collections::BTreeMap<String, Vec<dawsu_hitsounding::tick_render::TickWrite>>,
     pub verification: ExportVerificationSummary,
@@ -593,7 +593,7 @@ pub(super) fn generate_report_for_version(
                 moments: Vec::new(),
                 hs_mode_targets: vec![target.clone()],
                 sample_warnings: Vec::new(),
-                export_index_schema: mixes.index_schema,
+                export_index_schema: Some(mixes.index_schema),
                 tick_writes: Default::default(),
                 verification: Default::default(),
                 pending_snapshot: None,
@@ -773,7 +773,7 @@ fn copy_after(
         moments: Vec::new(),
         hs_mode_targets: Vec::new(),
         sample_warnings: Vec::new(),
-        export_index_schema: source.export_index_schema.clone(),
+        export_index_schema: Some(source.export_index_schema.clone()),
         tick_writes: Default::default(),
         verification: Default::default(),
         pending_snapshot: None,
@@ -805,7 +805,7 @@ fn copy_after(
                         &source.pending,
                         auto_fix_staged_mixes,
                         single_format,
-                        &plan.export_index_schema,
+                        plan.export_index_schema.as_ref().unwrap_or(&source.export_index_schema),
                         reserved_silent_index,
                         cancel,
                     )
@@ -823,7 +823,7 @@ fn copy_after(
                         continue;
                     }
                 };
-                plan.export_index_schema.extend(mixes.index_schema);
+                plan.export_index_schema.get_or_insert_default().extend(mixes.index_schema);
                 plan.targets.push(TargetCounts {
                     path: path.clone(),
                     matched: target.matched,
@@ -993,7 +993,7 @@ pub(super) fn export_report(
     let mut details = base.details;
     details.append(&mut plan.details);
     let mut merged_schema = base.export_index_schema;
-    merged_schema.extend(plan.export_index_schema);
+    merged_schema.get_or_insert_default().extend(plan.export_index_schema.unwrap_or_default());
     let mut export = WritePlan {
         label: "Export hitsounds".into(),
         files,

@@ -293,7 +293,7 @@ impl PendingSave {
 }
 
 type DrumVstSource = (usize, SampleIdentity, i32);
-type OutputJobResult = (usize, Option<String>, Vec<String>, std::collections::BTreeMap<String, u32>);
+type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collections::BTreeMap<String, u32>>);
 
 enum JobResult {
     Open(Option<u64>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, String>),
