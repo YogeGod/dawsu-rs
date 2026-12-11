@@ -21,7 +21,7 @@ pub(crate) enum Event {
     Picked,
     /// A UI idea was saved.
     IdeaSaved,
-    /// "Record a bug" opened its box tool.
+    /// Record or Enter started a clip.
     RecordBegun,
     /// The owner clicked the mascot.
     MascotClicked,
@@ -77,14 +77,14 @@ const IDEA_SAVED: &[&str] = &[
 ];
 
 const RECORD_BEGUN: &[&str] = &[
-    "Drag a box around the crime scene. Onii-sama's crime, obviously.",
+    "Rolling! The crime scene is in frame. Onii-sama's crime, obviously.",
     "Recording? I-I'll watch, but only to laugh at Onii-sama's bug.",
-    "Box it up! Or Onii-sama will say it works on his machine. Again.",
-    "Lights, camera, Onii-sama's mistakes! Drag the box, quick.",
+    "We're rolling. Let's hear Onii-sama say it works on his machine now.",
+    "Lights, camera, Onii-sama's mistakes! Take ninety-seven.",
     "Recording mode. Even the timing points will testify against Onii-sama.",
     "Catch it in the act! Onii-sama can't deny a recording. B-baka.",
-    "Ugh, filming Onii-sama's mess again? Fine. Drag the box.",
-    "Box it tight. Onii-sama's bugs get shy when anyone is watching.",
+    "Ugh, filming Onii-sama's mess again? Fine. I'm rolling.",
+    "Shh, we're rolling. Onii-sama's bugs get shy when anyone is watching.",
 ];
 
 const MASCOT_CLICKED: &[&str] = &[

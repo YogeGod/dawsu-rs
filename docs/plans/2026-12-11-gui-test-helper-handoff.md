@@ -60,6 +60,7 @@ Plan slices S0-S8 are DONE, and so are these owner additions:
 | "Claude: listening / not connected" from the `wait` heartbeat (`listener.json`) | `1516ebd0`, `a43e2ab9` |
 | Owner's drum mascot, 6 faces (one per state) + motion per state | `289719be`, `ff96addc`, `037eb64e`, `41233429`, `98c97a49` |
 | T9: mascot + panel stop covering controls (saved spot, Minimize, nearest free corner while recording) | `65ec16c8`, `bcf1434c` |
+| Recording quip timing (Astra item 1) | Record and Enter trigger the line only on success. Hide it when the crop would catch it. |
 
 Note: S6 (UI ideas tab) was committed as `95e4b20e wip(...)`; later steps built on it and its tests pass, but give the ideas flow one manual check.
 
@@ -67,7 +68,7 @@ Note: S6 (UI ideas tab) was committed as `95e4b20e wip(...)`; later steps built 
 
 Do these on `feat/gui-helper-astra`, tests first, one commit per item. Items 1-6 are small and found in build 3 testing; 7-10 are bigger owner ideas.
 
-1. **Recording quip timing.** The bubble says "Recording?!" before Record is pressed. Show the recording quip only after recording starts. (bug plan, row "(no id)" at line ~111)
+1. **Recording quip timing. Done.** Five recording smoke tests passed, including the tight crop and early stop.
 2. **✗ gets a mascot reaction (48).** Add a "step failed" quip set (sympathetic tsundere, same voice as the others) and trigger it on ✗.
 3. **"Point at it" top edge (47).** The first click at the button's top edge did nothing. Use the full button rect for the click area.
 4. **Pick label (46).** Status says `Pointing at: Unknown "Snap 1/4"`. Drop the raw role name: `Pointing at: "Snap 1/4"`.

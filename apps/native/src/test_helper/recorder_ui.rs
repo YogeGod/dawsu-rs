@@ -71,13 +71,14 @@ pub(crate) fn show_record_bar(ctx: &egui::Context, rec: &Recorder, boxes: &BoxTo
 /// While recording: the outline outside the box and the collapsed mascot (red dot, countdown)
 /// where the mascot was (`home`), or in the free corner nearest to it when the box covers that
 /// spot, or nothing when no corner is free.
-pub(crate) fn show_recording(ctx: &egui::Context, rec: &Recorder, palette: &Palette, home: egui::Rect) -> Option<RecAction> {
+pub(crate) fn show_recording(ctx: &egui::Context, rec: &Recorder, palette: &Palette, home: egui::Rect, panel: &mut super::panel::Panel) -> Option<RecAction> {
     let Stage::Recording(recording) = &rec.stage else { return None };
     let painter = ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("dawsu-test-helper-record-outline")));
     painter.rect_stroke(outline_rect(recording.box_points), 0.0, egui::Stroke::new(OUTLINE_WIDTH, palette.error), egui::StrokeKind::Outside);
     let (screen, _) = window(ctx);
     let spot = collapsed_rect(screen, recording.box_points, home)?;
     let now = ctx.input(|i| i.time);
+    panel.show_bubble(ctx, spot, now, Some(recording.box_points));
     let mut action = None;
     egui::Area::new(collapsed_area_id()).order(Order::Tooltip).fixed_pos(spot.min).show(ctx, |ui| {
         let (rect, response) = ui.allocate_exact_size(COLLAPSED_SIZE, egui::Sense::click());

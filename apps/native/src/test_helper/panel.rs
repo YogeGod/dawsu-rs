@@ -184,13 +184,13 @@ impl Panel {
         self.say_due = None;
     }
 
-    /// Shows the due line, then draws the bubble until it expires or is clicked away.
-    fn show_bubble(&mut self, ctx: &egui::Context, mascot_rect: egui::Rect, now: f64) {
-        if let Some(event) = self.say_due.take() {
-            self.quips.stir(now.to_bits());
-            self.bubble = Some(Bubble::new(event, self.quips.pick(event), now));
-        }
-        if self.bubble.as_ref().is_some_and(|b| !b.shown(now) || bubble::show(ctx, b, mascot_rect, now)) {
+    pub(crate) fn start_line(&mut self, event: Event, now: f64) {
+        self.quips.stir(now.to_bits());
+        self.bubble = Some(Bubble::new(event, self.quips.pick(event), now));
+    }
+
+    pub(crate) fn show_bubble(&mut self, ctx: &egui::Context, mascot_rect: egui::Rect, now: f64, crop: Option<egui::Rect>) {
+        if self.bubble.as_ref().is_some_and(|b| !b.shown(now) || bubble::show(ctx, b, mascot_rect, now, crop)) {
             self.bubble = None;
         }
         if let Some(wake) = self.bubble.as_ref().and_then(|b| b.wake(now)) {
@@ -297,7 +297,10 @@ impl Panel {
         } else {
             self.more_open = false;
         }
-        self.show_bubble(ctx, mascot_rect, now);
+        if let Some(event) = self.say_due.take() {
+            self.start_line(event, now);
+        }
+        self.show_bubble(ctx, mascot_rect, now, None);
         self.save_layout(worker);
         // The life motion uses every frame the app draws anyway (input, playback). The mascot asks
         // for frames of its own only while the owner is active or the helper is in use, so an idle

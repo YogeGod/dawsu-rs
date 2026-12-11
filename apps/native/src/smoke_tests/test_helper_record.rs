@@ -44,6 +44,10 @@ fn stage_name<S>(h: &Harness<'_, S>) -> &'static str {
     })
 }
 
+fn recording_line<S>(h: &Harness<'_, S>) -> Option<&'static str> {
+    with_helper(h, |p| p.panel.bubble.as_ref().filter(|b| b.event == helper::QuipEvent::RecordBegun).map(|b| b.text))
+}
+
 /// Opens the panel, presses "Record a bug" and checks the box tool is out.
 fn begin<S>(h: &mut Harness<'_, S>) {
     open_panel(h);
@@ -89,13 +93,13 @@ fn helper_record_a_bug_collapses_the_panel_and_saves_the_box_and_the_map_path_on
     let (hits, selected) = (total_hits(h.state()), selection_count(h.state()));
     begin(&mut h);
     assert_eq!(log.lock().unwrap().warm_ups, 1, "one warm-up shot when the box tool opens");
-    let said = with_helper(&h, |p| p.panel.bubble.as_ref().map(|b| b.event));
-    assert_eq!(said, Some(helper::QuipEvent::RecordBegun), "the mascot says a line while the box is dragged");
+    assert_eq!(recording_line(&h), None, "opening the box tool is not recording");
     drag(&mut h, from, to);
     let box_points = egui::Rect::from_two_pos(from, to);
     assert_eq!(with_helper(&h, |p| p.tools.boxes), BoxTool::Done(box_points));
     assert!(h.query_by_label(RECORD_NOW_LABEL).is_some(), "the Record bar is next to the box");
     assert!(log.lock().unwrap().passes.is_empty(), "nothing is recorded before Record");
+    assert_eq!(recording_line(&h), None, "a selected box still needs Record");
 
     h.get_by_label(RECORD_NOW_LABEL).click();
     // Step by step: no picture is asked for in a pass that drew the panel.
@@ -115,13 +119,15 @@ fn helper_record_a_bug_collapses_the_panel_and_saves_the_box_and_the_map_path_on
             // egui hides a new area for its first (sizing) pass.
             if recording_passes > 2 {
                 assert!(h.query_by_label(STOP_LABEL).is_some(), "the collapsed mascot is shown away from the box");
+                let line = recording_line(&h).expect("Record triggered a line");
+                assert!(!h.get_by_label(line).rect().intersects(box_points), "the bubble stays outside the recording");
             }
         }
     }
     let asked = log.lock().unwrap().passes.len();
     assert!((5..=7).contains(&asked), "about 1.5 s of pictures at 4 per second: {asked}");
     assert_eq!(with_helper(&h, |p| p.tools.boxes), BoxTool::Off, "Record used up the box");
-    assert!(with_helper(&h, |p| p.panel.bubble.is_none()), "Record put the speech bubble away");
+    assert!(recording_line(&h).is_some(), "Record replaced the previous bubble with the recording line");
     // A click on the collapsed mascot stops the recording.
     h.get_by_label(STOP_LABEL).click();
     step_until_helper(&mut h, WAIT, "the review", |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some()));
@@ -279,6 +285,26 @@ fn drag_any<S>(h: &mut Harness<'_, S>, from: egui::Pos2, to: egui::Pos2) {
 }
 
 #[test]
+fn helper_record_keeps_the_bubble_out_of_the_crop_when_only_the_mascot_fits() {
+    let scratch = Scratch::new("helper-record-bubble");
+    let (mut h, root) = keys_harness(&scratch);
+    wait_for_hello(&mut h, &root);
+    install_fake(&h, true);
+    begin(&mut h);
+    let screen = h.ctx.content_rect();
+    with_helper(&h, |p| {
+        let home = p.panel.mascot_rect(screen);
+        let crop = egui::Rect::from_min_max(screen.min, egui::pos2(home.left() - 10.0, screen.bottom()));
+        p.tools.boxes = BoxTool::Done(crop);
+        p.act_for_test(&h.ctx, RecAction::Record);
+    });
+    h.run_steps(4);
+    assert!(h.query_by_label(STOP_LABEL).is_some());
+    let line = recording_line(&h).expect("recording started");
+    assert!(h.query_by_label(line).is_none(), "the bubble would be in the clip");
+}
+
+#[test]
 fn helper_record_takes_enter_and_esc_and_the_app_never_sees_them() {
     let scratch = Scratch::new("helper-record-keys");
     let (mut h, root) = keys_harness(&scratch);
@@ -290,8 +316,10 @@ fn helper_record_takes_enter_and_esc_and_the_app_never_sees_them() {
     key(&mut h, Key::Enter);
     h.run_steps(3);
     assert_eq!(stage_name(&h), "recording", "Enter pressed Record");
+    assert!(recording_line(&h).is_some());
     key(&mut h, Key::Escape);
     step_until_helper(&mut h, WAIT, "the review", |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some()));
+    assert_eq!(recording_line(&h), None, "no recording line during review");
     assert!(with_helper(&h, |p| matches!(&p.recorder.stage, Stage::Review(r) if r.frames.is_some_and(|f| f.1 == EndReason::Stopped))), "Esc stopped it");
     assert!(!h.state().seen.contains(&Key::Enter) && !h.state().seen.contains(&Key::Escape), "the app saw {:?}", h.state().seen);
     h.get_by_label(DISCARD_LABEL).click();

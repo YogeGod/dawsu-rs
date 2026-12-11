@@ -51,7 +51,7 @@ Click the mascot in the main window to open or close the panel. Drag the mascot 
 
 1. Click **Record a bug**.
 2. Drag a box over the area of the bug. Drag again to change it, or press Esc to cancel.
-3. Press **Record**. The panel shrinks to the mascot with a red dot and a 5-second countdown, away from your box.
+3. Press **Record** or Enter. The panel shrinks to the mascot with a red dot and a 5-second countdown. Its recording bubble appears only once recording starts and only if it fits outside your box.
 4. Make the bug happen. Press Esc or click the red dot to stop early.
 5. Write a note and click **Save bug**, or click **Discard**.
 
