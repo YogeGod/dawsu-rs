@@ -63,6 +63,8 @@ pub(crate) struct Panel {
     pub(crate) bounce_from: Option<f64>,
     /// When the pointer last came onto the mascot (for the hover wiggle), and when it was last clicked (the jump).
     pub(crate) touch: mascot::Touch,
+    /// Until when (egui time) the mascot asks for its own frames after the owner's last input.
+    awake_until: f64,
     /// Chat or "What to test" (S5).
     pub(crate) tab: Tab,
     pub(crate) checklist: ChecklistView,
@@ -119,7 +121,7 @@ impl Panel {
 
     /// The mascot's square this frame.
     pub(crate) fn mascot_rect(&self, screen: egui::Rect) -> egui::Rect {
-        let size = vec2(mascot::SIZE, mascot::SIZE);
+        let size = mascot::SIZE;
         let default = screen.right_bottom() - size - vec2(MARGIN, MARGIN);
         let at = self.mascot_at.unwrap_or(default);
         let max = (screen.right_bottom() - size).max(screen.min);
@@ -143,10 +145,10 @@ impl Panel {
             } else if response.clicked() {
                 self.open = !self.open;
                 self.focus_draft = self.open;
-                self.touch.jump_from = Some(now);
+                self.touch.click_from = Some(now);
             }
             self.touch.hover(now, response.hovered());
-            mascot::paint(ui.painter(), rect, &palette, mascot::pose(now, self.open, self.bounce_from).touched(now, &self.touch));
+            mascot::paint(ui.painter(), rect, &palette, mascot::pose(now, self.bounce_from).touched(now, &self.touch));
         });
         let mut action = None;
         if self.open {
@@ -154,10 +156,16 @@ impl Panel {
         } else {
             self.more_open = false;
         }
+        // The life motion uses every frame the app draws anyway (input, playback). The mascot asks
+        // for frames of its own only while the owner is active or the helper is in use, so an idle
+        // app with a closed helper stays idle.
+        if ctx.input(|i| !i.events.is_empty() || i.pointer.is_moving()) {
+            self.awake_until = now + mascot::AWAKE_SECS;
+        }
         if self.touch.moving(now) {
             ctx.request_repaint();
-        } else if let Some(delay) = mascot::next_repaint(now, self.open, self.bounce_from) {
-            ctx.request_repaint_after(delay);
+        } else if self.open || now < self.awake_until || self.bounce_from.is_some_and(|t| (0.0..mascot::BOUNCE_SECS).contains(&(now - t))) {
+            ctx.request_repaint_after(mascot::next_repaint(now, self.bounce_from));
         }
         action
     }

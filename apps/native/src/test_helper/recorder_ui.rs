@@ -84,8 +84,8 @@ pub(crate) fn show_recording(ctx: &egui::Context, rec: &Recorder, palette: &Pale
         if response.clicked() {
             action = Some(RecAction::Stop);
         }
-        let face = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + mascot::SIZE / 2.0), vec2(mascot::SIZE, mascot::SIZE));
-        mascot::paint(ui.painter(), face, palette, mascot::pose(now, false, None));
+        let face = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + mascot::SMALL.y / 2.0), mascot::SMALL);
+        mascot::paint(ui.painter(), face, palette, mascot::pose(now, None));
         ui.painter().circle_filled(face.right_top() + vec2(-4.0, 4.0), 6.0, palette.error);
         let seconds = recording.remaining(now).ceil();
         ui.painter().text(
