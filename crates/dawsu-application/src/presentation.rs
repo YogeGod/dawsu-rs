@@ -733,6 +733,71 @@ mod hidden_hits_tests {
         assert!(shown_row(&app, &lane).is_some(), "the index-2 hitnormal lane has a header row in default mode");
         let numbers = header_numbers(&app);
         assert!(numbers.contains_key(&lane), "the lane gets a display number");
+
+        // The divider splits skin lanes from the rest: only the index-2 row goes under it.
+        let scene = crate::view::snapshot_scene(&app, false).expect("scene");
+        assert_eq!(scene.other_lane_rows, vec![shown_row(&app, &lane).unwrap()], "only the index-2 row is under the divider");
+        let lanes = &app.document().unwrap().composer.lanes;
+        for row in scene.lane_order.iter().filter(|row| !scene.other_lane_rows.contains(row)) {
+            assert!(default_mode_skin_lane(&lanes[*row]), "a row above the divider is a skin lane: {:?}", lanes[*row]);
+        }
+    }
+
+    /// Fix round 3 item 5: a lane a toggle adds (index-2 whistle, played by the skin whistle that
+    /// no hit used at open) has its sound at once, not only after a reload.
+    #[test]
+    fn a_whistle_lane_added_by_a_toggle_has_its_sound() {
+        let scratch = Scratch::new("hidden-hits-toggle-sound");
+        let defaults = scratch.path("defaults");
+        std::fs::create_dir(&defaults).unwrap();
+        let mut wave = b"RIFF\x2c\x01\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x08\x01\0\0".to_vec();
+        wave.extend((0..132i16).flat_map(|i| (i * 100).to_le_bytes()));
+        for name in ["normal-hitnormal.wav", "normal-hitwhistle.wav"] {
+            std::fs::write(defaults.join(name), &wave).unwrap();
+        }
+        let path = scratch.path("map.osu");
+        std::fs::write(&path, MAP).unwrap();
+        let mut app = Application::headless_persistent(scratch.path("data"));
+        app.preferences.default_samples = defaults;
+        app.request_open(path);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let (normal2, whistle2) = (index2(Hitsound::Normal), index2(Hitsound::Whistle));
+        assert!(app.lane_clip(&normal2).is_some(), "fixture: the index-2 hitnormal plays the skin hitnormal");
+        {
+            let c = &mut app.document.as_mut().unwrap().composer;
+            let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
+            c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
+        }
+        assert!(app.toggle_selection_addition(Hitsound::Whistle));
+        assert!(app.lane_clip(&whistle2).is_some(), "the new whistle lane plays at once");
+    }
+
+    /// Fix round 3 item 3: a default-mode paste of an index-2 hit places it and says so.
+    #[test]
+    fn default_mode_paste_of_an_index_2_hit_says_pasted() {
+        let scratch = Scratch::new("hidden-hits-default-paste");
+        let mut app = opened(&scratch);
+        app.set_default_hitsound_mode(true);
+        let normal2 = index2(Hitsound::Normal);
+        {
+            let c = &mut app.document.as_mut().unwrap().composer;
+            let moment = c.hitsounds().moments().iter().position(|m| m.has_hit(&normal2)).expect("the index-2 hit");
+            c.selected.replace([HitKey { moment, lane: normal2.clone() }]);
+        }
+        app.command("copy");
+        app.seek(3000.0);
+        app.command("paste");
+        assert_eq!(app.status, "Pasted 1 hit");
+        let c = &app.document().unwrap().composer;
+        let selected: Vec<HitKey> = c.selected.items().iter().cloned().collect();
+        assert_eq!(selected.len(), 1, "the pasted hit is selected");
+        let moment = &c.hitsounds().moments()[selected[0].moment];
+        assert!(selected[0].lane == normal2 && moment.has_hit(&normal2) && (moment.time().ms() - 3000.0).abs() < 1.0, "the index-2 hit is at 3000 ms");
     }
 
     #[test]
