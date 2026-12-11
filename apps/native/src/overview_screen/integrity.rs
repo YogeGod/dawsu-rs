@@ -347,8 +347,9 @@ fn import_button(ui: &mut egui::Ui, app: &Application, open_master: bool, checki
 /// Why Import has no difficulty to tick, from the children's reports (the button's off hover).
 pub(crate) fn nothing_to_import(app: &Application) -> String {
     let rows = &app.mapset_overview().rows;
-    let reports: Vec<_> = rows.iter().filter_map(|r| app.mapset_row_integrity(&r.path).report().cloned()).collect();
-    nothing_to_import_in(reports.iter())
+    // Each row holds its report behind an `Arc`: no report is copied per frame.
+    let rows: Vec<RowIntegrity> = rows.iter().map(|r| app.mapset_row_integrity(&r.path)).collect();
+    nothing_to_import_in(rows.iter().filter_map(RowIntegrity::report))
 }
 
 fn nothing_to_import_in<'a>(reports: impl Iterator<Item = &'a IntegrityReport>) -> String {

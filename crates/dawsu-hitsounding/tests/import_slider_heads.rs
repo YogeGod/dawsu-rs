@@ -180,21 +180,50 @@ fn import_check_on_copied_mapsets() {
             let version = child_name.rsplit_once('[').map_or(child_name.as_str(), |(_, v)| v.trim_end_matches("].osu"));
             let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
             let mut first_times = Vec::new();
+            let mut applied = String::new();
             if let dawsu_hitsounding::copy::CopyOutcome::Targets(t) =
                 dawsu_hitsounding::copy::copy_hitsounds(&hits, &master, std::slice::from_ref(&child), &listing, &import_options(), &|| false, &mut |_, _| {})
                 && let Some(dawsu_hitsounding::copy::TargetOutcome::Planned(p)) = t.into_iter().next()
             {
+                let mut head_times = std::collections::BTreeSet::new();
                 for problem in p.problems.iter().filter(|p| !dawsu_hitsounding::compile::problem_is_mixable(p, Placement::GreenLines)) {
                     let kind = format!("{:?}", problem.kind);
                     *kinds.entry(kind.split('(').next().unwrap_or_default().to_string()).or_default() += 1;
                     if first_times.len() < 3 {
                         first_times.push(problem.time.ms());
                     }
+                    if problem.kind == ProblemKind::BodyVolumeNeedsHead {
+                        head_times.insert(problem.time.ms() as i64);
+                    }
                 }
+                // Why each blocked head is left: master moments within 10 ms (two or more is a
+                // layered or merged head), or a master hit with its own volume.
+                let near = |t: i64| hits.moments().iter().filter(|m| (m.time().ms() as i64 - t).abs() <= 10).collect::<Vec<_>>();
+                let layered = head_times.iter().filter(|&&t| near(t).len() > 1).count();
+                let own_volume = head_times.iter().filter(|&&t| near(t).len() == 1 && near(t)[0].has_hit_volume_overrides()).count();
+                let sample = head_times.iter().find(|&&t| near(t).len() <= 1 && !near(t).first().is_some_and(|m| m.has_hit_volume_overrides()));
+                applied = format!("heads: layered={layered} own_volume={own_volume} other={}", head_times.len() - layered - own_volume);
+                if let Some(&t) = sample {
+                    let m = near(t);
+                    applied += &format!(" other_sample={t} master={:?}", m.first().map(|m| (m.volume(), m.hits().collect::<Vec<_>>())));
+                }
+                if let Some(&t) = head_times.iter().next() {
+                    applied += &format!(
+                        " first={t} near={:?}",
+                        near(t).iter().map(|m| (m.time().ms(), m.volume(), m.has_hit_volume_overrides(), m.hits().count())).collect::<Vec<_>>()
+                    );
+                }
+                // The planned file as Import writes it: Save's read-back, then the check again.
+                let verified = verify_compiled_osu(&p.file.to_bytes(), &p.expected_hitsounds, &listing).map_err(|e| e.to_string());
+                let again = match check(&hits, &master, &p.file, &listing, &import_options(), &|| false) {
+                    IntegrityOutcome::Report(r) => format!("blocking={} missing={} extra={} volume_only={}", r.blocking, r.missing, r.extra, r.volume_only),
+                    other => format!("{other:?}"),
+                };
+                applied += &format!("\n    planned: verify={verified:?} recheck: {again}");
             }
             match check(&hits, &master, &child, &listing, &import_options(), &|| false) {
                 IntegrityOutcome::Report(r) => println!(
-                    "{name} [{version}]: blocking={} slider_heads={} missing={} extra={} child_only={} import_would_change={} kinds={kinds:?} first_ms={first_times:?}",
+                    "{name} [{version}]: blocking={} slider_heads={} missing={} extra={} child_only={} import_would_change={} kinds={kinds:?} first_ms={first_times:?}\n    {applied}",
                     r.blocking,
                     r.blocking_slider_heads,
                     r.missing,
