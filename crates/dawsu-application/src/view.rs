@@ -314,6 +314,8 @@ pub struct SceneSnapshot {
     pub map_title: String,
     pub moments: SceneMoments,
     pub orphaned_hits: Vec<f64>,
+    /// Rows of `lane_order` under the "Other lanes in this map" divider (default hitsound mode).
+    pub other_lane_rows: Vec<usize>,
     pub path: PathBuf,
     pub placement: Option<u64>,
     pub preview_key: u64,
@@ -574,6 +576,7 @@ fn build_scene(app: &Application, include_sections: bool, include_overlays: bool
             *hit_counts.entry(lane).or_insert(0) += 1;
         }
         let (lane_order, backing_slots) = lane_header_rows(d, &|lane| hit_counts.contains_key(lane));
+        let other_lane_rows = crate::presentation::other_lane_rows(d, &lane_order);
         let lanes = c
             .lanes
             .iter()
@@ -703,6 +706,7 @@ fn build_scene(app: &Application, include_sections: bool, include_overlays: bool
             map_title: d.map_title(),
             moments,
             orphaned_hits: crate::orphaned_hit_times(model, d.hs_mode),
+            other_lane_rows,
             path: d.path.clone(),
             placement: c.selected_placement(),
             // The map preview asks for its objects again when this changes (map_preview).

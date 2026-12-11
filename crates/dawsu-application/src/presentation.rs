@@ -460,12 +460,27 @@ pub fn group_mix(app: &mut Application, set: &str, operation: &str) {
     mix_lanes(app, lanes, operation, None);
 }
 
+/// A default skin hit lane (index 0): the lanes default hitsound mode lists first.
+fn default_mode_skin_lane(lane: &SampleIdentity) -> bool {
+    matches!(lane, SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(_), index, .. } if index.get() == 0)
+}
+
+/// The rows of `lane_order` that go under the "Other lanes in this map" divider: in default
+/// hitsound mode, the shown lanes that are not default skin lanes; none otherwise.
+pub fn other_lane_rows(document: &Document, lane_order: &[usize]) -> Vec<usize> {
+    let c = &document.composer;
+    if !c.default_hitsound_mode {
+        return Vec::new();
+    }
+    lane_order.iter().copied().filter(|&row| c.lanes.get(row).is_some_and(|lane| !default_mode_skin_lane(lane))).collect()
+}
+
 /// The difficulty's lane rows (composer lanes) that get a lane header, in order, and the slots
 /// that rows stand in for.
 pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentity) -> bool) -> (Vec<usize>, HashMap<usize, &'a SampleIdentity>) {
     let c = &document.composer;
     if c.default_hitsound_mode {
-        let skin = |row: usize| matches!(c.lanes[row], SampleIdentity::Standard { sound: dawsu_foundation::Sound::Hit(_), index, .. } if index.get() == 0);
+        let skin = |row: usize| default_mode_skin_lane(&c.lanes[row]);
         // The 12 skin lanes, then every other lane with hits ("Other lanes in this map"): a user
         // never sees fewer hits than the map has (build 3 findings 73, 40).
         let lane_order = (0..c.lanes.len()).filter(|&row| skin(row)).chain((0..c.lanes.len()).filter(|&row| !skin(row) && used(&c.lanes[row]))).collect();
@@ -736,12 +751,21 @@ mod hidden_hits_tests {
 
         let row = shown_row(&app, &whistle2).expect("Hitsounds view: the index-2 whistle lane has a row");
 
+        // The Drums view as the editor builds it, with default hitsound mode off and on.
         let path = app.document().unwrap().path.clone();
-        let mut drums = DrumView::default();
+        let mut drums = DrumView::for_editor();
         drums.ensure_initialized(&mut app, &path).unwrap();
         drums.toggle(&app, &path, true).unwrap();
-        let shown = drums.build_view(&app, true).and_then(|view| view.drum_rows).expect("Drums view rows");
-        assert!(shown.iter().any(|r| r.row == Some(row) || r.rows.contains(&row)), "Drums view: the index-2 whistle lane has a row: {shown:?}");
+        for default_mode in [false, true] {
+            app.set_default_hitsound_mode(default_mode);
+            let row = shown_row(&app, &whistle2).unwrap_or(row);
+            let shown = drums.build_view(&app, true).and_then(|view| view.drum_rows).expect("Drums view rows");
+            assert!(
+                shown.iter().any(|r| r.row == Some(row) || r.rows.contains(&row)),
+                "Drums view (default mode {default_mode}): the index-2 whistle lane has a row: {shown:?}"
+            );
+        }
+        assert!(shown_row(&app, &whistle2).is_some(), "default mode: the index-2 whistle lane has a row");
     }
 
     /// T3: paste onto a lane-time that has a hit tells the user what it kept.

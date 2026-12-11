@@ -2,6 +2,8 @@
 //! from `ui/src/editor/lanes.js` (`laneSound`, `groupedLaneRows`) and `editor/helpers.js`
 //! (`mixSampleName`, `laneSounds`, `sampleFolderNames`).
 
+use dawsu_application::view::SceneSnapshot;
+
 /// A lane's sound icon (Tauri `lib/lanes.js` `laneIcons`): one of the seven 16 px line glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LaneIcon {
@@ -115,6 +117,63 @@ pub enum HeaderRow {
         name: String,
         index: Option<usize>,
     },
+    /// A label row with no lane: "Other lanes in this map" above the lanes with hits that default
+    /// hitsound mode or the drum map does not list (build 3 findings 73, 40).
+    Divider,
+}
+
+/// Tauri `savedLaneRows`: `rows` stably sorted by each lane's place in the saved lane order (by
+/// colour key); lanes the order does not name go after the named ones, in their scene order.
+pub fn saved_order(scene: &SceneSnapshot, mut rows: Vec<usize>) -> Vec<usize> {
+    let saved = scene.lane_layout.as_ref().map_or(&[][..], |l| l.lane_order());
+    if saved.is_empty() {
+        return rows;
+    }
+    let rank = |row: &usize| scene.lanes.get(*row).and_then(|l| saved.iter().position(|k| *k == l.colour_key)).unwrap_or(saved.len());
+    rows.sort_by_key(rank);
+    rows
+}
+
+/// Tauri `familyOrder`: numbered layers sit directly under their family's main lane (lane 1, else
+/// its first lane 0), by number; a layer without a shown main lane stays where it is.
+pub fn family_order(scene: &SceneSnapshot, rows: Vec<usize>) -> Vec<usize> {
+    let lane = |row: usize| scene.lanes.get(row);
+    let mut mains: Vec<(&str, usize)> = Vec::new();
+    for &row in &rows {
+        let Some(l) = lane(row) else { continue };
+        let Some(family) = l.family.as_deref() else { continue };
+        let known = mains.iter().position(|m| m.0 == family);
+        match (l.index, known) {
+            (Some(1), Some(at)) => mains[at].1 = row,
+            (Some(1), None) | (Some(0), None) => mains.push((family, row)),
+            _ => {}
+        }
+    }
+    let main_of = |row: usize| lane(row).and_then(|l| l.family.as_deref()).and_then(|f| mains.iter().find(|m| m.0 == f)).map(|m| m.1).filter(|&m| m != row);
+    let mut ordered = Vec::with_capacity(rows.len());
+    for &row in rows.iter().filter(|&&r| main_of(r).is_none()) {
+        ordered.push(row);
+        let mut layers: Vec<usize> = rows.iter().copied().filter(|&r| main_of(r) == Some(row)).collect();
+        layers.sort_by_key(|&r| (lane(r).and_then(|l| l.index).unwrap_or(0), r));
+        ordered.extend(layers);
+    }
+    ordered
+}
+
+/// The divider row's label.
+pub const OTHER_LANES_LABEL: &str = "Other lanes in this map";
+
+/// Appends `others` after the listed rows: a [`HeaderRow::Divider`], then one header row each.
+/// Nothing when `others` is empty.
+pub fn append_other_lanes<R>(header: &mut Vec<HeaderRow>, rows: &mut Vec<R>, others: Vec<R>) {
+    if others.is_empty() {
+        return;
+    }
+    header.push(HeaderRow::Divider);
+    for row in others {
+        header.push(HeaderRow::Lane(rows.len()));
+        rows.push(row);
+    }
 }
 
 /// `groupedLaneRows` without folding: each folder in `folder_order` that has lanes, followed by its
@@ -273,6 +332,16 @@ mod tests {
                 HeaderRow::Lane(1),
             ]
         );
+    }
+
+    #[test]
+    fn other_lanes_follow_a_divider_and_none_adds_no_divider() {
+        let (mut header, mut rows) = (vec![HeaderRow::Lane(0)], vec!["skin"]);
+        append_other_lanes(&mut header, &mut rows, Vec::new());
+        assert_eq!(header, [HeaderRow::Lane(0)]);
+        append_other_lanes(&mut header, &mut rows, vec!["index 2", "file"]);
+        assert_eq!(header, [HeaderRow::Lane(0), HeaderRow::Divider, HeaderRow::Lane(1), HeaderRow::Lane(2)]);
+        assert_eq!(rows, ["skin", "index 2", "file"]);
     }
 
     /// (name, group, index, family) of a scene lane.

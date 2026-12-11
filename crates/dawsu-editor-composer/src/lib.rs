@@ -53,6 +53,9 @@ pub struct Composer {
     pub preview: ToolPreview,
     clipboard: Clipboard<(SampleIdentity, i32, Option<String>)>,
     move_stroke: Option<MoveStroke>,
+    /// Lanes an edit added only to give its new hits a row; undo drops them again while they
+    /// have no hits, redo brings them back (see `paste.rs`).
+    edit_lanes: Vec<SampleIdentity>,
 }
 
 type MoveStroke = (Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
@@ -105,6 +108,7 @@ impl Composer {
             preview: ToolPreview::None,
             clipboard: Clipboard::new(),
             move_stroke: None,
+            edit_lanes: Vec::new(),
         }
     }
     pub fn hitsounds(&self) -> &Hitsounds {
@@ -126,11 +130,13 @@ impl Composer {
     pub fn undo(&mut self) {
         self.move_stroke = None;
         self.history.undo();
+        self.sync_edit_lanes();
         self.prune_selection();
     }
     pub fn redo(&mut self) {
         self.move_stroke = None;
         self.history.redo();
+        self.sync_edit_lanes();
         self.prune_selection();
     }
     pub fn apply(&mut self, label: &str, edit: impl FnOnce(&mut Hitsounds)) {
@@ -693,11 +699,7 @@ impl Composer {
             }
         });
         // The addition shares the hit's custom index (osu! rule), so its lane may be new: give it a row.
-        for lane in placed_lanes {
-            if !self.lanes.contains(&lane) {
-                self.lanes.push(lane);
-            }
-        }
+        self.add_edit_lanes(placed_lanes);
         if !removals.is_empty() {
             let kept: Vec<HitKey> =
                 self.selected.items().iter().filter(|key| !removals.iter().any(|(id, lane)| id.0 == key.moment && lane == &key.lane)).cloned().collect();
@@ -1093,6 +1095,12 @@ mod tests {
         assert!(composer.toggle_selection_addition(Hitsound::Whistle));
         assert!(composer.hitsounds().moments()[0].has_hit(&whistle2));
         assert!(composer.lanes.contains(&whistle2), "the new lane has a composer row");
+        let rows = composer.lanes.len();
+        composer.undo();
+        assert_eq!(composer.lanes.len(), rows - 1, "undo leaves no empty lane row behind");
+        assert!(!composer.lanes.contains(&whistle2));
+        composer.redo();
+        assert!(composer.lanes.contains(&whistle2), "redo shows the lane row again");
     }
 
     #[test]

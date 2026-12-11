@@ -316,7 +316,16 @@ pub fn lanes_with(scene: &SceneSnapshot, options: &crate::popovers::LaneOptions)
     finish(scene, rows)
 }
 
-fn finish(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
+/// [`finish_listed`] on the listed lanes, then the scene's other lanes under the "Other lanes in
+/// this map" divider, outside folders, families and folding, so none of their hits hide.
+fn finish(scene: &SceneSnapshot, rows: Vec<Row>) -> Lanes {
+    let (rows, others): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| !scene.other_lane_rows.contains(&r.scene_row));
+    let mut lanes = finish_listed(scene, rows);
+    crate::lanes::append_other_lanes(&mut lanes.header, &mut lanes.rows, others);
+    lanes
+}
+
+fn finish_listed(scene: &SceneSnapshot, mut rows: Vec<Row>) -> Lanes {
     let layout = scene.lane_layout.as_ref();
     fold_families(scene, &mut rows);
     // The default skin lanes left out of the scene's lane order (Tauri `hiddenSkinCount`).
@@ -402,6 +411,10 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             members,
             ..lane.clone()
         };
+        // Lanes the drum map does not bind follow the drums, under the "Other lanes" divider.
+        if drum.drum_row_index.is_none() && !header.contains(&HeaderRow::Divider) {
+            header.push(HeaderRow::Divider);
+        }
         header.push(HeaderRow::Lane(rows.len()));
         rows.push(row);
     }
@@ -484,43 +497,7 @@ pub fn vst_tag(routed: Option<bool>, bypassed: Option<bool>) -> Option<bool> {
     }
 }
 
-/// Tauri `savedLaneRows`: `rows` stably sorted by each lane's place in the saved lane order (by
-/// colour key); lanes the order does not name go after the named ones, in their scene order.
-pub fn saved_order(scene: &SceneSnapshot, mut rows: Vec<usize>) -> Vec<usize> {
-    let saved = scene.lane_layout.as_ref().map_or(&[][..], |l| l.lane_order());
-    if saved.is_empty() {
-        return rows;
-    }
-    let rank = |row: &usize| scene.lanes.get(*row).and_then(|l| saved.iter().position(|k| *k == l.colour_key)).unwrap_or(saved.len());
-    rows.sort_by_key(rank);
-    rows
-}
-
-/// Tauri `familyOrder`: numbered layers sit directly under their family's main lane (lane 1, else
-/// its first lane 0), by number; a layer without a shown main lane stays where it is.
-pub fn family_order(scene: &SceneSnapshot, rows: Vec<usize>) -> Vec<usize> {
-    let lane = |row: usize| scene.lanes.get(row);
-    let mut mains: Vec<(&str, usize)> = Vec::new();
-    for &row in &rows {
-        let Some(l) = lane(row) else { continue };
-        let Some(family) = l.family.as_deref() else { continue };
-        let known = mains.iter().position(|m| m.0 == family);
-        match (l.index, known) {
-            (Some(1), Some(at)) => mains[at].1 = row,
-            (Some(1), None) | (Some(0), None) => mains.push((family, row)),
-            _ => {}
-        }
-    }
-    let main_of = |row: usize| lane(row).and_then(|l| l.family.as_deref()).and_then(|f| mains.iter().find(|m| m.0 == f)).map(|m| m.1).filter(|&m| m != row);
-    let mut ordered = Vec::with_capacity(rows.len());
-    for &row in rows.iter().filter(|&&r| main_of(r).is_none()) {
-        ordered.push(row);
-        let mut layers: Vec<usize> = rows.iter().copied().filter(|&r| main_of(r) == Some(row)).collect();
-        layers.sort_by_key(|&r| (lane(r).and_then(|l| l.index).unwrap_or(0), r));
-        ordered.extend(layers);
-    }
-    ordered
-}
+pub use crate::lanes::{family_order, saved_order};
 
 /// One row per scene lane, in scene order, with its hits.
 /// The lanes' rows with their hits: those that show (`visible`, Tauri `laneOrder`) or every lane in
@@ -1829,6 +1806,10 @@ pub fn show(
                 crate::folder_dnd::paint_folder_header(ui, &painter, rect.left(), time_left, top, ROW_H, lanes_data, group, *count, &mut actions);
                 continue;
             }
+            HeaderRow::Divider => {
+                painter.text(Pos2::new(rect.left() + 12.0, mid), Align2::LEFT_CENTER, crate::lanes::OTHER_LANES_LABEL, FontId::proportional(13.0), p.muted);
+                continue;
+            }
             HeaderRow::Drum { name, index } => {
                 // A drum with no lane yet: its name, greyed; a click opens Drum Map Setup.
                 let band = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
@@ -2380,6 +2361,33 @@ mod tests {
         let mut want = vec![before[2].clone(), before[0].clone()];
         want.extend(before.iter().filter(|k| **k != before[0] && **k != before[2]).cloned());
         assert_eq!(after, want);
+    }
+
+    /// Build 3 findings 73, 40: in default hitsound mode, a lane with hits that is not a skin lane
+    /// shows under the "Other lanes in this map" divider, even with its folder folded.
+    #[test]
+    fn default_mode_lists_other_lanes_with_hits_under_a_divider() {
+        // An index-2 hitnormal at 1000 ms.
+        let (_scratch, mut app) = opened("native-other-lanes-divider", "256,192,1000,1,0,0:0:2:0:\n");
+        app.set_default_hitsound_mode(true);
+        let mut layout = app.document().and_then(|d| d.lane_layout().cloned()).unwrap_or_default();
+        layout.collapsed_folders = ["normal".into()].into();
+        app.set_lane_layout(layout).unwrap();
+        let scene = dawsu_application::view::snapshot_view(&app, true).scene.unwrap();
+        let lanes = lanes_with(&scene, &crate::popovers::LaneOptions::default());
+        let divider = lanes.header.iter().position(|h| *h == HeaderRow::Divider).expect("the divider row");
+        let below: Vec<&Row> = lanes.header[divider + 1..]
+            .iter()
+            .filter_map(|h| match h {
+                HeaderRow::Lane(i) => Some(&lanes.rows[*i]),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            below.iter().any(|r| scene.lanes[r.scene_row].index == Some(2) && r.hits_ms.len() == 1),
+            "the index-2 lane and its hit show under the divider: {:?}",
+            below.iter().map(|r| &r.colour_key).collect::<Vec<_>>()
+        );
     }
 
     /// `familyOrder` after `saved_order`: moving a main lane carries its numbered layers with it.

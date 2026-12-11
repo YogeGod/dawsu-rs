@@ -55,14 +55,40 @@ impl Composer {
                 }
             }
         });
-        for key in &added {
-            if !self.lanes.contains(&key.lane) {
-                self.lanes.push(key.lane.clone());
-            }
-        }
+        self.add_edit_lanes(added.iter().map(|key| key.lane.clone()).collect());
         let report = PasteReport { added: added.len(), skipped };
         self.selected.replace(added);
         self.prune_selection();
         report
+    }
+
+    /// Gives each lane of `placed` that has no row yet a row, and remembers that the edit added
+    /// it, so undo can take the row away again.
+    pub(crate) fn add_edit_lanes(&mut self, placed: Vec<SampleIdentity>) {
+        for lane in placed {
+            if !self.lanes.contains(&lane) {
+                self.lanes.push(lane.clone());
+                if !self.edit_lanes.contains(&lane) {
+                    self.edit_lanes.push(lane);
+                }
+            }
+        }
+    }
+
+    /// After undo or redo: a lane an edit added keeps its row only while it has hits (undo leaves
+    /// no empty row behind; redo shows the row again).
+    pub(crate) fn sync_edit_lanes(&mut self) {
+        if self.edit_lanes.is_empty() {
+            return;
+        }
+        let moments = self.history.document().moments();
+        let used = |lane: &SampleIdentity| moments.iter().any(|m| m.has_hit(lane));
+        let (edit_lanes, lanes) = (&self.edit_lanes, &mut self.lanes);
+        lanes.retain(|lane| !edit_lanes.contains(lane) || used(lane));
+        for lane in edit_lanes {
+            if used(lane) && !lanes.contains(lane) {
+                lanes.push(lane.clone());
+            }
+        }
     }
 }
