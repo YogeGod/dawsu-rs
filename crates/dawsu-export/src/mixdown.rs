@@ -1,10 +1,12 @@
 //! Offline sample mixdown, WAV/OGG encoding, and role-based layer rendering.
 
-use dawsu_audio::{AudioClip, Mixer, ScheduledSound, decode_with_cancel};
+use crate::rc_master::{self, MixNotes};
+use dawsu_audio::{AudioClip, Mixer, ScheduledSound};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{
     Hitsounds, Lane, LaneSource,
     compile::{RoleFile, RoleMerge},
+    index_packing::STANDARD_SILENT_WAV,
     rules::{folder_has_bare_hitsound, lane_name, slot_name},
 };
 use dawsu_osu_format::FolderIndex;
@@ -37,10 +39,13 @@ impl MixFormat {
     }
 }
 
+/// One rendered file: its bytes, its extension (`.wav` for the 44-byte blank in any format), and
+/// what mastering did to it (`rc_master`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RenderedMix {
     pub bytes: Vec<u8>,
-    pub trimmed_leading_silence_ms: f64,
+    pub extension: &'static str,
+    pub notes: MixNotes,
 }
 
 /// One file Save writes: its set, role, extension and bytes.
@@ -48,7 +53,9 @@ pub type RoleOutput = (SampleSet, Hitsound, String, Vec<u8>);
 
 pub type RenderedRoleWaves = Vec<(SampleSet, Hitsound, RenderedMix)>;
 
-pub type AutoFixWavFn<'a> = &'a dyn Fn(&[f32], u32, usize) -> Result<RenderedMix, String>;
+/// One Generate role to render: its set, role, sounds, and whether it is one default sound, which
+/// is encoded as it is and never mastered.
+pub type RoleCues = (SampleSet, Hitsound, Vec<ScheduledSound>, bool);
 
 /// Decodes staged audio bytes for preview without opening the output path on disk.
 pub fn decode_staged_clip(path: &Path, bytes: &[u8]) -> AudioClip {
@@ -100,12 +107,19 @@ pub fn load_clip(
             .or_else(|| skin_fallback.as_ref().and_then(|fallback| source.lane(fallback).or_else(|| target.and_then(|target| target.lane(fallback)))))
             .ok_or("Sample mix lane is missing")?;
         let path = resolve_lane_path(lane).map_err(|error| format!("Could not mix {}: {error}", lane_name(identity)))?;
-        let clip = decode_with_cancel(&path, cancel).map_err(|error| format!("Could not mix {}: {error}", lane_name(identity)))?;
+        let clip = rc_master::decode_or_blank(&path, cancel).map_err(|error| format!("Could not mix {}: {error}", lane_name(identity)))?;
         clips.insert(identity.clone(), clip);
     }
     Ok(clips[identity].clone())
 }
 
+/// Whether `identity` plays a default osu! sound (a skin lane).
+fn plays_default(source: &Hitsounds, target: Option<&Hitsounds>, identity: &SampleIdentity) -> bool {
+    source.lane(identity).or_else(|| target.and_then(|target| target.lane(identity))).is_some_and(|lane| matches!(lane.source, LaneSource::Skin))
+}
+
+/// One file of `layers`, each at its volume over 100, mastered (`rc_master::master`). One default
+/// sound alone is encoded as it is: default sounds are never mastered.
 #[allow(clippy::too_many_arguments)]
 pub fn render_layers(
     source: &Hitsounds,
@@ -114,7 +128,6 @@ pub fn render_layers(
     resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
     clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
     format: MixFormat,
-    auto_fix: Option<AutoFixWavFn<'_>>,
     silent_normal_index: Option<u32>,
     cancel: &dyn Fn() -> bool,
 ) -> Result<RenderedMix, String> {
@@ -128,66 +141,154 @@ pub fn render_layers(
             strip_id: 0,
         });
     }
-    render_with_auto_fix(cues, format, auto_fix, cancel)
+    match layers {
+        [(identity, _)] if plays_default(source, target, identity) => render_plain(cues, format, cancel),
+        _ => rc_master::master(cues, format, cancel),
+    }
 }
 
-/// One encoded sample per role, each sound at its cue's gain. A role with no sound is written silent:
-/// a missing numbered hitnormal would fall back to the skin's plain one (lazer 131fe72:
-/// LegacyBeatmapSkin.cs:22, LegacySkin.cs:621-624, SkinManager.cs:314).
-pub fn render_roles(
-    roles: Vec<(SampleSet, Hitsound, Vec<ScheduledSound>)>,
-    format: MixFormat,
-    auto_fix: Option<AutoFixWavFn<'_>>,
-    cancel: &dyn Fn() -> bool,
-) -> Result<RenderedRoleWaves, String> {
+/// One encoded sample per role, each sound at its cue's gain, each file mastered on its own. A role
+/// with no sound is the 44-byte blank: a missing numbered hitnormal would fall back to the skin's
+/// plain one (lazer 131fe72: LegacyBeatmapSkin.cs:22, LegacySkin.cs:621-624, SkinManager.cs:314).
+pub fn render_roles(roles: Vec<RoleCues>, format: MixFormat, cancel: &dyn Fn() -> bool) -> Result<RenderedRoleWaves, String> {
     let mut waves = Vec::with_capacity(roles.len());
-    for (bank, role, mut cues) in roles {
-        if cues.is_empty() {
-            cues.push(ScheduledSound {
-                at_ms: 0.0,
-                end_ms: None,
-                gain: 1.0,
-                clip: Arc::new(AudioClip { samples: vec![0.0; MIX_CHANNELS], channels: MIX_CHANNELS, sample_rate: MIX_SAMPLE_RATE }),
-                strip_id: 0,
-            });
-        }
-        let rendered = render_with_auto_fix(cues, format, auto_fix, cancel)?;
+    for (bank, role, cues, default_sound) in roles {
+        let rendered = if cues.is_empty() {
+            RenderedMix { bytes: STANDARD_SILENT_WAV.to_vec(), extension: "wav", notes: MixNotes::default() }
+        } else if default_sound {
+            render_plain(cues, format, cancel)?
+        } else {
+            rc_master::master(cues, format, cancel)?
+        };
         waves.push((bank, role, rendered));
     }
     Ok(waves)
 }
 
 /// Result of rendering one per-role merge: the object volume, kept role files with their original
-/// `RoleMerge::files` index, and any `(set, role)` slots omitted because osu! plays the matching
-/// player skin sound automatically.
+/// `RoleMerge::files` index (and, in the same order, what mastering did to each), and any
+/// `(set, role)` slots omitted because osu! plays the matching player skin sound automatically.
 pub struct RenderedRoleMerge {
     pub volume: i32,
     pub files: Vec<(usize, RoleOutput)>,
+    pub notes: Vec<MixNotes>,
     pub skin_slots: BTreeSet<(SampleSet, Hitsound)>,
 }
 
-fn is_redundant_skin_slot(source: &Hitsounds, target: &Hitsounds, file: &RoleFile, volume: i32, folder: &FolderIndex) -> bool {
-    let [(identity, v)] = file.layers.as_slice() else {
-        return false;
-    };
-    if *v != volume || folder_has_bare_hitsound(folder, file.role) {
-        return false;
-    }
-    let Some(lane) = source.lane(identity).or_else(|| target.lane(identity)) else {
-        return false;
-    };
-    matches!(lane.source, LaneSource::Skin)
-        && matches!(lane.plays_as(), SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if set == file.set && role == file.role)
+/// What one role file of a merge becomes.
+enum RoleKind {
+    /// Left out: the player's skin plays the slot.
+    Skin,
+    /// The one source file, copied as it is.
+    Copy,
+    /// One default sound at another volume, encoded as it is.
+    Default,
+    /// A mix, rendered at the sounds' volumes over the hit's, not yet turned down.
+    Mix(Vec<f32>),
 }
 
-/// Computes the object's volume and rendered role files for one per-role merge.
-/// A file with one sound at the object's volume reuses that source file as-is; multi-layer roles are
-/// rendered. When a mix would clip, the object's volume rises (up to 100) and files are turned down
-/// to match so playback matches the editor. When `skip_same_slot_skin` is true, single-layer
+/// Computes the object's volume and rendered role files for one per-role merge (owner Q3,
+/// 2026-12-10). The hit plays at its loudest sound's volume `L`; each file holds its sounds at
+/// their volume over `L`. A file with one sound at `L` reuses that source file as-is. A mix that
+/// would pass -0.3 dBTP is turned down by `s`: when the hit has its own hitnormal and plays no skin
+/// sound, all files (a one-sound copy too) are turned down together and the hit's volume rises to
+/// `min(100, round(L / s))`; otherwise (a skin sound, which would rise with the volume) the volume
+/// stays `L` and each mix is turned down only as far as it needs. Every mix is then trimmed, padded
+/// or the blank (`rc_master::finish`). When `skip_same_slot_skin` is true, single-layer
 /// default-skin roles matching `(file.set, file.role)` at full object volume (with no bare
 /// `<sound>.*` file in `folder`) are omitted and recorded in `skin_slots`.
 #[allow(clippy::too_many_arguments)]
 pub fn render_role_merge(
+    source: &Hitsounds,
+    target: &Hitsounds,
+    merge: &RoleMerge,
+    resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
+    clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>,
+    skip_same_slot_skin: bool,
+    folder: &FolderIndex,
+    cancel: &dyn Fn() -> bool,
+) -> Result<RenderedRoleMerge, String> {
+    let loudest = merge.volume;
+    let cues = |file: &RoleFile, volume: f32, clips: &mut HashMap<SampleIdentity, Arc<AudioClip>>| {
+        file.layers
+            .iter()
+            .map(|(identity, v)| {
+                Ok(ScheduledSound {
+                    at_ms: 0.0,
+                    end_ms: None,
+                    clip: load_clip(source, Some(target), identity, resolve_lane_path, clips, None, cancel)?,
+                    gain: *v as f32 / volume,
+                    strip_id: 0,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()
+    };
+    let mut kinds = Vec::with_capacity(merge.files.len());
+    for file in &merge.files {
+        kinds.push(if skip_same_slot_skin && is_redundant_skin_slot(source, target, file, loudest, folder) {
+            RoleKind::Skin
+        } else {
+            match file.layers.as_slice() {
+                [(_, v)] if *v == loudest => RoleKind::Copy,
+                [(identity, _)] if plays_default(source, Some(target), identity) => RoleKind::Default,
+                _ => RoleKind::Mix(rc_master::mix_unclamped(cues(file, loudest as f32, clips)?, cancel)?),
+            }
+        });
+    }
+    let ceiling = rc_master::ceiling(MixFormat::Wav16);
+    let headrooms = |kinds: &[RoleKind]| -> Vec<f32> {
+        kinds.iter().map(|kind| if let RoleKind::Mix(pcm) = kind { rc_master::headroom(pcm, ceiling) } else { 1.0 }).collect()
+    };
+    let mut scales = headrooms(&kinds);
+    let plays_skin = merge.files.iter().flat_map(|file| &file.layers).any(|(identity, _)| plays_default(source, Some(target), identity));
+    let make_up = scales.iter().any(|&s| s < 1.0) && merge.has_hitnormal() && !plays_skin;
+    if make_up {
+        // The raised volume would play a copied sound louder than drawn: it is turned down too.
+        for (file, kind) in merge.files.iter().zip(kinds.iter_mut()) {
+            if matches!(kind, RoleKind::Copy) {
+                *kind = RoleKind::Mix(rc_master::mix_unclamped(cues(file, loudest as f32, clips)?, cancel)?);
+            }
+        }
+        scales = headrooms(&kinds);
+    }
+    let together = scales.iter().copied().fold(1.0_f32, f32::min);
+    let volume = if make_up { ((loudest as f32 / together).round() as i32).clamp(loudest, 100) } else { loudest };
+    let mut rendered = RenderedRoleMerge { volume, files: Vec::with_capacity(merge.files.len()), notes: Vec::new(), skin_slots: BTreeSet::new() };
+    for (orig_idx, (file, kind)) in merge.files.iter().zip(kinds).enumerate() {
+        let (output, notes) = match kind {
+            RoleKind::Skin => {
+                rendered.skin_slots.insert((file.set, file.role));
+                continue;
+            }
+            RoleKind::Copy => {
+                let [(identity, _)] = file.layers.as_slice() else { unreachable!("a copy has one sound") };
+                let lane = source.lane(identity).or_else(|| target.lane(identity)).ok_or("Sample mix lane is missing")?;
+                let path = resolve_lane_path(lane).map_err(|error| format!("Could not mix {}: {error}", lane_name(identity)))?;
+                let extension = path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_else(|| "wav".into());
+                let bytes = fs::read(&path).map_err(|error| format!("Reading {}: {error}", lane_name(identity)))?;
+                ((file.set, file.role, extension, bytes), MixNotes::default())
+            }
+            RoleKind::Default => ((file.set, file.role, "wav".to_string(), render(cues(file, volume as f32, clips)?, cancel)?), MixNotes::default()),
+            RoleKind::Mix(pcm) => {
+                let scale = if make_up { together } else { scales[orig_idx] };
+                let mut finished = rc_master::finish(pcm, scale);
+                // The sound plays at `volume × scale` of the drawn `L`.
+                finished.notes.quieter_db = if finished.silent { 0.0 } else { rc_master::quieter_db(volume as f32 * scale / loudest as f32) };
+                let (extension, bytes) = rc_master::encode(&finished, MixFormat::Wav16)?;
+                ((file.set, file.role, extension.to_string(), bytes), finished.notes)
+            }
+        };
+        rendered.files.push((orig_idx, output));
+        rendered.notes.push(notes);
+    }
+    Ok(rendered)
+}
+
+/// The per-role merge as dawsu! rendered it before mastering (raise the volume when a mix would
+/// clip, no trim, no blank). Save keeps an unchanged hit's earlier files when these bytes are
+/// already on disk (owner Q11, 2026-12-10), so re-saving never re-makes them.
+#[allow(clippy::too_many_arguments)]
+pub fn render_role_merge_unmastered(
     source: &Hitsounds,
     target: &Hitsounds,
     merge: &RoleMerge,
@@ -240,35 +341,51 @@ pub fn render_role_merge(
         };
         files.push((orig_idx, output));
     }
-    Ok(RenderedRoleMerge { volume, files, skin_slots })
+    let notes = vec![MixNotes::default(); files.len()];
+    Ok(RenderedRoleMerge { volume, files, notes, skin_slots })
 }
 
-/// Renders a single slider-tick sample, bypassing `passthrough` whenever `auto_fix.is_some()`.
+fn is_redundant_skin_slot(source: &Hitsounds, target: &Hitsounds, file: &RoleFile, volume: i32, folder: &FolderIndex) -> bool {
+    let [(identity, v)] = file.layers.as_slice() else {
+        return false;
+    };
+    if *v != volume || folder_has_bare_hitsound(folder, file.role) {
+        return false;
+    }
+    let Some(lane) = source.lane(identity).or_else(|| target.lane(identity)) else {
+        return false;
+    };
+    matches!(lane.source, LaneSource::Skin)
+        && matches!(lane.plays_as(), SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if set == file.set && role == file.role)
+}
+
+/// Renders a single slider-tick sample: the source file as it is (`passthrough`) unless
+/// `bypass_passthrough` (the Auto-fix samples box), else one mastered file.
+#[allow(clippy::too_many_arguments)]
 pub fn render_tick_sample(
     source: &Hitsounds,
     layers: &[(SampleIdentity, i32)],
     resolve_lane_path: &dyn Fn(&Lane) -> Result<PathBuf, String>,
     passthrough: &dyn Fn() -> Option<(String, Vec<u8>)>,
     format: MixFormat,
-    auto_fix: Option<AutoFixWavFn<'_>>,
+    bypass_passthrough: bool,
     cancel: &dyn Fn() -> bool,
 ) -> Result<(String, Vec<u8>), String> {
-    if auto_fix.is_none()
-        && let Some((ext, bytes)) = passthrough()
-    {
+    if !bypass_passthrough && let Some((ext, bytes)) = passthrough() {
         return Ok((ext, bytes));
     }
     let mut clips = HashMap::new();
-    let rendered = render_layers(source, None, layers, resolve_lane_path, &mut clips, format, auto_fix, None, cancel)?;
-    Ok((format.extension().to_string(), rendered.bytes))
+    let rendered = render_layers(source, None, layers, resolve_lane_path, &mut clips, format, None, cancel)?;
+    Ok((rendered.extension.to_string(), rendered.bytes))
 }
 
+/// A digest of one Generate role set, each file named with its own extension (the blank is `.wav`).
 pub fn role_waves_digest(waves: &[(SampleSet, Hitsound, Vec<u8>)], format: MixFormat) -> String {
     let mut data = Vec::new();
     for (bank, role, bytes) in waves {
         data.extend_from_slice(slot_name(*bank, *role).as_bytes());
         data.push(b'.');
-        data.extend_from_slice(format.extension().as_bytes());
+        data.extend_from_slice(rc_master::extension_of(bytes, format).as_bytes());
         data.push(b':');
         data.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
         data.extend_from_slice(bytes);
@@ -276,28 +393,19 @@ pub fn role_waves_digest(waves: &[(SampleSet, Hitsound, Vec<u8>)], format: MixFo
     sha256_hex(&data)
 }
 
+/// The cues mixed and encoded as 16-bit WAV, clamped, unmastered.
 pub fn render(cues: Vec<ScheduledSound>, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
-    Ok(render_with_auto_fix(cues, MixFormat::Wav16, None, cancel)?.bytes)
+    encode_format(&mix(cues, cancel)?, MixFormat::Wav16)
 }
 
+/// The cues mixed and encoded in `format`, clamped, unmastered.
 pub fn render_format(cues: Vec<ScheduledSound>, format: MixFormat, cancel: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
-    Ok(render_with_auto_fix(cues, format, None, cancel)?.bytes)
+    encode_format(&mix(cues, cancel)?, format)
 }
 
-pub fn render_with_auto_fix(
-    cues: Vec<ScheduledSound>,
-    format: MixFormat,
-    auto_fix: Option<AutoFixWavFn<'_>>,
-    cancel: &dyn Fn() -> bool,
-) -> Result<RenderedMix, String> {
-    let mixed = mix(cues, cancel)?;
-    if format == MixFormat::Wav16
-        && let Some(fix) = auto_fix
-    {
-        fix(&mixed, MIX_SAMPLE_RATE, MIX_CHANNELS)
-    } else {
-        Ok(RenderedMix { bytes: encode_format(&mixed, format)?, trimmed_leading_silence_ms: 0.0 })
-    }
+/// A default sound alone, encoded as it is (never mastered).
+pub fn render_plain(cues: Vec<ScheduledSound>, format: MixFormat, cancel: &dyn Fn() -> bool) -> Result<RenderedMix, String> {
+    Ok(RenderedMix { bytes: render_format(cues, format, cancel)?, extension: format.extension(), notes: MixNotes::default() })
 }
 
 /// The cues mixed at the mix sample rate, interleaved, each value within full scale.
@@ -474,16 +582,14 @@ mod tests {
             passthrough_calls.set(passthrough_calls.get() + 1);
             Some(("ogg".to_string(), b"PASSTHROUGH".to_vec()))
         };
-        let fix = |samples: &[f32], _sr: u32, _ch: usize| Ok(RenderedMix { bytes: encode_wav16(samples)?, trimmed_leading_silence_ms: 0.0 });
-
         // With auto_fix set (even on Wav32f), passthrough must NOT be called.
-        let (ext, bytes) = render_tick_sample(&hits, &layers, &|_| Ok(wav_path.clone()), &passthrough, MixFormat::Wav32f, Some(&fix), &|| false).unwrap();
+        let (ext, bytes) = render_tick_sample(&hits, &layers, &|_| Ok(wav_path.clone()), &passthrough, MixFormat::Wav32f, true, &|| false).unwrap();
         assert_eq!(passthrough_calls.get(), 0);
         assert_eq!(ext, "wav");
         assert_ne!(bytes, b"PASSTHROUGH");
 
         // Without auto_fix, passthrough is used.
-        let (ext2, bytes2) = render_tick_sample(&hits, &layers, &|_| Ok(wav_path.clone()), &passthrough, MixFormat::Wav32f, None, &|| false).unwrap();
+        let (ext2, bytes2) = render_tick_sample(&hits, &layers, &|_| Ok(wav_path.clone()), &passthrough, MixFormat::Wav32f, false, &|| false).unwrap();
         assert_eq!(passthrough_calls.get(), 1);
         assert_eq!(ext2, "ogg");
         assert_eq!(bytes2, b"PASSTHROUGH");
@@ -677,5 +783,129 @@ mod tests {
         let shadowed = render_role_merge(&source, &target, &merge, &resolve, &mut clips, true, &bare_folder, &|| false).unwrap();
         assert_eq!(shadowed.files.len(), 2);
         assert!(shadowed.skin_slots.is_empty());
+    }
+
+    fn sine_wav(frames: usize, level: f32) -> Vec<u8> {
+        encode_wav16(&(0..frames * 2).map(|i| level * (2.0 * std::f32::consts::PI * (i / 2) as f32 / 48.0).sin()).collect::<Vec<_>>()).unwrap()
+    }
+
+    fn hit(set: SampleSet, role: Hitsound, index: u32) -> SampleIdentity {
+        SampleIdentity::Standard { set, sound: Sound::Hit(role), index: CustomIndex::new(index) }
+    }
+
+    /// A mapset with two loud hitnormals, a silent clap and the skin's drum clap, and a resolver for them.
+    fn mastering_fixture(scratch: &dawsu_test_support::Scratch) -> (Hitsounds, impl Fn(&Lane) -> Result<PathBuf, String> + '_) {
+        let names = ["soft-hitnormal2.wav", "drum-hitnormal3.wav", "soft-hitclap2.wav", "soft-hitclap3.wav"].map(String::from);
+        fs::write(scratch.path(&names[0]), sine_wav(4800, 0.8)).unwrap();
+        fs::write(scratch.path(&names[1]), sine_wav(4800, 0.8)).unwrap();
+        fs::write(scratch.path(&names[2]), encode_wav16(&[0.0; 4800]).unwrap()).unwrap();
+        fs::write(scratch.path(&names[3]), dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV).unwrap();
+        fs::write(scratch.path("skin-drum-hitclap.wav"), sine_wav(4800, 0.5)).unwrap();
+        let mut source = empty_hitsounds();
+        source.add_folder_samples(&names);
+        source.ensure_virtual_lane(&hit(SampleSet::Drum, Hitsound::Clap, 0));
+        let resolve = |lane: &Lane| {
+            Ok(match &lane.source {
+                LaneSource::File(name) => scratch.path(name),
+                LaneSource::Skin => scratch.path("skin-drum-hitclap.wav"),
+            })
+        };
+        (source, resolve)
+    }
+
+    fn decoded_peak(bytes: &[u8]) -> f32 {
+        dawsu_audio::decode_bytes(bytes.to_vec(), Some("wav")).unwrap().samples.iter().fold(0.0_f32, |p, s| p.max(s.abs()))
+    }
+
+    /// Owner Q3 (2026-12-10): a hit whose mix would clip is turned down under -0.3 dBTP and its
+    /// volume rises to `min(100, round(L / s))`; the file never back-computes `s` from the volume.
+    #[test]
+    fn a_clipping_mix_is_turned_down_and_the_volume_makes_up_for_it() {
+        let scratch = dawsu_test_support::Scratch::new("mixdown-headroom-make-up");
+        let (source, resolve) = mastering_fixture(&scratch);
+        let target = empty_hitsounds();
+        let normals = vec![(hit(SampleSet::Soft, Hitsound::Normal, 2), 50), (hit(SampleSet::Drum, Hitsound::Normal, 3), 50)];
+        let merge = RoleMerge { volume: 50, files: vec![RoleFile { set: SampleSet::Soft, role: Hitsound::Normal, layers: normals.clone() }] };
+        let rendered = render_role_merge(&source, &target, &merge, &resolve, &mut HashMap::new(), true, &FolderIndex::new(&[]), &|| false).unwrap();
+        let peak = decoded_peak(&rendered.files[0].1.3);
+        assert!(peak <= rc_master::WAV_CEILING + 1.0e-4 && peak > 0.9, "decoded peak {peak}");
+        // Two 0.8 sines sum to a true peak near 1.6, so s is about 0.6 and 50 / s about 83.
+        assert!((80..=86).contains(&rendered.volume), "volume {}", rendered.volume);
+        assert!(rendered.notes[0].quieter_db < 0.2, "made up in full: {:?}", rendered.notes);
+
+        // At 80 the volume caps at 100 and the rest is noted as quieter.
+        let capped = RoleMerge {
+            volume: 80,
+            files: vec![RoleFile { set: SampleSet::Soft, role: Hitsound::Normal, layers: normals.iter().map(|(id, _)| (id.clone(), 80)).collect() }],
+        };
+        let rendered = render_role_merge(&source, &target, &capped, &resolve, &mut HashMap::new(), true, &FolderIndex::new(&[]), &|| false).unwrap();
+        assert_eq!(rendered.volume, 100);
+        assert!(decoded_peak(&rendered.files[0].1.3) <= rc_master::WAV_CEILING + 1.0e-4);
+        assert!(rendered.notes[0].quieter_db > 2.0, "{:?}", rendered.notes);
+    }
+
+    /// A skin sound would get louder with the volume, so a hit that plays one keeps `W = L` and each
+    /// mix is turned down on its own; the default sound is encoded as it is.
+    #[test]
+    fn a_hit_with_a_default_sound_keeps_its_volume_and_turns_the_mix_down() {
+        let scratch = dawsu_test_support::Scratch::new("mixdown-headroom-skin");
+        let (source, resolve) = mastering_fixture(&scratch);
+        let target = empty_hitsounds();
+        let merge = RoleMerge {
+            volume: 50,
+            files: vec![
+                RoleFile {
+                    set: SampleSet::Soft,
+                    role: Hitsound::Normal,
+                    layers: vec![(hit(SampleSet::Soft, Hitsound::Normal, 2), 50), (hit(SampleSet::Drum, Hitsound::Normal, 3), 50)],
+                },
+                RoleFile { set: SampleSet::Soft, role: Hitsound::Clap, layers: vec![(hit(SampleSet::Drum, Hitsound::Clap, 0), 30)] },
+            ],
+        };
+        let rendered = render_role_merge(&source, &target, &merge, &resolve, &mut HashMap::new(), true, &FolderIndex::new(&[]), &|| false).unwrap();
+        assert_eq!(rendered.volume, 50);
+        assert!(decoded_peak(&rendered.files[0].1.3) <= rc_master::WAV_CEILING + 1.0e-4);
+        assert!(rendered.notes[0].quieter_db > 4.0, "{:?}", rendered.notes);
+        let skin = vec![ScheduledSound {
+            at_ms: 0.0,
+            end_ms: None,
+            clip: dawsu_audio::decode(&scratch.path("skin-drum-hitclap.wav")).unwrap(),
+            gain: 30.0 / 50.0,
+            strip_id: 0,
+        }];
+        assert_eq!(rendered.files[1].1.3, render(skin, &|| false).unwrap(), "the default sound is not mastered");
+    }
+
+    /// A role whose sounds are all silent (a blank among them) is the official 44-byte blank.
+    #[test]
+    fn a_silent_role_file_is_the_44_byte_blank() {
+        let scratch = dawsu_test_support::Scratch::new("mixdown-silent-role");
+        let (source, resolve) = mastering_fixture(&scratch);
+        let merge = RoleMerge {
+            volume: 60,
+            files: vec![RoleFile {
+                set: SampleSet::Soft,
+                role: Hitsound::Clap,
+                layers: vec![(hit(SampleSet::Soft, Hitsound::Clap, 2), 60), (hit(SampleSet::Soft, Hitsound::Clap, 3), 40)],
+            }],
+        };
+        let rendered = render_role_merge(&source, &empty_hitsounds(), &merge, &resolve, &mut HashMap::new(), true, &FolderIndex::new(&[]), &|| false).unwrap();
+        assert_eq!(rendered.volume, 60);
+        let (_, _, extension, bytes) = &rendered.files[0].1;
+        assert_eq!((extension.as_str(), bytes.as_slice()), ("wav", dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV.as_slice()));
+    }
+
+    /// Generate: an empty role is the 44-byte blank `.wav` even when mixes are OGG, and a default
+    /// sound alone is encoded as it is.
+    #[test]
+    fn render_roles_writes_the_blank_for_an_empty_role_and_keeps_a_default_sound_plain() {
+        let clip = Arc::new(AudioClip { samples: vec![0.5; 4800], channels: 2, sample_rate: MIX_SAMPLE_RATE });
+        let cue = || ScheduledSound { at_ms: 0.0, end_ms: None, clip: clip.clone(), gain: 0.4, strip_id: 0 };
+        let roles = vec![(SampleSet::Soft, Hitsound::Normal, Vec::new(), false), (SampleSet::Soft, Hitsound::Clap, vec![cue()], true)];
+        let waves = render_roles(roles, MixFormat::OggVorbis, &|| false).unwrap();
+        assert_eq!(waves[0].2.bytes, dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV.to_vec());
+        assert_eq!(waves[0].2.extension, "wav");
+        assert_eq!(waves[1].2.bytes, render_format(vec![cue()], MixFormat::OggVorbis, &|| false).unwrap());
+        assert_eq!(waves[1].2.extension, "ogg");
     }
 }

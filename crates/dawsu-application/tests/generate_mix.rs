@@ -94,8 +94,10 @@ fn generate_stages_a_mix_without_writing_until_review_is_accepted() {
     assert!(written_mix.has_hit(&SampleIdentity::File(mix_name.into())));
     assert_eq!(written_mix.volume(), 100);
     let rendered = dawsu_audio::decode(&mix_path).unwrap();
-    assert_eq!(rendered.samples.len(), 2);
-    assert!(rendered.samples.iter().all(|value| (value - 0.4).abs() < 1.0 / 32768.0));
+    // One frame of sound, padded with silence to 25 ms (osu! ranking, 2026-12-10).
+    assert_eq!(rendered.samples.len(), 2 * 1200);
+    assert!(rendered.samples[..2].iter().all(|value| (value - 0.4).abs() < 1.0 / 32768.0));
+    assert!(rendered.samples[2..].iter().all(|value| *value == 0.0));
     assert_eq!(fs::read(path).unwrap(), MAP);
     assert_eq!(fs::read(first).unwrap(), wave(8192));
     assert_eq!(fs::read(second).unwrap(), wave(16384));

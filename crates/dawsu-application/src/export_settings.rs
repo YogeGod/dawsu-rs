@@ -282,6 +282,8 @@ mod tests {
         let target = String::from_utf8(plan.files[0].file.to_bytes()).unwrap();
         let digest = sha256_hex(format!("{listing}{target}").as_bytes());
         eprintln!("{listing}{target}\n{digest}");
-        assert_eq!(digest, "564b064304d2b548a4780d53fd754e881d8118e4e5c2f2b7edce95a96e0823d8");
+        // Changed 2026-12-11 only by padding the two-frame mixes to 25 ms (checked by turning the
+        // padding off, which gives the earlier 564b0643… again); the .osu text is unchanged.
+        assert_eq!(digest, "775bea5d649bfe1d6f5501a05a132abc13d0cb567e5945ee0684e55097938384");
     }
 }

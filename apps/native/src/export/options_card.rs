@@ -84,8 +84,10 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
                 ui.checkbox(&mut c.copy_volumes, crate::hs_labels::COPY_VOLUMES);
                 ui.checkbox(&mut c.later_wins, crate::hs_labels::LATER_WINS)
                     .on_hover_text("Off: combine all source hits in the match window. On: the later moment replaces earlier ones.");
-                ui.checkbox(&mut c.auto_fix_staged_mixes, "Auto-fix samples")
-                    .on_hover_text("Trim leading silence and pad samples shorter than 25 ms to meet osu! Ranking Criteria.");
+                ui.checkbox(&mut c.auto_fix_staged_mixes, "Auto-fix samples").on_hover_text(
+                    "Mixes dawsu! makes always lose their leading silence, are padded to 25 ms and never clip. \
+                         On: a hit with one sound gets the same fix instead of a copy of that sound's file.",
+                );
             });
 
             // Format & destination row.

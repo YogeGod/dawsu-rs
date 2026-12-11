@@ -164,16 +164,10 @@ impl WritePlan {
         lines
     }
 
-    /// Plain-English osu! Ranking Criteria warnings and auto-fix notes for newly staged sample mixes.
+    /// Plain-English osu! Ranking Criteria warnings and mastering notes for newly staged sample mixes.
     pub fn sample_warning_lines(&self) -> Vec<String> {
         let mut lines: Vec<String> = self.sample_warnings.iter().flat_map(crate::sample_checks::SampleHealthReport::warnings).collect();
-        for mix in self.mixes.iter().filter(|mix| !mix.is_reused()) {
-            let trimmed_ms = mix.trimmed_leading_silence_ms();
-            if trimmed_ms >= 0.05 {
-                let name = mix.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| mix.path.display().to_string());
-                lines.push(format!("{name}: auto-fix trimmed {trimmed_ms:.1} ms of leading silence (layered sounds inside this mix moved earlier)."));
-            }
-        }
+        lines.extend(crate::mix_notes::lines(&self.mixes));
         lines
     }
 
@@ -732,7 +726,7 @@ fn copy_after(
                 .get(file)
                 .map(|kept| Ok(kept.path.clone()))
                 .unwrap_or_else(|| crate::safe_child(&root, file))
-                .and_then(|path| dawsu_audio::decode_with_cancel(&path, cancel))
+                .and_then(|path| dawsu_export::rc_master::decode_or_blank(&path, cancel))
                 .is_ok_and(|clip| clip.samples.iter().all(|sample| sample.abs() < 1.0e-4))
         })
     };

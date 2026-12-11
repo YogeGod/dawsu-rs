@@ -1,6 +1,7 @@
 //! Custom sample index allocation, mix filename reservation, and reuse matching.
 
 use crate::mixdown::{MixFormat, RoleOutput, role_waves_digest};
+use crate::rc_master::extension_of;
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound, digest::sha256_hex};
 use dawsu_hitsounding::{
     Hitsounds, MomentId, ObjectId, Place,
@@ -109,16 +110,17 @@ pub fn reusable_export_index(
     format: MixFormat,
     previous: &BTreeSet<&str>,
 ) -> Option<u32> {
-    let (bank, role, _) = waves.first()?;
+    let (bank, role, first) = waves.first()?;
     let prefix = slot_name(*bank, *role);
-    let suffix = format!(".{}", format.extension());
+    // Each file has its own extension: the 44-byte blank is `.wav` even among OGG mixes.
+    let suffix = format!(".{}", extension_of(first, format));
     let hitnormals = hitnormal_indexes_in(listing, waves.iter().any(|(_, role, _)| *role == Hitsound::Normal));
     previous.iter().filter_map(|name| name.strip_prefix(prefix)?.strip_suffix(&suffix)?.parse::<u32>().ok()).find(|index| {
         *index > 1
             && *index <= i32::MAX as u32
             && !hitnormals.contains(index)
             && waves.iter().all(|(bank, role, wav)| {
-                let name = format!("{}{index}{suffix}", slot_name(*bank, *role));
+                let name = format!("{}{index}.{}", slot_name(*bank, *role), extension_of(wav, format));
                 previous.contains(name.as_str()) && has_contents(root, &name, wav)
             })
     })
@@ -217,11 +219,10 @@ impl IndexedMixes {
             && preferred > 1
             && preferred <= i32::MAX as u32
         {
-            let suffix = format!(".{}", format.extension());
             let hitnormals = hitnormal_indexes_in(listing, waves.iter().any(|(_, role, _)| *role == Hitsound::Normal));
             if !hitnormals.contains(&preferred)
                 && waves.iter().all(|(bank, role, wav)| {
-                    let name = format!("{}{preferred}{suffix}", slot_name(*bank, *role));
+                    let name = format!("{}{preferred}.{}", slot_name(*bank, *role), extension_of(wav, format));
                     has_contents(root, &name, wav)
                 })
             {
@@ -241,8 +242,10 @@ impl IndexedMixes {
 
     pub fn allocate(&mut self, root: &Path, wav: &[u8], format: MixFormat) -> Result<(u32, bool), String> {
         let digest = sha256_hex(wav);
+        // The 44-byte blank is `.wav` in every format.
+        let name = |index: u32| format!("normal-hitnormal{index}.{}", extension_of(wav, format));
         // A referenced mix belongs to the version we read. Revalidate it when publishing.
-        if let Some(&existing) = self.reuse.iter().find(|index| has_contents(root, &indexed_name(**index, format), wav)) {
+        if let Some(&existing) = self.reuse.iter().find(|index| has_contents(root, &name(**index), wav)) {
             self.reserved.insert(existing);
             self.schema.insert(digest, existing);
             self.schema_indices.insert(existing);
@@ -252,7 +255,7 @@ impl IndexedMixes {
             && preferred > 1
             && preferred <= i32::MAX as u32
         {
-            if has_contents(root, &indexed_name(preferred, format), wav) {
+            if has_contents(root, &name(preferred), wav) {
                 self.reserved.insert(preferred);
                 return Ok((preferred, true));
             }
@@ -265,6 +268,30 @@ impl IndexedMixes {
         self.schema.insert(digest, index);
         self.schema_indices.insert(index);
         Ok((index, false))
+    }
+
+    /// Whether the expected file refers to any index an earlier write could have left files on.
+    pub fn can_reuse(&self) -> bool {
+        !self.reuse.is_empty()
+    }
+
+    /// The index an earlier write left these exact role files on, if the expected file refers to it
+    /// and osu! would play them there unchanged. Changes nothing.
+    pub fn reusable_roles(
+        &self,
+        root: &Path,
+        listing: &[String],
+        folder: &FolderIndex,
+        files: &[RoleOutput],
+        skin_slots: &BTreeSet<(SampleSet, Hitsound)>,
+        needs_skin_hitnormal: bool,
+    ) -> Option<u32> {
+        let hitnormals = hitnormal_indexes_in(listing, !needs_skin_hitnormal);
+        self.reuse.iter().copied().find(|index| {
+            !hitnormals.contains(index)
+                && skin_slots.iter().all(|&(s, r)| standard_plays_skin(folder, s, r, *index as i32))
+                && files.iter().all(|(set, role, extension, bytes)| has_contents(root, &format!("{}{index}.{extension}", slot_name(*set, *role)), bytes))
+        })
     }
 
     /// Reuses a compatible on-disk index (read-only), packs compatible fresh role files onto an
@@ -281,12 +308,7 @@ impl IndexedMixes {
         needs_skin_hitnormal: bool,
     ) -> Result<(u32, bool, Vec<usize>), String> {
         let moment_hitnormal = files.iter().find_map(|(set, role, ext, bytes)| (*role == Hitsound::Normal).then_some((*set, ext.as_str(), bytes.as_slice())));
-        let hitnormals = hitnormal_indexes_in(listing, !needs_skin_hitnormal);
-        if let Some(&existing) = self.reuse.iter().find(|index| {
-            !hitnormals.contains(index)
-                && skin_slots.iter().all(|&(s, r)| standard_plays_skin(folder, s, r, **index as i32))
-                && files.iter().all(|(set, role, extension, bytes)| has_contents(root, &format!("{}{index}.{extension}", slot_name(*set, *role)), bytes))
-        }) {
+        if let Some(existing) = self.reusable_roles(root, listing, folder, files, skin_slots, needs_skin_hitnormal) {
             return Ok((existing, true, (0..files.len()).collect()));
         }
         if let Some(cand) = self.planned_roles.iter_mut().find(|cand| cand.is_compatible(files, skin_slots, needs_skin_hitnormal, moment_hitnormal)) {

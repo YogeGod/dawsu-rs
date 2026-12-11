@@ -97,8 +97,11 @@ pub(super) fn stage(input: &StageInput<'_>, file: &mut OsuFile, cancel: &dyn Fn(
                 };
                 cues.push(ScheduledSound { at_ms: 0.0, end_ms: duration.map(f64::from_bits), gain: *volume as f32 / 100.0, clip: clip.clone(), strip_id: 0 });
             }
-            let bytes = mixes::render_format(cues, format, cancel)?;
-            let (name, mix) = StagedMix::new_generated(root, bytes, format, existing.iter(), &mut names)?;
+            // One default sound alone is encoded as it is, never mastered.
+            let default_only = matches!(layers.as_slice(), [(sample, ..)] if source.hits.lane(sample).is_some_and(|lane| matches!(lane.source, dawsu_hitsounding::LaneSource::Skin)));
+            let mixed =
+                if default_only { dawsu_export::mixdown::render_plain(cues, format, cancel)? } else { dawsu_export::rc_master::master(cues, format, cancel)? };
+            let (name, mix) = StagedMix::new_generated_ext(root, mixed.bytes, mixed.notes, mixed.extension, existing.iter(), &mut names)?;
             staged.push(mix);
             rendered.insert(layers, name.clone());
             name
@@ -192,7 +195,10 @@ mod tests {
         let frames = ((body.end().ms() - body.start().ms()) * 48.0).ceil() as usize;
         assert_eq!(loop_clip.samples.len(), frames * 2);
         assert!(loop_clip.samples.iter().all(|&sample| sample == 0.375));
-        assert_eq!(assets[1].clip().samples, [0.5, 0.5]);
+        // The one-frame tick, padded with silence to 25 ms (osu! ranking, 2026-12-10).
+        let tick = assets[1].clip().samples.to_vec();
+        assert_eq!(tick[..2], [0.5, 0.5]);
+        assert!(tick.len() == 2 * 1200 && tick[2..].iter().all(|&sample| sample == 0.0), "{}", tick.len());
 
         let reopened = OsuFile::read(file.to_bytes()).file;
         let objects = reopened.hit_objects();

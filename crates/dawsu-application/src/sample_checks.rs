@@ -569,7 +569,7 @@ mod tests {
     }
 
     #[test]
-    fn generate_surfaces_rc_warnings_and_opt_in_auto_fix_repairs_staged_mixes() {
+    fn generate_trims_a_late_staged_mix_with_or_without_auto_fix() {
         let scratch = dawsu_test_support::Scratch::new("rc-generate-staged-mix");
         let map = scratch.path("Artist - Song (Mapper) [Hard].osu");
         fs::write(
@@ -584,15 +584,15 @@ mod tests {
         let doc = crate::Document::read(&map).unwrap();
         let source = crate::output::Source::from_document(&doc);
 
-        // Default (auto_fix = false): surfaces non-blocking RC warning on staged mix.
+        // A mix dawsu! makes is always trimmed (owner Q10, 2026-12-10); Export lists the trim.
         let plan_default =
             crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, false, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
         assert_eq!(plan_default.mixes.len(), 1);
-        assert!(!plan_default.sample_warnings.is_empty(), "expected RC warning for late-impact staged mix");
+        assert!(plan_default.sample_warnings.is_empty(), "the trimmed mix is healthy, got {:?}", plan_default.sample_warnings);
         let warning_lines = plan_default.sample_warning_lines();
-        assert!(warning_lines.iter().any(|line| line.contains("leading silence")), "{warning_lines:?}");
+        assert!(warning_lines.iter().any(|line| line.contains("trimmed 14.5 ms of silence")), "{warning_lines:?}");
 
-        // Opt-in (auto_fix = true): trims leading silence so staged mix is healthy with 0 warnings.
+        // Opt-in (auto_fix = true) gives the same healthy mix.
         let plan_fixed =
             crate::output::generate_report_with_options(&source, Path::new(""), None, None, false, true, &|| false, &mut Vec::new(), &mut |_, _| {}).unwrap();
         assert_eq!(plan_fixed.mixes.len(), 1);
