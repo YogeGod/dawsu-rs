@@ -980,10 +980,9 @@ mod tests {
         // Audition plays the slider's own (soft) tick, never the mapper's drum-slidertick2 line.
         let loaded_before: Vec<SampleIdentity> = app.samples.keys().cloned().collect();
         app.audition_slider_tick_at(0, tick_ms).unwrap();
-        let drum_tick_loaded = app
-            .samples
-            .keys()
-            .any(|id| !loaded_before.contains(id) && matches!(id, SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Slider(SliderSound::Tick), .. }));
+        let drum_tick_loaded = app.samples.keys().any(|id| {
+            !loaded_before.contains(id) && matches!(id, SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Slider(SliderSound::Tick), .. })
+        });
         assert!(!drum_tick_loaded, "audition must not play the mapper's line as a custom tick");
 
         // A tick sample dawsu! writes at the same tick is shown as custom.
