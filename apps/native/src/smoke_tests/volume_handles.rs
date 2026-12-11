@@ -453,6 +453,11 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
     assert_eq!(harness.state().scene.as_ref().unwrap().insert_volume, 35, "Toolbar Insert Vol preset must sync scene.insert_volume");
 
     // Switch Snap from Objects to Grid via the real toolbar pill so empty grid slots accept hits.
+    // The toolbar scrolls sideways; at 1600 px the Focus | Studio toggle leaves Snap past its edge.
+    if let Some(btn) = harness.query_by_label("Objects") {
+        btn.scroll_to_me();
+        harness.run_steps(3);
+    }
     if let Some(btn) = harness.query_by_label("Objects") {
         btn.click();
         harness.run_steps(2);
