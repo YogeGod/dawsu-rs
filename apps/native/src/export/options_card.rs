@@ -46,14 +46,21 @@ fn tick_policy_label(policy: TickPolicy) -> &'static str {
 pub(super) struct OptionsCardInputs<'a> {
     pub source_name: &'a str,
     pub lanes: usize,
-    pub hits: usize,
+    /// The lanes the timeline shows (the status bar's count); `lanes` also counts hidden ones.
+    pub shown_lanes: usize,
+    pub moments: usize,
     pub mute_candidates: Option<usize>,
     pub col_w: f32,
     pub folder: &'a str,
 }
 
+/// The source's counts, one word each (build 3 finding 54): "10 moments · 17 lanes (4 shown)".
+pub(super) fn source_counts(moments: usize, lanes: usize, shown_lanes: usize) -> String {
+    format!("{moments} {} · {lanes} {} ({shown_lanes} shown)", if moments == 1 { "moment" } else { "moments" }, if lanes == 1 { "lane" } else { "lanes" })
+}
+
 pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: OptionsCardInputs<'_>) {
-    let OptionsCardInputs { source_name, lanes, hits, mute_candidates, col_w, folder } = inputs;
+    let OptionsCardInputs { source_name, lanes, shown_lanes, moments, mute_candidates, col_w, folder } = inputs;
     let p = crate::theme::palette();
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 15))
@@ -67,13 +74,11 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
             ui.spacing_mut().item_spacing.y = 8.0;
 
             ui.horizontal(|ui| {
-                truncated_pill(ui, source_name, (inner - 180.0).max(120.0), p.selected, Stroke::NONE, p.text, source_name);
+                truncated_pill(ui, source_name, (inner - 260.0).max(120.0), p.selected, Stroke::NONE, p.text, source_name);
                 ui.label(RichText::new("Source").size(12.0).color(p.muted));
-                ui.label(
-                    RichText::new(format!("{lanes} {} · {hits} {}", if lanes == 1 { "lane" } else { "lanes" }, if hits == 1 { "hit" } else { "hits" }))
-                        .size(11.5)
-                        .color(p.muted),
-                );
+                // The column sets no item gap, so keep "Source" and the counts apart here.
+                ui.add_space(6.0);
+                ui.label(RichText::new(source_counts(moments, lanes, shown_lanes)).size(11.5).color(p.muted));
             });
 
             // Matching options (flat inside horizontal_wrapped so nothing ever overruns the column).

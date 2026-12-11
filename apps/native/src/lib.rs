@@ -263,6 +263,8 @@ pub struct Native {
     update_state: std::sync::Arc<updater::StagedUpdate>,
     /// Per-difficulty matched counts for the Shared Base difficulty strip.
     strip_matched: std::collections::HashMap<PathBuf, usize>,
+    /// The leniency `strip_matched` was counted at (the Shared Base window's).
+    strip_leniency: f64,
     /// The selection as a modding timestamp (`00:42:123 (1,2) -`), built once per view state.
     selection_stamp: Option<String>,
     /// Last persisted UI zoom factor.
@@ -371,6 +373,7 @@ impl Native {
             sound_sets: sound_sets::SoundSets::default(),
             update_state,
             strip_matched: std::collections::HashMap::new(),
+            strip_leniency: shared_base::DEFAULT_LENIENCY_MS,
             selection_stamp: None,
             last_zoom: initial_zoom,
             osu_link_rx: None,
@@ -587,7 +590,8 @@ impl Native {
         // A new map or an edit can change the drum rows (Tauri `sync_on_document_open` each tick).
         self.drums.sync_on_document_open(&mut self.app);
         let scene_token = self.app.view_state_token().without_transport();
-        if self.token != Some(scene_token) || self.drum_rev != self.drums.revision() {
+        let scene_changed = self.token != Some(scene_token) || self.drum_rev != self.drums.revision();
+        if scene_changed {
             self.drum_rev = self.drums.revision();
             self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
             self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
@@ -605,12 +609,14 @@ impl Native {
                 (Some(scene), None) => timeline::lanes_with(scene, &self.lane_options),
                 _ => timeline::Lanes::default(),
             };
-            self.strip_matched = if self.app.shared_base_enabled() {
-                strip::matched_counts(&self.app.shared_base_diff_projections(5.0))
-            } else {
-                std::collections::HashMap::new()
-            };
             self.view.clear_cache();
+        }
+        // The difficulty tabs count matches at the Shared Base window's leniency, so both agree.
+        let leniency = self.shared_base.leniency();
+        if scene_changed || self.strip_leniency != leniency {
+            self.strip_leniency = leniency;
+            self.strip_matched =
+                if self.app.shared_base_enabled() { strip::matched_counts(&self.app.shared_base_diff_projections(leniency)) } else { Default::default() };
         }
         // Persist interface scale whenever changed via Preferences or Ctrl+=/Ctrl+-/Ctrl+0.
         let zoom_now = ctx.zoom_factor();
@@ -742,7 +748,7 @@ impl Native {
             self.overview.screen = if editor { overview_screen::Screen::Overview } else { overview_screen::Screen::Editor };
         }
         let sample_editor_keys = !other_modal && !self.palette.is_open() && sample_editor::handle_keyboard(&ctx, &mut self.app, &mut self.sample_editor_ui);
-        let keys_free = self.app.document().is_some()
+        let keys_open = self.app.document().is_some()
             && !sample_editor_keys
             && !transport::typing(&self.transport)
             && !self.palette.is_open()
@@ -754,8 +760,38 @@ impl Native {
             && !self.color_popover.is_open()
             && !self.slider_popover.is_open()
             && !self.folder_menu.is_open()
-            && !list_filter::is_active(&ctx)
-            && !ctx.egui_wants_keyboard_input();
+            && !list_filter::is_active(&ctx);
+        // Space plays unless a text field has the keyboard (build 3 finding 9). With a button focused,
+        // the Space press is taken out before the widgets run, so egui does not turn it into a second
+        // click; the button keeps its focus, so the Tab order stays where the user left it.
+        // While a stroke is open the press is still taken, but nothing runs (as the keymap path).
+        if keys_open && !self.browser.row_focused && !ctx.text_edit_focused() && ctx.memory(|m| m.focused().is_some()) {
+            let stroke_open = self.app.is_stroke_open() || self.view.vol_handles.is_active() || (self.keys_mode && self.roll.has_active_stroke());
+            let spaces: Vec<egui::Modifiers> = ctx.input_mut(|i| {
+                let mut spaces = Vec::new();
+                i.events.retain(|e| match e {
+                    egui::Event::Key { key: egui::Key::Space, pressed: true, repeat, modifiers, .. } => {
+                        if !*repeat {
+                            spaces.push(*modifiers);
+                        }
+                        false
+                    }
+                    _ => true,
+                });
+                spaces
+            });
+            for modifiers in spaces.into_iter().filter(|_| !stroke_open) {
+                if self.keys_mode {
+                    // Keysounds mode plays on plain Space only (keysound_keys::handle).
+                    if !(modifiers.shift || modifiers.ctrl || modifiers.command || modifiers.alt) {
+                        self.app.command("play");
+                    }
+                } else if let Some(chord) = input::chord(egui::Key::Space, modifiers) {
+                    self.app.key(chord);
+                }
+            }
+        }
+        let keys_free = keys_open && !ctx.egui_wants_keyboard_input();
         // Arrow and page keys over the Mixer step its faders; the timeline does not get them.
         // Keys over a floating window (Export, a menu) belong to it,
         // not the timeline behind it; Space still plays.
@@ -1363,7 +1399,7 @@ impl Native {
             self.remove_lane(&target.source_key);
         }
         drums::windows(&ctx, &mut self.app, &mut self.drums, self.drum_view.as_ref(), self.scene.as_ref(), &mut self.drum_ui);
-        export::window(&ctx, &mut self.app, &mut self.export);
+        export::window(&ctx, &mut self.app, &mut self.export, self.scene.as_ref().map_or(0, |s| s.lane_order.len()));
         stems::window(&ctx, &mut self.app, &mut self.stem_window);
         if std::mem::take(&mut self.drum_ui.bounce) {
             self.kit_bounce.show();

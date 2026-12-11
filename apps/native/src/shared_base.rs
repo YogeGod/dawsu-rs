@@ -162,6 +162,9 @@ pub struct SharedBase {
     /// The error last shown, so a new one scrolls into view once.
     shown_error: String,
     cached_key: Option<(ViewStateToken, u64)>,
+    /// The leniency bits the last sibling scan was asked for. A scan's end bumps the view state, so
+    /// asking again on every view change would rescan the folder every frame while the window is open.
+    scan_asked: Option<u64>,
     cached_status: SharedBaseStatus,
     cached_projections: Vec<DiffProjectionTab>,
 }
@@ -169,6 +172,12 @@ pub struct SharedBase {
 impl SharedBase {
     pub fn modal(&self) -> bool {
         self.open
+    }
+
+    /// The match leniency in ms the difficulty tabs count at: this window's field while it is open,
+    /// the default while it is closed (the field resets to the default on the next open).
+    pub fn leniency(&self) -> f64 {
+        if self.open { clamp_leniency(&self.leniency) } else { DEFAULT_LENIENCY_MS }
     }
 
     pub fn show_window(&mut self) {
@@ -190,6 +199,7 @@ impl SharedBase {
 
     fn result<T>(&mut self, result: Result<T, String>, notice: impl FnOnce(&T) -> String) {
         self.cached_key = None;
+        self.scan_asked = None;
         match result {
             Ok(value) => {
                 self.notice = notice(&value);
@@ -228,7 +238,10 @@ impl SharedBase {
                 let leniency = clamp_leniency(&self.leniency);
                 let cache_key = (app.view_state_token(), leniency.to_bits());
                 if self.cached_key != Some(cache_key) {
-                    app.request_shared_base_scan(leniency);
+                    if self.scan_asked != Some(cache_key.1) {
+                        app.request_shared_base_scan(leniency);
+                        self.scan_asked = Some(cache_key.1);
+                    }
                     self.cached_status = app.shared_base_status();
                     self.cached_projections = app.shared_base_diff_projections(leniency);
                     self.cached_key = Some(cache_key);
@@ -567,6 +580,7 @@ impl SharedBase {
                                         Ask::ApplyAll => match app.spawn_shared_base_apply_all(leniency, self.overwrite) {
                                             Ok(()) => {
                                                 self.cached_key = None;
+                                                self.scan_asked = None;
                                                 self.notice = "Applying Shared Base across difficulties…".into();
                                                 self.error.clear();
                                             }
@@ -611,6 +625,7 @@ impl SharedBase {
             self.open = false;
             self.asking = None;
             self.cached_key = None;
+            self.scan_asked = None;
             app.set_shared_base_modal_open(false);
         }
     }
@@ -856,5 +871,68 @@ mod tests {
         harness.run_steps(2);
         assert_ne!(std::fs::read(&target).unwrap(), target_before);
         assert!(harness.query_by_label("Shared Base").is_some(), "toast fallback must appear when modal closed mid-apply");
+    }
+
+    /// Build 3 finding 86 (T10): the difficulty tab and this window give one matched count for one
+    /// map and one leniency. A changed field moves the tab with no scene change, and the tab goes
+    /// back to the default leniency when the window closes.
+    #[test]
+    fn kittest_the_tab_and_the_window_count_the_same_matches() {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
+        use std::time::Duration;
+        let scratch = dawsu_test_support::Scratch::new("kittest-shared-base-matched-agree");
+        let (source, target) = copy_synthetic_multi_diff(&scratch);
+        // Hard's first object sits 3 ms after the Base moment: matched at 5 ms, not at 1 ms.
+        let moved = std::fs::read_to_string(&target).unwrap().replace("128,192,1000,", "128,192,1003,");
+        std::fs::write(&target, moved).unwrap();
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source);
+        harness.state_mut().app.shared_base_capture_current().expect("capture the Base");
+        harness.state_mut().app.shared_base_set_enabled(true).expect("use the Base");
+        harness.state_mut().shared_base.show_window();
+        let hard = |n: &crate::Native| -> (Option<usize>, Option<usize>) {
+            let window = n.shared_base.cached_projections.iter().find(|t| t.version == "Hard" && !t.loading).map(|t| t.matched);
+            let tab = n.strip_matched.iter().find(|(p, _)| crate::strip::label(p) == "Hard").map(|(_, &c)| c);
+            (window, tab)
+        };
+        let settle = |harness: &mut Harness<'static, crate::Native>| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            while std::time::Instant::now() < deadline
+                && (harness.state().app.is_shared_base_scanning() || hard(harness.state()).0.is_none() || hard(harness.state()).1.is_none())
+            {
+                harness.step();
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            harness.run_steps(3);
+            let n = harness.state();
+            let window_tabs: Vec<_> = n.shared_base.cached_projections.iter().map(|t| (t.version.clone(), t.matched, t.loading)).collect();
+            assert!(hard(n).0.is_some() && hard(n).1.is_some(), "window {window_tabs:?}, tabs {:?}, enabled {}", n.strip_matched, n.app.shared_base_enabled());
+        };
+        settle(&mut harness);
+        assert_eq!(hard(harness.state()), (Some(4), Some(4)), "window and tab agree at the default 5 ms");
+
+        // Only the field changes: the tab follows in the same frame, before any scan of the new leniency.
+        // An idle frame with the window open does not rescan the folder (no view change each frame).
+        let token = harness.state().app.view_state_token();
+        harness.step();
+        assert_eq!(harness.state().app.view_state_token(), token, "an idle frame changes nothing");
+        harness.state_mut().shared_base.leniency = "1".into();
+        harness.step();
+        assert_eq!(harness.state().app.view_state_token(), token, "the scene did not change");
+        assert_eq!(harness.state().strip_leniency, 1.0, "the tabs count at the window's leniency");
+        assert_eq!(hard(harness.state()).1, Some(3), "the Hard tab follows the window's leniency");
+        settle(&mut harness);
+        let (window, tab) = hard(harness.state());
+        assert_eq!(window, Some(3), "the window counts Hard's matches at 1 ms");
+        assert_eq!(tab, window, "the Hard tab and the Shared Base window give the same matched count");
+
+        // Closed, the tabs count at the default again (the field resets on the next open).
+        // The title bar and the footer both have a Close button; both run the window's close path.
+        harness.query_all_by_role_and_label(egui::accesskit::Role::Button, "Close").last().expect("the footer's Close button").click();
+        harness.run_steps(3);
+        assert!(!harness.state().shared_base.open, "the window's Close button closed it");
+        assert_eq!(hard(harness.state()).1, Some(4), "the tabs go back to 5 ms when the window closes");
     }
 }

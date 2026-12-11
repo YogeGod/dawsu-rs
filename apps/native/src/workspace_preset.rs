@@ -4,9 +4,8 @@
 use dawsu_application::{Application, WorkspacePreset};
 use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, vec2};
 
-/// Fixed logical width of the 1-click `Studio ▸` button shown on the pinned right of the ribbon
-/// while in `Focus` mode.
-pub const STUDIO_SWITCH_WIDTH: f32 = 68.0;
+/// Fixed logical width of the `Focus | Studio` toggle on the pinned right of the ribbon (both modes).
+pub const WORKSPACE_TOGGLE_WIDTH: f32 = 96.0;
 
 /// Which optional wells and toggles render on the top workspace ribbon for the active mode & preset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +15,6 @@ pub struct RibbonVisibility {
     pub event_color: bool,
     pub object_lines: bool,
     pub playhead: bool,
-    pub studio_switch: bool,
 }
 
 /// Computes which ribbon wells appear for `preset` and the active editor tab.
@@ -26,8 +24,8 @@ pub struct RibbonVisibility {
 /// - In `Focus`, the `Hitsounds` tab simplifies to `Select / Draw / Erase`, `Vol`, `Audition`,
 ///   and `Snap + Grid` (hiding `Event Color`, `Object lines`, `Playhead`, and the `Drum VST3`
 ///   slot on the Hitsounds tab), while `Drums` keeps its `drum_instrument_well` and `Keysounds`
-///   keeps its `keysound_instrument` well and `keysounds_toggles_well`. A 1-click `Studio ▸`
-///   switch sits on the pinned right.
+///   keeps its `keysound_instrument` well and `keysounds_toggles_well`. The `Focus | Studio`
+///   toggle sits on the pinned right in both modes.
 pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: bool, has_drum_vst: bool, force_open_picker: bool) -> RibbonVisibility {
     match preset {
         WorkspacePreset::Studio => RibbonVisibility {
@@ -36,7 +34,6 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             event_color: true,
             object_lines: true,
             playhead: true,
-            studio_switch: false,
         },
         WorkspacePreset::Focus => RibbonVisibility {
             drum_instrument: !keys_mode && (drums_view || force_open_picker),
@@ -44,29 +41,55 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             event_color: false,
             object_lines: false,
             playhead: false,
-            studio_switch: true,
         },
     }
 }
 
-/// Dynamic width of the pinned right ribbon group so `Studio ▸` never collides with the scrollable
-/// center strip in `Focus` mode (including at `1024 px` with `compact_toolbar` on or off).
-pub fn right_group_width(preset: WorkspacePreset, base_right_width: f32, gap: f32) -> f32 {
-    if preset.is_focus() { STUDIO_SWITCH_WIDTH + gap + base_right_width } else { base_right_width }
+/// Width of the pinned right ribbon group so the `Focus | Studio` toggle never collides with the
+/// scrollable center strip (including at `1024 px` with `compact_toolbar` on or off).
+pub fn right_group_width(base_right_width: f32, gap: f32) -> f32 {
+    WORKSPACE_TOGGLE_WIDTH + gap + base_right_width
 }
 
-/// Renders the compact 1-click `Studio ▸` pill on the pinned right of the ribbon in `Focus` mode.
-pub fn studio_switch_pill(ui: &mut egui::Ui) -> egui::Response {
+/// What Studio adds, said on both halves of the toggle.
+const STUDIO_ADDS: &str = "Studio adds Event Color, Object lines, the Playhead controls and the Drum VST3 slot to the toolbar.";
+
+/// Renders the `Focus | Studio` toggle on the pinned right of the ribbon, the current mode
+/// highlighted. Returns the mode the user clicked when it differs from `preset`.
+pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset) -> Option<WorkspacePreset> {
     let p = crate::theme::palette();
-    let (rect, resp) = ui.allocate_exact_size(vec2(STUDIO_SWITCH_WIDTH, 30.0), Sense::click());
-    let fill = if resp.hovered() { p.hover } else { p.control };
-    let stroke = Stroke::new(1.0, if resp.hovered() { p.accent } else { p.border });
-    let ink = if resp.hovered() { p.text } else { p.accent_text_on(fill) };
-    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
-    let galley = ui.painter().layout_no_wrap("Studio ▸".into(), crate::theme::semibold(11.5), ink);
-    ui.painter().galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5), galley, ink);
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Studio ▸"));
-    resp.on_hover_text("Switch to Studio mode (show Event Color, Object lines, Playhead controls, and Drum VST3 slot)")
+    let (outer, _) = ui.allocate_exact_size(vec2(WORKSPACE_TOGGLE_WIDTH, 30.0), Sense::hover());
+    ui.painter().rect(outer, CornerRadius::same(6), p.control, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    let half = (WORKSPACE_TOGGLE_WIDTH - 4.0) * 0.5;
+    let mut picked = None;
+    for (i, (mode, label, tip)) in [
+        (WorkspacePreset::Focus, "Focus", format!("Focus mode: the simple hitsounding toolbar. {STUDIO_ADDS}")),
+        (WorkspacePreset::Studio, "Studio", format!("Studio mode: the full toolbar. {STUDIO_ADDS}")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let rect = egui::Rect::from_min_size(egui::pos2(outer.left() + 2.0 + half * i as f32, outer.top() + 2.0), vec2(half, outer.height() - 4.0));
+        let resp = ui.interact(rect, ui.make_persistent_id(("workspace-toggle", label)), Sense::click());
+        let active = preset == mode;
+        let fill = if active {
+            p.selected
+        } else if resp.hovered() {
+            p.hover
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+        let ink = if active { p.accent_text_on(fill) } else { p.secondary };
+        let font = if active { crate::theme::semibold(11.5) } else { crate::theme::medium(11.5) };
+        let galley = ui.painter().layout_no_wrap(label.into(), font, ink);
+        ui.painter().galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5), galley, ink);
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
+        if resp.on_hover_text(tip).clicked() && !active {
+            picked = Some(mode);
+        }
+    }
+    picked
 }
 
 /// Draft selection inside the combined first-launch onboarding modal before the user confirms both.
@@ -185,7 +208,7 @@ pub fn prefs_section(ui: &mut egui::Ui, app: &mut Application) {
     if crate::chrome::segmented_tabs(ui, &mut focus, &[(true, "Focus mode", true), (false, "Studio mode", true)]) {
         let preset = if focus { WorkspacePreset::Focus } else { WorkspacePreset::Studio };
         app.set_workspace_preset(preset);
-        let body = if focus { "Simplified Hitsounds toolbar active. Click Studio ▸ anytime to expand." } else { "Full DAW toolbar active." };
+        let body = if focus { "Simplified Hitsounds toolbar active. Click Studio on the toolbar anytime to expand." } else { "Full DAW toolbar active." };
         crate::toasts::show(crate::toasts::Input { tone: "success", title: "Workspace updated".into(), body: body.into(), ..Default::default() });
     }
     let note = if focus {
@@ -209,39 +232,33 @@ mod tests {
         assert!(!focus_hs.event_color);
         assert!(!focus_hs.object_lines);
         assert!(!focus_hs.playhead);
-        assert!(focus_hs.studio_switch);
 
         // Focus on Drums tab shows Drum VST3 slot; Keysounds swaps to Keysounds instrument well.
         let focus_drums = ribbon_visibility(WorkspacePreset::Focus, true, false, false, false);
         assert!(focus_drums.drum_instrument);
         assert!(!focus_drums.keysound_instrument);
-        assert!(focus_drums.studio_switch);
 
         let focus_keys = ribbon_visibility(WorkspacePreset::Focus, true, true, true, false);
         assert!(!focus_keys.drum_instrument);
         assert!(focus_keys.keysound_instrument);
-        assert!(focus_keys.studio_switch);
 
-        // Studio keeps all wells active on Hitsounds and hides the Studio switch pill.
+        // Studio keeps all wells active on Hitsounds.
         let studio_hs = ribbon_visibility(WorkspacePreset::Studio, false, false, true, false);
         assert!(studio_hs.drum_instrument);
         assert!(!studio_hs.keysound_instrument);
         assert!(studio_hs.event_color);
         assert!(studio_hs.object_lines);
         assert!(studio_hs.playhead);
-        assert!(!studio_hs.studio_switch);
 
         // Studio in Keysounds mode swaps Drum VST3 out and shows the Keysounds instrument well even with Drum VST loaded.
         let studio_keys = ribbon_visibility(WorkspacePreset::Studio, true, true, true, true);
         assert!(!studio_keys.drum_instrument);
         assert!(studio_keys.keysound_instrument);
-        assert!(!studio_keys.studio_switch);
     }
 
     #[test]
-    fn right_group_width_grows_only_in_focus_mode() {
+    fn right_group_width_holds_the_toggle_in_both_modes() {
         let base = crate::ribbon::RIGHT_GROUP_WIDTH;
-        assert_eq!(right_group_width(WorkspacePreset::Studio, base, 4.0), base);
-        assert_eq!(right_group_width(WorkspacePreset::Focus, base, 4.0), base + STUDIO_SWITCH_WIDTH + 4.0);
+        assert_eq!(right_group_width(base, 4.0), base + WORKSPACE_TOGGLE_WIDTH + 4.0);
     }
 }
