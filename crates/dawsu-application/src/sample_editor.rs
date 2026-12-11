@@ -950,7 +950,8 @@ mod tests {
         app.open_sample_editor_for_file(&path).unwrap();
         wait_for_render(&mut app);
 
-        let leading = |trim_start_ms: f32, zero_cross_snap: bool| SampleEditRecipe { remove_leading_silence: true, trim_start_ms, zero_cross_snap, ..Default::default() };
+        let leading =
+            |trim_start_ms: f32, zero_cross_snap: bool| SampleEditRecipe { remove_leading_silence: true, trim_start_ms, zero_cross_snap, ..Default::default() };
         app.sample_editor_set_recipe(leading(30.0, false), true);
         assert!(wait_for_render(&mut app).leading_silence_trims_nothing, "snap off, start past the onset: nothing to trim");
         app.sample_editor_set_recipe(leading(10.0, false), true);
