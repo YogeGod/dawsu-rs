@@ -67,9 +67,25 @@ pub(crate) fn run(selector: Option<&str>, mockup: &Mockup, out_dir: &Path) -> Op
     Some(path)
 }
 
-/// Renders one gallery mockup into `target/mockups/` when `DAWSU_MOCKUP` asks for it.
+/// The names in `selector` (other than `all`) that match no mockup in `known`.
+pub(crate) fn unknown_names(selector: Option<&str>, known: &[&Mockup]) -> Vec<String> {
+    let Some(s) = selector else { return Vec::new() };
+    s.split(',').map(str::trim).filter(|n| !n.is_empty() && *n != "all" && !known.iter().any(|m| m.name == *n)).map(str::to_string).collect()
+}
+
+/// Renders one gallery mockup into `target/mockups/` when `DAWSU_MOCKUP` asks for it. A name in
+/// `DAWSU_MOCKUP` that matches no mockup (a typo) fails the test, so it never passes green with
+/// no PNG.
 fn render_to_gallery(mockup: &Mockup) {
-    let _ = run(selector().as_deref(), mockup, &gallery_dir());
+    let selector = selector();
+    let unknown = unknown_names(selector.as_deref(), examples::ALL);
+    assert!(
+        unknown.is_empty(),
+        "{ENV} names no mockup: {}. Valid names: all, {}",
+        unknown.join(", "),
+        examples::ALL.iter().map(|m| m.name).collect::<Vec<_>>().join(", ")
+    );
+    let _ = run(selector.as_deref(), mockup, &gallery_dir());
 }
 
 #[test]
@@ -94,6 +110,16 @@ fn mockups_are_skipped_without_env() {
     assert!(!wanted(None, "overview") && !wanted(Some("overview-integrity"), "overview"));
 }
 
+#[test]
+fn mockup_selector_typo_is_reported() {
+    let known = examples::ALL;
+    assert!(unknown_names(None, known).is_empty());
+    assert!(unknown_names(Some("all"), known).is_empty());
+    assert!(unknown_names(Some("overview, overview-integrity"), known).is_empty());
+    assert_eq!(unknown_names(Some("overview_integrity"), known), vec!["overview_integrity".to_string()]);
+    assert_eq!(unknown_names(Some("all,my_thing"), known), vec!["my_thing".to_string()]);
+}
+
 /// Named under `render_` so nextest keeps it in the serialized `gpu` group.
 mod render_checks {
     use super::*;
@@ -107,8 +133,6 @@ mod render_checks {
         });
     }
 
-    fn start_screen(_h: &mut Harness<'static, Native>) {}
-
     /// Renders only when `DAWSU_MOCKUP` is set (any value), like the gallery: no GPU work in a
     /// normal test run. Writes to a fresh folder, so a stale PNG can never pass it.
     #[test]
@@ -116,19 +140,19 @@ mod render_checks {
         if selector().is_none() {
             return;
         }
-        let check = Mockup { name: "size-check", size: egui::vec2(1600.0, 900.0), setup: start_screen, overlay: Some(overlay) };
         let scratch = dawsu_test_support::Scratch::new("mockups-size");
         let dir = scratch.path("out");
         // The overlay draws on top of the real app: its text is in the frame's shapes.
         {
             let _guard = warp_snapshot_guard();
             let root = harness::DataRoot::create();
-            let mut h = harness::build(&root, check.size, check.overlay);
+            let mut h = harness::build(&root, egui::vec2(1600.0, 900.0), Some(overlay));
             h.run_steps(3);
             let drawn = h.output().shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == LABEL));
             assert!(drawn, "the overlay label must be drawn over the app");
         }
-        let path = run(Some(check.name), &check, &dir).expect("the named mockup renders");
+        let mockup = &examples::OVERVIEW;
+        let path = run(Some(mockup.name), mockup, &dir).expect("the named mockup renders");
         assert!(path.is_file(), "{} must exist", path.display());
         assert_eq!(image::image_dimensions(&path).expect("read png size"), (1600, 900));
     }

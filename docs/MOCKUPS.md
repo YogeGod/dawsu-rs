@@ -9,20 +9,24 @@ The code is in `apps/native/src/mockups/` and is test-only (`#[cfg(test)]`): no 
 ## Run it
 
 ```sh
-DAWSU_MOCKUP=all cargo test -p dawsu-native --lib mockups              # every mockup
-DAWSU_MOCKUP=overview cargo test -p dawsu-native --lib mockups         # one mockup by name
-DAWSU_MOCKUP=overview,overview-integrity cargo test -p dawsu-native --lib mockups
+DAWSU_MOCKUP=all cargo test -p dawsu-native --lib mockups -- --nocapture       # every mockup
+DAWSU_MOCKUP=overview cargo test -p dawsu-native --lib mockups -- --nocapture  # one mockup by name
+DAWSU_MOCKUP=overview,overview-integrity cargo test -p dawsu-native --lib mockups -- --nocapture
 ```
 
-PowerShell: `$env:DAWSU_MOCKUP = "all"; cargo test -p dawsu-native --lib mockups`.
+PowerShell: `$env:DAWSU_MOCKUP = "all"; cargo test -p dawsu-native --lib mockups -- --nocapture; Remove-Item Env:DAWSU_MOCKUP`.
+`--nocapture` shows the `saved <path> 1600x900` line for each PNG.
 Without `DAWSU_MOCKUP`, every mockup test returns at once and writes nothing.
+A name that matches no mockup (a typo) fails the run and lists the valid names.
 
 The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
 
 ## Add a mockup (5 steps)
 
-1. In `apps/native/src/mockups/examples.rs`, add a `pub(crate) const MY_THING: Mockup` with a
-   `name` (the PNG file name and the `DAWSU_MOCKUP` value) and a `size` (for example 1600x900).
+1. In `apps/native/src/mockups/examples.rs`, add
+   `pub(crate) const MY_THING: Mockup = Mockup { name: "my-thing", size: SIZE, setup: my_thing, overlay: None };`
+   and add `&MY_THING` to `ALL`. `name` is the kebab-case PNG file name and `DAWSU_MOCKUP` value;
+   `SIZE` is 1600x900.
 2. Write its `setup: fn(&mut Harness<'static, Native>)`. Drive the real app with the smoke test
    helpers: `harness::open_practice`, `open_copied_map_to_overview`, `click_menu_item`, `step_until`.
    Put any map you write under `harness::data_root_path()`, so no user path shows in the image.
@@ -33,7 +37,7 @@ The PNGs go to `target/mockups/<name>.png` in the workspace (gitignored).
 4. In `apps/native/src/mockups/mod.rs`, add
    `#[test] fn render_mockup_my_thing() { render_to_gallery(&examples::MY_THING); }`.
    The `render_` name keeps it in the serialized nextest `gpu` group.
-5. Run `DAWSU_MOCKUP=my-thing cargo test -p dawsu-native --lib mockups` and open
+5. Run `DAWSU_MOCKUP=my-thing cargo test -p dawsu-native --lib mockups -- --nocapture` and open
    `target/mockups/my-thing.png`.
 
 ## Use the PNG in a plan

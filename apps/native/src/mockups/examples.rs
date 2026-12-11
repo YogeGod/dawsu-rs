@@ -21,6 +21,9 @@ pub(crate) const OVERVIEW: Mockup = Mockup { name: "overview", size: SIZE, setup
 /// markers). P3-03 S6 has shipped, so this is the real UI, not an overlay.
 pub(crate) const OVERVIEW_INTEGRITY: Mockup = Mockup { name: "overview-integrity", size: SIZE, setup: overview_integrity, overlay: None };
 
+/// Every gallery mockup; `DAWSU_MOCKUP` names are checked against this list.
+pub(crate) const ALL: &[&Mockup] = &[&OVERVIEW, &OVERVIEW_INTEGRITY];
+
 fn overview(h: &mut Harness<'static, Native>) {
     open_practice(h);
     assert_eq!(h.state().overview.screen, Screen::Overview, "the practice map lands on the Overview");
