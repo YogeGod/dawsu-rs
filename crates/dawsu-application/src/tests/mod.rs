@@ -13,6 +13,7 @@ mod lane_drop;
 mod lane_folders;
 mod lane_selection;
 mod live_reload_and_paint;
+mod mapset_integrity;
 mod overview_playback;
 mod problem_cursor;
 mod project_workflow_a;

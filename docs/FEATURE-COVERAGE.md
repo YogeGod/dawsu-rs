@@ -15,7 +15,7 @@ Checkpoint: **v2.0.0-beta.2** (audited against `main` `67e665c`, 2026-12-10). De
 
 ## Still open / out of scope
 
-- **Open product items:** Wiring `dawsu-hitsounding::integrity` into Mapset Overview health badges and Import Master HS; live pre-modding Ranking Criteria checks + Mapset Verifier loopback trigger in the Difficulty panel; third-party VST3 hosting on macOS/Linux; licensed starter sound packs and online map search.
+- **Open product items:** Import Master HS (the Overview already shows each difficulty's hitsound differences from the master, P3-03 S6; checks against a closed master are slice S4); live pre-modding Ranking Criteria checks + Mapset Verifier loopback trigger in the Difficulty panel; third-party VST3 hosting on macOS/Linux; licensed starter sound packs and online map search.
 - **Open verification:** Formal human ear & feel listening passes, third-party VST3/ASIO/MIDI hardware matrix, live osu!stable/lazer reload matrix, and physical macOS/Linux runtime & audio checks.
 - **Out of scope (osu! Ranking Criteria):** Automated hitsound placement is forbidden by osu! Ranking Criteria and intentionally omitted; drum stem separation stays a listening aid only.
 
