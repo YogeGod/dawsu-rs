@@ -2104,6 +2104,45 @@ mod tests {
         assert!(dawsu_audio::decode(&float_paths[0]).is_ok());
     }
 
+    /// A silent slider-node mix of an Ogg Vorbis export is the 44-byte blank `.wav` beside the
+    /// other node's `.ogg`, and a re-export reuses both (osu! ranking, 2026-12-10).
+    #[test]
+    fn an_ogg_export_writes_the_blank_wav_for_a_silent_slider_node_and_reuses_it() {
+        let scratch = Scratch::new("export-ogg-blank-node");
+        let header = "osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Test\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n";
+        let source = scratch.path("source.osu");
+        let target = scratch.path("target.osu");
+        let circles = "256,192,1000,1,0,1:0:3:0:\n300,192,1000,1,0,2:0:4:0:\n256,192,1500,1,0,1:0:5:0:\n300,192,1500,1,0,2:0:6:0:\n";
+        std::fs::write(&source, format!("{header}{circles}")).unwrap();
+        std::fs::write(&target, format!("{header}100,100,1000,2,0,L|200:100,1,100\n")).unwrap();
+        let tone = |value: f32| dawsu_export::mixdown::encode_wav16(&[value; 4096]).unwrap();
+        for (name, value) in [("normal-hitnormal3.wav", 0.0), ("soft-hitnormal4.wav", 0.0), ("normal-hitnormal5.wav", 0.25), ("soft-hitnormal6.wav", 0.25)] {
+            std::fs::write(scratch.path(name), tone(value)).unwrap();
+        }
+        let (source, target) = (source.canonicalize().unwrap(), target.canonicalize().unwrap());
+        let mut app = opened(&source);
+        let ogg = ExportOptions { targets: vec![target], mix_format: crate::MixFormat::OggVorbis, ..ExportOptions::default() };
+        let id = app.request_export_preview(ogg.clone()).unwrap();
+        wait_preview(&mut app);
+        assert_eq!(app.export_status().error, None);
+        let plan = &app.export_status().preview.unwrap().plan;
+        let names: Vec<String> = plan.mix_paths().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let blank = names.iter().find(|name| name.ends_with(".wav")).expect("a blank node file");
+        assert!(names.len() == 2 && names.iter().any(|name| name.ends_with(".ogg")), "{names:?}");
+        app.run_export(id).unwrap();
+        wait_main(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(std::fs::read(scratch.path(blank)).unwrap(), dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV);
+        settle_folder_watch(&mut app);
+
+        app.request_export_preview(ogg).unwrap();
+        wait_preview(&mut app);
+        let again = &app.export_status().preview.unwrap().plan;
+        let again_names: Vec<String> = again.mix_paths().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(again_names, names);
+        assert!(again.mixes.iter().all(|mix| mix.is_reused()), "the .ogg and the blank .wav are reused");
+    }
+
     #[test]
     fn hitsound_only_export_writes_isolated_folder_and_leaves_mapset_untouched() {
         let map = mapset("export-hitsound-only");
