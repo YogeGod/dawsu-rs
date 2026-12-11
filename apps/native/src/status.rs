@@ -380,6 +380,29 @@ mod tests {
         assert!(moments > 0 && sounds > moments, "the map has a stacked moment: {sounds} sounds, {moments} moments");
         let label = sound_moment_lane_counts(sounds, moments, scene.lane_order.len());
         assert!(harness.query_by_label(&label).is_some(), "the status bar says {label}");
+
+        // Delete lanes until one object's moment has no sound left: it is still a moment.
+        let lanes: Vec<_> = n.app.document().unwrap().composer.hitsounds().lanes().iter().map(|l| l.identity.clone()).collect();
+        let has_empty = |n: &crate::Native| n.app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.hits().count() == 0);
+        for lane in lanes {
+            if has_empty(harness.state()) {
+                break;
+            }
+            let (map, revision) = {
+                let d = harness.state().app.document().unwrap();
+                (d.path.clone(), d.composer.history.version())
+            };
+            let _ = harness.state_mut().app.delete_lane(&map, &lane, revision);
+            harness.run_steps(2);
+        }
+        let n = harness.state();
+        assert!(has_empty(n), "a moment with no sound");
+        let export_moments = n.app.document().unwrap().composer.hitsounds().moments().len();
+        let scene = n.scene.as_ref().expect("a scene");
+        let sounds: usize = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+        assert!(sounds < export_moments, "{sounds} sounds, {export_moments} moments");
+        let label = sound_moment_lane_counts(sounds, export_moments, scene.lane_order.len());
+        assert!(harness.query_by_label(&label).is_some(), "the status bar says Export's {export_moments} moments: {label}");
     }
 
     #[test]

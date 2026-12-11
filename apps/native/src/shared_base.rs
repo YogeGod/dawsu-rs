@@ -880,6 +880,7 @@ mod tests {
     fn kittest_the_tab_and_the_window_count_the_same_matches() {
         use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
         use egui_kittest::Harness;
+        use egui_kittest::kittest::Queryable;
         use std::time::Duration;
         let scratch = dawsu_test_support::Scratch::new("kittest-shared-base-matched-agree");
         let (source, target) = copy_synthetic_multi_diff(&scratch);
@@ -928,8 +929,10 @@ mod tests {
         assert_eq!(tab, window, "the Hard tab and the Shared Base window give the same matched count");
 
         // Closed, the tabs count at the default again (the field resets on the next open).
-        harness.state_mut().shared_base.open = false;
+        // The title bar and the footer both have a Close button; both run the window's close path.
+        harness.query_all_by_role_and_label(egui::accesskit::Role::Button, "Close").last().expect("the footer's Close button").click();
         harness.run_steps(3);
+        assert!(!harness.state().shared_base.open, "the window's Close button closed it");
         assert_eq!(hard(harness.state()).1, Some(4), "the tabs go back to 5 ms when the window closes");
     }
 }

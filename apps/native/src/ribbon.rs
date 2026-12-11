@@ -680,12 +680,51 @@ mod tests {
             harness.get_by_label("Compact toolbar").focus();
             harness.run_steps(2);
             let compact = harness.state().app.preferences().compact_toolbar;
-            assert!(harness.ctx.memory(|m| m.focused().is_some()), "the click leaves the button focused");
-            harness.key_press(egui::Key::Space);
+            let button = harness.ctx.memory(|m| m.focused()).expect("the click leaves the button focused");
+            // A held Space: one press, then key repeats while it stays down, then the release.
+            let space =
+                |pressed: bool, repeat: bool| egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat, modifiers: egui::Modifiers::NONE };
+            harness.event(space(true, false));
             harness.run_steps(2);
             assert!(harness.state().app.is_playing(), "Space plays");
             assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button again");
-            assert!(harness.ctx.memory(|m| m.focused().is_some()), "the button keeps its focus, so the Tab order stays");
+            assert_eq!(harness.ctx.memory(|m| m.focused()), Some(button), "the same button keeps its focus, so the Tab order stays");
+            harness.event(space(true, true));
+            harness.step();
+            harness.event(space(true, true));
+            harness.step();
+            harness.event(space(false, false));
+            harness.run_steps(2);
+            assert!(harness.state().app.is_playing(), "a held Space toggles play once");
+            assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "the repeats do not press the button");
+        }
+
+        /// Keysounds mode: plain Space plays with a button focused and keeps the focus; Shift+Space does not play.
+        #[test]
+        fn space_plays_in_keysounds_with_a_button_focused() {
+            let scratch = Scratch::new("kittest-space-keysounds");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            {
+                let native = harness.state_mut();
+                native.keys_mode = true;
+                native.roll.refresh(&mut native.app);
+                native.app.set_simulated_playing_for_tests(Some(false));
+            }
+            harness.run_steps(2);
+            harness.get_by_label("Compact toolbar").focus();
+            harness.run_steps(2);
+            let compact = harness.state().app.preferences().compact_toolbar;
+            let button = harness.ctx.memory(|m| m.focused()).expect("the button has the focus");
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Space);
+            harness.run_steps(2);
+            assert!(!harness.state().app.is_playing(), "Shift+Space does not play in Keysounds");
+            harness.key_press(egui::Key::Space);
+            harness.run_steps(2);
+            assert!(harness.state().app.is_playing(), "Space plays in Keysounds");
+            assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button");
+            assert_eq!(harness.ctx.memory(|m| m.focused()), Some(button), "the same button keeps its focus");
         }
 
         /// Space in a text field types a space and does not play.
