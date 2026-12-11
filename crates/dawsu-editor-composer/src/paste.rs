@@ -1,7 +1,7 @@
 //! Copy and paste of hits.
 
 use crate::{Composer, HitKey, default_mode, destination_at};
-use dawsu_foundation::{SampleIdentity, SongTime};
+use dawsu_foundation::{SampleIdentity, SongTime, Sound};
 
 /// What a paste did: the hits it placed, and the hits it skipped because their lane already had a
 /// hit at that moment (the existing hit keeps its volume and color).
@@ -37,15 +37,21 @@ impl Composer {
         self.apply("Paste hits", |h| {
             for (time, (lane, v, color)) in clipboard {
                 let moment = destination_at(h, time.ms(), v, 5.0);
-                let before: Vec<SampleIdentity> = h.moment(moment).hits().cloned().collect();
+                // Decide the skip before placing: in default mode the smart-swap would otherwise
+                // rewrite the existing hit's color and volume.
+                let target = match lane {
+                    SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } if default_mode && default_mode::is_default_skin_lane(h, &lane) => {
+                        default_mode::canonical_default_lane(set, role)
+                    }
+                    _ => lane.clone(),
+                };
+                if h.moment(moment).has_hit(&target) {
+                    skipped += 1;
+                    continue;
+                }
                 let vol = if default_mode { default_mode::insert_volume_for(h, Some(moment), v) } else { v };
                 if let Some(placed) = default_mode::place_hit(h, moment, lane, vol, color.as_deref(), default_mode) {
-                    let key = HitKey { moment: moment.0, lane: placed };
-                    if before.contains(&key.lane) || added.contains(&key) {
-                        skipped += 1;
-                    } else {
-                        added.push(key);
-                    }
+                    added.push(HitKey { moment: moment.0, lane: placed });
                 }
             }
         });

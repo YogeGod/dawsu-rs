@@ -1048,6 +1048,35 @@ mod tests {
         assert_eq!(composer.selected_keys_in_order(), vec![HitKey { moment: new, lane: clap.clone() }], "only the pasted hit is selected");
     }
 
+    /// T3 in default mode: the existing hit keeps its color and volume (no smart-swap over it).
+    #[test]
+    fn default_mode_paste_onto_an_existing_hit_keeps_its_color_and_volume() {
+        let mut composer = empty_composer();
+        composer.default_hitsound_mode = true;
+        let clap = lane_clap();
+        composer.add(1000.0, clap.clone(), 80, 5.0);
+        composer.add(1500.0, clap.clone(), 40, 5.0);
+        let at = |c: &Composer, ms: f64| c.hitsounds().moments().iter().position(|m| (m.time().ms() - ms).abs() < 1.0).unwrap();
+        let (first, kept) = (at(&composer, 1000.0), at(&composer, 1500.0));
+        composer.apply("colors", |h| {
+            h.set_hit_color(dawsu_hitsounding::MomentId(first), &clap, Some("#FF0000"));
+            h.set_hit_color(dawsu_hitsounding::MomentId(kept), &clap, Some("#00FF00"));
+        });
+        let kept_color = composer.hitsounds().moments()[kept].hit_color(&clap).map(str::to_owned);
+        assert!(kept_color.is_some(), "the fixture hit has a color");
+        let kept_volume = composer.hitsounds().moments()[kept].hit_volume(&clap);
+        composer.selected.replace([HitKey { moment: first, lane: clap.clone() }]);
+        composer.copy();
+
+        let report = composer.paste(1500.0);
+
+        assert_eq!(report, PasteReport { added: 0, skipped: 1 });
+        let kept = at(&composer, 1500.0);
+        assert_eq!(composer.hitsounds().moments()[kept].hit_color(&clap).map(str::to_owned), kept_color, "the existing hit keeps its color");
+        assert_eq!(composer.hitsounds().moments()[kept].hit_volume(&clap), kept_volume, "the existing hit keeps its volume");
+        assert!(composer.selected_keys_in_order().is_empty(), "nothing new was placed, so nothing is selected");
+    }
+
     #[test]
     fn paste_of_an_empty_clipboard_reports_nothing() {
         let mut composer = empty_composer();
