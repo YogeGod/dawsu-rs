@@ -1,0 +1,23 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="wf.css"><script src="common.js"></script>
+<style>.panel{position:absolute;top:0;width:533px;height:900px;border-right:1px solid #222}.panel .badge{top:12px}.mw{left:14px;top:96px;width:505px;height:420px}.pw{left:60px;top:500px;width:450px;height:370px}</style></head><body>
+<div class="panel" style="left:0"><div class="badge">A</div><div class="cap">Move + "picked sample" card</div><div class="sub">Recommended. The side panel shows the sample you picked in the window. Drag that card onto a lane. "Bring back" docks it again.</div>
+ <div class="win mw" id="m0"></div><div class="win pw" id="p0"></div></div>
+<div class="panel" style="left:533px"><div class="badge">B</div><div class="cap">Mirror</div><div class="sub">Both views stay live. The side panel keeps the short list of the same results, so you can drag from it.</div>
+ <div class="win mw" id="m1"></div><div class="win pw" id="p1"></div></div>
+<div class="panel" style="left:1066px"><div class="badge">C</div><div class="cap">Plain move (like Map preview)</div><div class="sub">The side panel only says "Sample browser is in its own window" with a Bring back button. Assign with Enter or the buttons.</div>
+ <div class="win mw" id="m2"></div><div class="win pw" id="p2"></div></div>
+<script>
+function main(side){return `<div class="tb">dawsu! — main window<span class="sp"></span></div>
+<div style="display:flex;height:390px"><div class="timeline" style="position:relative;flex:1">${[0,1,2,3,4,5,6,7].map(i=>`<div class="lane">${[30,90,150,210,270].map(x=>`<span class="hit" style="left:${x+i*7}px"></span>`).join("")}</div>`).join("")}
+<div class="note" style="left:20px;top:200px;color:var(--muted);font-weight:400">timeline lanes</div></div>
+<div style="width:170px;border-left:1px solid var(--border);padding:6px;background:var(--panel)"><div style="display:flex;gap:2px;margin-bottom:6px"><span class="btn on">Media</span><span class="btn">History</span></div>${side}</div></div>`}
+const card=`<div class="lbl">Picked in the window</div><div style="background:var(--chrome);border:1px solid var(--accent);border-radius:6px;padding:6px"><div class="name" style="font-size:12px">⠿ Kick.wav</div><div class="meta">Drum-Hitnormal Practice 1</div>${wave(34,5,2)}<div class="meta">drag onto a lane</div></div>
+<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px"><span class="btn sel">Assign to lane</span><span class="btn">＋ Import</span><span class="btn">⇤ Bring back</span></div>`;
+const mirror=`<div class="well" style="margin-bottom:4px">🔍 kick</div><div class="meta">6 of 412</div><div id="mm" style="height:250px;overflow:hidden"></div>`;
+const plain=`<div style="margin-top:40px;text-align:center;color:var(--muted);font-size:12px">Sample browser is in its own window.</div><div style="text-align:center;margin-top:10px"><span class="btn">⇤ Bring back</span></div>`;
+function pop(){return `<div class="tb">Sample browser — dawsu!<span class="sp"></span><span class="btn">⇤ Dock</span></div><div style="display:flex;height:340px"><div style="width:110px;border-right:1px solid var(--border);padding:6px" class="tree"><div class="lbl">Folders</div><div>▾ Hitsounds</div><div style="padding-left:10px" class="on">Drum-Hit…</div><div style="padding-left:10px">Lasse</div><div style="padding-left:10px">midorijeon</div></div><div style="flex:1;padding:6px" id="pl${Math.random()}" class="pl"></div></div>`}
+document.getElementById("m0").innerHTML=main(card);document.getElementById("m1").innerHTML=main(mirror);document.getElementById("m2").innerHTML=main(plain);
+for(const i of [0,1,2]) document.getElementById("p"+i).innerHTML=pop();
+document.querySelectorAll(".pl").forEach(e=>rows(e,{h:34,wave:12,count:9,sel:2,slot:false,date:false}));
+rows(document.getElementById("mm"),{h:30,wave:6,count:8,sel:2,slot:false,date:false,star:false,sub:false});
+</script></body></html>
