@@ -11,7 +11,7 @@
   "guide": "https://osu.ppy.sh/community/forums/topics/573344",
   "license": "None stated.",
   "redistribution": "not_stated",
-  "layout": "Drums on the normal set and hi-hats and cymbals on soft and drum, as the guide's practice map does; extra toms, rides and cymbals on custom index 2 and 3",
+  "layout": "Kick and snares on the normal set, as the guide's practice map does, with the right crash and the splash; rimshot, closed hi-hat, left crash and china on soft; toms, open hi-hat and rides on drum; extras on custom index 2 and 3",
   "roles_from": "file_name",
   "slots_from": "dawsu",
   "drum_map": "Drum-Hitnormal Practice 1.dawsudrum",

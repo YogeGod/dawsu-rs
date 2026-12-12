@@ -130,8 +130,8 @@ preset here uses it.
 - Licence: None stated.
 - Roles: the file names (`Kick.wav`, `HHClose.wav`...). Slots: chosen by dawsu!. The guide uses these
   files as keysounds. dawsu! puts kick and snares on the normal set (as the guide's practice map
-  does), the rimshot, closed hi-hat and two cymbals on soft, and the toms, open hi-hat and rides on
-  drum.
+  does) with the right crash and the splash, the rimshot, closed hi-hat, left crash and china on
+  soft, and the toms, open hi-hat and rides on drum.
 
 ## Serendipity custom sampleset (2014)
 
