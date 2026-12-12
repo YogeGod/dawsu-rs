@@ -177,6 +177,12 @@ fn objects_mode_shows_object_lines_switches_on_and_grayed_out() {
     let checkbox = switches.iter().find(|n| n.accesskit_node().role() == egui::accesskit::Role::CheckBox).expect("the Grid options checkbox");
     assert_eq!(checkbox.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True), "Objects mode: the checkbox shows on");
     assert!(!harness.state().app.preferences().object_lines, "the preference itself is not changed");
+    // A shortcut toggle (`toggle` then `set_toggle(!on)`) in Objects mode keeps the saved choice.
+    harness.state_mut().app.update_preferences(|p| p.object_lines = true);
+    let on = crate::menus::toggle(&harness.state().app, "objectLines").unwrap_or(false);
+    crate::menus::set_toggle(&mut harness.state_mut().app, "objectLines", !on);
+    assert!(harness.state().app.preferences().object_lines, "Objects mode: a toggle never turns the saved Object lines off");
+    harness.state_mut().app.update_preferences(|p| p.object_lines = false);
 
     set_mode(&mut harness, SnapMode::Grid);
     assert_eq!(crate::menus::toggle(&harness.state().app, "objectLines"), Some(false), "Grid mode: View › Object lines follows the preference");

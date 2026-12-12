@@ -182,6 +182,8 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.gains_changed();
         }
         "skinSoundsOnly" => app.set_skin_sounds_only(on),
+        // Snap mode Objects forces the lines on: a shortcut toggle there keeps the saved choice.
+        "objectLines" if crate::grid::object_lines_forced(app) => {}
         "objectLines" => {
             app.update_preferences(|p| p.object_lines = on);
             app.save_preferences();
