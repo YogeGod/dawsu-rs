@@ -5,6 +5,9 @@ not merged, not pushed.
 
 ## TL;DR
 
+- **Trust level:** for midorijeon's kits the slots are sure (his files carry osu! sample names), but
+  the drum names (Kick, Snare, Tom) are read from his guide. Nobody has listened to any file. Treat
+  every drum name as "listen to check".
 - 8 presets for 3 real, public hitsound packs (midorijeon's `[PRESETS]` kits, Drum-Hitnormal's
   "Practice 1" set, Serendipity's 2014 custom sampleset). Each maps every file of the pack to an
   osu! sample slot and comes with a drum map in dawsu!'s own `.dawsudrum` format.
@@ -70,23 +73,28 @@ button needs (open question 1).
 Slider sounds (`soft-sliderslide` and so on) are in the presets but get no drum-map row:
 `.dawsudrum` refuses slider lanes.
 
+Two rows can share a pad: "Kick" and "Kick (C2)" both play 36. That is safe: a drum render maps
+each lane to its note (`render_notes` in `dawsu-hitsounding/src/drums.rs`), and no code maps a played
+note back to one row.
+
 ## How the packs were found
 
 - **Web** (full notes: `side-session-notes/.../hitsound-packs-web-research.md`): the osu! forum,
   the osu! wiki, HackMD, GitHub, and the libraries listed in chapter 5 of Leomine's "Hitsound
   Resource Guide" (it already lists "dawsu! by Yoge God (WIP)" under tools).
-- **This PC**: no downloaded hitsound pack was found on C:, D:, E: or F: (only dawsu!'s own drum
-  corpus). The osu! `Songs` folder (read-only) has maps by Lasse, Net0, Leomine and Kibbleru;
+- **This PC**: a search of folder and file names (depth 4-5) on C:, D:, E: and F: found no
+  downloaded hitsound pack (only dawsu!'s own drum corpus). A pack in a deeper or oddly named folder
+  would be missed. The osu! `Songs` folder (read-only) has maps by Lasse, Net0, Leomine and Kibbleru;
   their sample file lists were read as evidence of real practice (below).
 
 ## Packs
 
 | Pack | Author | Source | Licence | Files seen | Preset? |
 | --- | --- | --- | --- | --- | --- |
-| midorijeon `[PRESETS]` (12 kits) | midorijeon | [Drive](https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ) | none stated | yes, 7 of 12 kits | **6 presets** |
+| midorijeon `[PRESETS]` (12 kits) | midorijeon | [Drive](https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ) | none stated | yes, 7 of 12 kits | **6 presets** (`[MANIA] midorijeon` was seen but is a mania keysound kit with free file names; 5 kits not opened) |
 | Practice 1 set | Drum-Hitnormal | [Drive](https://drive.google.com/open?id=1QrRoLkhigq2r3zdEA8dU7WU4iMdIsvli), [guide](https://osu.ppy.sh/community/forums/topics/573344) | none stated | yes, 15 files | **1 preset** |
 | Custom sampleset (2014) | Serendipity | [puu.sh zip](http://puu.sh/ctGvM/c2469cf7c2.zip), [post](https://osu.ppy.sh/community/forums/topics/15407) | none stated | readme only | **1 preset** |
-| Lasse's HS library | Lasse | [hitsounds.lasse.moe](http://hitsounds.lasse.moe) (MEGA) | none stated | no (MEGA blocked the fetch) | no: open question 3 |
+| Lasse's HS library | Lasse | [hitsounds.lasse.moe](http://hitsounds.lasse.moe) (MEGA) | none stated | two archives only: `hitsounding_starter_pack.zip` (1.9 MB, 2020) and `hitsounds_lasse_jan2021.7z` (257 MB) | no: open question 3 |
 | Net0's HS library | Net0 | [Drive](https://drive.google.com/drive/folders/1xpfSzxPxBH932BKHr5rk6lk6lGd1DbIq) | none stated | folders only (hundreds of files, many from commercial kits) | no: the built-in "Net0 hitsound kit" drum map covers its layout |
 | Leomine's HS library | Leomine | [Drive](https://drive.google.com/drive/folders/1AZPvyRn2S1m75B3Zu9Hna-zrwhmzFHKe) | none stated | `Drummers/Clear` only: a pick-list of variants | no: not one kit |
 | Mentai's samples | Mentai | s-ul.eu links in [his guide](https://osu.ppy.sh/community/forums/topics/722435) | none stated | no | no: single files; the built-in "Kick on normal-hitnormal" covers his layout |
@@ -145,6 +153,10 @@ drum-hitnormal2, row "Kick (C2)", pad 36; and so on for all eight, `soft-sliders
 included).
 
 ### midorijeon [BASIC] Metal and [BASIC] midorijeon (same 12 file names)
+
+Roles here are dawsu!'s reading (`roles_from: "dawsu"`). The guide's slot names call
+`normal-hitclap` a heavy snare and `drum-hitclap` a high tom, but its metal note puts the snare on
+`drum-hitclap`. Listen to these two kits before trusting the drum names.
 
 | File | Slot | Row | Pad |
 | --- | --- | --- | --- |
@@ -250,7 +262,8 @@ File names not seen: dawsu! looks for each slot's own name.
 
 ## Checks
 
-`cargo test -p dawsu-sound-sets` (19 passed, 1 ignored: the drum-map writer) and
+`cargo test -p dawsu-sound-sets` (19 passed, 1 ignored: the drum-map writer),
+`cargo test -p dawsu-application --test architecture` (11 passed) and
 `cargo clippy -p dawsu-sound-sets --all-targets -- -D warnings`. Tests cover: every built-in preset
 reads; ids and file names are unique; each drum map is exactly what dawsu! writes for its JSON;
 `CREDITS.md` names every pack, author, source and licence; the folder holds no audio; bad slots,
@@ -266,10 +279,11 @@ duplicate slots, escaping paths and unknown fields are refused; slider sounds ge
    **View > Open drum map...**.
 2. **Show the 8 drum maps in the built-in drum map list now?** Recommend: not yet, because the list
    is the 11 layout presets and its count is tested; these belong to the pack list of question 1.
-3. **Lasse's pack.** It is the most copied pack (his snare is in 118 of 931 surveyed maps), but its
-   MEGA folder could not be read. Recommend: you open
-   <https://mega.nz/folder/949EkByL#Sp4yr1pwpFMVY600J2fqVw> and paste the file list; then a Lasse
-   preset takes about 15 minutes. Today the built-in "Kick and snare on claps" drum map covers his
+3. **Lasse's pack.** It is the most copied pack (his snare is in 118 of 931 surveyed maps). His
+   MEGA folder (<https://mega.nz/folder/949EkByL#Sp4yr1pwpFMVY600J2fqVw>) holds only two archives,
+   so the file list needs a download. Recommend: you download `hitsounding_starter_pack.zip`
+   (1.9 MB) and paste its file list; then a Lasse preset takes about 15 minutes. dawsu! still copies
+   no audio. Today the built-in "Kick and snare on claps" drum map covers his
    layout.
 4. **Foxy Grandpa's "gOwO" kit** (15 role-named files: Kick, Snare, HiHat, Crash 1-4, Toms). A
    good preset, but who made "gOwO" is unknown. Recommend: skip until the maker is known.
@@ -278,6 +292,15 @@ duplicate slots, escaping paths and unknown fields are refused; slider sounds ge
    only the `redistribution` field.
 6. **Kick school by default.** There are three kick schools. Recommend: no default; the preset list
    shows each pack's own layout line.
+
+## Plan register
+
+Registered as `PL-HS-PACK-PRESETS` with no source, because the register only accepts a path that
+exists on `main`. After the branch merges, run:
+
+```
+ravenseat plan edit PL-HS-PACK-PRESETS --set '{"sources":[{"path":"docs/plans/2026-12-12-hitsound-pack-presets.md"}]}'
+```
 
 ## Next steps
 

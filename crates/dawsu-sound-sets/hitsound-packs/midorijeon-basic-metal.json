@@ -11,8 +11,8 @@
   "guide": "https://docs.google.com/document/d/1yr5w8D7jt7LwN8CfgDNfJicbONR3wS4nbgyiISy9NIE",
   "license": "None stated.",
   "redistribution": "not_stated",
-  "layout": "Kick on normal-hitnormal (Kick 2 on drum-hitnormal), heavy snare on normal-hitclap, high snare or clap on soft-hitclap, toms on drum-hitclap and drum-hitfinish",
-  "roles_from": "author_guide",
+  "layout": "dawsu!'s reading of the guide's slot names: kick on normal-hitnormal (Kick 2 on drum-hitnormal), heavy snare on normal-hitclap, high snare or clap on soft-hitclap, toms on drum-hitclap and drum-hitfinish. The guide's metal note puts the snare on drum-hitclap instead; listen to check",
+  "roles_from": "dawsu",
   "slots_from": "file_name",
   "drum_map": "midorijeon [BASIC] Metal.dawsudrum",
   "samples": [

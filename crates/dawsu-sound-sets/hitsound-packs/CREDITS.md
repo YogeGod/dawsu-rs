@@ -37,6 +37,9 @@ Each pack's `.json` file says where its roles and slots come from:
 - Source: <https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ> (subfolder
   `[BASIC] Metal`)
 - Licence: None stated.
+- Roles: dawsu!'s reading of the guide's slot names. The guide's metal note puts the snare on
+  `drum-hitclap`; this preset calls that slot High Tom. Listen to check. The same goes for
+  `[BASIC] midorijeon`, which has the same file names.
 
 ## midorijeon [BASIC] midorijeon
 
@@ -69,8 +72,9 @@ preset here uses it.
 - Guide: "[Guide] Hitsound/Keysound for newbie", <https://osu.ppy.sh/community/forums/topics/573344>
 - Licence: None stated.
 - Roles: the file names (`Kick.wav`, `HHClose.wav`...). Slots: chosen by dawsu!. The guide uses these
-  files as keysounds; the slots follow its note that the practice map puts drums on the normal set
-  and hi-hats and cymbals on soft.
+  files as keysounds. dawsu! puts kick and snares on the normal set (as the guide's practice map
+  does), the rimshot, closed hi-hat and two cymbals on soft, and the toms, open hi-hat and rides on
+  drum.
 
 ## Serendipity custom sampleset (2014)
 
