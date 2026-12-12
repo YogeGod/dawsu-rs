@@ -147,3 +147,69 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
         assert!(!disabled(&harness, label), "Grid mode: {label} works again");
     }
 }
+
+/// Opens Grid options, the first "▾" right of the snap divisor slider.
+fn open_grid_options(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
+    let slider = harness.get_by_label("Snap divisor").rect();
+    harness
+        .query_all_by_label("▾")
+        .filter(|n| n.rect().left() > slider.right() && (n.rect().center().y - slider.center().y).abs() < 20.0)
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .expect("Grid options button beside the snap")
+        .click();
+    harness.run_steps(3);
+}
+
+/// Objects mode always shows the object lines, so every Object lines switch shows on and grayed
+/// out (Grid options, the toolbar, View menu); Grid mode gives them back to the preference.
+#[test]
+fn objects_mode_shows_object_lines_switches_on_and_grayed_out() {
+    let (_scratch, mut harness) = opened("kittest-snap-objects-lines-switch");
+    harness.state_mut().app.update_preferences(|p| p.object_lines = false);
+    set_mode(&mut harness, SnapMode::Objects);
+    assert_eq!(crate::menus::toggle(&harness.state().app, "objectLines"), Some(true), "Objects mode: View › Object lines shows on");
+    open_grid_options(&mut harness);
+    let switches: Vec<_> = harness.query_all_by_label("Object lines").collect();
+    assert!(switches.len() >= 2, "the toolbar button and the Grid options checkbox are both found");
+    for node in &switches {
+        assert!(node.accesskit_node().is_disabled(), "Objects mode: every Object lines switch is grayed out");
+    }
+    let checkbox = switches.iter().find(|n| n.accesskit_node().role() == egui::accesskit::Role::CheckBox).expect("the Grid options checkbox");
+    assert_eq!(checkbox.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True), "Objects mode: the checkbox shows on");
+    assert!(!harness.state().app.preferences().object_lines, "the preference itself is not changed");
+
+    set_mode(&mut harness, SnapMode::Grid);
+    assert_eq!(crate::menus::toggle(&harness.state().app, "objectLines"), Some(false), "Grid mode: View › Object lines follows the preference");
+    for node in harness.query_all_by_label("Object lines") {
+        assert!(!node.accesskit_node().is_disabled(), "Grid mode: the Object lines switches work again");
+    }
+}
+
+/// Objects mode: the wheel never steps the snap divisor, and the divisor readout is grayed out.
+#[test]
+fn objects_mode_keeps_the_divisor_on_the_snap_wheel_and_grays_out_its_readout() {
+    let (_scratch, mut harness) = opened("kittest-snap-objects-wheel");
+    let wheel = |harness: &mut egui_kittest::Harness<'_, crate::Native>| {
+        let t = harness.state().view.drop_geom.timeline;
+        let pt = egui::pos2((harness.state().view.drop_geom.time_left + t.right()) / 2.0, t.top() + t.height() * 0.6);
+        // The DAW preset steps the snap divisor with Alt+wheel (osu! preset: Ctrl+wheel).
+        harness.input_mut().events.push(egui::Event::PointerMoved(pt));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::ALT,
+        });
+        harness.run_steps(2);
+        harness.state().app.document().expect("a difficulty is open").composer.spacing.divisions()
+    };
+    set_mode(&mut harness, SnapMode::Grid);
+    assert_ne!(wheel(&mut harness), 4, "Grid mode: the snap wheel steps the divisor");
+    set_mode(&mut harness, SnapMode::Objects);
+    assert_eq!(wheel(&mut harness), 4, "Objects mode: the snap wheel keeps the divisor");
+    assert!(disabled(&harness, "Snap 1/4"), "Objects mode: the divisor readout is grayed out");
+    set_mode(&mut harness, SnapMode::Grid);
+    assert!(!disabled(&harness, "Snap 1/4"), "Grid mode: the divisor readout is normal");
+}

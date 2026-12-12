@@ -1139,7 +1139,8 @@ pub fn show(
                     actions.push(Action::RowHeight(crate::popovers::step_lane_height(app.row_height(), if up { 1.15 } else { 1.0 / 1.15 })));
                 } else if snap {
                     // Like osu!lazer: step through the snap's group, up finer, stopping at either end.
-                    if let Some(document) = app.document() {
+                    // Snap mode Objects has no divisor to step: the wheel leaves it as it is.
+                    if let Some(document) = app.document().filter(|d| !crate::grid::objects_mode(d)) {
                         let (beats, divisor) = (document.composer.spacing.beats(), document.composer.spacing.divisions());
                         let group = crate::snap::next_group(view.snap_group, beats, divisor);
                         view.snap_group = Some(group);

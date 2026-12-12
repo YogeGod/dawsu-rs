@@ -41,8 +41,21 @@ pub fn objects_mode(document: &Document) -> bool {
 /// Whether the lanes show a line at each hit object: View › Object lines, or always in Snap mode
 /// Objects, where they are the only lines.
 pub fn object_lines_on(app: &dawsu_application::Application) -> bool {
-    app.preferences().object_lines || app.document().is_some_and(objects_mode)
+    app.preferences().object_lines || object_lines_forced(app)
 }
+
+/// Whether Snap mode Objects forces the object lines on: every Object lines switch then shows
+/// on and grayed out, with [`OBJECT_LINES_FORCED_TIP`].
+pub fn object_lines_forced(app: &dawsu_application::Application) -> bool {
+    app.document().is_some_and(objects_mode)
+}
+
+/// The hover text of a grayed-out Object lines switch in Snap mode Objects.
+pub const OBJECT_LINES_FORCED_TIP: &str = "Always on in Snap mode Objects";
+
+/// The hover text of a grayed-out grid snap control (Beat, Divisor, Triplets, the snap divisor) in
+/// Snap mode Objects.
+pub const GRID_SNAP_OFF_TIP: &str = "Snap mode Objects: switch to Grid to use";
 
 /// The colour of the lines at hit objects: the palette's calm teal, see-through (alpha `0x65`).
 pub fn object_line_colour(p: &crate::theme::Palette) -> Color32 {
