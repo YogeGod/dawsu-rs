@@ -18,7 +18,9 @@ pub(crate) const ADD_LANE: &str = "Add lane";
 pub(crate) fn button_rects(corner: Rect) -> (Rect, Rect) {
     let h = (corner.height() - 12.0).clamp(20.0, 26.0);
     let add = Rect::from_min_size(Pos2::new(corner.right() - 8.0 - 76.0, corner.center().y - h / 2.0), vec2(76.0, h));
-    let options = Rect::from_min_size(Pos2::new(add.left() - 6.0 - 94.0, add.top()), vec2(94.0, h));
+    // Lane options gives up a few px of its chevron room in a narrow lane column (about 190 px at 1024).
+    let w = (corner.width() - 8.0 - 76.0 - 4.0 - 4.0).clamp(86.0, 100.0);
+    let options = Rect::from_min_size(Pos2::new(add.left() - 4.0 - w, add.top()), vec2(w, h));
     (options, add)
 }
 
@@ -36,18 +38,23 @@ pub(crate) fn show(ui: &mut egui::Ui, painter: &egui::Painter, corner: Rect, lan
         return;
     }
     // Painted to the exact rect: an egui button grows to the theme's 38 px height and overflows.
-    let button = |ui: &mut egui::Ui, rect: Rect, text: &str, tip: &str| {
+    // `menu`: a painted chevron after the text (the UI font has no `▾`).
+    let button = |ui: &mut egui::Ui, rect: Rect, text: &str, menu: bool, tip: &str| {
         let resp = ui.interact(rect, ui.scope_id().with(("timeline-corner", text)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
         painter.rect_filled(rect, theme::RADIUS_SMALL, if resp.hovered() { p.selected } else { p.control });
-        painter.text(rect.center(), Align2::CENTER_CENTER, text, theme::semibold(12.0), p.text);
+        let center = if menu { rect.center() - vec2(6.0, 0.0) } else { rect.center() };
+        painter.text(center, Align2::CENTER_CENTER, text, theme::semibold(12.0), p.text);
+        if menu {
+            crate::chrome::chevron(painter, Pos2::new(rect.right() - 9.0, rect.center().y + 1.0), true, p.secondary);
+        }
         resp.on_hover_text(tip).clicked()
     };
-    if button(ui, options, &format!("{LANE_OPTIONS} \u{25BE}"), "Lane height, collapse sample layers, used lanes only, filter (Ctrl+F)") {
+    if button(ui, options, LANE_OPTIONS, true, "Lane height, collapse sample layers, used lanes only, filter (Ctrl+F)") {
         ui.data_mut(|d| d.insert_temp(lane_options_anchor_id(), options.left_bottom() + vec2(0.0, 4.0)));
         actions.push(Action::Command("filter"));
     }
-    if button(ui, add, &format!("+ {ADD_LANE}"), "Add a lane for a sample in the map folder, or show a hidden lane") {
+    if button(ui, add, &format!("+ {ADD_LANE}"), false, "Add a lane for a sample in the map folder, or show a hidden lane") {
         actions.push(Action::AddLane);
     }
 }

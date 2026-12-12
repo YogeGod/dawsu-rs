@@ -71,6 +71,12 @@ fn with_state<R>(ctx: &egui::Context, f: impl FnOnce(&mut State) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default::<State>(state_id())))
 }
 
+/// Makes the group `key` narrow without a drag (the before/after shots).
+#[cfg(test)]
+pub(crate) fn set_narrow_for_tests(ctx: &egui::Context, key: &str) {
+    with_state(ctx, |s| s.groups.narrow.insert(key.to_string(), 1.0));
+}
+
 /// A hash of the narrow groups, for the toolbar's narrow-window fit key.
 pub fn fit_hash(ctx: &egui::Context) -> u64 {
     use std::hash::{Hash, Hasher};
