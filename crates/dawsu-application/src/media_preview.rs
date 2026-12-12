@@ -4,6 +4,8 @@
 use crate::Application;
 use crate::desktop_services::{PREVIEW_BARS, SampleOutline};
 use crate::sample_watch;
+use dawsu_media_pool::thumbs::SampleThumb;
+use dawsu_media_pool::wave::{PREVIEW_COLUMNS, WaveColumns, attack_times};
 use dawsu_audio::{AudioClip, AudioCodec, AudioFileMetadata};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +31,8 @@ pub struct MediaPreviewSnapshot {
     pub key: String,
     pub label: String,
     pub outline: Option<SampleOutline>,
+    /// The Cubase-style waveform (min/max/RMS columns) and attack times of the whole sample.
+    pub wave: Option<Arc<SampleThumb>>,
     pub metadata: Option<AudioFileMetadata>,
     pub loading: bool,
     pub playing: bool,
@@ -44,6 +48,7 @@ enum PreviewDecodeOutcome {
         stamp: Option<(u64, std::time::SystemTime)>,
         clip: Arc<AudioClip>,
         outline: SampleOutline,
+        wave: Arc<SampleThumb>,
         metadata: AudioFileMetadata,
     },
     Silent {
@@ -83,6 +88,7 @@ pub(crate) struct MediaPreviewState {
     active_key: Option<String>,
     label: String,
     outline: Option<SampleOutline>,
+    wave: Option<Arc<SampleThumb>>,
     metadata: Option<AudioFileMetadata>,
     cached_file_clip: Option<CachedPreviewClip>,
     active_clip: Option<Arc<AudioClip>>,
@@ -114,6 +120,7 @@ impl Application {
 
         let Some(clip) = clip else {
             self.media_preview.outline = None;
+            self.media_preview.wave = None;
             self.media_preview.metadata = metadata;
             self.media_preview.active_clip = None;
             self.stop_media_preview();
@@ -124,6 +131,7 @@ impl Application {
         let ms = clip.duration_ms();
         let peaks = clip.peaks(PREVIEW_BARS);
         self.media_preview.outline = Some(SampleOutline { ms, peaks });
+        self.media_preview.wave = Some(Arc::new(preview_wave(&clip)));
         self.media_preview.metadata = Some(metadata.unwrap_or(AudioFileMetadata {
             duration_ms: ms,
             sample_rate: clip.sample_rate,
@@ -161,6 +169,7 @@ impl Application {
             let ms = resolved_meta.duration_ms.max(clip.duration_ms());
             let peaks = clip.peaks(PREVIEW_BARS);
             self.media_preview.outline = Some(SampleOutline { ms, peaks });
+            self.media_preview.wave = Some(Arc::new(preview_wave(&clip)));
             self.media_preview.metadata = Some(resolved_meta);
             self.media_preview.active_clip = Some(Arc::clone(&clip));
             if auto_play && clip.duration_ms() > 0.0 {
@@ -174,6 +183,7 @@ impl Application {
 
         self.stop_media_preview();
         self.media_preview.outline = None;
+        self.media_preview.wave = None;
         self.media_preview.active_clip = None;
 
         let cancel = Arc::new(AtomicBool::new(false));
@@ -267,8 +277,9 @@ impl Application {
         if let Some((outcome, auto_play)) = received {
             let current_gen = self.media_preview.generation;
             match outcome {
-                PreviewDecodeOutcome::Ready { generation, path, stamp, clip, outline, metadata } if generation == current_gen => {
+                PreviewDecodeOutcome::Ready { generation, path, stamp, clip, outline, wave, metadata } if generation == current_gen => {
                     self.media_preview.outline = Some(outline);
+                    self.media_preview.wave = Some(wave);
                     self.media_preview.metadata = Some(metadata);
                     self.media_preview.error = None;
                     self.media_preview.active_clip = Some(Arc::clone(&clip));
@@ -282,6 +293,7 @@ impl Application {
                 }
                 PreviewDecodeOutcome::Silent { generation, outline, metadata } if generation == current_gen => {
                     self.media_preview.outline = Some(outline);
+                    self.media_preview.wave = None;
                     self.media_preview.metadata = Some(metadata);
                     self.media_preview.active_clip = None;
                     self.media_preview.error = None;
@@ -289,6 +301,7 @@ impl Application {
                 }
                 PreviewDecodeOutcome::Error { generation, message } if generation == current_gen => {
                     self.media_preview.outline = None;
+                    self.media_preview.wave = None;
                     self.media_preview.active_clip = None;
                     self.media_preview.error = Some(message);
                     self.bump_view_revision();
@@ -335,6 +348,7 @@ impl Application {
             key,
             label: self.media_preview.label.clone(),
             outline: self.media_preview.outline.clone(),
+            wave: self.media_preview.wave.clone(),
             metadata: self.media_preview.metadata,
             loading: self.media_preview.job.is_some(),
             playing,
@@ -347,6 +361,14 @@ impl Application {
     pub(crate) fn media_preview_has_active_work(&self) -> bool {
         self.media_preview.has_active_work(self.listen_owner)
             || (self.listen_owner == ListenOwner::MediaPreview && self.audio.as_ref().is_some_and(dawsu_audio::AudioEngine::is_listening))
+    }
+}
+
+/// The preview strip's waveform: `PREVIEW_COLUMNS` min/max/RMS columns and the attack times.
+fn preview_wave(clip: &AudioClip) -> SampleThumb {
+    SampleThumb {
+        wave: WaveColumns::from_samples(&clip.samples, clip.channels, PREVIEW_COLUMNS),
+        attack: attack_times(&clip.samples, clip.channels, clip.sample_rate),
     }
 }
 
@@ -385,7 +407,8 @@ fn decode_preview_background(path: &Path, generation: u64, cancel: &AtomicBool) 
                 bit_depth: None,
                 codec: AudioCodec::from_path(path).unwrap_or(AudioCodec::Wav),
             });
-            PreviewDecodeOutcome::Ready { generation, path: path.to_path_buf(), stamp, clip, outline: SampleOutline { ms, peaks }, metadata }
+            let wave = Arc::new(preview_wave(&clip));
+            PreviewDecodeOutcome::Ready { generation, path: path.to_path_buf(), stamp, clip, outline: SampleOutline { ms, peaks }, wave, metadata }
         }
         Err(message) => PreviewDecodeOutcome::Error { generation, message },
     }
