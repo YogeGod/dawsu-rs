@@ -52,6 +52,7 @@ mod layers;
 pub mod library;
 pub mod mapset_overview;
 pub mod media_pool;
+pub mod browser_query;
 pub mod media_facets;
 pub mod media_pool_query;
 pub mod media_preview;

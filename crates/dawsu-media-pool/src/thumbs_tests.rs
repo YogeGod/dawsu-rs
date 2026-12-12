@@ -84,6 +84,10 @@ fn the_cache_file_survives_a_restart_and_a_changed_file_is_made_again() {
     second.wait_idle();
     assert_eq!(*second.get(&root, &same).unwrap(), *made);
 
+    // A file the index no longer lists is dropped from memory (and from the next save).
+    second.retain_only(&root, &[]);
+    assert!(second.get(&root, &same).is_none());
+
     // Another size: the old thumbnail no longer counts.
     let changed = MediaSampleEntry { size_bytes: entry.size_bytes + 2, ..entry.clone() };
     assert!(second.get(&root, &changed).is_none());

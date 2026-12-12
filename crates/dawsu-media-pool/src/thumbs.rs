@@ -144,6 +144,21 @@ impl ThumbCache {
         state.queued.retain(|(k, _)| k != &key);
     }
 
+    /// Drops thumbnails of files the place's index no longer has (deleted or renamed files), so
+    /// the cache file does not grow forever. Call it when a new index arrives.
+    pub fn retain_only(&self, root: &Path, entries: &[MediaSampleEntry]) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let key = Self::key(&mut state, root);
+        let Some(slot) = state.roots.get_mut(&key).filter(|r| r.loaded) else { return };
+        let live: HashSet<&str> = entries.iter().map(|e| e.rel_path.as_str()).collect();
+        let before = slot.thumbs.len();
+        slot.thumbs.retain(|rel, _| live.contains(rel.as_str()));
+        slot.failed.retain(|rel, _| live.contains(rel.as_str()));
+        if slot.thumbs.len() != before {
+            slot.unsaved += 1;
+        }
+    }
+
     fn cache_file(&self, key: &str) -> PathBuf {
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         for byte in key.as_bytes() {

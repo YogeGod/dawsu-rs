@@ -1,0 +1,120 @@
+use super::*;
+use crate::media_facets::build_facets;
+use crate::media_pool::AudioCodec;
+use dawsu_foundation::Hitsound;
+
+fn entry(rel: &str, len: f64) -> MediaSampleEntry {
+    MediaSampleEntry {
+        rel_path: rel.into(),
+        file_name: rel.rsplit('/').next().unwrap().into(),
+        size_bytes: 1,
+        mtime_ms: 0,
+        duration_ms: len,
+        sample_rate: 44_100,
+        bit_depth: Some(16),
+        channels: 1,
+        codec: AudioCodec::Wav,
+    }
+}
+
+fn library() -> Vec<MediaSampleEntry> {
+    vec![
+        entry("Lasse/kick_punchy.wav", 250.0),
+        entry("Lasse/snare_tight.wav", 330.0),
+        entry("Lasse/soft-hitclap.wav", 300.0),
+        entry("Net0/drum-hitnormal.wav", 280.0),
+        entry("Net0/drum-hitnormal2.wav", 290.0),
+        entry("Net0/hat_closed.wav", 90.0),
+        entry("Net0/soft-hitclap3.wav", 200.0),
+    ]
+}
+
+fn names(entries: &[MediaSampleEntry], r: &BrowserResult) -> Vec<String> {
+    r.rows.iter().map(|row| entries[row.entry_index].file_name.clone()).collect()
+}
+
+fn run(entries: &[MediaSampleEntry], filters: &BrowserFilters, tags: &HashMap<String, FileTags>) -> BrowserResult {
+    let facets = build_facets(entries, "Hitsounds");
+    query_browser(entries, &facets, &MediaQuery::default(), filters, tags, None, 0)
+}
+
+#[test]
+fn groups_combine_with_and_picks_inside_a_group_with_or() {
+    let lib = library();
+    let none = HashMap::new();
+    assert_eq!(run(&lib, &BrowserFilters::default(), &none).rows.len(), 7, "no filter: everything");
+
+    let packs = BrowserFilters { packs: ["Net0".to_string()].into(), ..Default::default() };
+    assert_eq!(names(&lib, &run(&lib, &packs, &none)), ["drum-hitnormal.wav", "drum-hitnormal2.wav", "hat_closed.wav", "soft-hitclap3.wav"]);
+
+    let roles = BrowserFilters { roles: [Role::Kick, Role::Hat].into(), ..Default::default() };
+    assert_eq!(names(&lib, &run(&lib, &roles, &none)), ["hat_closed.wav", "kick_punchy.wav"], "Kick OR Hat");
+
+    let both = BrowserFilters { packs: ["Lasse".to_string()].into(), roles: [Role::Kick, Role::Hat].into(), ..Default::default() };
+    assert_eq!(names(&lib, &run(&lib, &both, &none)), ["kick_punchy.wav"], "Lasse AND (Kick OR Hat)");
+
+    let clap_cell = BrowserFilters { slots: [(SampleSet::Soft, Sound::Hit(Hitsound::Clap))].into(), ..Default::default() };
+    assert_eq!(names(&lib, &run(&lib, &clap_cell, &none)), ["soft-hitclap.wav", "soft-hitclap3.wav"]);
+    let clap_3 = BrowserFilters { slot_index: SlotIndexFilter::ThreeUp, ..clap_cell.clone() };
+    assert_eq!(names(&lib, &run(&lib, &clap_3, &none)), ["soft-hitclap3.wav"]);
+    let plain = BrowserFilters { slot_index: SlotIndexFilter::Plain, ..Default::default() };
+    assert_eq!(names(&lib, &run(&lib, &plain, &none)), ["drum-hitnormal.wav", "soft-hitclap.wav"], "a file with no slot never matches an index pick");
+    assert_eq!(clap_3.active_count(), 1);
+}
+
+#[test]
+fn counts_use_the_other_groups_and_ignore_their_own() {
+    let lib = library();
+    let none = HashMap::new();
+    let f = BrowserFilters { packs: ["Lasse".to_string()].into(), roles: [Role::Kick].into(), ..Default::default() };
+    let facets = build_facets(&lib, "Hitsounds");
+    let r = query_browser(&lib, &facets, &MediaQuery::default(), &f, &none, None, 0);
+    let pack = |name: &str| facets.packs.iter().position(|p| p.name == name).unwrap();
+    // Pack counts ignore the pack pick but keep Role = Kick.
+    assert_eq!(r.counts.packs[pack("Lasse")], 1);
+    // Role counts ignore the role pick but keep Pack = Lasse.
+    assert_eq!(r.counts.roles.get(&Role::Kick), Some(&1));
+    assert_eq!(r.counts.roles.get(&Role::Snare), Some(&1));
+    assert_eq!(r.counts.roles.get(&Role::Hat), None);
+}
+
+#[test]
+fn favorites_and_user_tags_filter_and_count() {
+    let lib = library();
+    let mut tags = HashMap::new();
+    tags.insert("Lasse/kick_punchy.wav".to_string(), FileTags { favorite: true, tags: ["Punchy".to_string()].into() });
+    tags.insert("Net0/hat_closed.wav".to_string(), FileTags { favorite: false, tags: ["Punchy".to_string(), "Anime kit".to_string()].into() });
+    let fav = BrowserFilters { favorites_only: true, ..Default::default() };
+    let r = run(&lib, &fav, &tags);
+    assert_eq!(names(&lib, &r), ["kick_punchy.wav"]);
+    assert_eq!(r.counts.user_tags.get("Punchy"), Some(&1), "tag counts keep the favorites filter");
+    let tagged = BrowserFilters { user_tags: ["Anime kit".to_string(), "Punchy".to_string()].into(), ..Default::default() };
+    let r = run(&lib, &tagged, &tags);
+    assert_eq!(names(&lib, &r), ["hat_closed.wav", "kick_punchy.wav"]);
+    assert_eq!(r.counts.favorites, 1);
+}
+
+#[test]
+fn pack_sort_orders_by_pack_name_both_ways() {
+    let lib = library();
+    let facets = build_facets(&lib, "Hitsounds");
+    let mut media = MediaQuery { sort_column: SortColumn::Folder, ..MediaQuery::default() };
+    let r = query_browser(&lib, &facets, &media, &BrowserFilters::default(), &HashMap::new(), None, 0);
+    assert_eq!(names(&lib, &r)[0], "kick_punchy.wav", "Lasse before Net0");
+    media.sort_direction = SortDirection::Desc;
+    let r = query_browser(&lib, &facets, &media, &BrowserFilters::default(), &HashMap::new(), None, 0);
+    assert_eq!(names(&lib, &r)[0], "soft-hitclap3.wav");
+}
+
+#[test]
+fn eight_thousand_samples_query_and_count_inside_the_budget() {
+    let lib: Vec<MediaSampleEntry> = (0..8_000).map(|i| entry(&format!("Pack{}/kit{}/snare_{i:04}.wav", i % 20, i % 7), 100.0 + f64::from(i % 300))).collect();
+    let started = std::time::Instant::now();
+    let facets = build_facets(&lib, "Hitsounds");
+    let filters = BrowserFilters { roles: [Role::Snare].into(), packs: ["Pack3".to_string()].into(), ..Default::default() };
+    let r = query_browser(&lib, &facets, &MediaQuery { search: "snare".into(), ..MediaQuery::default() }, &filters, &HashMap::new(), None, 0);
+    let took = started.elapsed();
+    assert_eq!(r.rows.len(), 400);
+    // Debug builds are about 5x slower than release; the browser runs this once per change.
+    assert!(took.as_millis() < 250, "facets + query + counts over 8,000 samples took {took:?}");
+}
