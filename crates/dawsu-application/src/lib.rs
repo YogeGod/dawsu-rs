@@ -140,6 +140,8 @@ mod recovery;
 mod refusals;
 mod roll_back;
 pub mod sample_checks;
+pub mod sample_tags;
+pub mod sample_trim;
 pub mod sample_fingerprint;
 mod shortcuts;
 mod test_hooks;
