@@ -21,7 +21,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Save a UI idea, start a recording, click the mascot, or get a Claude reply — each time a pink speech bubble shows.
 - Do two of these quickly — only one speech bubble shows at a time, and it fades after a few seconds.
 - Click a speech bubble — it closes at once.
-- Open More and tick Beta tester lines, then save a bug or click the mascot — the speech bubble never calls you Onii-sama.
+- Open More and tick Beta tester lines, then save a bug or click the mascot — the speech bubble never calls you Yoge.
 - Send a message and close Claude Code before it answers — the 3 pink dots stop after about a minute.
 - Drag the mascot to another place and let go — it stays there, also after you close and open dawsu!.
 - Press Minimize in the helper panel — only the mascot stays; click the mascot to open the panel again.
