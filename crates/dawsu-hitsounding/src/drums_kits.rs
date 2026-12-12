@@ -679,6 +679,8 @@ mod tests {
             midi_channel: None,
             snap_divisor: None,
             muted: false,
+            kind: crate::drums::DrumKind::from_name(name),
+            color: None,
         }
     }
 

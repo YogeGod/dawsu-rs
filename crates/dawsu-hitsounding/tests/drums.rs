@@ -27,6 +27,8 @@ fn row(id: u32, name: &str, lane: Option<&str>, note: Option<u8>) -> DrumRow {
         midi_channel: None,
         snap_divisor: None,
         muted: false,
+        kind: DrumKind::from_name(name),
+        color: None,
     }
 }
 
@@ -963,4 +965,204 @@ fn drm_imports_zero_based_channel_and_input_note() {
     assert_eq!((m.rows[0].input_note, m.rows[0].midi_note, m.rows[0].midi_channel), (Some(36), Some(36), Some(10)));
     assert_eq!((m.rows[1].input_note, m.rows[1].midi_note, m.rows[1].midi_channel), (Some(38), Some(40), Some(1)));
     assert_eq!((m.rows[2].input_note, m.rows[2].midi_note, m.rows[2].midi_channel), (Some(42), Some(42), None));
+    assert_eq!(m.rows.iter().map(|r| r.kind).collect::<Vec<_>>(), [DrumKind::Kick, DrumKind::Snare, DrumKind::ClosedHat]);
+}
+
+// ---------------------------------------------------------------- R-DRUM-KIT-COLORS: kind and color
+
+#[test]
+fn a_row_name_gives_its_instrument_kind() {
+    use DrumKind::*;
+    let cases = [
+        ("Kick", Kick),
+        ("Drum Kick", Kick),
+        ("Bass Drum 1", Kick),
+        ("BD Sub", Kick),
+        ("Snare", Snare),
+        ("Soft Snare (Clap)", Snare),
+        ("Snare Rimshot", Snare),
+        ("Snare 2, Cowbell or Sticks", Snare),
+        ("Clap", Clap),
+        ("Normal Clap", Clap),
+        ("Hand Clap", Clap),
+        ("Rim or Clap", Rim),
+        ("Snare Sidestick", Rim),
+        ("Side Stick", Rim),
+        ("Cross Stick", Rim),
+        ("Rack Tom", HighTom),
+        ("High Tom", HighTom),
+        ("Hi Tom", HighTom),
+        ("Tom 1", HighTom),
+        ("Tom", MidTom),
+        ("Drum Tom (Clap)", MidTom),
+        ("Hi-Mid Tom", MidTom),
+        ("Low-Mid Tom", MidTom),
+        ("Tom 2", MidTom),
+        ("Floor Tom", FloorTom),
+        ("Low Floor Tom", FloorTom),
+        ("Floor Tom (Finish)", FloorTom),
+        ("Closed Hi-Hat", ClosedHat),
+        ("Hi-Hat", ClosedHat),
+        ("Tip Tight", ClosedHat),
+        ("HH Closed", ClosedHat),
+        ("Open Hi-Hat", OpenHat),
+        ("Hi-Hat Open 2", OpenHat),
+        ("Pedal Hi-Hat", PedalHat),
+        ("HH Pedal", PedalHat),
+        ("Hi-Hat Foot", PedalHat),
+        ("Ride", Ride),
+        ("Ride Bell", Ride),
+        ("Ride, Open Hi-Hat or Cowbell", Ride),
+        ("Crash", Crash),
+        ("Crash 2", Crash),
+        ("Right Crash", Crash),
+        ("Soft Crash (Finish)", Crash),
+        ("Cymbal Finish", Crash),
+        ("Stack", Crash),
+        ("China", China),
+        ("China Crash", China),
+        ("Splash", Splash),
+        ("Foot Splash", Splash),
+        ("Cowbell", Perc),
+        ("Tambourine", Perc),
+        ("Shaker", Perc),
+        ("Conga High", Perc),
+        ("Percussion 1", Perc),
+        ("FX", Fx),
+        ("Reverse Cymbal FX", Fx),
+        ("SFX Riser", Fx),
+        ("Whistle", Other),
+        ("Soft Hit", Other),
+        ("Melody 1", Other),
+        ("", Other),
+    ];
+    for (name, kind) in cases {
+        assert_eq!(DrumKind::from_name(name), kind, "{name:?}");
+    }
+    for kind in DrumKind::ALL {
+        assert_eq!(DrumKind::parse(kind.as_str()), Some(kind));
+        assert_eq!(DrumKind::parse(&kind.as_str().to_lowercase()), Some(kind));
+    }
+    assert_eq!(DrumKind::parse("Cowbell"), None, "a kind name from a later version");
+}
+
+/// WCAG relative luminance of `#rrggbb`.
+fn luminance(hex: &str) -> f64 {
+    let rgb = dawsu_hitsounding::colors::parse_hex_rgb(hex).unwrap();
+    let lin = |c: u8| {
+        let c = f64::from(c) / 255.0;
+        if c <= 0.039_28 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * lin(rgb[0]) + 0.7152 * lin(rgb[1]) + 0.0722 * lin(rgb[2])
+}
+
+#[test]
+fn every_kind_has_one_readable_standard_color() {
+    use dawsu_hitsounding::colors::{DRUM_KIND_COLORS, drum_kind_color, normalize_hex_color};
+    // The lane backgrounds of the six built-in schemes (`canvas` and `alternate_row` of Obsidian,
+    // and each scheme's canvas, `apps/native/src/schemes.rs`).
+    let backgrounds = ["#0e0e10", "#151517", "#383838", "#111113", "#13161b"];
+    let mut seen = std::collections::HashSet::new();
+    for kind in DrumKind::ALL {
+        let hex = drum_kind_color(kind);
+        assert_eq!(normalize_hex_color(hex).as_deref(), Some(hex), "{kind:?}: lowercase #rrggbb");
+        assert!(seen.insert(hex), "{kind:?}: {hex} is used by another kind");
+        assert_eq!(DRUM_KIND_COLORS.iter().filter(|(k, _)| *k == kind).count(), 1, "{kind:?}: one palette entry");
+        for bg in backgrounds {
+            let (a, b) = (luminance(hex), luminance(bg));
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(ratio >= 3.0, "{kind:?} {hex} on {bg}: {ratio:.2}:1");
+        }
+    }
+    assert_eq!(drum_kind_color(DrumKind::Other), "#9e9e9e", "Other keeps today's lane grey");
+    // One hue family each: the dominant channel of the standard colors.
+    let rgb = |k| dawsu_hitsounding::colors::parse_hex_rgb(drum_kind_color(k)).unwrap();
+    let [r, g, b] = rgb(DrumKind::Kick);
+    assert!(r > g && r > b, "kick is red");
+    for tom in [DrumKind::HighTom, DrumKind::MidTom, DrumKind::FloorTom] {
+        let [r, g, b] = rgb(tom);
+        assert!(g > r && g > b, "{tom:?} is green");
+    }
+    assert!(luminance(drum_kind_color(DrumKind::HighTom)) > luminance(drum_kind_color(DrumKind::FloorTom)), "high tom light, floor tom dark");
+    assert!(luminance(drum_kind_color(DrumKind::OpenHat)) > luminance(drum_kind_color(DrumKind::ClosedHat)), "open hat lighter than closed");
+    let [r, g, b] = rgb(DrumKind::Ride);
+    assert!(b > r && b > g, "ride is blue");
+
+    let mut kick = row(1, "Kick", None, None);
+    assert_eq!(kick.shown_color(), drum_kind_color(DrumKind::Kick));
+    kick.color = Some("#123456".into());
+    assert_eq!(kick.shown_color(), "#123456", "the row's own color wins");
+}
+
+#[test]
+fn kind_and_color_round_trip_and_are_written_only_when_they_say_something() {
+    let mut tom = row(1, "Tom 3", Some("Skin|drum-hitclap"), Some(45));
+    tom.kind = DrumKind::FloorTom;
+    tom.color = Some("#40a060".into());
+    let kick = row(2, "Kick", None, Some(36));
+    let m = map(vec![tom, kick]);
+    let text = write_dawsudrum(&m).unwrap();
+    assert_eq!(read_dawsudrum(&text).unwrap(), m);
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["Rows"][0]["Kind"], "FloorTom");
+    assert_eq!(json["Rows"][0]["Color"], "#40a060");
+    assert!(json["Rows"][1].get("Kind").is_none(), "a kind the name gives is not written");
+    assert!(json["Rows"][1].get("Color").is_none(), "no own color, no field");
+
+    // A color that is not #rrggbb is refused on write, so a written file always reads back.
+    let mut bad = m.clone();
+    bad.rows[1].color = Some("red".into());
+    assert!(write_dawsudrum(&bad).is_err());
+}
+
+#[test]
+fn an_old_drum_map_file_opens_unchanged_with_kinds_from_its_names() {
+    // The file as the app wrote it before rows had a kind or a color.
+    let old = r#"{
+  "Id": "11111111-2222-4333-8444-555555555555",
+  "Name": "Old kit",
+  "Rows": [
+    {
+      "Id": "aaaaaaaa-0000-4000-8000-000000000001",
+      "Name": "Kick",
+      "LaneKey": "Skin|drum-hitnormal",
+      "SlotKey": "Skin|drum-hitnormal",
+      "MidiNote": 36
+    },
+    {
+      "Id": "aaaaaaaa-0000-4000-8000-000000000002",
+      "Name": "Closed Hi-Hat",
+      "LaneKey": null,
+      "SlotKey": null,
+      "MidiNote": 42,
+      "ChokeGroup": 1,
+      "Muted": true
+    }
+  ],
+  "Audio": []
+}"#;
+    let m = read_dawsudrum(old).unwrap();
+    assert_eq!(m.rows.iter().map(|r| (r.kind, r.color.clone())).collect::<Vec<_>>(), [(DrumKind::Kick, None), (DrumKind::ClosedHat, None)]);
+    assert_eq!(write_dawsudrum(&m).unwrap(), old, "an old file saves back byte for byte");
+
+    // A kind a later version wrote falls back to the name; a broken color is left out.
+    let newer = old.replace(r#""MidiNote": 36"#, r##""MidiNote": 36, "Kind": "Gong", "Color": "#12""##);
+    let m = read_dawsudrum(&newer).unwrap();
+    assert_eq!((m.rows[0].kind, m.rows[0].color.as_deref()), (DrumKind::Kick, None));
+}
+
+#[test]
+fn a_new_drum_map_keeps_each_instruments_color() {
+    let mut old = map(vec![row(1, "Kick", None, Some(36)), row(2, "Snare", None, Some(38)), row(3, "Crash", None, Some(49))]);
+    old.rows[0].color = Some("#111111".into());
+    old.rows[1].color = Some("#222222".into());
+    old.rows[2].color = Some("#333333".into());
+    let mut new = map(vec![row(11, " kick ", None, Some(36)), row(12, "Snare", None, Some(38)), row(13, "Crash", None, Some(49)), row(14, "Ride", None, None)]);
+    new.rows[1].color = Some("#abcdef".into());
+    new.rows[2].kind = DrumKind::China;
+    carry_row_colors(&old, &mut new);
+    assert_eq!(new.rows[0].color.as_deref(), Some("#111111"), "same kind and name, case and spaces ignored");
+    assert_eq!(new.rows[1].color.as_deref(), Some("#abcdef"), "a row's own color stays");
+    assert_eq!(new.rows[2].color, None, "same name, other kind: another instrument");
+    assert_eq!(new.rows[3].color, None, "no such instrument before: the standard color");
 }

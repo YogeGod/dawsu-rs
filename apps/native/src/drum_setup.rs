@@ -596,6 +596,8 @@ mod tests {
                     midi_channel: None,
                     snap_divisor: None,
                     muted: false,
+                    kind: dawsu_hitsounding::drums::DrumKind::Other,
+                    color: None,
                 });
                 audio.push(DrumAudio { lane: key.clone(), slot: key, bytes: wav(64 + n as usize, 1000 + n as i16) });
             }

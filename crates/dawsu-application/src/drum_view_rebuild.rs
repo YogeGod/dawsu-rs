@@ -8,7 +8,7 @@
 use super::{BuiltKitSummary, DrumView, Kit, current_mapset, visible_lanes};
 use crate::{Application, HsStarterMode, drum_library};
 use dawsu_hitsounding::drums::{
-    Articulation, DrumMap, DrumRow, classify_articulation, is_hihat_row, kit_from_note_names, label, match_instrument_kit, parse_cradle_state_b64,
+    Articulation, DrumKind, DrumMap, DrumRow, classify_articulation, is_hihat_row, kit_from_note_names, label, match_instrument_kit, parse_cradle_state_b64,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -294,6 +294,8 @@ impl DrumView {
             used.insert(row_id.clone());
             rows.push(DrumRow {
                 id: row_id,
+                kind: DrumKind::from_name(&row_name),
+                color: None,
                 choke_group: is_hihat_row(&row_name).then_some(1),
                 name: row_name,
                 lane: None,

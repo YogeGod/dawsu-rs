@@ -141,17 +141,22 @@ pub(crate) fn save_preset(data_root: &Path, name: &str, rows: &[DrumRow], audio:
     let preset_rows = audio
         .iter()
         .enumerate()
-        .map(|(i, a)| DrumRow {
-            id: guid_from_hex(&sha256_hex(format!("{hash}:{i}").as_bytes())),
-            name: row_name(rows, a),
-            lane: None,
-            slot: Some(a.slot.clone()),
-            midi_note: None,
-            choke_group: None,
-            input_note: None,
-            midi_channel: None,
-            snap_divisor: None,
-            muted: false,
+        .map(|(i, a)| {
+            let name = row_name(rows, a);
+            DrumRow {
+                id: guid_from_hex(&sha256_hex(format!("{hash}:{i}").as_bytes())),
+                kind: dawsu_hitsounding::drums::DrumKind::from_name(&name),
+                color: None,
+                name,
+                lane: None,
+                slot: Some(a.slot.clone()),
+                midi_note: None,
+                choke_group: None,
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
+            }
         })
         .collect();
     let preset = DrumMap { id: id.clone(), name, rows: preset_rows, audio };
@@ -260,6 +265,8 @@ pub(crate) fn save_kit_as_preset(data_root: &Path, defaults: &Path, name: &str, 
         }
         rows.push(DrumRow {
             id: guid_from_hex(&sha256_hex(source.key.as_bytes())),
+            kind: dawsu_hitsounding::drums::DrumKind::from_name(&source.name),
+            color: None,
             name: source.name,
             lane: Some(source.key.clone()),
             slot: None,
@@ -365,6 +372,8 @@ mod tests {
             midi_channel: None,
             snap_divisor: None,
             muted: false,
+            kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
+            color: None,
         }
     }
 

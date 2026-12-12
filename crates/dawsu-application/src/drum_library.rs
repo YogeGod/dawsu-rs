@@ -215,6 +215,8 @@ impl DrumMapLibrary {
             used.insert(id.clone());
             rows.push(DrumRow {
                 id,
+                kind: dawsu_hitsounding::drums::DrumKind::from_name(s.name),
+                color: None,
                 name: s.name.into(),
                 lane: None,
                 slot: None,
@@ -360,6 +362,8 @@ pub(crate) fn add_row(preset: &mut DrumMap, library: &mut DrumMapLibrary) -> Res
     let name = format!("Sound {}", preset.rows.len() + 1);
     preset.rows.push(DrumRow {
         id,
+        kind: dawsu_hitsounding::drums::DrumKind::from_name(&name),
+        color: None,
         name,
         lane: None,
         slot: None,
@@ -1022,6 +1026,8 @@ mod osu_target_tests {
             midi_channel: None,
             snap_divisor: None,
             muted: false,
+            kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
+            color: None,
         };
         let id = "d1000000-0000-4000-8000-0000000000aa";
         let map = DrumMap { id: id.into(), name: "Mine".into(), rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None)], audio: Vec::new() };
@@ -1069,6 +1075,8 @@ mod osu_target_tests {
                 midi_channel: None,
                 snap_divisor: None,
                 muted: false,
+                kind: dawsu_hitsounding::drums::DrumKind::Kick,
+                color: None,
             }],
             audio: Vec::new(),
         };
