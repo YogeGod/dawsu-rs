@@ -17,6 +17,11 @@ fn normal_target(app: &Application) -> PathBuf {
 /// A fresh practice mapset in its own scratch folder, opened on `[Hard]`, with a drum clap added
 /// to the first circle (1000 ms) and not saved.
 fn edited(name: &str) -> (Scratch, Application, PathBuf) {
+    edited_at(name, &[1000])
+}
+
+/// `edited`, with the drum clap added to the circle at each of `times` (ms).
+fn edited_at(name: &str, times: &[i64]) -> (Scratch, Application, PathBuf) {
     let scratch = Scratch::new(name);
     let hard = crate::practice::materialize_practice_mapset_in(&scratch.path("songs"), None, Duration::from_secs(3600)).unwrap();
     let mut app = Application::headless();
@@ -24,14 +29,18 @@ fn edited(name: &str) -> (Scratch, Application, PathBuf) {
     app.data_root = data.clone();
     app.project_root = Some(data.join("projects"));
     open(&mut app, hard.clone());
-    let first = app.document().unwrap().composer.hitsounds().moments().iter().position(|m| m.time().ms().round() as i64 == 1000).expect("a moment at 1000 ms");
+    let moments = app.document().unwrap().composer.hitsounds().moments();
+    let at: Vec<usize> =
+        times.iter().map(|&ms| moments.iter().position(|m| m.time().ms().round() as i64 == ms).unwrap_or_else(|| panic!("a moment at {ms} ms"))).collect();
     app.document
         .as_mut()
         .unwrap()
         .composer
         .history
         .apply("Add clap", true, |hits| {
-            hits.add_hit(dawsu_hitsounding::MomentId(first), skin(SampleSet::Drum, Hitsound::Clap));
+            for &moment in &at {
+                hits.add_hit(dawsu_hitsounding::MomentId(moment), skin(SampleSet::Drum, Hitsound::Clap));
+            }
             Ok::<_, ()>(())
         })
         .unwrap();
@@ -40,13 +49,14 @@ fn edited(name: &str) -> (Scratch, Application, PathBuf) {
 }
 
 /// One Export into `[Normal]` with the default options: preview until current, then write with
-/// backups in the scratch folder.
-fn export_into_normal(scratch: &Scratch, app: &mut Application) {
-    export_into_normal_with(scratch, app, false);
+/// backups in the scratch folder. Answers the default copies the review listed.
+fn export_into_normal(scratch: &Scratch, app: &mut Application) -> Vec<String> {
+    export_into_normal_with(scratch, app, false)
 }
 
-/// `export_into_normal`, with every default copy the review lists written when `write_copies`.
-fn export_into_normal_with(scratch: &Scratch, app: &mut Application, write_copies: bool) {
+/// The review of an Export into `[Normal]`, run until current: its id and its default copies,
+/// each chosen to be written when `write_copies`.
+fn review_into_normal(app: &mut Application, write_copies: bool) -> (u64, Vec<String>) {
     let options = crate::ExportOptions { targets: vec![normal_target(app)], ..crate::ExportOptions::default() };
     for _ in 0..20 {
         app.request_export_preview(options.clone()).unwrap();
@@ -67,6 +77,11 @@ fn export_into_normal_with(scratch: &Scratch, app: &mut Application, write_copie
     for name in copies.iter().filter(|_| write_copies) {
         app.choose_default_copy(Some(name), true);
     }
+    (id, copies)
+}
+
+/// Writes the review `id` with backups in the scratch folder and waits for the write.
+fn write_review(scratch: &Scratch, app: &mut Application, id: u64) {
     app.run_export_in(id, scratch.path("export-backups")).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     while app.busy {
@@ -74,8 +89,15 @@ fn export_into_normal_with(scratch: &Scratch, app: &mut Application, write_copie
         assert!(Instant::now() < deadline, "export did not finish");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// `export_into_normal`, with every default copy the review lists written when `write_copies`.
+fn export_into_normal_with(scratch: &Scratch, app: &mut Application, write_copies: bool) -> Vec<String> {
+    let (id, copies) = review_into_normal(app, write_copies);
+    write_review(scratch, app, id);
     assert!(app.error.is_none(), "{:?}", app.error);
     assert_eq!(app.export_status().write_error, None);
+    copies
 }
 
 #[test]
@@ -112,13 +134,29 @@ fn folder_samples(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
+/// The first Export wrote this hit on a custom index (`drum-hitnormal<N>.wav`, N >= 2) and held
+/// its default copies back: no file under their names.
+fn assert_held_back_on_a_custom_index(root: &Path, copies: &[String]) {
+    let samples = folder_samples(root);
+    let custom = samples.keys().filter_map(|name| name.strip_prefix("drum-hitnormal")?.strip_suffix(".wav")?.parse::<u32>().ok()).any(|index| index >= 2);
+    assert!(custom, "the first Export wrote a custom-index file: {:?}", samples.keys().collect::<Vec<_>>());
+    assert!(!copies.is_empty(), "the first Export's review listed a default copy");
+    assert!(copies.iter().all(|copy| !samples.contains_key(copy)), "the first Export held its copies back: {copies:?}");
+}
+
 /// Export into `[Normal]`, maybe Save, then Export again: the second Export leaves `[Normal]` and
 /// every sample file in the folder as the first left them.
 fn assert_repeat_export_changes_nothing(name: &str, save_between: bool) {
-    let (scratch, mut app, hard) = edited(name);
+    let (scratch, app, hard) = edited(name);
+    assert_repeat_export_of_changes_nothing(scratch, app, hard, save_between);
+}
+
+/// `assert_repeat_export_changes_nothing` on an already edited practice mapset.
+fn assert_repeat_export_of_changes_nothing(scratch: Scratch, mut app: Application, hard: PathBuf, save_between: bool) {
     let normal = normal_target(&app);
     let root = hard.parent().unwrap().to_path_buf();
-    export_into_normal(&scratch, &mut app);
+    let copies = export_into_normal(&scratch, &mut app);
+    assert_held_back_on_a_custom_index(&root, &copies);
     if save_between {
         save_through_summary(&mut app, scratch.path("save-backups"));
         assert!(!app.is_dirty());
@@ -142,10 +180,42 @@ fn export_again_without_save_leaves_normal_and_its_samples_unchanged() {
     assert_repeat_export_changes_nothing("export-repeat-no-save", false);
 }
 
+/// Two hits with the same sounds at different volumes (90 at 1000 ms, 95 at 4000 ms) share one
+/// index and one held copy; the repeat Export finds that index for both, changes nothing, and can
+/// write the copy there once.
+#[test]
+fn a_repeat_export_of_two_volumes_shares_one_copy_on_their_index() {
+    let (scratch, app, hard) = edited_at("export-repeat-two-volumes", &[1000, 4000]);
+    assert_repeat_export_of_changes_nothing(scratch, app, hard, false);
+    let (scratch, app, hard) = edited_at("export-repeat-two-volumes-write", &[1000, 4000]);
+    assert_repeat_export_writes_the_copy(scratch, app, hard);
+}
+
 #[test]
 fn a_repeat_export_can_write_the_left_out_copy_on_its_own_index() {
     let (scratch, app, hard) = edited("export-repeat-write-copy");
     assert_repeat_export_writes_the_copy(scratch, app, hard);
+}
+
+/// A file under the copy's name appears after the repeat Export's review (planted): the write
+/// stops with an error, adds no file and leaves `[Normal]` as it was.
+#[test]
+fn a_repeat_export_stops_on_a_file_planted_under_the_copy_name() {
+    let (scratch, mut app, hard) = edited("export-repeat-planted-copy");
+    let normal = normal_target(&app);
+    let root = hard.parent().unwrap().to_path_buf();
+    let copies = export_into_normal(&scratch, &mut app);
+    assert_held_back_on_a_custom_index(&root, &copies);
+    let normal_before = std::fs::read(&normal).unwrap();
+    let (id, copies) = review_into_normal(&mut app, true);
+    let [copy] = copies.as_slice() else { panic!("one copy listed: {copies:?}") };
+    std::fs::write(root.join(copy), b"RIFFplanted").unwrap();
+    let before = folder_samples(&root);
+    write_review(&scratch, &mut app, id);
+    let status = app.export_status();
+    assert!(status.write_error.is_some() || app.error.is_some(), "the write stops on the planted file");
+    assert!(folder_samples(&root) == before, "no file added or changed");
+    assert!(std::fs::read(&normal).unwrap() == normal_before, "[Normal] unchanged");
 }
 
 /// The first Export leaves the drum clap copy out; the second writes it, once, on the same index.
