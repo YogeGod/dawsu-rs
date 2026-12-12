@@ -122,7 +122,8 @@ fn send_without_an_account_goes_to_the_relay_and_the_picture_only_with_the_publi
     let scratch = Scratch::new("helper-send-relay");
     let fake = Fake::answering(&[
         (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/8","number":8}"#),
-        (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/9","number":9}"#),
+        (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/9","number":9,"upload_ticket":"t-9"}"#),
+        (201, r#"{"url":"https://raw.example/a.png"}"#),
     ]);
     let mut h = tester(&scratch, Sender::with(cfg(false, true), fake.clone(), Arc::new(MemoryStore::default()), false));
     assert!(h.query_by_label(PUBLIC_NOTE).is_some(), "the form says it becomes public");
@@ -138,7 +139,7 @@ fn send_without_an_account_goes_to_the_relay_and_the_picture_only_with_the_publi
     assert_eq!(seen[0].token, None);
     let body = json(&seen[0]);
     assert!(body["body"].as_str().unwrap().starts_with("### What happened\n\nThe metronome clicks late"));
-    assert_eq!(body["screenshot"], serde_json::Value::Null, "the picture stays on the PC unless the public upload is ticked");
+    assert_eq!(body["screenshot"], false, "the picture stays on the PC unless the public upload is ticked");
     assert!(!with_helper(&h, |p| p.panel.report.share_shot), "the public upload is off by default");
     assert!(with_helper(&h, |p| p.panel.report.saved.is_some()), "the zip file is saved as well");
     assert!(with_helper(&h, |p| p.panel.report.text.is_empty()), "the box is ready for the next report");
@@ -156,10 +157,14 @@ fn send_without_an_account_goes_to_the_relay_and_the_picture_only_with_the_publi
         p.panel.report.sender.sent.as_ref().is_some_and(|s| s.number == 9) || p.panel.report.status.as_ref().is_some_and(|s| s.1)
     });
     let status = with_helper(&h, |p| p.panel.report.status.clone());
-    assert_eq!(fake.seen().len(), 2, "{status:?}");
+    assert_eq!(fake.seen().len(), 3, "{status:?}");
     let body = json(&fake.seen()[1]);
-    assert!(body["screenshot"].as_str().is_some_and(|b64| b64.starts_with("iVBORw0KGgo")), "ticked: the PNG goes along");
+    assert_eq!(body["screenshot"], true, "ticked: asks for an upload ticket");
     assert!(body["body"].as_str().unwrap().contains("uploaded with this report (public)"));
+    let media = json(&fake.seen()[2]);
+    assert_eq!(fake.seen()[2].url, "https://relay.example/media");
+    assert_eq!(media["ticket"], "t-9");
+    assert!(media["png"].as_str().is_some_and(|b64| b64.starts_with("iVBORw0KGgo")), "ticked: the PNG follows with the ticket");
 }
 
 #[test]

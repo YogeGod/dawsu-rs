@@ -130,7 +130,10 @@ fn an_expired_token_says_sign_in_again_and_never_shows_the_token() {
 
 #[test]
 fn the_anonymous_route_sends_the_picture_only_when_the_tester_ticked_the_public_upload() {
-    let fake = Fake::with(&[(201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/8","number":8}"#)]);
+    let fake = Fake::with(&[
+        (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/8","number":8,"upload_ticket":"t-1"}"#),
+        (201, r#"{"url":"https://raw.example/a.png"}"#),
+    ]);
     let sent = send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap();
     assert_eq!(sent.number, 8);
     let seen = fake.seen();
@@ -138,9 +141,28 @@ fn the_anonymous_route_sends_the_picture_only_when_the_tester_ticked_the_public_
     assert_eq!(seen[0].token, None);
     let json = json_body(&seen[0]);
     assert_eq!(json["kind"], "bug");
-    assert_eq!(json["screenshot"], "AQID", "base64 of the PNG bytes");
+    assert_eq!(json["screenshot"], true, "asks the relay for an upload ticket");
     assert!(json["body"].as_str().unwrap().contains("without a GitHub account"));
     assert!(json["body"].as_str().unwrap().contains("- Screenshot: uploaded with this report (public)"));
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[1].url, "https://relay.example/media");
+    assert_eq!(seen[1].token, None);
+    let media = json_body(&seen[1]);
+    assert_eq!(media["ticket"], "t-1", "the picture goes with the ticket of its own report");
+    assert_eq!(media["png"], "AQID", "base64 of the PNG bytes");
+}
+
+#[test]
+fn a_failed_picture_upload_still_counts_the_report_as_sent() {
+    let fake = Fake::with(&[(201, r#"{"url":"u","number":3,"upload_ticket":"t-2"}"#), (403, r#"{"error":"no valid upload ticket"}"#)]);
+    assert_eq!(send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap().number, 3);
+}
+
+#[test]
+fn no_ticket_means_no_picture_upload() {
+    let fake = Fake::with(&[(201, r#"{"url":"u","number":4}"#)]);
+    send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap();
+    assert_eq!(fake.seen().len(), 1);
 }
 
 #[test]
@@ -149,7 +171,7 @@ fn a_picture_over_the_cap_is_not_sent_and_the_body_says_so() {
     let big = Report { share_screenshot: true, screenshot_png: Some(vec![0; SCREENSHOT_CAP + 1]), ..report() };
     send_anonymous(&fake, &cfg(), &big).unwrap();
     let json = json_body(&fake.seen()[0]);
-    assert_eq!(json["screenshot"], serde_json::Value::Null);
+    assert_eq!(json["screenshot"], false);
     assert!(json["body"].as_str().unwrap().contains("screenshot.png in the zip file (not uploaded)"));
 }
 
@@ -158,7 +180,8 @@ fn a_kept_picture_without_the_public_upload_tick_stays_on_the_pc() {
     let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
     send_anonymous(&fake, &cfg(), &report()).unwrap();
     let json = json_body(&fake.seen()[0]);
-    assert_eq!(json["screenshot"], serde_json::Value::Null, "off by default");
+    assert_eq!(json["screenshot"], false, "off by default");
+    assert_eq!(fake.seen().len(), 1, "no picture upload");
     assert!(json["body"].as_str().unwrap().contains("screenshot.png in the zip file (not uploaded)"));
 }
 
@@ -167,7 +190,7 @@ fn an_unticked_picture_is_not_sent() {
     let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
     send_anonymous(&fake, &cfg(), &Report { screenshot_png: None, log: None, ..report() }).unwrap();
     let json = json_body(&fake.seen()[0]);
-    assert_eq!(json["screenshot"], serde_json::Value::Null);
+    assert_eq!(json["screenshot"], false);
     assert!(!json["body"].as_str().unwrap().contains("Recent log"));
 }
 

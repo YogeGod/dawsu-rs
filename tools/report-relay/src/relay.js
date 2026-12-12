@@ -1,12 +1,14 @@
 // dawsu! report relay: a Cloudflare Worker that puts public beta reports on GitHub for testers
 // without a GitHub account (owner, 2026-12-12: "everything on the GitHub").
 //
-// POST /report  {kind, title, body, screenshot?}  -> 201 {url, number}   (issue, label "anonymous")
-// POST /media   {png}                             -> 201 {url}           (screenshot for signed-in testers)
+// POST /report  {kind, title, body, screenshot: bool}  -> 201 {url, number, upload_ticket?}
+// POST /media   {ticket, png}                           -> 201 {url}   (the picture, added to that issue)
 //
-// The GitHub tokens live in Worker secrets (ISSUES_TOKEN, MEDIA_TOKEN), never in the app or this
-// repository. Every request is rate-limited per IP address (REPORT_LIMIT binding), size-capped, and
-// Windows, macOS and Linux user names in paths are replaced by <user>.
+// /media takes a picture only with the one-use ticket that /report gave for the same report, at most
+// TICKET_SECONDS later; a stranger cannot fill the media repository. The GitHub tokens live in Worker
+// secrets (ISSUES_TOKEN, MEDIA_TOKEN), never in the app or this repository. Every request is
+// rate-limited per IP address (REPORT_LIMIT binding) and counted against a daily total (RELAY_STATE
+// KV binding), size-capped, and Windows, macOS and Linux user names in paths are replaced by <user>.
 
 export const LIMITS = {
   title: 200,
@@ -16,6 +18,11 @@ export const LIMITS = {
   screenshot: Math.ceil((4 * 1024 * 1024) / 3) * 4,
   request: 6 * 1024 * 1024,
 };
+
+/** How long an upload ticket from /report stays good. */
+export const TICKET_SECONDS = 600;
+/** Daily totals for all callers together, when the Worker vars do not set them. */
+export const DAILY_DEFAULTS = { report: 300, media: 100 };
 
 const PNG_BASE64_START = "iVBORw0KGgo";
 const KIND_LABEL = { bug: "bug", idea: "idea" };
@@ -76,6 +83,38 @@ async function readJson(request) {
 }
 
 /**
+ * Counts one request against today's total for its route. False when the total is reached.
+ * KV is not atomic: two requests at the same moment can both pass, so the cap is approximate.
+ */
+async function underDailyCap(env, route, now) {
+  const cap = Number(env[route === "/media" ? "MEDIA_PER_DAY" : "REPORTS_PER_DAY"] ?? DAILY_DEFAULTS[route === "/media" ? "media" : "report"]);
+  const key = `count:${route}:${now.toISOString().slice(0, 10)}`;
+  const count = Number((await env.RELAY_STATE.get(key)) ?? 0);
+  if (count >= cap) return false;
+  await env.RELAY_STATE.put(key, String(count + 1), { expirationTtl: 2 * 24 * 60 * 60 });
+  return true;
+}
+
+/** Makes a one-use upload ticket for one issue. */
+async function newTicket(env, issue, now) {
+  const ticket = crypto.randomUUID();
+  const expires = now.getTime() + TICKET_SECONDS * 1000;
+  await env.RELAY_STATE.put(`ticket:${ticket}`, JSON.stringify({ issue, expires }), { expirationTtl: TICKET_SECONDS });
+  return ticket;
+}
+
+/** Takes a ticket (it works once); returns its issue number, or null. */
+async function takeTicket(env, ticket, now) {
+  if (typeof ticket !== "string" || !/^[0-9a-f-]{36}$/.test(ticket)) return null;
+  const key = `ticket:${ticket}`;
+  const saved = await env.RELAY_STATE.get(key);
+  if (!saved) return null;
+  await env.RELAY_STATE.delete(key);
+  const { issue, expires } = JSON.parse(saved);
+  return Number.isInteger(issue) && now.getTime() <= expires ? issue : null;
+}
+
+/**
  * Handles one request. `deps.fetch` is the outgoing fetch (stubbed in tests), `deps.now` the clock.
  */
 export async function handle(request, env, deps = {}) {
@@ -86,8 +125,8 @@ export async function handle(request, env, deps = {}) {
   if (pathname !== "/report" && pathname !== "/media") return json(404, { error: "not found" });
   if (!env.ISSUES_TOKEN || !env.ISSUE_REPO || !env.MEDIA_TOKEN || !env.MEDIA_REPO) return json(503, { error: "relay not set up" });
 
-  // No rate limit binding: refuse rather than run without a per-IP limit.
-  if (!env.REPORT_LIMIT) return json(503, { error: "relay not set up" });
+  // No rate limit or state binding: refuse rather than run without a per-IP limit and a daily total.
+  if (!env.REPORT_LIMIT || !env.RELAY_STATE) return json(503, { error: "relay not set up" });
   const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
   const { success } = await env.REPORT_LIMIT.limit({ key: `${pathname}:${ip}` });
   if (!success) return json(429, { error: "too many reports, wait a minute" });
@@ -99,7 +138,15 @@ export async function handle(request, env, deps = {}) {
   try {
     if (pathname === "/media") {
       if (!isPng(value.png)) return json(400, { error: "not a PNG" });
-      return json(201, { url: await uploadPng(env, fetchImpl, value.png, now) });
+      const issue = await takeTicket(env, value.ticket, now);
+      if (issue === null) return json(403, { error: "no valid upload ticket" });
+      if (!(await underDailyCap(env, pathname, now))) return json(429, { error: "the daily limit is reached, try tomorrow" });
+      const url = await uploadPng(env, fetchImpl, value.png, now);
+      const res = await github(fetchImpl, env.ISSUES_TOKEN, `https://api.github.com/repos/${env.ISSUE_REPO}/issues/${issue}/comments`, "POST", {
+        body: `### Screenshot\n\n![Screenshot of the dawsu! window](${url})\n`,
+      });
+      if (res.status !== 201) return json(502, { error: `GitHub said ${res.status}` });
+      return json(201, { url });
     }
 
     const label = KIND_LABEL[value.kind];
@@ -108,25 +155,19 @@ export async function handle(request, env, deps = {}) {
     if (!label || !title) return json(400, { error: "kind and title are needed" });
     // Counted in characters (code points), as the app and GitHub count them.
     if ([...title].length > LIMITS.title || [...body].length > LIMITS.body) return json(413, { error: "too big" });
-    if (value.screenshot != null && !isPng(value.screenshot)) return json(400, { error: "the screenshot is not a PNG" });
+    if (value.screenshot != null && typeof value.screenshot !== "boolean") return json(400, { error: "screenshot is true or false" });
+    if (!(await underDailyCap(env, pathname, now))) return json(429, { error: "the daily limit is reached, try tomorrow" });
 
-    let text = stripUserNames(body);
-    if (value.screenshot) {
-      try {
-        const url = await uploadPng(env, fetchImpl, value.screenshot, now);
-        text += `\n### Screenshot\n\n![Screenshot of the dawsu! window](${url})\n`;
-      } catch {
-        text += "\nThe screenshot could not be uploaded.\n";
-      }
-    }
     const res = await github(fetchImpl, env.ISSUES_TOKEN, `https://api.github.com/repos/${env.ISSUE_REPO}/issues`, "POST", {
       title: stripUserNames(title),
-      body: text,
+      body: stripUserNames(body),
       labels: [label, "from-helper", "anonymous"],
     });
     if (res.status !== 201) return json(502, { error: `GitHub said ${res.status}` });
     const issue = await res.json();
-    return json(201, { url: issue.html_url, number: issue.number });
+    const answer = { url: issue.html_url, number: issue.number };
+    if (value.screenshot === true) answer.upload_ticket = await newTicket(env, issue.number, now);
+    return json(201, answer);
   } catch {
     return json(502, { error: "GitHub could not be reached" });
   }

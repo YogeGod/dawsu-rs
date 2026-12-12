@@ -350,18 +350,30 @@ pub fn create_issue(t: &dyn Transport, cfg: &Config, token: &str, report: &Repor
     }
 }
 
-/// The route without an account: the relay makes the issue (label `anonymous`).
+/// The route without an account: the relay makes the issue, marked "anonymous". With the public
+/// upload ticked, the relay answers with a one-use ticket, and the picture follows on `/media`,
+/// where the relay adds it to that issue. A failed picture upload does not fail the report: the
+/// picture is still in the zip file.
 pub fn send_anonymous(t: &dyn Transport, cfg: &Config, report: &Report) -> Result<Sent, SendError> {
-    // The picture goes only when the tester ticked "Upload my screenshot publicly" (and it fits).
-    let png = report.screenshot_png.as_deref().filter(|_| report.uploads_screenshot());
+    #[derive(Deserialize)]
+    struct Answer {
+        #[serde(flatten)]
+        sent: Sent,
+        upload_ticket: Option<String>,
+    }
+    let upload = report.uploads_screenshot();
     let json = serde_json::json!({
         "kind": report.kind.word(),
         "title": report.title(),
         "body": issue_body(report, true),
-        "screenshot": png.map(base64),
+        "screenshot": upload,
     });
     let res = relay(t, cfg, "report", json)?;
-    serde_json::from_str(&res.body).map_err(|_| SendError::Other("The report was sent, but the relay did not say where it is.".into()))
+    let answer: Answer = serde_json::from_str(&res.body).map_err(|_| SendError::Other("The report was sent, but the relay did not say where it is.".into()))?;
+    if let (true, Some(ticket), Some(png)) = (upload, answer.upload_ticket, report.screenshot_png.as_deref()) {
+        let _ = relay(t, cfg, "media", serde_json::json!({ "ticket": ticket, "png": base64(png) }));
+    }
+    Ok(answer.sent)
 }
 
 fn relay(t: &dyn Transport, cfg: &Config, path: &str, json: serde_json::Value) -> Result<Response, SendError> {
@@ -452,7 +464,7 @@ impl Transport for DryRun {
                 let _ = writeln!(file, "{line}");
             }
         }
-        let issue = r#"{"html_url":"https://github.com/YogeGod/dawsu-rs/issues","number":0}"#;
+        let issue = r#"{"html_url":"https://github.com/YogeGod/dawsu-rs/issues","number":0,"upload_ticket":"dry-run"}"#;
         let (status, body) = match request.url.rsplit('/').next().unwrap_or("") {
             "code" => {
                 (200, r#"{"device_code":"dry","user_code":"DRY-RUN0","verification_uri":"https://github.com/login/device","interval":1,"expires_in":900}"#)

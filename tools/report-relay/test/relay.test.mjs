@@ -1,14 +1,28 @@
 // Run: node --test tools/report-relay/test/relay.test.mjs  (Node 20+; no network, fetch is stubbed)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle, stripUserNames, LIMITS } from "../src/relay.js";
+import { handle, stripUserNames, LIMITS, TICKET_SECONDS } from "../src/relay.js";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUg==";
 const NOW = () => new Date("2026-12-12T10:00:00Z");
 
+/** A Workers KV stand-in: get, put and delete on a Map. */
+function kv() {
+  const map = new Map();
+  return { map, get: async (k) => map.get(k) ?? null, put: async (k, v) => void map.set(k, v), delete: async (k) => void map.delete(k) };
+}
+
 function env(extra = {}) {
   const REPORT_LIMIT = { limit: async () => ({ success: true }) };
-  return { ISSUES_TOKEN: "issues-secret", ISSUE_REPO: "YogeGod/dawsu-rs", MEDIA_TOKEN: "media-secret", MEDIA_REPO: "YogeGod/dawsu-report-media", REPORT_LIMIT, ...extra };
+  return {
+    ISSUES_TOKEN: "issues-secret",
+    ISSUE_REPO: "YogeGod/dawsu-rs",
+    MEDIA_TOKEN: "media-secret",
+    MEDIA_REPO: "YogeGod/dawsu-report-media",
+    REPORT_LIMIT,
+    RELAY_STATE: kv(),
+    ...extra,
+  };
 }
 
 function stub(answers) {
@@ -39,16 +53,64 @@ test("a report becomes an anonymous issue with the owner's token", async () => {
   assert.deepEqual(calls[0].body.labels, ["bug", "from-helper", "anonymous"]);
 });
 
-test("the screenshot goes to the media repo and into the issue as an image", async () => {
-  const { fetch, calls } = stub([MEDIA, ISSUE]);
-  const res = await handle(post("/report", { kind: "idea", title: "[idea] Dark mode", body: "x", screenshot: PNG }), env(), { fetch, now: NOW });
+const COMMENT = [201, { id: 1 }];
+
+test("a report that asks for a picture gets a one-use ticket, and /media adds the picture to that issue", async () => {
+  const e = env();
+  const { fetch, calls } = stub([ISSUE, MEDIA, COMMENT]);
+  const res = await handle(post("/report", { kind: "idea", title: "[idea] Dark mode", body: "x", screenshot: true }), e, { fetch, now: NOW });
   assert.equal(res.status, 201);
-  assert.match(calls[0].url, /^https:\/\/api\.github\.com\/repos\/YogeGod\/dawsu-report-media\/contents\/reports\/2026-12\/.+\.png$/);
-  assert.equal(calls[0].init.method, "PUT");
-  assert.equal(calls[0].init.headers.authorization, "Bearer media-secret", "the media token only writes the media repo");
-  assert.equal(calls[0].body.content, PNG);
-  assert.match(calls[1].body.body, /!\[Screenshot of the dawsu! window\]\(https:\/\/raw\.githubusercontent\.com\//);
-  assert.deepEqual(calls[1].body.labels, ["idea", "from-helper", "anonymous"]);
+  const { upload_ticket: ticket, number } = await res.json();
+  assert.equal(number, 9);
+  assert.match(ticket, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(calls[0].body.labels, ["idea", "from-helper", "anonymous"]);
+
+  const up = await handle(post("/media", { ticket, png: PNG }), e, { fetch, now: NOW });
+  assert.equal(up.status, 201);
+  assert.match((await up.json()).url, /^https:\/\/raw\.githubusercontent\.com\/YogeGod\/dawsu-report-media\//);
+  assert.match(calls[1].url, /^https:\/\/api\.github\.com\/repos\/YogeGod\/dawsu-report-media\/contents\/reports\/2026-12\/.+\.png$/);
+  assert.equal(calls[1].init.method, "PUT");
+  assert.equal(calls[1].init.headers.authorization, "Bearer media-secret", "the media token only writes the media repo");
+  assert.equal(calls[1].body.content, PNG);
+  assert.equal(calls[2].url, "https://api.github.com/repos/YogeGod/dawsu-rs/issues/9/comments", "the picture goes on the report it came with");
+  assert.match(calls[2].body.body, /!\[Screenshot of the dawsu! window\]\(https:\/\/raw\.githubusercontent\.com\//);
+
+  const again = await handle(post("/media", { ticket, png: PNG }), e, { fetch, now: NOW });
+  assert.equal(again.status, 403, "a ticket works once");
+  assert.equal(calls.length, 3);
+});
+
+test("a report without a picture gets no ticket", async () => {
+  const { fetch } = stub([ISSUE]);
+  const res = await handle(post("/report", { kind: "bug", title: "t", body: "b", screenshot: false }), env(), { fetch, now: NOW });
+  assert.equal((await res.json()).upload_ticket, undefined);
+});
+
+test("/media refuses a picture without a ticket, with a made-up one, or with an old one", async () => {
+  const e = env();
+  const { fetch, calls } = stub([ISSUE]);
+  const res = await handle(post("/report", { kind: "bug", title: "t", body: "b", screenshot: true }), e, { fetch, now: NOW });
+  const { upload_ticket: ticket } = await res.json();
+  const later = () => new Date(NOW().getTime() + (TICKET_SECONDS + 1) * 1000);
+  assert.equal((await handle(post("/media", { png: PNG }), e, { fetch, now: NOW })).status, 403);
+  assert.equal((await handle(post("/media", { ticket: crypto.randomUUID(), png: PNG }), e, { fetch, now: NOW })).status, 403);
+  assert.equal((await handle(post("/media", { ticket, png: PNG }), e, { fetch, now: later })).status, 403, "a ticket ends after TICKET_SECONDS");
+  assert.equal(calls.length, 1, "nothing reaches the media repository");
+});
+
+test("the daily total stops reports and pictures from all callers", async () => {
+  const e = env({ REPORTS_PER_DAY: "2", MEDIA_PER_DAY: "1" });
+  const { fetch, calls } = stub([ISSUE, ISSUE, MEDIA, COMMENT]);
+  const report = () => post("/report", { kind: "bug", title: "t", body: "b", screenshot: true });
+  const first = await (await handle(report(), e, { fetch, now: NOW })).json();
+  const second = await (await handle(report(), e, { fetch, now: NOW })).json();
+  assert.equal((await handle(report(), e, { fetch, now: NOW })).status, 429, "the third report today");
+  assert.equal((await handle(post("/media", { ticket: first.upload_ticket, png: PNG }), e, { fetch, now: NOW })).status, 201);
+  assert.equal((await handle(post("/media", { ticket: second.upload_ticket, png: PNG }), e, { fetch, now: NOW })).status, 429, "the second picture today");
+  assert.equal(calls.length, 4);
+  const tomorrow = () => new Date("2026-12-13T10:00:00Z");
+  const { fetch: fetch2 } = stub([ISSUE]);
+  assert.equal((await handle(report(), e, { fetch: fetch2, now: tomorrow })).status, 201, "a new day starts a new count");
 });
 
 test("user names in paths are taken out of the title and body", async () => {
@@ -84,6 +146,7 @@ test("bad input is refused before GitHub is called", async () => {
     [post("/report", { kind: "spam", title: "t", body: "b" }), 400],
     [post("/report", { kind: "bug", title: "", body: "b" }), 400],
     [post("/report", { kind: "bug", title: "t", body: "b", screenshot: "PHNjcmlwdD4=" }), 400],
+    [post("/report", { kind: "bug", title: "t", body: "b", screenshot: PNG }), 400],
     [post("/media", { png: "not png" }), 400],
     [new Request("https://relay.example/report", { method: "GET" }), 405],
     [post("/other", {}), 404],
@@ -98,27 +161,22 @@ test("without its secrets or its rate limit the relay says it is not set up", as
   const req = () => post("/report", { kind: "bug", title: "t", body: "b" });
   assert.equal((await handle(req(), env({ ISSUES_TOKEN: "" }), { fetch, now: NOW })).status, 503);
   assert.equal((await handle(req(), env({ REPORT_LIMIT: undefined }), { fetch, now: NOW })).status, 503, "never runs without a per-IP limit");
+  assert.equal((await handle(req(), env({ RELAY_STATE: undefined }), { fetch, now: NOW })).status, 503, "never runs without a daily total");
   assert.equal(calls.length, 0);
 });
 
 test("the app's exact request is taken, and its answer has the fields the app reads", async () => {
   // As dawsu-test-helper send_anonymous builds it: kind word, "[kind] first line", body with the
-  // footer and marker, screenshot null when unticked. The app reads `url` and `number` back.
+  // footer and marker, screenshot false when the public upload is not ticked. The app reads `url`
+  // and `number` back, and `upload_ticket` when it asked for one.
   const body = "### What happened\n\nPlay does nothing\n" + "é".repeat(60_000) + "\n---\nSent from the dawsu! test helper, without a GitHub account.\n<!-- dawsu-helper:bug -->\n";
   const { fetch, calls } = stub([ISSUE]);
-  const res = await handle(post("/report", { kind: "bug", title: "[bug] Play does nothing", body, screenshot: null }), env(), { fetch, now: NOW });
+  const res = await handle(post("/report", { kind: "bug", title: "[bug] Play does nothing", body, screenshot: false }), env(), { fetch, now: NOW });
   assert.equal(res.status, 201, "a body at the app's 60,000-character cap plus the footer fits");
   const answer = await res.json();
   assert.equal(typeof answer.url, "string");
   assert.equal(typeof answer.number, "number");
   assert.match(calls[0].body.body, /<!-- dawsu-helper:bug -->/);
-});
-
-test("/media returns the picture's address for signed-in testers", async () => {
-  const { fetch } = stub([MEDIA]);
-  const res = await handle(post("/media", { png: PNG }), env(), { fetch, now: NOW });
-  assert.equal(res.status, 201);
-  assert.match((await res.json()).url, /^https:\/\/raw\.githubusercontent\.com\/YogeGod\/dawsu-report-media\//);
 });
 
 test("a GitHub failure is a 502 and never echoes a token", async () => {

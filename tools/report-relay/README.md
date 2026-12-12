@@ -18,10 +18,12 @@ then puts it in the public media repository and links it in the issue.
 
 | Request | Answer |
 |---|---|
-| `POST /report` `{kind, title, body, screenshot?}` | `201 {url, number}`: a new issue, label `anonymous` |
-| `POST /media` `{png}` (base64) | `201 {url}`: the picture in the media repository |
+| `POST /report` `{kind, title, body, screenshot}` | `201 {url, number, upload_ticket?}`: a new issue, label `anonymous`. `upload_ticket` only when `screenshot` is `true` |
+| `POST /media` `{ticket, png}` (base64) | `201 {url}`: the picture in the media repository, added to that issue as a comment |
 
+- **Upload tickets:** `/media` takes a picture only with the ticket `/report` gave for the same report. A ticket works once and ends after 10 minutes. Without one, `/media` answers `403`, so a stranger cannot fill the media repository.
 - **Rate limit:** 3 requests per minute per IP address and per route (the `REPORT_LIMIT` binding). More gives `429`.
+- **Daily totals:** at most `REPORTS_PER_DAY` reports (300) and `MEDIA_PER_DAY` pictures (100) per day from all testers together (the `RELAY_STATE` KV binding). More gives `429` until the next day (UTC). The count is approximate: two requests at the same moment can both pass.
 - **Size caps:** title 200 characters, body 65,000 characters, PNG 4 MiB, request 6 MiB. More gives `413`.
 - **User names:** `C:\Users\<name>`, `/Users/<name>` and `/home/<name>` become `<user>`. The app has already taken the Windows user name out; this is a second net.
 - **Tokens:** two fine-grained GitHub tokens are kept as Worker secrets. They are never in the app and never in this repository.
@@ -92,12 +94,18 @@ npx wrangler secret put MEDIA_TOKEN
 Paste token 2 when it asks.
 
 ```powershell
+npx wrangler kv namespace create RELAY_STATE
+```
+
+Copy the `id` it prints into `wrangler.toml`, in place of `PUT-THE-KV-ID-HERE`. The id is not a secret.
+
+```powershell
 npx wrangler deploy
 ```
 
 Copy the address it prints, for example `https://dawsu-report-relay.<you>.workers.dev`.
 
-If `wrangler deploy` does not know `[[ratelimits]]`, update wrangler (`npm i -D wrangler@latest`) and deploy again. Do not remove the rate limit.
+If `wrangler deploy` does not know `[[ratelimits]]`, update wrangler (`npm i -D wrangler@latest`) and deploy again. Do not remove the rate limit or the KV namespace: without either one the relay answers `503`.
 
 ### E. Build the helper with both values
 
