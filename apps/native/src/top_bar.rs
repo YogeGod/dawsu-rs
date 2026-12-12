@@ -191,21 +191,27 @@ fn fold_button(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Opti
     asked
 }
 
+/// The header's narrow-window steps; see [`header_fit_level`].
+pub const HEADER_FIT_LEVELS: usize = 7;
+
 fn header_fit_id() -> egui::Id {
     egui::Id::unique("dawsu-top-bar-fit")
 }
 
 /// The header's narrow-window steps (`fit.rs`): `0` full, `1` Overview / Export… / Save as icons,
-/// `2` also the logo without its word, `3` no Overview button (View › Overview and F2 stay).
-/// `overview` is whether the Overview button shows at full width.
+/// `2` also the logo without its word, `3` no Overview button (View › Overview and F2 stay), `4`
+/// to `6` the transport leaves out BPM and TIME, then SELECTION, then Go to start / Go to end
+/// (`transport::show`'s `trim`). `overview` is whether the Overview button shows at full width.
 pub fn header_fit_level(ctx: &egui::Context, editor: bool, overview: bool, bar_w: f32) -> usize {
-    crate::fit::level(ctx, header_fit_id(), u64::from(editor) | (u64::from(overview) << 1), 4, bar_w)
+    crate::fit::level(ctx, header_fit_id(), u64::from(editor) | (u64::from(overview) << 1), HEADER_FIT_LEVELS, bar_w)
 }
 
-/// Records the bar width `level` needs: the transport's width more than its `slot_w` slot.
+/// Records the bar width `level` needs: the transport's width more than its `slot_w` slot. Only a
+/// drawn transport counts (the first frame's guess would stay as the level's width).
 pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, bar_w: f32) {
-    let width = last_transport_rect(ctx).map_or(FIRST_FRAME_WIDTH, |r| r.width());
-    crate::fit::record(ctx, header_fit_id(), level, bar_w - slot_w + width, bar_w);
+    if let Some(transport) = last_transport_rect(ctx) {
+        crate::fit::record(ctx, header_fit_id(), level, bar_w - slot_w + transport.width(), bar_w);
+    }
 }
 
 /// Draws `add` inside `slot`, clipped to it, with its centre on `center_x` where it fits.

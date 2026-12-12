@@ -128,7 +128,14 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
         let save_label = if dirty { "Save •" } else { "Save" };
         let save = chrome::pill(
             ui,
-            chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, accent_border: dirty, icon_only: icons, ..chrome::Pill::new(Some("Save"), save_label, dirty) },
+            chrome::Pill {
+                height: 32.0,
+                icon_size: 15.0,
+                semibold: true,
+                accent_border: dirty,
+                icon_only: icons,
+                ..chrome::Pill::new(Some("Save"), save_label, dirty)
+            },
         );
         let save = save
             .on_hover_ui(|ui| {
@@ -177,7 +184,10 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     }
     if overview {
         ui.add_space(8.0);
-        let back = chrome::pill(ui, chrome::Pill { height: 32.0, icon_size: 15.0, icon_only: icons, ..chrome::Pill::new(icons.then_some("Layers"), "Overview", false) });
+        let back = chrome::pill(
+            ui,
+            chrome::Pill { height: 32.0, icon_size: 15.0, icon_only: icons, ..chrome::Pill::new(icons.then_some("Layers"), "Overview", false) },
+        );
         if back.on_hover_text("Every difficulty of this mapset (F2)").clicked() {
             asked.overview = true;
         }

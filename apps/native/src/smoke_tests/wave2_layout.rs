@@ -491,8 +491,9 @@ fn wave2_q4_compact_toolbar_and_pinned_edges() {
         }
     }
 
-    // 2. Toggle Compact mode at 1024x640: pills shrink to icon-only while Snap + Vol stay full & Audition/Object lines stay adjacent.
-    let mut harness = build_persistent_harness(&scratch, CRAMPED_SIZE);
+    // 2. Toggle Compact mode: pills shrink to icon-only while Snap + Vol stay full & Audition/Object lines stay adjacent.
+    // A wide window, as a 1024 px one already shows icons on its own (R-TOOLBAR-COLLAPSE, `toolbar_collapse.rs`).
+    let mut harness = build_persistent_harness(&scratch, egui::vec2(2400.0, 640.0));
     open_copied_map(&mut harness, source.clone());
     let full_select_w = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Select").rect().width();
 

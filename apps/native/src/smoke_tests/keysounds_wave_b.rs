@@ -41,8 +41,14 @@ SliderTickRate: 1
 }
 
 fn open_editor_in_keysounds(scratch: &Scratch) -> Harness<'static, Native> {
+    open_editor_in_keysounds_at(scratch, None)
+}
+
+/// `size` (default: the usual 1600 px window) lets a test see the full-width ribbon, which a
+/// narrower window collapses to icons (R-TOOLBAR-COLLAPSE).
+fn open_editor_in_keysounds_at(scratch: &Scratch, size: Option<egui::Vec2>) -> Harness<'static, Native> {
     let map = make_wave_b_map(scratch);
-    let mut harness = build_harness(scratch);
+    let mut harness = size.map_or_else(|| build_harness(scratch), |size| super::build_harness_with_size(scratch, size));
     harness.state_mut().app.set_workspace_preset(dawsu_application::WorkspacePreset::Studio);
     harness.state_mut().app.request_open(map);
     settle_jobs(&mut harness, "open map for keysounds wave b");
@@ -54,7 +60,8 @@ fn open_editor_in_keysounds(scratch: &Scratch) -> Harness<'static, Native> {
 #[test]
 fn ribbon_swaps_to_keysounds_instrument_well_and_hides_drum_well() {
     let scratch = Scratch::new("keysounds-wave-b-ribbon");
-    let mut harness = open_editor_in_keysounds(&scratch);
+    // Wide enough that the Keysounds ribbon keeps its full labels (a narrower one collapses to icons).
+    let mut harness = open_editor_in_keysounds_at(&scratch, Some(egui::vec2(2400.0, 900.0)));
 
     // Switch to Drums mode first: Drum instrument well ("Lane samples ▾") appears.
     harness.get_by_label("Drums").click();

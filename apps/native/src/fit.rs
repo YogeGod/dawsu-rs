@@ -36,8 +36,9 @@ pub fn level(ctx: &egui::Context, id: egui::Id, key: u64, levels: usize, avail: 
     })
 }
 
-/// Records the width the row `id` needed at `level`; asks for one more frame when the row did not
-/// fit, so the next level is drawn at once.
+/// Records the width the row `id` needed at `level`. When the row did not fit, the pass is drawn
+/// again at the next level (a discarded pass is never shown; past egui's pass limit, the next
+/// frame does it).
 pub fn record(ctx: &egui::Context, id: egui::Id, level: usize, need: f32, avail: f32) {
     let more = ctx.data_mut(|d| {
         let state = d.get_temp_mut_or_default::<Needs>(id);
@@ -45,6 +46,7 @@ pub fn record(ctx: &egui::Context, id: egui::Id, level: usize, need: f32, avail:
         need > avail + 0.5 && level + 1 < state.needs.len()
     });
     if more {
+        ctx.request_discard("a toolbar row collapses one more step");
         ctx.request_repaint();
     }
 }

@@ -2,9 +2,11 @@
 //! - **Pinned Left** (outside horizontal scroll): `Modes` well (`Hitsounds | Drums | Keysounds`).
 //! - **Center** (horizontal `ScrollArea`): conditional Drum VST3 slot -> `Event Color` swatch ->
 //!   `Tools` -> `Vol` (always full, immediately after `Tools` per `M2`) -> `Audition` + `Object lines`
-//!   -> `Playhead` -> `Snap` (always full) + Grid `▾` -> conditional Keysounds `Ghosts` + `Typing` well.
+//!   -> `Playhead` -> `Snap` + Grid `▾` -> conditional Keysounds `Ghosts` + `Typing` well.
 //! - **Pinned Right** (outside horizontal scroll): `Compact toolbar` (`30×30`) + `4 px` gap +
 //!   3-zone switches well (`Left Inspector`, `Volume and Mixer`, `Right Zone`).
+//! - **Narrow window** ([`RibbonFit`], R-TOOLBAR-COLLAPSE): labels become icons, then the snap
+//!   slider gets shorter, then the least-used groups move to a `…` menu at the end of Center.
 
 use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools, workspace_preset};
 use dawsu_application::{
@@ -195,8 +197,9 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
                     ctx.app.set_workspace_preset(mode);
                 }
                 ui.add_space(RIGHT_INNER_GAP);
-                if compact_toggle_button(ui, compact).clicked() {
-                    ctx.app.set_compact_toolbar(!compact);
+                // The toggle shows and flips the preference, not the narrow-window fit.
+                if compact_toggle_button(ui, pref_compact).clicked() {
+                    ctx.app.set_compact_toolbar(!pref_compact);
                 }
                 ui.add_space(RIGHT_INNER_GAP);
                 if zone_switches_well(ui, ctx.app, ctx.mixer_active) {
@@ -220,7 +223,7 @@ fn ribbon_vis(ctx: &RibbonCtx<'_>, preset: dawsu_application::WorkspacePreset) -
 }
 
 /// The ribbon's narrow-window steps, `0` (as the preferences say) to the most collapsed.
-pub(crate) const FIT_LEVELS: usize = 5;
+pub(crate) const FIT_LEVELS: usize = 6;
 
 /// What one narrow-window step does: labels become icons with tooltips first, then the snap
 /// slider gets shorter, and last the least-used groups move to the `…` menu.
@@ -228,8 +231,8 @@ pub(crate) const FIT_LEVELS: usize = 5;
 pub(crate) struct RibbonFit {
     pub icons: bool,
     pub narrow_snap: bool,
-    /// `1`: Studio's extras (Event Color, Object lines, Playhead) go to `…`; `2`: also Default
-    /// hitsounding, Audition, Vol and the Keysounds Ghosts / Typing toggles.
+    /// `1`: the Playhead controls go to `…`; `2`: also Event Color and Object lines (with Playhead,
+    /// Studio's extras); `3`: also Default hitsounding, Audition, Vol and Keysounds Ghosts / Typing.
     pub overflow: u8,
 }
 
@@ -253,7 +256,7 @@ impl Overflow {
 
 impl RibbonFit {
     pub(crate) fn at(level: usize) -> Self {
-        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(2) as u8 }
+        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(3) as u8 }
     }
 
     /// The toolbar's visibility at this step and the groups moved to the `…` menu.
@@ -261,10 +264,13 @@ impl RibbonFit {
         let mut shown = workspace_preset::RibbonVisibility { narrow_snap: self.narrow_snap, ..vis };
         let mut more = Overflow::default();
         if self.overflow >= 1 {
-            (more.event_color, more.object_lines, more.playhead) = (vis.event_color, vis.object_lines, vis.playhead);
-            (shown.event_color, shown.object_lines, shown.playhead) = (false, false, false);
+            (more.playhead, shown.playhead) = (vis.playhead, false);
         }
         if self.overflow >= 2 {
+            (more.event_color, more.object_lines) = (vis.event_color, vis.object_lines);
+            (shown.event_color, shown.object_lines) = (false, false);
+        }
+        if self.overflow >= 3 {
             more.default_mode = !vis.keysound_instrument;
             more.keysound_toggles = vis.keysound_instrument;
             (more.audition, more.insert_volume) = (vis.audition, vis.insert_volume && !vis.keysound_instrument);

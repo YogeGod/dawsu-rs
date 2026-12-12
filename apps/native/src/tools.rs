@@ -165,7 +165,10 @@ pub fn show_compact(
                 });
             });
         }
-        if !keys && vis.insert_volume && let Some(s) = scene {
+        if !keys
+            && vis.insert_volume
+            && let Some(s) = scene
+        {
             ui.add_space(if compact { 4.0 } else { 6.0 });
             insert_volume_well(ui, app, s.insert_volume, s.insert_volume_match, compact);
         }

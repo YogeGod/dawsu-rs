@@ -1150,7 +1150,14 @@ impl Native {
                                 top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), bar_rect.width());
                                 if transport_slot.width() > 40.0 {
                                     top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
-                                        transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
+                                        transport::show(
+                                            ui,
+                                            &mut self.app,
+                                            &mut self.transport,
+                                            selection_time.as_deref(),
+                                            self.playback_start,
+                                            header_level.saturating_sub(3),
+                                        );
                                     });
                                 }
                             });

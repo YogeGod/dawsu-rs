@@ -138,7 +138,7 @@ pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
 /// The snap slider's full width.
 pub const SLIDER_WIDTH: f32 = 174.0;
 /// The snap slider's width when the ribbon is narrow: the same eight stops, closer together.
-pub const NARROW_SLIDER_WIDTH: f32 = 98.0;
+pub const NARROW_SLIDER_WIDTH: f32 = 70.0;
 
 pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group, width: f32) -> Option<u32> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());

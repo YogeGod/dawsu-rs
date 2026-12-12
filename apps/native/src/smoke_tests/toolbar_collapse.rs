@@ -12,14 +12,20 @@ use egui_kittest::kittest::{NodeT, Queryable, by};
 /// The top bar's height; the ribbon follows it.
 const HEADER_H: f32 = 52.0;
 
-/// Every button and slider in the top bar and the ribbon, with its label and rect.
+/// Every button and slider in the top bar and the ribbon, with its label and rect, and the whole
+/// transport (its BPM, TIME and SELECTION readouts are labels, not buttons).
 fn toolbar_controls(harness: &egui_kittest::Harness<'_, crate::Native>) -> Vec<(String, egui::Rect)> {
-    [egui::accesskit::Role::Button, egui::accesskit::Role::Slider]
+    let mut controls: Vec<(String, egui::Rect)> = [egui::accesskit::Role::Button, egui::accesskit::Role::Slider]
         .into_iter()
         .flat_map(|role| harness.query_all(by().role(role)).collect::<Vec<_>>())
         .filter(|n| n.rect().center().y < HEADER_H + crate::ribbon::RIBBON_HEIGHT)
         .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
-        .collect()
+        .collect();
+    let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
+    // The transport's own buttons lie inside it; compare the whole transport with the others.
+    controls.retain(|(_, r)| !transport.contains_rect(*r));
+    controls.push(("transport".into(), transport));
+    controls
 }
 
 fn assert_fits(width: f32, what: &str, controls: &[(String, egui::Rect)]) {
@@ -77,5 +83,5 @@ fn labels_collapse_before_anything_moves_to_the_menu() {
         assert!(fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap), "level {level}: each step only collapses more");
         last = fit;
     }
-    assert_eq!(last.overflow, 2, "the last level moves the most groups");
+    assert_eq!(last.overflow, 3, "the last level moves the most groups");
 }
