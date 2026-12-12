@@ -189,6 +189,8 @@ pub enum SortColumn {
     /// The top folder under the library (P2-02 S4), then the name.
     Folder,
     Length,
+    /// The file's modified time, then the name.
+    Date,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -219,6 +221,12 @@ pub struct MediaQuery {
     pub similar_to: Option<String>,
     pub sort_column: SortColumn,
     pub sort_direction: SortDirection,
+    /// The browser's folder: only samples under this library-relative folder (`/` separators).
+    /// `None` or empty is the whole place. Navigation, not a filter: `active_filter_count` and
+    /// `reset_filters` leave it alone.
+    pub folder: Option<String>,
+    /// With `folder` set: only the folder's own files, not its subfolders' files.
+    pub folder_only: bool,
 }
 
 impl MediaQuery {
@@ -302,7 +310,13 @@ pub fn matching_media_entries<'a>(entries: &'a [MediaSampleEntry], query: &Media
     let search = query.search.trim();
     let match_rel_path = search.contains('/') || search.contains('\\');
     let normalized_search = if match_rel_path { search.replace('\\', "/") } else { search.to_string() };
+    let folder = query.folder.as_deref().map(|f| f.trim_matches(['/', '\\']).replace('\\', "/")).filter(|f| !f.is_empty());
     entries.iter().enumerate().filter_map(move |(idx, entry)| {
+        if let Some(folder) = folder.as_deref()
+            && !in_folder(&entry.rel_path, folder, query.folder_only)
+        {
+            return None;
+        }
         if !query.sample_rate.matches(entry.sample_rate)
             || !query.bit_depth.matches(entry.bit_depth, entry.codec)
             || !query.channels.matches(entry.channels)
@@ -333,6 +347,19 @@ pub fn matching_media_entries<'a>(entries: &'a [MediaSampleEntry], query: &Media
     })
 }
 
+/// Whether `rel_path` is inside `folder` (no leading or trailing `/`): directly when `only`, else
+/// at any depth. ASCII case is ignored, as Windows folder names are.
+pub fn in_folder(rel_path: &str, folder: &str, only: bool) -> bool {
+    let rel = rel_path.replace('\\', "/");
+    let Some(head) = rel.get(..folder.len()) else {
+        return false;
+    };
+    if !head.eq_ignore_ascii_case(folder) || rel.as_bytes().get(folder.len()) != Some(&b'/') {
+        return false;
+    }
+    !only || !rel[folder.len() + 1..].contains('/')
+}
+
 /// Compares two entries using the selected metadata column and direction.
 pub fn compare_media_entries(query: &MediaQuery, a: &MediaSampleEntry, b: &MediaSampleEntry) -> Ordering {
     let order = match query.sort_column {
@@ -341,6 +368,7 @@ pub fn compare_media_entries(query: &MediaQuery, a: &MediaSampleEntry, b: &Media
         SortColumn::Folder => compare_names(top_folder(&a.rel_path), top_folder(&b.rel_path))
             .then_with(|| compare_names(&a.file_name, &b.file_name))
             .then_with(|| a.rel_path.cmp(&b.rel_path)),
+        SortColumn::Date => a.mtime_ms.cmp(&b.mtime_ms).then_with(|| compare_names(&a.file_name, &b.file_name)),
     };
     match query.sort_direction {
         SortDirection::Asc => order,
@@ -399,6 +427,49 @@ mod tests {
         entries.sort_by(|a, b| compare_media_entries(&query, a, b));
         let order: Vec<&str> = entries.iter().map(|e| e.rel_path.as_str()).collect();
         assert_eq!(order, ["root.wav", "A-pack/sub/b.wav", "A-pack/z.wav", "b-pack/a.wav"]);
+    }
+
+    fn dated(rel: &str, mtime_ms: i128) -> MediaSampleEntry {
+        MediaSampleEntry {
+            rel_path: rel.into(),
+            file_name: rel.rsplit('/').next().unwrap().into(),
+            size_bytes: 0,
+            mtime_ms,
+            duration_ms: 0.0,
+            sample_rate: 44_100,
+            bit_depth: None,
+            channels: 1,
+            codec: crate::AudioCodec::Wav,
+        }
+    }
+
+    #[test]
+    fn date_sort_orders_by_modified_time_both_ways_then_name() {
+        let entries = [dated("c.wav", 30), dated("b.wav", 10), dated("a.wav", 30)];
+        let mut q = MediaQuery { sort_column: SortColumn::Date, ..MediaQuery::default() };
+        let mut sorted = entries.clone();
+        sorted.sort_by(|a, b| compare_media_entries(&q, a, b));
+        assert_eq!(sorted.iter().map(|e| e.file_name.as_str()).collect::<Vec<_>>(), ["b.wav", "a.wav", "c.wav"]);
+        q.sort_direction = SortDirection::Desc;
+        sorted.sort_by(|a, b| compare_media_entries(&q, a, b));
+        assert_eq!(sorted.iter().map(|e| e.file_name.as_str()).collect::<Vec<_>>(), ["c.wav", "a.wav", "b.wav"]);
+    }
+
+    #[test]
+    fn folder_scope_keeps_the_folder_with_or_without_subfolders() {
+        let entries = [dated("Kit/kick.wav", 0), dated("Kit/Sub/snare.wav", 0), dated("Kitchen/pan.wav", 0), dated("root.wav", 0), dated("kit/hat.wav", 0)];
+        let names = |q: &MediaQuery| matching_media_entries(&entries, q, 0).map(|(_, e)| e.rel_path.clone()).collect::<Vec<_>>();
+        let mut q = MediaQuery { folder: Some("Kit".into()), ..MediaQuery::default() };
+        assert_eq!(names(&q), ["Kit/kick.wav", "Kit/Sub/snare.wav", "kit/hat.wav"], "a prefix of another folder name is not inside it");
+        q.folder_only = true;
+        assert_eq!(names(&q), ["Kit/kick.wav", "kit/hat.wav"]);
+        q.folder = Some("/Kit/Sub/".into());
+        assert_eq!(names(&q), ["Kit/Sub/snare.wav"], "slashes around the folder are ignored");
+        q.folder = Some(String::new());
+        assert_eq!(names(&q).len(), 5, "an empty folder is the whole place");
+        assert_eq!(q.active_filter_count(), 0, "the folder is navigation, not a filter");
+        assert!(in_folder("Ü-Pack\\ä.wav", "Ü-Pack", true), "backslashes and non-ASCII names");
+        assert!(!in_folder("Ü", "Ü-Pack", false), "a shorter path never panics");
     }
 
     #[test]
