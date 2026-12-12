@@ -185,7 +185,11 @@ impl PackPreset {
                 return Err(format!("{who}: {} has two samples", s.slot));
             }
             if let Some(f) = s.file.as_deref() {
-                if f.trim().is_empty() || f.contains(['\\', ':']) || f.starts_with('/') || f.split('/').any(|part| part.is_empty() || part == "..") {
+                if f.trim().is_empty()
+                    || f.contains(['\\', ':'])
+                    || f.starts_with('/')
+                    || f.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+                {
                     return Err(format!("{who}: the file for {} needs a plain name inside the pack", s.slot));
                 }
                 // `find_files` lists the pack folder and one level of subfolders, no deeper.
