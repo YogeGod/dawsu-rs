@@ -57,6 +57,23 @@ fn sound_info(sound: &str) -> Option<(&'static str, LaneIcon)> {
     })
 }
 
+/// An addition (whistle, finish, clap) plays on top of the hit's normal sound; the header tags it
+/// so it reads apart from the hitnormal lanes at a glance (owner, 2026-12-12).
+pub fn is_addition(icon: LaneIcon) -> bool {
+    matches!(icon, LaneIcon::Whistle | LaneIcon::Finish | LaneIcon::Clap)
+}
+
+/// Width of the "ADD" tag that [`paint_addition_tag`] draws, gap included.
+pub const ADDITION_TAG_W: f32 = 34.0;
+
+/// Paints the "ADD" tag with its left edge at `left`, centred on `mid`.
+pub fn paint_addition_tag(painter: &eframe::egui::Painter, left: f32, mid: f32, ink: eframe::egui::Color32) {
+    use eframe::egui::{Align2, Pos2, Rect, vec2};
+    let tag = Rect::from_min_size(Pos2::new(left + 4.0, mid - 7.5), vec2(ADDITION_TAG_W - 6.0, 15.0));
+    painter.rect_filled(tag, 4.0, ink.gamma_multiply(0.18));
+    painter.text(tag.center(), Align2::CENTER_CENTER, "ADD", crate::theme::semibold(9.5), ink);
+}
+
 /// `laneHeaderModel` caption: the resolved sample filename shown under the lane title when not in
 /// Drums view, non-empty, and distinct from the displayed title (`name`).
 pub fn lane_caption(sample: Option<&str>, title: &str, drum: bool) -> Option<String> {
@@ -286,6 +303,16 @@ mod tests {
 
     /// Recorded from the original: `laneSound` in ui/src/editor/lanes.js, run with Node on
     /// scene-shaped lanes (2026-11-29): ((name, group, index, family), (header name, tag, icon)).
+    #[test]
+    fn whistle_finish_and_clap_are_additions_and_normal_is_not() {
+        for icon in [LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap] {
+            assert!(is_addition(icon), "{icon:?}");
+        }
+        for icon in [LaneIcon::Normal, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File] {
+            assert!(!is_addition(icon), "{icon:?}");
+        }
+    }
+
     #[test]
     fn lane_sound_matches_the_js() {
         for ((name, group, index, family), (want_name, want_set, want_icon)) in CASES {
