@@ -56,6 +56,8 @@ mod test_helper_ideas;
 mod test_helper_pick;
 #[cfg(feature = "test-helper")]
 mod test_helper_record;
+#[cfg(feature = "test-helper")]
+mod test_helper_shots;
 mod timeline_inspector_edit;
 mod toolbar_collapse;
 mod track_event_colors;
