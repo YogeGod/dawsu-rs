@@ -103,7 +103,7 @@ pub fn show_compact(
     vis: crate::workspace_preset::RibbonVisibility,
 ) -> bool {
     let mut lanes_changed = false;
-    let gap = if compact { 1.5 } else { 6.0 };
+    let gap = crate::theme::GROUP_GAP;
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         if keys {
             crate::toolbar_groups::group(ui, "keysound-tools", "Tools", compact, gap, |ui, compact| {
@@ -171,7 +171,7 @@ pub fn show_compact(
             });
         }
         if !keys && let Some(s) = scene {
-            ui.add_space(if compact { 4.0 } else { 6.0 });
+            ui.add_space(gap);
             crate::toolbar_groups::group(ui, "vol", "Vol", compact, gap, |ui, compact| {
                 insert_volume_well(ui, app, s.insert_volume, s.insert_volume_match, compact)
             });
@@ -233,8 +233,11 @@ pub fn show_compact(
                 {
                     objects = !objects;
                 }
-                ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
-                ui.add_enabled_ui(!objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
+                // The 1/4 readout repeats the slider: in a narrow toolbar it is the slider's tooltip.
+                if !vis.narrow_snap {
+                    ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
+                    ui.add_enabled_ui(!objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
+                }
                 ui.add_space(if compact { if keys { 0.0 } else { 1.0 } } else { 3.0 });
                 picked
             })

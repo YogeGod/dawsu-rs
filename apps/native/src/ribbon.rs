@@ -26,9 +26,9 @@ pub const RIBBON_HEIGHT: f32 = 43.0;
 const COMPACT_BTN_SIZE: Vec2 = vec2(30.0, 30.0);
 const ZONE_BTN_SIZE: Vec2 = vec2(28.0, 26.0);
 const RIGHT_INNER_GAP: f32 = 4.0;
-/// Exact width of the pinned right group: `30×30` Compact button + `4 px` gap + `32 px` Zone well
-/// (`3 px` margins + 3 × `28 px` toggles + 2 × `2 px` gaps = `94 px`) = `128 px`.
-pub const RIGHT_GROUP_WIDTH: f32 = COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP + (6.0 + 3.0 * ZONE_BTN_SIZE.x + 2.0 * 2.0);
+/// Exact width of the pinned right group: `30×30` Compact button + `4 px` gap + the Zone well
+/// (`3 px` margins + 3 × `28 px` toggles + 2 control gaps).
+pub const RIGHT_GROUP_WIDTH: f32 = COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP + (6.0 + 3.0 * ZONE_BTN_SIZE.x + 2.0 * theme::CONTROL_GAP);
 
 /// Actions the workspace ribbon asks `Native` to perform after rendering.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +114,7 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
     let compact_pinned = fit.overflow < 5;
     let right_w = RIGHT_GROUP_WIDTH - if compact_pinned { 0.0 } else { COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP };
     let compact = pref_compact || fit.icons;
-    let gap = if compact { 1.5 } else { 6.0 };
+    let gap = theme::GROUP_GAP;
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
 
     let mut ask = RibbonAsk::default();

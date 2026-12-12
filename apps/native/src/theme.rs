@@ -180,6 +180,17 @@ pub const RADIUS_SMALL: u8 = 3;
 pub const RADIUS_PANEL: u8 = 4;
 /// The corner radius of thin data marks: meter bars, ticks, notes, slider tracks and accent bars.
 pub const RADIUS_MARK: u8 = 2;
+/// The spacing scale (owner, 2026-12-13: "way too crowded"): gaps are 4, 8, 12 or 16 px.
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_S: f32 = 8.0;
+pub const SPACE_M: f32 = 12.0;
+pub const SPACE_L: f32 = 16.0;
+/// The room between toolbar groups, at every toolbar width.
+pub const GROUP_GAP: f32 = SPACE_S;
+/// The room between controls inside one toolbar group (at least 6 px, owner).
+pub const CONTROL_GAP: f32 = 6.0;
+/// A panel's inner padding.
+pub const PANEL_PAD: i8 = 12;
 /// The radius that rounds `rect` fully (half its shorter side): stadium shapes that are round on
 /// purpose, such as slider bodies and their selection outline, and progress bars.
 pub fn radius_round(rect: egui::Rect) -> f32 {
@@ -294,8 +305,16 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
     visuals.widgets.inactive.bg_stroke = Stroke::new(1., p.major);
     visuals.widgets.open.bg_stroke = Stroke::new(1., p.accent);
     visuals.widgets.active.bg_stroke = Stroke::new(1., p.focus);
-    visuals.widgets.hovered.expansion = 0.;
-    visuals.widgets.active.expansion = 0.;
+    // No widget grows in any state (owner, 2026-12-13): a lit or pressed control keeps its rect.
+    for w in [
+        &mut visuals.widgets.noninteractive,
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        w.expansion = 0.;
+    }
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.secondary);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus_text());
     visuals

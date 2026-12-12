@@ -392,26 +392,23 @@ fn fresh_open_and_resize_give_the_same_toolbar() {
     }
 }
 
-/// At 760 px on the Drums tab the Compact toolbar button is in the toolbar's `…` menu (with the
-/// `Focus | Studio` switch in the top bar, 800 px keeps it in the row): a click there flips the
-/// preference, the toolbar still fits, and a second click flips it back.
+/// At 800 px on the Drums tab the Compact toolbar button is in the toolbar's `…` menu: a click there
+/// flips the preference, the toolbar still fits, and a second click flips it back.
 #[test]
-fn compact_toolbar_in_the_menu_flips_the_preference_at_760() {
-    let scratch = Scratch::new("kittest-toolbar-collapse-compact-760");
-    let mut harness = open_at(&scratch, egui::vec2(760.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "760 Drums: Compact toolbar left the row");
+fn compact_toolbar_in_the_menu_flips_the_preference_at_800() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-compact-800");
+    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "800 Drums: Compact toolbar left the row");
     let before = harness.state().app.preferences().compact_toolbar;
     for want in [!before, before] {
         harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
         harness.run_steps(3);
         harness.get_by_label("Compact toolbar").click();
         harness.run_steps(10);
-        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "760 Drums: Compact toolbar in the … menu flips the preference");
+        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "800 Drums: Compact toolbar in the … menu flips the preference");
         harness.key_press(egui::Key::Escape);
         harness.run_steps(6);
-        // Below 800 px (the narrowest width the fit sweeps check the top bar at) only the toolbar row is checked.
-        let row: Vec<_> = toolbar_controls(&harness).into_iter().filter(|(_, r)| r.center().y > HEADER_H).collect();
-        assert_fits(760.0, "760 Drums compact toggled from the menu", &row);
+        assert_fits(800.0, "800 Drums compact toggled from the menu", &toolbar_controls(&harness));
     }
 }
 
