@@ -108,13 +108,18 @@ fn a_pack_one_level_down_never_credits_its_unmatched_siblings() {
 
 #[test]
 fn a_parent_match_credits_only_the_files_the_preset_names() {
-    // The pack's files sit one level down in `hits/`; an extra file there is not the preset's.
-    let mut entries: Vec<MediaSampleEntry> = PRACTICE.iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/hits/{n}"))).collect();
-    entries.insert(0, entry("Drum-Hitnormal Practice 1/hits/zz_my_extra_kick.wav"));
+    // The pack's files are split over two subfolders (neither alone is 60 %), so only the parent
+    // matches. An extra file in a subfolder is not the preset's.
+    let mut entries: Vec<MediaSampleEntry> = Vec::new();
+    entries.push(entry("Drum-Hitnormal Practice 1/b/zz_my_extra_kick.wav"));
+    entries.extend(PRACTICE[..7].iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/a/{n}"))));
+    entries.extend(PRACTICE[7..].iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/b/{n}"))));
     let f = build_facets(&entries, "Hitsounds");
-    let (_, named) = facets_of(&f, &entries, "Drum-Hitnormal Practice 1/hits/Kick.wav");
+    let (_, named) = facets_of(&f, &entries, "Drum-Hitnormal Practice 1/a/Kick.wav");
     assert!(named.credit.is_some(), "{named:?}");
-    let (extra, epack) = facets_of(&f, &entries, "Drum-Hitnormal Practice 1/hits/zz_my_extra_kick.wav");
+    let (_, named_b) = facets_of(&f, &entries, "Drum-Hitnormal Practice 1/b/Ride.wav");
+    assert!(named_b.credit.is_some(), "{named_b:?}");
+    let (extra, epack) = facets_of(&f, &entries, "Drum-Hitnormal Practice 1/b/zz_my_extra_kick.wav");
     assert!(epack.credit.is_none(), "an unnamed file gets no credits: {epack:?}");
     assert_eq!(extra.role_source, RoleSource::FileName);
 }

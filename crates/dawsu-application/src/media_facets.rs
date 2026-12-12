@@ -240,20 +240,47 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
         }
     }
 
+    // A parent counts its children's files, so it matches whatever a child matched. The child is
+    // the pack: drop the parent's copy, or the parent would lend its credits to unmatched siblings.
+    let child_hits: Vec<(&str, Option<usize>)> = folder_preset
+        .iter()
+        .filter(|(f, _)| !f.is_empty())
+        .map(|(f, &pi)| (parent(f), Some(pi)))
+        .chain(folder_maybe.keys().filter(|f| !f.is_empty()).map(|f| (parent(f), None)))
+        .collect();
+    for (up, pi) in child_hits {
+        match pi {
+            Some(pi) if folder_preset.get(up) == Some(&pi) => {
+                folder_preset.remove(up);
+            }
+            _ => {
+                folder_maybe.remove(up);
+            }
+        }
+    }
+    let named = |pi: usize, e: &MediaSampleEntry| matchers[pi].by_name.contains_key(stem(&e.file_name.to_lowercase()));
+
     let mut packs: Vec<PackInfo> = Vec::new();
-    let mut pack_of_folder: HashMap<String, usize> = HashMap::new();
+    // Keyed by folder and kind (plain, maybe, preset): an unnamed file whose top folder is a
+    // matched folder gets its own pack without credits.
+    let mut pack_of_folder: HashMap<(String, Option<Option<usize>>), usize> = HashMap::new();
     let mut samples = Vec::with_capacity(entries.len());
     for e in entries {
         // The nearest folder above the file that matched a preset (or may be one), else the top
-        // folder.
-        let mut dir = parent(&e.rel_path);
+        // folder. A folder above the file's own folder counts only for files the preset names.
+        let own = parent(&e.rel_path);
+        let mut dir = own;
         let mut matched = None;
         loop {
-            if let Some(&pi) = folder_preset.get(dir) {
+            if let Some(&pi) = folder_preset.get(dir)
+                && (dir == own || named(pi, e))
+            {
                 matched = Some((dir, Some(pi)));
                 break;
             }
-            if folder_maybe.contains_key(dir) {
+            if let Some(maybe) = folder_maybe.get(dir)
+                && (dir == own || maybe.iter().any(|&pi| named(pi, e)))
+            {
                 matched = Some((dir, None));
                 break;
             }
@@ -262,11 +289,11 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
             }
             dir = parent(dir);
         }
-        let (folder, preset) = match matched {
-            Some((dir, pi)) => (dir.to_string(), pi.map(|pi| &matchers[pi])),
-            None => (crate::media_pool_query::top_folder(&e.rel_path).to_string(), None),
+        let (folder, preset, kind) = match matched {
+            Some((dir, pi)) => (dir.to_string(), pi.map(|pi| &matchers[pi]), Some(pi)),
+            None => (crate::media_pool_query::top_folder(&e.rel_path).to_string(), None, None),
         };
-        let pack = *pack_of_folder.entry(folder.clone()).or_insert_with(|| {
+        let pack = *pack_of_folder.entry((folder.clone(), kind)).or_insert_with(|| {
             let name = match preset {
                 Some(m) => m.preset.name.clone(),
                 None if folder.is_empty() && root_name.is_empty() => "(root)".to_string(),
@@ -279,7 +306,7 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
                 source: m.preset.source.clone(),
                 license: m.preset.license.clone(),
             });
-            let maybe = if preset.is_none() {
+            let maybe = if kind == Some(None) {
                 folder_maybe.get(folder.as_str()).map(|v| v.iter().map(|&pi| matchers[pi].preset.name.clone()).collect()).unwrap_or_default()
             } else {
                 Vec::new()
