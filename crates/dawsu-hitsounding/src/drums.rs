@@ -10,7 +10,7 @@ pub use crate::drums_cradle::{
     parse_cradle_state_bytes,
 };
 pub use crate::drums_io::{base64_decode, base64_encode, read_dawsudrum, read_drm, write_dawsudrum};
-pub use crate::drums_kind::{DrumKind, carry_row_colors};
+pub use crate::drums_kind::{DrumKind, carry_row_colors, instrument_key};
 pub use crate::drums_kits::{
     DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, default_osu_lanes, drum_family, general_midi_kit, ggd_invasion, ggd_kit,
     ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,

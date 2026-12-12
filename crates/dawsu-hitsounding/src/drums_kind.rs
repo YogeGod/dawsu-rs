@@ -3,7 +3,7 @@
 //! on when the drum map changes. A row's kind defaults from its name, with the same word rules
 //! as [`crate::drums::drum_family`], one step finer.
 
-use crate::drums::DrumMap;
+use crate::drums::{DrumMap, DrumRow};
 
 /// The instrument a drum row plays. Stored in a `.dawsudrum` file as [`DrumKind::as_str`] only
 /// when it differs from the kind its name gives ([`DrumKind::from_name`]).
@@ -136,12 +136,33 @@ impl DrumKind {
 /// The drum map changed (another preset, a rebuild): each row of `new` without its own color
 /// takes the color of the `old` row that plays the same instrument, the same kind and the same
 /// name (case and outer spaces ignored). A row that has its own color keeps it.
+///
+/// The row with the same row id comes first (two rows with one name keep their own colors); it
+/// counts only for the same instrument, as row ids can repeat by position between drum maps.
 pub fn carry_row_colors(old: &DrumMap, new: &mut DrumMap) {
-    let key = |kind: DrumKind, name: &str| (kind, name.trim().to_lowercase());
-    for row in new.rows.iter_mut().filter(|r| r.color.is_none()) {
-        let wanted = key(row.kind, &row.name);
-        if let Some(color) = old.rows.iter().find(|o| o.color.is_some() && key(o.kind, &o.name) == wanted).and_then(|o| o.color.clone()) {
-            row.color = Some(color);
+    let by_id = |row: &DrumRow| old.rows.iter().find(|o| o.id == row.id && instrument_key(o) == instrument_key(row));
+    let claimed: Vec<&str> = new.rows.iter().filter_map(|r| by_id(r).map(|o| o.id.as_str())).collect();
+    let colors: Vec<Option<String>> = new
+        .rows
+        .iter()
+        .map(|row| match by_id(row) {
+            Some(same) => same.color.clone(),
+            None => old
+                .rows
+                .iter()
+                .find(|o| o.color.is_some() && !claimed.contains(&o.id.as_str()) && instrument_key(o) == instrument_key(row))
+                .and_then(|o| o.color.clone()),
+        })
+        .collect();
+    for (row, color) in new.rows.iter_mut().zip(colors) {
+        if row.color.is_none() {
+            row.color = color;
         }
     }
+}
+
+/// What a row's color follows between drum maps: its kind and its name (case and outer spaces
+/// ignored).
+pub fn instrument_key(row: &DrumRow) -> (DrumKind, String) {
+    (row.kind, row.name.trim().to_lowercase())
 }

@@ -1166,3 +1166,19 @@ fn a_new_drum_map_keeps_each_instruments_color() {
     assert_eq!(new.rows[2].color, None, "same name, other kind: another instrument");
     assert_eq!(new.rows[3].color, None, "no such instrument before: the standard color");
 }
+
+#[test]
+fn two_rows_with_one_name_keep_their_own_colors() {
+    let mut old = map(vec![row(1, "Tom", None, Some(45)), row(2, "Tom", None, Some(47)), row(3, "Kick", None, Some(36))]);
+    old.rows[1].color = Some("#222222".into());
+    old.rows[2].color = Some("#333333".into());
+    // The same map again (same row ids, fresh rows): each row takes its own row's color.
+    let mut reloaded = map(vec![row(1, "Tom", None, Some(45)), row(2, "Tom", None, Some(47)), row(3, "Kick", None, Some(36))]);
+    carry_row_colors(&old, &mut reloaded);
+    assert_eq!(reloaded.rows[0].color, None, "the uncolored Tom stays uncolored");
+    assert_eq!(reloaded.rows[1].color.as_deref(), Some("#222222"), "the colored Tom keeps its color");
+    // A row id another map used for another instrument (ids by position) is not the same instrument.
+    let mut other = map(vec![row(3, "Snare", None, Some(38))]);
+    carry_row_colors(&old, &mut other);
+    assert_eq!(other.rows[0].color, None, "same row id, other instrument: no color");
+}

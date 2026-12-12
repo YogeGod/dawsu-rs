@@ -117,6 +117,28 @@ fn an_instrument_keeps_its_color_when_another_drum_map_is_chosen() {
 }
 
 #[test]
+fn a_color_comes_back_after_a_drum_map_without_that_instrument() {
+    let (_scratch, map, mut app, mut drums) = open_fixture("drum-colors-a-b-a");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: FULL_KIT.into() }).unwrap();
+    let floor_tom = row_index(&app, &drums, "Floor Tom");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index: floor_tom, color: Some("#333333".into()) }).unwrap();
+
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: "Kick and snare on claps".into() }).unwrap();
+    assert!(colors(&app, &drums).iter().all(|(n, ..)| n != "Floor Tom"), "the other drum map has no floor tom");
+
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: FULL_KIT.into() }).unwrap();
+    assert_eq!(own_color(&app, &drums, "Floor Tom").as_deref(), Some("#333333"), "the floor tom's color comes back");
+
+    // A cleared color stays cleared on the next switch.
+    let floor_tom = row_index(&app, &drums, "Floor Tom");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index: floor_tom, color: None }).unwrap();
+    assert_eq!(own_color(&app, &drums, "Floor Tom"), None, "clearing is not undone by the remembered color");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: "Kick and snare on claps".into() }).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: FULL_KIT.into() }).unwrap();
+    assert_eq!(own_color(&app, &drums, "Floor Tom"), None, "a cleared color does not come back");
+}
+
+#[test]
 fn a_color_in_a_user_drum_map_is_saved_in_its_library_file() {
     let (scratch, map, mut app, mut drums) = open_fixture("drum-colors-library");
     drums.ensure_initialized(&mut app, &map).unwrap();

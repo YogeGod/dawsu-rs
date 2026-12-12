@@ -315,7 +315,8 @@ impl DrumView {
         let mut preset = DrumMap { id: map_id, name: final_name, rows, audio: Vec::new() };
         preset.validate().map_err(|e| e.to_string())?;
         if let Some(before) = self.map_before(app) {
-            carry_row_colors(&before, &mut preset);
+            let old = self.remember_colors(expected_map, &before);
+            carry_row_colors(&old, &mut preset);
         }
 
         let should_create_lanes = create_virtual_lanes

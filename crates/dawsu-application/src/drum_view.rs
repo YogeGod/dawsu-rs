@@ -80,6 +80,7 @@ pub struct DrumView {
     auto_detect: bool,
     hide_unassigned: bool,
     revision: u64,
+    color_memory: colors::ColorMemory,
 }
 
 impl Default for DrumView {
@@ -96,6 +97,7 @@ impl Default for DrumView {
             auto_detect: true,
             hide_unassigned: false,
             revision: 0,
+            color_memory: Default::default(),
         }
     }
 }
@@ -115,6 +117,7 @@ impl DrumView {
             auto_detect: true,
             hide_unassigned: true,
             revision: 0,
+            color_memory: HashMap::new(),
         }
     }
 
