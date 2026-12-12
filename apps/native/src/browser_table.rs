@@ -39,6 +39,8 @@ pub struct DragContext<'a> {
 pub struct RowData<'a> {
     pub facets: &'a FacetIndex,
     pub tags: &'a HashMap<String, FileTags>,
+    /// Each row's role, as the query filtered it (by entry index).
+    pub roles: &'a HashMap<usize, Role>,
     pub thumbs: Option<(&'a ThumbCache, &'a Path)>,
 }
 
@@ -406,7 +408,11 @@ fn sample_table_row(
     }
 
     let facets = data.facets.samples.get(row.entry_index);
-    let role = if facets.is_some() { sample_role(data.facets, row.entry_index, entry, None) } else { Role::Other };
+    let role = match data.roles.get(&row.entry_index) {
+        Some(&role) => role,
+        None if facets.is_some() => sample_role(data.facets, row.entry_index, entry, None),
+        None => Role::Other,
+    };
     let tint = role_color(role);
     let file_tags = data.tags.get(&entry.rel_path);
     let mut x = rect.left() + 4.0;

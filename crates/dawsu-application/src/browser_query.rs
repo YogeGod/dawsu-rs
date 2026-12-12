@@ -93,6 +93,9 @@ pub struct FacetCounts {
 pub struct BrowserResult {
     pub rows: Vec<MediaQueryRow>,
     pub counts: FacetCounts,
+    /// The role each searched sample was filtered by, by entry index: the list, its colors and
+    /// the preview show this one, so they always agree with the Role filter.
+    pub roles: HashMap<usize, Role>,
     /// Rows the Media Pool search and filters let through, before the browser's own filters.
     pub base_matched: usize,
     pub total_indexed: usize,
@@ -130,11 +133,13 @@ pub fn query_browser(
     let no_tags = FileTags::default();
     let mut counts = FacetCounts { packs: vec![0; facets.packs.len()], ..FacetCounts::default() };
     let mut rows = Vec::with_capacity(base.rows.len());
+    let mut roles = HashMap::with_capacity(base.rows.len());
     let wanted_packs: Vec<bool> = facets.packs.iter().map(|p| filters.packs.contains(&p.folder)).collect();
     for row in &base.rows {
         let entry = &entries[row.entry_index];
         let Some(f) = facets.samples.get(row.entry_index) else { continue };
         let role = sample_role(facets, row.entry_index, entry, fingerprints);
+        roles.insert(row.entry_index, role);
         let file_tags = tags.get(&entry.rel_path).unwrap_or(&no_tags);
         let cell = f.slot.and_then(|s: Slot| matches!(s.sound, Sound::Hit(_)).then_some((s.set, s.sound)));
         let pass = [
@@ -184,7 +189,7 @@ pub fn query_browser(
             if media.sort_direction == SortDirection::Desc { o.reverse() } else { o }
         });
     }
-    BrowserResult { rows, counts, base_matched: base.total_matched, total_indexed: base.total_indexed }
+    BrowserResult { rows, counts, roles, base_matched: base.total_matched, total_indexed: base.total_indexed }
 }
 
 #[cfg(test)]

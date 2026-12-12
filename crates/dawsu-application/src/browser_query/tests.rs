@@ -118,3 +118,24 @@ fn eight_thousand_samples_query_and_count_inside_the_budget() {
     // Debug builds are about 5x slower than release; the browser runs this once per change.
     assert!(took.as_millis() < 250, "facets + query + counts over 8,000 samples took {took:?}");
 }
+
+#[test]
+fn the_result_names_each_row_by_the_role_the_filter_used() {
+    let entries = vec![entry("Lasse/one.wav", 200.0), entry("Lasse/kick_punchy.wav", 250.0)];
+    let facets = build_facets(&entries, "Hitsounds");
+    let fp = |rel: &str, tag: &str| dawsu_sample_analysis::sample_fingerprint::SampleFingerprint {
+        rel_path: rel.into(),
+        size: 1,
+        mtime_ms: 0,
+        tag: tag.into(),
+        duration_ms: 200.0,
+        vector: [0.0; dawsu_sample_analysis::sample_fingerprint::FINGERPRINT_DIM],
+    };
+    // The sound analysis hears a snare in "one.wav"; its file name says nothing.
+    let analysis = SampleFingerprintIndex::from_entries(vec![fp("Lasse/one.wav", "Snare"), fp("Lasse/kick_punchy.wav", "Kick")]);
+    let filters = BrowserFilters { roles: [Role::Snare].into(), ..BrowserFilters::default() };
+    let r = query_browser(&entries, &facets, &MediaQuery::default(), &filters, &HashMap::new(), Some(&analysis), 0);
+    assert_eq!(names(&entries, &r), ["one.wav"]);
+    assert_eq!(r.roles.get(&0), Some(&Role::Snare), "the row shows the role it was filtered by");
+    assert_eq!(r.roles.get(&1), Some(&Role::Kick), "a filtered-out row keeps its role too");
+}

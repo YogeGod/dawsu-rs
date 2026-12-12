@@ -357,7 +357,7 @@ pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
             viewport_h: &mut view.viewport_h,
             row_focused: focused,
             wide,
-            data: RowData { facets: &source.facets, tags: &cache.tags, thumbs: Some((&thumbs, root)) },
+            data: RowData { facets: &source.facets, tags: &cache.tags, roles: &cache.result.roles, thumbs: Some((&thumbs, root)) },
         },
     );
     if thumbs.busy() {
@@ -453,12 +453,14 @@ pub(crate) fn selected_details(state: &Browser) -> Option<SelectedDetails> {
     } else if !pack.maybe.is_empty() {
         pack_line.push_str(&format!(" — may be: {}", pack.maybe.join(", ")));
     }
+    // The role the list and the Role filter use (the sound analysis can overrule a file-name guess).
+    let role = state.query_cache.as_ref().and_then(|c| c.result.roles.get(&index).copied()).unwrap_or(facet.role);
     let role_note = match facet.role_source {
         RoleSource::PackListen => Some(format!("{}: role from the pack's guide, listen to check", facet.role.label())),
         RoleSource::FileName => None,
         RoleSource::Pack => None,
     };
-    Some(SelectedDetails { role: facet.role, pack_line, role_note, flac: entries[index].codec == AudioCodec::Flac })
+    Some(SelectedDetails { role, pack_line, role_note, flac: entries[index].codec == AudioCodec::Flac })
 }
 
 #[cfg(test)]
