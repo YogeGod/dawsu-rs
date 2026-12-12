@@ -63,15 +63,41 @@ fn place(h: &mut Harness<'_, crate::Native>, at: egui::Pos2) -> bool {
     after_press || after_release || next
 }
 
+/// Half-width of the painted hit diamond whose centre is closest to `near` (diamonds are batched
+/// into one mesh as `[top, right, bottom, left]` quads; text quads are axis-aligned and skipped).
+fn diamond_half_width(h: &Harness<'_, crate::Native>, near: egui::Pos2) -> Option<f32> {
+    fn walk(shape: &egui::Shape, near: egui::Pos2, best: &mut Option<(f32, f32)>) {
+        match shape {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, near, best)),
+            egui::Shape::Mesh(m) => {
+                for [t, r, b, l] in m.vertices.as_chunks::<4>().0.iter().map(|q| q.map(|v| v.pos)) {
+                    let diamond = t.x == b.x && r.y == l.y && t.y < r.y && r.x > t.x && l.x < t.x;
+                    let d = (egui::pos2(t.x, r.y) - near).length();
+                    if diamond && d < 12.0 && best.is_none_or(|(bd, _)| d < bd) {
+                        *best = Some((d, r.x - t.x));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut best = None;
+    h.output().shapes.iter().for_each(|cs| walk(&cs.shape, near, &mut best));
+    best.map(|(_, w)| w)
+}
+
 #[test]
 fn placing_a_hit_pops_briefly_then_stops_repainting() {
     let scratch = Scratch::new("redesign-hit-pop");
     let (mut h, at) = draw_ready(&scratch, false);
     assert!(!h.state().view.motion.is_active(), "nothing animates before the click");
     assert!(place(&mut h, at), "a placed hit pops");
+    let mid_pop = diamond_half_width(&h, at).expect("the placed diamond is painted mid-pop");
     // The harness steps at about 60 fps; the pop is 120 ms, so 12 steps outlast it.
     h.run_steps(12);
     assert!(!h.state().view.motion.is_active(), "the pop ends and no animation keeps the frame loop busy");
+    let settled = diamond_half_width(&h, at).expect("the placed diamond is painted");
+    assert!(mid_pop < settled - 0.5, "the diamond paints smaller mid-pop ({mid_pop} px) than settled ({settled} px)");
 }
 
 #[test]

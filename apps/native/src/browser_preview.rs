@@ -155,6 +155,65 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     .line_segment([egui::pos2(inner.left(), inner.center().y), egui::pos2(inner.right(), inner.center().y)], Stroke::new(1.0, p.border));
             }
 
+            // Edit, Select and Import, laid out right to left.
+            let right_group = |ui: &mut egui::Ui, action: &mut Option<PreviewAction>| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                let import_fill = if footer.can_import { p.accent } else { p.control };
+                let import_ink = if footer.can_import { p.accent_ink } else { p.disabled };
+                let import_label = if footer.selected_count > 1 { format!("+ Import ({})", footer.selected_count) } else { "+ Import".to_string() };
+                let mut import_btn = ui.add_enabled(
+                    footer.can_import,
+                    egui::Button::new(RichText::new(import_label).size(11.0).color(import_ink))
+                        .fill(import_fill)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(CornerRadius::same(4))
+                        .min_size(egui::vec2(58.0, 24.0)),
+                );
+                import_btn = if footer.selected_is_flac {
+                    import_btn.on_hover_text(FLAC_IMPORT_NOTICE)
+                } else {
+                    import_btn.on_hover_text(footer.import_tooltip).on_disabled_hover_text(footer.import_tooltip)
+                };
+                if import_btn.clicked() {
+                    *action = Some(PreviewAction::Import);
+                }
+
+                let select_ink = if footer.can_select { p.text } else { p.disabled };
+                let mut select_btn = ui.add_enabled(
+                    footer.can_select,
+                    egui::Button::new(RichText::new("Select").size(11.0).color(select_ink))
+                        .fill(p.control)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(CornerRadius::same(4))
+                        .min_size(egui::vec2(48.0, 24.0)),
+                );
+                select_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, footer.can_select, "Select sample"));
+                select_btn = if footer.selected_is_flac {
+                    select_btn.on_hover_text(FLAC_IMPORT_NOTICE)
+                } else {
+                    select_btn.on_hover_text(footer.select_tooltip).on_disabled_hover_text(footer.select_tooltip)
+                };
+                if select_btn.clicked() {
+                    *action = Some(PreviewAction::Select);
+                }
+
+                let edit_enabled = footer.has_selection;
+                let edit_ink = if edit_enabled { p.text } else { p.disabled };
+                let edit_btn = ui
+                    .add_enabled(
+                        edit_enabled,
+                        egui::Button::new(RichText::new("Edit…").size(11.0).color(edit_ink))
+                            .fill(p.control)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(CornerRadius::same(4))
+                            .min_size(egui::vec2(42.0, 24.0)),
+                    )
+                    .on_hover_text("Open selected sample in Sample Editor");
+                if edit_btn.clicked() {
+                    *action = Some(PreviewAction::EditSample);
+                }
+            };
+            let one_row = ui.available_width() >= 270.0;
             // Footer row: Auto-play + Similar (left) | Select + Import (right)
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -186,64 +245,17 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     action = Some(PreviewAction::ToggleSimilar);
                 }
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    let import_fill = if footer.can_import { p.accent } else { p.control };
-                    let import_ink = if footer.can_import { p.accent_ink } else { p.disabled };
-                    let import_label = if footer.selected_count > 1 { format!("+ Import ({})", footer.selected_count) } else { "+ Import".to_string() };
-                    let mut import_btn = ui.add_enabled(
-                        footer.can_import,
-                        egui::Button::new(RichText::new(import_label).size(11.0).color(import_ink))
-                            .fill(import_fill)
-                            .stroke(Stroke::NONE)
-                            .corner_radius(CornerRadius::same(4))
-                            .min_size(egui::vec2(58.0, 24.0)),
-                    );
-                    import_btn = if footer.selected_is_flac {
-                        import_btn.on_hover_text(FLAC_IMPORT_NOTICE)
-                    } else {
-                        import_btn.on_hover_text(footer.import_tooltip).on_disabled_hover_text(footer.import_tooltip)
-                    };
-                    if import_btn.clicked() {
-                        action = Some(PreviewAction::Import);
-                    }
-
-                    let select_ink = if footer.can_select { p.text } else { p.disabled };
-                    let mut select_btn = ui.add_enabled(
-                        footer.can_select,
-                        egui::Button::new(RichText::new("Select").size(11.0).color(select_ink))
-                            .fill(p.control)
-                            .stroke(Stroke::new(1.0, p.border))
-                            .corner_radius(CornerRadius::same(4))
-                            .min_size(egui::vec2(48.0, 24.0)),
-                    );
-                    select_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, footer.can_select, "Select sample"));
-                    select_btn = if footer.selected_is_flac {
-                        select_btn.on_hover_text(FLAC_IMPORT_NOTICE)
-                    } else {
-                        select_btn.on_hover_text(footer.select_tooltip).on_disabled_hover_text(footer.select_tooltip)
-                    };
-                    if select_btn.clicked() {
-                        action = Some(PreviewAction::Select);
-                    }
-
-                    let edit_enabled = footer.has_selection;
-                    let edit_ink = if edit_enabled { p.text } else { p.disabled };
-                    let edit_btn = ui
-                        .add_enabled(
-                            edit_enabled,
-                            egui::Button::new(RichText::new("Edit…").size(11.0).color(edit_ink))
-                                .fill(p.control)
-                                .stroke(Stroke::new(1.0, p.border))
-                                .corner_radius(CornerRadius::same(4))
-                                .min_size(egui::vec2(42.0, 24.0)),
-                        )
-                        .on_hover_text("Open selected sample in Sample Editor");
-                    if edit_btn.clicked() {
-                        action = Some(PreviewAction::EditSample);
-                    }
-                });
+                if one_row {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| right_group(ui, &mut action));
+                }
             });
+            // A narrow Side Panel puts Edit, Select and Import on their own row instead of
+            // letting them run over Auto-play (the row needs about 270 px).
+            if !one_row {
+                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    right_group(ui, &mut action)
+                });
+            }
         },
     );
 
