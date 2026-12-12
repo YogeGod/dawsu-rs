@@ -475,7 +475,7 @@ pub(crate) use report_ui::{
 };
 #[cfg(test)]
 pub(crate) use send_ui::{
-    Account, CANCEL_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, PUBLIC_NOTE, SEND_LABEL, SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender,
+    Account, CANCEL_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, PUBLIC_NOTE, Route, SEND_LABEL, SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEVELOPER_LABEL, MENU_OPEN, MENU_TOGGLE, SHOW_LABEL};

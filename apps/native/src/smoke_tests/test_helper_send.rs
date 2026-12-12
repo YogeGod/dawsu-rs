@@ -4,8 +4,8 @@
 use super::test_helper::{build_helper_harness_with, open_panel, step_until_helper, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
-    CANCEL_LABEL, FakeFrames, ISSUE_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, Open, PUBLIC_NOTE, REPORT_SAVE, SEND_LABEL, SHARE_SHOT_LABEL,
-    SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender, TEXT_LABEL,
+    CANCEL_LABEL, FakeFrames, ISSUE_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, Open, PREVIEW_LABEL, PUBLIC_NOTE, REPORT_SAVE, Route, SEND_LABEL,
+    SHARE_SHOT_LABEL, SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender, TEXT_LABEL,
 };
 use dawsu_application::HelperPreferences;
 use dawsu_test_helper::send::token_store::{MemoryStore, SignIn, TokenStore};
@@ -235,6 +235,35 @@ fn sign_in_shows_the_code_then_sends_in_the_testers_name() {
     click(&mut h, SIGN_OUT_LABEL);
     assert_eq!(store.load(), None, "Sign out forgets it");
     assert!(h.query_by_label(SIGN_IN_LABEL).is_some());
+}
+
+#[test]
+fn the_preview_shows_the_exact_text_each_send_button_sends() {
+    let scratch = Scratch::new("helper-send-preview");
+    let fake = Fake::answering(&[(201, r#"{"url":"u","number":5,"upload_ticket":"t-5"}"#), (201, r#"{"url":"p"}"#), (201, ISSUE_7)]);
+    let store = Arc::new(MemoryStore::default());
+    store.save(&SignIn { login: "tester".into(), token: "ghu_x".into() }).unwrap();
+    let mut h = tester(&scratch, Sender::with(cfg(true, true), fake.clone(), store, false));
+    write(&mut h, "Preview me");
+    click(&mut h, SHARE_SHOT_LABEL);
+    click(&mut h, PREVIEW_LABEL);
+    assert!(h.query_by_label("Sent with Send to GitHub:").is_some());
+    assert!(h.query_by_label("Sent with Send without an account:").is_some());
+    let anonymous = with_helper(&h, |p| p.panel.report.sent_preview(Route::NoAccount));
+    let signed_in = with_helper(&h, |p| p.panel.report.sent_preview(Route::Account));
+    assert!(anonymous.ends_with("without a GitHub account.\n<!-- dawsu-helper:bug -->\n"), "{anonymous}");
+    assert!(signed_in.contains("screenshot.png in the zip file (not uploaded)"), "{signed_in}");
+
+    click(&mut h, NO_ACCOUNT_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "sent without an account", |p| p.panel.report.sender.sent.is_some());
+    assert_eq!(json(&fake.seen()[0])["body"].as_str().unwrap(), anonymous, "the relay got the previewed text");
+
+    with_helper(&h, |p| p.panel.report.text = "Preview me".into());
+    h.run_steps(2);
+    let signed_in = with_helper(&h, |p| p.panel.report.sent_preview(Route::Account));
+    click(&mut h, SEND_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "sent signed in", |p| p.panel.report.sender.sent.as_ref().is_some_and(|s| s.number == 7));
+    assert_eq!(json(fake.seen().last().unwrap())["body"].as_str().unwrap(), signed_in, "GitHub got the previewed text");
 }
 
 #[test]

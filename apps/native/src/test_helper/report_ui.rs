@@ -159,6 +159,28 @@ impl ReportView {
         self.report(self.keep_shot.then(Vec::new), false).body()
     }
 
+    /// The exact issue text a send button sends (`send::issue_body` of the same report). The
+    /// picture is not taken yet, so an empty one stands for it.
+    pub(crate) fn sent_preview(&self, route: Route) -> String {
+        let report = self.report(self.keep_shot.then(Vec::new), route == Route::NoAccount);
+        match route {
+            Route::Account => dawsu_test_helper::send::issue_body(&Report { share_screenshot: false, ..report }, false),
+            Route::NoAccount => dawsu_test_helper::send::issue_body(&report, true),
+        }
+    }
+
+    /// The routes whose send button shows now, with the words the preview puts above their text.
+    fn sent_previews(&self) -> Vec<(&'static str, String)> {
+        let mut out = Vec::new();
+        if self.sender.cfg.can_sign_in() && matches!(self.sender.account, send_ui::Account::SignedIn(_)) {
+            out.push(("Sent with Send to GitHub:", self.sent_preview(Route::Account)));
+        }
+        if self.sender.cfg.can_relay() {
+            out.push(("Sent with Send without an account:", self.sent_preview(Route::NoAccount)));
+        }
+        out
+    }
+
     fn busy(&self) -> bool {
         // A sign-in (it can wait minutes for the code) blocks only the send buttons, in `send_ui::show`.
         self.saving.is_some() || !matches!(self.picture, Picture::Off) || self.sender.sending
@@ -371,6 +393,11 @@ impl ReportView {
             let mut text = self.preview_text();
             egui::ScrollArea::vertical().id_salt("dawsu-helper-report-preview").max_height(140.0).show(ui, |ui| {
                 ui.add(egui::TextEdit::multiline(&mut text).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).interactive(false));
+                // A send adds a footer (and may leave out a long log): show that exact text too.
+                for (heading, mut sent) in self.sent_previews() {
+                    ui.label(RichText::new(heading).small().color(palette.muted));
+                    ui.add(egui::TextEdit::multiline(&mut sent).font(egui::TextStyle::Monospace).desired_width(f32::INFINITY).interactive(false));
+                }
             });
         }
         let can_send = !self.text.trim().is_empty() && !self.busy();
