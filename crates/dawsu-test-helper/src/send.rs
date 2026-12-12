@@ -36,8 +36,7 @@ pub const REPO: &str = "YogeGod/dawsu-rs";
 pub const FROM_HELPER_LABEL: &str = "from-helper";
 /// GitHub refuses issue bodies over 65,536 characters; above this the log stays out.
 pub const BODY_CAP: usize = 60_000;
-/// The biggest screenshot sent (the relay refuses bigger ones too).
-pub const SCREENSHOT_CAP: usize = 4 * 1024 * 1024;
+pub use crate::report::SCREENSHOT_CAP;
 
 /// Where the calls go. Tests point it at nothing real.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,29 +319,25 @@ pub fn marker(kind: Kind) -> String {
     format!("<!-- dawsu-helper:{} -->", kind.word())
 }
 
-/// The issue text: the report's own text (as the preview shows it), the picture as a link when
-/// it was uploaded, a line that says how it was sent, and the marker line.
-pub fn issue_body(report: &Report, screenshot_url: Option<&str>, anonymous: bool) -> String {
-    let shown = Report { screenshot_png: None, ..report.clone() };
-    let mut body = shown.body();
+/// The issue text exactly as sent: the report's own text (its Details say where the picture
+/// is), a line that says how it was sent, and the marker line. The relay adds only the picture.
+pub fn issue_body(report: &Report, anonymous: bool) -> String {
+    let mut body = report.body();
     if body.chars().count() > BODY_CAP {
-        body = Report { log: None, ..shown }.body();
-    }
-    match (screenshot_url, report.screenshot_png.is_some()) {
-        (Some(url), _) => body.push_str(&format!("\n### Screenshot\n\n![Screenshot of the dawsu! window]({url})\n")),
-        (None, true) => body.push_str("\nThe tester also has a screenshot in their zip file (it could not be uploaded).\n"),
-        (None, false) => {}
+        body = Report { log: None, ..report.clone() }.body();
     }
     let how = if anonymous { "without a GitHub account" } else { "by the tester's GitHub account" };
     body.push_str(&format!("\n---\nSent from the dawsu! test helper, {how}.\n{}\n", marker(report.kind)));
     body
 }
 
-/// The signed-in route: makes the issue in the tester's name.
-pub fn create_issue(t: &dyn Transport, cfg: &Config, token: &str, report: &Report, screenshot_url: Option<&str>) -> Result<Sent, SendError> {
+/// The signed-in route: the issue in the tester's name. The picture is never uploaded here; it
+/// stays in the zip file (the tester can drag it onto the issue page).
+pub fn create_issue(t: &dyn Transport, cfg: &Config, token: &str, report: &Report) -> Result<Sent, SendError> {
     let json = serde_json::json!({
         "title": report.title(),
-        "body": issue_body(report, screenshot_url, false),
+        // Nothing is uploaded on this route, so the Details say the picture is in the zip file.
+        "body": issue_body(&Report { share_screenshot: false, ..report.clone() }, false),
         "labels": labels(report.kind, false),
     });
     let url = format!("{}/repos/{REPO}/issues", cfg.github_api);
@@ -355,27 +350,14 @@ pub fn create_issue(t: &dyn Transport, cfg: &Config, token: &str, report: &Repor
     }
 }
 
-/// Uploads the picture to the relay; returns its web address.
-pub fn upload_screenshot(t: &dyn Transport, cfg: &Config, png: &[u8]) -> Result<String, SendError> {
-    #[derive(Deserialize)]
-    struct Uploaded {
-        url: String,
-    }
-    if png.len() > SCREENSHOT_CAP {
-        return Err(SendError::Other("The screenshot is too big to send.".into()));
-    }
-    let json = serde_json::json!({ "png": base64(png) });
-    let res = relay(t, cfg, "media", json)?;
-    serde_json::from_str::<Uploaded>(&res.body).map(|u| u.url).map_err(|_| SendError::Other("The relay did not say where the picture is.".into()))
-}
-
 /// The route without an account: the relay makes the issue (label `anonymous`).
 pub fn send_anonymous(t: &dyn Transport, cfg: &Config, report: &Report) -> Result<Sent, SendError> {
-    let png = report.screenshot_png.as_deref().filter(|png| png.len() <= SCREENSHOT_CAP);
+    // The picture goes only when the tester ticked "Upload my screenshot publicly" (and it fits).
+    let png = report.screenshot_png.as_deref().filter(|_| report.uploads_screenshot());
     let json = serde_json::json!({
         "kind": report.kind.word(),
         "title": report.title(),
-        "body": issue_body(&Report { screenshot_png: None, ..report.clone() }, None, true),
+        "body": issue_body(report, true),
         "screenshot": png.map(base64),
     });
     let res = relay(t, cfg, "report", json)?;

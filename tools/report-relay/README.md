@@ -7,9 +7,12 @@ clicks **Send without an account**. The relay makes the issue in
 `from-helper` and `anonymous`.
 
 Testers **with** a GitHub account do not use the relay for the issue. They click **Sign in with
-GitHub** (a GitHub App with device flow), and the app makes the issue in their name. Their
-screenshot still goes through the relay (`POST /media`), because GitHub has no API to attach a
-picture to an issue.
+GitHub** (a GitHub App with device flow), and the app makes the issue in their name. That route never
+uploads the screenshot: it stays in the tester's zip file, and they can drag it onto the issue page.
+
+The screenshot goes up only with **Send without an account**, and only when the tester ticks
+**Upload my screenshot publicly (it may show private info)**, which is off by default. The relay
+then puts it in the public media repository and links it in the issue.
 
 ## What it does
 

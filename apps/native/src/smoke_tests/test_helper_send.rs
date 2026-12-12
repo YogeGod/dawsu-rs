@@ -4,8 +4,8 @@
 use super::test_helper::{build_helper_harness_with, open_panel, step_until_helper, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
-    CANCEL_LABEL, FakeFrames, ISSUE_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, Open, PUBLIC_NOTE, SEND_LABEL, SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender,
-    TEXT_LABEL,
+    CANCEL_LABEL, FakeFrames, ISSUE_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, Open, PUBLIC_NOTE, REPORT_SAVE, SEND_LABEL, SHARE_SHOT_LABEL,
+    SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender, TEXT_LABEL,
 };
 use dawsu_application::HelperPreferences;
 use dawsu_test_helper::send::token_store::{MemoryStore, SignIn, TokenStore};
@@ -118,9 +118,12 @@ fn without_a_client_id_or_relay_the_form_says_so_and_keeps_the_link() {
 }
 
 #[test]
-fn send_without_an_account_goes_to_the_relay_with_the_picture() {
+fn send_without_an_account_goes_to_the_relay_and_the_picture_only_with_the_public_tick() {
     let scratch = Scratch::new("helper-send-relay");
-    let fake = Fake::answering(&[(201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/8","number":8}"#)]);
+    let fake = Fake::answering(&[
+        (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/8","number":8}"#),
+        (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/9","number":9}"#),
+    ]);
     let mut h = tester(&scratch, Sender::with(cfg(false, true), fake.clone(), Arc::new(MemoryStore::default()), false));
     assert!(h.query_by_label(PUBLIC_NOTE).is_some(), "the form says it becomes public");
     assert!(h.get_by_label(NO_ACCOUNT_LABEL).accesskit_node().is_disabled(), "nothing to send before some text");
@@ -135,12 +138,46 @@ fn send_without_an_account_goes_to_the_relay_with_the_picture() {
     assert_eq!(seen[0].token, None);
     let body = json(&seen[0]);
     assert!(body["body"].as_str().unwrap().starts_with("### What happened\n\nThe metronome clicks late"));
-    assert!(body["screenshot"].as_str().is_some_and(|b64| b64.starts_with("iVBORw0KGgo")), "the PNG goes along");
+    assert_eq!(body["screenshot"], serde_json::Value::Null, "the picture stays on the PC unless the public upload is ticked");
+    assert!(!with_helper(&h, |p| p.panel.report.share_shot), "the public upload is off by default");
     assert!(with_helper(&h, |p| p.panel.report.saved.is_some()), "the zip file is saved as well");
     assert!(with_helper(&h, |p| p.panel.report.text.is_empty()), "the box is ready for the next report");
     assert!(h.query_by_label("Sent! It is issue #8 on GitHub now. Thank you!").is_some());
     click(&mut h, OPEN_SENT_LABEL);
     assert_eq!(OPENED.with(|o| o.borrow().last().cloned()).as_deref(), Some("https://github.com/YogeGod/dawsu-rs/issues/8"));
+
+    // The form is scrolled down now; typing is covered above, so the text goes in directly.
+    with_helper(&h, |p| p.panel.report.text = "Second one, with the picture".into());
+    h.run_steps(2);
+    click(&mut h, SHARE_SHOT_LABEL);
+    assert!(with_helper(&h, |p| p.panel.report.share_shot));
+    click(&mut h, NO_ACCOUNT_LABEL);
+    step_until_helper(&mut h, Duration::from_secs(20), "the second send ended", |p| {
+        p.panel.report.sender.sent.as_ref().is_some_and(|s| s.number == 9) || p.panel.report.status.as_ref().is_some_and(|s| s.1)
+    });
+    let status = with_helper(&h, |p| p.panel.report.status.clone());
+    assert_eq!(fake.seen().len(), 2, "{status:?}");
+    let body = json(&fake.seen()[1]);
+    assert!(body["screenshot"].as_str().is_some_and(|b64| b64.starts_with("iVBORw0KGgo")), "ticked: the PNG goes along");
+    assert!(body["body"].as_str().unwrap().contains("uploaded with this report (public)"));
+}
+
+#[test]
+fn the_public_upload_tick_changes_nothing_when_the_report_is_only_saved() {
+    let scratch = Scratch::new("helper-send-tick-save");
+    let fake = Fake::answering(&[]);
+    let mut h = tester(&scratch, Sender::with(cfg(false, true), fake.clone(), Arc::new(MemoryStore::default()), false));
+    write(&mut h, "Only for me");
+    click(&mut h, SHARE_SHOT_LABEL);
+    click(&mut h, REPORT_SAVE);
+    step_until_helper(&mut h, Duration::from_secs(20), "the zip saved", |p| p.panel.report.saved.is_some());
+    let path = with_helper(&h, |p| p.panel.report.saved.clone()).unwrap();
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&path).unwrap()).unwrap();
+    let mut md = String::new();
+    std::io::Read::read_to_string(&mut zip.by_name("report.md").unwrap(), &mut md).unwrap();
+    assert!(md.contains("screenshot.png in the zip file (not uploaded)"), "{md}");
+    assert!(!md.contains("uploaded with this report"), "{md}");
+    assert!(fake.seen().is_empty(), "Save sends nothing");
 }
 
 #[test]

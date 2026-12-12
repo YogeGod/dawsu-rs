@@ -61,11 +61,23 @@ pub struct Report {
     pub version: Option<String>,
     pub system: Option<String>,
     pub log: Option<String>,
-    /// The window's picture as PNG; only in the zip file.
+    /// The window's picture as PNG, for the zip file.
     pub screenshot_png: Option<Vec<u8>>,
+    /// The tester ticked "Upload my screenshot publicly": "Send without an account" may upload
+    /// the picture to the public media repository. Off by default; nothing else uploads it.
+    pub share_screenshot: bool,
 }
 
+/// The biggest screenshot uploaded (the relay refuses bigger ones too).
+pub const SCREENSHOT_CAP: usize = 4 * 1024 * 1024;
+
 impl Report {
+    /// True when the picture goes up with "Send without an account": the tester ticked the
+    /// public upload, there is a picture, and it is small enough to send.
+    pub fn uploads_screenshot(&self) -> bool {
+        self.share_screenshot && self.screenshot_png.as_ref().is_some_and(|png| png.len() <= SCREENSHOT_CAP)
+    }
+
     /// The report with the user name taken out of every text it holds.
     pub fn redacted(mut self, redactor: &Redactor) -> Report {
         self.text = redactor.apply(&self.text);
@@ -100,8 +112,10 @@ impl Report {
         if let Some(system) = &self.system {
             details.push(format!("- System: {system}"));
         }
-        if self.screenshot_png.is_some() {
-            details.push("- Screenshot: screenshot.png in the zip file".into());
+        if self.uploads_screenshot() {
+            details.push("- Screenshot: uploaded with this report (public)".into());
+        } else if self.screenshot_png.is_some() {
+            details.push("- Screenshot: screenshot.png in the zip file (not uploaded)".into());
         }
         if !details.is_empty() {
             out.push_str("\n### Details\n\n");

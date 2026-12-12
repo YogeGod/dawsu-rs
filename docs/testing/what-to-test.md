@@ -43,6 +43,7 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Click Open GitHub issue — the browser opens a filled-in new issue and the reports folder opens.
 - In this build without the GitHub setup — a line says sending is not set up yet; no send buttons show.
 - Start dawsu! with the dry run on, write a report, click Send without an account — "Dry run done: nothing was sent."
+- Hover Upload my screenshot publicly — the tip names the public repository YogeGod/dawsu-report-media. The box is off when the form opens.
 - With the dry run on, click Sign in with GitHub — a code shows, then "Signed in as @dry-run-tester".
 - Click Turn off the helper in the panel — the mascot goes away until you turn it on in Help.
 

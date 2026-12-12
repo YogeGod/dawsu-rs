@@ -163,14 +163,8 @@ impl Sender {
         let (t, cfg) = (self.transport.clone(), self.cfg.clone());
         std::thread::spawn(move || {
             let result = match token {
-                Some(token) => {
-                    // The picture goes through the relay when there is one; else it stays in the zip.
-                    let url = match &report.screenshot_png {
-                        Some(png) if cfg.can_relay() => send::upload_screenshot(&*t, &cfg, png).ok(),
-                        _ => None,
-                    };
-                    send::create_issue(&*t, &cfg, &token, &report, url.as_deref())
-                }
+                // The signed-in route never uploads the picture (it stays in the zip file).
+                Some(token) => send::create_issue(&*t, &cfg, &token, &report),
                 None => send::send_anonymous(&*t, &cfg, &report),
             };
             let _ = tx.send(Event::Sent(result));

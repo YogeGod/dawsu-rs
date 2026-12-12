@@ -45,6 +45,7 @@ fn report() -> Report {
         system: Some("Windows 11".into()),
         log: Some("line 1\nline 2".into()),
         screenshot_png: Some(vec![1, 2, 3]),
+        share_screenshot: false,
     }
 }
 
@@ -99,7 +100,8 @@ fn every_poll_answer_maps_to_one_state() {
 #[test]
 fn the_signed_in_issue_carries_the_report_labels_and_marker() {
     let fake = Fake::with(&[(201, r#"{"html_url":"https://github.com/YogeGod/dawsu-rs/issues/7","number":7}"#)]);
-    let sent = create_issue(&fake, &cfg(), "ghu_x", &report(), Some("https://media.example/a.png")).unwrap();
+    // Even with the public upload ticked, the signed-in route uploads no picture.
+    let sent = create_issue(&fake, &cfg(), "ghu_x", &Report { share_screenshot: true, ..report() }).unwrap();
     assert_eq!(sent, Sent { url: "https://github.com/YogeGod/dawsu-rs/issues/7".into(), number: 7 });
     let seen = fake.seen();
     assert_eq!(seen[0].url, "https://api.example/repos/YogeGod/dawsu-rs/issues");
@@ -110,25 +112,26 @@ fn the_signed_in_issue_carries_the_report_labels_and_marker() {
     let body = json["body"].as_str().unwrap();
     assert!(body.starts_with("### What happened\n\nPlay does nothing\n"), "{body}");
     assert!(body.contains("<details><summary>Recent log"), "the log is collapsible");
-    assert!(body.contains("![Screenshot of the dawsu! window](https://media.example/a.png)"));
-    assert!(!body.contains("screenshot.png in the zip file"), "the zip line is for the zip only");
+    assert!(body.contains("- Screenshot: screenshot.png in the zip file (not uploaded)"), "{body}");
+    assert!(!body.contains("uploaded with this report"), "{body}");
+    assert_eq!(seen.len(), 1, "one call: no picture upload anywhere");
     assert!(body.ends_with("<!-- dawsu-helper:bug -->\n"));
 }
 
 #[test]
 fn an_expired_token_says_sign_in_again_and_never_shows_the_token() {
     let fake = Fake::with(&[(401, r#"{"message":"Bad credentials"}"#)]);
-    let err = create_issue(&fake, &cfg(), "ghu_secret", &report(), None).unwrap_err();
+    let err = create_issue(&fake, &cfg(), "ghu_secret", &report()).unwrap_err();
     assert_eq!(err, SendError::SignedOut);
     assert!(!err.plain().contains("ghu_secret"));
     let fake = Fake::with(&[(500, "ghu_secret")]);
-    assert!(!create_issue(&fake, &cfg(), "ghu_secret", &report(), None).unwrap_err().plain().contains("ghu_secret"));
+    assert!(!create_issue(&fake, &cfg(), "ghu_secret", &report()).unwrap_err().plain().contains("ghu_secret"));
 }
 
 #[test]
-fn the_anonymous_route_sends_the_picture_to_the_relay_without_any_token() {
+fn the_anonymous_route_sends_the_picture_only_when_the_tester_ticked_the_public_upload() {
     let fake = Fake::with(&[(201, r#"{"url":"https://github.com/YogeGod/dawsu-rs/issues/8","number":8}"#)]);
-    let sent = send_anonymous(&fake, &cfg(), &report()).unwrap();
+    let sent = send_anonymous(&fake, &cfg(), &Report { share_screenshot: true, ..report() }).unwrap();
     assert_eq!(sent.number, 8);
     let seen = fake.seen();
     assert_eq!(seen[0].url, "https://relay.example/report");
@@ -137,6 +140,26 @@ fn the_anonymous_route_sends_the_picture_to_the_relay_without_any_token() {
     assert_eq!(json["kind"], "bug");
     assert_eq!(json["screenshot"], "AQID", "base64 of the PNG bytes");
     assert!(json["body"].as_str().unwrap().contains("without a GitHub account"));
+    assert!(json["body"].as_str().unwrap().contains("- Screenshot: uploaded with this report (public)"));
+}
+
+#[test]
+fn a_picture_over_the_cap_is_not_sent_and_the_body_says_so() {
+    let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
+    let big = Report { share_screenshot: true, screenshot_png: Some(vec![0; SCREENSHOT_CAP + 1]), ..report() };
+    send_anonymous(&fake, &cfg(), &big).unwrap();
+    let json = json_body(&fake.seen()[0]);
+    assert_eq!(json["screenshot"], serde_json::Value::Null);
+    assert!(json["body"].as_str().unwrap().contains("screenshot.png in the zip file (not uploaded)"));
+}
+
+#[test]
+fn a_kept_picture_without_the_public_upload_tick_stays_on_the_pc() {
+    let fake = Fake::with(&[(201, r#"{"url":"u","number":1}"#)]);
+    send_anonymous(&fake, &cfg(), &report()).unwrap();
+    let json = json_body(&fake.seen()[0]);
+    assert_eq!(json["screenshot"], serde_json::Value::Null, "off by default");
+    assert!(json["body"].as_str().unwrap().contains("screenshot.png in the zip file (not uploaded)"));
 }
 
 #[test]
@@ -158,17 +181,9 @@ fn the_relay_rate_limit_and_size_cap_get_plain_words() {
 #[test]
 fn a_huge_log_stays_out_of_the_issue_body() {
     let log = "x".repeat(BODY_CAP + 10);
-    let body = issue_body(&Report { log: Some(log), ..report() }, None, false);
+    let body = issue_body(&Report { log: Some(log), ..report() }, false);
     assert!(body.chars().count() < BODY_CAP);
     assert!(body.contains("Play does nothing"));
-}
-
-#[test]
-fn screenshot_upload_returns_the_relay_url() {
-    let fake = Fake::with(&[(201, r#"{"url":"https://raw.example/2026/a.png"}"#)]);
-    assert_eq!(upload_screenshot(&fake, &cfg(), &[0x89, b'P']).unwrap(), "https://raw.example/2026/a.png");
-    assert_eq!(fake.seen()[0].url, "https://relay.example/media");
-    assert!(upload_screenshot(&Fake::default(), &cfg(), &vec![0; SCREENSHOT_CAP + 1]).is_err());
 }
 
 #[test]
@@ -195,7 +210,7 @@ fn the_dry_run_answers_every_step_and_writes_no_token() {
     let code = start_sign_in(&dry, &cfg).unwrap();
     let Poll::Token(token) = poll_sign_in(&dry, &cfg, &code.device_code) else { panic!("dry run signs in") };
     assert_eq!(user_login(&dry, &cfg, &token).unwrap(), DRY_RUN_LOGIN);
-    create_issue(&dry, &cfg, &token, &report(), None).unwrap();
+    create_issue(&dry, &cfg, &token, &report()).unwrap();
     send_anonymous(&dry, &cfg, &report()).unwrap();
     let calls = dry.calls.lock().unwrap().clone();
     assert_eq!(calls.len(), 5, "{calls:?}");

@@ -10,6 +10,7 @@ fn sample() -> Report {
         system: Some("Windows 11 (build 26300), x86_64".into()),
         log: Some("opened c:/users/YOGE/AppData/Local/dawsu-rs/map.osu\nyoge pressed save".into()),
         screenshot_png: Some(vec![0x89, b'P', b'N', b'G']),
+        share_screenshot: false,
     }
 }
 

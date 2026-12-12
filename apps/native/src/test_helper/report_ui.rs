@@ -19,6 +19,7 @@ pub(crate) const BUG_LABEL: &str = "Report a bug";
 pub(crate) const IDEA_LABEL: &str = "Share an idea";
 pub(crate) const TEXT_LABEL: &str = "Your report";
 pub(crate) const SHOT_LABEL: &str = "Screenshot of the window";
+pub(crate) const SHARE_SHOT_LABEL: &str = "Upload my screenshot publicly (it may show private info)";
 pub(crate) const VERSION_LABEL: &str = "App version";
 pub(crate) const SYSTEM_LABEL: &str = "Windows version";
 pub(crate) const LOG_LABEL: &str = "Crash log";
@@ -78,6 +79,8 @@ pub(crate) struct ReportView {
     pub(crate) kind: Kind,
     pub(crate) text: String,
     pub(crate) keep_shot: bool,
+    /// "Upload my screenshot publicly": off by default, and only for "Send without an account".
+    pub(crate) share_shot: bool,
     pub(crate) keep_version: bool,
     pub(crate) keep_system: bool,
     pub(crate) keep_log: bool,
@@ -105,6 +108,7 @@ impl Default for ReportView {
             kind: Kind::Bug,
             text: String::new(),
             keep_shot: true,
+            share_shot: false,
             keep_version: true,
             keep_system: true,
             keep_log: true,
@@ -130,8 +134,9 @@ fn version_line() -> String {
 }
 
 impl ReportView {
-    /// The report as it goes out, user name taken out. `png` is the picture, when there is one.
-    fn report(&self, png: Option<Vec<u8>>) -> Report {
+    /// The report as it goes out, user name taken out. `png` is the picture, when there is one;
+    /// `upload` is true only for "Send without an account" with the public upload ticked.
+    fn report(&self, png: Option<Vec<u8>>, upload: bool) -> Report {
         let log = match &self.log {
             LogState::Read(Some(log)) if self.keep_log => Some(log.clone()),
             _ => None,
@@ -143,6 +148,7 @@ impl ReportView {
             system: self.keep_system.then(|| self.system.clone()),
             log,
             screenshot_png: png,
+            share_screenshot: upload && self.keep_shot && self.share_shot,
         }
         .redacted(&self.redactor)
     }
@@ -150,7 +156,7 @@ impl ReportView {
     /// The exact text that goes out (the preview, "Copy report", the zip file's `report.md`).
     pub(crate) fn preview_text(&self) -> String {
         // An empty picture stands for the one taken on Save: the text only names it.
-        self.report(self.keep_shot.then(Vec::new)).body()
+        self.report(self.keep_shot.then(Vec::new), false).body()
     }
 
     fn busy(&self) -> bool {
@@ -287,7 +293,7 @@ impl ReportView {
             return;
         };
         self.sender.log_dry_run_to(&dir);
-        let report = self.report(None);
+        let report = self.report(None, then == Then::Send(Route::NoAccount));
         let (tx, rx) = sync_channel(1);
         std::thread::spawn(move || {
             let png = shot.and_then(|shot| {
@@ -334,8 +340,18 @@ impl ReportView {
         ui.ctx().accesskit_node_builder(edit.id, |b| b.set_label(TEXT_LABEL));
         edit.on_hover_text("Write in your own words. A few lines are enough.");
         ui.label(RichText::new("Goes in with it (untick what you want to keep out):").small().color(palette.muted));
-        ui.checkbox(&mut self.keep_shot, SHOT_LABEL)
-            .on_hover_text("A picture of the dawsu! window, taken when you save. Only in the zip file. The helper hides itself for it.");
+        let shot_tip = if self.sender.cfg.can_relay() {
+            "A picture of the dawsu! window, taken when you save. It goes in the zip file on your PC. It is uploaded only if you tick the public upload below. The helper hides itself for it."
+        } else {
+            "A picture of the dawsu! window, taken when you save. It goes in the zip file on your PC and is never uploaded. The helper hides itself for it."
+        };
+        ui.checkbox(&mut self.keep_shot, SHOT_LABEL).on_hover_text(shot_tip);
+        if self.sender.cfg.can_relay() {
+            let tip = "Send without an account then uploads the picture to the public GitHub repository YogeGod/dawsu-report-media, \
+                       where anyone can see it. It may show map names, file paths or other private things. \
+                       Sign in with GitHub never uploads it: drag it onto your issue yourself if you want.";
+            ui.add_enabled(self.keep_shot, egui::Checkbox::new(&mut self.share_shot, SHARE_SHOT_LABEL)).on_hover_text(tip).on_disabled_hover_text(tip);
+        }
         ui.checkbox(&mut self.keep_version, VERSION_LABEL).on_hover_text(version_line());
         ui.checkbox(&mut self.keep_system, SYSTEM_LABEL).on_hover_text(self.system.clone());
         let log_tip = match &self.log {
@@ -375,7 +391,7 @@ impl ReportView {
                 .add_enabled(can_send, egui::Button::new(ISSUE_LABEL))
                 .on_hover_text("Saves the zip file, then opens a new GitHub issue with the text filled in. You need a GitHub account. You send it yourself.");
             if issue.clicked() {
-                self.last_url = Some(self.report(self.keep_shot.then(Vec::new)).issue_url());
+                self.last_url = Some(self.report(self.keep_shot.then(Vec::new), false).issue_url());
                 self.start_save(Then::OpenIssue);
             }
         });

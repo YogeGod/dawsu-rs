@@ -20,8 +20,8 @@ The beta build (`--features beta-helper`) has a smaller helper made for public b
 - **Intro:** three short cards the first time the panel opens (**Next**, **Back**, **Skip**, **Got it**). Every control has a hover tip in plain words.
 - **The form:** **Report a bug** or **Share an idea**, one text box, and a tick box for each item that goes in: **Screenshot of the window**, **App version**, **Windows version**, **Crash log** (the last 200 lines of `crash.log`). **Show what goes in** shows the exact text. The Windows user name is replaced by `<user>` everywhere.
 - **Ways out:**
-  - **Send to GitHub** (after **Sign in with GitHub**): the issue is made in the tester's name. Sign-in shows a code; the tester types it on GitHub. The sign-in is kept in the Windows Credential Manager; **Sign out** forgets it.
-  - **Send without an account:** the [report relay](../../tools/report-relay/README.md) makes the issue, marked `anonymous`.
+  - **Send to GitHub** (after **Sign in with GitHub**): the issue is made in the tester's name. Sign-in shows a code; the tester types it on GitHub. The sign-in is kept in the Windows Credential Manager; **Sign out** forgets it. The screenshot is never uploaded on this route.
+  - **Send without an account:** the [report relay](../../tools/report-relay/README.md) makes the issue, marked `anonymous`. The screenshot goes along only when **Upload my screenshot publicly (it may show private info)** is ticked (off by default); it then goes to the public repository `YogeGod/dawsu-report-media`.
   - **Save report:** a zip file in `%LOCALAPPDATA%\dawsu-rs\reports\` (`report.md` and `screenshot.png`). It is also saved before every send.
   - **Copy report** and **Open GitHub issue** (a prefilled issue in the browser; drag the zip file in).
 - **Not set up yet:** a build without the GitHub App's client id and the relay address shows no send buttons. It says so in plain words and keeps the zip and the prefilled issue. The owner's setup steps are in the [relay README](../../tools/report-relay/README.md#owner-setup-about-10-minutes).
