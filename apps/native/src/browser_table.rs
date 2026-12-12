@@ -1,19 +1,32 @@
-//! Sortable, virtualized `Name | Folder | Length` sample result table for the Media tab.
+//! The browser's sortable, virtualized sample list, for the docked tab (34 px rows) and the window
+//! (40 px rows with star, slot and date). Each row shows a Cubase-style waveform thumbnail tinted
+//! by its drum role, the pack, the role and a "+12 ms" mark for a hit that starts late.
 //!
-//! Handles smooth 60 Hz scrolling over thousands of samples (`ScrollArea::show_rows`), keyboard
-//! navigation (`ArrowUp`/`ArrowDown`/`Space`/`Enter`) with viewport scroll clamping so focus
-//! never drops at scroll edges, and `SampleDrag` drag-and-drop onto timeline lanes.
+//! Smooth 60 Hz scrolling over thousands of samples (`ScrollArea::show_rows`), keyboard navigation
+//! (`ArrowUp`/`ArrowDown`/`Space`/`Enter`/`F`) with viewport scroll clamping so focus never drops at
+//! scroll edges, and `SampleDrag` drag-and-drop onto timeline lanes (docked tab only).
 
+use crate::browser::wave_paint::{late_label, paint_wave, role_color};
 use crate::browser::{SampleDrag, SampleDragBatch};
+use dawsu_application::browser_query::{FileTags, sample_role};
+use dawsu_application::media_facets::{FacetIndex, Role, RoleSource};
 use dawsu_application::media_pool::{AudioCodec, MediaSampleEntry};
-use dawsu_application::media_pool_query::{MediaQuery, MediaQueryRow, SortColumn, SortDirection, top_folder};
+use dawsu_application::media_pool_query::{MediaQuery, MediaQueryRow, SortColumn, SortDirection};
+use dawsu_application::media_pool_wave::{THUMB_MAX_SECONDS, ThumbCache};
 use eframe::egui::{self, CornerRadius, FontId, RichText, Sense, Stroke};
+use std::collections::HashMap;
 use std::path::Path;
 
-pub const ROW_HEIGHT: f32 = 28.0;
+/// Docked row height.
+pub const ROW_HEIGHT: f32 = 34.0;
+/// Window row height.
+pub const WIDE_ROW_HEIGHT: f32 = 40.0;
 const LENGTH_COL_W: f32 = 44.0;
-/// The Folder column (P2-02 S4): the sample's top folder under the library.
-const FOLDER_COL_W: f32 = 84.0;
+const ROLE_COL_W: f32 = 52.0;
+const SLOT_COL_W: f32 = 120.0;
+const LATE_COL_W: f32 = 50.0;
+const DATE_COL_W: f32 = 78.0;
+const STAR_COL_W: f32 = 18.0;
 
 #[derive(Clone, Copy)]
 pub struct DragContext<'a> {
@@ -21,19 +34,32 @@ pub struct DragContext<'a> {
     pub root: Option<&'a Path>,
 }
 
-struct TableRow<'a> {
-    key: &'a str,
-    name: &'a str,
-    duration_ms: f64,
-    codec: AudioCodec,
-    similarity: Option<f32>,
+/// What a row shows besides its file: facets, favorites and thumbnails.
+#[derive(Clone, Copy)]
+pub struct RowData<'a> {
+    pub facets: &'a FacetIndex,
+    pub tags: &'a HashMap<String, FileTags>,
+    /// Each row's role, as the query filtered it (by entry index).
+    pub roles: &'a HashMap<usize, Role>,
+    pub thumbs: Option<(&'a ThumbCache, &'a Path)>,
 }
 
 pub enum TableEvent {
-    Pick { idx: usize, ctrl: bool, shift: bool },
+    Pick {
+        idx: usize,
+        ctrl: bool,
+        shift: bool,
+    },
     Assign(usize),
     TogglePlay,
     MoveFocus(usize),
+    ToggleFavorite(usize),
+    /// Right-click menu: add (`on`) or remove a user tag on the row (and the selection it is in).
+    SetTag {
+        idx: usize,
+        tag: String,
+        on: bool,
+    },
 }
 
 pub struct TableState<'a> {
@@ -45,6 +71,10 @@ pub struct TableState<'a> {
     pub scroll_offset_y: &'a mut f32,
     pub viewport_h: &'a mut f32,
     pub row_focused: &'a mut bool,
+    /// The window's layout: taller rows, star, slot and date columns, no drag payload (a drag
+    /// cannot leave its OS window).
+    pub wide: bool,
+    pub data: RowData<'a>,
 }
 
 /// Formats milliseconds compactly for table cells and preview readouts (e.g. `0.42s`, `1.25s`).
@@ -59,7 +89,39 @@ pub fn format_compact_duration(ms: f64) -> String {
     }
 }
 
-/// Renders sticky `Name | Folder | Length` column headers + virtualized result rows.
+/// A file's modified date as `2024-03-02` (UTC).
+pub fn format_date(mtime_ms: i128) -> String {
+    if mtime_ms <= 0 {
+        return "—".into();
+    }
+    let days = (mtime_ms / 86_400_000) as i64;
+    // Civil-from-days (Howard Hinnant), proleptic Gregorian.
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!("{y:04}-{m:02}-{d:02}")
+}
+
+fn columns(wide: bool) -> Vec<(&'static str, f32, Option<SortColumn>)> {
+    if wide {
+        vec![
+            ("Slot", SLOT_COL_W, None),
+            ("Late", LATE_COL_W, None),
+            ("Length", LENGTH_COL_W, Some(SortColumn::Length)),
+            ("Date", DATE_COL_W, Some(SortColumn::Date)),
+        ]
+    } else {
+        vec![("Length", LENGTH_COL_W, Some(SortColumn::Length))]
+    }
+}
+
+/// Renders the sticky column headers and the virtualized rows.
 pub fn show(
     ui: &mut egui::Ui,
     entries: &[MediaSampleEntry],
@@ -71,23 +133,34 @@ pub fn show(
     let p = crate::theme::palette();
     let table_id = ui.scope_id();
     let mut event = None;
+    let row_h = if state.wide { WIDE_ROW_HEIGHT } else { ROW_HEIGHT };
     let avail_w = ui.available_width().max(180.0);
-    let name_w = (avail_w - FOLDER_COL_W - LENGTH_COL_W - 12.0).max(72.0);
+    let wave_w = if state.wide { 120.0 } else { 52.0 };
+    // The docked tab has no Role column: the waveform's color says the role, the name gets the room.
+    let role_w = if state.wide { ROLE_COL_W + 4.0 } else { 0.0 };
+    let right_cols: f32 = columns(state.wide).iter().map(|c| c.1 + 4.0).sum::<f32>() + role_w;
+    let lead_w = wave_w + if state.wide { STAR_COL_W + 4.0 } else { 0.0 } + 10.0;
+    let name_w = (avail_w - lead_w - right_cols - 8.0).max(72.0);
 
-    // Sticky sortable header row
     ui.horizontal(|ui| {
         ui.set_height(22.0);
         ui.spacing_mut().item_spacing.x = 4.0;
-        header_cell(ui, "Name", name_w, egui::Align::LEFT, SortColumn::Name, query);
-        header_cell(ui, "Folder", FOLDER_COL_W, egui::Align::LEFT, SortColumn::Folder, query);
-        header_cell(ui, "Length", LENGTH_COL_W, egui::Align::RIGHT, SortColumn::Length, query);
+        ui.add_space(lead_w - 4.0);
+        header_cell(ui, "Name", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Name), query);
+        header_cell(ui, "Pack", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Folder), query);
+        if state.wide {
+            header_cell(ui, "Role", ROLE_COL_W, egui::Align::LEFT, None, query);
+        }
+        for (title, w, col) in columns(state.wide) {
+            header_cell(ui, title, w, egui::Align::RIGHT, col, query);
+        }
     });
     let (sep_rect, _) = ui.allocate_exact_size(egui::vec2(avail_w, 1.0), Sense::hover());
     ui.painter().rect_filled(sep_rect, 0.0, p.border);
     ui.add_space(2.0);
 
     let list_h = (max_height - 26.0).max(56.0);
-    let effective_vh = if *state.viewport_h > ROW_HEIGHT { (*state.viewport_h).min(list_h) } else { list_h };
+    let effective_vh = if *state.viewport_h > row_h { (*state.viewport_h).min(list_h) } else { list_h };
     let (space_pressed, enter_pressed) = ui.input(|i| {
         let plain = !(i.modifiers.ctrl || i.modifiers.alt || i.modifiers.shift || i.modifiers.command);
         (plain && i.key_pressed(egui::Key::Space), plain && i.key_pressed(egui::Key::Enter))
@@ -96,8 +169,8 @@ pub fn show(
     // Clamp scroll offset upfront when keyboard navigation moves outside the current viewport so
     // `show_rows` always builds the target row and `request_focus()` succeeds.
     if let Some(target_idx) = state.scroll_to_row.take() {
-        let row_top = target_idx as f32 * ROW_HEIGHT;
-        let row_bottom = row_top + ROW_HEIGHT;
+        let row_top = target_idx as f32 * row_h;
+        let row_bottom = row_top + row_h;
         if row_top < *state.scroll_offset_y {
             *state.scroll_offset_y = row_top;
         } else if row_bottom > *state.scroll_offset_y + effective_vh {
@@ -110,66 +183,24 @@ pub fn show(
     if state.focus_next.is_some() {
         scroll = scroll.vertical_scroll_offset(*state.scroll_offset_y);
     }
+    let layout = RowLayout { name_w, wave_w, wide: state.wide };
 
     let output = ui
         .scope(|ui| {
             // Set vertical item_spacing to 0 BEFORE `show_rows` so ScrollArea's internal
-            // `row_height_with_spacing` matches `ROW_HEIGHT` exactly.
+            // `row_height_with_spacing` matches the row height exactly.
             ui.spacing_mut().item_spacing.y = 0.0;
-            scroll.show_rows(ui, ROW_HEIGHT, rows.len(), |ui, row_range| {
+            scroll.show_rows(ui, row_h, rows.len(), |ui, row_range| {
                 for idx in row_range {
                     let row = &rows[idx];
-                    let entry = &entries[row.entry_index];
-                    let item = TableRow {
-                        key: &entry.rel_path,
-                        name: &entry.file_name,
-                        duration_ms: entry.duration_ms,
-                        codec: entry.codec,
-                        similarity: row.similarity,
-                    };
-                    let selected = state.selected_keys.iter().any(|k| k == item.key) || state.selected_key == Some(item.key);
-                    let want_focus = state.focus_next.as_deref() == Some(item.key);
-                    let resp = sample_table_row(ui, table_id, &item, name_w, selected);
-                    let multi_drag = state.selected_keys.len() > 1 && state.selected_keys.iter().any(|k| k == item.key);
-                    let root_buf = state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten();
-                    let batch_items: Vec<SampleDrag> = if multi_drag {
-                        rows.iter()
-                            .filter_map(|r| entries.get(r.entry_index))
-                            .filter(|e| state.selected_keys.iter().any(|k| k == &e.rel_path))
-                            .map(|e| SampleDrag { path: e.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf.clone() })
-                            .collect()
-                    } else {
-                        Vec::new()
-                    };
-                    if batch_items.len() > 1 {
-                        let count = batch_items.len();
-                        resp.dnd_set_drag_payload(SampleDragBatch { items: batch_items });
-                        if resp.dragged()
-                            && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
-                        {
-                            let p = crate::theme::palette();
-                            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, table_id.with("sample-drag-chip")));
-                            let label = format!("{} (+{} more)", item.name, count - 1);
-                            let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.5), p.text);
-                            let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
-                            painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
-                            painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
-                        }
-                    } else {
-                        let drag = SampleDrag { path: entry.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf };
-                        resp.dnd_set_drag_payload(drag);
-                        if resp.dragged()
-                            && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
-                        {
-                            let p = crate::theme::palette();
-                            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, table_id.with("sample-drag-chip")));
-                            let galley = painter.layout_no_wrap(item.name.to_string(), egui::FontId::proportional(11.5), p.text);
-                            let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
-                            painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
-                            painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
-                        }
+                    // Rows always come with their entries; a stale row is skipped, never a panic.
+                    let Some(entry) = entries.get(row.entry_index) else { continue };
+                    let selected = state.selected_keys.iter().any(|k| k == &entry.rel_path) || state.selected_key == Some(entry.rel_path.as_str());
+                    let want_focus = state.focus_next.as_deref() == Some(entry.rel_path.as_str());
+                    let (resp, star_clicked) = sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected);
+                    if !state.wide {
+                        set_drag_payload(ui, table_id, &resp, entry, entries, rows, &state);
                     }
-
                     let primary_click = resp.clicked_by(egui::PointerButton::Primary) && !space_pressed && !enter_pressed;
                     if want_focus || primary_click {
                         resp.request_focus();
@@ -180,7 +211,13 @@ pub fn show(
                         });
                         focused = Some(idx);
                     }
-                    if resp.double_clicked() {
+                    let mut tag_change = None;
+                    resp.context_menu(|ui| tag_change = tag_menu(ui, table_id, entry, &state.data));
+                    if let Some((tag, on)) = tag_change {
+                        event = Some(TableEvent::SetTag { idx, tag, on });
+                    } else if star_clicked {
+                        event = Some(TableEvent::ToggleFavorite(idx));
+                    } else if resp.double_clicked() {
                         event = Some(TableEvent::Assign(idx));
                     } else if primary_click {
                         let (ctrl, shift) = ui.input(|i| (i.modifiers.command || i.modifiers.ctrl, i.modifiers.shift));
@@ -198,57 +235,129 @@ pub fn show(
     if let Some(at) = focused {
         // Consume plain navigation/action keys so egui's built-in directional focus traversal
         // never escapes the virtualized ScrollArea into the Previewer below.
-        let (enter_hit, space_hit, down_hit, up_hit) = ui.input_mut(|i| {
+        let (enter_hit, space_hit, down_hit, up_hit, f_hit) = ui.input_mut(|i| {
             (
                 i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::Space),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
                 i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                i.consume_key(egui::Modifiers::NONE, egui::Key::F),
             )
         });
+        let next = if down_hit && at + 1 < rows.len() {
+            Some(at + 1)
+        } else if up_hit && at > 0 {
+            Some(at - 1)
+        } else {
+            None
+        };
         if event.is_none() {
             if enter_hit {
                 event = Some(TableEvent::Assign(at));
             } else if space_hit {
                 event = Some(TableEvent::TogglePlay);
-            } else if down_hit && at + 1 < rows.len() {
-                let next = at + 1;
-                let next_key = entries[rows[next].entry_index].rel_path.as_str();
-                let next_id = row_id(table_id, next_key);
-                ui.memory_mut(|m| m.request_focus(next_id));
+            } else if f_hit {
+                event = Some(TableEvent::ToggleFavorite(at));
+            } else if let Some(next) = next
+                && let Some(next_entry) = entries.get(rows[next].entry_index)
+            {
+                let next_key = next_entry.rel_path.as_str();
+                ui.memory_mut(|m| m.request_focus(row_id(table_id, next_key)));
                 *state.focus_next = Some(next_key.to_string());
                 *state.scroll_to_row = Some(next);
                 event = Some(TableEvent::MoveFocus(next));
-            } else if up_hit && at > 0 {
-                let prev = at - 1;
-                let prev_key = entries[rows[prev].entry_index].rel_path.as_str();
-                let prev_id = row_id(table_id, prev_key);
-                ui.memory_mut(|m| m.request_focus(prev_id));
-                *state.focus_next = Some(prev_key.to_string());
-                *state.scroll_to_row = Some(prev);
-                event = Some(TableEvent::MoveFocus(prev));
             }
         }
     }
-
     event
 }
 
-fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, col: SortColumn, query: &mut MediaQuery) {
-    let p = crate::theme::palette();
-    let active = query.sort_column == col;
-    let arrow = if active {
-        match query.sort_direction {
-            SortDirection::Asc => " ▲",
-            SortDirection::Desc => " ▼",
+/// A row's right-click menu: a field to add a new tag, one-click buttons for this place's other
+/// tags, and a Remove button for each tag the row has. Returns the tag and whether to add it.
+fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, data: &RowData<'_>) -> Option<(String, bool)> {
+    let draft_id = table_id.with("tag-draft");
+    let mut draft: String = ui.data_mut(|d| d.get_temp(draft_id)).unwrap_or_default();
+    let mut out = None;
+    let title = ui.label(RichText::new("Add tag").strong());
+    ui.horizontal(|ui| {
+        let edit = ui.add(egui::TextEdit::singleline(&mut draft).hint_text("Punchy").desired_width(140.0).id(table_id.with("tag-field"))).labelled_by(title.id);
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let has_name = !draft.trim().is_empty();
+        if (ui.add_enabled(has_name, egui::Button::new("Add")).clicked() || enter) && has_name {
+            out = Some((draft.trim().to_string(), true));
         }
+    });
+    let own = data.tags.get(&entry.rel_path).map(|t| &t.tags);
+    let mut others: std::collections::BTreeSet<&String> = data.tags.values().flat_map(|t| t.tags.iter()).collect();
+    others.retain(|t| !own.is_some_and(|o| o.contains(*t)));
+    for tag in others.into_iter().take(8) {
+        if ui.button(format!("Tag \"{tag}\"")).clicked() {
+            out = Some((tag.clone(), true));
+        }
+    }
+    if let Some(own) = own.filter(|o| !o.is_empty()) {
+        ui.separator();
+        for tag in own {
+            if ui.button(format!("Remove tag \"{tag}\"")).clicked() {
+                out = Some((tag.clone(), false));
+            }
+        }
+    }
+    if out.is_some() {
+        draft.clear();
+        ui.close();
+    }
+    ui.data_mut(|d| d.insert_temp(draft_id, draft));
+    out
+}
+
+fn set_drag_payload(
+    ui: &egui::Ui,
+    table_id: egui::Id,
+    resp: &egui::Response,
+    entry: &MediaSampleEntry,
+    entries: &[MediaSampleEntry],
+    rows: &[MediaQueryRow],
+    state: &TableState<'_>,
+) {
+    let multi_drag = state.selected_keys.len() > 1 && state.selected_keys.iter().any(|k| k == &entry.rel_path);
+    let root_buf = state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten();
+    let batch_items: Vec<SampleDrag> = if multi_drag {
+        rows.iter()
+            .filter_map(|r| entries.get(r.entry_index))
+            .filter(|e| state.selected_keys.iter().any(|k| k == &e.rel_path))
+            .map(|e| SampleDrag { path: e.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf.clone() })
+            .collect()
     } else {
-        ""
+        Vec::new()
+    };
+    let label = if batch_items.len() > 1 {
+        let label = format!("{} (+{} more)", entry.file_name, batch_items.len() - 1);
+        resp.dnd_set_drag_payload(SampleDragBatch { items: batch_items });
+        label
+    } else {
+        resp.dnd_set_drag_payload(SampleDrag { path: entry.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf });
+        entry.file_name.clone()
+    };
+    if resp.dragged()
+        && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
+    {
+        crate::browser::paint_drag_chip(ui.ctx(), table_id, pos, label);
+    }
+}
+
+fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, col: Option<SortColumn>, query: &mut MediaQuery) {
+    let p = crate::theme::palette();
+    let active = col.is_some_and(|c| query.sort_column == c);
+    let arrow = match (active, query.sort_direction) {
+        (true, SortDirection::Asc) => " ▲",
+        (true, SortDirection::Desc) => " ▼",
+        _ => "",
     };
     let text = format!("{title}{arrow}");
     let color = if active { p.accent_text_on(p.hover) } else { p.muted };
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::click());
-    if resp.hovered() {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width.max(20.0), 20.0), if col.is_some() { Sense::click() } else { Sense::hover() });
+    if resp.hovered() && col.is_some() {
         ui.painter().rect_filled(rect, CornerRadius::same(3), p.hover);
     }
     let galley = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), color);
@@ -257,6 +366,7 @@ fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, c
         _ => rect.left() + 4.0,
     };
     ui.painter().galley(egui::pos2(x, rect.center().y - galley.size().y * 0.5), galley, color);
+    let Some(col) = col else { return };
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
     if resp.on_hover_text(format!("Sort by {title}")).clicked() {
         query.toggle_sort(col);
@@ -267,11 +377,37 @@ fn row_id(table_id: egui::Id, key: &str) -> egui::Id {
     table_id.with(("media-pool-row", key))
 }
 
-fn sample_table_row(ui: &mut egui::Ui, table_id: egui::Id, item: &TableRow<'_>, name_w: f32, selected: bool) -> egui::Response {
-    let p = crate::theme::palette();
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
-    let resp = ui.interact(rect, row_id(table_id, item.key), Sense::click_and_drag());
+#[derive(Clone, Copy)]
+struct RowLayout {
+    name_w: f32,
+    wave_w: f32,
+    wide: bool,
+}
 
+#[allow(clippy::too_many_arguments)]
+fn text_at(ui: &egui::Ui, text: String, font: FontId, color: egui::Color32, x: f32, y: f32, max_w: f32, right: bool) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(16.0));
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    let x = if right { x + max_w - g.size().x } else { x };
+    ui.painter().galley(egui::pos2(x, y - g.size().y * 0.5), g, color);
+}
+
+/// One row. Returns the row's response and whether its star was clicked.
+#[allow(clippy::too_many_arguments)]
+fn sample_table_row(
+    ui: &mut egui::Ui,
+    table_id: egui::Id,
+    entry: &MediaSampleEntry,
+    row: &MediaQueryRow,
+    data: &RowData<'_>,
+    l: RowLayout,
+    row_h: f32,
+    selected: bool,
+) -> (egui::Response, bool) {
+    let p = crate::theme::palette();
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::hover());
+    let resp = ui.interact(rect, row_id(table_id, &entry.rel_path), Sense::click_and_drag());
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
     if selected {
         let tint = egui::Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 36);
@@ -280,41 +416,112 @@ fn sample_table_row(ui: &mut egui::Ui, table_id: egui::Id, item: &TableRow<'_>, 
         ui.painter().rect_filled(row_rect, CornerRadius::same(4), p.hover);
     }
 
-    // Left: filename (truncated with ellipsis)
-    let name_left = rect.left() + 6.0;
-    let mut name_job = egui::text::LayoutJob::simple_singleline(item.name.to_string(), FontId::proportional(11.5), if selected { p.text } else { p.secondary });
-    name_job.wrap = egui::text::TextWrapping::truncate_at_width((name_w - 6.0).max(32.0));
-    let name_galley = ui.fonts_mut(|f| f.layout_job(name_job));
-    ui.painter().galley(egui::pos2(name_left, rect.center().y - name_galley.size().y * 0.5), name_galley, p.text);
+    let facets = data.facets.samples.get(row.entry_index);
+    let role = match data.roles.get(&row.entry_index) {
+        Some(&role) => role,
+        None if facets.is_some() => sample_role(data.facets, row.entry_index, entry, None),
+        None => Role::Other,
+    };
+    let tint = role_color(role);
+    let file_tags = data.tags.get(&entry.rel_path);
+    let mut x = rect.left() + 4.0;
 
-    // Right: Length (or similarity % when Similar search is active)
-    let len_text = match item.similarity {
+    // Star (window only).
+    let mut star_clicked = false;
+    if l.wide {
+        let fav = file_tags.is_some_and(|t| t.favorite);
+        let star_rect = egui::Rect::from_center_size(egui::pos2(x + STAR_COL_W * 0.5, rect.center().y), egui::vec2(STAR_COL_W, STAR_COL_W));
+        let star = ui.interact(star_rect, row_id(table_id, &entry.rel_path).with("star"), Sense::click());
+        let (glyph, color) = if fav { ("★", p.warning) } else { ("☆", p.disabled) };
+        text_at(ui, glyph.into(), FontId::proportional(13.0), color, star_rect.left() + 3.0, rect.center().y, STAR_COL_W, false);
+        star.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, fav, "Favorite"));
+        star_clicked = star.on_hover_text("Favorite (F)").clicked();
+        x += STAR_COL_W + 4.0;
+    }
+
+    // Waveform thumbnail.
+    let wave_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 4.0), egui::vec2(l.wave_w, row_h - 8.0));
+    ui.painter().rect_filled(wave_rect, CornerRadius::same(3), p.panel);
+    let thumb = data.thumbs.and_then(|(cache, root)| {
+        let got = cache.get(root, entry);
+        if got.is_none() && entry.size_bytes > 0 {
+            cache.request(root, entry);
+        }
+        got
+    });
+    let late = thumb.as_ref().and_then(|t| late_label(t.attack));
+    match &thumb {
+        Some(t) => paint_wave(ui.painter(), wave_rect.shrink2(egui::vec2(2.0, 1.0)), &t.wave, tint, 1.0),
+        None => {
+            let mid = wave_rect.center().y;
+            ui.painter().line_segment([egui::pos2(wave_rect.left() + 2.0, mid), egui::pos2(wave_rect.right() - 2.0, mid)], Stroke::new(1.0, p.border));
+        }
+    }
+    x += l.wave_w + 6.0;
+
+    // Name, and the pack (with the slot in the docked tab) under it.
+    let pack = facets.and_then(|f| data.facets.packs.get(f.pack));
+    let slot = facets.and_then(|f| f.slot).map(|s| s.label());
+    let name_color = if selected { p.text } else { p.secondary };
+    text_at(ui, entry.file_name.clone(), crate::theme::medium(12.0), name_color, x, rect.center().y - 7.0, l.name_w, false);
+    let mut sub = pack.map_or_else(String::new, |p| p.name.clone());
+    if !l.wide
+        && let Some(slot) = &slot
+    {
+        sub = if sub.is_empty() { slot.clone() } else { format!("{sub} · {slot}") };
+    }
+    text_at(ui, sub, FontId::proportional(10.5), p.muted, x, rect.center().y + 7.0, l.name_w, false);
+    x += l.name_w + 4.0;
+
+    // Role badge: filled for a sure role, outlined when the pack says "listen to check" or the
+    // name is only a guess.
+    let sure = facets.is_some_and(|f| f.role_source == RoleSource::Pack);
+    if l.wide {
+        let badge = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(ROLE_COL_W - 4.0, 16.0));
+        if sure {
+            ui.painter().rect_filled(badge, CornerRadius::same(8), tint.gamma_multiply(0.25));
+        }
+        ui.painter().rect_stroke(badge, CornerRadius::same(8), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
+        text_at(ui, role.label().into(), FontId::proportional(10.5), tint, badge.left() + 6.0, badge.center().y, badge.width() - 8.0, false);
+        x += ROLE_COL_W + 4.0;
+    }
+
+    if l.wide {
+        text_at(ui, slot.clone().unwrap_or_else(|| "—".into()), FontId::monospace(10.5), p.muted, x, rect.center().y, SLOT_COL_W, false);
+        x += SLOT_COL_W + 4.0;
+        text_at(ui, late.clone().unwrap_or_default(), FontId::monospace(10.5), p.warning, x, rect.center().y, LATE_COL_W, true);
+        x += LATE_COL_W + 4.0;
+    }
+    let len_text = match row.similarity {
         Some(sim) => format!("{}%", (f64::from(sim) * 100.0 + 0.5).floor()),
-        None => format_compact_duration(item.duration_ms),
+        None => format_compact_duration(entry.duration_ms),
     };
-    let len_galley = ui.painter().layout_no_wrap(len_text, FontId::monospace(10.5), p.muted);
-    let len_right = rect.right() - 6.0;
-    ui.painter().galley(
-        egui::pos2((len_right - len_galley.size().x).max(name_left + name_w + FOLDER_COL_W), rect.center().y - len_galley.size().y * 0.5),
-        len_galley,
-        p.muted,
-    );
+    let len_color = if !l.wide && late.is_some() { p.warning } else { p.muted };
+    text_at(ui, len_text, FontId::monospace(10.5), len_color, x, rect.center().y, LENGTH_COL_W, true);
+    x += LENGTH_COL_W + 4.0;
+    if l.wide {
+        text_at(ui, format_date(entry.mtime_ms), FontId::monospace(10.5), p.muted, x, rect.center().y, DATE_COL_W, true);
+    }
 
-    // Middle: the top folder under the library, or `—` for a file at its root.
-    let folder = top_folder(item.key);
-    let mut folder_job =
-        egui::text::LayoutJob::simple_singleline(if folder.is_empty() { "—".to_string() } else { folder.to_string() }, FontId::proportional(11.0), p.muted);
-    folder_job.wrap = egui::text::TextWrapping::truncate_at_width(FOLDER_COL_W - 6.0);
-    let folder_galley = ui.fonts_mut(|f| f.layout_job(folder_job));
-    ui.painter().galley(egui::pos2(name_left + name_w + 4.0, rect.center().y - folder_galley.size().y * 0.5), folder_galley, p.muted);
-
-    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, item.name));
-    let tip = if item.codec == AudioCodec::Flac {
-        format!("{} · FLAC (preview only)", item.key)
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &entry.file_name));
+    let mut tip = format!("{}\n{}", entry.rel_path, role.label());
+    if let Some(late) = &late {
+        tip.push_str(&format!("\nStarts {late} late: the hit sounds after the beat. \"Start at hit\" cuts the silence when it goes into the map."));
+    }
+    match facets.map(|f| f.role_source) {
+        Some(RoleSource::PackListen) => tip.push_str("\nRole from the pack's guide: listen to check."),
+        Some(RoleSource::FileName) => tip.push_str("\nRole guessed from the file name."),
+        _ => {}
+    }
+    if entry.duration_ms > (THUMB_MAX_SECONDS * 1000) as f64 {
+        tip.push_str(&format!("\nThe waveform shows the first {THUMB_MAX_SECONDS} s."));
+    }
+    tip.push_str(if entry.codec == AudioCodec::Flac {
+        "\nFLAC (preview only)"
     } else {
-        format!("{} · Click to preview or drag onto a lane", item.key)
-    };
-    resp.on_hover_text(RichText::new(tip).size(11.0))
+        "\nClick to preview. Double-click or Enter puts it on the active lane."
+    });
+    (resp.on_hover_text(RichText::new(tip).size(11.0)), star_clicked)
 }
 
 #[cfg(test)]
@@ -327,5 +534,12 @@ mod tests {
         assert_eq!(format_compact_duration(420.0), "0.42s");
         assert_eq!(format_compact_duration(1_250.0), "1.25s");
         assert_eq!(format_compact_duration(12_340.0), "12.3s");
+    }
+
+    #[test]
+    fn formats_dates_as_utc_days() {
+        assert_eq!(format_date(0), "—");
+        assert_eq!(format_date(1_709_337_600_000), "2024-03-02");
+        assert_eq!(format_date(951_782_400_000), "2000-02-29");
     }
 }

@@ -2,7 +2,10 @@
 
 mod index;
 pub mod query;
+pub mod thumbs;
+pub mod tree;
 mod watch;
+pub mod wave;
 
 pub use index::{
     AudioCodec, AudioFileMetadata, MAX_MEDIA_POOL_FILES, MediaPoolCache, MediaPoolIndex, MediaPoolSnapshot, MediaSampleEntry, normalize_root_key,

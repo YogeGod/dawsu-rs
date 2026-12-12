@@ -1522,6 +1522,7 @@ impl Native {
                 self.preview_window = false;
             }
         }
+        browser::window::show_viewport(&ctx, &mut self.app, self.scene.as_ref(), &mut self.browser);
         if !self.shared_base.modal()
             && let Some(result) = self.app.take_shared_base_apply_all_result()
         {
