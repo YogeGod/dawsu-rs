@@ -1,7 +1,7 @@
 # Sample browser: pop-out window, folder tree, pack filters (plan)
 
 Date: 2026-12-12. Branch `feat/sample-browser` (worktree `E:\dev-caches\wt-sample-browser`), based on
-`feat/hitsound-pack-presets` (fa790c76). Status: owner picked 2026-12-12 (below); `/plan-review` next.
+`feat/hitsound-pack-presets` (fa790c76). Status: owner picked 2026-12-12; `/plan-review` done (changes in §3.10); building.
 
 ![The recommended design: pop-out window (left), docked Media tab (right)](img/sample-browser-hero.png)
 
@@ -202,6 +202,40 @@ sounds want their lead-in).
 - **Off:** samples go in exactly as now.
 - Not in this slice: trimming samples already in the map (the Sample Editor and the sample check's
   auto-fix already do that).
+
+## 3.10 Changes from `/plan-review` (2026-12-12, verdict: changes requested; all accepted)
+
+- **C1 pack credits.** File names alone cannot tell most presets apart (Metal and midorijeon share
+  all 12 names; Serendipity has no file list). A folder gets a preset's credits only on a **unique
+  best** match: share ≥ 60 % **and** distinctive evidence: non-osu! file names (Practice 1), or
+  for an osu!-named preset, the folder's name equals the preset name without the author's name
+  (`[BASIC] Anime`), or an author word in the path plus the best share. A tie gives no credit
+  and a "may be: A, B" line. Matching runs per folder that holds audio, and on the place's root
+  itself (its folder name), so "pick the pack folder as the place" keeps the credit.
+- **C2 tags store.** States `Loading | Ready | Refused(reason)`. Stars and `F` are off until
+  `Ready`. A refused (corrupt or newer-format) file is never overwritten. One background writer,
+  latest snapshot wins, generation-guarded (M7). The store is a `Browser`-owned service in
+  `dawsu-application::sample_tags` with a revision counter for the query cache key.
+- **M2/M3 keys and focus.** Docked: `F`, Left/Right, Esc go to the browser only while a row or the
+  tree has focus (added to the hold-back list in `input.rs`); `Ctrl+F` focuses search only in the
+  pop-out (it stays "Filter lanes" in the main window). The pop-out has its own focus flag that
+  never feeds the main window's key routing.
+- **M4 repaint.** Repaint only while a thumbnail request is in flight; failed decodes are marked.
+  The pop-out redraws the whole app (immediate viewport): Task 1 records frame time.
+- **M5 query.** One pass: base match, then facet bits, then all counts. Cache key adds facet
+  filters, folder, tags revision. Budget test at 8,000 entries.
+- **M6 thumbs.** Done in `thumbs.rs`: failed marker, duplicate requests skipped, files opened
+  through `resolve_media_path`, bounded parse; plus `retain_only` prunes thumbnails of files the
+  index no longer has.
+- **M8 role.** Role replaces `MediaQuery.tag` and `BROWSER_TAGS`; buckets add **Perc**; sources:
+  preset, then fingerprint tag when scanned, then file name. User tags are `user_tags`.
+- **M9 lib.rs.** `browser` becomes a folder module (`browser/mod.rs`), so `lib.rs` keeps one line.
+- **Minor:** `truncated` flag on the scan snapshot (not "exactly 8,000"), notice says "add the pack
+  folder as a Custom folder"; row height is a parameter; leaving the Media tab does not stop the
+  pop-out's preview; pop-out actions follow the busy/modal checks; Task 1 checks ghost drops (else
+  the wide view sets no drag payload); thumbnail peaks stay in `dawsu-media-pool` because they are
+  cache data next to the index (deps: foundation + audio, allowed); the tree starts folded;
+  final screenshots are real renders.
 
 ```mermaid
 flowchart LR
