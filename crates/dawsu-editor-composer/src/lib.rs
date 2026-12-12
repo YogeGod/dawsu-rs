@@ -390,7 +390,6 @@ impl Composer {
     /// The result is kept between 5 and 100.
     pub fn volume_for_lanes(&mut self, value: i32, relative: bool, lanes: Option<&BTreeSet<SampleIdentity>>) -> bool {
         let default_mode = self.default_hitsound_mode;
-        let lanes = if default_mode { None } else { lanes };
         let hits = self.hitsounds();
         let moments: BTreeSet<_> =
             self.selected.items().iter().filter_map(|key| hits.moments().get(key.moment)?.has_hit(&key.lane).then_some(key.moment)).collect();
@@ -406,7 +405,18 @@ impl Composer {
         for index in moments {
             let id = MomentId(index);
             let moment = hits.moment(id);
-            if default_mode {
+            let picked = |lane: &SampleIdentity| match lanes {
+                Some(lanes) => lanes.contains(hits.lane_slot(lane).unwrap_or(lane)),
+                None => self.selected.contains(&HitKey { moment: index, lane: lane.clone() }),
+            };
+            let kept = if default_mode { default_mode::kept_targets(hits, id, picked) } else { Vec::new() };
+            if !kept.is_empty() {
+                // Only kept hits picked: each takes the edit on its own volume.
+                individual.extend(kept.into_iter().filter(|lane| edit(moment.hit_volume(lane)) != moment.hit_volume(lane)).map(|lane| {
+                    let after = edit(moment.hit_volume(&lane));
+                    (id, lane, after)
+                }));
+            } else if default_mode {
                 // The skin hits' volume; a kept hit on another lane keeps its own.
                 let before = default_mode::default_moment_volume(hits, id);
                 if edit(before) != before {
@@ -532,9 +542,11 @@ impl Composer {
         };
         let default_mode = self.default_hitsound_mode;
         let moment = hits.moment(id);
-        if !default_mode && let Some(lanes) = lanes {
-            let changes: Vec<_> =
-                moment.hits().filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)) && moment.hit_volume(lane) != target).cloned().collect();
+        let in_scope = |lanes: &BTreeSet<SampleIdentity>, lane: &SampleIdentity| lanes.contains(hits.lane_slot(lane).unwrap_or(lane));
+        // Default mode: a stroke on a kept hit's row only sets that hit; else it is a moment edit.
+        let kept = lanes.filter(|_| default_mode).map(|l| default_mode::kept_targets(hits, id, |lane| in_scope(l, lane))).unwrap_or_default();
+        if let Some(lanes) = lanes.filter(|_| !default_mode || !kept.is_empty()) {
+            let changes: Vec<_> = moment.hits().filter(|lane| in_scope(lanes, lane) && moment.hit_volume(lane) != target).cloned().collect();
             if changes.is_empty() {
                 return false;
             }

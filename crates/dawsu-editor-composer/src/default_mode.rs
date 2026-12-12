@@ -97,6 +97,14 @@ pub fn set_default_volume(hits: &mut Hitsounds, id: MomentId, lane: Option<&Samp
     }
 }
 
+/// The kept hits of moment `id` a Default-mode edit goes to: the hits `picked` names, when none of
+/// them is a skin hit (a Volume stroke on the kept hit's row, or only the kept hit selected).
+/// Empty: the edit is a moment edit (`set_default_volume` with `None`).
+pub fn kept_targets(hits: &Hitsounds, id: MomentId, picked: impl Fn(&SampleIdentity) -> bool) -> Vec<SampleIdentity> {
+    let named: Vec<SampleIdentity> = hits.moment(id).hits().filter(|h| picked(h)).cloned().collect();
+    if named.iter().any(|h| is_default_skin_lane(hits, h)) { Vec::new() } else { named }
+}
+
 /// The volume a Default-mode moment edit starts from: the skin hits' shared volume, or the
 /// moment's reference volume when it has no skin hits.
 pub fn default_moment_volume(hits: &Hitsounds, id: MomentId) -> i32 {
@@ -691,6 +699,26 @@ mod tests {
         c.undo();
         c.undo();
         assert_eq!(hit_at(&c, 1000.0, &normal2).map(|(v, _)| v), Some(30), "undo restores the kept hit");
+    }
+
+    /// Item 1: a lane-scoped or all-lanes Volume edit with only the kept hit picked sets only that
+    /// hit (Volume lane stroke scoped to its row, selection volume with only it selected).
+    #[test]
+    fn default_mode_scoped_volume_edits_on_the_kept_hit_set_only_that_hit() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let skin = canonical_default_lane(SampleSet::Normal, Hitsound::Normal);
+        let scope = std::collections::BTreeSet::from([normal2.clone()]);
+        c.selected.replace([crate::HitKey { moment: 0, lane: normal2.clone() }]);
+        let checks: [(&str, bool); 3] = [
+            ("volume lane stroke", c.set_moment_volume_at(1000.0, 80, Some(&scope))),
+            ("lane scope", c.volume_for_lanes(70, false, Some(&scope))),
+            ("all lanes, only the kept hit selected", c.volume_for_lanes(65, false, None)),
+        ];
+        for (name, changed) in checks {
+            assert!(changed, "{name}: the edit changed something");
+        }
+        assert_eq!(hit_at(&c, 1000.0, &normal2).map(|(v, _)| v), Some(65), "the kept hit took the edits");
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&skin), 60, "the skin hit is unchanged");
     }
 
     /// A moment edit on a moment whose only hit is kept changes that hit (else it would do nothing).
