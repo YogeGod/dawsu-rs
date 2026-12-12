@@ -43,16 +43,24 @@ pub(super) struct VolumeBar {
 
 /// The `(lane, volume)` of each hit a Volume-lane stroke on moment `id` sets: the hits in `scope`
 /// (all hits when `None`). In Default mode the skin hits go as one group and a kept hit only when
-/// `scope` names its row (`default_mode::volume_targets`).
-pub(super) fn stroke_gains(hits: &Hitsounds, id: MomentId, scope: Option<&BTreeSet<SampleIdentity>>, default_mode: bool) -> Vec<(SampleIdentity, i32)> {
+/// `scope` names its row or, with no scope, `selected` (the hits selected on the moment) has it.
+pub(super) fn stroke_gains(hits: &Hitsounds, id: MomentId, scope: Option<&BTreeSet<SampleIdentity>>, default_mode: bool, selected: &BTreeSet<SampleIdentity>) -> Vec<(SampleIdentity, i32)> {
     let moment = hits.moment(id);
     let in_scope = |lane: &SampleIdentity| scope.is_none_or(|lanes| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)));
     let lanes: Vec<SampleIdentity> = if default_mode {
-        dawsu_editor_composer::default_mode::volume_targets(hits, id, scope.map(|_| &in_scope as &dyn Fn(&SampleIdentity) -> bool))
+        // No lane scope: the hits selected on the moment name the hits (none selected: a moment edit).
+        let in_selection = |lane: &SampleIdentity| selected.contains(lane);
+        let picked: Option<&dyn Fn(&SampleIdentity) -> bool> = if scope.is_some() { Some(&in_scope) } else if selected.is_empty() { None } else { Some(&in_selection) };
+        dawsu_editor_composer::default_mode::volume_targets(hits, id, picked)
     } else {
         moment.hits().filter(|lane| in_scope(lane)).cloned().collect()
     };
     lanes.into_iter().map(|lane| (lane.clone(), moment.hit_volume(&lane))).collect()
+}
+
+/// The lanes of the hits selected on moment `id` (a stroke from the selection passes them to `stroke_gains`).
+pub(super) fn selected_lanes(composer: &Composer, id: usize) -> BTreeSet<SampleIdentity> {
+    composer.selected.items().iter().filter(|key| key.moment == id).map(|key| key.lane.clone()).collect()
 }
 
 impl VolumeBar {
@@ -63,10 +71,11 @@ impl VolumeBar {
         active_lane: Option<&SampleIdentity>,
         hits: &Hitsounds,
         default_mode: bool,
+        selected: &BTreeSet<SampleIdentity>,
     ) -> Option<Self> {
         if scope.is_some() || default_mode {
             // Default mode: every bar is scoped to the hits the stroke sets, so a kept hit outside it keeps its volume.
-            let gains = stroke_gains(hits, id, scope, default_mode);
+            let gains = stroke_gains(hits, id, scope, default_mode, selected);
             if gains.is_empty() {
                 return None;
             }
@@ -152,7 +161,7 @@ impl VolumeSpread {
             .into_iter()
             .filter_map(|index| {
                 let moment = hits.moments().get(index)?;
-                VolumeBar::new(MomentId(index), moment, scope, active_lane, hits, composer.default_hitsound_mode)
+                VolumeBar::new(MomentId(index), moment, scope, active_lane, hits, composer.default_hitsound_mode, &selected_lanes(composer, index))
             })
             .collect();
         let gains = bars.iter().flat_map(|bar| bar.gains.iter().map(|(_, gain)| *gain));
@@ -243,7 +252,7 @@ impl ControllerStroke {
                     .into_iter()
                     .filter_map(|id| {
                         let moment = moments.get(id)?;
-                        let bar = VolumeBar::new(MomentId(id), moment, scope, active_lane, hits, default_mode)?;
+                        let bar = VolumeBar::new(MomentId(id), moment, scope, active_lane, hits, default_mode, &selected_lanes(composer, id))?;
                         let reference = bar.current_reference(moment);
                         Some((bar, reference))
                     })
@@ -268,8 +277,8 @@ impl ControllerStroke {
             if !span.is_finite() || span <= 0.0 {
                 return None;
             }
-            let left_bar = VolumeBar::new(MomentId(left_id), left_m, scope, active_lane, hits, default_mode)?;
-            let right_bar = VolumeBar::new(MomentId(right_id), right_m, scope, active_lane, hits, default_mode)?;
+            let left_bar = VolumeBar::new(MomentId(left_id), left_m, scope, active_lane, hits, default_mode, &BTreeSet::new())?;
+            let right_bar = VolumeBar::new(MomentId(right_id), right_m, scope, active_lane, hits, default_mode, &BTreeSet::new())?;
             let left_v = left_bar.current_reference(left_m);
             let right_v = right_bar.current_reference(right_m);
             let frac = (point.0 - left_t) / span;
@@ -373,7 +382,7 @@ impl ControllerStroke {
                 *last = current;
                 for (id, _) in &values {
                     if !originals.contains_key(&id.0)
-                        && let Some(bar) = VolumeBar::new(*id, &hits.moments()[id.0], scope.as_ref(), active_lane.as_ref(), hits, default_mode)
+                        && let Some(bar) = VolumeBar::new(*id, &hits.moments()[id.0], scope.as_ref(), active_lane.as_ref(), hits, default_mode, &BTreeSet::new())
                     {
                         originals.insert(id.0, bar);
                     }
@@ -679,6 +688,18 @@ mod tests {
         c.undo();
         drag(&mut c, 50.0, Mods::NONE, Some(&BTreeSet::from([normal_index_2()])));
         assert_eq!(skin_and_kept(&c, &normal), (100, 100, 50), "a drag on the kept row sets the kept hit only");
+        c.undo();
+        assert_eq!(skin_and_kept(&c, &normal), (100, 100, 30));
+        // A drag on the hitnormal and kept rows moves both by the drag; the clap follows the hitnormal.
+        let both = BTreeSet::from([normal.clone(), normal_index_2()]);
+        let mut stroke = ControllerStroke::start(&mut c, bar(1000.0, 90.0, Mods::NONE), 1.0, Some(&both), Some(&normal), ToolKind::Select).unwrap();
+        stroke.finish(&mut c, bar(1000.0, 90.0, Mods::NONE));
+        assert_eq!(skin_and_kept(&c, &normal), (90, 90, 20), "a drag on both rows moves both");
+        c.undo();
+        // Only the kept hit selected: an unscoped drag on its bar sets that hit only.
+        c.selected.replace([HitKey { moment: 0, lane: normal_index_2() }]);
+        drag(&mut c, 50.0, Mods::NONE, None);
+        assert_eq!(skin_and_kept(&c, &normal), (100, 100, 50), "a drag with only the kept hit selected sets that hit only");
         c.undo();
         assert_eq!(skin_and_kept(&c, &normal), (100, 100, 30));
 

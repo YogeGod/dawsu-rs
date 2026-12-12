@@ -30,11 +30,12 @@ impl TransformBar {
         active_lane: Option<&SampleIdentity>,
         hits: &Hitsounds,
         default_mode: bool,
+        selected: &BTreeSet<SampleIdentity>,
     ) -> Option<Self> {
         let time_ms = moment.time().ms();
         if scope.is_some() || default_mode {
             // Default mode: a kept hit outside the scope is not a bar hit, so it keeps its volume.
-            let gains = controller::stroke_gains(hits, id, scope, default_mode);
+            let gains = controller::stroke_gains(hits, id, scope, default_mode, selected);
             if gains.is_empty() {
                 return None;
             }
@@ -75,7 +76,7 @@ impl VolumeTransformStroke {
             .into_iter()
             .filter_map(|idx| {
                 let moment = moments.get(idx)?;
-                TransformBar::new(MomentId(idx), moment, scope, active_lane, hits, composer.default_hitsound_mode)
+                TransformBar::new(MomentId(idx), moment, scope, active_lane, hits, composer.default_hitsound_mode, &controller::selected_lanes(composer, idx))
             })
             .collect();
         if bars.len() < 2 {
@@ -374,14 +375,23 @@ mod tests {
         let composer = &mut app.document.as_mut().unwrap().composer;
         composer.default_hitsound_mode = true;
         composer.apply("fixture", |h| h.add_hit_with_volume(MomentId(0), kept.clone(), 30));
-        app.command("selectAll");
+        let skin_keys: Vec<_> = (0..2)
+            .map(|m| dawsu_editor_composer::HitKey { moment: m, lane: composer.hitsounds().moment(MomentId(m)).hits().find(|l| **l != kept).unwrap().clone() })
+            .collect();
+        composer.selected.replace(skin_keys);
         let kept_volume = |app: &Application| app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hit_volume(&kept);
+        let transform = |app: &mut Application| {
+            assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
+            app.update_volume_transform(TransformMode::MoveVertically, 20.0);
+            app.finish_volume_transform();
+        };
 
-        assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
-        app.update_volume_transform(TransformMode::MoveVertically, 20.0);
-        app.finish_volume_transform();
-        assert_eq!((moment_volumes(&app), kept_volume(&app)), (vec![80, 80], 30), "the kept hit keeps 30");
+        transform(&mut app);
+        assert_eq!((moment_volumes(&app), kept_volume(&app)), (vec![80, 80], 30), "skin hits selected: the kept hit keeps 30");
         app.command("undo");
         assert_eq!((moment_volumes(&app), kept_volume(&app)), (vec![60, 60], 30));
+        app.command("selectAll");
+        transform(&mut app);
+        assert_eq!((moment_volumes(&app), kept_volume(&app)), (vec![80, 80], 50), "the kept hit selected too: it moves with them");
     }
 }
