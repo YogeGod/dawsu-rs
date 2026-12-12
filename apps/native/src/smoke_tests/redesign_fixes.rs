@@ -1,6 +1,6 @@
 //! The owner's hand-test findings on the app redesign (2026-12-12), driven through real input:
-//! the quit dialog, the slider sounds rows, the slider selection outline, the ruler corner and the
-//! Focus | Studio switch in the top bar.
+//! the quit dialog, the slider sounds rows, the slider selection outline, the ruler corner, the
+//! Focus | Studio switch in the top bar and the resizable toolbar groups.
 
 use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
 use crate::Native;
@@ -201,4 +201,61 @@ fn the_ruler_corner_holds_lane_options_and_add_lane() {
     h.state_mut().keys_mode = false;
     h.run_steps(3);
     assert!(h.query_by_label("Collapse sample layers").is_none(), "back in Hitsounds the popover stays closed");
+}
+
+fn pointer(h: &mut Harness<'_, Native>, pos: egui::Pos2, pressed: Option<bool>) {
+    h.input_mut().events.push(egui::Event::PointerMoved(pos));
+    if let Some(pressed) = pressed {
+        h.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE });
+    }
+    h.step();
+}
+
+/// A toolbar group's grip: drag it left and the group drops its labels (icons only), the other
+/// groups keep theirs; the narrow group survives a restart; a double-click gives the labels back.
+#[test]
+fn a_toolbar_groups_grip_drags_it_to_icons_and_the_width_survives_a_restart() {
+    use dawsu_application::WorkspacePreset;
+    let scratch = Scratch::new("redesign-toolbar-group-grip");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    h.state_mut().app.set_workspace_preset(WorkspacePreset::Focus);
+    open_copied_map(&mut h, source.clone());
+    h.run_steps(6);
+    let width = |h: &Harness<'_, Native>, label: &str| h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect().width();
+    assert!(width(&h, "Select") > 40.0 && width(&h, "Audition") > 40.0, "1600 Focus shows the labels first");
+    let grip = h.get_by_role_and_label(egui::accesskit::Role::Splitter, "Resize Tools").rect().center();
+    pointer(&mut h, grip, None);
+    pointer(&mut h, grip, Some(true));
+    for dx in [20.0, 60.0, 120.0] {
+        pointer(&mut h, grip - egui::vec2(dx, 0.0), None);
+    }
+    pointer(&mut h, grip - egui::vec2(120.0, 0.0), Some(false));
+    h.run_steps(6);
+    assert!(width(&h, "Select") <= 30.0 && width(&h, "Draw") <= 30.0, "the dragged group shows icons only ({})", width(&h, "Select"));
+    assert!(width(&h, "Audition") > 40.0, "the other groups keep their labels");
+    let file = h.state().app.data_root().join(crate::toolbar_groups::FILE);
+    let saved = crate::toolbar_groups::ToolbarGroups::read(h.state().app.data_root());
+    assert!(saved.narrow.contains_key("tools"), "the release saves the narrow group to {}", file.display());
+    assert!(!h.state().app.is_dirty(), "a toolbar width is not a map edit");
+
+    // A restart reads the saved width back.
+    drop(h);
+    let mut h = build_harness(&scratch);
+    h.state_mut().app.set_workspace_preset(WorkspacePreset::Focus);
+    open_copied_map(&mut h, source);
+    h.run_steps(6);
+    assert!(width(&h, "Select") <= 30.0, "after a restart the group is still icons only");
+    assert!(width(&h, "Audition") > 40.0, "after a restart the other groups keep their labels");
+
+    // A double-click on the grip gives the labels back and saves that.
+    let grip = h.get_by_role_and_label(egui::accesskit::Role::Splitter, "Resize Tools").rect().center();
+    pointer(&mut h, grip, None);
+    for _ in 0..2 {
+        pointer(&mut h, grip, Some(true));
+        pointer(&mut h, grip, Some(false));
+    }
+    h.run_steps(6);
+    assert!(width(&h, "Select") > 40.0, "a double-click gives the labels back");
+    assert!(crate::toolbar_groups::ToolbarGroups::read(h.state().app.data_root()).narrow.is_empty(), "and saves it");
 }

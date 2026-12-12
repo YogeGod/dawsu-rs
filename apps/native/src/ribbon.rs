@@ -87,13 +87,22 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
     let pref_compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
     let row_rect = ui.max_rect();
+    crate::toolbar_groups::load(ui.ctx(), ctx.app.data_root());
     // Narrow-window fit: the level comes from the widths measured for this content (`fit.rs`).
     let fit_id = egui::Id::unique("dawsu-ribbon-fit");
     let fit_key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
         let vis = ribbon_vis(&ctx, preset);
-        (preset == dawsu_application::WorkspacePreset::Studio, *ctx.keys_mode, pref_compact, vis, crate::fit::label_band(ui.ctx())).hash(&mut h);
+        (
+            preset == dawsu_application::WorkspacePreset::Studio,
+            *ctx.keys_mode,
+            pref_compact,
+            vis,
+            crate::fit::label_band(ui.ctx()),
+            crate::toolbar_groups::fit_hash(ui.ctx()),
+        )
+            .hash(&mut h);
         h.finish()
     };
     let level = crate::fit::level(ui.ctx(), fit_id, fit_key, FIT_LEVELS, row_rect.width());
@@ -115,8 +124,10 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
             ui.set_clip_rect(left_cap);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let entered = chrome::well(ui, 32.0, |ui| {
-                    crate::mode_tabs::mode_bar_compact(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, ctx.keys_mode, preset, compact)
+                let entered = crate::toolbar_groups::group(ui, "modes", "Modes", compact, gap, |ui, compact| {
+                    chrome::well(ui, 32.0, |ui| {
+                        crate::mode_tabs::mode_bar_compact(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, ctx.keys_mode, preset, compact)
+                    })
                 });
                 (entered, (ui.min_rect().right() - row_rect.left()).max(0.0))
             })
@@ -146,19 +157,23 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
                     let row = ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         if vis.keysound_instrument {
-                            roll::show_instrument_well(ui, ctx.app, ctx.roll, compact);
+                            let well = |ui: &mut egui::Ui, compact| roll::show_instrument_well(ui, ctx.app, ctx.roll, compact);
+                            crate::toolbar_groups::group(ui, "keysound-instrument", "Instrument", compact, gap, well);
                             ui.add_space(gap);
                         } else {
                             if vis.drum_instrument && drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
                                 ui.add_space(gap);
                             }
                             if !more.default_mode {
-                                default_hitsound_mode_well(ui, ctx.app, compact);
+                                let well = |ui: &mut egui::Ui, compact| default_hitsound_mode_well(ui, ctx.app, compact);
+                                crate::toolbar_groups::group(ui, "default-mode", "Default hitsounding", compact, gap, well);
                                 ui.add_space(gap);
                             }
                         }
                         if vis.event_color {
-                            color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact);
+                            crate::toolbar_groups::group(ui, "event-color", "Event Color", compact, gap, |ui, compact| {
+                                color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact)
+                            });
                             ui.add_space(gap);
                         }
                         if tools::show_compact(
@@ -178,7 +193,8 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
                         }
                         if *ctx.keys_mode && !more.keysound_toggles {
                             ui.add_space(gap);
-                            keysounds_toggles_well(ui, ctx.app, ctx.roll, compact);
+                            let well = |ui: &mut egui::Ui, compact| keysounds_toggles_well(ui, ctx.app, ctx.roll, compact);
+                            crate::toolbar_groups::group(ui, "keysound-toggles", "Ghosts and Typing", compact, gap, well);
                         }
                         if more.any() {
                             ui.add_space(gap);

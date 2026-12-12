@@ -107,6 +107,7 @@ mod timeline_merges;
 mod timeline_paint;
 mod timeline_ux;
 mod toasts;
+mod toolbar_groups;
 mod tools;
 mod top_bar;
 mod transport;
