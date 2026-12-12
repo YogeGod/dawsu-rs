@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "id": "serendipity-custom-sampleset",
+  "name": "Serendipity custom sampleset (2014)",
+  "authors": [
+    {
+      "name": "Serendipity"
+    }
+  ],
+  "source": "http://puu.sh/ctGvM/c2469cf7c2.zip",
+  "guide": "https://osu.ppy.sh/community/forums/topics/15407",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "A full drum kit over 11 of the 12 hit samples, as the pack's readme lists it (soft-hitnormal is silent)",
+  "roles_from": "author_readme",
+  "slots_from": "author_readme",
+  "drum_map": "Serendipity custom sampleset (2014).dawsudrum",
+  "samples": [
+    {
+      "role": "Bass Drum",
+      "slot": "normal-hitclap",
+      "midi_note": 36
+    },
+    {
+      "role": "Snare",
+      "slot": "normal-hitnormal",
+      "midi_note": 38
+    },
+    {
+      "role": "Closed Hi-Hat",
+      "slot": "normal-hitwhistle",
+      "midi_note": 42
+    },
+    {
+      "role": "Crash",
+      "slot": "normal-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "role": "High Floor Tom",
+      "slot": "soft-hitclap",
+      "midi_note": 43
+    },
+    {
+      "role": "High-Mid Tom",
+      "slot": "soft-hitwhistle",
+      "midi_note": 48
+    },
+    {
+      "role": "Low Floor Tom",
+      "slot": "soft-hitfinish",
+      "midi_note": 41
+    },
+    {
+      "role": "Low-Mid Tom",
+      "slot": "drum-hitnormal",
+      "midi_note": 47
+    },
+    {
+      "role": "Bass Drum (drum set)",
+      "slot": "drum-hitclap",
+      "midi_note": 35
+    },
+    {
+      "role": "Open Hi-Hat",
+      "slot": "drum-hitwhistle",
+      "midi_note": 46
+    },
+    {
+      "role": "Ride",
+      "slot": "drum-hitfinish",
+      "midi_note": 51
+    }
+  ]
+}

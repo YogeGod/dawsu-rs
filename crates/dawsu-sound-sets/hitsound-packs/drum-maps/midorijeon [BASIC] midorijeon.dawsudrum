@@ -1,0 +1,84 @@
+{
+  "Id": "ed130570-1fbc-cd79-5ad9-5f20671028ad",
+  "Name": "midorijeon [BASIC] midorijeon",
+  "Rows": [
+    {
+      "Id": "6f87cbb3-9269-62ad-be0e-5ca04122ae5c",
+      "Name": "Kick",
+      "LaneKey": "BeatmapFile|normal-hitnormal.wav",
+      "SlotKey": "BeatmapFile|normal-hitnormal.wav",
+      "MidiNote": 36
+    },
+    {
+      "Id": "03a30393-2b47-762c-4bc3-6b6ce2e45b1d",
+      "Name": "Kick 2",
+      "LaneKey": "BeatmapFile|drum-hitnormal.wav",
+      "SlotKey": "BeatmapFile|drum-hitnormal.wav",
+      "MidiNote": 35
+    },
+    {
+      "Id": "9bed6e43-05eb-d4df-1f49-cf6390ed67bd",
+      "Name": "Snare",
+      "LaneKey": "BeatmapFile|normal-hitclap.wav",
+      "SlotKey": "BeatmapFile|normal-hitclap.wav",
+      "MidiNote": 38
+    },
+    {
+      "Id": "af55415f-32f0-9a51-0ad0-342732072043",
+      "Name": "Snare 2 or Clap",
+      "LaneKey": "BeatmapFile|soft-hitclap.wav",
+      "SlotKey": "BeatmapFile|soft-hitclap.wav",
+      "MidiNote": 40
+    },
+    {
+      "Id": "2d9e46f5-b2ca-4f50-eeb3-4d701771b1bc",
+      "Name": "High Tom",
+      "LaneKey": "BeatmapFile|drum-hitclap.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap.wav",
+      "MidiNote": 48
+    },
+    {
+      "Id": "9e85c001-c2aa-8165-207c-3c2818a6fa64",
+      "Name": "Low Tom",
+      "LaneKey": "BeatmapFile|drum-hitfinish.wav",
+      "SlotKey": "BeatmapFile|drum-hitfinish.wav",
+      "MidiNote": 41
+    },
+    {
+      "Id": "002ab073-6022-e388-75e6-d2622b22eaf9",
+      "Name": "Hi-Hat",
+      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
+      "MidiNote": 42
+    },
+    {
+      "Id": "f372e0de-9c40-4ae5-68d6-fcf48f39d30a",
+      "Name": "Crash",
+      "LaneKey": "BeatmapFile|soft-hitfinish.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "1b4ff385-96a7-f128-c6c3-701d81928d89",
+      "Name": "Crash 2",
+      "LaneKey": "BeatmapFile|normal-hitfinish.wav",
+      "SlotKey": "BeatmapFile|normal-hitfinish.wav",
+      "MidiNote": 57
+    },
+    {
+      "Id": "fceb48c4-87ce-385c-0c78-55ac352986dd",
+      "Name": "Whistle",
+      "LaneKey": "BeatmapFile|soft-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|soft-hitwhistle.wav",
+      "MidiNote": null
+    },
+    {
+      "Id": "2c7ca1c3-c8e2-65ac-503e-1882f8b34c35",
+      "Name": "Whistle (normal)",
+      "LaneKey": "BeatmapFile|normal-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|normal-hitwhistle.wav",
+      "MidiNote": null
+    }
+  ],
+  "Audio": []
+}

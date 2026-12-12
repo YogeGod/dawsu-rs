@@ -1,0 +1,110 @@
+{
+  "format": 1,
+  "id": "drum-hitnormal-practice-1",
+  "name": "Drum-Hitnormal Practice 1",
+  "authors": [
+    {
+      "name": "Drum-Hitnormal"
+    }
+  ],
+  "source": "https://drive.google.com/open?id=1QrRoLkhigq2r3zdEA8dU7WU4iMdIsvli",
+  "guide": "https://osu.ppy.sh/community/forums/topics/573344",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "Kick and snares on the normal set, as the guide's practice map does, with the right crash and the splash; rimshot, closed hi-hat, left crash and china on soft; toms, open hi-hat and rides on drum; extras on custom index 2 and 3",
+  "roles_from": "file_name",
+  "slots_from": "dawsu",
+  "drum_map": "Drum-Hitnormal Practice 1.dawsudrum",
+  "samples": [
+    {
+      "file": "Kick.wav",
+      "role": "Kick",
+      "slot": "normal-hitnormal",
+      "midi_note": 36
+    },
+    {
+      "file": "Snare.wav",
+      "role": "Snare",
+      "slot": "normal-hitclap",
+      "midi_note": 38
+    },
+    {
+      "file": "SnareOpenRimShot.wav",
+      "role": "Snare (open rimshot)",
+      "slot": "normal-hitclap2",
+      "midi_note": 40
+    },
+    {
+      "file": "RimShot.wav",
+      "role": "Rimshot",
+      "slot": "soft-hitclap",
+      "midi_note": 37
+    },
+    {
+      "file": "Tom1.wav",
+      "role": "Tom 1",
+      "slot": "drum-hitclap",
+      "midi_note": 48
+    },
+    {
+      "file": "Tom2.wav",
+      "role": "Tom 2",
+      "slot": "drum-hitclap2",
+      "midi_note": 45
+    },
+    {
+      "file": "Tom3.wav",
+      "role": "Tom 3",
+      "slot": "drum-hitfinish",
+      "midi_note": 41
+    },
+    {
+      "file": "HHClose.wav",
+      "role": "Hi-Hat (closed)",
+      "slot": "soft-hitnormal",
+      "midi_note": 42
+    },
+    {
+      "file": "HHOpen.wav",
+      "role": "Hi-Hat (open)",
+      "slot": "drum-hitwhistle",
+      "midi_note": 46
+    },
+    {
+      "file": "Ride.wav",
+      "role": "Ride",
+      "slot": "drum-hitwhistle2",
+      "midi_note": 51
+    },
+    {
+      "file": "RideCup.wav",
+      "role": "Ride (cup)",
+      "slot": "drum-hitwhistle3",
+      "midi_note": 53
+    },
+    {
+      "file": "CrashLeft.wav",
+      "role": "Crash (left)",
+      "slot": "soft-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "file": "CrashRight.wav",
+      "role": "Crash (right)",
+      "slot": "normal-hitfinish",
+      "midi_note": 57
+    },
+    {
+      "file": "China.wav",
+      "role": "China",
+      "slot": "soft-hitfinish2",
+      "midi_note": 52
+    },
+    {
+      "file": "Splash.wav",
+      "role": "Splash",
+      "slot": "normal-hitfinish2",
+      "midi_note": 55
+    }
+  ]
+}

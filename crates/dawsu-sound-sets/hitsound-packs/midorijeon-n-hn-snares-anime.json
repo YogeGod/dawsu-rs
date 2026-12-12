@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "id": "midorijeon-n-hn-snares-anime",
+  "name": "midorijeon [N-HN SNARES] Anime",
+  "authors": [
+    {
+      "name": "midorijeon"
+    }
+  ],
+  "source": "https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ",
+  "guide": "https://docs.google.com/document/d/1yr5w8D7jt7LwN8CfgDNfJicbONR3wS4nbgyiISy9NIE",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "Kick on drum-hitnormal, snare on normal-hitnormal, clap on soft-hitclap (the guide's Normal-hitnormal Snares method)",
+  "roles_from": "author_guide",
+  "slots_from": "file_name",
+  "drum_map": "midorijeon [N-HN SNARES] Anime.dawsudrum",
+  "samples": [
+    {
+      "file": "drum-hitnormal.ogg",
+      "role": "Kick",
+      "slot": "drum-hitnormal",
+      "midi_note": 36
+    },
+    {
+      "file": "normal-hitnormal.ogg",
+      "role": "Snare",
+      "slot": "normal-hitnormal",
+      "midi_note": 38
+    },
+    {
+      "file": "soft-hitclap.ogg",
+      "role": "Clap",
+      "slot": "soft-hitclap",
+      "midi_note": 39
+    },
+    {
+      "file": "drum-hitclap.ogg",
+      "role": "High Tom",
+      "slot": "drum-hitclap",
+      "midi_note": 48
+    },
+    {
+      "file": "drum-hitfinish.ogg",
+      "role": "Low Tom",
+      "slot": "drum-hitfinish",
+      "midi_note": 41
+    },
+    {
+      "file": "drum-hitwhistle.ogg",
+      "role": "Hi-Hat",
+      "slot": "drum-hitwhistle",
+      "midi_note": 42
+    },
+    {
+      "file": "soft-hitfinish.ogg",
+      "role": "Crash",
+      "slot": "soft-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "file": "normal-hitfinish.ogg",
+      "role": "Crash 2",
+      "slot": "normal-hitfinish",
+      "midi_note": 57
+    },
+    {
+      "file": "soft-hitwhistle.ogg",
+      "role": "Whistle",
+      "slot": "soft-hitwhistle"
+    },
+    {
+      "file": "normal-hitwhistle.ogg",
+      "role": "Whistle (normal)",
+      "slot": "normal-hitwhistle"
+    },
+    {
+      "file": "soft-sliderslide.wav",
+      "role": "Slider slide",
+      "slot": "soft-sliderslide"
+    }
+  ]
+}

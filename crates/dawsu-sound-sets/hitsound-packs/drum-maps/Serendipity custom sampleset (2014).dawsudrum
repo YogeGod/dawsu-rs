@@ -1,0 +1,84 @@
+{
+  "Id": "2da491dd-f168-ced4-fde9-c9900b90d787",
+  "Name": "Serendipity custom sampleset (2014)",
+  "Rows": [
+    {
+      "Id": "32021dae-532d-2359-bd13-e84af4bfc622",
+      "Name": "Bass Drum",
+      "LaneKey": "BeatmapFile|normal-hitclap.wav",
+      "SlotKey": "BeatmapFile|normal-hitclap.wav",
+      "MidiNote": 36
+    },
+    {
+      "Id": "5f5d3f6c-8147-caba-af47-1f129e65f77a",
+      "Name": "Snare",
+      "LaneKey": "BeatmapFile|normal-hitnormal.wav",
+      "SlotKey": "BeatmapFile|normal-hitnormal.wav",
+      "MidiNote": 38
+    },
+    {
+      "Id": "1c561f8f-66fa-a48d-0105-d338aa9b4837",
+      "Name": "Closed Hi-Hat",
+      "LaneKey": "BeatmapFile|normal-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|normal-hitwhistle.wav",
+      "MidiNote": 42
+    },
+    {
+      "Id": "3616962c-8c39-95e4-5b3a-617a0e6d37ac",
+      "Name": "Crash",
+      "LaneKey": "BeatmapFile|normal-hitfinish.wav",
+      "SlotKey": "BeatmapFile|normal-hitfinish.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "e994d505-5c40-b9da-b89d-4f599a70f83e",
+      "Name": "High Floor Tom",
+      "LaneKey": "BeatmapFile|soft-hitclap.wav",
+      "SlotKey": "BeatmapFile|soft-hitclap.wav",
+      "MidiNote": 43
+    },
+    {
+      "Id": "4b31138d-8881-520f-3435-83da1393bddf",
+      "Name": "High-Mid Tom",
+      "LaneKey": "BeatmapFile|soft-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|soft-hitwhistle.wav",
+      "MidiNote": 48
+    },
+    {
+      "Id": "a6a0f217-a071-7536-a571-8424889334ea",
+      "Name": "Low Floor Tom",
+      "LaneKey": "BeatmapFile|soft-hitfinish.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish.wav",
+      "MidiNote": 41
+    },
+    {
+      "Id": "16de5b03-70a2-f79c-9cc7-d994dd2b6454",
+      "Name": "Low-Mid Tom",
+      "LaneKey": "BeatmapFile|drum-hitnormal.wav",
+      "SlotKey": "BeatmapFile|drum-hitnormal.wav",
+      "MidiNote": 47
+    },
+    {
+      "Id": "b3de041f-734e-69af-0a51-6ead52c06bd2",
+      "Name": "Bass Drum (drum set)",
+      "LaneKey": "BeatmapFile|drum-hitclap.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap.wav",
+      "MidiNote": 35
+    },
+    {
+      "Id": "0e01b851-8797-dc5e-70e5-7db33ed5091f",
+      "Name": "Open Hi-Hat",
+      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
+      "MidiNote": 46
+    },
+    {
+      "Id": "89591982-5fb7-6f48-302c-ae587006bb9f",
+      "Name": "Ride",
+      "LaneKey": "BeatmapFile|drum-hitfinish.wav",
+      "SlotKey": "BeatmapFile|drum-hitfinish.wav",
+      "MidiNote": 51
+    }
+  ],
+  "Audio": []
+}

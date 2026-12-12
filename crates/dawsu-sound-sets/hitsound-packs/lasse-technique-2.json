@@ -1,0 +1,72 @@
+{
+  "format": 1,
+  "id": "lasse-technique-2",
+  "name": "Lasse technique 2 (kick on normal-hitnormal)",
+  "authors": [
+    {
+      "name": "Lasse"
+    }
+  ],
+  "source": "http://hitsounds.lasse.moe",
+  "guide": "https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "Lasse's second technique, with his hitsounding starter pack: 'all purpose clap' as the one snare on both soft-hitclap and normal-hitclap, kick_a on normal-hitnormal (his guide says drum-hitnormal is fine too); cymbal_a on the finishes, the pack's default toms on the drum additions",
+  "roles_from": "author_guide",
+  "slots_from": "author_maps",
+  "drum_map": "Lasse technique 2 (kick on normal-hitnormal).dawsudrum",
+  "samples": [
+    {
+      "role": "Kick",
+      "slot": "normal-hitnormal",
+      "file": "kick_a.wav",
+      "midi_note": 36
+    },
+    {
+      "role": "Snare",
+      "slot": "soft-hitclap",
+      "file": "all purpose clap.wav",
+      "midi_note": 38
+    },
+    {
+      "role": "Snare (normal)",
+      "slot": "normal-hitclap",
+      "file": "all purpose clap.wav",
+      "midi_note": 38
+    },
+    {
+      "role": "Cymbal",
+      "slot": "soft-hitfinish",
+      "file": "cymbal_a.wav",
+      "midi_note": 49
+    },
+    {
+      "role": "Cymbal (normal)",
+      "slot": "normal-hitfinish",
+      "file": "cymbal_a.wav",
+      "midi_note": 49
+    },
+    {
+      "role": "Tom 1",
+      "slot": "drum-hitclap",
+      "file": "useful defaults/drum-hitclap.wav",
+      "midi_note": 48
+    },
+    {
+      "role": "Tom 2",
+      "slot": "drum-hitfinish",
+      "file": "useful defaults/drum-hitfinish.wav",
+      "midi_note": 45
+    },
+    {
+      "role": "Whistle",
+      "slot": "soft-hitwhistle",
+      "file": "useful defaults/soft-hitwhistle.wav"
+    },
+    {
+      "role": "Whistle (normal)",
+      "slot": "normal-hitwhistle",
+      "file": "useful defaults/soft-hitwhistle.wav"
+    }
+  ]
+}
