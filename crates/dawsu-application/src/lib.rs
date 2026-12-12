@@ -1,6 +1,8 @@
 //! Documents, playback, storage and background jobs.
 
 mod app_drum_vst;
+#[doc(hidden)]
+pub mod perf_probe;
 mod app_editing;
 mod app_playback;
 mod app_save_io;

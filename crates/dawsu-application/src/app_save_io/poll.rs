@@ -13,13 +13,26 @@ impl Application {
             // Edits made outside the refreshing entry points still reach the recovery checkpoint.
             self.refresh_recovery_edit();
         }
-        self.autosave_recovery(std::time::Instant::now());
-        self.poll_sweep(false);
-        self.check_set_versions_when_read();
+        let _p = crate::perf_probe::Span::new("app.poll.rest");
+        {
+            let _p = crate::perf_probe::Span::new("app.poll.autosave");
+            self.autosave_recovery(std::time::Instant::now());
+        }
+        {
+            let _p = crate::perf_probe::Span::new("app.poll.sweep");
+            self.poll_sweep(false);
+        }
+        {
+            let _p = crate::perf_probe::Span::new("app.poll.set_versions");
+            self.check_set_versions_when_read();
+        }
         self.poll_media_preview();
         self.poll_sample_editor();
         self.poll_stem_separation();
-        self.poll_async_jobs();
+        {
+            let _p = crate::perf_probe::Span::new("app.poll.async_jobs");
+            self.poll_async_jobs();
+        }
         self.poll_preview_skin_audio();
         self.poll_keysound_cue_clips();
         self.keysound_live.drain_retired();
@@ -37,7 +50,10 @@ impl Application {
             }
         }
         // Before main's job: its arms can return early.
-        self.poll_export();
+        {
+            let _p = crate::perf_probe::Span::new("app.poll.export");
+            self.poll_export();
+        }
         let song_result = match self.song_job.as_ref().map(|r| r.try_recv()) {
             Some(Ok(result)) => {
                 self.song_job = None;
@@ -575,14 +591,21 @@ impl Application {
                 }
             }
         }
-        self.poll_sample_folder();
-        self.poll_osu_watch();
+        {
+            let _p = crate::perf_probe::Span::new("app.poll.sample_folder");
+            self.poll_sample_folder();
+        }
+        {
+            let _p = crate::perf_probe::Span::new("app.poll.osu_watch");
+            self.poll_osu_watch();
+        }
         if !self.is_stroke_open()
             && self
                 .document
                 .as_ref()
                 .is_some_and(|d| d.composer.history.version() != self.cached_version || d.composer.listen_version != self.cached_listen_version)
         {
+            let _p = crate::perf_probe::Span::new("app.poll.sync_audio");
             self.sync_audio();
         }
         let requests = self.document.as_mut().map(|d| std::mem::take(&mut d.composer.audition_requests)).unwrap_or_default();
