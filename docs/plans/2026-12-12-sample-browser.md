@@ -1,7 +1,7 @@
 # Sample browser: pop-out window, folder tree, pack filters (plan)
 
 Date: 2026-12-12. Branch `feat/sample-browser` (worktree `E:\dev-caches\wt-sample-browser`), based on
-`feat/hitsound-pack-presets` (fa790c76). Status: **waiting for the owner's picks, then `/plan-review`.**
+`feat/hitsound-pack-presets` (fa790c76). Status: owner picked 2026-12-12 (below); `/plan-review` next.
 
 ![The recommended design: pop-out window (left), docked Media tab (right)](img/sample-browser-hero.png)
 
@@ -182,6 +182,8 @@ flowchart LR
 ```
 
 ## 4. Owner questions (pictures)
+
+**Decided 2026-12-12 (owner, popup):** Q1 = A (picked card), Q2 = A (filter columns), Q3 = tags + favorites in `sample-tags.json`. Owner chose to chain review, build, gate, screenshots and test exe.
 
 ![Question 1: what the side panel does while the window is open](img/sample-browser-q1-popout.png)
 
