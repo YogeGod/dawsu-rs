@@ -280,6 +280,6 @@ mod tests {
     fn the_toggle_is_shorter_at_the_top_bars_narrow_steps() {
         assert_eq!(workspace_toggle_width(false), WORKSPACE_TOGGLE_WIDTH);
         assert_eq!(workspace_toggle_width(true), WORKSPACE_TOGGLE_SHORT_WIDTH);
-        assert!(WORKSPACE_TOGGLE_SHORT_WIDTH < WORKSPACE_TOGGLE_WIDTH);
+        const { assert!(WORKSPACE_TOGGLE_SHORT_WIDTH < WORKSPACE_TOGGLE_WIDTH) };
     }
 }
