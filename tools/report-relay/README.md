@@ -19,7 +19,7 @@ picture to an issue.
 | `POST /media` `{png}` (base64) | `201 {url}`: the picture in the media repository |
 
 - **Rate limit:** 3 requests per minute per IP address and per route (the `REPORT_LIMIT` binding). More gives `429`.
-- **Size caps:** title 200 characters, body 60,000 characters, PNG 4 MiB, request 6 MiB. More gives `413`.
+- **Size caps:** title 200 characters, body 65,000 characters, PNG 4 MiB, request 6 MiB. More gives `413`.
 - **User names:** `C:\Users\<name>`, `/Users/<name>` and `/home/<name>` become `<user>`. The app has already taken the Windows user name out; this is a second net.
 - **Tokens:** two fine-grained GitHub tokens are kept as Worker secrets. They are never in the app and never in this repository.
   - `ISSUES_TOKEN`: only **Issues: read and write**, only on `dawsu-rs`.

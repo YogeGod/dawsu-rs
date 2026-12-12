@@ -121,7 +121,7 @@ The helper never deletes bug or idea folders. Delete old ones yourself when you 
 
 ## Never in a release
 
-- The helper code is behind a build switch (`test-helper`) that is off in every normal build.
+- The helper code is behind build switches (`beta-helper`, and `test-helper` on top of it) that are off in every normal build.
 - The checks (`tools/verify-handoff.mjs` and CI) prove that a normal build does not link the helper or its GIF writer, and they lint and test the helper with the switch on.
 - A test build carries a marker. The Windows, macOS and Linux package scripts and the release workflow refuse an exe that has it, also when the build step is skipped.
 - Test builds go to their own build folder, so a release package cannot pick one up by mistake.

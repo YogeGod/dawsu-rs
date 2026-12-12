@@ -10,7 +10,8 @@
 
 export const LIMITS = {
   title: 200,
-  body: 60_000,
+  // GitHub takes 65,536 characters; the app caps its text at 60,000 and adds a footer.
+  body: 65_000,
   // 4 MiB of PNG as base64.
   screenshot: Math.ceil((4 * 1024 * 1024) / 3) * 4,
   request: 6 * 1024 * 1024,
@@ -85,11 +86,11 @@ export async function handle(request, env, deps = {}) {
   if (pathname !== "/report" && pathname !== "/media") return json(404, { error: "not found" });
   if (!env.ISSUES_TOKEN || !env.ISSUE_REPO || !env.MEDIA_TOKEN || !env.MEDIA_REPO) return json(503, { error: "relay not set up" });
 
-  if (env.REPORT_LIMIT) {
-    const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
-    const { success } = await env.REPORT_LIMIT.limit({ key: `${pathname}:${ip}` });
-    if (!success) return json(429, { error: "too many reports, wait a minute" });
-  }
+  // No rate limit binding: refuse rather than run without a per-IP limit.
+  if (!env.REPORT_LIMIT) return json(503, { error: "relay not set up" });
+  const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+  const { success } = await env.REPORT_LIMIT.limit({ key: `${pathname}:${ip}` });
+  if (!success) return json(429, { error: "too many reports, wait a minute" });
 
   const { value, tooBig, bad } = await readJson(request);
   if (tooBig) return json(413, { error: "too big" });
@@ -105,7 +106,8 @@ export async function handle(request, env, deps = {}) {
     const title = typeof value.title === "string" ? value.title.trim() : "";
     const body = typeof value.body === "string" ? value.body : "";
     if (!label || !title) return json(400, { error: "kind and title are needed" });
-    if (title.length > LIMITS.title || body.length > LIMITS.body) return json(413, { error: "too big" });
+    // Counted in characters (code points), as the app and GitHub count them.
+    if ([...title].length > LIMITS.title || [...body].length > LIMITS.body) return json(413, { error: "too big" });
     if (value.screenshot != null && !isPng(value.screenshot)) return json(400, { error: "the screenshot is not a PNG" });
 
     let text = stripUserNames(body);
