@@ -185,7 +185,11 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
                 });
         });
     }
-    crate::fit::record(ui.ctx(), fit_id, level, measured_left_w + gap + content_w + gap + right_w, row_rect.width());
+    let collapsing = crate::fit::record(ui.ctx(), fit_id, level, measured_left_w + gap + content_w + gap + right_w, row_rect.width());
+    // The drum instrument list asked to open (PR #174) opened at the step the row keeps: done.
+    if std::mem::take(&mut ctx.drum_ui.opened_picker) && !collapsing && !ui.ctx().will_discard() {
+        ctx.drum_ui.force_open_picker = false;
+    }
 
     // 3. Pinned Right: Focus | Studio toggle + Compact toggle + 3-zone switches well.
     if right_rect.width() > 1.0 {
@@ -218,7 +222,7 @@ fn ribbon_vis(ctx: &RibbonCtx<'_>, preset: dawsu_application::WorkspacePreset) -
         ctx.drum_view.is_some_and(|v| v.enabled),
         *ctx.keys_mode,
         ctx.app.drum_vst().is_some(),
-        ctx.drum_ui.force_open_picker,
+        ctx.drum_ui.picker_wanted(),
     )
 }
 
@@ -288,7 +292,7 @@ impl RibbonFit {
 /// The `…` button at the end of the toolbar: the groups the narrow window moved out, full size.
 fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
     let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let (button, _) = egui::containers::menu::MenuButton::new("…").config(stay).ui(ui, |ui| {
+    let (button, shown) = egui::containers::menu::MenuButton::new("…").config(stay).ui(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         let open = ctx.app.document().is_some();
         if more.drum_instrument {
@@ -315,6 +319,12 @@ fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
             ui.horizontal(|ui| keysounds_toggles_well(ui, ctx.app, ctx.roll, false));
         }
     });
+    // The drum instrument list asked to open (PR #174) opens inside this menu; it opens first.
+    if more.drum_instrument && ctx.drum_ui.force_open_picker {
+        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+    } else if more.drum_instrument && shown.is_none() {
+        ctx.drum_ui.menu_closed();
+    }
     button.on_hover_text("More toolbar controls (the window is too narrow to show them all)");
 }
 

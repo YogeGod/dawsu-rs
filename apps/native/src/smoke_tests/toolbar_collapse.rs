@@ -89,6 +89,10 @@ fn check(preset: WorkspacePreset, tab: Tab) {
         // With every note selected, the SELECTION readout grows; the toolbar still fits.
         harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
         harness.run_steps(10);
+        // The Keysounds tab keeps its own selection; the stamp is the Hitsounds/Drums one.
+        if !matches!(tab, Tab::Keysounds) {
+            assert!(harness.state().selection_stamp.is_some(), "{what} {width}: Ctrl+A selected the notes");
+        }
         assert_fits(width, &format!("{what} (all selected)"), &toolbar_controls(&harness));
     }
 }
@@ -169,6 +173,45 @@ fn moved_controls_work_from_the_menus() {
     harness.get_by_label("Overview").click();
     harness.run_steps(3);
     assert!(matches!(harness.state().overview.screen, crate::overview_screen::Screen::Overview), "Overview opens from the menu");
+}
+
+/// The drum instrument list inside the toolbar's `…` menu works: "Lane samples" switches the
+/// loaded VST3 off.
+#[test]
+fn drum_instrument_list_in_the_menu_picks() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-submenu");
+    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "…").click();
+    harness.run_steps(3);
+    harness.get_by_label("GGD P5 ▾").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("VST3 instruments").is_some(), "the drum instrument's list opens from the menu");
+    harness.get_by_label("Lane samples").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.drum_vst().is_some_and(|v| !v.is_enabled()), "Lane samples switches the loaded VST3 off");
+}
+
+/// A new "VST3 drum kit" Hitsound diff opens the drum instrument list by itself (PR #174), also
+/// when the narrow window keeps the drum slot in the toolbar's `…` menu.
+#[test]
+fn new_vst3_kit_diff_opens_the_instrument_list_in_a_narrow_window() {
+    for width in [1745.0, 800.0] {
+        let scratch = Scratch::new(&format!("kittest-toolbar-collapse-starter-{width}"));
+        let (_, reference) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness_with_size(&scratch, egui::vec2(width, 900.0));
+        let created =
+            harness.state().app.create_hitsound_diff(&reference, false, Some(dawsu_application::HsStarterMode::Vst3Kit)).expect("create the Hitsound diff");
+        harness.state_mut().app.set_workspace_preset(WorkspacePreset::Studio);
+        open_copied_map(&mut harness, created);
+        harness.run_steps(10);
+        assert!(!harness.state().drum_ui.force_open_picker, "{width}: the open request was used");
+        assert!(harness.query_by_label("VST3 instruments").is_some(), "{width}: the drum instrument list opened by itself");
+        let slot = harness.get_by_label("Lane samples ▾").rect();
+        let in_menu = slot.top() > HEADER_H + crate::ribbon::RIBBON_HEIGHT;
+        assert_eq!(in_menu, width < 1000.0, "{width}: the slot {slot:?} is in the toolbar's … menu only in the narrow window");
+        harness.run_steps(6);
+        assert!(harness.query_by_label("VST3 instruments").is_some(), "{width}: the drum instrument list stays open");
+    }
 }
 
 /// Labels become icons before the snap slider shortens, and both happen before any group moves

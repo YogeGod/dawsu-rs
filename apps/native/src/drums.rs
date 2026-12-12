@@ -180,6 +180,11 @@ pub struct DrumUi {
     pub advanced: bool,
     /// Set once when opening a `starterMode == "vst3_kit"` map with no VST3 loaded (PR #174).
     pub force_open_picker: bool,
+    /// The list that `force_open_picker` opened still shows, so the slot stays drawn under it.
+    held_open: bool,
+    /// This pass opened the list for `force_open_picker`; the ribbon clears the request when the
+    /// pass is kept (a discarded pass is drawn again).
+    pub(crate) opened_picker: bool,
     plugins: Option<Vec<Choice>>,
     sidecar: bool,
     pub(crate) scanning: bool,
@@ -250,6 +255,17 @@ impl DrumVstLoad {
 }
 
 impl DrumUi {
+    /// The instrument list is asked to open (PR #174) or still shows from that ask: the slot is
+    /// drawn even with no drum map and no VST3.
+    pub(crate) fn picker_wanted(&self) -> bool {
+        self.force_open_picker || self.held_open
+    }
+
+    /// The toolbar's `…` menu is closed: a list it held is closed too.
+    pub(crate) fn menu_closed(&mut self) {
+        self.held_open = false;
+    }
+
     /// A drum window is open: the timeline's keys wait (Tauri `setModalOpen("drum-studio")`).
     pub fn modal(&self) -> bool {
         self.setup || self.editor || self.rebuild.is_open() || self.pack.is_some()
@@ -366,7 +382,7 @@ pub fn drum_instrument_well(
     let live = app
         .drum_vst()
         .map(|v| (v.plugin_name.clone(), v.plugin_uid.clone().unwrap_or_default(), v.plugin_path.clone(), v.is_enabled(), v.routed_notes().len()));
-    if !keys && (enabled || live.is_some() || state.force_open_picker) {
+    if !keys && (enabled || live.is_some() || state.picker_wanted()) {
         crate::chrome::well(ui, 32.0, |ui| instrument_slot(ui, app, drums, live, state));
         true
     } else {
@@ -383,6 +399,15 @@ pub(crate) fn is_same_drum_vst(loaded_uid: &str, loaded_path: &str, choice_uid: 
 /// The drum instrument slot: the piano button names what plays the kit and opens the list (the
 /// built-in kits, the scanned VST3 instruments, Scan, Drum Map…); the Edit instrument icon beside
 /// it opens the loaded VST3's own window.
+/// Opens the submenu that the next `SubMenuButton` on `ui` shows (egui has no call for it: the
+/// parent menu's state names its open item, and that item's own state must be current).
+fn open_submenu(ui: &egui::Ui) {
+    use egui::containers::menu::{MenuState, SubMenu};
+    let id = SubMenu::id_from_widget_id(ui.next_auto_id());
+    MenuState::mark_shown(ui.ctx(), id);
+    MenuState::from_ui(ui, |state, _| state.open_item = Some(id));
+}
+
 fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, live: Option<(String, String, String, bool, usize)>, state: &mut DrumUi) {
     let active = live.as_ref().filter(|l| l.3);
     let name = active.map_or(LANE_SAMPLES.to_string(), |l| l.0.clone());
@@ -398,6 +423,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     };
     let button = button.fill(if active.is_some() { p.selected } else { egui::Color32::TRANSPARENT }).corner_radius(4).min_size(egui::vec2(0.0, 26.0));
     let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    let force = state.force_open_picker;
     let list = |ui: &mut egui::Ui| {
         // The scan's list as it is now (another scan, the Keysounds one too, may have ended since).
         if !state.scanning {
@@ -481,13 +507,20 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     };
     // Inside the toolbar's `…` menu (a narrow window) a nested menu only opens as a submenu.
     let menu = if egui::containers::menu::is_in_menu(ui) {
+        if force {
+            open_submenu(ui);
+        }
         egui::containers::menu::SubMenuButton::from_button(button).config(stay).ui(ui, list)
     } else {
-        egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, list)
+        let menu = egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, list);
+        if force {
+            egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&menu.0));
+        }
+        menu
     };
-    if std::mem::take(&mut state.force_open_picker) {
-        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&menu.0));
-    }
+    // The ribbon clears the request once a kept pass opened the list (see `opened_picker`).
+    state.opened_picker |= force;
+    state.held_open = force || menu.1.is_some();
     let title = match &live {
         Some((plugin, _, _, true, lanes)) => format!("Drum instrument: {plugin} plays {lanes} lanes. Click to choose another"),
         _ => "Drum instrument: the lanes' samples play. Click to choose a VST3 instrument".to_string(),
