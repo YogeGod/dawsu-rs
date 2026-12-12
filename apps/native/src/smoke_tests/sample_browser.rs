@@ -239,6 +239,12 @@ fn the_docked_tab_pops_out_shows_the_picked_card_and_brings_it_back() {
         "every slot button is the same size: {cells:?}"
     );
     assert!((cells[0].left() - cells[2].left()).abs() < 0.5, "the grid's columns line up");
+    // The active-filter chip names the slot as the grid does.
+    harness.get_by_label("soft-hitclap").click();
+    harness.run_steps(2);
+    harness.get_by_label("soft-hitclap ×").click();
+    harness.run_steps(2);
+    assert!(harness.state().browser.filters.slots.is_empty(), "the chip removes its filter");
     harness.get_by_label("Slot filter").click();
     harness.run_steps(2);
     harness.get_by_label("kick_punchy_02.wav").click();

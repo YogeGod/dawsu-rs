@@ -333,11 +333,13 @@ pub(crate) fn active_row(ui: &mut egui::Ui, filters: &mut BrowserFilters, facets
         }
         for cell in filters.slots.clone() {
             let set = SETS.iter().find(|s| s.0 == cell.0).map_or("", |s| s.1);
+            // The slot's file name, as the grid names it: `soft-hitclap`.
             let hit = match cell.1 {
-                Sound::Hit(h) => SOUNDS.iter().find(|s| s.0 == h).map_or("", |s| s.1),
+                Sound::Hit(h) => SOUNDS.iter().find(|s| s.0 == h).map_or("", |s| s.1.trim_start_matches("hit")),
                 Sound::Slider(_) => "slider",
             };
-            if chip(ui, &format!("{set}-{hit} ×"), true).clicked() {
+            let name = if matches!(cell.1, Sound::Hit(_)) { format!("{set}-hit{hit}") } else { format!("{set}-{hit}") };
+            if chip(ui, &format!("{name} ×"), true).clicked() {
                 remove = Some(Box::new(move |f| {
                     f.slots.remove(&cell);
                 }));
