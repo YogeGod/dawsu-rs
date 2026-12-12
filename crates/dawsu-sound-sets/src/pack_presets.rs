@@ -31,6 +31,8 @@ macro_rules! define_pack_presets {
 }
 
 define_pack_presets!(
+    "lasse-technique-1.json" => "Lasse technique 1 (kick and snare on claps).dawsudrum",
+    "lasse-technique-2.json" => "Lasse technique 2 (kick on normal-hitnormal).dawsudrum",
     "midorijeon-basic-anime.json" => "midorijeon [BASIC] Anime.dawsudrum",
     "midorijeon-basic-electronic.json" => "midorijeon [BASIC] Electronic.dawsudrum",
     "midorijeon-basic-metal.json" => "midorijeon [BASIC] Metal.dawsudrum",
@@ -66,6 +68,8 @@ pub enum Basis {
     AuthorReadme,
     /// The author's hitsounding guide says what each slot holds; nobody listened to these files.
     AuthorGuide,
+    /// The author's own ranked maps use the pack's samples on these slots.
+    AuthorMaps,
     /// dawsu! chose it from common osu! practice (see the pack's `layout`).
     Dawsu,
 }

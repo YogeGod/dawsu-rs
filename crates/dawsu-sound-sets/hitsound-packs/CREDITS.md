@@ -13,7 +13,32 @@ Each pack's `.json` file says where its roles and slots come from:
 - `author_readme`: the pack's readme or the author's post says it.
 - `author_guide`: the author's hitsounding guide says what each slot holds. Nobody has listened to
   the files to check.
+- `author_maps`: the author's own ranked maps use the pack's samples on these slots.
 - `dawsu`: dawsu! chose it from common osu! practice.
+
+## Lasse technique 1 (kick and snare on claps)
+
+- Author: Lasse
+- Source: <http://hitsounds.lasse.moe> (his MEGA folder: `hitsounding_starter_pack.zip` and
+  `hitsounds_lasse_jan2021.7z`)
+- Guide: <https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8>
+  (technique 1)
+- Licence: None stated.
+- Roles: his guide's technique 1 (kick and snare both on claps, the cymbal and whistle copied into
+  both sets, toms on the drum additions). Slots: the exact sample names his own ranked maps use,
+  such as BAND-MAID "I can't live without you" (<https://osu.ppy.sh/beatmapsets/1093430>). In that
+  map's folder, `normal-hitclap` measures as a kick and `soft-hitclap` as a snare. The pack's own
+  file list was not seen, so dawsu! looks for each sample under its osu! name.
+
+## Lasse technique 2 (kick on normal-hitnormal)
+
+- Author: Lasse
+- Source: <http://hitsounds.lasse.moe>
+- Guide: <https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8>
+  (technique 2)
+- Licence: None stated.
+- Roles and slots: his guide's technique 2 (one snare on both claps, the kick on
+  `normal-hitnormal`; he says `drum-hitnormal` is fine too). The file list was not seen.
 
 ## midorijeon [BASIC] Anime
 

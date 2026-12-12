@@ -1,0 +1,70 @@
+{
+  "Id": "6238c84f-c774-fa2e-6c88-769f69ed8e2a",
+  "Name": "Lasse technique 1 (kick and snare on claps)",
+  "Rows": [
+    {
+      "Id": "2ab9113e-e027-99ac-c697-4b269e6accef",
+      "Name": "Kick",
+      "LaneKey": "BeatmapFile|normal-hitclap.wav",
+      "SlotKey": "BeatmapFile|normal-hitclap.wav",
+      "MidiNote": 36
+    },
+    {
+      "Id": "a0feb9e4-1918-7ad4-6571-2a00f129b539",
+      "Name": "Snare",
+      "LaneKey": "BeatmapFile|soft-hitclap.wav",
+      "SlotKey": "BeatmapFile|soft-hitclap.wav",
+      "MidiNote": 38
+    },
+    {
+      "Id": "f5027717-ce2e-ef03-db7b-23c4688d3a9f",
+      "Name": "Cymbal",
+      "LaneKey": "BeatmapFile|soft-hitfinish.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "811ef00c-5235-e3a9-ef9c-376e0724eaa6",
+      "Name": "Cymbal (normal)",
+      "LaneKey": "BeatmapFile|normal-hitfinish.wav",
+      "SlotKey": "BeatmapFile|normal-hitfinish.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "59a4c89f-2513-9def-4c9a-fbac7c46869f",
+      "Name": "Tom 1",
+      "LaneKey": "BeatmapFile|drum-hitclap.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap.wav",
+      "MidiNote": 48
+    },
+    {
+      "Id": "fb66e314-cf6c-c489-9596-cb1feefb4fab",
+      "Name": "Tom 2",
+      "LaneKey": "BeatmapFile|drum-hitfinish.wav",
+      "SlotKey": "BeatmapFile|drum-hitfinish.wav",
+      "MidiNote": 45
+    },
+    {
+      "Id": "b4e43e99-af09-c5a5-e7ef-f7606bc6ae75",
+      "Name": "Whistle",
+      "LaneKey": "BeatmapFile|soft-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|soft-hitwhistle.wav",
+      "MidiNote": null
+    },
+    {
+      "Id": "9a5a6f65-3bac-202e-b39b-81ed32e33e4a",
+      "Name": "Whistle (normal)",
+      "LaneKey": "BeatmapFile|normal-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|normal-hitwhistle.wav",
+      "MidiNote": null
+    },
+    {
+      "Id": "fbfefce9-eb82-dfb3-6818-a5817686fb5d",
+      "Name": "Whistle (drum)",
+      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
+      "MidiNote": null
+    }
+  ],
+  "Audio": []
+}

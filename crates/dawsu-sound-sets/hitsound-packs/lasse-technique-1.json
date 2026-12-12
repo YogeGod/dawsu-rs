@@ -1,0 +1,62 @@
+{
+  "format": 1,
+  "id": "lasse-technique-1",
+  "name": "Lasse technique 1 (kick and snare on claps)",
+  "authors": [
+    {
+      "name": "Lasse"
+    }
+  ],
+  "source": "http://hitsounds.lasse.moe",
+  "guide": "https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "Lasse's main technique: kick on normal-hitclap, snare on soft-hitclap, the same cymbal and whistle on both sets so normal additions give the kick and soft additions the snare; toms on the drum additions",
+  "roles_from": "author_guide",
+  "slots_from": "author_maps",
+  "drum_map": "Lasse technique 1 (kick and snare on claps).dawsudrum",
+  "samples": [
+    {
+      "role": "Kick",
+      "slot": "normal-hitclap",
+      "midi_note": 36
+    },
+    {
+      "role": "Snare",
+      "slot": "soft-hitclap",
+      "midi_note": 38
+    },
+    {
+      "role": "Cymbal",
+      "slot": "soft-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "role": "Cymbal (normal)",
+      "slot": "normal-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "role": "Tom 1",
+      "slot": "drum-hitclap",
+      "midi_note": 48
+    },
+    {
+      "role": "Tom 2",
+      "slot": "drum-hitfinish",
+      "midi_note": 45
+    },
+    {
+      "role": "Whistle",
+      "slot": "soft-hitwhistle"
+    },
+    {
+      "role": "Whistle (normal)",
+      "slot": "normal-hitwhistle"
+    },
+    {
+      "role": "Whistle (drum)",
+      "slot": "drum-hitwhistle"
+    }
+  ]
+}
