@@ -179,6 +179,30 @@ to lane** and **Import**, and owner question 1 decides how the side panel helps 
 When an index holds exactly 8,000 files, the list shows one line: "Showing the first 8,000
 files. Pick a pack folder as the place to see all of it." No cap change.
 
+### 3.9 Start at the attack (owner direction 2026-12-12)
+
+The owner: a hitsound must be "perfectly on beat"; milliseconds of silence before the hit make
+it flam against the player's keys. Must be a setting, on by default, and optional (some effect
+sounds want their lead-in).
+
+- **See it.** The thumbnail worker measures each file's `lead_ms` (silence below -60 dBFS) and
+  `impact_ms` (time to half the peak), the same rules as `sample_checks` (`MAX_IMPACT_DELAY_MS`
+  = 5 ms) and the Sample Editor's leading-silence trim. A row whose impact is over 5 ms gets a
+  yellow `+12 ms` badge (tooltip: "Starts 12 ms late: the hit sounds after the beat"). Sort and
+  a "Starts late" filter chip use it. The preview strip shades the lead-in and draws a line at the
+  attack.
+- **Fix it on the way in.** New preference `media_trim_to_attack` (default **on**), toggled by a
+  "Start at attack" switch in the preview strip and the docked card. When on, Assign, Import and
+  drag-drop of a sample with more than 0.5 ms of lead silence go through
+  `dawsu-application::sample_trim::stage_trimmed(path)`: decode, `render_sample` with only
+  `remove_leading_silence` (keeps the existing 0.5 ms anti-click margin), write a WAV to
+  `%LOCALAPPDATA%\dawsu-rs\trimmed\<hash>\<name>.wav` with `safe_write`, and hand that path to
+  the unchanged import code. The source pack file is never changed. A sample with no lead
+  silence goes in as it is (no format change). One Undo step, as today.
+- **Off:** samples go in exactly as now.
+- Not in this slice: trimming samples already in the map (the Sample Editor and the sample check's
+  auto-fix already do that).
+
 ```mermaid
 flowchart LR
   subgraph native[apps/native]
@@ -233,6 +257,7 @@ flowchart LR
 | 6 | `sample_tags` store | Tests: round trip; unknown format refused without losing the old file; key survives root path case on Windows; save uses `safe_write` | same |
 | 7 | Docked view: folder button + tree drop-down, filter buttons, 34 px rows with thumbnails, role badges, star | kittest: pick a folder, filter Role = Kick and Slot = soft-hitclap, list shows the right rows, Space plays, Enter assigns | `cargo nextest run -p dawsu-native sample_browser` |
 | 8 | Wide view + viewport host + pop-out/dock buttons + owner's Q1/Q2 picks | kittest on `show_wide` at 1180×760: tree, filters, sort by Pack/Date, keyboard `F`, credit line; docked view shows the Q1 picked state while `open` | same |
+| 8b | Start at attack: badge, filter, preview shading, `media_trim_to_attack`, `stage_trimmed` on Assign/Import/drop | Tests: a 10 ms lead WAV staged starts within 0.5 ms of its attack; a WAV with no lead returns the same path; an OGG with lead becomes a WAV; the setting off imports the original; kittest: badge shows `+10 ms` | `cargo nextest run -p dawsu-application sample_trim` + `-p dawsu-native sample_browser` |
 | 9 | Index-cap line, empty states ("No samples match. Clear filters"), "listen to check" line | kittest | same |
 | 10 | Before/after renders, gate, test exe | PNGs in the owner's artifact page; `node tools/verify-handoff.mjs --auto` green | commands |
 
