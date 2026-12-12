@@ -2,6 +2,28 @@ use super::*;
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
+/// Answers `/user` and clicks Cancel while the answer is on its way.
+struct CancelOnUser(std::sync::Arc<std::sync::atomic::AtomicBool>);
+
+impl Transport for CancelOnUser {
+    fn send(&self, _: Request) -> Result<Response, String> {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(Response { status: 200, body: r#"{"login":"tester"}"#.into() })
+    }
+}
+
+#[test]
+fn a_sign_in_cancelled_during_the_last_step_is_not_kept() {
+    use token_store::{MemoryStore, TokenStore};
+    let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let store = MemoryStore::default();
+    assert!(finish_sign_in(&CancelOnUser(cancel.clone()), &cfg(), &store, "ghu_x".into(), &cancel).is_none());
+    assert_eq!(store.load(), None, "Cancel came before the save");
+    let kept = finish_sign_in(&Fake::with(&[(200, r#"{"login":"tester"}"#)]), &cfg(), &store, "ghu_y".into(), &Default::default());
+    assert_eq!(kept.unwrap().unwrap().login, "tester");
+    assert_eq!(store.load().map(|s| s.login).as_deref(), Some("tester"));
+}
+
 /// Answers each call with the next canned response and keeps every request.
 #[derive(Default)]
 struct Fake {

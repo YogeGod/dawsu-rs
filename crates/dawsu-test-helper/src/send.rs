@@ -305,6 +305,30 @@ pub fn user_login(t: &dyn Transport, cfg: &Config, token: &str) -> Result<String
     }
 }
 
+/// The last sign-in step: asks GitHub for the tester's name, then keeps the sign-in. `None` when
+/// the tester clicked Cancel meanwhile: a cancelled sign-in is never kept.
+pub fn finish_sign_in(
+    t: &dyn Transport,
+    cfg: &Config,
+    store: &dyn token_store::TokenStore,
+    token: String,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<Result<token_store::SignIn, String>> {
+    use std::sync::atomic::Ordering;
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let login = match user_login(t, cfg, &token) {
+        Ok(login) => login,
+        Err(e) => return Some(Err(e.plain())),
+    };
+    if cancel.load(Ordering::Relaxed) {
+        return None;
+    }
+    let sign_in = token_store::SignIn { login, token };
+    Some(store.save(&sign_in).map(|()| sign_in))
+}
+
 /// The issue labels asked for: the kind, `from-helper`, and `anonymous` on the relay route.
 pub fn labels(kind: Kind, anonymous: bool) -> Vec<&'static str> {
     let mut labels = vec![kind.label(), FROM_HELPER_LABEL];

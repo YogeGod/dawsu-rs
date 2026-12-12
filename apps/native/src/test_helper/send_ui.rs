@@ -249,13 +249,14 @@ fn sign_in_thread(t: &dyn Transport, store: &dyn TokenStore, cfg: &Config, cance
     let Some(token) = send::wait_for_token(t, cfg, &device_code, interval, expires_in, cancel) else {
         return;
     };
-    let result = token.and_then(|token| match send::user_login(t, cfg, &token) {
-        Ok(login) => {
-            let sign_in = SignIn { login, token };
-            store.save(&sign_in).map(|()| sign_in)
-        }
-        Err(e) => Err(e.plain()),
-    });
+    let result = match token {
+        Ok(token) => match send::finish_sign_in(t, cfg, store, token, cancel) {
+            Some(result) => result,
+            // Cancelled: nothing is kept, and nobody waits for an answer.
+            None => return,
+        },
+        Err(e) => Err(e),
+    };
     let _ = tx.send(Event::SignedIn(result));
 }
 
