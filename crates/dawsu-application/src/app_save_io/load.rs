@@ -148,13 +148,9 @@ pub(crate) fn load(
     }
     let has_saved_file = project.as_ref().is_some_and(|p| p.has_saved_file);
     if recovery.is_none() && !has_saved_file && (saved_hs.is_none() || !document.hs_mode) && !document.composer.hitsounds().moments().is_empty() {
-        // Path 3 first open (editing an existing gameplay difficulty directly):
-        // default to Objects snap and show only lanes that currently have hits
-        // (keeping normal-hitnormal Index 0 visible if no lane has hits yet).
-        // A Hitsounds diff found by its name keeps Grid snap: its objects are its hits.
-        if !document.hs_mode {
-            document.composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
-        }
+        // Path 3 first open (editing an existing gameplay difficulty directly): show only lanes
+        // that currently have hits (keeping normal-hitnormal Index 0 visible if no lane has hits
+        // yet). Snap stays Grid, the default on every first open (owner, 2026-12-12).
         let used: std::collections::BTreeSet<SampleIdentity> =
             document.composer.hitsounds().moments().iter().flat_map(|moment| moment.hits()).cloned().collect();
         let fallback_lane = SampleIdentity::Standard {
