@@ -1,0 +1,66 @@
+{
+  "format": 1,
+  "id": "midorijeon-basic-anime",
+  "name": "midorijeon [BASIC] Anime",
+  "authors": [
+    {
+      "name": "midorijeon"
+    }
+  ],
+  "source": "https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ",
+  "guide": "https://docs.google.com/document/d/1yr5w8D7jt7LwN8CfgDNfJicbONR3wS4nbgyiISy9NIE",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "Kick on drum-hitnormal, snare on soft-hitclap, toms on drum-hitclap and drum-hitfinish, hi-hat on drum-hitwhistle (the guide's Generic method)",
+  "roles_from": "author_guide",
+  "slots_from": "file_name",
+  "drum_map": "midorijeon [BASIC] Anime.dawsudrum",
+  "samples": [
+    {
+      "file": "drum-hitnormal.ogg",
+      "role": "Kick",
+      "slot": "drum-hitnormal",
+      "midi_note": 36
+    },
+    {
+      "file": "soft-hitclap.ogg",
+      "role": "Snare",
+      "slot": "soft-hitclap",
+      "midi_note": 38
+    },
+    {
+      "file": "drum-hitclap.ogg",
+      "role": "High Tom",
+      "slot": "drum-hitclap",
+      "midi_note": 48
+    },
+    {
+      "file": "drum-hitfinish.ogg",
+      "role": "Low Tom",
+      "slot": "drum-hitfinish",
+      "midi_note": 41
+    },
+    {
+      "file": "drum-hitwhistle.ogg",
+      "role": "Hi-Hat",
+      "slot": "drum-hitwhistle",
+      "midi_note": 42
+    },
+    {
+      "file": "soft-hitfinish.ogg",
+      "role": "Crash",
+      "slot": "soft-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "file": "soft-hitwhistle.ogg",
+      "role": "Whistle",
+      "slot": "soft-hitwhistle"
+    },
+    {
+      "file": "soft-sliderslide.wav",
+      "role": "Slider slide",
+      "slot": "soft-sliderslide"
+    }
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "Id": "3f147adc-ae9d-6c9a-5cdd-d9a32f1520a7",
+  "Name": "midorijeon [BASIC] Anime",
+  "Rows": [
+    {
+      "Id": "6c2edf6d-4e07-da42-ebba-cb4b19ec3f0a",
+      "Name": "Kick",
+      "LaneKey": "BeatmapFile|drum-hitnormal.wav",
+      "SlotKey": "BeatmapFile|drum-hitnormal.wav",
+      "MidiNote": 36
+    },
+    {
+      "Id": "019dd46b-9315-bc18-b3d5-c6dca1014b8d",
+      "Name": "Snare",
+      "LaneKey": "BeatmapFile|soft-hitclap.wav",
+      "SlotKey": "BeatmapFile|soft-hitclap.wav",
+      "MidiNote": 38
+    },
+    {
+      "Id": "92fd0e74-74d6-f0b7-c5bb-d05e1b7f6335",
+      "Name": "High Tom",
+      "LaneKey": "BeatmapFile|drum-hitclap.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap.wav",
+      "MidiNote": 48
+    },
+    {
+      "Id": "578cd4fe-7436-0b56-5b43-cb854993c766",
+      "Name": "Low Tom",
+      "LaneKey": "BeatmapFile|drum-hitfinish.wav",
+      "SlotKey": "BeatmapFile|drum-hitfinish.wav",
+      "MidiNote": 41
+    },
+    {
+      "Id": "b3dca3df-0d43-dc16-b1ec-8142e06142ba",
+      "Name": "Hi-Hat",
+      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
+      "MidiNote": 42
+    },
+    {
+      "Id": "8f0de143-62fa-d6a5-2b6a-87013ebbb9ff",
+      "Name": "Crash",
+      "LaneKey": "BeatmapFile|soft-hitfinish.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "c042d26c-dc90-c0f0-2a42-0fc2da7a3c22",
+      "Name": "Whistle",
+      "LaneKey": "BeatmapFile|soft-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|soft-hitwhistle.wav",
+      "MidiNote": null
+    }
+  ],
+  "Audio": []
+}

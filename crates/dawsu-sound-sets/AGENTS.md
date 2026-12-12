@@ -1,6 +1,6 @@
 # dawsu-sound-sets
 
-Layer 4 sound-set domain engine: owns `.dawsuset` library indexing/lookup/versioning and lazy update prompts (`library`), Save selection validation and item preparation (`save`), per-mapset snapshot records (`snapshot`), D6b moved-hitnormal/snapshot/rerender planning (`placement`), and project link build/restore/acceptance (`links`).
+Layer 4 sound-set domain engine: owns `.dawsuset` library indexing/lookup/versioning and lazy update prompts (`library`), Save selection validation and item preparation (`save`), per-mapset snapshot records (`snapshot`), D6b moved-hitnormal/snapshot/rerender planning (`placement`), project link build/restore/acceptance (`links`), and the built-in hitsound pack presets (`pack_presets`: `hitsound-packs/*.json` slot mappings, their generated drum maps and `CREDITS.md`; mapping only, never pack audio).
 
 - `.dawsuset` format model, parsing, and low-level snapshot/placement maths stay in `dawsu-hitsounding::sound_sets`.
 - Application owns only session glue: `Application` state, undo/redo, pending files, audio decode, `view_revision`, and disk writes.
