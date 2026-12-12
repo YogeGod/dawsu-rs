@@ -44,13 +44,25 @@ pub(super) struct VolumeBar {
 /// The `(lane, volume)` of each hit a Volume-lane stroke on moment `id` sets: the hits in `scope`
 /// (all hits when `None`). In Default mode the skin hits go as one group and a kept hit only when
 /// `scope` names its row or, with no scope, `selected` (the hits selected on the moment) has it.
-pub(super) fn stroke_gains(hits: &Hitsounds, id: MomentId, scope: Option<&BTreeSet<SampleIdentity>>, default_mode: bool, selected: &BTreeSet<SampleIdentity>) -> Vec<(SampleIdentity, i32)> {
+pub(super) fn stroke_gains(
+    hits: &Hitsounds,
+    id: MomentId,
+    scope: Option<&BTreeSet<SampleIdentity>>,
+    default_mode: bool,
+    selected: &BTreeSet<SampleIdentity>,
+) -> Vec<(SampleIdentity, i32)> {
     let moment = hits.moment(id);
     let in_scope = |lane: &SampleIdentity| scope.is_none_or(|lanes| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)));
     let lanes: Vec<SampleIdentity> = if default_mode {
         // No lane scope: the hits selected on the moment name the hits (none selected: a moment edit).
         let in_selection = |lane: &SampleIdentity| selected.contains(lane);
-        let picked: Option<&dyn Fn(&SampleIdentity) -> bool> = if scope.is_some() { Some(&in_scope) } else if selected.is_empty() { None } else { Some(&in_selection) };
+        let picked: Option<&dyn Fn(&SampleIdentity) -> bool> = if scope.is_some() {
+            Some(&in_scope)
+        } else if selected.is_empty() {
+            None
+        } else {
+            Some(&in_selection)
+        };
         dawsu_editor_composer::default_mode::volume_targets(hits, id, picked)
     } else {
         moment.hits().filter(|lane| in_scope(lane)).cloned().collect()
@@ -382,7 +394,8 @@ impl ControllerStroke {
                 *last = current;
                 for (id, _) in &values {
                     if !originals.contains_key(&id.0)
-                        && let Some(bar) = VolumeBar::new(*id, &hits.moments()[id.0], scope.as_ref(), active_lane.as_ref(), hits, default_mode, &BTreeSet::new())
+                        && let Some(bar) =
+                            VolumeBar::new(*id, &hits.moments()[id.0], scope.as_ref(), active_lane.as_ref(), hits, default_mode, &BTreeSet::new())
                     {
                         originals.insert(id.0, bar);
                     }
@@ -722,7 +735,8 @@ mod tests {
         let (mut c, normal) = default_mode_with_kept_hit();
         c.selected.replace([HitKey { moment: 0, lane: normal_index_2() }]);
         let at_1500 = |c: &Composer| c.hitsounds().moments()[1].hit_volume(&normal);
-        let mut stroke = ControllerStroke::start(&mut c, bar(1250.0, 100.0, Mods::NONE), 1.0, None, None, ToolKind::Select).expect("a click on the segment grabs it");
+        let mut stroke =
+            ControllerStroke::start(&mut c, bar(1250.0, 100.0, Mods::NONE), 1.0, None, None, ToolKind::Select).expect("a click on the segment grabs it");
         stroke.finish(&mut c, bar(1250.0, 70.0, Mods::NONE));
         assert_eq!((skin_and_kept(&c, &normal), at_1500(&c)), ((70, 70, 30), 70), "a segment grab keeps the kept hit at 30");
         c.undo();

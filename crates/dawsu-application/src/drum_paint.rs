@@ -2,7 +2,6 @@
 //! to stay under the workspace non-test LOC cap).
 
 use crate::drum_editing::{choose_member_lane, nearest_moment};
-use dawsu_editor::tempo::SnapMode;
 use dawsu_editor::tools::ToolTarget;
 use dawsu_editor_composer::{Composer, HitKey};
 use dawsu_foundation::{SampleIdentity, SongTime};
@@ -97,7 +96,8 @@ pub(crate) fn toggle_step_hit_group(composer: &mut Composer, file: &OsuFile, mem
             return true;
         }
     }
-    let target = if composer.snap_mode == SnapMode::Objects { SongTime::from_ms(ms) } else { composer.snap(SongTime::from_ms(ms)) };
+    // Every snap mode goes through the composer's snap: Objects lands on the closest object.
+    let target = composer.snap(SongTime::from_ms(ms));
     let (inherit, fallback, default_mode) = (composer.inherit_moment_volume, composer.insert_volume, composer.default_hitsound_mode);
     let preview_existing = nearest_moment(composer.hitsounds(), target.ms(), 4.0).or_else(|| nearest_moment(composer.hitsounds(), ms, 4.0));
     let preview_ms = preview_existing.map_or(target.ms(), |id| composer.hitsounds().moments()[id.0].time().ms());

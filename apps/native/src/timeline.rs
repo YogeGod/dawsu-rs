@@ -899,6 +899,8 @@ pub struct Song {
     pub peaks: Vec<f32>,
     /// Circles and slider heads (`kind`, time), and slider bodies and spinners (start, end).
     pub objects: Vec<(&'static str, f64)>,
+    /// The times Snap mode Objects snaps to (`Composer::object_times`), sorted: its lines.
+    pub snap_objects: Vec<f64>,
     pub spans: Vec<(f64, f64)>,
     /// Every moment's time and volume, for the overview strip.
     pub moments: Vec<(f64, i32)>,
@@ -933,6 +935,7 @@ pub fn song(app: &Application) -> Song {
         duration_ms: app.duration_ms().max(document.duration_ms()),
         peaks: app.active_waveform().iter().map(|bin| bin.peak).collect(),
         objects: overlay.points.iter().map(|&(kind, time, _)| (kind, time)).collect(),
+        snap_objects: document.composer.object_times().iter().map(|t| t.ms()).collect(),
         spans: overlay.spans.iter().map(|&(_, start, end, _)| (start, end)).collect(),
         moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
         points: overlay.points.clone(),
@@ -945,6 +948,17 @@ pub fn song(app: &Application) -> Song {
         max_span_ms: gameplay_spans.iter().map(|s| s.2 - s.1).fold(0.0, f64::max),
         gameplay_spans,
         slider_ticks,
+    }
+}
+
+/// The times of the object lines, sorted: in Snap mode Objects exactly the snap targets (so every
+/// line is a place an edit can land, and every such place has a line); otherwise the Song row's
+/// circles and slider points (View > Object lines).
+pub fn object_line_times<'a>(app: &Application, song: &'a Song) -> std::borrow::Cow<'a, [f64]> {
+    if app.document().is_some_and(crate::grid::objects_mode) {
+        std::borrow::Cow::Borrowed(&song.snap_objects)
+    } else {
+        std::borrow::Cow::Owned(song.objects.iter().map(|o| o.1).collect())
     }
 }
 
@@ -1125,7 +1139,8 @@ pub fn show(
                     actions.push(Action::RowHeight(crate::popovers::step_lane_height(app.row_height(), if up { 1.15 } else { 1.0 / 1.15 })));
                 } else if snap {
                     // Like osu!lazer: step through the snap's group, up finer, stopping at either end.
-                    if let Some(document) = app.document() {
+                    // Snap mode Objects has no divisor to step: the wheel leaves it as it is.
+                    if let Some(document) = app.document().filter(|d| !crate::grid::objects_mode(d)) {
                         let (beats, divisor) = (document.composer.spacing.beats(), document.composer.spacing.divisions());
                         let group = crate::snap::next_group(view.snap_group, beats, divisor);
                         view.snap_group = Some(group);
@@ -1516,7 +1531,7 @@ pub fn show(
     // The timing grid over the lanes and ruler, driven by the active colour scheme's grid tokens.
     let grid_marks = if let Some(spec) = app.document().map(crate::grid::Spec::of) {
         let (start, end, zoom) = (view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px);
-        let marks = crate::grid::marks(&spec, start, end, zoom, false);
+        let marks = crate::grid::lane_marks(&spec, start, end, zoom);
         if keys.is_none() {
             crate::grid::paint_lines(&painter, lanes, &marks, time_left, p);
         }
@@ -1585,7 +1600,7 @@ pub fn show(
     // The grid over the song row, on the waveform and under the objects (Tauri's order).
     if let Some(spec) = app.document().map(crate::grid::Spec::of) {
         let row_painter = painter.with_clip_rect(song_row);
-        for mark in crate::grid::marks(&spec, view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px, false) {
+        for mark in crate::grid::lane_marks(&spec, view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px) {
             let grid_col = match mark.kind {
                 crate::grid::Kind::Sub(_) => p.song_grid_sub,
                 crate::grid::Kind::Beat => p.song_grid_beat,
@@ -1705,7 +1720,7 @@ pub fn show(
     let reduced_motion = app.preferences().reduced_motion || ui.style().animation_time == 0.0;
     if let Some(keys) = keys.as_mut() {
         // Keysounds mode: the track list and keys, the roll and the velocity lane.
-        let objects: Vec<f64> = song.objects.iter().map(|o| o.1).collect();
+        let objects = object_line_times(app, song);
         let roll_hovered = !view.ruler_scrubbing
             && !song_splitter_active
             && !egui::Popup::is_any_open(ui.ctx())
@@ -1733,15 +1748,16 @@ pub fn show(
         };
         actions.extend(crate::roll::show(ui, keys.roll, &frame, roll_hovered).into_iter().map(Action::Keys));
     }
-    // Object lines (View › Object lines): a teal line at each hit object, across the lanes, as the
-    // Tauri canvas draws them (`#62d6cf65`); Keysounds mode has its own in the roll.
+    // Object lines (View › Object lines, and always in Snap mode Objects): a teal line at each hit
+    // object, across the lanes, as the Tauri canvas draws them; Keysounds mode has its own in the roll.
     let mut object_xs: Vec<f32> = Vec::new();
-    if keys.is_none() && app.preferences().object_lines && width > 0.0 {
+    if keys.is_none() && crate::grid::object_lines_on(app) && width > 0.0 {
         let vis_lo_ms = view.ms_of(-0.5);
         let vis_hi_ms = view.ms_of(width + 0.5);
-        let lo = song.objects.partition_point(|o| o.1 < vis_lo_ms);
-        let hi = song.objects.partition_point(|o| o.1 <= vis_hi_ms).max(lo);
-        for &(_, time) in &song.objects[lo..hi] {
+        let times = object_line_times(app, song);
+        let lo = times.partition_point(|&t| t < vis_lo_ms);
+        let hi = times.partition_point(|&t| t <= vis_hi_ms).max(lo);
+        for &time in &times[lo..hi] {
             let x = (time_left + view.x_of(time)).round();
             if x >= time_left && x <= main.right() && object_xs.last() != Some(&x) {
                 object_xs.push(x);
@@ -1749,7 +1765,7 @@ pub fn show(
         }
     }
     let object_lines = |from: f32, to: f32| {
-        let line = egui::Color32::from_rgba_unmultiplied(0x62, 0xd6, 0xcf, 0x65);
+        let line = crate::grid::object_line_colour(p);
         for &x in &object_xs {
             painter.line_segment([Pos2::new(x + 0.5, from), Pos2::new(x + 0.5, to)], Stroke::new(1.0, line));
         }

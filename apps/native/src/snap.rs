@@ -128,11 +128,15 @@ fn colour(hex: &str) -> egui::Color32 {
 /// The snap's value chip after the mode pill (Tauri `.chip`): `#3a3a41`, 4 px corners, 22 px tall.
 pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     let p = crate::theme::palette();
-    let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), p.text);
+    // Grayed out like the slider when its ui is disabled (Snap mode Objects).
+    let enabled = ui.is_enabled();
+    let ink = if enabled { p.text } else { p.disabled };
+    let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), ink);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Snap {beats}/{divisor}")));
-    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.selected);
-    ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, p.text);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, enabled, format!("Snap {beats}/{divisor}")));
+    response.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
+    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, if enabled { p.selected } else { p.selected.gamma_multiply(0.5) });
+    ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, ink);
 }
 
 /// The snap slider's full width.
@@ -142,8 +146,10 @@ pub const NARROW_SLIDER_WIDTH: f32 = 70.0;
 
 pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group, width: f32) -> Option<u32> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Snap divisor"));
-    let response = response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" }));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, ui.is_enabled(), "Snap divisor"));
+    // Grayed out only in Snap mode Objects (its one caller, the ribbon's snap).
+    let response =
+        response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" })).on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
     let pad = 7.0;
     let track_w = (rect.width() - pad * 2.0).max(1.0);
     let mut picked = None;

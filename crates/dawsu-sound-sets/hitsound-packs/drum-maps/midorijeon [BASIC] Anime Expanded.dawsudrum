@@ -1,0 +1,105 @@
+{
+  "Id": "9e2f3f5d-c32b-3e81-6a72-7619eabe8d22",
+  "Name": "midorijeon [BASIC] Anime Expanded",
+  "Rows": [
+    {
+      "Id": "821169c1-ff7f-01a6-31ec-6098d2fe8727",
+      "Name": "Kick",
+      "LaneKey": "BeatmapFile|drum-hitnormal.wav",
+      "SlotKey": "BeatmapFile|drum-hitnormal.wav",
+      "MidiNote": 36
+    },
+    {
+      "Id": "a0a5e1f0-2b80-eb55-b50a-514a8c352bff",
+      "Name": "Snare",
+      "LaneKey": "BeatmapFile|soft-hitclap.wav",
+      "SlotKey": "BeatmapFile|soft-hitclap.wav",
+      "MidiNote": 38
+    },
+    {
+      "Id": "75d8d2b4-3674-6f18-5a5d-d24ba754db10",
+      "Name": "High Tom",
+      "LaneKey": "BeatmapFile|drum-hitclap.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap.wav",
+      "MidiNote": 48
+    },
+    {
+      "Id": "8697d187-7fb2-d919-be6f-cae35c45f487",
+      "Name": "Low Tom",
+      "LaneKey": "BeatmapFile|drum-hitfinish.wav",
+      "SlotKey": "BeatmapFile|drum-hitfinish.wav",
+      "MidiNote": 41
+    },
+    {
+      "Id": "6a1cdc33-7e19-623e-d657-215ae58fad9d",
+      "Name": "Hi-Hat",
+      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
+      "MidiNote": 42
+    },
+    {
+      "Id": "979872c0-8e32-ba8a-e900-738b46e944a9",
+      "Name": "Crash",
+      "LaneKey": "BeatmapFile|soft-hitfinish.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "6da5f14c-5f6c-75d6-afe1-3388b0aecca7",
+      "Name": "Whistle",
+      "LaneKey": "BeatmapFile|soft-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|soft-hitwhistle.wav",
+      "MidiNote": null
+    },
+    {
+      "Id": "1e1e90d8-4fff-be69-6655-361b5bd47590",
+      "Name": "Kick (C2)",
+      "LaneKey": "BeatmapFile|drum-hitnormal2.wav",
+      "SlotKey": "BeatmapFile|drum-hitnormal2.wav",
+      "MidiNote": 36
+    },
+    {
+      "Id": "2c5e6570-8447-5e02-580d-9815f0d1866d",
+      "Name": "Snare (C2)",
+      "LaneKey": "BeatmapFile|soft-hitclap2.wav",
+      "SlotKey": "BeatmapFile|soft-hitclap2.wav",
+      "MidiNote": 38
+    },
+    {
+      "Id": "2fcf8f04-24fd-3491-4a1b-db3ab864f182",
+      "Name": "High Tom (C2)",
+      "LaneKey": "BeatmapFile|drum-hitclap2.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap2.wav",
+      "MidiNote": 48
+    },
+    {
+      "Id": "1d542ccf-c647-74ce-ae04-6333a9058d9f",
+      "Name": "Low Tom (C2)",
+      "LaneKey": "BeatmapFile|drum-hitfinish2.wav",
+      "SlotKey": "BeatmapFile|drum-hitfinish2.wav",
+      "MidiNote": 41
+    },
+    {
+      "Id": "997eade6-0701-8675-0432-628031fbe9a9",
+      "Name": "Hi-Hat (C2)",
+      "LaneKey": "BeatmapFile|drum-hitwhistle2.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle2.wav",
+      "MidiNote": 42
+    },
+    {
+      "Id": "cb6c5c63-3d69-6b14-a1a6-9f1ff7f6bdf7",
+      "Name": "Crash (C2)",
+      "LaneKey": "BeatmapFile|soft-hitfinish2.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish2.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "adc307cd-d1a9-8973-4b67-d73575fecf7a",
+      "Name": "Whistle (C2)",
+      "LaneKey": "BeatmapFile|soft-hitwhistle2.wav",
+      "SlotKey": "BeatmapFile|soft-hitwhistle2.wav",
+      "MidiNote": null
+    }
+  ],
+  "Audio": []
+}

@@ -1,0 +1,112 @@
+{
+  "format": 1,
+  "id": "midorijeon-basic-electronic",
+  "name": "midorijeon [BASIC] Electronic",
+  "authors": [
+    {
+      "name": "midorijeon"
+    }
+  ],
+  "source": "https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ",
+  "guide": "https://docs.google.com/document/d/1yr5w8D7jt7LwN8CfgDNfJicbONR3wS4nbgyiISy9NIE",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "[BASIC] Anime's layout, with a second sample of each on custom index 2 (C2)",
+  "roles_from": "author_guide",
+  "slots_from": "file_name",
+  "drum_map": "midorijeon [BASIC] Electronic.dawsudrum",
+  "samples": [
+    {
+      "file": "drum-hitnormal.ogg",
+      "role": "Kick",
+      "slot": "drum-hitnormal",
+      "midi_note": 36
+    },
+    {
+      "file": "soft-hitclap.ogg",
+      "role": "Snare",
+      "slot": "soft-hitclap",
+      "midi_note": 38
+    },
+    {
+      "file": "drum-hitclap.ogg",
+      "role": "High Tom",
+      "slot": "drum-hitclap",
+      "midi_note": 48
+    },
+    {
+      "file": "drum-hitfinish.ogg",
+      "role": "Low Tom",
+      "slot": "drum-hitfinish",
+      "midi_note": 41
+    },
+    {
+      "file": "drum-hitwhistle.ogg",
+      "role": "Hi-Hat",
+      "slot": "drum-hitwhistle",
+      "midi_note": 42
+    },
+    {
+      "file": "soft-hitfinish.ogg",
+      "role": "Crash",
+      "slot": "soft-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "file": "soft-hitwhistle.ogg",
+      "role": "Whistle",
+      "slot": "soft-hitwhistle"
+    },
+    {
+      "file": "soft-sliderslide.wav",
+      "role": "Slider slide",
+      "slot": "soft-sliderslide"
+    },
+    {
+      "file": "drum-hitnormal2.ogg",
+      "role": "Kick (C2)",
+      "slot": "drum-hitnormal2",
+      "midi_note": 36
+    },
+    {
+      "file": "soft-hitclap2.ogg",
+      "role": "Snare (C2)",
+      "slot": "soft-hitclap2",
+      "midi_note": 38
+    },
+    {
+      "file": "drum-hitclap2.ogg",
+      "role": "High Tom (C2)",
+      "slot": "drum-hitclap2",
+      "midi_note": 48
+    },
+    {
+      "file": "drum-hitfinish2.ogg",
+      "role": "Low Tom (C2)",
+      "slot": "drum-hitfinish2",
+      "midi_note": 41
+    },
+    {
+      "file": "drum-hitwhistle2.ogg",
+      "role": "Hi-Hat (C2)",
+      "slot": "drum-hitwhistle2",
+      "midi_note": 42
+    },
+    {
+      "file": "soft-hitfinish2.ogg",
+      "role": "Crash (C2)",
+      "slot": "soft-hitfinish2",
+      "midi_note": 49
+    },
+    {
+      "file": "soft-hitwhistle2.ogg",
+      "role": "Whistle (C2)",
+      "slot": "soft-hitwhistle2"
+    },
+    {
+      "file": "soft-sliderslide2.wav",
+      "role": "Slider slide (C2)",
+      "slot": "soft-sliderslide2"
+    }
+  ]
+}

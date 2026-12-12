@@ -1,4 +1,5 @@
 use super::{Composer, HitKey, collapse_uniform_moment_volume, normal};
+use dawsu_editor::tempo::Snap;
 use dawsu_editor::tools::ToolTarget;
 use dawsu_foundation::{SampleIdentity, SongTime};
 use dawsu_hitsounding::{Hitsounds, MomentId, Place};
@@ -68,7 +69,8 @@ impl Composer {
             .filter_map(|key| {
                 let moment = hits.moments().get(key.moment).filter(|moment| moment.has_hit(&key.lane))?;
                 let time = moment.time();
-                let target = self.tempo.snap(time, self.spacing);
+                // Snap mode Objects quantizes to the closest object, the grid modes to the grid.
+                let target = Snap { on: true, mode: self.snap_mode, spacing: self.spacing }.time(&self.tempo, &self.object_times, time);
                 let time_shift = (target.ms() - time.ms()) * strength;
                 let moved = (moment.place() == Place::NoObject && time_shift.abs() > 1e-6)
                     .then(|| (time.ms() + time_shift, moment.hit_volume(&key.lane), moment.hit_color(&key.lane).map(str::to_owned)));
@@ -500,8 +502,11 @@ impl Composer {
                 None => !default_mode || self.selected.contains(&crate::HitKey { moment: index, lane: lane.clone() }),
             };
             // Default mode: the skin hits as one group, a kept hit only when picked.
-            let targets: Vec<_> =
-                if default_mode { crate::default_mode::volume_targets(hits, id, Some(&picked)) } else { moment.hits().filter(|l| picked(l)).cloned().collect() };
+            let targets: Vec<_> = if default_mode {
+                crate::default_mode::volume_targets(hits, id, Some(&picked))
+            } else {
+                moment.hits().filter(|l| picked(l)).cloned().collect()
+            };
             for lane in &targets {
                 let before = moment.hit_volume(lane);
                 let after = scale(before);
