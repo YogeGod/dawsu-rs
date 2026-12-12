@@ -8,7 +8,7 @@
 use super::{BuiltKitSummary, DrumView, Kit, current_mapset, visible_lanes};
 use crate::{Application, HsStarterMode, drum_library};
 use dawsu_hitsounding::drums::{
-    Articulation, DrumKind, DrumMap, DrumRow, classify_articulation, is_hihat_row, kit_from_note_names, label, match_instrument_kit, parse_cradle_state_b64,
+    Articulation, DrumKind, DrumMap, DrumRow, carry_row_colors, classify_articulation, is_hihat_row, kit_from_note_names, label, match_instrument_kit, parse_cradle_state_b64,
 };
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -313,6 +313,9 @@ impl DrumView {
 
         let mut preset = DrumMap { id: map_id, name: final_name, rows, audio: Vec::new() };
         preset.validate().map_err(|e| e.to_string())?;
+        if let Some(before) = self.map_before(app) {
+            carry_row_colors(&before, &mut preset);
+        }
 
         let should_create_lanes = create_virtual_lanes
             .unwrap_or_else(|| app.document().is_some_and(|d| d.starter_mode == Some(HsStarterMode::Vst3Kit) || visible_lanes(app).is_empty()));

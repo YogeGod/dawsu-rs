@@ -391,6 +391,10 @@ pub(crate) fn rename_row(preset: &mut DrumMap, row_index: usize, name: &str) -> 
         return Err("Instrument name must be 1 to 128 characters.".into());
     }
     let row = preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
+    // A kind the old name gave follows the new name; a kind set on its own stays.
+    if row.kind == dawsu_hitsounding::drums::DrumKind::from_name(&row.name) {
+        row.kind = dawsu_hitsounding::drums::DrumKind::from_name(trimmed);
+    }
     row.name = trimmed.to_string();
     Ok(())
 }

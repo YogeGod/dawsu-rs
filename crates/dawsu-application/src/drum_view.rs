@@ -18,6 +18,8 @@ use std::{
 };
 #[path = "drum_view_defaults.rs"]
 mod defaults;
+#[path = "drum_view_colors.rs"]
+mod colors;
 #[path = "drum_view_rebuild.rs"]
 mod rebuild;
 pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
@@ -51,6 +53,7 @@ pub enum DrumMapAction {
     SetMidiChannel { row_index: usize, channel: Option<u8> },
     SetSnapDivisor { row_index: usize, divisor: Option<u32> },
     ToggleRowMute { row_index: usize },
+    SetRowColor { row_index: usize, color: Option<String> },
     Preset(crate::drum_view_presets::PresetAction),
 }
 
@@ -636,7 +639,9 @@ impl DrumView {
                 | DrumMapAction::SetMidiChannel { .. }
                 | DrumMapAction::SetSnapDivisor { .. }
                 | DrumMapAction::ToggleRowMute { .. }
+                | DrumMapAction::SetRowColor { .. }
         );
+        let before = if is_row_edit { None } else { self.map_before(app) };
         let promoted_now = if is_row_edit && !self.per_diff.contains_key(expected_map) {
             if let Ok(folder) = current_mapset(app, expected_map).map(Path::to_path_buf) {
                 self.promote_to_per_diff(expected_map, &folder);
@@ -749,7 +754,8 @@ impl DrumView {
             | DrumMapAction::RenameRow { .. }
             | DrumMapAction::SetInputNote { .. }
             | DrumMapAction::SetMidiChannel { .. }
-            | DrumMapAction::SetSnapDivisor { .. } => {
+            | DrumMapAction::SetSnapDivisor { .. }
+            | DrumMapAction::SetRowColor { .. } => {
                 let folder = current_mapset(app, expected_map)?.to_path_buf();
                 let kit = self.kit_for_mut(expected_map, &folder).ok_or("Open a drum map first.")?;
                 match action {
@@ -758,6 +764,7 @@ impl DrumView {
                     DrumMapAction::SetInputNote { row_index, note } => drum_library::set_input_note(&mut kit.preset, row_index, note)?,
                     DrumMapAction::SetMidiChannel { row_index, channel } => drum_library::set_midi_channel(&mut kit.preset, row_index, channel)?,
                     DrumMapAction::SetSnapDivisor { row_index, divisor } => drum_library::set_snap_divisor(&mut kit.preset, row_index, divisor)?,
+                    DrumMapAction::SetRowColor { row_index, color } => colors::set_row_color(&mut kit.preset, row_index, color.as_deref())?,
                     _ => unreachable!(),
                 }
                 self.bump_revision();
@@ -778,6 +785,7 @@ impl DrumView {
                 return Err(err);
             }
         };
+        self.carry_colors(app, expected_map, before.as_ref());
         if edited {
             self.persist_edit(app, expected_map);
         } else {
