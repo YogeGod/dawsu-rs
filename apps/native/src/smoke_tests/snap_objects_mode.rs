@@ -5,6 +5,7 @@
 use super::{build_harness, copy_fixture_map, open_copied_map};
 use dawsu_editor::tempo::SnapMode;
 use dawsu_test_support::Scratch;
+use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 fn opened(name: &str) -> (Scratch, egui_kittest::Harness<'static, crate::Native>) {
@@ -23,7 +24,52 @@ fn set_mode(harness: &mut egui_kittest::Harness<'_, crate::Native>, mode: SnapMo
 /// The lane grid marks over the first 4 seconds at 0.25 px/ms, and the ruler's.
 fn marks(harness: &egui_kittest::Harness<'_, crate::Native>) -> (usize, usize) {
     let spec = crate::grid::Spec::of(harness.state().app.document().expect("a difficulty is open"));
-    (crate::grid::marks(&spec, 0.0, 4000.0, 0.25, false).len(), crate::grid::marks(&spec, 0.0, 4000.0, 0.25, true).len())
+    (crate::grid::lane_marks(&spec, 0.0, 4000.0, 0.25).len(), crate::grid::marks(&spec, 0.0, 4000.0, 0.25, true).len())
+}
+
+/// The vertical lines painted in `colour` down the lanes (below the ruler).
+fn lane_lines(harness: &egui_kittest::Harness<'_, crate::Native>, colour: egui::Color32) -> usize {
+    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
+            other => out.push(other.clone()),
+        }
+    }
+    let mut shapes = Vec::new();
+    for clipped in &harness.output().shapes {
+        flatten(&clipped.shape, &mut shapes);
+    }
+    let lanes = harness.state().view.drop_geom.outer;
+    shapes
+        .iter()
+        .filter(|s| match s {
+            egui::Shape::LineSegment { points, stroke } => {
+                stroke.color == colour
+                    && (points[0].x - points[1].x).abs() < 0.01
+                    && points[0].x > lanes.left()
+                    && points[0].y.min(points[1].y) >= lanes.top() - 0.5
+            }
+            _ => false,
+        })
+        .count()
+}
+
+#[test]
+fn objects_mode_paints_only_object_lines_in_the_lanes() {
+    let _palette = super::palette_lock();
+    let (_scratch, mut harness) = opened("kittest-snap-objects-paint");
+    harness.state_mut().app.update_preferences(|p| p.object_lines = false);
+    let p = crate::theme::palette();
+    let grid = |h: &egui_kittest::Harness<'_, crate::Native>| [p.grid_bar, p.grid_beat, p.grid_sub].into_iter().map(|c| lane_lines(h, c)).sum::<usize>();
+    let object = crate::grid::object_line_colour(&p);
+
+    set_mode(&mut harness, SnapMode::Objects);
+    assert_eq!(grid(&harness), 0, "Objects mode: no beat or divisor lines are painted in the lanes");
+    assert!(lane_lines(&harness, object) > 0, "Objects mode: lines are painted at the hit objects");
+
+    set_mode(&mut harness, SnapMode::Grid);
+    assert!(grid(&harness) > 0, "Grid mode: the beat and divisor lines are painted again");
+    assert_eq!(lane_lines(&harness, object), 0, "Grid mode with View > Object lines off: no object lines");
 }
 
 #[test]

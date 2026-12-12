@@ -126,13 +126,9 @@ fn section_bars(sections: &[(f64, f64, u32)]) -> Vec<i64> {
 }
 
 /// The marks of one `drawTimingGrid` pass from `start` to `end` at `zoom` px/ms; `ruler` thins the
-/// editor's bars as the ruler does (60 px, not 28) and gives bar numbers. In Snap mode Objects the
-/// lanes get no marks (only the object lines); the ruler keeps its bars and numbers.
+/// editor's bars as the ruler does (60 px, not 28) and gives bar numbers.
 pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<Mark> {
     let mut out = Vec::new();
-    if spec.objects_only && !ruler {
-        return out;
-    }
     let first_bars = section_bars(&spec.sections);
     let x_of = |t: f64| ((t - start) * zoom) as f32;
     for (i, &(origin, beat, meter)) in spec.sections.iter().enumerate() {
@@ -205,6 +201,12 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
         }
     }
     out
+}
+
+/// The editor's lane grid marks (`marks` with `ruler: false`): none in Snap mode Objects, where the
+/// lanes show lines only at the hit objects. The ruler and the Overview rows keep the grid.
+pub fn lane_marks(spec: &Spec, start: f64, end: f64, zoom: f64) -> Vec<Mark> {
+    if spec.objects_only { Vec::new() } else { marks(spec, start, end, zoom, false) }
 }
 
 /// The grid lines of `marks` (from `marks(.., ruler: false)`) down `band`, in the colour scheme's

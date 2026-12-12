@@ -1515,7 +1515,7 @@ pub fn show(
     // The timing grid over the lanes and ruler, driven by the active colour scheme's grid tokens.
     let grid_marks = if let Some(spec) = app.document().map(crate::grid::Spec::of) {
         let (start, end, zoom) = (view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px);
-        let marks = crate::grid::marks(&spec, start, end, zoom, false);
+        let marks = crate::grid::lane_marks(&spec, start, end, zoom);
         if keys.is_none() {
             crate::grid::paint_lines(&painter, lanes, &marks, time_left, p);
         }
@@ -1584,7 +1584,7 @@ pub fn show(
     // The grid over the song row, on the waveform and under the objects (Tauri's order).
     if let Some(spec) = app.document().map(crate::grid::Spec::of) {
         let row_painter = painter.with_clip_rect(song_row);
-        for mark in crate::grid::marks(&spec, view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px, false) {
+        for mark in crate::grid::lane_marks(&spec, view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px) {
             let grid_col = match mark.kind {
                 crate::grid::Kind::Sub(_) => p.song_grid_sub,
                 crate::grid::Kind::Beat => p.song_grid_beat,
