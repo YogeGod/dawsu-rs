@@ -96,7 +96,10 @@ impl DrumKind {
             DrumKind::Ride
         } else if has(&["crash", "stack", "cymbal"]) {
             if words(&["fx", "sfx", "reverse"]) { DrumKind::Fx } else { DrumKind::Crash }
-        } else if has(&["hat", "pedal", "tip tight", "edge tight", "tip closed", "edge closed", "tight tip", "tight edge", "closed tip", "closed edge"]) || lower.starts_with("open") || words(&["hh", "cc"]) {
+        } else if has(&["hat", "pedal", "tip tight", "edge tight", "tip closed", "edge closed", "tight tip", "tight edge", "closed tip", "closed edge"])
+            || lower.starts_with("open")
+            || words(&["hh", "cc"])
+        {
             if has(&["pedal", "foot"]) {
                 DrumKind::PedalHat
             } else if has(&["open", "loose"]) {
@@ -122,8 +125,7 @@ impl DrumKind {
             DrumKind::Clap
         } else if words(&["fx", "sfx", "effect", "riser", "sweep", "impact", "noise"]) {
             DrumKind::Fx
-        } else if has(&["perc", "cowbell", "tamb", "shaker", "conga", "bongo", "clave", "block", "cabasa", "guiro", "triangle", "agogo", "timbale", "maraca"])
-        {
+        } else if has(&["perc", "cowbell", "tamb", "shaker", "conga", "bongo", "clave", "block", "cabasa", "guiro", "triangle", "agogo", "timbale", "maraca"]) {
             DrumKind::Perc
         } else {
             DrumKind::Other

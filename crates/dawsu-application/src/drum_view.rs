@@ -16,10 +16,10 @@ use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
 };
-#[path = "drum_view_defaults.rs"]
-mod defaults;
 #[path = "drum_view_colors.rs"]
 mod colors;
+#[path = "drum_view_defaults.rs"]
+mod defaults;
 #[path = "drum_view_rebuild.rs"]
 mod rebuild;
 pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
