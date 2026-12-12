@@ -919,6 +919,65 @@ mod tests {
         assert_eq!(composer.selected.primary(), Some(&HitKey { moment: moved, lane: kick_b() }), "the primary stays first");
     }
 
+    /// R-B3-HIDDEN-HITS-FOLLOWUP item 2: kick_a (70) and kick_b (40) on one beat, dragged one row
+    /// down onto the snare group, become one snare hit with the first hit's volume.
+    #[test]
+    fn move_of_two_kicks_onto_the_snare_group_merges_into_one_snare_hit() {
+        let (mut composer, file, groups) = grouped_fixture();
+        let m = composer.hitsounds().moments().len();
+        composer.history.update_external(|h| {
+            let id = h.add_moment(SongTime::from_ms(1000.0), 70);
+            h.add_hit_with_volume(id, kick_a(), 70);
+            h.add_hit_with_volume(id, kick_b(), 40);
+        });
+        let keys = [HitKey { moment: m, lane: kick_a() }, HitKey { moment: m, lane: kick_b() }];
+        composer.selected.replace(keys.clone());
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+
+        target.begin("Move");
+        target.move_by(&keys, 0.0, 1);
+        target.commit();
+        let at = moment_at(&composer, 1000.0).expect("the moment stays");
+        let moment = &composer.hitsounds().moments()[at];
+        assert_eq!(moment.hits().cloned().collect::<Vec<_>>(), vec![snare()], "one snare hit, no kicks");
+        assert_eq!(moment.hit_volume(&snare()), 70, "the snare hit has the first hit's volume");
+        let one = HitKey { moment: at, lane: snare() };
+        assert_eq!(composer.selected.snapshot(), (vec![one.clone()], Some(one)), "one selected key");
+    }
+
+    /// Item 2: a clamp of several hits at 0 ms. The primary snare merges into an unselected snare
+    /// at 0 ms, kick_b merges into kick_a; the selection keeps its order (primary first).
+    #[test]
+    fn move_clamp_of_several_hits_at_zero_merges_and_keeps_the_selection_order() {
+        let (mut composer, file, groups) = grouped_fixture();
+        seed(&mut composer, 0.0, &[snare()], 50);
+        let s = seed(&mut composer, 300.0, &[snare()], 90);
+        let a = seed(&mut composer, 100.0, &[kick_a()], 70);
+        let b = seed(&mut composer, 200.0, &[kick_b()], 40);
+        let keys = [HitKey { moment: s, lane: snare() }, HitKey { moment: a, lane: kick_a() }, HitKey { moment: b, lane: kick_b() }];
+        composer.selected.replace(keys.clone());
+        let mut stroke = None;
+        let ctx = DrumGroupContext::new(&groups, &composer.lanes.clone(), None);
+        let mut target = DrumRowTarget { composer: &mut composer, file: &file, ctx, move_stroke: &mut stroke };
+
+        target.begin("Move");
+        target.move_by(&keys, -400.0, 0);
+        target.commit();
+        let zero = moment_at(&composer, 0.0).expect("the 0 ms moment");
+        let moment = &composer.hitsounds().moments()[zero];
+        assert_eq!(moment.hits().count(), 2, "one snare and one kick at 0 ms");
+        assert_eq!(moment.hit_volume(&snare()), 50, "the unselected snare at 0 ms keeps its volume");
+        assert_eq!(moment.hit_volume(&kick_a()), 70, "kick_b merged into kick_a, which keeps the first volume");
+        assert!(!has(&composer, 100.0, &kick_a()) && !has(&composer, 200.0, &kick_b()) && !has(&composer, 300.0, &snare()));
+        assert_eq!(
+            composer.selected.snapshot(),
+            (vec![HitKey { moment: zero, lane: snare() }, HitKey { moment: zero, lane: kick_a() }], Some(HitKey { moment: zero, lane: snare() })),
+            "the merged primary stays first, the placed kick follows"
+        );
+    }
+
     #[test]
     fn move_items_restores_selection_and_moves_clamp_at_zero() {
         let (mut composer, file, groups) = grouped_fixture();

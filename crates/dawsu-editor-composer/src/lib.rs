@@ -390,7 +390,6 @@ impl Composer {
     /// The result is kept between 5 and 100.
     pub fn volume_for_lanes(&mut self, value: i32, relative: bool, lanes: Option<&BTreeSet<SampleIdentity>>) -> bool {
         let default_mode = self.default_hitsound_mode;
-        let lanes = if default_mode { None } else { lanes };
         let hits = self.hitsounds();
         let moments: BTreeSet<_> =
             self.selected.items().iter().filter_map(|key| hits.moments().get(key.moment)?.has_hit(&key.lane).then_some(key.moment)).collect();
@@ -403,10 +402,28 @@ impl Composer {
         let mut shared = Vec::new();
         let mut moved = Vec::new();
         let mut individual = Vec::new();
+        let mut default_edits = Vec::new();
         for index in moments {
             let id = MomentId(index);
             let moment = hits.moment(id);
-            if let Some(lanes) = lanes {
+            let picked = |lane: &SampleIdentity| match lanes {
+                Some(lanes) => lanes.contains(hits.lane_slot(lane).unwrap_or(lane)),
+                None => self.selected.contains(&HitKey { moment: index, lane: lane.clone() }),
+            };
+            if default_mode {
+                // The skin hits as one group, a kept hit only when picked; each from its own volume.
+                let edits: Vec<_> = default_mode::volume_targets(hits, id, Some(&picked))
+                    .into_iter()
+                    .map(|lane| {
+                        let after = edit(moment.hit_volume(&lane));
+                        (lane, after)
+                    })
+                    .filter(|(lane, after)| *after != moment.hit_volume(lane))
+                    .collect();
+                if !edits.is_empty() {
+                    default_edits.push((id, edits));
+                }
+            } else if let Some(lanes) = lanes {
                 for lane in moment.hits() {
                     let before = moment.hit_volume(lane);
                     let after = edit(before);
@@ -435,18 +452,17 @@ impl Composer {
                 }
             }
         }
-        if shared.is_empty() && moved.is_empty() && individual.is_empty() {
+        if shared.is_empty() && moved.is_empty() && individual.is_empty() && default_edits.is_empty() {
             return false;
         }
         self.apply("Change volume", |hits| {
+            for (id, edits) in default_edits {
+                default_mode::set_default_volumes(hits, id, &edits);
+            }
             for (id, volume) in shared {
                 hits.set_volume(id, volume);
             }
             for (id, volume) in moved {
-                if default_mode {
-                    hits.set_volume(id, volume);
-                    continue;
-                }
                 hits.move_volume(id, volume);
                 // Moving keeps each hit's difference, which can push a quieter hit under 5%;
                 // the edit stops it at 5% like every other volume it sets.
@@ -490,7 +506,7 @@ impl Composer {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
                 if default_mode {
-                    hits.set_volume(*moment, *target);
+                    default_mode::set_default_volume(hits, *moment, Some(lane), *target);
                 } else {
                     hits.set_hit_volume(*moment, lane, *target);
                     touched.insert(moment.0);
@@ -526,9 +542,22 @@ impl Composer {
         };
         let default_mode = self.default_hitsound_mode;
         let moment = hits.moment(id);
-        if !default_mode && let Some(lanes) = lanes {
-            let changes: Vec<_> =
-                moment.hits().filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)) && moment.hit_volume(lane) != target).cloned().collect();
+        let in_scope = |lane: &SampleIdentity| lanes.is_some_and(|lanes| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)));
+        if default_mode {
+            // The skin hits as one group, a kept hit only when its row is in the scope.
+            let edits: Vec<_> = default_mode::volume_targets(hits, id, lanes.map(|_| &in_scope as &dyn Fn(&SampleIdentity) -> bool))
+                .into_iter()
+                .filter(|lane| moment.hit_volume(lane) != target)
+                .map(|lane| (lane, target))
+                .collect();
+            if edits.is_empty() {
+                return false;
+            }
+            self.apply("Change volume", |hits| default_mode::set_default_volumes(hits, id, &edits));
+            return true;
+        }
+        if lanes.is_some() {
+            let changes: Vec<_> = moment.hits().filter(|lane| in_scope(lane) && moment.hit_volume(lane) != target).cloned().collect();
             if changes.is_empty() {
                 return false;
             }
@@ -544,10 +573,6 @@ impl Composer {
             return false;
         }
         self.apply("Change volume", |hits| {
-            if default_mode {
-                hits.set_volume(id, target);
-                return;
-            }
             hits.move_volume(id, target);
             let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
             let quiet: Vec<_> = hits.moment(id).hits().filter(|lane| hits.moment(id).hit_volume(lane) < floor).cloned().collect();
@@ -941,7 +966,8 @@ impl ToolTarget for Composer {
         let _ = self.history.edit(true, |h| {
             for (key, v) in values {
                 if default_mode {
-                    h.set_volume(MomentId(key.moment), (*v).clamp(floor, 100));
+                    // A Ramp is a moment edit: the skin hits only, a kept hit keeps its volume.
+                    default_mode::set_default_volume(h, MomentId(key.moment), None, (*v).clamp(floor, 100));
                 } else {
                     // Each hit at a moment brings the same value, so moving to it again changes nothing.
                     h.move_volume(MomentId(key.moment), (*v).clamp(0, 100));
@@ -960,7 +986,7 @@ impl ToolTarget for Composer {
             for (key, v) in values {
                 if key.moment < h.moments().len() {
                     if default_mode {
-                        h.set_volume(MomentId(key.moment), (*v).clamp(floor, 100));
+                        default_mode::set_default_volume(h, MomentId(key.moment), Some(&key.lane), (*v).clamp(floor, 100));
                     } else {
                         h.set_hit_volume(MomentId(key.moment), &key.lane, (*v).clamp(floor, 100));
                         touched.insert(key.moment);

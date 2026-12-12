@@ -361,12 +361,28 @@ impl Composer {
         };
         // "Lanes of selected hits" changes only those lanes, each picked by its own volume.
         let lanes_only = matches!(scope, VolumeScope::SelectedLanes);
-        let changes: Vec<_> = self
-            .hitsounds()
+        let default_mode = self.default_hitsound_mode;
+        let hits = self.hitsounds();
+        let changes: Vec<_> = hits
             .moments()
             .iter()
             .enumerate()
             .filter_map(|(index, moment)| {
+                if default_mode && !lanes_only {
+                    // The skin hits as one group, a kept hit only when selected; each in range by its own volume.
+                    let selected = |lane: &SampleIdentity| self.selected.contains(&crate::HitKey { moment: index, lane: lane.clone() });
+                    let picked = matches!(scope, VolumeScope::Selected).then_some(&selected as &dyn Fn(&SampleIdentity) -> bool);
+                    let in_scope = !matches!(scope, VolumeScope::Selected) || selected_moments.contains(&index);
+                    let gains: Vec<_> = crate::default_mode::volume_targets(hits, MomentId(index), picked)
+                        .into_iter()
+                        .filter(|lane| (min..=max).contains(&moment.hit_volume(lane)) && scale(moment.hit_volume(lane)) != moment.hit_volume(lane))
+                        .map(|lane| {
+                            let gain = scale(moment.hit_volume(&lane));
+                            (lane, gain)
+                        })
+                        .collect();
+                    return (in_scope && !gains.is_empty()).then_some((MomentId(index), None, gains));
+                }
                 let before = moment.reference_volume();
                 let volume = scale(before);
                 // Every sound is multiplied by the same factor, so their balance stays.
@@ -389,14 +405,11 @@ impl Composer {
         if changes.is_empty() {
             return false;
         }
-        let default_mode = self.default_hitsound_mode;
         self.apply("Scale by volume", |hits| {
             for (id, volume, gains) in changes {
                 if default_mode {
-                    let target = volume.or_else(|| gains.first().map(|(_, g)| *g));
-                    if let Some(v) = target {
-                        hits.set_volume(id, v);
-                    }
+                    // The skin hits keep one volume; a kept hit not in `gains` keeps its own.
+                    crate::default_mode::set_default_volumes(hits, id, &gains);
                     continue;
                 }
                 if let Some(volume) = volume {
@@ -447,7 +460,7 @@ impl Composer {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
                 if default_mode {
-                    hits.set_volume(*moment, *target);
+                    crate::default_mode::set_default_volume(hits, *moment, Some(lane), *target);
                 } else {
                     hits.set_hit_volume(*moment, lane, *target);
                     touched.insert(moment.0);
@@ -478,15 +491,18 @@ impl Composer {
         let moments: BTreeSet<_> =
             self.selected.items().iter().filter_map(|key| hits.moments().get(key.moment)?.has_hit(&key.lane).then_some(key.moment)).collect();
         let mut updates: Vec<(MomentId, SampleIdentity, i32)> = Vec::new();
+        let default_mode = self.default_hitsound_mode;
         for index in moments {
             let id = MomentId(index);
             let moment = hits.moment(id);
-            for lane in moment.hits() {
-                if let Some(allowed) = lanes
-                    && !allowed.contains(hits.lane_slot(lane).unwrap_or(lane))
-                {
-                    continue;
-                }
+            let picked = |lane: &SampleIdentity| match lanes {
+                Some(allowed) => allowed.contains(hits.lane_slot(lane).unwrap_or(lane)),
+                None => !default_mode || self.selected.contains(&crate::HitKey { moment: index, lane: lane.clone() }),
+            };
+            // Default mode: the skin hits as one group, a kept hit only when picked.
+            let targets: Vec<_> =
+                if default_mode { crate::default_mode::volume_targets(hits, id, Some(&picked)) } else { moment.hits().filter(|l| picked(l)).cloned().collect() };
+            for lane in &targets {
                 let before = moment.hit_volume(lane);
                 let after = scale(before);
                 if after != before {
@@ -497,16 +513,15 @@ impl Composer {
         if updates.is_empty() {
             return false;
         }
-        let default_mode = self.default_hitsound_mode;
         self.apply("Scale volume", |hits| {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
                 if default_mode {
-                    hits.set_volume(*moment, *target);
+                    crate::default_mode::set_default_volume(hits, *moment, Some(lane), *target);
                 } else {
                     hits.set_hit_volume(*moment, lane, *target);
-                    touched.insert(moment.0);
                 }
+                touched.insert(moment.0);
             }
             for idx in touched {
                 collapse_uniform_moment_volume(hits, MomentId(idx));
