@@ -1897,12 +1897,12 @@ pub fn show(
                 });
             }
         }
-        if !row.layer {
-            let tile_h = (ROW_H - 6.0).clamp(14.0, 24.0);
-            let tile = Rect::from_center_size(Pos2::new(rect.left() + 46.0, mid), egui::vec2(24.0, tile_h));
-            painter.rect_filled(tile, 6.0, crate::colour::colour32(&shades.tile, 255));
-            let icon_side = (tile_h - 6.0).clamp(10.0, 14.0);
-            draw_lane_icon(&painter, Rect::from_center_size(tile.center(), egui::vec2(icon_side, icon_side)), row.icon, strip);
+        // Every lane and sample layer shows its kind; additions get a "+" badge (owner, 2026-12-12).
+        let tile = crate::lanes::lane_tile_rect(rect.left(), mid, ROW_H, row.layer);
+        let tile_ink = if row.layer { strip.gamma_multiply(0.8) } else { strip };
+        crate::lanes::paint_lane_tile(&painter, tile, row.icon, crate::colour::colour32(&shades.tile, 255), tile_ink);
+        if let Some(tip) = crate::lanes::lane_tile_tip(row.icon) {
+            ui.interact(tile, ui.scope_id().with(("lane-tile", row.scene_row)), Sense::hover()).on_hover_text(tip);
         }
         // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
         if let Some(colour) = &row.colour {
@@ -1975,8 +1975,7 @@ pub fn show(
         // draw a crisp two-line stack: title above, muted truncated sample subtitle below.
         if app.preferences().lane_names {
             let name_painter = ui.painter_at(name_rect);
-            let addition = crate::lanes::is_addition(row.icon) && name_rect.width() > 90.0;
-            let max_w = (name_rect.width() - 6.0 - if addition { crate::lanes::ADDITION_TAG_W } else { 0.0 }).max(8.0);
+            let max_w = (name_rect.width() - 6.0).max(8.0);
             let ink = if row.muted { p.muted } else { p.text };
             if ROW_H >= CAPTION_MIN_ROW_H
                 && let Some(caption) = &row.caption
@@ -1989,21 +1988,13 @@ pub fn show(
                 let cap_g = ui.fonts_mut(|f| f.layout_job(cap_job));
                 let total_h = main_g.size().y + 1.0 + cap_g.size().y;
                 let y0 = mid - total_h / 2.0;
-                let (tag_left, tag_mid) = (name_left + 4.0 + main_g.size().x, y0 + main_g.size().y / 2.0);
                 name_painter.galley(Pos2::new(name_left + 4.0, y0), main_g, ink);
-                if addition {
-                    crate::lanes::paint_addition_tag(&name_painter, tag_left, tag_mid, p.accent);
-                }
                 name_painter.galley(Pos2::new(name_left + 4.0, y0 + total_h - cap_g.size().y), cap_g, p.muted);
             } else {
                 let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), ink);
                 job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
                 let galley = ui.fonts_mut(|f| f.layout_job(job));
-                let tag_left = name_left + 4.0 + galley.size().x;
                 name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
-                if addition {
-                    crate::lanes::paint_addition_tag(&name_painter, tag_left, mid, p.accent);
-                }
             }
         }
         crate::hit_paint::paint_row_hits(

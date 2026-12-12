@@ -57,21 +57,49 @@ fn sound_info(sound: &str) -> Option<(&'static str, LaneIcon)> {
     })
 }
 
-/// An addition (whistle, finish, clap) plays on top of the hit's normal sound; the header tags it
-/// so it reads apart from the hitnormal lanes at a glance (owner, 2026-12-12).
+/// An addition (whistle, finish, clap) plays on top of the hit's normal sound; the header's icon
+/// tile gets a "+" badge so it reads apart from the hitnormal lanes at a glance (owner, 2026-12-12).
 pub fn is_addition(icon: LaneIcon) -> bool {
     matches!(icon, LaneIcon::Whistle | LaneIcon::Finish | LaneIcon::Clap)
 }
 
-/// Width of the "ADD" tag that [`paint_addition_tag`] draws, gap included.
-pub const ADDITION_TAG_W: f32 = 34.0;
+/// Hover text of a lane's icon tile: what a normal and an addition sound do in osu!.
+pub fn lane_tile_tip(icon: LaneIcon) -> Option<&'static str> {
+    match icon {
+        LaneIcon::Normal => Some("Normal: the base sound of the hit. It plays on every hit."),
+        icon if is_addition(icon) => Some("Addition (whistle / finish / clap): plays on top of the normal sound when the hit has it."),
+        _ => None,
+    }
+}
 
-/// Paints the "ADD" tag with its left edge at `left`, centred on `mid`.
-pub fn paint_addition_tag(painter: &eframe::egui::Painter, left: f32, mid: f32, ink: eframe::egui::Color32) {
-    use eframe::egui::{Align2, Pos2, Rect, vec2};
-    let tag = Rect::from_min_size(Pos2::new(left + 4.0, mid - 7.5), vec2(ADDITION_TAG_W - 6.0, 15.0));
-    painter.rect_filled(tag, 4.0, ink.gamma_multiply(0.18));
-    painter.text(tag.center(), Align2::CENTER_CENTER, "ADD", crate::theme::semibold(9.5), ink);
+/// The icon tile left of a lane's M and S, in the free space after the lane number: 24 px on a
+/// lane, 16 px on its sample layers (which sit indented under it).
+pub fn lane_tile_rect(header_left: f32, mid: f32, row_h: f32, layer: bool) -> eframe::egui::Rect {
+    use eframe::egui::{Pos2, Rect, vec2};
+    let tile_h = (row_h - 6.0).clamp(14.0, 24.0);
+    if layer {
+        Rect::from_center_size(Pos2::new(header_left + 42.0, mid), vec2(16.0, tile_h.min(16.0)))
+    } else {
+        Rect::from_center_size(Pos2::new(header_left + 46.0, mid), vec2(24.0, tile_h))
+    }
+}
+
+/// Paints a lane's icon tile. An addition gets a small "+" badge in the tile's top-right corner.
+pub fn paint_lane_tile(painter: &eframe::egui::Painter, tile: eframe::egui::Rect, icon: LaneIcon, fill: eframe::egui::Color32, ink: eframe::egui::Color32) {
+    use eframe::egui::{Pos2, Rect, Stroke, vec2};
+    let small = tile.width() < 20.0;
+    painter.rect_filled(tile, if small { 4.0 } else { 6.0 }, fill);
+    let icon_side = (tile.height() - 6.0).clamp(if small { 9.0 } else { 10.0 }, 14.0);
+    draw_lane_icon(painter, Rect::from_center_size(tile.center(), vec2(icon_side, icon_side)), icon, ink);
+    if is_addition(icon) {
+        let p = crate::theme::palette();
+        let r = if small { 4.0 } else { 4.5 };
+        let c = Pos2::new(tile.right() - r + 2.0, tile.top() + r - 2.0);
+        painter.circle(c, r, p.accent, Stroke::new(1.0, fill));
+        let (arm, plus) = (r - 1.5, Stroke::new(1.3, p.accent_ink));
+        painter.hline((c.x - arm)..=(c.x + arm), c.y, plus);
+        painter.vline(c.x, (c.y - arm)..=(c.y + arm), plus);
+    }
 }
 
 /// `laneHeaderModel` caption: the resolved sample filename shown under the lane title when not in
@@ -310,6 +338,22 @@ mod tests {
         }
         for icon in [LaneIcon::Normal, LaneIcon::Slide, LaneIcon::Tick, LaneIcon::File] {
             assert!(!is_addition(icon), "{icon:?}");
+        }
+    }
+
+    /// Every lane, its sample layers too, shows its kind in a tile that says what it does; the
+    /// layer's smaller tile sits in the gap between the lane number and its indented M.
+    #[test]
+    fn every_lane_and_layer_gets_an_icon_tile_that_explains_its_kind() {
+        assert!(lane_tile_tip(LaneIcon::Normal).unwrap().starts_with("Normal: the base sound"));
+        for icon in [LaneIcon::Whistle, LaneIcon::Finish, LaneIcon::Clap] {
+            assert!(lane_tile_tip(icon).unwrap().starts_with("Addition (whistle / finish / clap)"), "{icon:?}");
+        }
+        for row_h in [16.0, 30.0, 48.0] {
+            let (lane, layer) = (lane_tile_rect(0.0, 20.0, row_h, false), lane_tile_rect(0.0, 20.0, row_h, true));
+            assert!(lane.left() >= 30.0 && lane.right() <= 62.0, "the lane tile sits between the number and M: {lane:?}");
+            assert!(layer.left() >= 30.0 && layer.right() <= 54.0, "the layer tile sits between the number and its indented M: {layer:?}");
+            assert!(layer.width() < lane.width() && layer.height() <= row_h, "a layer's tile is the smaller one");
         }
     }
 
