@@ -42,6 +42,11 @@ fn edited(name: &str) -> (Scratch, Application, PathBuf) {
 /// One Export into `[Normal]` with the default options: preview until current, then write with
 /// backups in the scratch folder.
 fn export_into_normal(scratch: &Scratch, app: &mut Application) {
+    export_into_normal_with(scratch, app, false);
+}
+
+/// `export_into_normal`, with every default copy the review lists written when `write_copies`.
+fn export_into_normal_with(scratch: &Scratch, app: &mut Application, write_copies: bool) {
     let options = crate::ExportOptions { targets: vec![normal_target(app)], ..crate::ExportOptions::default() };
     for _ in 0..20 {
         app.request_export_preview(options.clone()).unwrap();
@@ -57,7 +62,11 @@ fn export_into_normal(scratch: &Scratch, app: &mut Application) {
     }
     let status = app.export_status();
     assert_eq!(status.error, None);
-    let id = status.preview.expect("a finished preview").id;
+    let preview = status.preview.expect("a finished preview");
+    let (id, copies) = (preview.id, preview.default_copies.iter().map(|copy| copy.file_name.clone()).collect::<Vec<_>>());
+    for name in copies.iter().filter(|_| write_copies) {
+        app.choose_default_copy(Some(name), true);
+    }
     app.run_export_in(id, scratch.path("export-backups")).unwrap();
     let deadline = Instant::now() + Duration::from_secs(60);
     while app.busy {
@@ -131,4 +140,23 @@ fn save_then_export_again_leaves_normal_and_its_samples_unchanged() {
 #[test]
 fn export_again_without_save_leaves_normal_and_its_samples_unchanged() {
     assert_repeat_export_changes_nothing("export-repeat-no-save", false);
+}
+
+#[test]
+fn a_repeat_export_can_write_the_left_out_copy_on_its_own_index() {
+    // The first Export leaves the drum clap copy out; the second writes it on the same index.
+    let (scratch, mut app, hard) = edited("export-repeat-write-copy");
+    let normal = normal_target(&app);
+    let root = hard.parent().unwrap().to_path_buf();
+    export_into_normal(&scratch, &mut app);
+    let normal_before = std::fs::read(&normal).unwrap();
+    let before = folder_samples(&root);
+    export_into_normal_with(&scratch, &mut app, true);
+    let after = folder_samples(&root);
+    let added: Vec<_> = after.keys().filter(|name| !before.contains_key(*name)).collect();
+    assert_eq!(added.len(), 1, "one copy written: {added:?}");
+    let index = added[0].trim_start_matches("drum-hitclap").trim_end_matches(".wav");
+    assert!(before.contains_key(&format!("drum-hitnormal{index}.wav")), "the copy joins the earlier index: {added:?}");
+    assert!(before.iter().all(|(name, bytes)| after.get(name) == Some(bytes)), "every earlier file is kept");
+    assert!(std::fs::read(&normal).unwrap() == normal_before, "[Normal] keeps its index");
 }
