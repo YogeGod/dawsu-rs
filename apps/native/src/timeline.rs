@@ -7,6 +7,7 @@ pub use crate::lanes::{LaneIcon, draw_lane_icon};
 use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
+pub(crate) mod corner;
 pub(crate) mod header_layout;
 #[cfg(test)]
 mod ux_smoke;
@@ -1532,10 +1533,10 @@ pub fn show(
     crate::bookmark_pins::hover_pin(ui, ruler_band, shown_marks, |ms| time_left + view.x_of(ms));
 
     // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
-    // The ruler's corner in the lane column, on the active ruler colour. Its zoom and lane-height
-    // buttons moved to the corner sliders (P2-02 S3).
+    // The ruler's corner in the lane column, on the active ruler colour: the column's name and the
+    // lane buttons. Its zoom and lane-height buttons moved to the corner sliders (P2-02 S3).
     let tools = Rect::from_min_max(Pos2::new(rect.left(), main.top()), Pos2::new(time_left, main.top() + RULER_H));
-    painter.rect_filled(tools, 0.0, p.ruler);
+    corner::show(ui, &painter, tools, keys.is_none(), &mut actions);
     // The song row's header (Tauri `.song-row`), adapting cleanly from 44..=220 px.
     let song_head = Rect::from_min_max(Pos2::new(rect.left(), song_row.top()), Pos2::new(time_left, song_row.bottom() - 1.0));
     crate::timeline_ux::paint_song_header(ui, &painter, app, view, song_head, &mut actions);

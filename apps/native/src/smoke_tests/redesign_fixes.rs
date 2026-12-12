@@ -145,3 +145,34 @@ fn slider_sounds_rows_switch_the_selected_sliders_whistle_and_set() {
     let row_h = crate::slider_lanes::lane_h(&h.state().app);
     assert!((row_h - h.state().app.row_height().clamp(24.0, 30.0)).abs() < 0.01, "the rows take the lanes' height");
 }
+
+/// The corner left of the ruler was empty: it holds Lane options (opened under it) and Add lane.
+#[test]
+fn the_ruler_corner_holds_lane_options_and_add_lane() {
+    let scratch = Scratch::new("redesign-ruler-corner");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    let corner = {
+        let g = &h.state().view.drop_geom;
+        egui::Rect::from_min_max(g.timeline.min, egui::pos2(g.time_left, g.timeline.top() + crate::timeline::RULER_H))
+    };
+    // Clicks the one button whose label has `label` inside the corner; returns its rect.
+    let click_in_corner = |h: &Harness<'_, Native>, label: &str| {
+        let hits: Vec<_> = h.query_all_by_label_contains(label).filter(|n| corner.contains_rect(n.rect())).collect();
+        let all: Vec<egui::Rect> = h.query_all_by_label_contains(label).map(|n| n.rect()).collect();
+        assert_eq!(hits.len(), 1, "one {label} button in the ruler corner {corner:?}, found {all:?}");
+        hits[0].click();
+        hits[0].rect()
+    };
+    let options = click_in_corner(&h, crate::timeline::corner::LANE_OPTIONS);
+    h.run_steps(3);
+    let collapse = h.get_by_label("Collapse sample layers").rect();
+    assert!((collapse.top() - options.bottom()).abs() < 60.0 && (collapse.left() - options.left()).abs() < 40.0, "the popover opens under the corner button: {collapse:?} vs {options:?}");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(2);
+    assert!(h.query_by_label("Collapse sample layers").is_none(), "Esc closes it");
+    click_in_corner(&h, crate::timeline::corner::ADD_LANE);
+    h.run_steps(3);
+    assert!(h.state().add_lane.open, "+ Add lane opens the Add lane dialog");
+}

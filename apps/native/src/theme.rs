@@ -172,6 +172,10 @@ pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("medium".into()))
 }
 
+/// The corner radius of small controls: buttons, pills, toolbar groups, tiles, switches.
+pub const RADIUS_SMALL: u8 = 3;
+/// The corner radius of panels, menus, popovers and dialogs.
+pub const RADIUS_PANEL: u8 = 4;
 /// Shared geometry for native chrome, menus and floating surfaces (one place: `docs/DESIGN.md`
 /// "Shared style"). Controls are 6 px round, menus and popovers 8 px, dialogs and windows 10 px.
 pub const CONTROL: CornerRadius = CornerRadius::same(6);
