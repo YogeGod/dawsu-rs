@@ -141,7 +141,7 @@ pub(super) fn merge(
         return Ok(mastered);
     }
     // On a circle only files mastering changed are this rule's to keep: an unchanged write's files
-    // there stay Copy's own business (a left-out default copy is held at a new index).
+    // there stay Copy's own business (`found_with_left_out_copies`).
     let mastered_outputs = mastered.outputs.clone();
     let on_circle = |merged: &Merged| (merged.outputs != mastered_outputs).then(|| merged.found_at(assets, indexes, earlier_at.iter().copied())).flatten();
     let kept = mastered_unless_earlier_on_disk(mastered, |merged| merged.on_disk(assets, indexes) || on_circle(merged).is_some(), || render(false, clips))?;
@@ -151,6 +151,53 @@ pub(super) fn merge(
         indexes.extend_reuse([index]);
     }
     Ok(kept)
+}
+
+/// Copy and Export (R-EXPORT-REPEAT-INDEX, 2026-12-12): the earlier index among the target's
+/// circles (`earlier_at`) and the reuse set where this hit already plays as the write would leave
+/// it. Every file that is not a default copy (the write may leave those out) is on disk there
+/// with the same bytes, and each copy's slot has no file there, so osu! plays the skin's default
+/// sound, the copy's own sound. A repeat Export then keeps its own index (and holds a copy back
+/// on it again) instead of taking a new one. `None` without a copy or when every file is a copy,
+/// and when a copy was written there before: that copy is held at a new index
+/// (`a_left_out_default_copy_never_moves_unlisted`).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn found_with_left_out_copies(
+    assets: &Assets,
+    indexes: &IndexedMixes,
+    earlier_at: &BTreeSet<u32>,
+    target: &Hitsounds,
+    merge: &RoleMerge,
+    merged: &Merged,
+    layers: &[(SampleIdentity, i32)],
+) -> Option<u32> {
+    let Merged { volume, orig_indices, outputs, skin_slots, needs_skin_hitnormal, .. } = merged;
+    let (volume, needs_skin_hitnormal) = (*volume, *needs_skin_hitnormal);
+    // The same rule that marks the staged files (`default_copies::mark`), on a throwaway copy.
+    let mut probe: Vec<super::StagedMix> = outputs
+        .iter()
+        .map(|(_, _, _, bytes)| super::StagedMix {
+            path: PathBuf::new(),
+            wav: bytes.clone(),
+            reuse: false,
+            index: None,
+            notes: MixNotes::default(),
+            default_copy: None,
+        })
+        .collect();
+    crate::default_copies::mark(&mut probe, orig_indices.iter().map(|&i| merge.files[i].layers.as_slice()), volume, [assets.source, target], layers);
+    let (copies, kept): (Vec<_>, Vec<_>) = outputs.iter().zip(&probe).partition(|(_, mix)| mix.default_copy.is_some());
+    // A hit without a copy keeps today's behaviour (mix_keep.rs, owner question open).
+    if copies.is_empty() || kept.is_empty() {
+        return None;
+    }
+    let kept: Vec<RoleOutput> = kept.into_iter().map(|(output, _)| output.clone()).collect();
+    let mut slots = skin_slots.clone();
+    slots.extend(copies.iter().map(|((set, role, _, _), _)| (*set, *role)));
+    let (root, listing, folder) = (assets.root, assets.folder_files, &assets.folder_index);
+    indexes
+        .reusable_roles_at(earlier_at.iter().copied(), root, listing, folder, &kept, &slots, needs_skin_hitnormal)
+        .or_else(|| indexes.reusable_roles(root, listing, folder, &kept, &slots, needs_skin_hitnormal))
 }
 
 #[cfg(test)]

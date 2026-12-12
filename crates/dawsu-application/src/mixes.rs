@@ -513,10 +513,31 @@ impl MixFiles {
             Some(found) => *found,
             None => {
                 let resolve = |lane: &Lane| sample_path(lane, assets.root, assets.pending, assets.defaults, &assets.defaults_list);
-                let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal } =
+                let merged =
                     keep::merge(assets, indexes, &roles.earlier_at, target, &merge, object_normal, &resolve, &mut roles.clips, skip_same_slot_skin, cancel)?;
-                let (index, reuse, to_stage) =
-                    indexes.allocate_roles_packed(assets.root, assets.folder_files, &assets.folder_index, &outputs, &skin_slots, needs_skin_hitnormal)?;
+                let earlier = (!skip_same_slot_skin)
+                    .then(|| keep::found_with_left_out_copies(assets, indexes, &roles.earlier_at, target, &merge, &merged, layers))
+                    .flatten();
+                let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal } = merged;
+                // Another hit of this plan, or of an earlier target of the same write, may have found
+                // the same earlier index (the same sounds at another volume, a difficulty copied from
+                // another): each file is staged there once, and a different sound under a staged
+                // name takes a fresh index instead.
+                let earlier_targets = roles.already_staged;
+                let staged_at = |index: u32, (set, role, ext, _): &(SampleSet, Hitsound, String, Vec<u8>)| {
+                    let path = assets.root.join(format!("{}{index}.{ext}", export_settings::slot_name(*set, *role)));
+                    self.staged.iter().chain(earlier_targets).find(|mix| mix.path == path).map(|mix| mix.wav.clone())
+                };
+                let earlier = earlier.filter(|&index| outputs.iter().all(|output| staged_at(index, output).is_none_or(|wav| wav == output.3)));
+                let (index, reuse, to_stage) = match earlier {
+                    Some(index) => {
+                        indexes.reserve_index(index);
+                        (index, false, (0..outputs.len()).filter(|&i| staged_at(index, &outputs[i]).is_none()).collect())
+                    }
+                    None => {
+                        indexes.allocate_roles_packed(assets.root, assets.folder_files, &assets.folder_index, &outputs, &skin_slots, needs_skin_hitnormal)?
+                    }
+                };
                 let before = self.staged.len();
                 let mut slots: Vec<_> = outputs.into_iter().zip(notes).map(Some).collect();
                 let mut staged_layers = Vec::with_capacity(to_stage.len());
@@ -526,6 +547,10 @@ impl MixFiles {
                     Some((set, role, ext, bytes, notes))
                 });
                 self.stage_roles(assets.root, staged_iter, index, reuse);
+                // An earlier index keeps its files on disk; the left-out copies stay new there.
+                for mix in self.staged[before..].iter_mut().filter(|_| earlier.is_some()) {
+                    mix.reuse = fs::read(&mix.path).is_ok_and(|bytes| bytes == mix.wav);
+                }
                 crate::default_copies::mark(&mut self.staged[before..], staged_layers, volume, [assets.source, target], layers);
                 roles.by_layers.insert(cache_key, (index, volume));
                 (index, volume)
@@ -595,7 +620,7 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let mut roles = RoleMerges { earlier_at: circle_indexes(&expected), ..RoleMerges::default() };
+        let mut roles = RoleMerges { earlier_at: circle_indexes(&expected), already_staged, ..RoleMerges::default() };
 
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
@@ -785,6 +810,8 @@ struct RoleMerges<'l> {
     sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
     /// Where Copy and Generate find an earlier write's files that mastering would now re-make.
     earlier_at: BTreeSet<u32>,
+    /// Files earlier targets of the same write staged (Copy and Export into several difficulties).
+    already_staged: &'l [StagedMix],
 }
 
 struct Assets<'a> {
@@ -847,7 +874,9 @@ pub(super) fn publish<'a>(
         let root = first.path.parent().ok_or("Missing mapset folder")?;
         // The files being published are not taken by themselves.
         let reserved = occupied_indexes(root, &Pending::default())?;
-        if let Some(index) = indexed.filter_map(|mix| mix.index).find(|index| reserved.contains(index)) {
+        // An index this plan reuses may take a new file (a default copy the review writes back).
+        let reused: BTreeSet<u32> = staged.iter().filter(|mix| mix.reuse).filter_map(|mix| mix.index).collect();
+        if let Some(index) = indexed.filter_map(|mix| mix.index).find(|index| reserved.contains(index) && !reused.contains(index)) {
             return Err(format!("Sample index {index} is now used in this mapset. Review again before applying."));
         }
     }
