@@ -238,6 +238,32 @@ fn sign_in_shows_the_code_then_sends_in_the_testers_name() {
 }
 
 #[test]
+fn sign_in_and_send_block_each_other() {
+    use crate::debug_drawer::test_helper::Account;
+    let scratch = Scratch::new("helper-send-busy");
+    let fake = Fake::answering(&[]);
+    let mut h = tester(&scratch, Sender::with(cfg(true, true), fake.clone(), Arc::new(MemoryStore::default()), false));
+    write(&mut h, "Two clicks at once");
+    assert!(!h.get_by_label(SIGN_IN_LABEL).accesskit_node().is_disabled());
+    // A send runs: Sign in is blocked and starts nothing.
+    with_helper(&h, |p| p.panel.report.sender.sending = true);
+    h.run_steps(2);
+    assert!(h.get_by_label(SIGN_IN_LABEL).accesskit_node().is_disabled(), "no sign-in while a send runs");
+    with_helper(&h, |p| p.panel.report.sender.sign_in());
+    assert!(with_helper(&h, |p| matches!(p.panel.report.sender.account, Account::SignedOut)), "sign_in() refuses too");
+    // A sign-in runs: Send without an account is blocked.
+    with_helper(&h, |p| {
+        p.panel.report.sender.sending = false;
+        p.panel.report.sender.account = Account::Starting;
+    });
+    h.run_steps(2);
+    assert!(with_helper(&h, |p| p.panel.report.sender.busy()));
+    assert!(h.get_by_label(NO_ACCOUNT_LABEL).accesskit_node().is_disabled(), "no send while a sign-in runs");
+    assert!(!h.get_by_label(REPORT_SAVE).accesskit_node().is_disabled(), "the zip file can still be saved");
+    assert!(fake.seen().is_empty());
+}
+
+#[test]
 fn cancel_stops_the_sign_in() {
     let scratch = Scratch::new("helper-send-cancel");
     let fake = Fake::answering(&[(200, r#"{"device_code":"dc","user_code":"AAAA-BBBB","verification_uri":"https://github.com/login/device","interval":30}"#)]);

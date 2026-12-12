@@ -160,7 +160,8 @@ impl ReportView {
     }
 
     fn busy(&self) -> bool {
-        self.saving.is_some() || !matches!(self.picture, Picture::Off) || self.sender.busy()
+        // A sign-in (it can wait minutes for the code) blocks only the send buttons, in `send_ui::show`.
+        self.saving.is_some() || !matches!(self.picture, Picture::Off) || self.sender.sending
     }
 
     /// Starts reading the crash log once (a short thread: the file can be large).
@@ -373,7 +374,8 @@ impl ReportView {
             });
         }
         let can_send = !self.text.trim().is_empty() && !self.busy();
-        if let Some(route) = send_ui::show(ui, &mut self.sender, can_send, palette, self.open) {
+        let form_busy = self.saving.is_some() || !matches!(self.picture, Picture::Off);
+        if let Some(route) = send_ui::show(ui, &mut self.sender, can_send, form_busy, palette, self.open) {
             self.start_save(Then::Send(route));
         }
         ui.horizontal_wrapped(|ui| {

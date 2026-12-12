@@ -114,8 +114,9 @@ impl Sender {
         self.cfg.can_sign_in() || self.cfg.can_relay()
     }
 
+    /// True while a send or a sign-in runs. They share one events slot, so each one blocks the other.
     pub(crate) fn busy(&self) -> bool {
-        self.sending
+        self.sending || matches!(self.account, Account::Starting | Account::Code(_))
     }
 
     /// Reads the kept sign-in once (a fast local call).
@@ -129,6 +130,9 @@ impl Sender {
     }
 
     pub(crate) fn sign_in(&mut self) {
+        if self.busy() {
+            return;
+        }
         self.cancel.store(true, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
@@ -154,6 +158,9 @@ impl Sender {
 
     /// Sends `report` (the picture in it, when kept) on a short thread.
     pub(crate) fn send(&mut self, route: Route, report: Report) {
+        if self.busy() {
+            return;
+        }
         let token = match (&self.account, route) {
             (Account::SignedIn(s), Route::Account) => Some(s.token.clone()),
             (_, Route::Account) => return,
@@ -252,11 +259,13 @@ fn sign_in_thread(t: &dyn Transport, store: &dyn TokenStore, cfg: &Config, cance
     let _ = tx.send(Event::SignedIn(result));
 }
 
-/// Draws the "Send it to GitHub" part. Returns the route the tester clicked.
+/// Draws the "Send it to GitHub" part. Returns the route the tester clicked. `form_busy` is true
+/// while the form saves or takes the picture (a send follows then, so no sign-in may start).
 pub(crate) fn show(
     ui: &mut egui::Ui,
     sender: &mut Sender,
     can_send: bool,
+    form_busy: bool,
     palette: &crate::theme::Palette,
     open: fn(super::report_ui::Open<'_>) -> Result<(), String>,
 ) -> Option<Route> {
@@ -312,8 +321,9 @@ pub(crate) fn show(
             }
             Account::SignedOut | Account::Unloaded => {
                 let sign_in = ui
-                    .button(SIGN_IN_LABEL)
-                    .on_hover_text("Shows a code, then opens GitHub in your browser. Type the code there and click Authorize. Only once per PC.");
+                    .add_enabled(!form_busy && !sender.busy(), egui::Button::new(SIGN_IN_LABEL))
+                    .on_hover_text("Shows a code, then opens GitHub in your browser. Type the code there and click Authorize. Only once per PC.")
+                    .on_disabled_hover_text("Wait until the report is sent.");
                 if sign_in.clicked() {
                     sender.sign_in();
                 }
