@@ -38,6 +38,19 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Add a whistle with W in the Inspector — the hit shows in a lane row; no hit is hidden anywhere.
 - Copy two hits and paste them where one hit already is — the status says "Pasted 1 hit · 1 already there (kept)".
 - In Default mode, put a skin hit on a moment that has an index 2 or file hit — both hits stay.
+- In Default mode, select some skin hits and drag a Volume stroke — only the selected hits change; an index 2 or file hit on the same moment keeps its own volume.
+- On a slider, press W, then Undo — the whistle lane that W added is gone again.
+
+## Toolbar in a narrow window
+
+- Make the dawsu! window about 800 px wide on the Drums tab — nothing in the toolbar goes past the window edge.
+- At that width, look for Vol and the Focus | Studio switch — both stay in the row; the switch shows "F | S", and hovering shows the full names.
+- At that width, click "…" at the end of the toolbar — the hidden controls are in that menu, Compact toolbar too.
+- Make the window narrow, then wide again — the toolbar looks the same as in a window you open at that width.
+
+## Export
+
+- Export the same map twice into two different folders, with unsaved edits — both exports have the same sample numbers, and no sample file is written twice.
 - Compare the hit counts in the status bar, the Overview and Export — they use the same words: sounds and moments.
 
 ## Sliders
