@@ -4,6 +4,7 @@
 //! place of the volume lane. Gestures preview here and send one keysounds action on release.
 
 use crate::keysounds::{self as ks, Note, RollAxis, SnapScene, Summary, TimeAxis};
+use crate::theme::RADIUS_SMALL;
 use dawsu_application::Application;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke};
 use serde_json::{Value, json};
@@ -912,7 +913,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     } else {
                         p.control
                     };
-                    ui.painter().rect(er, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                    ui.painter().rect(er, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
                     if let Some(t) = crate::chrome::icon(ui.ctx(), "EditInstrument") {
                         ui.painter().image(
                             t.id(),
@@ -943,7 +944,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                     } else {
                         p.control
                     };
-                    ui.painter().rect(pr, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                    ui.painter().rect(pr, RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
                     let ink = if track.is_some() { p.text } else { p.disabled };
                     if let Some(icon) = crate::chrome::icon(ui.ctx(), "Piano") {
                         ui.painter().image(
@@ -998,15 +999,10 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 }
             }
         }
+        let delete = RichText::new("Delete track").size(12.0).color(p.error);
+        let delete = egui::Button::new(delete).fill(p.control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0));
         if let Some(t) = &track
-            && ui
-                .add(
-                    egui::Button::new(RichText::new("Delete track").size(12.0).color(p.error))
-                        .fill(p.control)
-                        .corner_radius(crate::theme::RADIUS_SMALL)
-                        .min_size(egui::vec2(0.0, 26.0)),
-                )
-                .clicked()
+            && ui.add(delete).clicked()
         {
             asks.push(Ask::Send(json!({ "kind": "delete_track", "trackId": t.id })));
         }
@@ -1068,10 +1064,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 if ui
                     .add_enabled(
                         notes > 0,
-                        egui::Button::new(RichText::new(label).size(10.5))
-                            .fill(p.control)
-                            .corner_radius(crate::theme::RADIUS_SMALL)
-                            .min_size(egui::vec2(22.0, 22.0)),
+                        egui::Button::new(RichText::new(label).size(10.5)).fill(p.control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(22.0, 22.0)),
                     )
                     .clicked()
                 {
@@ -1169,7 +1162,7 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
             let (cr, cresp) = ui.allocate_exact_size(egui::vec2(full_w, 30.0), egui::Sense::click());
             let fill = Color32::from_rgba_unmultiplied(255, 214, 10, if cresp.hovered() { 28 } else { 15 });
             let border = Color32::from_rgba_unmultiplied(255, 214, 10, 115);
-            ui.painter().rect(cr, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+            ui.painter().rect(cr, RADIUS_SMALL, fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
             ui.painter().text(
                 Pos2::new(cr.left() + 10.0, cr.center().y),
                 Align2::LEFT_CENTER,
@@ -1216,9 +1209,9 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         };
         let ink = if disabled { p.disabled } else { Color32::BLACK };
 
-        ui.painter().rect_filled(go_r, egui::CornerRadius { nw: crate::theme::RADIUS_SMALL, ne: 0, sw: crate::theme::RADIUS_SMALL, se: 0 }, go_fill);
+        ui.painter().rect_filled(go_r, egui::CornerRadius { nw: RADIUS_SMALL, ne: 0, sw: RADIUS_SMALL, se: 0 }, go_fill);
         ui.painter().text(go_r.center(), Align2::CENTER_CENTER, "Export to Hitsounds", crate::theme::semibold(12.0), ink);
-        ui.painter().rect_filled(more_r, egui::CornerRadius { nw: 0, ne: crate::theme::RADIUS_SMALL, sw: 0, se: crate::theme::RADIUS_SMALL }, more_fill);
+        ui.painter().rect_filled(more_r, egui::CornerRadius { nw: 0, ne: RADIUS_SMALL, sw: 0, se: RADIUS_SMALL }, more_fill);
         ui.painter().vline(more_r.left() + 0.5, more_r.top()..=more_r.bottom(), Stroke::new(1.0, Color32::from_black_alpha(89)));
         ui.painter().text(more_r.center(), Align2::CENTER_CENTER, "▾", crate::theme::semibold(12.0), ink);
 

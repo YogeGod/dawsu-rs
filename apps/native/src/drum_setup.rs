@@ -3,6 +3,7 @@
 
 use crate::drum_setup_table::right_sound_table;
 use crate::drums::{DrumUi, act, is_same_drum_vst, poll_scan, report};
+use crate::theme::{RADIUS_PANEL, RADIUS_SMALL};
 use dawsu_application::vst3::Vst3PickFor;
 use dawsu_application::{
     Application,
@@ -221,7 +222,7 @@ pub fn show_setup_window(
 fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, state: &mut DrumUi, height: f32) {
     let p = crate::theme::palette();
     let pane_w = 194.0;
-    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(8).show(ui, |ui| {
+    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(RADIUS_PANEL).inner_margin(8).show(ui, |ui| {
         ui.set_width(pane_w - 16.0);
         ui.set_min_height((height - 16.0).max(220.0));
         // The whole pane scrolls, so the Sample presets name field and status line never fall
@@ -252,7 +253,7 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                             Color32::TRANSPARENT
                         };
                         let stroke = if item.active { Stroke::new(1.0, p.accent) } else { Stroke::NONE };
-                        ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
+                        ui.painter().rect(rect, CornerRadius::same(RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
                         let ink = if item.active { p.text } else { p.secondary };
                         let mut job = egui::text::LayoutJob::simple_singleline(
                             item.name.clone(),
@@ -356,11 +357,7 @@ pub(crate) fn sidebar_btn(ui: &mut egui::Ui, label: &str, width: f32, enabled: b
     let stroke = if danger && enabled { Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 120)) } else { Stroke::new(1.0, p.border) };
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(label).size(11.5).color(ink))
-            .fill(fill)
-            .stroke(stroke)
-            .corner_radius(crate::theme::RADIUS_SMALL)
-            .min_size(egui::vec2(width, 25.0)),
+        egui::Button::new(RichText::new(label).size(11.5).color(ink)).fill(fill).stroke(stroke).corner_radius(RADIUS_SMALL).min_size(egui::vec2(width, 25.0)),
     )
 }
 

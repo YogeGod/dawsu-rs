@@ -151,6 +151,7 @@ pub fn group_drum_presets<'a>(presets: &[&'a str]) -> (Vec<&'a str>, Vec<&'a str
     })
 }
 
+use crate::theme::RADIUS_SMALL;
 use dawsu_application::{
     Application,
     drum_view::{DrumMapAction, DrumView, DrumViewSnapshot},
@@ -421,10 +422,8 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
         Some(t) => egui::Button::image_and_text(egui::Image::new((t.id(), egui::vec2(13.0, 13.0))).tint(ink), text),
         None => egui::Button::new(text),
     };
-    let button = button
-        .fill(if active.is_some() { p.selected } else { egui::Color32::TRANSPARENT })
-        .corner_radius(crate::theme::RADIUS_SMALL)
-        .min_size(egui::vec2(0.0, 26.0));
+    let button =
+        button.fill(if active.is_some() { p.selected } else { egui::Color32::TRANSPARENT }).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0));
     let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
     let force = state.force_open_picker;
     let list = |ui: &mut egui::Ui| {

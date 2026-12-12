@@ -18,6 +18,9 @@ use dawsu_application::{
 };
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
+mod overflow;
+use overflow::overflow_menu;
+
 /// Fixed ribbon bar height matching `#editor-ribbon`.
 pub const RIBBON_HEIGHT: f32 = 43.0;
 const COMPACT_BTN_SIZE: Vec2 = vec2(30.0, 30.0);
@@ -312,48 +315,7 @@ impl RibbonFit {
 /// The screen-reader name of the toolbar's `…` button.
 pub const MORE_TOOLBAR: &str = "More toolbar controls";
 
-/// The `…` button at the end of the toolbar: the groups the narrow window moved out, full size.
-fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
-    let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let (button, shown) = egui::containers::menu::MenuButton::new("…").config(stay).ui(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let open = ctx.app.document().is_some();
-        if more.drum_instrument {
-            ui.horizontal(|ui| drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode));
-        }
-        if more.default_mode {
-            ui.horizontal(|ui| default_hitsound_mode_well(ui, ctx.app, false));
-        }
-        if more.event_color {
-            ui.horizontal(|ui| color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, false));
-        }
-        if more.audition || more.object_lines {
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| tools::audition_well(ui, ctx.app, more.audition, more.object_lines, false)));
-        }
-        if more.playhead {
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| crate::transport::playhead_group_compact(ui, ctx.app, ctx.follow, false)));
-        }
-        if more.keysound_toggles {
-            ui.horizontal(|ui| keysounds_toggles_well(ui, ctx.app, ctx.roll, false));
-        }
-        if more.compact_toggle {
-            let pref_compact = ctx.app.preferences().compact_toolbar;
-            if ui.add(egui::Button::selectable(pref_compact, "Compact toolbar")).on_hover_text("Show the toolbar as icons at every window width").clicked() {
-                ctx.app.set_compact_toolbar(!pref_compact);
-            }
-        }
-    });
-    // The drum instrument list asked to open (PR #174) opens inside this menu; it opens first.
-    if more.drum_instrument && ctx.drum_ui.force_open_picker {
-        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
-    } else if more.drum_instrument && shown.is_none() {
-        ctx.drum_ui.menu_closed();
-    }
-    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MORE_TOOLBAR));
-    button.on_hover_text("More toolbar controls (the window is too narrow to show them all)");
-}
-
-fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact: bool) {
+pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact: bool) {
     let p = theme::palette();
     let on = app.default_hitsound_mode();
     let busy = app.is_busy() || app.is_stroke_open();
@@ -382,7 +344,7 @@ fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact:
             Color32::TRANSPARENT
         };
         if fill != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+            ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_SMALL), fill);
         }
         let stroke = if on {
             Stroke::new(1.0, p.accent)
@@ -392,7 +354,7 @@ fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact:
             Stroke::NONE
         };
         if stroke != Stroke::NONE {
-            ui.painter().rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), stroke, egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, CornerRadius::same(theme::RADIUS_SMALL), stroke, egui::StrokeKind::Inside);
         }
         let icon_center = if narrow { rect.center() } else { pos2(rect.left() + 13.0, rect.center().y) };
         if let Some(tex) = chrome::icon(ui.ctx(), "Layers") {
@@ -440,7 +402,7 @@ fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
     } else {
         p.secondary
     };
-    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
     if let Some(tex) = chrome::icon(ui.ctx(), "ChevronsDownUp") {
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
         ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);
@@ -486,7 +448,7 @@ fn zone_switches_well(ui: &mut egui::Ui, app: &mut Application, mixer_active: bo
     toggle_mixer
 }
 
-fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut roll::Roll, compact: bool) {
+pub(super) fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut roll::Roll, compact: bool) {
     chrome::well(ui, 32.0, |ui| {
         let ghosts = chrome::pill_compact(
             ui,

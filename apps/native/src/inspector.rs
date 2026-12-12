@@ -11,8 +11,8 @@ use crate::inspector_selection::SelectionState;
 pub use crate::inspector_selection::{
     ChangeVolumeState, VolumeChangeMode, VolumeScopeMode, parse_clock, parse_move_start, selected_sounds, selected_volume_range,
 };
-use crate::timeline::Lanes;
 use crate::transport::clock;
+use crate::{theme::RADIUS_SMALL, timeline::Lanes};
 use dawsu_application::{Application, ExportSettings, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
@@ -495,7 +495,7 @@ pub fn summary(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
 /// the left and the control at the right.
 pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
+    egui::Frame::new().fill(p.chrome).corner_radius(RADIUS_SMALL).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
         ui.set_height(height);
         ui.horizontal_centered(|ui| {
             ui.label(RichText::new(label).size(12.0).color(p.secondary));
@@ -508,10 +508,7 @@ pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOn
 pub fn button(ui: &mut egui::Ui, enabled: bool, text: &str) -> egui::Response {
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(text).size(12.0))
-            .fill(crate::theme::palette().control)
-            .corner_radius(crate::theme::RADIUS_SMALL)
-            .min_size(egui::vec2(0.0, 26.0)),
+        egui::Button::new(RichText::new(text).size(12.0)).fill(crate::theme::palette().control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0)),
     )
 }
 
@@ -698,9 +695,9 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
                 let (rect, mut resp) =
                     ui.allocate_exact_size(egui::vec2(ui.available_width(), 24.0), if locked { egui::Sense::hover() } else { egui::Sense::click() });
                 if row.current {
-                    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.selected);
+                    ui.painter().rect_filled(rect, RADIUS_SMALL, p.selected);
                 } else if !locked && resp.hovered() {
-                    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.hover);
+                    ui.painter().rect_filled(rect, RADIUS_SMALL, p.hover);
                 }
                 let dot_colour = if row.current { p.accent } else { p.secondary };
                 ui.painter().circle_filled(egui::pos2(rect.left() + 10.0, rect.center().y), 3.0, dot_colour);
