@@ -373,7 +373,7 @@ pub fn show(ui: &mut egui::Ui, app: &dawsu_application::Application, preview: &m
     let (row, _) = ui.allocate_exact_size(egui::vec2(full, width * 0.75), egui::Sense::hover());
     let rect = egui::Rect::from_center_size(row.center(), egui::vec2(width, width * 0.75));
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, Color32::from_gray(0x10));
+    painter.rect_filled(rect, crate::theme::RADIUS_SMALL, Color32::from_gray(0x10));
     let (scale, left, top) = fit(f64::from(rect.width()), f64::from(rect.height()));
     let at_local = |(x, y): (f64, f64)| Pos2::new((left + x * scale) as f32, (top + y * scale) as f32);
     let at = |(x, y): (f64, f64)| rect.min + at_local((x, y)).to_vec2();

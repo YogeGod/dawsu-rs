@@ -15,7 +15,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click_and_drag());
 
     let painter = ui.painter_at(rect);
-    painter.rect(rect, CornerRadius::same(6), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
 
     let inner = rect.shrink2(vec2(6.0, 14.0));
     let mid_y = inner.center().y;

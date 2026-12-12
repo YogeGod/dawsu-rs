@@ -88,7 +88,7 @@ pub(crate) fn s_button(ui: &egui::Ui, app: &Application, row: Rect, diff: &DiffS
         Look::Off => (p.canvas, p.disabled),
     };
     let painter = ui.painter_at(rect);
-    painter.rect(rect, 3.0, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect(rect, crate::theme::RADIUS_SMALL, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, "S", crate::theme::semibold(10.0), ink);
     if !ready {
         response.on_hover_text(unplayable(diff));
@@ -163,7 +163,7 @@ pub(crate) fn label(ui: &mut egui::Ui, text: &str) -> Option<Ask> {
     let (rect, response) = ui.allocate_exact_size(galley.size() + vec2(8.0, 4.0), Sense::CLICK);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
     if response.hovered() {
-        ui.painter().rect_filled(rect, 3.0, crate::theme::palette().hover);
+        ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, crate::theme::palette().hover);
     }
     ui.painter().galley(rect.min + vec2(4.0, 2.0), galley, amber);
     response.on_hover_text("Go back to the open difficulty (A)").clicked().then_some(Ask::Solo(None))

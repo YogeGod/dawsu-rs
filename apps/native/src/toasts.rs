@@ -151,7 +151,7 @@ impl Stack {
                         ui.set_width(width - 28.0);
                         ui.horizontal_top(|ui| {
                             let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
-                            ui.painter().rect_filled(rect, 2.0, bar);
+                            ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, bar);
                             ui.add_space(8.0);
                             ui.vertical(|ui| {
                                 ui.horizontal(|ui| {

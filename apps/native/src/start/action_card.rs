@@ -66,7 +66,7 @@ pub(super) fn action_card(ui: &mut egui::Ui, width: f32, min_height: f32, icon: 
     };
     let stroke = egui::Stroke::new(1.0, if hovered || primary { p.accent } else { p.major });
     let painter = ui.painter();
-    painter.rect(rect, egui::CornerRadius::same(8), fill, stroke, egui::StrokeKind::Inside);
+    painter.rect(rect, egui::CornerRadius::same(crate::theme::RADIUS_PANEL), fill, stroke, egui::StrokeKind::Inside);
     let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + pad_x, rect.center().y - icon_sz * 0.5), egui::Vec2::splat(icon_sz));
     let icon_tint = if primary || hovered {
         p.accent

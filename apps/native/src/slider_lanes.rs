@@ -52,7 +52,7 @@ fn selected_body(app: &Application) -> Option<usize> {
 fn paint_switch(painter: &egui::Painter, rect: Rect, on: bool, enabled: bool) {
     let p = theme::palette();
     let fill = if on { p.accent } else { p.selected };
-    painter.rect_filled(rect, 8.0, if enabled { fill } else { fill.gamma_multiply(0.45) });
+    painter.rect_filled(rect, crate::theme::RADIUS_SMALL, if enabled { fill } else { fill.gamma_multiply(0.45) });
     let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
     painter.circle_filled(Pos2::new(x, rect.center().y), 6.0, if enabled { Color32::WHITE } else { p.muted });
 }
@@ -175,7 +175,11 @@ pub fn show(
         crate::lanes::paint_lane_tile(painter, tile, icon, p.control, p.secondary);
         painter.text(Pos2::new(tile.right() + 10.0, mid), Align2::LEFT_CENTER, name, theme::semibold(12.5), p.text);
         let (pill, switch) = row_controls(hrect);
-        let name_resp = ui.interact(Rect::from_min_max(tile.min, Pos2::new(pill.left() - 2.0, tile.bottom())), ui.scope_id().with(("slider-row-name", idx)), egui::Sense::hover());
+        let name_resp = ui.interact(
+            Rect::from_min_max(tile.min, Pos2::new(pill.left() - 2.0, tile.bottom())),
+            ui.scope_id().with(("slider-row-name", idx)),
+            egui::Sense::hover(),
+        );
         name_resp.on_hover_text(format!("{}\n{tool_tip}", ROW_TIPS[idx]));
 
         if idx == 2 {
@@ -194,8 +198,8 @@ pub fn show(
         let resp = ui.interact(pill, ui.scope_id().with(("slider-set-pill", idx)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} sample set")));
         let ink = set_color(shown_set);
-        painter.rect_filled(pill, 5.0, if resp.hovered() { p.control } else { crate::timeline_ux::blend(p.panel, ink, 0.16) });
-        painter.rect_stroke(pill, 5.0, Stroke::new(1.0, ink.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+        painter.rect_filled(pill, crate::theme::RADIUS_SMALL, if resp.hovered() { p.control } else { crate::timeline_ux::blend(p.panel, ink, 0.16) });
+        painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, ink.gamma_multiply(0.55)), egui::StrokeKind::Inside);
         painter.text(pill.center(), Align2::CENTER_CENTER, set_word(shown_set), theme::semibold(11.0), ink);
         let target = if selected.is_some() { "the selected slider" } else { "the next slider you turn on" };
         let resp = resp.on_hover_text(format!("{name} sample set of {target}. Click: Normal, Soft, Drum."));
@@ -214,7 +218,8 @@ pub fn show(
         }
         if whistle {
             let on = selected.is_some_and(|b| b.whistle);
-            let resp = ui.interact(switch, ui.scope_id().with("slider-whistle-switch"), if selected.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
+            let resp =
+                ui.interact(switch, ui.scope_id().with("slider-whistle-switch"), if selected.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, selected.is_some(), on, WHISTLE_SWITCH_LABEL));
             paint_switch(painter, switch, on, selected.is_some());
             let resp = resp.on_hover_text(if selected.is_some() {
@@ -288,8 +293,8 @@ pub fn show(
             let w_col = set_color(body.whistle_set.or(body.set).unwrap_or(SampleSet::Soft));
             paint_capsule(&clip_whistle, w_bar, w_col, &body.whistle_label, w_hovered);
         } else if w_hovered {
-            clip_whistle.rect_filled(w_bar, 4.0, p.accent.gamma_multiply(0.10));
-            clip_whistle.rect_stroke(w_bar, 4.0, Stroke::new(1.0, p.accent.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+            clip_whistle.rect_filled(w_bar, crate::theme::RADIUS_SMALL, p.accent.gamma_multiply(0.10));
+            clip_whistle.rect_stroke(w_bar, crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.accent.gamma_multiply(0.55)), egui::StrokeKind::Inside);
         }
         let w_triggered = allow_edit
             && match app.tool() {
@@ -425,8 +430,8 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
 fn paint_capsule(painter: &egui::Painter, rect: Rect, accent: Color32, label: &str, hovered: bool) {
     let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), if hovered { 72 } else { 46 });
     let stroke = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), if hovered { 235 } else { 175 });
-    painter.rect_filled(rect, 4.0, fill);
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    painter.rect_filled(rect, crate::theme::RADIUS_SMALL, fill);
+    painter.rect_stroke(rect, crate::theme::RADIUS_SMALL, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
     if rect.width() >= 42.0 {
         painter.text(Pos2::new(rect.left() + 6.0, rect.center().y), Align2::LEFT_CENTER, label, FontId::proportional(10.0), theme::palette().text);
     }

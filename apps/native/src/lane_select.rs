@@ -180,5 +180,5 @@ pub fn apply(app: &mut Application, members: &[usize], click: LaneClick, shown: 
 
 /// The outline a selected lane's header gets, inside its rect so neighbours stay clean.
 pub fn paint_selected(painter: &Painter, header: Rect) {
-    painter.rect_stroke(header.shrink(1.0), 2.0, Stroke::new(1.5, crate::theme::palette().accent), StrokeKind::Inside);
+    painter.rect_stroke(header.shrink(1.0), crate::theme::RADIUS_SMALL, Stroke::new(1.5, crate::theme::palette().accent), StrokeKind::Inside);
 }

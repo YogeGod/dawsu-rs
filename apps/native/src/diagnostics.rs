@@ -102,7 +102,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         // Painted at a fixed 16 px: a Frame here stretches to the row's height and turns round.
         let galley = ui.painter().layout_no_wrap(badge.clone(), crate::theme::semibold(10.0), colour);
         let (pill, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 12.0, 16.0), egui::Sense::hover());
-        ui.painter().rect_filled(pill, 8.0, wash);
+        ui.painter().rect_filled(pill, crate::theme::RADIUS_SMALL, wash);
         ui.painter().galley(pill.center() - galley.size() / 2.0, galley, colour);
         response.on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
         ui.add_space(2.0);
@@ -142,7 +142,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         let diffs = egui::Button::new(RichText::new(format!("Diffs ({})", siblings.len())).size(10.0).color(p.text))
             .fill(if ribbon.open { p.selected } else { p.panel })
             .stroke(egui::Stroke::new(1.0, p.border))
-            .corner_radius(4)
+            .corner_radius(crate::theme::RADIUS_SMALL)
             .min_size(egui::vec2(0.0, 18.0));
         if !siblings.is_empty() && ui.add(diffs).on_hover_text("Preview coverage across up to 4 sibling difficulties").clicked() {
             toggle = true;

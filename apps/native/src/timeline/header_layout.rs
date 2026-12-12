@@ -168,7 +168,7 @@ pub fn paint_folder_label(painter: &egui::Painter, left: f32, time_left: f32, mi
     let slots = folder_slots(left, time_left, mid, count);
     let galley = folder_name_galley(painter, &slots, name, p.text);
     painter.galley(Pos2::new(slots.name_left, mid - galley.size().y / 2.0), galley, p.text);
-    painter.rect_filled(slots.count, 9.0, egui::Color32::from_black_alpha(77));
+    painter.rect_filled(slots.count, crate::theme::RADIUS_SMALL, egui::Color32::from_black_alpha(77));
     painter.text(slots.count.center(), Align2::CENTER_CENTER, count.to_string(), crate::theme::semibold(11.0), p.secondary);
 }
 
@@ -195,7 +195,7 @@ pub fn mute_solo(
     let response = ui.interact(r, ui.scope_id().with(("ms", label, id)), Sense::click());
     ui.painter().rect(
         r,
-        4.0,
+        crate::theme::RADIUS_SMALL,
         if on { on_fill } else { egui::Color32::from_black_alpha(128) },
         if on { Stroke::NONE } else { Stroke::new(1.0, egui::Color32::from_white_alpha(36)) },
         egui::StrokeKind::Inside,
@@ -284,7 +284,7 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
         let response = ui.interact(tag, ui.scope_id().with(("vst", row.scene_row)), Sense::click());
         painter.rect(
             tag,
-            3.5,
+            crate::theme::RADIUS_SMALL,
             if routed { p.selected } else { egui::Color32::TRANSPARENT },
             Stroke::new(1.0, if routed { p.accent } else { p.border }),
             egui::StrokeKind::Inside,

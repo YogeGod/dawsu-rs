@@ -175,7 +175,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary }))
                         .fill(if on { p.selected } else { p.control })
                         .stroke(egui::Stroke::NONE)
-                        .corner_radius(4)
+                        .corner_radius(crate::theme::RADIUS_SMALL)
                         .min_size(egui::vec2(0.0, 22.0))
                 };
                 if *musical_typing
@@ -196,7 +196,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     let rec_btn = egui::Button::new(RichText::new(&pill_text).size(11.5).family(crate::theme::semi_family()).color(p.warning))
                         .fill(egui::Color32::from_rgba_unmultiplied(p.warning.r(), p.warning.g(), p.warning.b(), 28))
                         .stroke(egui::Stroke::new(1.0, p.warning))
-                        .corner_radius(4)
+                        .corner_radius(crate::theme::RADIUS_SMALL)
                         .min_size(egui::vec2(0.0, 22.0));
                     let resp = ui.add_enabled(!busy, rec_btn);
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &pill_text));
@@ -220,7 +220,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary }))
                             .fill(if on { p.selected } else { egui::Color32::TRANSPARENT })
                             .stroke(egui::Stroke::NONE)
-                            .corner_radius(4)
+                            .corner_radius(crate::theme::RADIUS_SMALL)
                             .min_size(egui::vec2(0.0, 22.0))
                     };
                     ui.spacing_mut().item_spacing.x = 2.0;
@@ -293,7 +293,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 if !warnings.is_empty() {
                     let text = RichText::new("Audio warnings").size(12.0).color(p.secondary);
                     egui::containers::menu::MenuButton::from_button(
-                        egui::Button::new(text).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0)),
+                        egui::Button::new(text)
+                            .fill(p.control)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(crate::theme::RADIUS_SMALL)
+                            .min_size(egui::vec2(0.0, 22.0)),
                     )
                     .ui(ui, |ui| {
                         for w in &warnings {

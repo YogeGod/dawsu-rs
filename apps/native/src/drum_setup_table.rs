@@ -194,7 +194,7 @@ fn colour_cell(ui: &mut egui::Ui, app: &mut Application, row: &DrumSetupRow, col
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("Lane color {}", row.name)));
         let fill = colour.current.as_deref().map_or(p.control, |hex| crate::colour::colour32(hex, 255));
         let stroke = Stroke::new(1.0, if resp.hovered() && enabled { p.accent } else { p.border });
-        ui.painter().rect(rect.shrink(2.0), CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+        ui.painter().rect(rect.shrink(2.0), CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
         let resp = resp.on_hover_text(if enabled { "Lane color" } else { "Assign an osu! lane to color it" });
         egui::Popup::menu(&resp).show(|ui| {
             if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, ("drum-lane-color", row.index), colour.current.as_deref(), None) {
@@ -255,113 +255,118 @@ fn sound_row(
     };
     let stroke = if is_dragged { Stroke::new(1.0, p.accent) } else { Stroke::NONE };
     let mut grip_rect = Rect::NOTHING;
-    let frame_resp = egui::Frame::new().fill(bg).stroke(stroke).corner_radius(4).inner_margin(egui::Margin::symmetric(2, 2)).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
+    let frame_resp =
+        egui::Frame::new().fill(bg).stroke(stroke).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(2, 2)).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
 
-            // 1. Leading vertical-grip drag handle (replaces ↑/↓).
-            let (gr, g_resp) = ui.allocate_exact_size(egui::vec2(18.0, 24.0), Sense::click_and_drag());
-            grip_rect = gr;
-            g_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Drag to reorder {}", row.name)));
-            paint_grip_dots(ui.painter(), gr, if g_resp.hovered() || is_dragged { p.accent } else { p.muted });
-            if g_resp.hovered() && state.setup_ui.drag_from.is_none() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-            }
-            if g_resp.drag_started_by(egui::PointerButton::Primary) || (g_resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed())) {
-                state.setup_ui.drag_from = Some(row.index);
-            }
+                // 1. Leading vertical-grip drag handle (replaces ↑/↓).
+                let (gr, g_resp) = ui.allocate_exact_size(egui::vec2(18.0, 24.0), Sense::click_and_drag());
+                grip_rect = gr;
+                g_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Drag to reorder {}", row.name)));
+                paint_grip_dots(ui.painter(), gr, if g_resp.hovered() || is_dragged { p.accent } else { p.muted });
+                if g_resp.hovered() && state.setup_ui.drag_from.is_none() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                if g_resp.drag_started_by(egui::PointerButton::Primary) || (g_resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed())) {
+                    state.setup_ui.drag_from = Some(row.index);
+                }
 
-            // 2. Pitch (Yamaha/Cubase short label).
-            let effective_note = row.midi_note.or_else(|| Some(drum_row_to_midi_note(&row.name, row.midi_note)));
-            ui.add_sized(
-                egui::vec2(34.0, 22.0),
-                egui::Label::new(RichText::new(format_pitch_short(effective_note)).size(11.5).monospace().color(if row.assigned { p.text } else { p.muted })),
-            );
+                // 2. Pitch (Yamaha/Cubase short label).
+                let effective_note = row.midi_note.or_else(|| Some(drum_row_to_midi_note(&row.name, row.midi_note)));
+                ui.add_sized(
+                    egui::vec2(34.0, 22.0),
+                    egui::Label::new(RichText::new(format_pitch_short(effective_note)).size(11.5).monospace().color(if row.assigned {
+                        p.text
+                    } else {
+                        p.muted
+                    })),
+                );
 
-            // 3. Instrument name (double-click to rename inline).
-            instrument_cell(ui, app, drums, row, state);
+                // 3. Instrument name (double-click to rename inline).
+                instrument_cell(ui, app, drums, row, state);
 
-            // 4. Snap divisor.
-            let snap_text = row.snap_divisor.map_or_else(|| "Map".to_string(), |d| format!("1/{d}"));
-            fixed_cell(ui, 44.0, |ui| {
-                egui::ComboBox::from_id_salt(("drum-snap", row.index)).selected_text(RichText::new(snap_text).size(11.0).monospace()).width(44.0).show_ui(
-                    ui,
-                    |ui| {
-                        if ui.selectable_label(row.snap_divisor.is_none(), "Map").clicked() && row.snap_divisor.is_some() {
-                            act(app, drums, DrumMapAction::SetSnapDivisor { row_index: row.index, divisor: None });
-                        }
-                        for &div in VALID_SNAP_DIVISORS {
-                            if ui.selectable_label(row.snap_divisor == Some(div), format!("1/{div}")).clicked() && row.snap_divisor != Some(div) {
-                                act(app, drums, DrumMapAction::SetSnapDivisor { row_index: row.index, divisor: Some(div) });
+                // 4. Snap divisor.
+                let snap_text = row.snap_divisor.map_or_else(|| "Map".to_string(), |d| format!("1/{d}"));
+                fixed_cell(ui, 44.0, |ui| {
+                    egui::ComboBox::from_id_salt(("drum-snap", row.index)).selected_text(RichText::new(snap_text).size(11.0).monospace()).width(44.0).show_ui(
+                        ui,
+                        |ui| {
+                            if ui.selectable_label(row.snap_divisor.is_none(), "Map").clicked() && row.snap_divisor.is_some() {
+                                act(app, drums, DrumMapAction::SetSnapDivisor { row_index: row.index, divisor: None });
                             }
-                        }
-                    },
-                );
-            });
-
-            // 5. Mute (inline toggle synced with mapped lane(s)), centred in its column.
-            ui.add_space(11.0);
-            mute_cell(ui, app, drums, row);
-            ui.add_space(11.0);
-
-            if state.setup_ui.show_midi_columns {
-                // 6. In note (input MIDI note).
-                note_cell(
-                    ui,
-                    app,
-                    drums,
-                    row.index,
-                    row.input_note,
-                    row.input_note.or(row.midi_note),
-                    &mut state.setup_ui.inote_edits,
-                    "Input MIDI note (e.g. C1 or 36)",
-                    false,
-                );
-
-                // 7. Out note (output MIDI note).
-                note_cell(
-                    ui,
-                    app,
-                    drums,
-                    row.index,
-                    row.midi_note,
-                    row.midi_note,
-                    &mut state.setup_ui.onote_edits,
-                    "Output MIDI note (e.g. C1 or 36; clear to use sample playback)",
-                    true,
-                );
-
-                // 8. Channel (MIDI Channel 1..=16, default 10).
-                let ch_shown = row.midi_channel.unwrap_or(10);
-                fixed_cell(ui, 50.0, |ui| {
-                    egui::ComboBox::from_id_salt(("drum-ch", row.index))
-                        .selected_text(RichText::new(ch_shown.to_string()).size(11.0).monospace())
-                        .width(50.0)
-                        .show_ui(ui, |ui| {
-                            for ch in 1..=16u8 {
-                                if ui.selectable_label(ch_shown == ch, ch.to_string()).clicked() && row.midi_channel != Some(ch) {
-                                    act(app, drums, DrumMapAction::SetMidiChannel { row_index: row.index, channel: Some(ch) });
+                            for &div in VALID_SNAP_DIVISORS {
+                                if ui.selectable_label(row.snap_divisor == Some(div), format!("1/{div}")).clicked() && row.snap_divisor != Some(div) {
+                                    act(app, drums, DrumMapAction::SetSnapDivisor { row_index: row.index, divisor: Some(div) });
                                 }
                             }
-                        });
+                        },
+                    );
                 });
-            }
 
-            // 9. Listen (audition on VST3 when live, else mapped hitsound lane), centred.
-            ui.add_space(7.0);
-            audition_cell(ui, app, drums, row, vst_live);
-            ui.add_space(7.0);
+                // 5. Mute (inline toggle synced with mapped lane(s)), centred in its column.
+                ui.add_space(11.0);
+                mute_cell(ui, app, drums, row);
+                ui.add_space(11.0);
 
-            // 10. Sample (or VST output).
-            sample_cell(ui, row, vst_live, vst_name);
+                if state.setup_ui.show_midi_columns {
+                    // 6. In note (input MIDI note).
+                    note_cell(
+                        ui,
+                        app,
+                        drums,
+                        row.index,
+                        row.input_note,
+                        row.input_note.or(row.midi_note),
+                        &mut state.setup_ui.inote_edits,
+                        "Input MIDI note (e.g. C1 or 36)",
+                        false,
+                    );
 
-            // 11. osu! lane (color-coded set ComboBox).
-            lane_cell(ui, app, drums, row, choices);
+                    // 7. Out note (output MIDI note).
+                    note_cell(
+                        ui,
+                        app,
+                        drums,
+                        row.index,
+                        row.midi_note,
+                        row.midi_note,
+                        &mut state.setup_ui.onote_edits,
+                        "Output MIDI note (e.g. C1 or 36; clear to use sample playback)",
+                        true,
+                    );
 
-            // 12. Lane color (the same color the timeline lane shows).
-            colour_cell(ui, app, row, colour);
+                    // 8. Channel (MIDI Channel 1..=16, default 10).
+                    let ch_shown = row.midi_channel.unwrap_or(10);
+                    fixed_cell(ui, 50.0, |ui| {
+                        egui::ComboBox::from_id_salt(("drum-ch", row.index))
+                            .selected_text(RichText::new(ch_shown.to_string()).size(11.0).monospace())
+                            .width(50.0)
+                            .show_ui(ui, |ui| {
+                                for ch in 1..=16u8 {
+                                    if ui.selectable_label(ch_shown == ch, ch.to_string()).clicked() && row.midi_channel != Some(ch) {
+                                        act(app, drums, DrumMapAction::SetMidiChannel { row_index: row.index, channel: Some(ch) });
+                                    }
+                                }
+                            });
+                    });
+                }
+
+                // 9. Listen (audition on VST3 when live, else mapped hitsound lane), centred.
+                ui.add_space(7.0);
+                audition_cell(ui, app, drums, row, vst_live);
+                ui.add_space(7.0);
+
+                // 10. Sample (or VST output).
+                sample_cell(ui, row, vst_live, vst_name);
+
+                // 11. osu! lane (color-coded set ComboBox).
+                lane_cell(ui, app, drums, row, choices);
+
+                // 12. Lane color (the same color the timeline lane shows).
+                colour_cell(ui, app, row, colour);
+            });
         });
-    });
     (frame_resp.response.rect, grip_rect)
 }
 
@@ -433,7 +438,7 @@ fn mute_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row
     let m_ink = if row.muted { Color32::WHITE } else { p.secondary };
     ui.painter().rect(
         mr.shrink2(egui::vec2(3.0, 1.0)),
-        CornerRadius::same(4),
+        CornerRadius::same(crate::theme::RADIUS_SMALL),
         m_fill,
         if row.muted { Stroke::NONE } else { Stroke::new(1.0, p.border) },
         egui::StrokeKind::Inside,
@@ -501,7 +506,7 @@ fn audition_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView,
     };
     ui.painter().rect(
         ar.shrink2(egui::vec2(3.0, 1.0)),
-        CornerRadius::same(4),
+        CornerRadius::same(crate::theme::RADIUS_SMALL),
         a_fill,
         Stroke::new(1.0, if can_aud { p.border } else { p.grid }),
         egui::StrokeKind::Inside,

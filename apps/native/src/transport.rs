@@ -167,19 +167,19 @@ pub fn show(
     use crate::chrome;
     let p = crate::theme::palette();
     let has_map = app.document().is_some();
-    egui::Frame::new().fill(p.panel).corner_radius(8).inner_margin(egui::Margin::symmetric(5, 3)).show(ui, |ui| {
+    egui::Frame::new().fill(p.panel).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(5, 3)).show(ui, |ui| {
         ui.set_height(34.0);
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.horizontal_centered(|ui| {
             ui.add_enabled_ui(has_map, |ui| {
-                egui::Frame::new().fill(chrome::well_fill()).corner_radius(6).inner_margin(1).show(ui, |ui| {
+                egui::Frame::new().fill(chrome::well_fill()).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(1).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     ui.horizontal(|ui| {
                         let playing = app.is_playing();
                         let cycle = app.cycle_enabled();
                         let armed = app.tap_recording_armed();
-                        let left_r = egui::CornerRadius { nw: 5, ne: 0, sw: 5, se: 0 };
-                        let right_r = egui::CornerRadius { nw: 0, ne: 5, sw: 0, se: 5 };
+                        let left_r = egui::CornerRadius { nw: crate::theme::RADIUS_SMALL, ne: 0, sw: crate::theme::RADIUS_SMALL, se: 0 };
+                        let right_r = egui::CornerRadius { nw: 0, ne: crate::theme::RADIUS_SMALL, sw: 0, se: crate::theme::RADIUS_SMALL };
                         let seg = |ui: &mut egui::Ui, name: &str, on: bool, ink: egui::Color32, radius: egui::CornerRadius| {
                             chrome::icon_button_radius(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink, radius)
                         };
@@ -247,7 +247,7 @@ pub fn show(
                 });
             });
             // The readout: time, BPM, TIME and the selection, on black.
-            egui::Frame::new().fill(chrome::well_fill()).corner_radius(7).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
+            egui::Frame::new().fill(chrome::well_fill()).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
                 ui.set_height(34.0);
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.horizontal_centered(|ui| {
@@ -302,7 +302,12 @@ pub fn show(
                             }
                             if state.invalid {
                                 // An outline and a tip, not a label beside it: the readout keeps its width.
-                                ui.painter().rect_stroke(edit.rect.expand(1.0), 3.0, egui::Stroke::new(1.5, p.error), egui::StrokeKind::Outside);
+                                ui.painter().rect_stroke(
+                                    edit.rect.expand(1.0),
+                                    crate::theme::RADIUS_SMALL,
+                                    egui::Stroke::new(1.5, p.error),
+                                    egui::StrokeKind::Outside,
+                                );
                                 edit.show_tooltip_text(INVALID_TIME_HINT);
                             }
                             let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
@@ -373,7 +378,7 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str) {
     value.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Copy {stamp}")));
     // The button has no frame, so a keyboard user on it sees the focus outline instead (WCAG 2.4.7).
     if value.has_focus() {
-        ui.painter().rect_stroke(value.rect.expand(2.0), 3.0, egui::Stroke::new(1.5, p.focus_text()), egui::StrokeKind::Outside);
+        ui.painter().rect_stroke(value.rect.expand(2.0), crate::theme::RADIUS_SMALL, egui::Stroke::new(1.5, p.focus_text()), egui::StrokeKind::Outside);
     }
     let tip = if shown == stamp { format!("Click to copy {stamp} for a mod post") } else { format!("{stamp}\nClick to copy it for a mod post") };
     if value.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {

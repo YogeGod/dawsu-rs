@@ -64,9 +64,12 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
     let p = crate::theme::palette();
     let mut action = None;
 
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             let playing = snapshot.is_some_and(|s| s.playing);
             let loading = snapshot.is_some_and(|s| s.loading);
@@ -109,7 +112,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
 
             // Waveform well (36 px) with 40-bar SampleOutline + moving playhead
             let (wave_rect, wave_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), Sense::click());
-            ui.painter().rect(wave_rect, CornerRadius::same(4), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+            ui.painter().rect(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
             let inner = wave_rect.shrink2(egui::vec2(6.0, 4.0));
             if let Some(err) = snapshot.and_then(|s| s.error.as_deref()) {
                 let mut job = egui::text::LayoutJob::simple_singleline(err.to_string(), FontId::proportional(10.5), p.error);
@@ -139,7 +142,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                             Some(_) => Color32::from_rgba_unmultiplied(p.muted.r(), p.muted.g(), p.muted.b(), 140),
                             None => Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 185),
                         };
-                        ui.painter().rect_filled(bar_rect, CornerRadius::same(1), color);
+                        ui.painter().rect_filled(bar_rect, CornerRadius::same(crate::theme::RADIUS_MARK), color);
                     }
                 }
                 if let Some(px) = playhead_x {
@@ -166,7 +169,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     egui::Button::new(RichText::new(import_label).size(11.0).color(import_ink))
                         .fill(import_fill)
                         .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(4))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                         .min_size(egui::vec2(58.0, 24.0)),
                 );
                 import_btn = if footer.selected_is_flac {
@@ -184,7 +187,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     egui::Button::new(RichText::new("Select").size(11.0).color(select_ink))
                         .fill(p.control)
                         .stroke(Stroke::new(1.0, p.border))
-                        .corner_radius(CornerRadius::same(4))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                         .min_size(egui::vec2(48.0, 24.0)),
                 );
                 select_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, footer.can_select, "Select sample"));
@@ -205,7 +208,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                         egui::Button::new(RichText::new("Edit…").size(11.0).color(edit_ink))
                             .fill(p.control)
                             .stroke(Stroke::new(1.0, p.border))
-                            .corner_radius(CornerRadius::same(4))
+                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                             .min_size(egui::vec2(42.0, 24.0)),
                     )
                     .on_hover_text("Open selected sample in Sample Editor");
@@ -226,7 +229,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     egui::Button::new(RichText::new("Auto-play").size(11.0).color(auto_ink))
                         .fill(auto_fill)
                         .stroke(auto_stroke)
-                        .corner_radius(CornerRadius::same(4))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                         .min_size(egui::vec2(0.0, 24.0)),
                 );
                 if auto_btn.on_hover_text("Automatically preview samples on click or arrow navigation").clicked() {
@@ -256,8 +259,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     right_group(ui, &mut action)
                 });
             }
-        },
-    );
+        });
 
     action
 }

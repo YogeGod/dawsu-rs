@@ -401,7 +401,7 @@ fn header_title_row(ui: &mut egui::Ui, dot_col: Color32, title: &str, presets_ti
     let btn_rect = Rect::from_center_size(Pos2::new(row_rect.right() - btn_w * 0.5, row_rect.center().y), vec2(btn_w, 20.0));
     let btn_resp = ui.interact(btn_rect, ui.scope_id().with("track-presets-btn"), Sense::click());
     if btn_resp.hovered() {
-        ui.painter().rect_filled(btn_rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(btn_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
     if let Some(tex) = crate::chrome::icon(ui.ctx(), "Settings") {
         let icon_r = Rect::from_center_size(btn_rect.center(), vec2(12.0, 12.0));

@@ -249,7 +249,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
 
     // 1. Write to card first (ui-spec WRITE TO), with the real folder or backups path before Export.
     ui.label(RichText::new("Write to").size(12.5).family(crate::theme::semi_family()).color(p.secondary));
-    egui::Frame::new().fill(p.control).stroke(Stroke::new(1.0, p.accent)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+    egui::Frame::new().fill(p.control).stroke(Stroke::new(1.0, p.accent)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
         ui.set_width(card_inner);
         ui.set_max_width(card_inner);
         let (title, text) = if c.write_mode == ExportWriteMode::HitsoundOnly {
@@ -263,7 +263,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
     });
 
     // 2. Live Export summary card.
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
         ui.set_width(card_inner);
         ui.set_max_width(card_inner);
         ui.spacing_mut().item_spacing.y = 6.0;
@@ -363,7 +363,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                     "Read-back check failed — Export blocked",
                 )
             };
-            egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+            egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
                 ui.set_width(card_inner);
                 ui.set_max_width(card_inner);
                 ui.spacing_mut().item_spacing.y = 5.0;
@@ -395,31 +395,36 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing.y = 6.0;
                             for file in &v.files {
-                                egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(8).show(ui, |ui| {
-                                    let file_w = ui.available_width().max(120.0);
-                                    ui.set_width(file_w);
-                                    ui.set_max_width(file_w);
-                                    let shown_name = if file.file_name.is_empty() { name_of(Path::new(&file.path)) } else { file.file_name.clone() };
-                                    let mut job = egui::text::LayoutJob::simple_singleline(shown_name, crate::theme::semibold(11.0), p.text);
-                                    job.wrap = egui::text::TextWrapping::truncate_at_width((file_w - 4.0).max(80.0));
-                                    let g = ui.fonts_mut(|f| f.layout_job(job));
-                                    ui.label(g).on_hover_text(crate::prompts::display_path(&file.path));
-                                    for check in &file.checks {
-                                        let (icon, icon_ink, label_ink, detail_ink) =
-                                            if check.passed { ("✓", p.play, p.secondary, p.muted) } else { ("✕", p.error, p.error, p.error) };
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 5.0;
-                                            ui.label(RichText::new(icon).size(11.0).color(icon_ink));
-                                            let mut cj = egui::text::LayoutJob::default();
-                                            cj.append(&check.label, 0.0, egui::TextFormat::simple(crate::theme::semibold(11.0), label_ink));
-                                            if !check.detail.is_empty() {
-                                                cj.append("  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
-                                                cj.append(&check.detail, 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
-                                            }
-                                            ui.add(egui::Label::new(cj).wrap_mode(egui::TextWrapMode::Wrap));
-                                        });
-                                    }
-                                });
+                                egui::Frame::new()
+                                    .fill(p.panel)
+                                    .stroke(Stroke::new(1.0, p.border))
+                                    .corner_radius(crate::theme::RADIUS_PANEL)
+                                    .inner_margin(8)
+                                    .show(ui, |ui| {
+                                        let file_w = ui.available_width().max(120.0);
+                                        ui.set_width(file_w);
+                                        ui.set_max_width(file_w);
+                                        let shown_name = if file.file_name.is_empty() { name_of(Path::new(&file.path)) } else { file.file_name.clone() };
+                                        let mut job = egui::text::LayoutJob::simple_singleline(shown_name, crate::theme::semibold(11.0), p.text);
+                                        job.wrap = egui::text::TextWrapping::truncate_at_width((file_w - 4.0).max(80.0));
+                                        let g = ui.fonts_mut(|f| f.layout_job(job));
+                                        ui.label(g).on_hover_text(crate::prompts::display_path(&file.path));
+                                        for check in &file.checks {
+                                            let (icon, icon_ink, label_ink, detail_ink) =
+                                                if check.passed { ("✓", p.play, p.secondary, p.muted) } else { ("✕", p.error, p.error, p.error) };
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 5.0;
+                                                ui.label(RichText::new(icon).size(11.0).color(icon_ink));
+                                                let mut cj = egui::text::LayoutJob::default();
+                                                cj.append(&check.label, 0.0, egui::TextFormat::simple(crate::theme::semibold(11.0), label_ink));
+                                                if !check.detail.is_empty() {
+                                                    cj.append("  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
+                                                    cj.append(&check.detail, 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), detail_ink));
+                                                }
+                                                ui.add(egui::Label::new(cj).wrap_mode(egui::TextWrapMode::Wrap));
+                                            });
+                                        }
+                                    });
                             }
                         });
                 } else if !v.passed
@@ -448,13 +453,15 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
                 for path in paths {
                     let fname = name_of(path);
                     let full = crate::prompts::display_path(&path.to_string_lossy());
-                    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 5)).show(
-                        ui,
-                        |ui| {
+                    egui::Frame::new()
+                        .fill(p.chrome)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(crate::theme::RADIUS_PANEL)
+                        .inner_margin(egui::Margin::symmetric(8, 5))
+                        .show(ui, |ui| {
                             ui.set_width((pane_w - 16.0).max(120.0));
                             ui.add(egui::Label::new(RichText::new(&fname).size(11.5)).wrap_mode(egui::TextWrapMode::Wrap)).on_hover_text(full);
-                        },
-                    );
+                        });
                 }
             }
         }
@@ -470,7 +477,7 @@ pub(super) fn draw_review_pane(ui: &mut egui::Ui, inputs: ReviewPaneInputs<'_>, 
             egui::Frame::new()
                 .fill(Color32::from_rgba_unmultiplied(239, 193, 106, 20))
                 .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(239, 193, 106, 90)))
-                .corner_radius(8)
+                .corner_radius(crate::theme::RADIUS_PANEL)
                 .inner_margin(10)
                 .show(ui, |ui| {
                     ui.set_width((pane_w - 20.0).max(120.0));
@@ -509,7 +516,7 @@ pub(super) fn compare_drawer(ui: &mut egui::Ui, path: &Path, diff: &OsuDiffSumma
             }
         });
     }
-    egui::Frame::new().fill(p.canvas).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(8).show(ui, |ui| {
+    egui::Frame::new().fill(p.canvas).stroke(Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(8).show(ui, |ui| {
         ui.set_width(ui.available_width());
         egui::ScrollArea::both().id_salt(("export-diff-scroll", path)).max_height(210.0).show(ui, |ui| {
             let mut last: Option<&str> = None;

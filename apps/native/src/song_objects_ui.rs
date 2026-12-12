@@ -152,7 +152,7 @@ pub fn paint_selected_song_objects(
                 Pos2::new(left.max(time_left), object_y - spin_half - 2.5),
                 Pos2::new(right.min(main_right).max(left.max(time_left) + 1.0), object_y + spin_half + 2.5),
             );
-            objects_painter.rect_stroke(r, 2.0, Stroke::new(2.0, ring), egui::StrokeKind::Outside);
+            objects_painter.rect_stroke(r, crate::theme::RADIUS_MARK, Stroke::new(2.0, ring), egui::StrokeKind::Outside);
         }
     }
 

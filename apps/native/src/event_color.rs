@@ -90,9 +90,9 @@ pub fn hit_volume_bar_rects(x: f32, mid: f32, row_top: f32, row_h: f32, volume: 
 /// clipped strictly inside the lane row bounds.
 pub fn paint_hit_volume_bar(painter: &egui::Painter, x: f32, mid: f32, row_top: f32, row_h: f32, volume: i32) {
     let (track, fill) = hit_volume_bar_rects(x, mid, row_top, row_h, volume);
-    painter.rect_filled(track, 1.0, Color32::from_black_alpha(150));
+    painter.rect_filled(track, crate::theme::RADIUS_MARK, Color32::from_black_alpha(150));
     if fill.width() > 0.0 {
-        painter.rect_filled(fill, 1.0, Color32::from_white_alpha(230));
+        painter.rect_filled(fill, crate::theme::RADIUS_MARK, Color32::from_white_alpha(230));
     }
 }
 
@@ -111,8 +111,8 @@ pub fn paint_note_volume_bar(painter: &egui::Painter, note_rect: Rect, velocity:
     let frac = (f32::from(velocity.min(127)) / 127.0).clamp(0.0, 1.0);
     let fill_w = (inner_w * frac).max(2.0).min(inner_w);
     let fill = Rect::from_min_max(Pos2::new(left, bar_top), Pos2::new(left + fill_w, bar_bottom));
-    painter.rect_filled(track, 1.0, Color32::from_black_alpha(120));
-    painter.rect_filled(fill, 1.0, Color32::from_white_alpha(225));
+    painter.rect_filled(track, crate::theme::RADIUS_MARK, Color32::from_black_alpha(120));
+    painter.rect_filled(fill, crate::theme::RADIUS_MARK, Color32::from_white_alpha(225));
 }
 
 #[cfg(test)]

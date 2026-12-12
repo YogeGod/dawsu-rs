@@ -260,7 +260,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                             egui::Frame::new()
                                 .fill(p.canvas)
                                 .stroke(egui::Stroke::new(1.0, p.border))
-                                .corner_radius(4)
+                                .corner_radius(crate::theme::RADIUS_SMALL)
                                 .inner_margin(egui::Margin::symmetric(6, 2))
                                 .show(ui, |ui| {
                                     ui.label(egui::RichText::new("Esc").size(10.0).monospace().color(p.muted));
@@ -294,7 +294,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                         let stroke = if active { egui::Stroke::new(1.0, p.accent) } else { egui::Stroke::NONE };
                         let painter = ui.painter();
                         if fill != egui::Color32::TRANSPARENT || active {
-                            painter.rect(rect, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+                            painter.rect(rect, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
                         }
                         let mut x = rect.left() + 10.0;
                         if active {
@@ -309,7 +309,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                             let recent_ink = crate::schemes::text_on(p.accent, p.control);
                             let bg = painter.layout_no_wrap("Recent".into(), crate::theme::semibold(10.0), recent_ink);
                             let pr = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 9.0), egui::vec2(bg.size().x + 12.0, 18.0));
-                            painter.rect_filled(pr, egui::CornerRadius::same(9), p.control);
+                            painter.rect_filled(pr, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), p.control);
                             painter.galley(egui::pos2(pr.center().x - bg.size().x * 0.5, pr.center().y - bg.size().y * 0.5), bg, recent_ink);
                         }
                         let mut rx = rect.right() - 10.0;
@@ -317,7 +317,13 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
                             let kg = painter.layout_no_wrap(key.clone(), egui::FontId::monospace(11.0), p.secondary);
                             let kr =
                                 egui::Rect::from_min_size(egui::pos2(rx - kg.size().x - 12.0, rect.center().y - 10.0), egui::vec2(kg.size().x + 12.0, 20.0));
-                            painter.rect(kr, egui::CornerRadius::same(4), p.canvas, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                            painter.rect(
+                                kr,
+                                egui::CornerRadius::same(crate::theme::RADIUS_SMALL),
+                                p.canvas,
+                                egui::Stroke::new(1.0, p.border),
+                                egui::StrokeKind::Inside,
+                            );
                             painter.galley(egui::pos2(kr.center().x - kg.size().x * 0.5, kr.center().y - kg.size().y * 0.5), kg, p.secondary);
                             rx = kr.left() - 8.0;
                         }

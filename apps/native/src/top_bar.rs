@@ -87,7 +87,7 @@ pub fn search_button(ui: &mut egui::Ui, mode: SearchPillMode) -> bool {
     };
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let fill = if response.hovered() { p.control } else { crate::chrome::well_fill() };
-    ui.painter().rect(rect, egui::CornerRadius::same(6), fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let icon_tint = if response.hovered() { p.text } else { p.secondary };
     match mode {
         SearchPillMode::Icon => {
@@ -146,31 +146,32 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
     // The folded row: the 16 px Menus icon inside the frame's padding (the icon button adds none;
     // measured 40 px).
     let folded_w = FOLD_ICON + 2.0 * MENU_PAD;
-    let shown = egui::Frame::new().fill(p.panel).corner_radius(6).inner_margin(egui::Margin::symmetric(MENU_PAD as i8, 0)).show(ui, |ui| {
-        ui.set_height(32.0);
-        if folded {
-            return fold_button(ui, app, checks);
-        }
-        ui.set_max_width(menus_w);
-        ui.horizontal_centered(|ui| {
-            egui::MenuBar::new()
-                .ui(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 14.0;
-                    ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
-                    ui.visuals_mut().button_frame = false;
-                    ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
-                    ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
-                    ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
-                    ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
-                    ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
-                    ui.visuals_mut().widgets.hovered.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
-                    ui.visuals_mut().widgets.open.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
-                    menus::show(ui, app, checks)
-                })
-                .inner
-        })
-        .inner
-    });
+    let shown =
+        egui::Frame::new().fill(p.panel).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(egui::Margin::symmetric(MENU_PAD as i8, 0)).show(ui, |ui| {
+            ui.set_height(32.0);
+            if folded {
+                return fold_button(ui, app, checks);
+            }
+            ui.set_max_width(menus_w);
+            ui.horizontal_centered(|ui| {
+                egui::MenuBar::new()
+                    .ui(ui, |ui| {
+                        ui.spacing_mut().item_spacing.x = 14.0;
+                        ui.spacing_mut().button_padding = egui::vec2(0.0, 4.0);
+                        ui.visuals_mut().button_frame = false;
+                        ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
+                        ui.visuals_mut().widgets.hovered.bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
+                        ui.visuals_mut().widgets.hovered.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
+                        ui.visuals_mut().widgets.open.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
+                        menus::show(ui, app, checks)
+                    })
+                    .inner
+            })
+            .inner
+        });
     // The header's fit counts the menus at their folded width (`record_header_fit`).
     let unfolded_extra = if folded { 0.0 } else { (shown.response.rect.width() - folded_w).max(0.0) };
     ui.ctx().data_mut(|d| d.insert_temp(menus_extra_id(), unfolded_extra));

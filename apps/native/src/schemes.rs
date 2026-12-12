@@ -626,7 +626,7 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             let (rect, response) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), egui::Sense::click());
             let active = config.scheme == id;
             let p = crate::theme::palette();
-            ui.painter().rect_filled(rect.shrink(3.0), 4.0, swatch(hex));
+            ui.painter().rect_filled(rect.shrink(3.0), crate::theme::RADIUS_SMALL, swatch(hex));
             let ring = if active {
                 egui::Stroke::new(2.0, p.accent)
             } else if response.hovered() {
@@ -634,7 +634,7 @@ pub fn tab(ui: &mut egui::Ui, config: &ColorConfig, expanded: &mut Option<&'stat
             } else {
                 egui::Stroke::new(1.0, p.border)
             };
-            ui.painter().rect_stroke(rect.shrink(1.0), 5.0, ring, egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect.shrink(1.0), crate::theme::RADIUS_SMALL, ring, egui::StrokeKind::Inside);
             response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, name));
             if response.on_hover_text(name).clicked() && !active {
                 next = Some(ColorConfig { scheme: id.into(), ..config.clone() });

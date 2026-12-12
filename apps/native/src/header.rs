@@ -25,7 +25,7 @@ fn brand_inner(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), if can_go_home { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
     if can_go_home && response.hovered() {
-        painter.rect_filled(rect, CornerRadius::same(6), p.hover);
+        painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + pad_x, rect.center().y - icon_side * 0.5), vec2(icon_side, icon_side));
@@ -76,14 +76,14 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
     let width = (12.0 + title_g.size().x + version_total + 8.0 + 14.0 + 10.0).min(max_width.max(110.0));
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(6), if response.hovered() { p.control } else { chrome::well_fill() });
+    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), if response.hovered() { p.control } else { chrome::well_fill() });
     let mut x = rect.left() + 12.0;
     painter.galley(egui::pos2(x, rect.center().y - title_g.size().y / 2.0), title_g.clone(), p.text);
     x += title_g.size().x;
     if let Some(version_g) = version_g {
         x += 8.0;
         let pill = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 11.0), vec2(version_g.size().x + 16.0, 22.0));
-        painter.rect_filled(pill, CornerRadius::same(11), p.selected);
+        painter.rect_filled(pill, CornerRadius::same(crate::theme::RADIUS_SMALL), p.selected);
         painter.galley(egui::pos2(pill.left() + 8.0, pill.center().y - version_g.size().y / 2.0), version_g, p.text);
     }
     if let Some(chevron) = chrome::icon(ui.ctx(), "ChevronDown") {
@@ -174,7 +174,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     } else {
         p.accent
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     if let Some(t) = chrome::icon(ui.ctx(), "Export") {
         let r = egui::Rect::from_min_size(egui::pos2(rect.left() + 12.0, rect.center().y - 7.5), vec2(15.0, 15.0));
         ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.accent_ink);

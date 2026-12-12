@@ -166,7 +166,7 @@ pub fn toolbar_event_color_well(
             Color32::TRANSPARENT
         };
         if fill != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+            ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
         }
         let stroke = if active {
             Stroke::new(1.0, p.accent)
@@ -176,18 +176,30 @@ pub fn toolbar_event_color_well(
             Stroke::NONE
         };
         if stroke != Stroke::NONE {
-            ui.painter().rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), stroke, egui::StrokeKind::Inside);
         }
 
         // Swatch preview chip (centered in compact/narrow mode, left of label on wide viewports).
         let chip_center = if swatch_only { rect.center() } else { Pos2::new(rect.left() + 13.0, rect.center().y) };
         let chip = Rect::from_center_size(chip_center, vec2(13.0, 13.0));
         if let Some(c) = preview_rgb {
-            ui.painter().rect(chip, CornerRadius::same(3), c, Stroke::new(1.0, Color32::from_white_alpha(190)), egui::StrokeKind::Inside);
+            ui.painter().rect(
+                chip,
+                CornerRadius::same(crate::theme::RADIUS_SMALL),
+                c,
+                Stroke::new(1.0, Color32::from_white_alpha(190)),
+                egui::StrokeKind::Inside,
+            );
         } else {
             // Subtle neutral swatch indicating track-inherited / default color.
             let chip_fill = if enabled { p.control } else { p.panel };
-            ui.painter().rect(chip, CornerRadius::same(3), chip_fill, Stroke::new(1.0, if enabled { p.secondary } else { p.border }), egui::StrokeKind::Inside);
+            ui.painter().rect(
+                chip,
+                CornerRadius::same(crate::theme::RADIUS_SMALL),
+                chip_fill,
+                Stroke::new(1.0, if enabled { p.secondary } else { p.border }),
+                egui::StrokeKind::Inside,
+            );
             ui.painter().line_segment(
                 [Pos2::new(chip.left() + 2.5, chip.bottom() - 2.5), Pos2::new(chip.right() - 2.5, chip.top() + 2.5)],
                 Stroke::new(1.0, if enabled { p.muted } else { p.disabled }),
@@ -237,11 +249,16 @@ pub fn inline_swatch_grid(
             let (rect, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, format!("{name} ({hex})")));
             let inner = rect.shrink(if selected { 2.0 } else { 1.0 });
-            ui.painter().rect_filled(inner, CornerRadius::same(5), color);
+            ui.painter().rect_filled(inner, CornerRadius::same(crate::theme::RADIUS_SMALL), color);
             if selected {
-                ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
             } else if resp.hovered() {
-                ui.painter().rect_stroke(rect, CornerRadius::same(6), Stroke::new(1.5, Color32::from_white_alpha(200)), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(
+                    rect,
+                    CornerRadius::same(crate::theme::RADIUS_SMALL),
+                    Stroke::new(1.5, Color32::from_white_alpha(200)),
+                    egui::StrokeKind::Inside,
+                );
             }
             if resp.on_hover_text(format!("{name} ({hex})")).clicked() {
                 picked = Some(Some(hex.to_string()));
@@ -258,7 +275,7 @@ pub fn inline_swatch_grid(
             egui::Button::new(RichText::new("Reset to Default").size(11.5).color(p.text))
                 .fill(p.control)
                 .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(4)
+                .corner_radius(crate::theme::RADIUS_SMALL)
                 .min_size(vec2(106.0, 24.0)),
         );
         if reset.clicked() {
@@ -311,7 +328,7 @@ pub fn show_popover(ctx: &egui::Context, state: &mut ColorPopoverState, app: &mu
                     let bg = p.control;
                     let g = ui.painter().layout_no_wrap(badge, FontId::proportional(10.0), p.muted);
                     let (br, _) = ui.allocate_exact_size(vec2(g.size().x + 12.0, 18.0), Sense::hover());
-                    ui.painter().rect(br, CornerRadius::same(4), bg, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                    ui.painter().rect(br, CornerRadius::same(crate::theme::RADIUS_SMALL), bg, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
                     ui.painter().galley(Pos2::new(br.center().x - g.size().x * 0.5, br.center().y - g.size().y * 0.5), g, p.muted);
                 });
             });
@@ -397,11 +414,11 @@ pub fn inspector_track_color_pill(ui: &mut egui::Ui, current: Option<&str>, labe
     let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 36.0, 26.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color for {label}")));
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
     ui.painter().rect(
         Rect::from_center_size(Pos2::new(rect.left() + 14.0, rect.center().y), vec2(14.0, 14.0)),
-        CornerRadius::same(3),
+        CornerRadius::same(crate::theme::RADIUS_SMALL),
         chip_color,
         Stroke::new(1.0, Color32::from_white_alpha(140)),
         egui::StrokeKind::Inside,

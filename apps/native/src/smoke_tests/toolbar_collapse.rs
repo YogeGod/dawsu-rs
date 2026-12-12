@@ -120,10 +120,7 @@ fn workspace_switch_stays_in_the_top_bar_at_800() {
     for (click, want) in [("Focus", WorkspacePreset::Focus), ("Studio", WorkspacePreset::Studio)] {
         for label in ["Focus", "Studio"] {
             let rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
-            assert!(
-                rect.left() >= 0.0 && rect.right() <= 800.0 && rect.center().y < HEADER_H,
-                "800 Drums: {label:?} {rect:?} is in the top bar"
-            );
+            assert!(rect.left() >= 0.0 && rect.right() <= 800.0 && rect.center().y < HEADER_H, "800 Drums: {label:?} {rect:?} is in the top bar");
             assert!(rect.width() < 30.0, "800 Drums: {label:?} {rect:?} is short (F | S) in a narrow window");
         }
         let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
@@ -430,10 +427,7 @@ fn labels_collapse_before_anything_moves_to_the_menu() {
         if fit.overflow > 0 {
             assert!(fit.icons && fit.narrow_snap, "level {level}: the menu comes only after icons and the short snap slider");
         }
-        assert!(
-            fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap),
-            "level {level}: each step only collapses more"
-        );
+        assert!(fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap), "level {level}: each step only collapses more");
         last = fit;
     }
     assert_eq!(last.overflow, 5, "the last level moves the most groups");

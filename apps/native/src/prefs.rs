@@ -527,7 +527,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
             Ok(info) => {
                 ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(crate::schemes::text_on(p.accent, p.panel)));
                 if !info.notes.trim().is_empty() {
-                    egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(8).show(ui, |ui| {
+                    egui::Frame::new().fill(p.chrome).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(8).show(ui, |ui| {
                         let preview: String = info.notes.chars().take(400).collect();
                         ui.label(RichText::new(preview).small().color(p.secondary));
                     });

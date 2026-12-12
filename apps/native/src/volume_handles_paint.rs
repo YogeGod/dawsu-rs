@@ -75,8 +75,8 @@ pub(crate) fn paint_alt_chip(painter: &egui::Painter, box_rect: Rect, alt: bool)
     let chip_rect = Rect::from_min_size(Pos2::new(box_rect.left() + 6.0, box_rect.bottom() - 20.0), egui::vec2(114.0, 16.0));
     let chip_border = if alt { CYAN } else { PILL_BORDER };
     let chip_ink = if alt { CYAN } else { Color32::from_rgb(0x9a, 0x9a, 0xa2) };
-    painter.rect_filled(chip_rect, CornerRadius::same(3), Color32::from_rgba_unmultiplied(21, 21, 23, 215));
-    painter.rect_stroke(chip_rect, CornerRadius::same(3), Stroke::new(1.0, chip_border), egui::StrokeKind::Inside);
+    painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Color32::from_rgba_unmultiplied(21, 21, 23, 215));
+    painter.rect_stroke(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, chip_border), egui::StrokeKind::Inside);
     painter.text(chip_rect.center(), Align2::CENTER_CENTER, "Alt: Compress / Rel", FontId::proportional(9.5), chip_ink);
 }
 
@@ -95,8 +95,8 @@ pub(crate) fn paint_hud_pill(ui: &egui::Ui, painter: &egui::Painter, drag: &Acti
     };
     let max_x = (lane.right() - hud_w - 4.0).max(lane.left() + 4.0);
     let rect = Rect::from_min_size(Pos2::new(x.clamp(lane.left() + 4.0, max_x), y), egui::vec2(hud_w, hud_h));
-    painter.rect_filled(rect, CornerRadius::same(5), PILL_FILL);
-    painter.rect_stroke(rect, CornerRadius::same(5), Stroke::new(1.0, CYAN), egui::StrokeKind::Inside);
+    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), PILL_FILL);
+    painter.rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, CYAN), egui::StrokeKind::Inside);
     painter.galley(Pos2::new(rect.left() + 7.0, rect.center().y - galley.size().y * 0.5), galley, Color32::WHITE);
 }
 

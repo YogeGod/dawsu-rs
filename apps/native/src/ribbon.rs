@@ -366,7 +366,7 @@ fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact:
             Color32::TRANSPARENT
         };
         if fill != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+            ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
         }
         let stroke = if on {
             Stroke::new(1.0, p.accent)
@@ -376,7 +376,7 @@ fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact:
             Stroke::NONE
         };
         if stroke != Stroke::NONE {
-            ui.painter().rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), stroke, egui::StrokeKind::Inside);
         }
         let icon_center = if narrow { rect.center() } else { pos2(rect.left() + 13.0, rect.center().y) };
         if let Some(tex) = chrome::icon(ui.ctx(), "Layers") {
@@ -424,7 +424,7 @@ fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
     } else {
         p.secondary
     };
-    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
     if let Some(tex) = chrome::icon(ui.ctx(), "ChevronsDownUp") {
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
         ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);

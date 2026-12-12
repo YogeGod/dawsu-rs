@@ -1874,7 +1874,7 @@ pub fn show(
         }
         let number = lanes_data.header[..i].iter().filter(|h| matches!(h, HeaderRow::Lane(_))).count() + 1;
         let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
-        painter.rect_filled(num.shrink2(egui::vec2(2., 3.)), 4., strip.gamma_multiply(if active { 0.32 } else { 0.12 }));
+        painter.rect_filled(num.shrink2(egui::vec2(2., 3.)), crate::theme::RADIUS_SMALL, strip.gamma_multiply(if active { 0.32 } else { 0.12 }));
         painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.), if active { p.text } else { p.secondary });
         let num_resp = ui.interact(num, ui.scope_id().with(("lane-strip", row.scene_row)), Sense::click());
         num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
@@ -2030,7 +2030,7 @@ pub fn show(
         let r = Rect::from_min_size(Pos2::new(rect.left() + 4.0, top + 2.0), egui::vec2(HEADER_W - 8.0, ROW_H - 4.0));
         let response = ui.interact(r, ui.scope_id().with(("lane-text-row", label)), if busy { Sense::hover() } else { Sense::click() });
         if response.hovered() && !busy {
-            ui.painter().rect_filled(r, 4.0, p.hover);
+            ui.painter().rect_filled(r, crate::theme::RADIUS_SMALL, p.hover);
         }
         let ink = if busy { p.disabled } else { p.secondary };
         if let Some(t) = crate::chrome::icon(ui.ctx(), "Plus") {
@@ -2069,7 +2069,7 @@ pub fn show(
     }
     ui.set_clip_rect(outer_clip);
     if let Some((rect, colour)) = thumb {
-        painter.rect_filled(rect, 3.0, colour);
+        painter.rect_filled(rect, crate::theme::RADIUS_SMALL, colour);
     }
 
     // The hit card: the hit nearest the pointer on its lane, within the diamond's reach (Tauri `hitCardAt`), while

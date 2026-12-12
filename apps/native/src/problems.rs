@@ -239,7 +239,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
     ui.label(RichText::new(&strip.name).small().weak());
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 18.0), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 3.0, p.panel);
+    painter.rect_filled(rect, crate::theme::RADIUS_SMALL, p.panel);
     let x = |percent: f64| rect.left() + (percent / 100.0) as f32 * rect.width();
     for &tick in &strip.ticks {
         painter.vline(x(tick), (rect.bottom() - 5.0)..=rect.bottom(), Stroke::new(1.0, p.muted));
@@ -247,7 +247,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
     if let Some((left, span)) = strip.frame {
         painter.rect_stroke(
             Rect::from_min_max(Pos2::new(x(left), rect.top()), Pos2::new(x(left + span).max(x(left) + 2.0), rect.bottom())),
-            2.0,
+            crate::theme::RADIUS_SMALL,
             Stroke::new(1.0, Color32::from_white_alpha(90)),
             egui::StrokeKind::Inside,
         );
@@ -259,10 +259,10 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
         let colour = if mark.orphaned { p.accent } else { Color32::from_rgb(0xf5, 0x9e, 0x0b) };
         let square = Rect::from_center_size(Pos2::new(x(mark.left).clamp(rect.left() + 3.0, rect.right() - 3.0), rect.center().y - 2.0), egui::vec2(6.0, 6.0));
         let response = ui.interact(square.expand(2.0), ui.scope_id().with(("problem-mark", index)), egui::Sense::click()).on_hover_text(&mark.label);
-        painter.rect_filled(square, 1.0, if response.hovered() { Color32::WHITE } else { colour });
+        painter.rect_filled(square, crate::theme::RADIUS_MARK, if response.hovered() { Color32::WHITE } else { colour });
         if response.has_focus() {
             focused = Some(index);
-            painter.rect_stroke(square.expand(2.0), 2.0, Stroke::new(1.0, p.focus_text()), egui::StrokeKind::Outside);
+            painter.rect_stroke(square.expand(2.0), crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.focus_text()), egui::StrokeKind::Outside);
         }
         if response.clicked() {
             jump = Some(mark.time);

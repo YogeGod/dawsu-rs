@@ -43,7 +43,7 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
         } else {
             Color32::from_gray(200)
         };
-        painter.rect_filled(key, 1.0, fill);
+        painter.rect_filled(key, crate::theme::RADIUS_MARK, fill);
         if pitch % 12 == 0 {
             painter.text(
                 Pos2::new(key.right() - 3.0, key.center().y),
@@ -86,7 +86,7 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
         let galley = painter.layout(hint, FontId::proportional(12.0), p.secondary, inner_w);
         let box_h = galley.size().y + 24.0;
         let box_rect = Rect::from_min_size(Pos2::new(list.left() + 8.0, y + 10.0), egui::vec2((list.width() - 16.0).max(40.0), box_h));
-        painter.rect_filled(box_rect, 8.0, Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 13));
+        painter.rect_filled(box_rect, crate::theme::RADIUS_PANEL, Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 13));
         crate::chrome::dashed_rect(&painter, box_rect, Stroke::new(1.0, p.border), 5.0, 4.0);
         painter.galley(Pos2::new(box_rect.left() + 12.0, box_rect.top() + 12.0), galley, p.secondary);
         y = box_rect.bottom() + 10.0;
@@ -157,7 +157,7 @@ pub(crate) fn show_side(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, axis:
             } else {
                 p.secondary
             };
-            painter.rect(btn_rect, 4.0, fill, stroke, egui::StrokeKind::Inside);
+            painter.rect(btn_rect, crate::theme::RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
             painter.text(btn_rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(12.0), ink);
             if resp.clicked() {
                 asks.push(Ask::Send(json!({ "kind": kind, "trackId": track.id })));

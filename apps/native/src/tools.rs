@@ -214,7 +214,11 @@ pub fn show_compact(
             let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
             let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
             let mode_w = if compact { if keys { 40.0 } else { 46.0 } } else { 59.0 };
-            if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(mode_w, 28.0))).on_hover_text(title).clicked() {
+            if ui
+                .add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(crate::theme::RADIUS_SMALL).min_size(egui::vec2(mode_w, 28.0)))
+                .on_hover_text(title)
+                .clicked()
+            {
                 objects = !objects;
             }
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
@@ -258,12 +262,9 @@ pub fn show_compact(
             // Under the timeline corner's Lane options button when that opened it, else under the grid.
             let corner = crate::timeline::corner::lane_options_anchor_id();
             let at = ui.data(|d| d.get_temp::<egui::Pos2>(corner)).unwrap_or(grid.rect.left_bottom() + egui::vec2(0.0, 4.0));
-            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(
-                ui.ctx(),
-                |ui| {
-                    crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
-                },
-            );
+            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+                crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+            });
             let outside = !opening && ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
             if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 ui.data_mut(|d| d.remove::<bool>(open_id));

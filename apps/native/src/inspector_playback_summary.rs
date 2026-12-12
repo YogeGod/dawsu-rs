@@ -100,9 +100,12 @@ pub fn format_summary_line(summary: &MomentPlaybackSummary) -> String {
 /// Reuses the Selection section's inline Audition button rather than adding a duplicate Play button.
 pub fn show_playback_summary(ui: &mut egui::Ui, summary: &MomentPlaybackSummary) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 3)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .inner_margin(egui::Margin::symmetric(6, 3))
+        .show(ui, |ui| {
             ui.set_width((ui.available_width()).max(120.0));
             ui.spacing_mut().item_spacing.y = 1.0;
             let header = if summary.extra_moments > 0 { format!("What plays here (+{} more)", summary.extra_moments) } else { "What plays here".into() };
@@ -126,8 +129,7 @@ pub fn show_playback_summary(ui: &mut egui::Ui, summary: &MomentPlaybackSummary)
             if let Some(note) = &summary.set_merge_note {
                 ui.label(RichText::new(note).size(10.5).color(p.warning));
             }
-        },
-    );
+        });
 }
 
 #[cfg(test)]

@@ -71,8 +71,18 @@ fn quit_dialog_cancel_escape_close_and_backdrop_keep_the_app_open() {
     ask_again(&mut h);
     let corner = egui::pos2(40.0, 860.0);
     h.input_mut().events.push(egui::Event::PointerMoved(corner));
-    h.input_mut().events.push(egui::Event::PointerButton { pos: corner, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
-    h.input_mut().events.push(egui::Event::PointerButton { pos: corner, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: corner,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    h.input_mut().events.push(egui::Event::PointerButton {
+        pos: corner,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
     h.step();
     assert!(!h.state().closing.asking && !h.state().closing.allowed && !sent_close(&h), "a click beside the dialog is Cancel");
     assert!(h.state().app.is_dirty(), "nothing was saved or thrown away");
@@ -127,7 +137,10 @@ fn slider_rows(scratch: &Scratch) -> Harness<'static, Native> {
 fn slider_sounds_rows_switch_the_selected_sliders_whistle_and_set() {
     let scratch = Scratch::new("redesign-slider-rows");
     let mut h = slider_rows(&scratch);
-    assert!(h.query_by_label(crate::slider_lanes::WHISTLE_SWITCH_LABEL).is_some_and(|n| n.accesskit_node().is_disabled()), "no slider selected: the switch cannot be used");
+    assert!(
+        h.query_by_label(crate::slider_lanes::WHISTLE_SWITCH_LABEL).is_some_and(|n| n.accesskit_node().is_disabled()),
+        "no slider selected: the switch cannot be used"
+    );
     let object = h.state().app.slider_bodies_summary()[0].object;
     h.state_mut().app.select_song_object(object, false);
     h.run_steps(2);
@@ -168,7 +181,10 @@ fn the_ruler_corner_holds_lane_options_and_add_lane() {
     let options = click_in_corner(&h, crate::timeline::corner::LANE_OPTIONS);
     h.run_steps(3);
     let collapse = h.get_by_label("Collapse sample layers").rect();
-    assert!((collapse.top() - options.bottom()).abs() < 60.0 && (collapse.left() - options.left()).abs() < 40.0, "the popover opens under the corner button: {collapse:?} vs {options:?}");
+    assert!(
+        (collapse.top() - options.bottom()).abs() < 60.0 && (collapse.left() - options.left()).abs() < 40.0,
+        "the popover opens under the corner button: {collapse:?} vs {options:?}"
+    );
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert!(h.query_by_label("Collapse sample layers").is_none(), "Esc closes it");

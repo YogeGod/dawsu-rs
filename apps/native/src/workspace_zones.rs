@@ -282,7 +282,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     let fold_rect = Rect::from_center_size(Pos2::new(bar_rect.right() - fold_w * 0.5, bar_rect.center().y), vec2(fold_w, 24.0));
     let fold_resp = ui.interact(fold_rect, ui.scope_id().with("right-zone-fold"), Sense::click());
     if fold_resp.hovered() {
-        ui.painter().rect_filled(fold_rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(fold_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
     if let Some(tex) = chrome::icon(ui.ctx(), "PanelRight") {
         let icon_r = Rect::from_center_size(fold_rect.center(), vec2(14.0, 14.0));
@@ -313,7 +313,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
         let tab_rect = Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom()));
         let resp = ui.interact(tab_rect, ui.scope_id().with(("right-zone-tab", tab.id())), Sense::click());
         if resp.hovered() && !is_active {
-            ui.painter().rect_filled(tab_rect.shrink2(vec2(1.0, 3.0)), CornerRadius::same(4), p.hover);
+            ui.painter().rect_filled(tab_rect.shrink2(vec2(1.0, 3.0)), CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
         }
         let text_color = if is_active || resp.hovered() { p.text } else { p.secondary };
         let gx = tab_rect.center().x - g.size().x * 0.5;
@@ -321,7 +321,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
         ui.painter().galley(Pos2::new(gx, gy), g, text_color);
         if is_active {
             let line = Rect::from_min_max(Pos2::new(tab_rect.left() + 3.0, bar_rect.bottom() - 2.0), Pos2::new(tab_rect.right() - 3.0, bar_rect.bottom()));
-            ui.painter().rect_filled(line, CornerRadius::same(1), p.accent);
+            ui.painter().rect_filled(line, CornerRadius::same(crate::theme::RADIUS_MARK), p.accent);
         }
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, is_active, tab.label()));
         if resp.on_hover_text(tab.label()).clicked() {

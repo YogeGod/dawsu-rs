@@ -107,19 +107,19 @@ pub fn show(
         let x = time_left + view.x_of(obj.time_ms);
         match obj.kind {
             GuideObjectKind::Circle => {
-                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(3.0, 12.0)), 1.5, tick_muted);
+                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(3.0, 12.0)), crate::theme::RADIUS_MARK, tick_muted);
             }
             GuideObjectKind::SliderHead => {
-                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(3.5, 13.0)), 1.5, tick_soft);
+                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(3.5, 13.0)), crate::theme::RADIUS_MARK, tick_soft);
             }
             GuideObjectKind::SliderRepeat => {
                 track_painter.circle_filled(Pos2::new(x, cy), 2.2, tick_muted);
             }
             GuideObjectKind::SliderTail => {
-                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(2.5, 10.0)), 1.0, tick_dim);
+                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(2.5, 10.0)), crate::theme::RADIUS_MARK, tick_dim);
             }
             GuideObjectKind::SpinnerEnd => {
-                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(3.0, 14.0)), 1.0, tick_dim);
+                track_painter.rect_filled(Rect::from_center_size(Pos2::new(x, cy), egui::vec2(3.0, 14.0)), crate::theme::RADIUS_MARK, tick_dim);
             }
         }
     }

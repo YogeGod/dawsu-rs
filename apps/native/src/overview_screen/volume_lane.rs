@@ -225,7 +225,7 @@ fn small_button(ui: &egui::Ui, rect: Rect, id: egui::Id, text: &str, label: &str
         p.disabled
     };
     let painter = ui.painter_at(rect);
-    painter.rect(rect, 3.0, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect(rect, crate::theme::RADIUS_SMALL, fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, text, egui::FontId::proportional(10.0), ink);
     response
 }

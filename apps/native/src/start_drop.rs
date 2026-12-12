@@ -52,7 +52,7 @@ pub fn paint_overlay(ctx: &egui::Context, busy: bool) {
     // Centered dashed drop card clamped inside the viewport.
     let card_size = Vec2::new((viewport.width() - 48.0).clamp(220.0, 440.0), (viewport.height() - 48.0).clamp(96.0, 148.0));
     let card = Rect::from_center_size(viewport.center(), card_size);
-    painter.rect_filled(card, CornerRadius::same(10), p.chrome);
+    painter.rect_filled(card, CornerRadius::same(crate::theme::RADIUS_PANEL), p.chrome);
     crate::chrome::dashed_rect(&painter, card.shrink(8.0), Stroke::new(2.0, accent), 8.0, 6.0);
 
     painter.text(

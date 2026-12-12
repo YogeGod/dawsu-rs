@@ -281,7 +281,7 @@ impl SharedBase {
                             egui::Color32::TRANSPARENT
                         };
                         let stroke = if picked { egui::Stroke::new(1.0, p.border) } else { egui::Stroke::NONE };
-                        ui.painter().rect(r, egui::CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+                        ui.painter().rect(r, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
                         ui.painter().galley(
                             egui::pos2(r.center().x - g.size().x * 0.5, r.center().y - g.size().y * 0.5),
                             g,
@@ -445,7 +445,7 @@ impl SharedBase {
                                 let duration = app.duration_ms().max(1000.0);
                                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width().max(260.0), 110.0), egui::Sense::click());
                                 let painter = ui.painter_at(rect);
-                                painter.rect(rect, 4.0, p.canvas, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                                painter.rect(rect, crate::theme::RADIUS_SMALL, p.canvas, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
                                 let inner = rect.shrink2(egui::vec2(28.0, 10.0));
                                 let x_of = |ms: f64| inner.left() + ((ms / duration).clamp(0.0, 1.0) as f32) * inner.width();
                                 let y_of = |vol: f32| inner.bottom() - (vol.clamp(0.0, 100.0) / 100.0) * inner.height();
@@ -561,46 +561,51 @@ impl SharedBase {
                         let (title, body, confirm) = ask_text(ask, &status, others, leniency);
                         let p = crate::theme::palette();
                         ui.add_space(6.0);
-                        egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(RichText::new(title).family(crate::theme::semi_family()));
-                            ui.label(RichText::new(body).small().color(p.secondary));
-                            ui.add_space(6.0);
-                            ui.horizontal(|ui| {
-                                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
-                                    self.asking = None;
-                                }
-                                if crate::chrome::danger_button(ui, confirm, true, true).clicked() {
-                                    self.asking = None;
-                                    match ask {
-                                        Ask::Capture => {
-                                            let r = app.shared_base_capture_current();
-                                            self.result(r, status_line);
-                                        }
-                                        Ask::ApplyAll => match app.spawn_shared_base_apply_all(leniency, self.overwrite) {
-                                            Ok(()) => {
-                                                self.cached_key = None;
-                                                self.scan_asked = None;
-                                                self.notice = "Applying Shared Base across difficulties…".into();
-                                                self.error.clear();
+                        egui::Frame::new()
+                            .fill(p.canvas)
+                            .stroke(egui::Stroke::new(1.0, p.border))
+                            .corner_radius(crate::theme::RADIUS_PANEL)
+                            .inner_margin(12)
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.label(RichText::new(title).family(crate::theme::semi_family()));
+                                ui.label(RichText::new(body).small().color(p.secondary));
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                                        self.asking = None;
+                                    }
+                                    if crate::chrome::danger_button(ui, confirm, true, true).clicked() {
+                                        self.asking = None;
+                                        match ask {
+                                            Ask::Capture => {
+                                                let r = app.shared_base_capture_current();
+                                                self.result(r, status_line);
                                             }
-                                            Err(error) => {
-                                                self.error = error;
-                                                self.shown_error.clear();
+                                            Ask::ApplyAll => match app.spawn_shared_base_apply_all(leniency, self.overwrite) {
+                                                Ok(()) => {
+                                                    self.cached_key = None;
+                                                    self.scan_asked = None;
+                                                    self.notice = "Applying Shared Base across difficulties…".into();
+                                                    self.error.clear();
+                                                }
+                                                Err(error) => {
+                                                    self.error = error;
+                                                    self.shown_error.clear();
+                                                }
+                                            },
+                                            Ask::ResetOverrides => {
+                                                let r = app.shared_base_clear_current_overrides();
+                                                self.result(r, |_| String::new());
                                             }
-                                        },
-                                        Ask::ResetOverrides => {
-                                            let r = app.shared_base_clear_current_overrides();
-                                            self.result(r, |_| String::new());
-                                        }
-                                        Ask::Clear => {
-                                            let r = app.shared_base_clear();
-                                            self.result(r, |_| String::new());
+                                            Ask::Clear => {
+                                                let r = app.shared_base_clear();
+                                                self.result(r, |_| String::new());
+                                            }
                                         }
                                     }
-                                }
+                                });
                             });
-                        });
                         // A new question can sit below the visible part of the body: scroll it into view once.
                         if self.shown_ask != Some(ask) {
                             ui.scroll_to_cursor(Some(egui::Align::Max));

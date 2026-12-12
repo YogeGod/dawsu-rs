@@ -77,10 +77,10 @@ fn paint_pill_frame(ui: &egui::Ui, rect: Rect, mode: Mode, on: bool, hovered: bo
     } else {
         Color32::TRANSPARENT
     };
-    painter.rect_filled(rect, CornerRadius::same(4), fill);
+    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     if on {
-        painter.rect_stroke(rect, CornerRadius::same(4), Stroke::new(1.0, active_border(mode_pal.accent)), StrokeKind::Inside);
-        painter.rect_filled(accent_bar_rect(rect, compact), CornerRadius::same(1), mode_pal.accent);
+        painter.rect_stroke(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, active_border(mode_pal.accent)), StrokeKind::Inside);
+        painter.rect_filled(accent_bar_rect(rect, compact), CornerRadius::same(crate::theme::RADIUS_MARK), mode_pal.accent);
     }
 }
 
@@ -198,7 +198,7 @@ fn drums_with_inline_kit(
         (pal.control, Stroke::new(1.0, pal.border), pal.secondary)
     };
     let kit_painter = ui.painter_at(kit_rect.expand(1.0));
-    kit_painter.rect(kit_rect, CornerRadius::same(3), kit_bg, kit_stroke, StrokeKind::Inside);
+    kit_painter.rect(kit_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), kit_bg, kit_stroke, StrokeKind::Inside);
     if let Some(tex) = crate::chrome::icon(ui.ctx(), "Package") {
         let r = Rect::from_center_size(kit_rect.center(), vec2(KIT_ICON_PX, KIT_ICON_PX));
         kit_painter.image(tex.id(), r, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), kit_ink);

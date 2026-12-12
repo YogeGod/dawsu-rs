@@ -131,7 +131,7 @@ pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), p.text);
     let (rect, response) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Snap {beats}/{divisor}")));
-    ui.painter().rect_filled(rect, 4.0, p.selected);
+    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.selected);
     ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, p.text);
 }
 
@@ -176,7 +176,7 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     let presets = group.presets();
     for (k, stop) in STOPS.iter().enumerate() {
         let tick = if presets.contains(stop) { colour(divisor_colour(*stop)) } else { egui::Color32::from_gray(0x55) };
-        painter.rect_filled(egui::Rect::from_center_size(egui::pos2(x(k), y), egui::vec2(2.0, 10.0)), 1.0, fade(tick));
+        painter.rect_filled(egui::Rect::from_center_size(egui::pos2(x(k), y), egui::vec2(2.0, 10.0)), crate::theme::RADIUS_MARK, fade(tick));
     }
     let snap = fade(colour(snap_colour(beats, divisor)));
     if on_stop(beats, divisor) {
@@ -185,7 +185,7 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
         painter.circle(egui::pos2(x(index), y), 6.0, ui.visuals().extreme_bg_color, egui::Stroke::new(2.0, snap));
     }
     if response.has_focus() {
-        painter.rect_stroke(rect.expand(2.0), 4.0, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
+        painter.rect_stroke(rect.expand(2.0), crate::theme::RADIUS_SMALL, ui.visuals().selection.stroke, egui::StrokeKind::Outside);
     }
     // A move sends a change only when the stop differs from the snap (`changesSnap`).
     picked.map(|k| STOPS[k]).filter(|&stop| divisor != beats * stop)

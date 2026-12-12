@@ -172,17 +172,22 @@ pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("medium".into()))
 }
 
+// One corner radius (owner, 2026-12-12: the rounding was "all over the place"). Every rounded
+// rect in the app takes one of these three; `smoke_tests::one_radius` fails on a literal radius.
 /// The corner radius of small controls: buttons, pills, toolbar groups, tiles, switches.
 pub const RADIUS_SMALL: u8 = 3;
-/// The corner radius of panels, menus, popovers and dialogs.
+/// The corner radius of panels, cards, menus, popovers and dialogs.
 pub const RADIUS_PANEL: u8 = 4;
+/// The corner radius of thin data marks: meter bars, ticks, notes, slider tracks and accent bars.
+pub const RADIUS_MARK: u8 = 2;
 /// Shared geometry for native chrome, menus and floating surfaces (one place: `docs/DESIGN.md`
-/// "Shared style"). Controls are 6 px round, menus and popovers 8 px, dialogs and windows 10 px.
-pub const CONTROL: CornerRadius = CornerRadius::same(6);
+/// "Shared style"). Controls are [`RADIUS_SMALL`] round; menus, popovers, dialogs and windows
+/// [`RADIUS_PANEL`].
+pub const CONTROL: CornerRadius = CornerRadius::same(RADIUS_SMALL);
 /// Menu and popover corner radius.
-pub const POPOVER: u8 = 8;
+pub const POPOVER: u8 = RADIUS_PANEL;
 /// Dialog and window corner radius.
-pub const DIALOG: u8 = 10;
+pub const DIALOG: u8 = RADIUS_PANEL;
 /// Height of a panel title row (Inspector, Side Panel tabs).
 pub const PANEL_HEADER: f32 = 36.;
 /// The spacing unit between controls.

@@ -72,7 +72,7 @@ pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset, short: bool)
     let p = crate::theme::palette();
     let width = workspace_toggle_width(short);
     let (outer, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
-    ui.painter().rect(outer, CornerRadius::same(6), p.control, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    ui.painter().rect(outer, CornerRadius::same(crate::theme::RADIUS_SMALL), p.control, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let half = (width - 4.0) * 0.5;
     let mut picked = None;
     for (i, (mode, label, letter, tip)) in [
@@ -94,7 +94,7 @@ pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset, short: bool)
         } else {
             egui::Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
         let ink = if active { p.accent_ink } else { p.muted };
         let font = if active { crate::theme::semibold(11.5) } else { crate::theme::medium(11.5) };
         let galley = ui.painter().layout_no_wrap(if short { letter } else { label }.into(), font, ink);
@@ -192,19 +192,24 @@ fn choice_card(ui: &mut egui::Ui, selected: bool, title: &str, body: &str, on_pi
     let fill = if selected { p.selected } else { p.chrome };
     let stroke = Stroke::new(if selected { 1.5 } else { 1.0 }, if selected { p.accent } else { p.border });
     let title_ink = if selected { p.accent_text_on(fill) } else { p.text };
-    let frame = egui::Frame::new().fill(fill).stroke(stroke).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-        ui.set_width((ui.available_width()).max(200.0));
-        ui.horizontal(|ui| {
-            let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-            let center = dot_rect.center();
-            ui.painter().circle_stroke(center, 6.0, Stroke::new(1.5, if selected { p.accent } else { p.muted }));
-            if selected {
-                ui.painter().circle_filled(center, 3.0, p.accent);
-            }
-            ui.label(RichText::new(title).strong().color(title_ink));
+    let frame = egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width((ui.available_width()).max(200.0));
+            ui.horizontal(|ui| {
+                let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                let center = dot_rect.center();
+                ui.painter().circle_stroke(center, 6.0, Stroke::new(1.5, if selected { p.accent } else { p.muted }));
+                if selected {
+                    ui.painter().circle_filled(center, 3.0, p.accent);
+                }
+                ui.label(RichText::new(title).strong().color(title_ink));
+            });
+            ui.label(RichText::new(body).small().color(p.secondary));
         });
-        ui.label(RichText::new(body).small().color(p.secondary));
-    });
     let resp = ui.interact(frame.response.rect, ui.make_persistent_id(("first-launch-choice", title)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
     if resp.clicked() {

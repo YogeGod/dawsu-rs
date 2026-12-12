@@ -247,8 +247,8 @@ pub(crate) fn show_badge(ui: &egui::Ui, slot: Rect, diff: &DiffSummary, integrit
     let badge = badge(integrity, stale, &p)?;
     let painter = ui.painter_at(slot.expand(1.0));
     match badge.fill {
-        Some(fill) => painter.rect_filled(slot, 3.0, fill),
-        None => painter.rect_stroke(slot, 3.0, Stroke::new(1.0, badge.ink), egui::StrokeKind::Inside),
+        Some(fill) => painter.rect_filled(slot, crate::theme::RADIUS_SMALL, fill),
+        None => painter.rect_stroke(slot, crate::theme::RADIUS_SMALL, Stroke::new(1.0, badge.ink), egui::StrokeKind::Inside),
     };
     painter.text(slot.center(), egui::Align2::CENTER_CENTER, &badge.text, crate::theme::semibold(10.0), badge.ink);
     let response = ui.interact(slot, ui.scope_id().with(("integrity-badge", &diff.path)), Sense::CLICK);

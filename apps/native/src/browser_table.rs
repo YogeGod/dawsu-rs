@@ -152,7 +152,7 @@ pub fn show(
                             let label = format!("{} (+{} more)", item.name, count - 1);
                             let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.5), p.text);
                             let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
-                            painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+                            painter.rect(box_rect, crate::theme::RADIUS_SMALL, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
                             painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
                         }
                     } else {
@@ -165,7 +165,7 @@ pub fn show(
                             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, table_id.with("sample-drag-chip")));
                             let galley = painter.layout_no_wrap(item.name.to_string(), egui::FontId::proportional(11.5), p.text);
                             let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
-                            painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+                            painter.rect(box_rect, crate::theme::RADIUS_SMALL, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
                             painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
                         }
                     }
@@ -249,7 +249,7 @@ fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, c
     let color = if active { p.accent_text_on(p.hover) } else { p.muted };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, 20.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(3), p.hover);
+        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
     let galley = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), color);
     let x = match align {
@@ -275,9 +275,9 @@ fn sample_table_row(ui: &mut egui::Ui, table_id: egui::Id, item: &TableRow<'_>, 
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
     if selected {
         let tint = egui::Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 36);
-        ui.painter().rect(row_rect, CornerRadius::same(4), tint, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+        ui.painter().rect(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), tint, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
     } else if resp.hovered() {
-        ui.painter().rect_filled(row_rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
 
     // Left: filename (truncated with ellipsis)

@@ -128,7 +128,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
         egui::Frame::new()
             .fill(p.canvas)
             .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(CornerRadius::same(5))
+            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
             .inner_margin(egui::Margin::symmetric(8, 6))
             .show(ui, |ui| {
                 ui.set_width((bar_w - 16.0).max(80.0));
@@ -238,7 +238,7 @@ fn custom_slider(
     }
 
     // Track trough.
-    ui.painter().rect_filled(track_rect, CornerRadius::same(3), p.control);
+    ui.painter().rect_filled(track_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.control);
 
     // Active track fill.
     let thumb_x = track_left + next_frac * track_w;
@@ -255,11 +255,11 @@ fn custom_slider(
             let seg_r = Rect::from_min_max(Pos2::new(x0, track_rect.top()), Pos2::new(x1, track_rect.bottom()));
             ui.painter().rect_filled(seg_r, CornerRadius::ZERO, col);
         }
-        ui.painter().rect_stroke(track_rect, CornerRadius::same(3), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(track_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     } else if thumb_x > track_left {
         let fill_rect = Rect::from_min_max(track_rect.min, Pos2::new(thumb_x, track_rect.bottom()));
         let fill_col = if enabled { p.accent } else { p.muted };
-        ui.painter().rect_filled(fill_rect, CornerRadius::same(3), fill_col);
+        ui.painter().rect_filled(fill_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill_col);
     }
 
     // Thumb circle.
@@ -344,7 +344,7 @@ pub fn compact_toggle_chip(
     } else {
         p.secondary
     };
-    ui.painter().rect(rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::semibold(11.0), ink);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, a11y_label));
     resp.on_hover_text(tooltip)

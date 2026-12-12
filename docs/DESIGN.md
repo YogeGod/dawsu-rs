@@ -43,20 +43,20 @@ Custom accent and focus colours automatically elevate to a **4.5:1** contrast fl
 
 ### Shared style (one look for every window, menu and button)
 
-All tokens live in `apps/native/src/theme.rs`; never hand-build a frame, radius or shadow elsewhere.
+All tokens live in `apps/native/src/theme.rs`; never hand-build a frame, radius or shadow elsewhere. One corner radius (owner, 2026-12-12): every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`smoke_tests/one_radius.rs` checks the source).
 
 | Token | Value | Used for |
 |---|---|---|
-| `CONTROL` | 6 px radius | buttons, fields, pills |
-| `POPOVER` | 8 px radius | menus, popovers, toasts |
-| `DIALOG` | 10 px radius | dialogs and floating windows |
+| `RADIUS_SMALL` / `CONTROL` | 3 px radius | buttons, fields, pills, tiles, switches, toolbar groups |
+| `RADIUS_PANEL` / `POPOVER` / `DIALOG` | 4 px radius | panels, cards, menus, popovers, toasts, dialogs, floating windows |
+| `RADIUS_MARK` | 2 px radius | thin data marks: meter bars, ticks, notes, slider tracks, accent bars |
 | `GAP` | 8 px | spacing unit between controls |
 | `INSET` | 16 px | dialog side inset |
 | `BUTTON_H` | 30 px | dialog buttons |
 | `MENU_ROW_H` | 24 px | one menu row |
 | `PANEL_HEADER` | 36 px | panel title rows |
 
-- **Surfaces:** `theme::surface()` is the one raised surface (`panel` fill, 1 px `major` edge, 10 px radius, soft shadow). Dialogs use `chrome::modal_frame` / `ModalSpec` (title row, body, footer with `primary_button` / `secondary_button` / `danger_button`) on that surface over `theme::scrim()`. Menus, popovers and toasts use `theme::popover()` (the surface at 8 px with a 6 px inset); egui's own menus get the same look from the visuals.
+- **Surfaces:** `theme::surface()` is the one raised surface (`panel` fill, 1 px `major` edge, 4 px radius, soft shadow). Dialogs use `chrome::modal_frame` / `ModalSpec` (title row, body, footer with `primary_button` / `secondary_button` / `danger_button`) on that surface over `theme::scrim()`. Menus, popovers and toasts use `theme::popover()` (the surface at 4 px radius with a 6 px inset); egui's own menus get the same look from the visuals.
 - **Menus:** call `theme::menu(ui)` first in every menu and popup list: 24 px rows, 3 px apart, 8 px side padding, `hover` highlight.
 - **Guard:** `apps/native/tests/architecture.rs` (`floating_surfaces_use_the_shared_frames`) fails on a raw `Modal::new`, `Frame::popup`, `Frame::menu` or `Shadow {` outside `theme.rs`, `chrome.rs` and `palette.rs`.
 - **Status bar** uses the `chrome` fill, the same as the top bar.
@@ -97,7 +97,7 @@ Default launch window is **`1600×900`**; minimum readable editing layout is **`
 - Default window & Map Preview viewports: `apps/native/src/lib.rs:119-137`, `apps/native/src/lib.rs:1348-1362`
 - Palette tokens, volume gradient, typography & visuals: `apps/native/src/theme.rs:13-160`, `apps/native/src/theme.rs:176-251`
 - Built-in colour schemes & contrast enforcement: `apps/native/src/schemes.rs:322-385`, `apps/native/src/theme.rs:114-130`
-- Modal chrome (`10 px` radius): `apps/native/src/chrome.rs:242-259`, `apps/native/src/chrome.rs:372-375`
+- Modal chrome (`4 px` radius): `apps/native/src/chrome.rs:242-259`, `apps/native/src/chrome.rs:372-375`
 - Top bar & centered transport: `apps/native/src/lib.rs:1009-1037`, `apps/native/src/top_bar.rs:1-90`
 - Edge-pinned 3-region ribbon & `Focus`/`Studio` presets: `apps/native/src/ribbon.rs:1-25`, `apps/native/src/ribbon.rs:151-225`, `apps/native/src/workspace_preset.rs:1-51`
 - Cubase 3-Zone layout & status bar: `apps/native/src/editor_screen.rs:50-104`, `apps/native/src/workspace_zones.rs:1-25`, `apps/native/src/status.rs:151-299`

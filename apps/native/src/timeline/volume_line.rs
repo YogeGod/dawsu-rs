@@ -49,7 +49,7 @@ pub(super) fn show_panel_header(
 ) {
     let p = &crate::theme::palette();
     let seg = Rect::from_min_size(Pos2::new(rect_left + 12.0, volume_lane.top() + 10.0), egui::vec2(header_w - 25.0, 28.0));
-    painter.rect(seg, 6.0, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect(seg, crate::theme::RADIUS_SMALL, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let half = (seg.width() - 6.0) / 2.0;
     let lane_tab = Rect::from_min_size(Pos2::new(seg.left() + 2.0, seg.top() + 2.0), egui::vec2(half, 24.0));
     let mixer_tab = Rect::from_min_size(Pos2::new(lane_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 24.0));
@@ -58,14 +58,14 @@ pub(super) fn show_panel_header(
     let lane_resp = ui.interact(lane_tab, ui.scope_id().with("volume-tab"), Sense::click());
     lane_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, !view.mixer, lane_label));
     if !view.mixer {
-        painter.rect_filled(lane_tab, 4.0, p.selected);
+        painter.rect_filled(lane_tab, crate::theme::RADIUS_SMALL, p.selected);
         painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent_text_on(p.selected));
         if keys.is_some() {
             lane_resp.on_hover_text(velocity_hints::TOOLTIP);
         }
     } else {
         if lane_resp.hovered() {
-            painter.rect_filled(lane_tab, 4.0, p.hover);
+            painter.rect_filled(lane_tab, crate::theme::RADIUS_SMALL, p.hover);
         }
         painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, FontId::proportional(12.5), p.secondary);
         if lane_resp.on_hover_text("The lane in this panel").clicked() {
@@ -76,11 +76,11 @@ pub(super) fn show_panel_header(
     let mixer_resp = ui.interact(mixer_tab, ui.scope_id().with("mixer-tab"), Sense::click());
     mixer_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, view.mixer, "Mixer"));
     if view.mixer {
-        painter.rect_filled(mixer_tab, 4.0, p.selected);
+        painter.rect_filled(mixer_tab, crate::theme::RADIUS_SMALL, p.selected);
         painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent_text_on(p.selected));
     } else {
         if mixer_resp.hovered() {
-            painter.rect_filled(mixer_tab, 4.0, p.hover);
+            painter.rect_filled(mixer_tab, crate::theme::RADIUS_SMALL, p.hover);
         }
         painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", FontId::proportional(12.5), p.secondary);
         if mixer_resp.on_hover_text("The mixer in this panel").clicked() {
@@ -91,7 +91,7 @@ pub(super) fn show_panel_header(
     if !view.mixer && keys.is_none() {
         let mode_seg = Rect::from_min_size(Pos2::new(seg.left(), seg.bottom() + 6.0), egui::vec2(seg.width(), 24.0));
         if mode_seg.bottom() <= volume_lane.bottom() - 2.0 {
-            painter.rect(mode_seg, 5.0, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+            painter.rect(mode_seg, crate::theme::RADIUS_SMALL, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
             let mode_half = (mode_seg.width() - 6.0) / 2.0;
             let bars_tab = Rect::from_min_size(Pos2::new(mode_seg.left() + 2.0, mode_seg.top() + 2.0), egui::vec2(mode_half, 20.0));
             let line_tab = Rect::from_min_size(Pos2::new(bars_tab.right() + 2.0, mode_seg.top() + 2.0), egui::vec2(mode_half, 20.0));
@@ -103,11 +103,11 @@ pub(super) fn show_panel_header(
                 let resp = ui.interact(tab, ui.scope_id().with(("vol-lane-mode", label)), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label));
                 if active {
-                    painter.rect_filled(tab, 3.5, p.selected);
+                    painter.rect_filled(tab, crate::theme::RADIUS_SMALL, p.selected);
                     painter.text(tab.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), p.accent_text_on(p.selected));
                 } else {
                     if resp.hovered() {
-                        painter.rect_filled(tab, 3.5, p.hover);
+                        painter.rect_filled(tab, crate::theme::RADIUS_SMALL, p.hover);
                     }
                     painter.text(tab.center(), Align2::CENTER_CENTER, label, FontId::proportional(11.5), p.secondary);
                 }

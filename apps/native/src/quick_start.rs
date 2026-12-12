@@ -154,7 +154,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for i in (0..STEP_COUNT).rev() {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 4.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 2.0, if i < step { accent } else { pill_off });
+                        ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, if i < step { accent } else { pill_off });
                     }
                 });
             });
@@ -177,7 +177,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                 } else {
                     back_bg
                 };
-                ui.painter().rect_filled(br, egui::CornerRadius::same(6), bfill);
+                ui.painter().rect_filled(br, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), bfill);
                 ui.painter().galley(egui::pos2(br.center().x - bg_g.size().x * 0.5, br.center().y - bg_g.size().y * 0.5), bg_g, bg_ink);
                 if back_enabled && back.clicked() {
                     back.surrender_focus();
@@ -189,7 +189,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                 let (nr, next) = ui.allocate_exact_size(egui::vec2(ng.size().x + 28.0, 30.0), egui::Sense::click());
                 next.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, next_label));
                 let nfill = if next.hovered() { p.focus } else { accent };
-                ui.painter().rect_filled(nr, egui::CornerRadius::same(6), nfill);
+                ui.painter().rect_filled(nr, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), nfill);
                 ui.painter().galley(egui::pos2(nr.center().x - ng.size().x * 0.5, nr.center().y - ng.size().y * 0.5), ng, next_ink);
                 if next.clicked() {
                     next.surrender_focus();
@@ -214,7 +214,7 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                 };
                 ui.painter().rect(
                     smr,
-                    egui::CornerRadius::same(6),
+                    egui::CornerRadius::same(crate::theme::RADIUS_SMALL),
                     sm_fill,
                     egui::Stroke::new(1.0, if sm_enabled { accent } else { pill_off }),
                     egui::StrokeKind::Inside,

@@ -76,7 +76,7 @@ fn mode_pill(ui: &mut egui::Ui, label: &str, access_label: &str, active: bool) -
         palette.control
     };
     let ink = if active { palette.accent_ink } else { palette.secondary };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), ink);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, access_label));
     resp
@@ -86,7 +86,7 @@ fn mini_btn(ui: &mut egui::Ui, label: &str, access_label: &str, w: f32) -> egui:
     let palette = crate::theme::palette();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
     let fill = if resp.hovered() { palette.hover } else { palette.control };
-    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), palette.secondary);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, access_label));
     resp
@@ -244,12 +244,21 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                     (false, true) => palette.selected,
                     (false, false) => palette.major,
                 };
-                painter.rect_filled(rect, CornerRadius { nw: 3, ne: 3, sw: 6, se: 6 }, fill);
+                painter.rect_filled(
+                    rect,
+                    CornerRadius {
+                        nw: crate::theme::RADIUS_SMALL,
+                        ne: crate::theme::RADIUS_SMALL,
+                        sw: crate::theme::RADIUS_SMALL,
+                        se: crate::theme::RADIUS_SMALL,
+                    },
+                    fill,
+                );
 
                 let in_scale = (scale_mask >> pc) & 1 == 1;
                 if roll.piano_tab == PianoTab::Play && non_chromatic && in_scale && !active {
                     let bar = Rect::from_min_max(pos2(rect.left() + 4.0, rect.bottom() - 3.5), pos2(rect.right() - 4.0, rect.bottom() - 1.0));
-                    painter.rect_filled(bar, CornerRadius::same(1), palette.accent.gamma_multiply(0.65));
+                    painter.rect_filled(bar, CornerRadius::same(crate::theme::RADIUS_MARK), palette.accent.gamma_multiply(0.65));
                 }
 
                 let ink = if active { palette.accent_ink } else { palette.secondary };
@@ -274,7 +283,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
             for (pc, _) in BLACK_SPEC {
                 let (_, rect, _) = rects[usize::from(pc)];
                 let cutout = Rect::from_min_max(pos2(rect.left() - 2.5, rect.top()), pos2(rect.right() + 2.5, rect.bottom() + 2.5));
-                painter.rect_filled(cutout, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, palette.panel);
+                painter.rect_filled(cutout, CornerRadius { nw: 0, ne: 0, sw: crate::theme::RADIUS_SMALL, se: crate::theme::RADIUS_SMALL }, palette.panel);
 
                 let active = is_pc_active(pc);
                 let hovered = hover_pc == Some(pc);
@@ -284,12 +293,21 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                     (false, true) => palette.control,
                     (false, false) => palette.canvas,
                 };
-                painter.rect_filled(rect, CornerRadius { nw: 2, ne: 2, sw: 5, se: 5 }, fill);
+                painter.rect_filled(
+                    rect,
+                    CornerRadius {
+                        nw: crate::theme::RADIUS_MARK,
+                        ne: crate::theme::RADIUS_MARK,
+                        sw: crate::theme::RADIUS_SMALL,
+                        se: crate::theme::RADIUS_SMALL,
+                    },
+                    fill,
+                );
 
                 let in_scale = (scale_mask >> pc) & 1 == 1;
                 if roll.piano_tab == PianoTab::Play && non_chromatic && in_scale && !active {
                     let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.bottom() - 3.0), pos2(rect.right() - 3.0, rect.bottom() - 1.0));
-                    painter.rect_filled(bar, CornerRadius::same(1), palette.accent.gamma_multiply(0.65));
+                    painter.rect_filled(bar, CornerRadius::same(crate::theme::RADIUS_MARK), palette.accent.gamma_multiply(0.65));
                 }
 
                 let ink = if active { palette.accent_ink } else { palette.muted };
@@ -343,7 +361,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                             } else {
                                 palette.muted.gamma_multiply(0.55)
                             };
-                            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+                            ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
                             ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Fold", crate::theme::semibold(10.5), ink);
                             fold_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, can_fold, active, "Fold rows"));
                             if fold_resp.on_hover_text("Fold piano roll rows to active scale").clicked() {

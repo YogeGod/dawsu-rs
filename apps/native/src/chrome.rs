@@ -86,7 +86,7 @@ pub fn icon(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
 pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(well_fill())
-        .corner_radius(6)
+        .corner_radius(crate::theme::RADIUS_PANEL)
         .inner_margin(egui::Margin::symmetric(3, 3))
         .show(ui, |ui| {
             ui.set_height(height - 6.0);
@@ -102,7 +102,7 @@ pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
     let p = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 16.0), Sense::click());
     let fill = if on { p.accent } else { p.selected };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
     ui.painter().circle_filled(egui::pos2(x, rect.center().y), 6.0, Color32::WHITE);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, ""));
@@ -172,11 +172,11 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
         Color32::TRANSPARENT
     };
     let painter = ui.painter_at(rect.expand(1.0));
-    painter.rect_filled(rect, CornerRadius::same(4), fill);
+    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     if p.on && p.accent_border {
         painter.rect_stroke(
             rect,
-            CornerRadius::same(4),
+            CornerRadius::same(crate::theme::RADIUS_SMALL),
             egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 115)),
             egui::StrokeKind::Inside,
         );
@@ -208,7 +208,7 @@ pub fn chevron(painter: &egui::Painter, c: egui::Pos2, down: bool, ink: Color32)
 /// A square icon button of `size` px (the header's panel toggles, the playhead buttons).
 #[expect(clippy::too_many_arguments, reason = "each look the header, transport and playhead buttons differ by")]
 pub fn icon_button(ui: &mut egui::Ui, name: &str, size: Vec2, icon_size: f32, fill: Color32, on_fill: Color32, on: bool, ink: Color32) -> egui::Response {
-    icon_button_radius(ui, name, size, icon_size, fill, on_fill, on, ink, CornerRadius::same(5))
+    icon_button_radius(ui, name, size, icon_size, fill, on_fill, on, ink, CornerRadius::same(crate::theme::RADIUS_SMALL))
 }
 
 /// An icon button with explicit per-corner rounding (used by the flush-segmented transport bar).
@@ -520,7 +520,7 @@ pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egu
     }
     if active {
         let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.top() + 6.0), egui::pos2(rect.left() + 4.0, rect.bottom() - 6.0));
-        painter.rect_filled(bar, CornerRadius::same(2), p.accent);
+        painter.rect_filled(bar, CornerRadius::same(crate::theme::RADIUS_MARK), p.accent);
     }
     let ink = if active {
         Color32::WHITE
@@ -540,40 +540,45 @@ pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egu
 pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, items: &[(T, &str, bool)]) -> bool {
     let p = crate::theme::palette();
     let mut changed = false;
-    egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::same(3)).show(ui, |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        ui.horizontal(|ui| {
-            for &(value, label, enabled) in items {
-                let active = *current == value;
-                let ink = if !enabled {
-                    p.disabled
-                } else if active {
-                    p.accent_text_on(p.selected)
-                } else {
-                    p.secondary
-                };
-                let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
-                let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
-                let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
-                let fill = if active {
-                    p.selected
-                } else if enabled && resp.hovered() {
-                    p.hover
-                } else {
-                    Color32::TRANSPARENT
-                };
-                if fill != Color32::TRANSPARENT {
-                    ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
+    egui::Frame::new()
+        .fill(p.canvas)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(crate::theme::RADIUS_PANEL)
+        .inner_margin(egui::Margin::same(3))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(|ui| {
+                for &(value, label, enabled) in items {
+                    let active = *current == value;
+                    let ink = if !enabled {
+                        p.disabled
+                    } else if active {
+                        p.accent_text_on(p.selected)
+                    } else {
+                        p.secondary
+                    };
+                    let font = if active { crate::theme::semibold(12.0) } else { crate::theme::medium(12.0) };
+                    let g = ui.painter().layout_no_wrap(label.to_string(), font, ink);
+                    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 24.0, 24.0), if enabled { Sense::click() } else { Sense::hover() });
+                    let fill = if active {
+                        p.selected
+                    } else if enabled && resp.hovered() {
+                        p.hover
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    if fill != Color32::TRANSPARENT {
+                        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+                    }
+                    ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
+                    if enabled && resp.clicked() && !active {
+                        *current = value;
+                        changed = true;
+                    }
                 }
-                ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
-                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
-                if enabled && resp.clicked() && !active {
-                    *current = value;
-                    changed = true;
-                }
-            }
+            });
         });
-    });
     changed
 }
 

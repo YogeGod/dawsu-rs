@@ -90,13 +90,15 @@ impl MidiImport {
                     ui.label(RichText::new(&self.error).color(p.warning));
                 }
                 let Some(info) = &self.info else { return };
-                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(
-                    ui,
-                    |ui| {
+                egui::Frame::new()
+                    .fill(p.canvas)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(crate::theme::RADIUS_PANEL)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(format!("{} notes · {} BPM in file · {} matched to the drum map", info.note_count, info.bpm.round(), info.mapped_count));
-                    },
-                );
+                    });
                 ui.label(RichText::new("Tracks").size(13.0).family(crate::theme::semi_family()));
                 egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 4.0;
@@ -104,7 +106,7 @@ impl MidiImport {
                         let mut on = self.selected.contains(&track.index);
                         egui::Frame::new()
                             .fill(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 6))
-                            .corner_radius(6)
+                            .corner_radius(crate::theme::RADIUS_PANEL)
                             .inner_margin(egui::Margin::symmetric(10, 7))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -115,17 +117,21 @@ impl MidiImport {
                                     }
                                     if track.is_drum {
                                         let tint = egui::Color32::from_rgba_unmultiplied(79, 168, 255, 41);
-                                        egui::Frame::new().fill(tint).corner_radius(4).inner_margin(egui::Margin::symmetric(6, 2)).show(ui, |ui| {
-                                            ui.label(
-                                                RichText::new("Drums (Ch 10)")
-                                                    .size(11.0)
-                                                    .family(crate::theme::semi_family())
-                                                    // The chip sits on the row frame over the panel.
-                                                    .color(
-                                                        p.accent_text_on(p.panel.blend(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 6)).blend(tint)),
-                                                    ),
-                                            );
-                                        });
+                                        egui::Frame::new()
+                                            .fill(tint)
+                                            .corner_radius(crate::theme::RADIUS_SMALL)
+                                            .inner_margin(egui::Margin::symmetric(6, 2))
+                                            .show(ui, |ui| {
+                                                ui.label(
+                                                    RichText::new("Drums (Ch 10)")
+                                                        .size(11.0)
+                                                        .family(crate::theme::semi_family())
+                                                        // The chip sits on the row frame over the panel.
+                                                        .color(p.accent_text_on(
+                                                            p.panel.blend(egui::Color32::from_rgba_unmultiplied(255, 255, 255, 6)).blend(tint),
+                                                        )),
+                                                );
+                                            });
                                     } else {
                                         ui.label(RichText::new(format!("Ch {}", track.channel + 1)).size(11.5).color(p.muted));
                                     }

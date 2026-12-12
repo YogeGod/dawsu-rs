@@ -252,7 +252,7 @@ fn truncated_pill(ui: &mut egui::Ui, text: &str, max_width: f32, fill: Color32, 
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let size = vec2((galley.size().x + 16.0).min(max_width.max(40.0)), 24.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
-    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5), galley, ink);
     if !hover.is_empty() {
         resp.on_hover_text(hover);
@@ -262,7 +262,7 @@ fn truncated_pill(ui: &mut egui::Ui, text: &str, max_width: f32, fill: Color32, 
 fn status_badge(ui: &mut egui::Ui, text: &str, fill: Color32, border: Color32, ink: Color32) {
     let g = ui.painter().layout_no_wrap(text.to_string(), crate::theme::semibold(11.0), ink);
     let (rect, _) = ui.allocate_exact_size(vec2(g.size().x + 14.0, 22.0), Sense::hover());
-    ui.painter().rect(rect, CornerRadius::same(11), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
 }
 
@@ -280,7 +280,7 @@ fn compact_toggle_button(ui: &mut egui::Ui, label: &str, active: bool) -> egui::
         fill
     };
     let border = if active || resp.hovered() { p.accent } else { p.border };
-    ui.painter().rect(rect, CornerRadius::same(6), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
     resp
 }
@@ -306,7 +306,7 @@ fn diff_toggle_button(ui: &mut egui::Ui, added: usize, removed: usize, open: boo
         p.control
     };
     let border = if open || resp.hovered() { p.accent } else { p.border };
-    ui.painter().rect(rect, CornerRadius::same(6), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), bg, Stroke::new(1.0, border), egui::StrokeKind::Inside);
     ui.painter().galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5), galley, base_ink);
     resp
 }
@@ -344,7 +344,7 @@ fn draw_coverage_bins(ui: &mut egui::Ui, bins: &[CoverageBin]) {
             CoverageBin::Warn => warn_fill,
             CoverageBin::Miss => p.error,
         };
-        ui.painter().rect_filled(r, CornerRadius::same(2), fill);
+        ui.painter().rect_filled(r, CornerRadius::same(crate::theme::RADIUS_MARK), fill);
     }
 }
 
@@ -353,7 +353,7 @@ fn draw_verify_alert(ui: &mut egui::Ui, text: &str) {
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(255, 69, 58, 30))
         .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 102)))
-        .corner_radius(6)
+        .corner_radius(crate::theme::RADIUS_PANEL)
         .inner_margin(egui::Margin::symmetric(10, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -735,7 +735,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
                 egui::Frame::new()
                     .fill(Color32::from_rgba_unmultiplied(255, 69, 58, 20))
                     .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 69, 58, 128)))
-                    .corner_radius(8)
+                    .corner_radius(crate::theme::RADIUS_PANEL)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -765,7 +765,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
                 egui::Frame::new()
                     .fill(p.panel)
                     .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(239, 193, 106, 95)))
-                    .corner_radius(8)
+                    .corner_radius(crate::theme::RADIUS_PANEL)
                     .inner_margin(egui::Margin::symmetric(12, 8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
@@ -961,7 +961,7 @@ fn draw_base_card(
     let verification = planned.and_then(|f| f.verification());
     let border = if c.base && verification.is_some_and(|v| !v.passed) { Color32::from_rgba_unmultiplied(255, 69, 58, 128) } else { p.border };
     let fill = if c.base { p.panel } else { p.chrome };
-    egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+    egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
         let inner = (col_w - 24.0).max(160.0);
         ui.set_width(inner);
         ui.set_max_width(inner);
@@ -1074,7 +1074,7 @@ fn draw_target_card(
     let border = if on && verification.is_some_and(|v| !v.passed) { Color32::from_rgba_unmultiplied(255, 69, 58, 128) } else { p.border };
     let fill = if on { p.panel } else { p.chrome };
 
-    egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(8).inner_margin(12).show(ui, |ui| {
+    egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(12).show(ui, |ui| {
         let inner = (col_w - 24.0).max(160.0);
         ui.set_width(inner);
         ui.set_max_width(inner);
@@ -1194,7 +1194,7 @@ fn draw_dry_run(
         Some(n) => format!("Unused files dry-run ({n} removable)"),
         None => "Unused files dry-run".into(),
     };
-    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(10).show(ui, |ui| {
+    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(10).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let collapsing = egui::CollapsingHeader::new(RichText::new(head).size(12.0).color(p.secondary)).id_salt("export-dry-run").show(ui, |ui| {
             let busy = dry_run.is_some();

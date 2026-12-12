@@ -290,8 +290,11 @@ fn seg_button(ui: &mut egui::Ui, enabled: bool, active: bool, label: &str, a11y_
     };
     let fill = if active { p.selected } else { p.control };
     let stroke = if active { Stroke::new(1.0, p.accent) } else { Stroke::new(1.0, p.border) };
-    let btn =
-        egui::Button::new(RichText::new(label).font(font).color(ink)).fill(fill).stroke(stroke).corner_radius(CornerRadius::same(4)).min_size(vec2(48.0, 22.0));
+    let btn = egui::Button::new(RichText::new(label).font(font).color(ink))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .min_size(vec2(48.0, 22.0));
     let resp = ui.add_enabled(enabled, btn);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, a11y_label));
     resp
@@ -303,7 +306,7 @@ fn preview_button(ui: &mut egui::Ui, enabled: bool, label: &str, tip: &str) -> e
     let btn = egui::Button::new(RichText::new(label).size(11.0).color(ink))
         .fill(p.control)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .min_size(vec2(64.0, 22.0));
     ui.add_enabled(enabled, btn).on_hover_text(tip)
 }

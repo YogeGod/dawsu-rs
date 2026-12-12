@@ -183,7 +183,7 @@ pub fn handle_folder_reorder(
             let chip_text = format!("Moving {} folder", folder_name(&drag.group));
             let galley = painter.layout_no_wrap(chip_text, FontId::proportional(11.0), p.text);
             let chip_rect = Rect::from_min_size(Pos2::new(cursor.x + 12.0, cursor.y - 10.0), galley.size() + vec2(12.0, 6.0));
-            painter.rect(chip_rect, CornerRadius::same(4), p.panel, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+            painter.rect(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
             painter.galley(chip_rect.min + vec2(6.0, 3.0), galley, p.text);
         }
     }
@@ -265,7 +265,7 @@ pub fn paint_folder_header(
     let count_galley = painter.layout_no_wrap(count_text, FontId::proportional(11.0), p.muted);
     let chip_w = (count_galley.size().x + 12.0).max(20.0);
     let chip_rect = Rect::from_center_size(Pos2::new(time_left - 10.0 - chip_w * 0.5, mid), vec2(chip_w, 17.0));
-    painter.rect_filled(chip_rect, CornerRadius::same(8), p.panel.gamma_multiply(0.85));
+    painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel.gamma_multiply(0.85));
     painter.galley(Pos2::new(chip_rect.center().x - count_galley.size().x * 0.5, mid - count_galley.size().y * 0.5), count_galley, p.muted);
     let name_max_x = (chip_rect.left() - 6.0).max(label_left);
     let name_painter = painter.with_clip_rect(Rect::from_min_max(Pos2::new(label_left, top), Pos2::new(name_max_x, top + row_h)));
@@ -296,7 +296,7 @@ fn folder_mute_solo(ui: &mut egui::Ui, center_left: Pos2, side: f32, letter: &st
         p.panel
     };
     let ink = if on { p.accent_ink } else { p.secondary };
-    ui.painter().rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, letter, FontId::proportional(11.0), ink);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tip));
     resp.on_hover_text(tip).clicked()
@@ -420,7 +420,7 @@ fn menu_row(ui: &mut egui::Ui, enabled: bool, label: &str) -> egui::Response {
     let ink = if enabled { p.text } else { p.disabled };
     let btn = egui::Button::new(RichText::new(label).size(12.0).color(ink))
         .fill(Color32::TRANSPARENT)
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .min_size(vec2(ui.available_width(), 24.0));
     ui.add_enabled(enabled, btn)
 }
