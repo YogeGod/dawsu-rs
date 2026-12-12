@@ -84,6 +84,42 @@ fn a_downloaded_pack_folder_gets_its_preset_name_credits_roles_and_slots() {
 }
 
 #[test]
+fn a_pack_one_level_down_never_credits_its_unmatched_siblings() {
+    // The root counts `Practice 1`'s files one level down, so it also matches the preset. That
+    // match must not reach `Lasse/kick.wav` or a loose root file.
+    let mut entries: Vec<MediaSampleEntry> = PRACTICE.iter().map(|n| entry(&format!("Practice 1/{n}"))).collect();
+    entries.push(entry("Lasse/kick.wav"));
+    entries.push(entry("Lasse/snare_tight.wav"));
+    entries.push(entry("loose snare.wav"));
+    let f = build_facets(&entries, "Hitsounds");
+
+    let (_, ppack) = facets_of(&f, &entries, "Practice 1/Kick.wav");
+    assert_eq!((ppack.name.as_str(), ppack.folder.as_str()), ("Drum-Hitnormal Practice 1", "Practice 1"));
+    assert!(ppack.credit.is_some());
+    for rel in ["Lasse/kick.wav", "Lasse/snare_tight.wav"] {
+        let (s, pack) = facets_of(&f, &entries, rel);
+        assert_eq!((pack.name.as_str(), pack.credit.is_none(), pack.maybe.is_empty()), ("Lasse", true, true), "{rel}: {pack:?}");
+        assert_eq!(s.role_source, RoleSource::FileName, "{rel}");
+    }
+    let (_, rpack) = facets_of(&f, &entries, "loose snare.wav");
+    assert_eq!((rpack.name.as_str(), rpack.credit.is_none()), ("Hitsounds", true), "{rpack:?}");
+    assert_eq!(f.packs.iter().filter(|p| p.credit.is_some()).count(), 1, "{:?}", f.packs);
+}
+
+#[test]
+fn a_parent_match_credits_only_the_files_the_preset_names() {
+    // The pack's files sit one level down in `hits/`; an extra file there is not the preset's.
+    let mut entries: Vec<MediaSampleEntry> = PRACTICE.iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/hits/{n}"))).collect();
+    entries.insert(0, entry("Drum-Hitnormal Practice 1/hits/zz_my_extra_kick.wav"));
+    let f = build_facets(&entries, "Hitsounds");
+    let (_, named) = facets_of(&f, &entries, "Drum-Hitnormal Practice 1/hits/Kick.wav");
+    assert!(named.credit.is_some(), "{named:?}");
+    let (extra, epack) = facets_of(&f, &entries, "Drum-Hitnormal Practice 1/hits/zz_my_extra_kick.wav");
+    assert!(epack.credit.is_none(), "an unnamed file gets no credits: {epack:?}");
+    assert_eq!(extra.role_source, RoleSource::FileName);
+}
+
+#[test]
 fn a_half_match_or_a_nameless_slot_folder_is_not_a_preset() {
     // 8 of 15 Practice files: 53 %, under the 60 % share.
     let entries: Vec<MediaSampleEntry> = PRACTICE[..8].iter().map(|n| entry(&format!("Mine/{n}"))).collect();
