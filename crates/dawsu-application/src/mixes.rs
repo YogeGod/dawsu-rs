@@ -519,12 +519,14 @@ impl MixFiles {
                     .then(|| keep::found_with_left_out_copies(assets, indexes, &roles.earlier_at, target, &merge, &merged, layers))
                     .flatten();
                 let keep::Merged { volume, orig_indices, outputs, notes, skin_slots, needs_skin_hitnormal } = merged;
-                // Another hit of this plan may have found the same earlier index (the same sounds at
-                // another volume): each file is staged there once, and a different sound under a
-                // staged name takes a fresh index instead.
+                // Another hit of this plan, or of an earlier target of the same write, may have found
+                // the same earlier index (the same sounds at another volume, a difficulty copied from
+                // another): each file is staged there once, and a different sound under a staged
+                // name takes a fresh index instead.
+                let earlier_targets = roles.already_staged;
                 let staged_at = |index: u32, (set, role, ext, _): &(SampleSet, Hitsound, String, Vec<u8>)| {
                     let path = assets.root.join(format!("{}{index}.{ext}", export_settings::slot_name(*set, *role)));
-                    self.staged.iter().find(|mix| mix.path == path).map(|mix| mix.wav.clone())
+                    self.staged.iter().chain(earlier_targets).find(|mix| mix.path == path).map(|mix| mix.wav.clone())
                 };
                 let earlier = earlier.filter(|&index| outputs.iter().all(|output| staged_at(index, output).is_none_or(|wav| wav == output.3)));
                 let (index, reuse, to_stage) = match earlier {
@@ -618,7 +620,7 @@ impl MixFiles {
             folder_files: &folder_files,
             folder_index: FolderIndex::new(&folder_files),
         };
-        let mut roles = RoleMerges { earlier_at: circle_indexes(&expected), ..RoleMerges::default() };
+        let mut roles = RoleMerges { earlier_at: circle_indexes(&expected), already_staged, ..RoleMerges::default() };
 
         for problem in problems {
             let moment = *mix_place(problem.place).and_then(|id| moments.get(&id)).ok_or("Sample mix has no matching hit")?;
@@ -808,6 +810,8 @@ struct RoleMerges<'l> {
     sections: Option<HashMap<dawsu_osu_format::LineId, Option<String>>>,
     /// Where Copy and Generate find an earlier write's files that mastering would now re-make.
     earlier_at: BTreeSet<u32>,
+    /// Files earlier targets of the same write staged (Copy and Export into several difficulties).
+    already_staged: &'l [StagedMix],
 }
 
 struct Assets<'a> {
