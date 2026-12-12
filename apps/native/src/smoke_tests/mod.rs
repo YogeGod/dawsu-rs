@@ -30,6 +30,7 @@ mod lane_scroll_partial;
 mod lane_select;
 mod mapset_volume_lane;
 mod media_browser;
+mod sample_browser;
 mod mixer_volume_fx_menu;
 mod multi_select_and_drag;
 mod overview_integrity;

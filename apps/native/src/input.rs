@@ -185,8 +185,8 @@ pub fn collect_editor_chords(
     for e in events {
         let maybe = match e {
             egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
-            // A focused Browser sample row takes plain Up, Down, Enter and Space.
-            egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space, pressed: true, modifiers, .. }
+            // A focused Browser sample row takes plain Up, Down, Enter, Space and F (favorite).
+            egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space | egui::Key::F, pressed: true, modifiers, .. }
                 if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) =>
             {
                 None

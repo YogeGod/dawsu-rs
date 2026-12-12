@@ -55,6 +55,7 @@ pub mod media_pool;
 pub mod browser_query;
 pub mod media_facets;
 pub mod media_pool_query;
+pub mod media_pool_wave;
 pub mod media_preview;
 pub mod midi_import;
 pub mod midi_record;

@@ -191,7 +191,8 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         if let Some(tab) = next_tab
             && tab != active_tab
         {
-            if active_tab == RightZoneTab::Media {
+            // The browser window keeps its preview when the tab changes.
+            if active_tab == RightZoneTab::Media && !browser.window_open {
                 app.cancel_media_preview();
                 browser.row_focused = false;
             }

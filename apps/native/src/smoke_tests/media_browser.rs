@@ -93,19 +93,23 @@ fn media_tab_wildcard_search_filters_sorting_and_cache_isolation() {
     assert!(harness.query_by_label("snare_room.flac").is_some());
     assert!(harness.query_by_label("kick_punch_01.wav").is_none());
 
-    // Toggle collapsible Filters drawer open and activate `Kick` chip + Reset.
+    // The file-property drawer opens; the drum role is a filter of its own (the Role grid), and
+    // "Clear all" removes it.
     harness.get_by_label("Filters").click();
     harness.run_steps(2);
     assert!(harness.state().browser.filters_open);
     harness.state_mut().browser.query.search.clear();
     harness.run_steps(2);
-    harness.get_by_label("Kick").click();
+    harness.get_by_label("Role filter").click();
+    harness.run_steps(2);
+    harness.get_by_label("Kick (1)").click();
     harness.run_steps(2);
     assert!(harness.query_by_label("kick_punch_01.wav").is_some());
     assert!(harness.query_by_label("snare_tight_04.wav").is_none());
 
-    harness.get_by_label("Reset").click();
+    harness.get_by_label("Clear all").click();
     harness.run_steps(2);
+    assert_eq!(harness.state().browser.filters.active_count(), 0);
     assert_eq!(harness.state().browser.query.active_filter_count(), 0);
     assert!(harness.query_by_label("snare_tight_04.wav").is_some());
 
@@ -331,10 +335,11 @@ fn hiding_browser_cancels_preview_and_keysounds_space_yields_to_focused_row() {
     assert!(!harness.state().browser.row_focused);
 }
 
-/// P2-02 S4: the table reads `Name | Folder | Length`; Folder shows the top folder (`—` at the
-/// library root) and sorts by it. The Rate column is gone; the Rate filter is unchanged.
+/// P2-02 S4, now the sample browser: the table reads `Name | Pack | Role | Length`; a sample's pack
+/// is its top folder (the place's own folder for files at its root, here `library`) and the list
+/// sorts by the pack's name. The Rate column is gone; the Rate filter is unchanged.
 #[test]
-fn media_table_shows_and_sorts_by_top_folder() {
+fn media_table_shows_and_sorts_by_pack() {
     let scratch = Scratch::new("smoke-media-folder");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let lib = scratch.path("library");
@@ -355,14 +360,14 @@ fn media_table_shows_and_sorts_by_top_folder() {
     step_until(&mut harness, Duration::from_secs(5), |_| lib_cache.is_file());
     harness.run_steps(3);
 
-    assert!(harness.query_by_label("Folder").is_some(), "Folder column header");
+    assert!(harness.query_by_label("Pack").is_some(), "Pack column header");
     assert!(harness.query_by_label("Rate").is_none(), "the Rate column is gone");
 
-    harness.get_by_label("Folder").click();
+    harness.get_by_label("Pack").click();
     harness.run_steps(2);
     assert_eq!(harness.state().browser.query.sort_column, SortColumn::Folder);
     let y = |name: &str| harness.get_by_label(name).rect().top();
-    // Root files (no folder) first, then Alpha Pack, then Zeta Pack, whatever the file names.
-    assert!(y("m_root.wav") < y("z_clap.wav"), "root before Alpha Pack");
-    assert!(y("z_clap.wav") < y("a_kick.wav"), "Alpha Pack before Zeta Pack");
+    // Alpha Pack, then library (the root's own files), then Zeta Pack, whatever the file names.
+    assert!(y("z_clap.wav") < y("m_root.wav"), "Alpha Pack before library");
+    assert!(y("m_root.wav") < y("a_kick.wav"), "library before Zeta Pack");
 }
