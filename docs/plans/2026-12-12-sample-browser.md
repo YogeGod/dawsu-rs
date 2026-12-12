@@ -125,17 +125,40 @@ loses its tag (stated limit). **Owner question 3.**
 Keys: `F` toggles favorite on the selected rows; the row's star does the same; right-click a row →
 "Add tag ▸".
 
-### 3.5 Waveform thumbnails
+### 3.5 Waveforms (Cubase-style) and thumbnails
 
-New `dawsu-media-pool::thumbs::ThumbCache`:
+**Owner direction 2026-12-12:** today's 40-bar outline "does not tell you enough about the
+transient" and makes the attack look late. Replace it, in the rows and in the preview strip, with a
+Cubase-style waveform: true **min/max per pixel column** (asymmetric, not mirrored abs peaks), a
+light peak outline, and a stronger **RMS core** inside it. No minimum bar height, no bar gaps, so
+silence before the attack shows as a flat line and the attack sits where it really is.
+
+![Waveforms: today's bars vs Cubase-style peak + RMS](img/sample-browser-waveforms.png)
+
+Data:
+- `WaveColumns { min: Vec<i8>, max: Vec<i8>, rms: Vec<u8> }` from decoded samples (all channels
+  folded per frame), built by one pure function in `dawsu-media-pool::thumbs` (`wave_columns(samples,
+  channels, n)`), tested on a synthetic click: the column of the click is the first non-zero one.
+- **Row thumbnails:** 256 columns stored per file (768 bytes; 8,000 files about 6 MB of cache).
+  Drawn by folding the 256 columns down to the row's pixel width (min of mins, max of maxes,
+  RMS by root mean square), so a 120 px thumbnail is still exact per pixel.
+- **Preview strip:** the preview decode (already a background worker,
+  `media_preview.rs:353`) also returns 2,048 columns; the strip folds them to its pixel width
+  every frame (2,048 values, cheap). The old 40-bar `SampleOutline.peaks` stays for its other
+  callers.
+- Painted as two `egui::Mesh` strips (peak band, RMS band) plus two outline polylines per
+  waveform: about 1,000 vertices for a row, 4,000 for the strip; no textures. A paint test checks
+  that 20 visible rows stay under 2 ms of build time in release.
+
+Thumbnail worker — new `dawsu-media-pool::thumbs::ThumbCache`:
 - `request(root, entry)` for visible rows only; one worker thread, a bounded queue (latest 256
   requests, newest first, older ones dropped), cancel flag per root.
-- Decodes with `dawsu_audio::decode_prefix_with_cancel` (first 2 s at most), 48 peaks as `u8`.
+- Decodes with `dawsu_audio::decode_prefix_with_cancel` (first 4 s at most; a longer file's
+  thumbnail shows its first 4 s and says so in the tooltip).
 - Cache file per root `thumbs-<hash>.bin` beside the index cache, versioned, key = `rel_path` +
   size + mtime; written with `safe_write` after a batch. The index cache format does not change.
-- `get(root, rel_path) -> Option<Arc<[u8]>>` never blocks; rows draw a flat line until ready and
-  call `request_repaint_after(150 ms)` while the queue is not empty.
-- Painted as rects (no GPU textures), so no texture cache to cap.
+- `get(root, rel_path) -> Option<Arc<WaveColumns>>` never blocks; rows draw a flat line until ready
+  and call `request_repaint_after(150 ms)` while the queue is not empty.
 
 ### 3.6 Keyboard
 
@@ -204,7 +227,7 @@ flowchart LR
 | 0 | Split `browser.rs`: move the query-cache build and selection handling into `browser_state.rs`; no behavior change | All existing browser and media smoke tests pass; `browser.rs` ≤ 600 non-test lines | `cargo nextest run -p dawsu-native media` + architecture test |
 | 1 | Spike: drag from a second viewport onto the main window | Written result in this plan (works / does not) | Manual, built exe, copied map |
 | 2 | `dawsu-media-pool`: `SortColumn::Date`, folder scope, `tree::folder_tree(entries)` | Unit tests: date sort both ways; scope with and without subfolders; tree from `a/b/x.wav`, `a/y.wav`, `z.wav`, `\` paths, non-ASCII names | `cargo nextest run -p dawsu-media-pool` |
-| 3 | `dawsu-media-pool::thumbs` | Tests: peaks for a synthetic WAV; cache hit after reload; stale on size/mtime change; queue bound drops old requests; 0-frame WAV gives flat peaks; worker panic does not wedge (drop guard) | same |
+| 3 | `dawsu-media-pool::thumbs` (+ `wave_columns`, preview strip columns) | Tests: the click column is the first non-zero one; min/max keep sign; fold to pixel width is exact; columns for a synthetic WAV; cache hit after reload; stale on size/mtime change; queue bound drops old requests; 0-frame WAV gives flat peaks; worker panic does not wedge (drop guard) | same |
 | 4 | `dawsu-application::media_facets`: pack match, role normalizer, slot | Tests: a folder with midorijeon Anime file names gets its credits; 50 % match does not; every built-in preset role maps to a bucket; `Kick.wav` in Practice 1 gets slot `normal-hitnormal` from the preset; `soft-hitclap2.wav` slot from its name | `cargo nextest run -p dawsu-application media_facets` |
 | 5 | `BrowserQuery`: AND/OR, Pack sort, counts | Tests for each group alone, two groups, empty group = no filter, counts ignore their own group | same |
 | 6 | `sample_tags` store | Tests: round trip; unknown format refused without losing the old file; key survives root path case on Windows; save uses `safe_write` | same |
