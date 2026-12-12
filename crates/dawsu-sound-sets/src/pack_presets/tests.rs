@@ -80,6 +80,11 @@ fn a_preset_with_a_bad_slot_duplicate_slot_or_escaping_file_is_refused() {
         (r#"{"file":"../Kick.wav","role":"Kick","slot":"drum-hitnormal"}"#, "plain name"),
         (r#"{"file":"/Kick.wav","role":"Kick","slot":"drum-hitnormal"}"#, "plain name"),
         (r#"{"file":"","role":"Kick","slot":"drum-hitnormal"}"#, "plain name"),
+        (r#"{"file":"Drums\\Kick.wav","role":"Kick","slot":"drum-hitnormal"}"#, "plain name"),
+        (r#"{"file":"C:Kick.wav","role":"Kick","slot":"drum-hitnormal"}"#, "plain name"),
+        (r#"{"file":"Drums/Rock/Kick.wav","role":"Kick","slot":"drum-hitnormal"}"#, "at most one folder"),
+        (r#"{"file":"Kick.wav","role":"Kick","slot":"drum-hitnormal","midi_note":128}"#, "MIDI note of 0-127"),
+        (r#"{"file":"Slide.wav","role":"Slide","slot":"soft-sliderslide","midi_note":40}"#, "slider sound, so it gets no MIDI note"),
         (r#"{"file":"Kick.wav","role":" ","slot":"drum-hitnormal"}"#, "needs a role"),
     ] {
         let error = read_pack_preset(&preset(samples)).unwrap_err();
@@ -137,6 +142,18 @@ fn find_files_matches_names_in_any_case_other_extensions_and_one_subfolder() {
     let files = unseen.find_files(&dir);
     assert_eq!(files.found, vec![("drum-hitnormal".to_string(), dir.join("Drum-HitNormal.ogg"))], "no file name: the slot's own name");
     assert_eq!(files.missing, vec!["soft-hitfinish.wav".to_string()]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn find_files_takes_the_extension_from_the_file_name_not_a_dotted_folder() {
+    let dir = scratch("dotted");
+    fs::create_dir_all(dir.join("v1.2")).unwrap();
+    fs::write(dir.join("v1.2").join("kick.ogg"), b"x").unwrap();
+    let p = read_pack_preset(&preset(r#"{"file":"v1.2/Kick","role":"Kick","slot":"drum-hitnormal"}"#)).unwrap();
+    let files = p.find_files(&dir);
+    assert_eq!(files.found, vec![("drum-hitnormal".to_string(), dir.join("v1.2").join("kick.ogg"))]);
+    assert!(files.missing.is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
 
