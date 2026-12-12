@@ -57,7 +57,9 @@ fn the_title_is_set_on_the_first_root_pass_and_only_once() {
     let ctx = context_with_helper(scratch.path("test-helper"), false);
     let first = run(&ctx, root_input());
     let commands = &first.viewport_output[&ViewportId::ROOT].commands;
-    assert!(commands.contains(&ViewportCommand::Title(TITLE.into())), "first ROOT pass sets the title: {commands:?}");
+    // Only the developer's test builds say "dawsu! TEST"; a public beta keeps the app's title.
+    let titled = commands.contains(&ViewportCommand::Title(TITLE.into()));
+    assert_eq!(titled, cfg!(feature = "test-helper"), "first ROOT pass sets the title in test builds only: {commands:?}");
     let second = run(&ctx, root_input());
     assert!(!second.viewport_output[&ViewportId::ROOT].commands.iter().any(|c| matches!(c, ViewportCommand::Title(_))));
     ctx.on_exit();

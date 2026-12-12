@@ -4,15 +4,21 @@
 //! Within one build, changes stay. The helper folder (`dawsu-rs\test-helper`) stays in the real
 //! data folder, where the `dawsu-helper` CLI reads it; this module never touches it.
 
+#[cfg(feature = "test-helper")]
 use dawsu_foundation::safe_write;
+#[cfg(feature = "test-helper")]
 use std::fs;
+#[cfg(feature = "test-helper")]
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+#[cfg(feature = "test-helper")]
 /// The test builds' folder, next to the real data folder.
 pub(crate) const TEST_FOLDER: &str = "dawsu-rs-test";
+#[cfg(feature = "test-helper")]
 const PROFILE: &str = "profile";
+#[cfg(feature = "test-helper")]
 /// The build id of the last test build that started (`<test folder>\build.txt`).
 const BUILD_FILE: &str = "build.txt";
 
@@ -20,6 +26,7 @@ const BUILD_FILE: &str = "build.txt";
 /// so `eprintln!` shows nowhere. Empty until [`start`] runs; `None` inside when all went well.
 static RESET_ERROR: OnceLock<Option<String>> = OnceLock::new();
 
+#[cfg(feature = "test-helper")]
 /// What [`prepare`] did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Prepared {
@@ -30,6 +37,7 @@ pub(crate) struct Prepared {
     pub(crate) error: Option<String>,
 }
 
+#[cfg(feature = "test-helper")]
 /// Points dawsu!'s data folder at the test profile. Called first in `run_app`, before anything
 /// reads the data folder: a few milliseconds of file work on one folder.
 pub(crate) fn start() {
@@ -48,6 +56,7 @@ pub(crate) fn start() {
     }
 }
 
+#[cfg(feature = "test-helper")]
 /// Makes sure `<test_root>\profile` exists and is empty the first time `build` starts.
 /// The build id is written only after the reset worked, so a failed reset tries again at the
 /// next start. A failed reset is logged, and the app goes on with the profile as it is.
@@ -71,6 +80,7 @@ pub(crate) fn prepare(test_root: &Path, build: &str) -> Prepared {
     }
 }
 
+#[cfg(feature = "test-helper")]
 /// Deletes and recreates the test profile. Refuses any folder that is not a test profile.
 pub(crate) fn reset(profile: &Path) -> Result<(), String> {
     if !is_test_profile(profile) {
@@ -84,6 +94,7 @@ pub(crate) fn reset(profile: &Path) -> Result<(), String> {
     fs::create_dir_all(profile).map_err(|err| format!("{}: {err}", profile.display()))
 }
 
+#[cfg(feature = "test-helper")]
 /// True only for an absolute path that ends in `dawsu-rs-test\profile` (whole folder names).
 pub(crate) fn is_test_profile(path: &Path) -> bool {
     path.is_absolute() && path.ends_with(Path::new(TEST_FOLDER).join(PROFILE))
@@ -112,7 +123,7 @@ fn status_text(build: &str, error: Option<&str>) -> String {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "test-helper"))]
 mod tests {
     use super::*;
     use dawsu_test_support::Scratch;

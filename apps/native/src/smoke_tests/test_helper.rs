@@ -28,8 +28,23 @@ pub(crate) fn build_helper_harness(scratch: &Scratch, size: egui::Vec2) -> (Harn
 
 /// [`build_helper_harness`] at a display scale (`pixels_per_point`), as on a 125 % or 150 % screen.
 pub(crate) fn build_helper_harness_at(scratch: &Scratch, size: egui::Vec2, pixels_per_point: f32) -> (Harness<'static, Native>, PathBuf) {
+    build_helper_harness_with(scratch, size, pixels_per_point, helper::ALL_ON)
+}
+
+/// [`build_helper_harness_at`] with the helper's saved settings `prefs` (a first start: all off).
+pub(crate) fn build_helper_harness_with(
+    scratch: &Scratch,
+    size: egui::Vec2,
+    pixels_per_point: f32,
+    prefs: dawsu_application::HelperPreferences,
+) -> (Harness<'static, Native>, PathBuf) {
     let data = scratch.path("data");
-    let app = Application::headless_with_projects(data.clone());
+    // Persistent in the scratch folder, so a test can start the app again and read the answer.
+    let mut app = Application::headless_persistent(data.clone());
+    if app.preferences().helper != prefs && !data.join("preferences.json").exists() {
+        app.update_preferences(|p| p.helper = prefs);
+    }
+    let prefs = app.preferences().helper;
     let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
     let root = data.join("test-helper");
     let harness = Harness::builder()
@@ -40,7 +55,7 @@ pub(crate) fn build_helper_harness_at(scratch: &Scratch, size: egui::Vec2, pixel
         .with_context_setup(move |ctx| {
             theme::apply(ctx);
             ctx.options_mut(|o| o.quit_shortcuts.clear());
-            helper::install(ctx, &data);
+            helper::install(ctx, &data, prefs);
         })
         .build_ui_state(|ui, native: &mut Native| native.draw_ui(ui), state);
     (harness, root)

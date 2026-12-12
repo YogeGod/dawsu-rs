@@ -113,11 +113,11 @@ fn build_res(ico_bytes: &[u8]) -> Vec<u8> {
     res
 }
 
-/// GUI Test Helper builds (`--features test-helper`) only: embeds `DAWSU_BUILD_COMMIT`
+/// Helper builds (`--features beta-helper`, which `test-helper` turns on) only: embeds `DAWSU_BUILD_COMMIT`
 /// (`<sha>` or `<sha>-dirty`, set by `tools/make-test-build.ps1`) as the build id, or `unknown`.
 /// Not read from `.git/HEAD`: in a worktree `.git` is a file, and HEAD does not move on a commit.
 fn embed_test_build_commit() {
-    if env::var_os("CARGO_FEATURE_TEST_HELPER").is_none() {
+    if env::var_os("CARGO_FEATURE_BETA_HELPER").is_none() {
         return;
     }
     println!("cargo:rerun-if-env-changed=DAWSU_BUILD_COMMIT");

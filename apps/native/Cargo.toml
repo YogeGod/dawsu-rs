@@ -13,9 +13,13 @@ default = ["bundle-osu-defaults", "stem-separation"]
 bundle-osu-defaults = ["dawsu-application/bundle-osu-defaults"]
 stem-separation = ["dawsu-application/stem-separation"]
 inspection = ["eframe/inspection"]
-# GUI Test Helper (mascot, chat, bug recorder) for test builds only: never in `default`, and no
-# release path may name it (crates/dawsu-application/tests/architecture.rs).
-test-helper = ["dep:dawsu-test-helper"]
+# Bug & idea helper for public beta builds (mascot, Report a bug, Share an idea; developer tools
+# behind a setting). Never in `default`.
+beta-helper = ["dep:dawsu-test-helper"]
+# GUI Test Helper for the owner's test builds: the beta helper plus the reset test profile and the
+# `dawsu! TEST` title. Never in `default`, and no release path may name it
+# (crates/dawsu-application/tests/architecture.rs).
+test-helper = ["beta-helper", "dep:dawsu-test-helper"]
 
 [dependencies]
 dawsu-application = { path = "../../crates/dawsu-application", default-features = false }

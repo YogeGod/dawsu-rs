@@ -1,5 +1,6 @@
-//! GUI Test Helper (plan `2026-12-11-gui-test-helper`): test builds only, behind the
-//! `test-helper` feature. The channel, protocol and CLI live in `dawsu-test-helper`; this
+//! GUI Test Helper (plan `2026-12-11-gui-test-helper`), behind the `beta-helper` feature (public
+//! beta builds) and `test-helper` (the developer's test builds; plan `2026-12-12-public-beta-helper`).
+//! `Preferences.helper` switches it on and off: off draws nothing and runs no worker thread. The channel, protocol and CLI live in `dawsu-test-helper`; this
 //! module holds the in-app parts: the `HelperPlugin` (window title, worker lifetime, input and
 //! output hooks), the mascot and chat panel, the worker thread, and the pointer tools ("Point at
 //! it", the box tool, Claude's highlights), "Record a bug" (S4), the "What to test" tab (S5) and
@@ -34,12 +35,15 @@ pub(crate) mod profile;
 mod quips;
 mod recorder;
 mod recorder_ui;
+pub(crate) mod settings;
 mod state;
 mod tokens;
 mod tools;
 mod voice;
+mod welcome;
 mod worker;
 
+use dawsu_application::HelperPreferences;
 use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -53,9 +57,14 @@ pub(crate) fn build_id() -> &'static str {
     env!("DAWSU_BUILD_COMMIT")
 }
 
-/// Adds the helper to the app. Its folder is `<data_root>\test-helper`.
-pub(crate) fn install(ctx: &egui::Context, data_root: &Path) {
-    ctx.add_plugin(HelperPlugin::new(data_root.join("test-helper")));
+/// Adds the helper to the app with the saved settings. Its folder is `<data_root>\test-helper`.
+pub(crate) fn install(ctx: &egui::Context, data_root: &Path, prefs: HelperPreferences) {
+    ctx.add_plugin(HelperPlugin::with_prefs(data_root.join("test-helper"), prefs));
+}
+
+/// The worker (Claude chat, checklist, ideas, bug recordings) runs only with the developer tools on.
+fn wants_worker(prefs: HelperPreferences) -> bool {
+    prefs.enabled && prefs.developer
 }
 
 /// Draws the mascot and panel at the end of the app's ROOT pass. Does nothing without the plugin.
@@ -70,9 +79,9 @@ pub(crate) fn end_frame(ctx: &egui::Context) {
     lock(&shared).show(ctx);
 }
 
-/// Takes the app's state for a bug when a recording just started (`state.json`). Called from
-/// `Native::finish_frame` before [`end_frame`]; does nothing otherwise.
-pub(crate) fn publish_state(ctx: &egui::Context, native: &crate::Native) {
+/// Applies the settings (and a first-start answer) and takes the app's state for a bug when a
+/// recording just started (`state.json`). Called from `Native::finish_frame` before [`end_frame`].
+pub(crate) fn publish_state(ctx: &egui::Context, native: &mut crate::Native) {
     if !is_root(ctx) {
         return;
     }
@@ -81,6 +90,17 @@ pub(crate) fn publish_state(ctx: &egui::Context, native: &crate::Native) {
     };
     let shared = Arc::clone(&plugin.lock().shared);
     let mut helper = lock(&shared);
+    if let Some(yes) = helper.answer.take() {
+        native.app.update_preferences(|p| {
+            p.helper.asked = true;
+            p.helper.enabled = yes;
+            // The developer's test builds come with the developer tools.
+            p.helper.developer |= yes && cfg!(feature = "test-helper");
+        });
+        native.app.save_preferences();
+        helper.panel.open |= yes;
+    }
+    helper.sync(ctx, native.app.preferences().helper);
     if let Some(line) = helper.panel.voice_due.take() {
         line.play(native);
     }
@@ -98,10 +118,53 @@ pub(crate) struct Helper {
     /// The owner's last "Point at it" pick (for `state.json`).
     last_pick: Option<dawsu_test_helper::protocol::Element>,
     worker: Option<worker::WorkerHandle>,
+    /// The helper folder (`<data_root>\test-helper`), for the worker.
+    root: PathBuf,
+    /// `Preferences.helper` as last applied.
+    pub(crate) prefs: HelperPreferences,
+    /// The first-start answer, written to the preferences by the next `publish_state`.
+    answer: Option<bool>,
 }
 
 impl Helper {
+    /// Applies `prefs`: starts the worker when the developer tools are on, stops it otherwise,
+    /// and puts everything away when the helper is turned off.
+    fn sync(&mut self, ctx: &egui::Context, prefs: HelperPreferences) {
+        if prefs.enabled != self.prefs.enabled && !prefs.enabled {
+            self.tools.pick_armed = false;
+            self.recorder.cancel(&mut self.tools.boxes);
+            self.panel.open = false;
+            self.panel.hush();
+        }
+        self.prefs = prefs;
+        if wants_worker(prefs) {
+            if self.worker.is_none() {
+                let worker = worker::spawn(self.root.clone(), ctx.clone());
+                // The first pass sends the tokens to a worker started in `setup`; this one starts later.
+                if let Ok(json) = tokens::json(ctx) {
+                    worker.send(worker::ToWorker::Tokens(json));
+                }
+                self.worker = Some(worker);
+            }
+        } else if let Some(mut worker) = self.worker.take() {
+            // Joined off the egui thread: the worker may be inside a file write.
+            std::thread::spawn(move || worker.stop());
+        }
+    }
+
     fn show(&mut self, ctx: &egui::Context) {
+        if !self.prefs.asked {
+            if self.answer.is_none()
+                && let Some(yes) = welcome::show(ctx)
+            {
+                self.answer = Some(yes);
+                ctx.request_repaint();
+            }
+            return;
+        }
+        if !self.prefs.enabled {
+            return;
+        }
         if let Some(worker) = self.worker.as_ref() {
             for news in worker.drain() {
                 self.take_news(news);
@@ -238,7 +301,6 @@ fn lock(shared: &Mutex<Helper>) -> MutexGuard<'_, Helper> {
 
 /// The GUI Test Helper as an egui plugin: sets the title, owns the worker's lifetime.
 pub(crate) struct HelperPlugin {
-    root: PathBuf,
     shared: Arc<Mutex<Helper>>,
     title_sent: bool,
     /// The viewport of each pass between `input_hook` and `output_hook` (immediate viewports nest).
@@ -246,10 +308,18 @@ pub(crate) struct HelperPlugin {
 }
 
 impl HelperPlugin {
-    pub(crate) fn new(root: PathBuf) -> HelperPlugin {
-        let helper =
-            Helper { panel: panel::Panel::default(), tools: tools::Tools::default(), recorder: recorder::Recorder::default(), last_pick: None, worker: None };
-        HelperPlugin { root, shared: Arc::new(Mutex::new(helper)), title_sent: false, passes: Vec::new() }
+    pub(crate) fn with_prefs(root: PathBuf, prefs: HelperPreferences) -> HelperPlugin {
+        let helper = Helper {
+            panel: panel::Panel::default(),
+            tools: tools::Tools::default(),
+            recorder: recorder::Recorder::default(),
+            last_pick: None,
+            worker: None,
+            root,
+            prefs,
+            answer: None,
+        };
+        HelperPlugin { shared: Arc::new(Mutex::new(helper)), title_sent: false, passes: Vec::new() }
     }
 }
 
@@ -264,8 +334,8 @@ impl egui::Plugin for HelperPlugin {
 
     fn setup(&mut self, ctx: &egui::Context) {
         let mut helper = lock(&self.shared);
-        if helper.worker.is_none() {
-            helper.worker = Some(worker::spawn(self.root.clone(), ctx.clone()));
+        if wants_worker(helper.prefs) && helper.worker.is_none() {
+            helper.worker = Some(worker::spawn(helper.root.clone(), ctx.clone()));
         }
     }
 
@@ -282,7 +352,9 @@ impl egui::Plugin for HelperPlugin {
         // Sent on the first pass: commands queued in `setup` before it are not guaranteed.
         if !self.title_sent {
             self.title_sent = true;
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(TITLE.into()));
+            if cfg!(feature = "test-helper") {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(TITLE.into()));
+            }
             // Mockup tokens (S7): here, not in `setup`, so `pixels_per_point` is the window's. The
             // worker writes the file (fsync and retries stay off the egui thread).
             if let Ok(json) = tokens::json(ui.ctx())
@@ -304,6 +376,9 @@ impl egui::Plugin for HelperPlugin {
         let nothing_focused = ctx.memory(|m| m.focused().is_none());
         let mut helper = lock(&self.shared);
         let helper = &mut *helper;
+        if !helper.prefs.enabled {
+            return;
+        }
         helper.recorder.input(input, &helper.tools.boxes, nothing_focused);
         helper.tools.input(ctx, input, over_helper);
     }
@@ -314,6 +389,9 @@ impl egui::Plugin for HelperPlugin {
             return;
         }
         let mut helper = lock(&self.shared);
+        if !helper.prefs.enabled {
+            return;
+        }
         if let Some(text) = helper.tools.output(ctx, output) {
             helper.panel.note(text);
         }
@@ -356,7 +434,20 @@ pub(crate) use recorder_ui::RecAction;
 pub(crate) use worker::{Author, NOT_READING, OTHER_WINDOW, saved_history};
 
 #[cfg(test)]
+pub(crate) use settings::{DEVELOPER_LABEL, MENU_OPEN, MENU_TOGGLE, SHOW_LABEL};
+#[cfg(test)]
+pub(crate) use welcome::{WELCOME_LATER, WELCOME_NO, WELCOME_TITLE, WELCOME_YES};
+
+/// Everything on: the helper as the developer's tests use it.
+#[cfg(test)]
+pub(crate) const ALL_ON: HelperPreferences = HelperPreferences { asked: true, enabled: true, developer: true, intro_seen: true };
+
+#[cfg(test)]
 impl HelperPlugin {
+    pub(crate) fn new(root: PathBuf) -> HelperPlugin {
+        HelperPlugin::with_prefs(root, ALL_ON)
+    }
+
     /// The helper's state, for tests (never hold it across a pass).
     pub(crate) fn helper(&self) -> MutexGuard<'_, Helper> {
         lock(&self.shared)
@@ -368,6 +459,11 @@ impl Helper {
     /// The worker's "still running" flag (false once it ended).
     pub(crate) fn worker_alive(&self) -> Arc<std::sync::atomic::AtomicBool> {
         self.worker.as_ref().expect("worker started in setup").alive_flag()
+    }
+
+    /// Whether a worker thread is started.
+    pub(crate) fn has_worker(&self) -> bool {
+        self.worker.is_some()
     }
 
     /// Does a "Record a bug" action as its button would.

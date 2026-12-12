@@ -2,8 +2,8 @@
 //! `DAWSU_HELPER_SHOTS=<folder> cargo nextest run -p dawsu-native --features test-helper
 //! --run-ignored only -E "test(helper_shots)"`. Uses a scratch data folder, never the real one.
 
-use super::test_helper::{build_helper_harness, open_panel, with_helper};
 use super::DEFAULT_SIZE;
+use super::test_helper::{build_helper_harness, open_panel, with_helper};
 use crate::mockups::harness::render_png;
 use dawsu_test_support::Scratch;
 use std::path::PathBuf;

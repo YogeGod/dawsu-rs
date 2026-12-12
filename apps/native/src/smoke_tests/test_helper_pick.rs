@@ -39,7 +39,7 @@ fn probe_harness(scratch: &Scratch) -> (Harness<'static, Probe>, PathBuf) {
         .allow_missing_glyphs()
         .with_context_setup(move |ctx| {
             theme::apply(ctx);
-            helper::install(ctx, &data);
+            helper::install(ctx, &data, helper::ALL_ON);
         })
         .build_ui_state(
             |ui, probe: &mut Probe| {

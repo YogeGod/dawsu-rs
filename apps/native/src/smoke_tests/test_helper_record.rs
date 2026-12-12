@@ -209,7 +209,8 @@ fn helper_record_keeps_the_recording_after_a_failed_save_so_save_can_be_pressed_
 fn helper_record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
     let scratch = Scratch::new("helper-record-large");
     let data = scratch.path("data");
-    let app = Application::headless_with_projects(data.clone());
+    let mut app = Application::headless_with_projects(data.clone());
+    app.update_preferences(|p| p.helper = helper::ALL_ON);
     let state = Native::new(app, Arc::new(updater::StagedUpdate::default()), 1.0);
     let mut h = Harness::builder()
         .with_size(DEFAULT_SIZE) // 1600x900 points = 2000x1125 pixels at 125 %
@@ -219,7 +220,7 @@ fn helper_record_is_refused_in_a_window_larger_than_1920x1080_pixels() {
         .with_context_setup(move |ctx| {
             theme::apply(ctx);
             ctx.options_mut(|o| o.quit_shortcuts.clear());
-            helper::install(ctx, &data);
+            helper::install(ctx, &data, helper::ALL_ON);
         })
         .build_ui_state(|ui, native: &mut Native| native.draw_ui(ui), state);
     let log = install_fake(&h, true);
@@ -255,7 +256,7 @@ fn keys_harness(scratch: &Scratch) -> (Harness<'static, Keys>, PathBuf) {
         .allow_missing_glyphs()
         .with_context_setup(move |ctx| {
             theme::apply(ctx);
-            helper::install(ctx, &data);
+            helper::install(ctx, &data, helper::ALL_ON);
         })
         .build_ui_state(
             |ui, keys: &mut Keys| {

@@ -2,7 +2,7 @@
 //! live `theme::Palette` token editor with `theme.ron` save/reload.
 
 // GUI Test Helper (test builds only); mounted here so lib.rs stays unchanged (plan 3.2).
-#[cfg(feature = "test-helper")]
+#[cfg(feature = "beta-helper")]
 #[path = "test_helper/mod.rs"]
 pub(crate) mod test_helper;
 
@@ -20,8 +20,8 @@ pub struct DebugDrawer {
 /// Startup hook with the creation context: binds the main window and, in test builds, adds the
 /// GUI Test Helper plugin (plan 3.2; mounted here so lib.rs stays unchanged).
 pub(crate) fn bind_main_window_hwnd(cc: &eframe::CreationContext<'_>, app: &mut dawsu_application::Application) {
-    #[cfg(feature = "test-helper")]
-    test_helper::install(&cc.egui_ctx, &test_helper::profile::helper_data_root(app.data_root()));
+    #[cfg(feature = "beta-helper")]
+    test_helper::install(&cc.egui_ctx, &test_helper::profile::helper_data_root(app.data_root()), app.preferences().helper);
     bind_hwnd(cc, app);
 }
 
@@ -108,9 +108,9 @@ impl crate::Native {
         if let Some(delay) = crate::repaint::repaint_policy(state) {
             ctx.request_repaint_after(delay);
         }
-        #[cfg(feature = "test-helper")]
+        #[cfg(feature = "beta-helper")]
         test_helper::publish_state(ctx, self);
-        #[cfg(feature = "test-helper")]
+        #[cfg(feature = "beta-helper")]
         test_helper::end_frame(ctx);
     }
 }
