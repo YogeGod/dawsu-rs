@@ -97,9 +97,11 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
     };
     let level = crate::fit::level(ui.ctx(), fit_id, fit_key, FIT_LEVELS, row_rect.width());
     let fit = RibbonFit::at(level);
-    // The last step moves the `Focus | Studio` switch from the pinned right into the `…` menu.
-    let toggle_pinned = fit.overflow < 5;
-    let right_w = if toggle_pinned { workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP) } else { RIGHT_GROUP_WIDTH };
+    // The `Focus | Studio` switch stays pinned at every step; the last step makes it shorter. One
+    // step before, the Compact toolbar button moves into the `…` menu.
+    let compact_pinned = fit.overflow < 5;
+    let right_w = workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP, fit.short_switch)
+        - if compact_pinned { 0.0 } else { COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP };
     let compact = pref_compact || fit.icons;
     let gap = if compact { 1.5 } else { 6.0 };
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
@@ -200,17 +202,17 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
             ui.set_clip_rect(right_rect);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                if toggle_pinned {
-                    if let Some(mode) = workspace_preset::workspace_toggle(ui, preset) {
-                        ctx.app.set_workspace_preset(mode);
+                if let Some(mode) = workspace_preset::workspace_toggle(ui, preset, fit.short_switch) {
+                    ctx.app.set_workspace_preset(mode);
+                }
+                ui.add_space(RIGHT_INNER_GAP);
+                // The toggle shows and flips the preference, not the narrow-window fit.
+                if compact_pinned {
+                    if compact_toggle_button(ui, pref_compact).clicked() {
+                        ctx.app.set_compact_toolbar(!pref_compact);
                     }
                     ui.add_space(RIGHT_INNER_GAP);
                 }
-                // The toggle shows and flips the preference, not the narrow-window fit.
-                if compact_toggle_button(ui, pref_compact).clicked() {
-                    ctx.app.set_compact_toolbar(!pref_compact);
-                }
-                ui.add_space(RIGHT_INNER_GAP);
                 if zone_switches_well(ui, ctx.app, ctx.mixer_active) {
                     ask.toggle_mixer = true;
                 }
@@ -232,19 +234,23 @@ fn ribbon_vis(ctx: &RibbonCtx<'_>, preset: dawsu_application::WorkspacePreset) -
 }
 
 /// The ribbon's narrow-window steps, `0` (as the preferences say) to the most collapsed.
-pub(crate) const FIT_LEVELS: usize = 8;
+pub(crate) const FIT_LEVELS: usize = 9;
 
 /// What one narrow-window step does: labels become icons with tooltips first, then the snap
-/// slider gets shorter, and last the least-used groups move to the `…` menu.
+/// slider gets shorter, then the least-used groups move to the `…` menu, and last the
+/// `Focus | Studio` switch gets shorter (one letter per half).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RibbonFit {
     pub icons: bool,
     pub narrow_snap: bool,
     /// `1`: the Playhead controls go to `…`; `2`: also Event Color and Object lines (with Playhead,
     /// Studio's extras); `3`: also Default hitsounding, Audition and Keysounds Ghosts / Typing;
-    /// `4`: also the Drum VST3 slot; `5`: also the `Focus | Studio` switch from the pinned right.
-    /// `Vol` never moves: it stays in the row at every width (owner decision).
+    /// `4`: also the Drum VST3 slot; `5`: also the Compact toolbar button from the pinned right (the
+    /// labels are icons already at that step). `Vol` and the `Focus | Studio` switch never move: they
+    /// stay in the row at every width (owner decision).
     pub overflow: u8,
+    /// The last step: the `Focus | Studio` switch shows `F | S` (full names in its tooltips).
+    pub short_switch: bool,
 }
 
 /// The groups the `…` menu holds at the current step.
@@ -257,7 +263,7 @@ pub(crate) struct Overflow {
     pub audition: bool,
     pub keysound_toggles: bool,
     pub drum_instrument: bool,
-    pub workspace_toggle: bool,
+    pub compact_toggle: bool,
 }
 
 impl Overflow {
@@ -268,7 +274,7 @@ impl Overflow {
 
 impl RibbonFit {
     pub(crate) fn at(level: usize) -> Self {
-        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(5) as u8 }
+        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(5) as u8, short_switch: level >= 8 }
     }
 
     /// The toolbar's visibility at this step and the groups moved to the `…` menu.
@@ -290,7 +296,7 @@ impl RibbonFit {
         if self.overflow >= 4 {
             (more.drum_instrument, shown.drum_instrument) = (vis.drum_instrument, false);
         }
-        more.workspace_toggle = self.overflow >= 5;
+        more.compact_toggle = self.overflow >= 5;
         (shown, more)
     }
 }
@@ -322,10 +328,11 @@ fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
         if more.keysound_toggles {
             ui.horizontal(|ui| keysounds_toggles_well(ui, ctx.app, ctx.roll, false));
         }
-        if more.workspace_toggle
-            && let Some(mode) = ui.horizontal(|ui| workspace_preset::workspace_toggle(ui, ctx.app.preferences().workspace_preset)).inner
-        {
-            ctx.app.set_workspace_preset(mode);
+        if more.compact_toggle {
+            let pref_compact = ctx.app.preferences().compact_toolbar;
+            if ui.add(egui::Button::selectable(pref_compact, "Compact toolbar")).on_hover_text("Show the toolbar as icons at every window width").clicked() {
+                ctx.app.set_compact_toolbar(!pref_compact);
+            }
         }
     });
     // The drum instrument list asked to open (PR #174) opens inside this menu; it opens first.

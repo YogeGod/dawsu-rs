@@ -107,7 +107,32 @@ fn assert_menu_comes_last(width: f32, what: &str, controls: &[(String, egui::Rec
     let select = in_ribbon("Select").expect("Select stays in the toolbar");
     assert!(select.width() <= 30.0, "{what} {width}: Select is an icon before the menu shows ({select:?})");
     let snap = in_ribbon("Snap divisor").expect("the snap slider stays in the toolbar");
-    assert!(snap.width() <= crate::snap::NARROW_SLIDER_WIDTH + 0.5, "{what} {width}: the snap slider is short before the menu shows ({snap:?})");
+    assert!((snap.width() - crate::snap::NARROW_SLIDER_WIDTH).abs() < 0.5, "{what} {width}: the snap slider is short before the menu shows ({snap:?})");
+}
+
+/// The owner's rule: the `Focus | Studio` switch stays in the toolbar row at every width (at the
+/// narrowest step it only gets shorter), never in the `…` menu. At 800 px on the Drums tab a click
+/// on Focus switches the preset and a click on Studio switches it back.
+#[test]
+fn workspace_switch_stays_in_the_row_at_800() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-switch-800");
+    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    for (click, want) in [("Focus", WorkspacePreset::Focus), ("Studio", WorkspacePreset::Studio)] {
+        for label in ["Focus", "Studio"] {
+            let rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+            assert!(
+                rect.left() >= 0.0 && rect.right() <= 800.0 && rect.center().y > HEADER_H && rect.center().y < HEADER_H + crate::ribbon::RIBBON_HEIGHT,
+                "800 Drums: {label:?} {rect:?} is in the toolbar row"
+            );
+        }
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, click).click();
+        harness.run_steps(10);
+        assert_eq!(harness.state().app.preferences().workspace_preset, want, "800 Drums: {click} switches the preset");
+    }
+    // The `…` menu holds no second switch.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
+    harness.run_steps(3);
+    assert_eq!(harness.query_all_by_label("Focus").count(), 1, "800 Drums: the … menu holds no Focus | Studio switch");
 }
 
 #[test]
@@ -296,7 +321,8 @@ fn every_hidden_group_is_in_the_menu() {
                     assert!(!had || kept || moved, "{at}: {group} left the row but is not in the … menu");
                     assert!(!(kept && moved), "{at}: {group} is in the row and in the … menu");
                 }
-                assert_eq!(more.workspace_toggle, fit.overflow >= 5, "{at}: the Focus | Studio switch moves to the … menu only at the last step");
+                assert_eq!(fit.short_switch, level + 1 == crate::ribbon::FIT_LEVELS, "{at}: the Focus | Studio switch gets shorter only at the last step");
+                assert_eq!(more.compact_toggle, fit.overflow >= 5, "{at}: the Compact toolbar button moves to the … menu at overflow step 5");
                 assert_eq!(shown.keysound_instrument, vis.keysound_instrument, "{at}: the Keysounds instrument stays in the row");
                 // Default hitsounding (Hitsounds/Drums) and Ghosts / Typing (Keysounds) leave the row only through the menu.
                 assert!(!more.default_mode || !vis.keysound_instrument, "{at}: Default hitsounding is not a Keysounds group");
@@ -343,18 +369,25 @@ fn compact_toolbar_button_flips_the_preference_at_1024() {
 }
 
 /// A window opened at a width and a window resized to it show the same toolbar, also across the
-/// 1680 and 1200 px label switches (Insert Vol / Vol, Event Color swatch, Default hitsounding).
+/// 1680 and 1200 px label switches (Insert Vol / Vol, Event Color swatch, Default hitsounding), the
+/// top bar's menu fold (1500) and down to 800, on the Hitsounds and Drums tabs.
 #[test]
 fn fresh_open_and_resize_give_the_same_toolbar() {
     for preset in [WorkspacePreset::Focus, WorkspacePreset::Studio] {
-        for width in [1650.0, 1600.0, 1190.0, 1150.0] {
-            let fresh_scratch = Scratch::new(&format!("kittest-toolbar-collapse-fresh-{preset:?}-{width}"));
-            let fresh = open_at(&fresh_scratch, egui::vec2(width, 900.0), preset, Tab::Hitsounds);
-            let resized_scratch = Scratch::new(&format!("kittest-toolbar-collapse-resized-{preset:?}-{width}"));
-            let mut resized = open_at(&resized_scratch, egui::vec2(2400.0, 900.0), preset, Tab::Hitsounds);
-            resized.set_size(egui::vec2(width, 900.0));
-            resized.run_steps(10);
-            assert_eq!(toolbar_controls(&resized), toolbar_controls(&fresh), "{preset:?} {width}: the resized window's toolbar differs from a fresh one");
+        for tab in [Tab::Hitsounds, Tab::Drums] {
+            for width in [1650.0, 1600.0, 1500.0, 1400.0, 1280.0, 1190.0, 1150.0, 1024.0, 900.0, 800.0] {
+                let fresh_scratch = Scratch::new(&format!("kittest-toolbar-collapse-fresh-{preset:?}-{tab:?}-{width}"));
+                let fresh = open_at(&fresh_scratch, egui::vec2(width, 900.0), preset, tab);
+                let resized_scratch = Scratch::new(&format!("kittest-toolbar-collapse-resized-{preset:?}-{tab:?}-{width}"));
+                let mut resized = open_at(&resized_scratch, egui::vec2(2400.0, 900.0), preset, tab);
+                resized.set_size(egui::vec2(width, 900.0));
+                resized.run_steps(10);
+                assert_eq!(
+                    toolbar_controls(&resized),
+                    toolbar_controls(&fresh),
+                    "{preset:?} {tab:?} {width}: the resized window's toolbar differs from a fresh one"
+                );
+            }
         }
     }
 }
@@ -371,8 +404,12 @@ fn labels_collapse_before_anything_moves_to_the_menu() {
         if fit.overflow > 0 {
             assert!(fit.icons && fit.narrow_snap, "level {level}: the menu comes only after icons and the short snap slider");
         }
-        assert!(fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap), "level {level}: each step only collapses more");
+        assert!(
+            fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap) && (fit.short_switch || !last.short_switch),
+            "level {level}: each step only collapses more"
+        );
         last = fit;
     }
     assert_eq!(last.overflow, 5, "the last level moves the most groups");
+    assert!(last.short_switch, "the last level makes the Focus | Studio switch shorter");
 }
