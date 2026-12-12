@@ -393,9 +393,10 @@ impl Composer {
         self.apply("Scale by volume", |hits| {
             for (id, volume, gains) in changes {
                 if default_mode {
-                    let target = volume.or_else(|| gains.first().map(|(_, g)| *g));
-                    if let Some(v) = target {
-                        hits.set_volume(id, v);
+                    // A moment scale sets the skin hits only; a lane scale sets each lane's hit.
+                    match volume {
+                        Some(v) => crate::default_mode::set_default_volume(hits, id, None, v),
+                        None => gains.iter().for_each(|(lane, g)| crate::default_mode::set_default_volume(hits, id, Some(lane), *g)),
                     }
                     continue;
                 }
@@ -447,7 +448,7 @@ impl Composer {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
                 if default_mode {
-                    hits.set_volume(*moment, *target);
+                    crate::default_mode::set_default_volume(hits, *moment, Some(lane), *target);
                 } else {
                     hits.set_hit_volume(*moment, lane, *target);
                     touched.insert(moment.0);
@@ -478,9 +479,18 @@ impl Composer {
         let moments: BTreeSet<_> =
             self.selected.items().iter().filter_map(|key| hits.moments().get(key.moment)?.has_hit(&key.lane).then_some(key.moment)).collect();
         let mut updates: Vec<(MomentId, SampleIdentity, i32)> = Vec::new();
+        let default_mode = self.default_hitsound_mode;
         for index in moments {
             let id = MomentId(index);
             let moment = hits.moment(id);
+            if default_mode && lanes.is_none() {
+                // A scale of all lanes is a moment edit: the skin hits only, a kept hit keeps its volume.
+                let before = crate::default_mode::default_moment_volume(hits, id);
+                if let Some(lane) = moment.hits().next().filter(|_| scale(before) != before) {
+                    updates.push((id, lane.clone(), scale(before)));
+                }
+                continue;
+            }
             for lane in moment.hits() {
                 if let Some(allowed) = lanes
                     && !allowed.contains(hits.lane_slot(lane).unwrap_or(lane))
@@ -497,12 +507,11 @@ impl Composer {
         if updates.is_empty() {
             return false;
         }
-        let default_mode = self.default_hitsound_mode;
         self.apply("Scale volume", |hits| {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
                 if default_mode {
-                    hits.set_volume(*moment, *target);
+                    crate::default_mode::set_default_volume(hits, *moment, lanes.map(|_| lane), *target);
                 } else {
                     hits.set_hit_volume(*moment, lane, *target);
                     touched.insert(moment.0);

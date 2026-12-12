@@ -10,7 +10,9 @@
 //!   moment never strips them; the rules below apply to the skin hits of the moment only.
 //!   Such a kept hit stays unchanged, its own volume and color too: placing, nudging, moving or
 //!   pasting a skin hit onto its moment never resets it to the moment volume (orchestrator
-//!   reading of the owner's "keep the other hit", 2026-12-11).
+//!   reading of the owner's "keep the other hit", 2026-12-11). A volume edit on the moment or on
+//!   its skin hits sets the skin hits only; a volume edit on the kept hit sets only that hit
+//!   (`set_default_volume`).
 //! - At most one `hitnormal` bank per moment: placing a different `hitnormal` smart-swaps the old
 //!   one (even when `protect_normals == true`, since a `hitnormal` stays on the moment).
 //! - At most one addition bank shared across `hitwhistle`, `hitfinish`, and `hitclap` on a moment:
@@ -19,7 +21,8 @@
 //!   `MixReason::NoHitnormal` cannot occur.
 //! - One uniform volume for the skin hits of a moment via `Hitsounds::set_volume(id,
 //!   target_volume)`, so the skin hits cannot cause `MixReason::VolumesDiffer`. A kept hit on
-//!   another lane keeps its own volume as a per-hit override.
+//!   another lane keeps its own volume as a per-hit override. A skin hit put back on a moment
+//!   whose only hits are kept ones takes that moment's volume (`insert_volume_for`), not its own.
 
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::{Hitsounds, LaneSource, MomentId};
@@ -77,6 +80,28 @@ fn set_skin_volume(hits: &mut Hitsounds, id: MomentId, vol: i32, kept: Vec<(Samp
     for (lane, volume) in kept {
         hits.set_hit_volume(id, &lane, volume);
     }
+}
+
+/// Sets a Default-mode volume edit on moment `id` (owner rule, 2026-12-11). `lane` is the hit the
+/// edit is on (`None`: the whole moment). An edit on a skin hit or on the moment sets the skin hits
+/// only, so a kept hit on another lane keeps its own volume; an edit on a kept hit sets only that
+/// hit. A moment without skin hits takes a moment edit on all its hits.
+pub fn set_default_volume(hits: &mut Hitsounds, id: MomentId, lane: Option<&SampleIdentity>, volume: i32) {
+    match lane {
+        Some(lane) if !is_default_skin_lane(hits, lane) => hits.set_hit_volume(id, lane, volume),
+        _ if !hits.moment(id).hits().any(|h| is_default_skin_lane(hits, h)) => hits.set_volume(id, volume),
+        _ => {
+            let kept = other_lane_volumes(hits, id);
+            set_skin_volume(hits, id, volume, kept);
+        }
+    }
+}
+
+/// The volume a Default-mode moment edit starts from: the skin hits' shared volume, or the
+/// moment's reference volume when it has no skin hits.
+pub fn default_moment_volume(hits: &Hitsounds, id: MomentId) -> i32 {
+    let m = hits.moment(id);
+    m.hits().find(|h| is_default_skin_lane(hits, h)).map_or_else(|| m.reference_volume(), |h| m.hit_volume(h))
 }
 
 /// Inserts `lane` on moment `id` under osu!stable Default Hitsounding smart-swap rules.
@@ -606,6 +631,78 @@ mod tests {
         c.selected.replace([crate::HitKey { moment: 0, lane: normal2.clone() }]);
         c.move_rows_in_view(&rows, -1);
         assert!(hit_at(&c, 1000.0, &skin).is_some(), "the hit moved up onto the skin row");
+    }
+
+    /// R-B3-HIDDEN-HITS-FOLLOWUP item 1: every Volume edit on the moment or its skin hits sets the
+    /// skin hits only; the kept index-2 hit (30, a color) stays as it is, and undo restores 60.
+    #[test]
+    fn default_mode_volume_edits_on_skin_hits_keep_the_kept_hit_volume() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let skin = canonical_default_lane(SampleSet::Normal, Hitsound::Normal);
+        let kept = hit_at(&c, 1000.0, &normal2).expect("fixture hit");
+        let skin_key = crate::HitKey { moment: 0, lane: skin.clone() };
+        let volumes = |c: &Composer| (c.hitsounds().moments()[0].hit_volume(&skin), hit_at(c, 1000.0, &normal2));
+        let edits: [(&str, fn(&mut Composer, &crate::HitKey, &SampleIdentity)); 9] = [
+            ("selected hits", |c, _, _| assert!(c.volume_for_selected_hits(85, false))),
+            ("all lanes", |c, _, _| assert!(c.volume_for_lanes(85, false, None))),
+            ("all lanes, relative", |c, _, _| assert!(c.volume_for_lanes(25, true, None))),
+            ("moment at", |c, _, _| assert!(c.set_moment_volume_at(1000.0, 85, None))),
+            ("paint stroke", |c, k, _| {
+                c.begin("Paint");
+                c.set_hit_values(&[(k.clone(), 85)]);
+                c.commit();
+            }),
+            ("ramp over both rows", |c, k, kept| {
+                c.begin("Ramp");
+                c.set_values(&[(k.clone(), 85), (crate::HitKey { moment: 0, lane: kept.clone() }, 85)]);
+                c.commit();
+            }),
+            ("scale selected hits", |c, _, _| assert!(c.scale_volume_for_selected_hits(150.0))),
+            ("scale all lanes", |c, _, _| assert!(c.scale_volume_for_lanes(150.0, None))),
+            ("scale by volume", |c, _, _| assert!(c.scale_by_volume(crate::VolumeScope::Selected, 0, 100, 150.0))),
+        ];
+        for (name, edit) in edits {
+            c.selected.replace([skin_key.clone()]);
+            edit(&mut c, &skin_key, &normal2);
+            let (skin_volume, kept_after) = volumes(&c);
+            assert!(skin_volume == 85 || skin_volume == 90, "{name}: the skin hits took the edit, got {skin_volume}");
+            assert_eq!(kept_after, Some(kept.clone()), "{name}: the kept index-2 hit keeps its own volume and color");
+            c.undo();
+            assert_eq!(volumes(&c), (60, Some(kept.clone())), "{name}: undo restores both");
+        }
+    }
+
+    /// R-B3-HIDDEN-HITS-FOLLOWUP item 1: a Volume edit on the kept index-2 hit sets only that hit.
+    #[test]
+    fn default_mode_volume_edit_on_the_kept_hit_sets_only_that_hit() {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let skin = canonical_default_lane(SampleSet::Normal, Hitsound::Normal);
+        let key = crate::HitKey { moment: 0, lane: normal2.clone() };
+        c.selected.replace([key.clone()]);
+        assert!(c.volume_for_selected_hits(80, false));
+        assert_eq!(hit_at(&c, 1000.0, &normal2), Some((80, Some("#123456".to_owned()))));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&skin), 60, "the skin hit is unchanged");
+        c.begin("Paint");
+        c.set_hit_values(&[(key, 50)]);
+        c.commit();
+        assert_eq!(hit_at(&c, 1000.0, &normal2).map(|(v, _)| v), Some(50));
+        assert_eq!(c.hitsounds().moments()[0].hit_volume(&skin), 60, "the skin hit is unchanged");
+        c.undo();
+        c.undo();
+        assert_eq!(hit_at(&c, 1000.0, &normal2).map(|(v, _)| v), Some(30), "undo restores the kept hit");
+    }
+
+    /// A moment edit on a moment whose only hit is kept changes that hit (else it would do nothing).
+    #[test]
+    fn default_mode_moment_volume_edit_on_a_kept_only_moment_sets_its_hit() {
+        let mut c = test_composer();
+        let snare = SampleIdentity::File("custom-snare.wav".to_owned());
+        c.apply("fixture", |h| {
+            let id = h.add_moment(SongTime::from_ms(3000.0), 30);
+            h.add_hit_with_volume(id, snare.clone(), 30);
+        });
+        assert!(c.set_moment_volume_at(3000.0, 70, None));
+        assert_eq!(hit_at(&c, 3000.0, &snare).map(|(v, _)| v), Some(70));
     }
 
     /// Fix round 3 item 3: a default-mode paste of an index-2 hit places it and counts it.

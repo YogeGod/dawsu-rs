@@ -406,7 +406,13 @@ impl Composer {
         for index in moments {
             let id = MomentId(index);
             let moment = hits.moment(id);
-            if let Some(lanes) = lanes {
+            if default_mode {
+                // The skin hits' volume; a kept hit on another lane keeps its own.
+                let before = default_mode::default_moment_volume(hits, id);
+                if edit(before) != before {
+                    moved.push((id, edit(before)));
+                }
+            } else if let Some(lanes) = lanes {
                 for lane in moment.hits() {
                     let before = moment.hit_volume(lane);
                     let after = edit(before);
@@ -444,7 +450,7 @@ impl Composer {
             }
             for (id, volume) in moved {
                 if default_mode {
-                    hits.set_volume(id, volume);
+                    default_mode::set_default_volume(hits, id, None, volume);
                     continue;
                 }
                 hits.move_volume(id, volume);
@@ -490,7 +496,7 @@ impl Composer {
             let mut touched = BTreeSet::new();
             for (moment, lane, target) in &updates {
                 if default_mode {
-                    hits.set_volume(*moment, *target);
+                    default_mode::set_default_volume(hits, *moment, Some(lane), *target);
                 } else {
                     hits.set_hit_volume(*moment, lane, *target);
                     touched.insert(moment.0);
@@ -540,12 +546,16 @@ impl Composer {
             });
             return true;
         }
-        if moment.reference_volume() == target && !moment.has_hit_volume_overrides() {
+        if if default_mode {
+            default_mode::default_moment_volume(hits, id) == target
+        } else {
+            moment.reference_volume() == target && !moment.has_hit_volume_overrides()
+        } {
             return false;
         }
         self.apply("Change volume", |hits| {
             if default_mode {
-                hits.set_volume(id, target);
+                default_mode::set_default_volume(hits, id, None, target);
                 return;
             }
             hits.move_volume(id, target);
@@ -941,7 +951,8 @@ impl ToolTarget for Composer {
         let _ = self.history.edit(true, |h| {
             for (key, v) in values {
                 if default_mode {
-                    h.set_volume(MomentId(key.moment), (*v).clamp(floor, 100));
+                    // A Ramp is a moment edit: the skin hits only, a kept hit keeps its volume.
+                    default_mode::set_default_volume(h, MomentId(key.moment), None, (*v).clamp(floor, 100));
                 } else {
                     // Each hit at a moment brings the same value, so moving to it again changes nothing.
                     h.move_volume(MomentId(key.moment), (*v).clamp(0, 100));
@@ -960,7 +971,7 @@ impl ToolTarget for Composer {
             for (key, v) in values {
                 if key.moment < h.moments().len() {
                     if default_mode {
-                        h.set_volume(MomentId(key.moment), (*v).clamp(floor, 100));
+                        default_mode::set_default_volume(h, MomentId(key.moment), Some(&key.lane), (*v).clamp(floor, 100));
                     } else {
                         h.set_hit_volume(MomentId(key.moment), &key.lane, (*v).clamp(floor, 100));
                         touched.insert(key.moment);
