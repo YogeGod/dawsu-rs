@@ -30,6 +30,16 @@ impl Spec {
     }
 }
 
+/// Whether the lanes show a line at each hit object: View › Object lines.
+pub fn object_lines_on(app: &dawsu_application::Application) -> bool {
+    app.preferences().object_lines
+}
+
+/// The colour of the lines at hit objects (`#62d6cf65`).
+pub fn object_line_colour(_p: &crate::theme::Palette) -> Color32 {
+    Color32::from_rgba_unmultiplied(0x62, 0xd6, 0xcf, 0x65)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     /// A snap step between beats, by its reduced divisor (2 for a half beat, 4 for a quarter...).
