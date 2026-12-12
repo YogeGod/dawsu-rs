@@ -244,9 +244,13 @@ pub fn show_compact(
         // focused (ipc.js `shortcutAction` "filter"); a click outside closes it.
         let open_id = ui.scope_id().with("lane-options-open");
         // The press that opened it (the timeline corner's button) is not a click outside.
-        let opening = !keys && app.requested_edit() == Some("filter");
-        if opening {
+        // Keysounds has no sample lanes: the request is dropped there, never kept for later.
+        let asked = app.requested_edit() == Some("filter");
+        if asked {
             app.cancel_timeline_edit();
+        }
+        let opening = asked && !keys;
+        if opening {
             ui.data_mut(|d| d.insert_temp(open_id, true));
             crate::popovers::request_focus_filter();
         }

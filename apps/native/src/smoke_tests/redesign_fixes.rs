@@ -175,4 +175,14 @@ fn the_ruler_corner_holds_lane_options_and_add_lane() {
     click_in_corner(&h, crate::timeline::corner::ADD_LANE);
     h.run_steps(3);
     assert!(h.state().add_lane.open, "+ Add lane opens the Add lane dialog");
+    // Keysounds has no lane options: a Filter lanes request is dropped, not kept for Hitsounds.
+    h.state_mut().add_lane.open = false;
+    h.state_mut().keys_mode = true;
+    h.run_steps(2);
+    h.state_mut().app.command("filter");
+    h.run_steps(2);
+    assert_eq!(h.state().app.requested_edit(), None, "Keysounds drops the Filter lanes request");
+    h.state_mut().keys_mode = false;
+    h.run_steps(3);
+    assert!(h.query_by_label("Collapse sample layers").is_none(), "back in Hitsounds the popover stays closed");
 }
