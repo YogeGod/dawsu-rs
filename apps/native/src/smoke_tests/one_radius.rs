@@ -1,8 +1,9 @@
 //! One corner radius (owner, 2026-12-12: the rounding was "all over the place"). Every rounded
 //! rect in `apps/native/src` takes `theme::RADIUS_SMALL` (controls), `theme::RADIUS_PANEL`
 //! (panels, menus, popovers, dialogs) or `theme::RADIUS_MARK` (thin data marks), never a number.
-//! This test reads the source and fails on a literal radius above 0 in a painter rect, a
-//! `corner_radius(..)`, a `CornerRadius::same(..)` or a `CornerRadius { .. }` field.
+//! Shapes round on purpose use `theme::radius_round`. This test reads the source and fails on a
+//! number above 0 anywhere in the radius of a painter rect, a `corner_radius(..)`, a
+//! `CornerRadius::same(..)` or a `CornerRadius { .. }` field.
 
 use std::path::{Path, PathBuf};
 
@@ -52,16 +53,36 @@ fn args_of(text: &str, start: usize) -> Vec<&str> {
     args
 }
 
-/// A number literal above 0 (`4`, `4.0`, `4.0_f32`, `4u8`), else `None`.
+/// The first number above 0 anywhere in `arg` (`4`, `4.0`, `if small { 4.0 } else { 6.0 }`,
+/// `corner + 2.0`), else `None`. Digits inside a name (`vec2`, `RADIUS_2`) or after a `.` (`x.0`)
+/// do not count.
 fn positive_literal(arg: &str) -> Option<f32> {
-    let arg = arg.trim();
-    let end = arg.find(|c: char| !(c.is_ascii_digit() || c == '.' || c == '_')).unwrap_or(arg.len());
-    let (num, suffix) = arg.split_at(end);
-    let suffix_ok = matches!(suffix.trim_start_matches('_'), "" | "f32" | "f64" | "u8" | "i8");
-    if num.is_empty() || !suffix_ok || !num.starts_with(|c: char| c.is_ascii_digit()) {
-        return None;
+    let chars: Vec<char> = arg.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let before = i.checked_sub(1).map(|j| chars[j]);
+        if !chars[i].is_ascii_digit() || before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.') {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '_') {
+            i += 1;
+        }
+        if i + 1 < chars.len() && chars[i] == '.' && chars[i + 1].is_ascii_digit() {
+            i += 1;
+            while i < chars.len() && chars[i].is_ascii_digit() {
+                i += 1;
+            }
+        }
+        let num: String = chars[start..i].iter().filter(|c| **c != '_').collect();
+        if let Ok(v) = num.parse::<f32>()
+            && v > 0.0
+        {
+            return Some(v);
+        }
     }
-    num.replace('_', "").parse::<f32>().ok().filter(|v| *v > 0.0)
+    None
 }
 
 /// Each literal radius in `text`: (line, the literal).
@@ -124,9 +145,9 @@ fn every_corner_radius_comes_from_the_theme() {
 
 #[test]
 fn the_scan_finds_literal_radii_in_one_and_many_lines() {
-    let text = "p.rect_filled(r, 4.0, c);\np.rect(\n    r,\n    6,\n    f,\n    s,\n    k,\n);\nf.corner_radius(8);\nCornerRadius::same(3);\nCornerRadius { nw: 0, ne: 5, sw: 0, se: 0 };\n";
+    let text = "p.rect_filled(r, 4.0, c);\np.rect(\n    r,\n    6,\n    f,\n    s,\n    k,\n);\nf.corner_radius(8);\nCornerRadius::same(3);\nCornerRadius { nw: 0, ne: 5, sw: 0, se: 0 };\np.rect_filled(t, if small { 4.0 } else { 6.0 }, f);\np.rect_stroke(r, corner + 2.0, s, k);\n";
     let found: Vec<String> = literal_radii(text).into_iter().map(|(_, a)| a).collect();
-    assert_eq!(found, ["4.0", "6", "8", "3", "ne: 5"]);
-    let fine = "p.rect_filled(r, 0.0, c);\np.rect_filled(r, theme::RADIUS_SMALL, c);\nCornerRadius::same(radius);\nf.corner_radius(CornerRadius { nw: r, ne: r, sw: 0, se: 0 });\nfn rect_filled(r: Rect, radius: u8) {}\n";
+    assert_eq!(found, ["4.0", "if small { 4.0 } else { 6.0 }", "corner + 2.0", "6", "8", "3", "ne: 5"]);
+    let fine = "p.rect_filled(r, 0.0, c);\np.rect_filled(r, theme::RADIUS_SMALL, c);\nCornerRadius::same(radius);\nf.corner_radius(CornerRadius { nw: r, ne: r, sw: 0, se: 0 });\nfn rect_filled(r: Rect, radius: u8) {}\np.rect_filled(r, theme::radius_round(halo), c);\np.rect_filled(r, x.0, c);\n";
     assert!(literal_radii(fine).is_empty(), "{:?}", literal_radii(fine));
 }

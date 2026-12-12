@@ -180,6 +180,11 @@ pub const RADIUS_SMALL: u8 = 3;
 pub const RADIUS_PANEL: u8 = 4;
 /// The corner radius of thin data marks: meter bars, ticks, notes, slider tracks and accent bars.
 pub const RADIUS_MARK: u8 = 2;
+/// The radius that rounds `rect` fully (half its shorter side): stadium shapes that are round on
+/// purpose, such as slider bodies and their selection outline, and progress bars.
+pub fn radius_round(rect: egui::Rect) -> f32 {
+    rect.height().min(rect.width()) * 0.5
+}
 /// Shared geometry for native chrome, menus and floating surfaces (one place: `docs/DESIGN.md`
 /// "Shared style"). Controls are [`RADIUS_SMALL`] round; menus, popovers, dialogs and windows
 /// [`RADIUS_PANEL`].

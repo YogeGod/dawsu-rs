@@ -1617,11 +1617,11 @@ pub fn show(
             if kind == "slider" {
                 let track = diameter * 0.66;
                 let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0));
-                objects_painter.rect_filled(r, track.min(r.width()) / 2.0, crate::wave::track_shade(colour_of(object)));
+                objects_painter.rect_filled(r, crate::theme::radius_round(r), crate::wave::track_shade(colour_of(object)));
                 let inner = r.shrink(ring_w * 0.5);
                 objects_painter.rect_stroke(
                     inner,
-                    inner.height().min(inner.width()) / 2.0,
+                    crate::theme::radius_round(inner),
                     Stroke::new(ring_w, egui::Color32::from_white_alpha(217)),
                     egui::StrokeKind::Middle,
                 );

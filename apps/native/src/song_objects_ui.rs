@@ -145,7 +145,8 @@ pub fn paint_selected_song_objects(
         if kind == "slider" {
             outlined.push(object);
             let (r, corner) = slider_selection_outline(left, right, object_y, diameter * 0.5);
-            objects_painter.rect_stroke(r.expand(2.0), corner + 2.0, Stroke::new(4.0, halo), egui::StrokeKind::Middle);
+            let halo_rect = r.expand(2.0);
+            objects_painter.rect_stroke(halo_rect, crate::theme::radius_round(halo_rect), Stroke::new(4.0, halo), egui::StrokeKind::Middle);
             objects_painter.rect_stroke(r, corner, Stroke::new(2.0, ring), egui::StrokeKind::Middle);
         } else {
             let r = Rect::from_min_max(

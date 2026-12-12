@@ -88,7 +88,7 @@ pub fn lane_tile_rect(header_left: f32, mid: f32, row_h: f32, layer: bool) -> ef
 pub fn paint_lane_tile(painter: &eframe::egui::Painter, tile: eframe::egui::Rect, icon: LaneIcon, fill: eframe::egui::Color32, ink: eframe::egui::Color32) {
     use eframe::egui::{Pos2, Rect, Stroke, vec2};
     let small = tile.width() < 20.0;
-    painter.rect_filled(tile, if small { 4.0 } else { 6.0 }, fill);
+    painter.rect_filled(tile, crate::theme::RADIUS_SMALL, fill);
     let icon_side = (tile.height() - 6.0).clamp(if small { 9.0 } else { 10.0 }, 14.0);
     draw_lane_icon(painter, Rect::from_center_size(tile.center(), vec2(icon_side, icon_side)), icon, ink);
     if is_addition(icon) {

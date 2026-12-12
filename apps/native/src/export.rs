@@ -315,7 +315,7 @@ fn draw_progress_bar(ui: &mut egui::Ui, pct: u32, height: f32) {
     let p = crate::theme::palette();
     let w = ui.available_width().max(40.0);
     let (rect, _) = ui.allocate_exact_size(vec2(w, height), Sense::hover());
-    let radius = CornerRadius::same((height * 0.5).ceil() as u8);
+    let radius = crate::theme::radius_round(rect);
     ui.painter().rect_filled(rect, radius, Color32::from_rgba_unmultiplied(255, 255, 255, 22));
     let frac = (pct.min(100) as f32) / 100.0;
     if frac > 0.0 {
