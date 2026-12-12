@@ -210,21 +210,17 @@ fn hs_save_merges_per_role_on_a_circle_and_on_a_slider_head_through_a_green_line
     let mut diagnostics = Vec::new();
     let plan = prepare(&scratch, &document, &hits, Some(&project), &mut diagnostics).unwrap();
     let names: Vec<_> = plan.mix_files.staged.iter().map(|mix| mix.path.file_name().unwrap().to_string_lossy().into_owned()).collect();
-    #[cfg(feature = "bundle-osu-defaults")]
-    assert_eq!(names, ["normal-hitnormal2.wav", "drum-hitfinish2.wav", "normal-hitnormal5.wav", "drum-hitfinish5.wav"]);
-    #[cfg(not(feature = "bundle-osu-defaults"))]
     assert_eq!(names, ["normal-hitnormal2.wav", "drum-hitfinish2.wav", "drum-hitfinish5.wav"]);
     assert!((plan.mix_files.staged[0].clip().samples[0] - 0.25).abs() < 0.0001);
     assert!((plan.mix_files.staged[1].clip().samples[0] - (0.125 + 0.5 * 0.5)).abs() < 0.0001);
     let text = String::from_utf8(plan.out.to_bytes()).unwrap();
     assert!(text.contains("256,192,1000,1,4,0:3:2:80:\r\n"), "{text}");
     // The head's index 5 and the mix's volume go on a green line at the slider's start, given
-    // back 6 ms later. The bundled osu! finish pair peaks above 0 dBFS and scales the line to 81;
-    // synthetic fallbacks stay below 0 dBFS and keep 70.
-    #[cfg(feature = "bundle-osu-defaults")]
-    assert!(text.contains("2000,-100,4,1,5,81,0,0\r\n2006,-100,4,1,0,70,0,0\r\n"), "{text}");
-    #[cfg(not(feature = "bundle-osu-defaults"))]
+    // back 6 ms later. The head plays skin sounds, so it keeps 70 (owner Q3, 2026-12-10): the
+    // bundled osu! finish pair, which peaks above 0 dBFS, is turned down in its file instead.
     assert!(text.contains("2000,-100,4,1,5,70,0,0\r\n2006,-100,4,1,0,70,0,0\r\n"), "{text}");
+    #[cfg(feature = "bundle-osu-defaults")]
+    assert!(plan.mix_files.staged[2].notes().quieter_db > 0.0, "{:?}", plan.mix_files.staged[2].notes());
     assert!(plan.left_out.is_empty());
     assert!(diagnostics.is_empty(), "{:?}", diagnostics.iter().map(|p| &p.message).collect::<Vec<_>>());
 }
@@ -1214,7 +1210,10 @@ fn generate_uses_legacy_rule_to_pair_incompatible_roles_after_reopen() {
     assert_eq!(moment.volume(), 100);
     assert_eq!(moment.hits().count(), 3);
     for (file, amplitude) in names.iter().zip([0.125, 0.25, 0.0625]) {
-        assert_eq!(dawsu_audio::decode(&fixture.path(file)).unwrap().samples, [amplitude; 2]);
+        // The one-frame mix, padded with silence to 25 ms (osu! ranking, 2026-12-10).
+        let samples = dawsu_audio::decode(&fixture.path(file)).unwrap().samples.to_vec();
+        assert_eq!(samples[..2], [amplitude; 2]);
+        assert!(samples.len() >= 2 * 1200 && samples[2..].iter().all(|s| *s == 0.0), "{}", samples.len());
     }
     app.generate();
     while app.busy {

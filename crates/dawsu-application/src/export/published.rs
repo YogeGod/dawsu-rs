@@ -40,7 +40,7 @@ impl Application {
                 .as_deref()
                 .ok_or_else(|| "no mapset folder".to_string())
                 .and_then(|root| safe_child(root, name))
-                .and_then(|path| dawsu_audio::decode(&path).map_err(|e| e.to_string()));
+                .and_then(|path| dawsu_export::rc_master::decode_or_blank(&path, &|| false));
             match clip {
                 Ok(clip) => {
                     self.samples.insert(SampleIdentity::File(name.clone()), clip);

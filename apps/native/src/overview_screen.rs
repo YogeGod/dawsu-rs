@@ -81,6 +81,8 @@ pub(crate) enum Ask {
     },
     /// Picks the integrity master (`None`: the automatic pick again; P3-03 S6). Never the document.
     Master(Option<PathBuf>),
+    /// Opens Copy hitsounds in import mode, these difficulties ticked (P3-03 OD5). Writes nothing.
+    Import(Vec<PathBuf>),
 }
 
 /// The screen's state (native only, never in `Application`).
@@ -326,7 +328,16 @@ impl Native {
                 }
             }
             Some(Ask::Master(path)) => self.app.set_mapset_master(path),
+            Some(Ask::Import(targets)) => {
+                if let Some(scene) = self.scene.as_ref().filter(|s| self.app.mapset_master().path() == Some(s.path.as_path())) {
+                    self.copy = crate::copy_dialog::CopyDialog::start_import(scene, &targets);
+                }
+            }
             None => {}
+        }
+        // Import master hitsounds… draws its Copy dialog here; the editor draws every Copy dialog.
+        if self.copy.import_mode {
+            self.copy.show(ui.ctx(), &mut self.app);
         }
     }
 }

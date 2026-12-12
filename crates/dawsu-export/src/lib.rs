@@ -5,6 +5,7 @@ mod hitsound_only;
 pub mod mix_index;
 pub mod mixdown;
 pub mod osu_diff;
+pub mod rc_master;
 pub mod verify;
 mod vorbis;
 

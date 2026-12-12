@@ -429,8 +429,9 @@ impl Application {
                         }
                         self.start_sweep(false);
                         if let Some(d) = self.document.as_mut() {
-                            if !index_schema.is_empty() {
-                                d.export_index_schema.extend(index_schema);
+                            // A mix-aware write replaces the schema (an empty one clears it); `None` keeps it.
+                            if let Some(schema) = index_schema {
+                                d.export_index_schema = schema;
                             }
                             if let Ok(entries) = std::fs::read_dir(d.path.parent().unwrap()) {
                                 let difficulties: Vec<PathBuf> = entries
@@ -528,6 +529,10 @@ impl Application {
                             }
                             let document = self.document.as_mut().unwrap();
                             document.composer.mark_saved();
+                            // Marking it saved bumps the version; the Save's own warnings stay shown.
+                            if self.output_problem_revision == Some((version, hs_mode)) {
+                                self.output_problem_revision = Some((document.composer.history.version(), hs_mode));
+                            }
                             self.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
                                 .then(|| recovery::Checkpoint::after_save(document, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode));
                             let left_out = document.left_out.len();

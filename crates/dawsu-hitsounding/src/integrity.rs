@@ -21,7 +21,7 @@
 //! The clean rule (8.2 items 16-17) lives on `IntegrityReport`. Every pile-up here is unresolved;
 //! the application resolves them by rendering (slice S5).
 
-use crate::compile::{Placement, SaveProblem, problem_is_mixable};
+use crate::compile::{Placement, ProblemKind, SaveProblem, problem_is_mixable};
 use crate::copy::{CopyMode, CopyOptions, CopyOutcome, MomentOutcome, MomentReport, TargetOutcome, copy_hitsounds};
 use crate::decompile::{Decompiled, decompile};
 use crate::model::{Hitsounds, Moment, Place, legacy_sample};
@@ -96,6 +96,9 @@ pub struct IntegrityReport {
     pub uncovered_neutral: usize,
     /// Distinct places with a plan problem Copy cannot render; Copy refuses the plan while any is left.
     pub blocking: usize,
+    /// Of `blocking`, the slider heads whose body volume cannot follow the head (one green line
+    /// both read, and the head or the body cannot take it).
+    pub blocking_slider_heads: usize,
     /// Covered child object moments not compared because the plan has a blocking problem there
     /// (pile-ups are in `pile_ups`, not here).
     pub not_checked: usize,
@@ -197,7 +200,10 @@ fn compare(expected: &Hitsounds, moments: &[MomentReport], problems: &[SaveProbl
             _ => None,
         })
         .collect();
-    let mut report = IntegrityReport { blocking: blocking.len(), ..IntegrityReport::default() };
+    let slider_heads = blocking
+        .iter()
+        .filter(|(place, time)| problems.iter().any(|p| (p.place, p.time.ms().to_bits()) == (*place, *time) && p.kind == ProblemKind::BodyVolumeNeedsHead));
+    let mut report = IntegrityReport { blocking: blocking.len(), blocking_slider_heads: slider_heads.count(), ..IntegrityReport::default() };
     for (i, (want, have)) in planned.iter().zip(own).enumerate() {
         let place = have.place();
         if place == Place::NoObject {

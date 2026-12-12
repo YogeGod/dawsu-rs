@@ -97,8 +97,11 @@ pub(super) fn stage(input: &StageInput<'_>, file: &mut OsuFile, cancel: &dyn Fn(
                 };
                 cues.push(ScheduledSound { at_ms: 0.0, end_ms: duration.map(f64::from_bits), gain: *volume as f32 / 100.0, clip: clip.clone(), strip_id: 0 });
             }
-            let bytes = mixes::render_format(cues, format, cancel)?;
-            let (name, mix) = StagedMix::new_generated(root, bytes, format, existing.iter(), &mut names)?;
+            // One default sound alone is encoded as it is, never mastered.
+            let default_only = matches!(layers.as_slice(), [(sample, ..)] if source.hits.lane(sample).is_some_and(|lane| matches!(lane.source, dawsu_hitsounding::LaneSource::Skin)));
+            let on_disk = |mixed: &dawsu_export::mixdown::RenderedMix| StagedMix::on_disk(root, &mixed.bytes, mixed.extension, existing.iter()).is_some();
+            let mixed = mixes::keep::slider_file(cues, default_only, format, cancel, on_disk)?;
+            let (name, mix) = StagedMix::new_generated_ext(root, mixed.bytes, mixed.notes, mixed.extension, existing.iter(), &mut names)?;
             staged.push(mix);
             rendered.insert(layers, name.clone());
             name
@@ -192,7 +195,10 @@ mod tests {
         let frames = ((body.end().ms() - body.start().ms()) * 48.0).ceil() as usize;
         assert_eq!(loop_clip.samples.len(), frames * 2);
         assert!(loop_clip.samples.iter().all(|&sample| sample == 0.375));
-        assert_eq!(assets[1].clip().samples, [0.5, 0.5]);
+        // The one-frame tick, padded with silence to 25 ms (osu! ranking, 2026-12-10).
+        let tick = assets[1].clip().samples.to_vec();
+        assert_eq!(tick[..2], [0.5, 0.5]);
+        assert!(tick.len() == 2 * 1200 && tick[2..].iter().all(|&sample| sample == 0.0), "{}", tick.len());
 
         let reopened = OsuFile::read(file.to_bytes()).file;
         let objects = reopened.hit_objects();
@@ -218,5 +224,45 @@ mod tests {
         assert_eq!(repeat.to_bytes(), file.to_bytes());
         assert_eq!(reused[0].path, assets[0].path);
         mixes::publish(&reused, None, &|| false).unwrap().keep();
+    }
+
+    /// Owner Q11 (2026-12-11): a repeat Generate keeps an older dawsu!'s tiny unpadded tick mix
+    /// under its own name and bytes.
+    #[test]
+    fn a_repeat_keeps_an_earlier_tiny_tick_mix() {
+        let scratch = Scratch::new("generate-slider-audio-keep");
+        let root = scratch.path(".");
+        let path = root.join("Example [Hard].osu");
+        let original = concat!(
+            "osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:Hard\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n",
+            "[TimingPoints]\n0,500,4,2,1,100,1,0\n[HitObjects]\n100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        fs::write(&path, original).unwrap();
+        for (name, level) in [("soft-sliderslide.wav", 0.125), ("soft-sliderwhistle.wav", 0.25), ("soft-slidertick.wav", 0.5)] {
+            fs::write(root.join(name), dawsu_export::mixdown::encode_wav16(&[level; 2]).unwrap()).unwrap();
+        }
+        let source = Source::from_document(&Document::read(&path).unwrap());
+        let plain = output::generate(&source, &|| false).unwrap().files[0].file.clone();
+        let defaults = scratch.path("defaults");
+        let stage_after = |previous: &[u8]| {
+            let mut file = plain.clone();
+            let input = StageInput { source: &source, root: &root, defaults: &defaults, previous, already_staged: &[], format: mixes::MixFormat::Wav16 };
+            let (assets, _) = stage(&input, &mut file, &|| false).unwrap();
+            (file, assets)
+        };
+        let (file, assets) = stage_after(&[]);
+        let tick = assets[1].path.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(assets[1].clip().samples[..2], [0.5, 0.5]);
+        // An older dawsu! wrote the one tick frame unpadded, under its own digest's name.
+        let old = dawsu_export::mixdown::encode_wav16(&[0.5, 0.5]).unwrap();
+        assert!(old.len() < 1024 && old != assets[1].wav_bytes());
+        let old_name = format!("dawsu-mix-{}-1.wav", dawsu_foundation::digest::sha256_hex(&old));
+        fs::write(root.join(&old_name), &old).unwrap();
+        let previous = String::from_utf8(file.to_bytes()).unwrap().replace(&tick, &old_name);
+
+        let (repeat, kept) = stage_after(previous.as_bytes());
+        assert_eq!(String::from_utf8(repeat.to_bytes()).unwrap(), previous);
+        let kept = kept.iter().find(|mix| mix.path.ends_with(&old_name)).expect("the earlier tick is kept");
+        assert!(kept.is_reused() && kept.wav_bytes() == old.as_slice());
     }
 }

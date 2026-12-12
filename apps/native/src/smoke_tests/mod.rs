@@ -57,6 +57,7 @@ mod test_helper_pick;
 #[cfg(feature = "test-helper")]
 mod test_helper_record;
 mod timeline_inspector_edit;
+mod toolbar_collapse;
 mod track_event_colors;
 mod ui_polish_palette_c;
 mod ux_wave1;

@@ -826,7 +826,7 @@ impl Application {
             )
             .map_err(|e| envelopes.refused(e))
             .and_then(|mut plan| {
-                if !thread_options.allow_schema_growth && prev_schema_len > 0 && plan.export_index_schema.len() > prev_schema_len {
+                if !thread_options.allow_schema_growth && prev_schema_len > 0 && plan.export_index_schema.as_ref().map_or(0, |s| s.len()) > prev_schema_len {
                     return Err(
                         "Export needed new custom sample indices, but schema growth is locked. Turn on Allow schema growth to allocate new indices.".into()
                     );
@@ -2104,6 +2104,96 @@ mod tests {
         assert!(dawsu_audio::decode(&float_paths[0]).is_ok());
     }
 
+    /// Owner Q11 (2026-12-11): a repeat Export keeps an older dawsu!'s tiny slider-node mix of an
+    /// unchanged hit at its custom index, so "Allow new custom indexes" off does not refuse.
+    #[test]
+    fn a_locked_export_keeps_an_earlier_tiny_slider_node_mix() {
+        let scratch = Scratch::new("export-keep-earlier-node");
+        let header = "osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Test\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n";
+        let (source, target) = (scratch.path("source.osu"), scratch.path("target.osu"));
+        std::fs::write(&source, format!("{header}256,192,1000,1,0,1:0:3:0:\n300,192,1000,1,0,2:0:4:0:\n")).unwrap();
+        std::fs::write(&target, format!("{header}100,100,1000,2,0,L|200:100,1,100\n")).unwrap();
+        std::fs::write(scratch.path("normal-hitnormal3.wav"), dawsu_export::mixdown::encode_wav16(&[0.25; 2]).unwrap()).unwrap();
+        std::fs::write(scratch.path("soft-hitnormal4.wav"), dawsu_export::mixdown::encode_wav16(&[0.125; 2]).unwrap()).unwrap();
+        let (source, target) = (source.canonicalize().unwrap(), target.canonicalize().unwrap());
+        let mut app = opened(&source);
+        let export = ExportOptions { targets: vec![target.clone()], ..ExportOptions::default() };
+        let names = |app: &Application| -> Vec<String> {
+            app.export_status().preview.unwrap().plan.mix_paths().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+        };
+        let id = app.request_export_preview(export.clone()).unwrap();
+        wait_preview(&mut app);
+        assert_eq!(app.export_status().error, None);
+        let first = names(&app);
+        let [node] = &first[..] else { panic!("one slider-node mix: {first:?}") };
+        app.run_export(id).unwrap();
+        wait_main(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        settle_folder_watch(&mut app);
+        let index: u32 = node.trim_start_matches("normal-hitnormal").trim_end_matches(".wav").parse().unwrap();
+        let mastered = dawsu_audio::decode(&scratch.path(node)).unwrap().samples.to_vec();
+        assert!(mastered.len() >= 2 * 1200 && mastered[2..].iter().all(|sample| *sample == 0.0), "padded");
+        // An older dawsu! wrote the one frame unpadded at the same index, and its schema holds it.
+        let old = dawsu_export::mixdown::encode_wav16(&mastered[..2]).unwrap();
+        assert!(old.len() < 1024);
+        std::fs::write(scratch.path(node), &old).unwrap();
+        app.document.as_mut().unwrap().export_index_schema = [(dawsu_foundation::digest::sha256_hex(&old), index)].into();
+        let written = std::fs::read(&target).unwrap();
+
+        let locked = ExportOptions { allow_schema_growth: false, ..export };
+        let id = app.request_export_preview(locked).unwrap();
+        wait_preview(&mut app);
+        assert_eq!(app.export_status().error, None, "no new custom index is needed");
+        assert_eq!(names(&app), first);
+        assert!(app.export_status().preview.unwrap().plan.mixes.iter().all(|mix| mix.is_reused()), "the earlier file is kept");
+        app.run_export(id).unwrap();
+        wait_main(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(std::fs::read(scratch.path(node)).unwrap(), old, "byte for byte");
+        assert_eq!(std::fs::read(&target).unwrap(), written);
+    }
+
+    /// A silent slider-node mix of an Ogg Vorbis export is the 44-byte blank `.wav` beside the
+    /// other node's `.ogg`, and a re-export reuses both (osu! ranking, 2026-12-10).
+    #[test]
+    fn an_ogg_export_writes_the_blank_wav_for_a_silent_slider_node_and_reuses_it() {
+        let scratch = Scratch::new("export-ogg-blank-node");
+        let header = "osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Test\n[Difficulty]\nSliderMultiplier:1\nSliderTickRate:1\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n";
+        let source = scratch.path("source.osu");
+        let target = scratch.path("target.osu");
+        let circles = "256,192,1000,1,0,1:0:3:0:\n300,192,1000,1,0,2:0:4:0:\n256,192,1500,1,0,1:0:5:0:\n300,192,1500,1,0,2:0:6:0:\n";
+        std::fs::write(&source, format!("{header}{circles}")).unwrap();
+        std::fs::write(&target, format!("{header}100,100,1000,2,0,L|200:100,1,100\n")).unwrap();
+        let tone = |value: f32| dawsu_export::mixdown::encode_wav16(&[value; 4096]).unwrap();
+        for (name, value) in [("normal-hitnormal3.wav", 0.0), ("soft-hitnormal4.wav", 0.0), ("normal-hitnormal5.wav", 0.25), ("soft-hitnormal6.wav", 0.25)] {
+            std::fs::write(scratch.path(name), tone(value)).unwrap();
+        }
+        let (source, target) = (source.canonicalize().unwrap(), target.canonicalize().unwrap());
+        let mut app = opened(&source);
+        let ogg = ExportOptions { targets: vec![target], mix_format: crate::MixFormat::OggVorbis, ..ExportOptions::default() };
+        let id = app.request_export_preview(ogg.clone()).unwrap();
+        wait_preview(&mut app);
+        assert_eq!(app.export_status().error, None);
+        let plan = &app.export_status().preview.unwrap().plan;
+        let names: Vec<String> = plan.mix_paths().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        let blank = names.iter().find(|name| name.ends_with(".wav")).expect("a blank node file");
+        assert!(names.len() == 2 && names.iter().any(|name| name.ends_with(".ogg")), "{names:?}");
+        app.run_export(id).unwrap();
+        wait_main(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(std::fs::read(scratch.path(blank)).unwrap(), dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV);
+        // The blank loads for a listen like any new file; no "could not be read" warning.
+        assert!(!app.warnings.iter().any(|w| w.contains("could not be read")), "{:?}", app.warnings);
+        settle_folder_watch(&mut app);
+
+        app.request_export_preview(ogg).unwrap();
+        wait_preview(&mut app);
+        let again = &app.export_status().preview.unwrap().plan;
+        let again_names: Vec<String> = again.mix_paths().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        assert_eq!(again_names, names);
+        assert!(again.mixes.iter().all(|mix| mix.is_reused()), "the .ogg and the blank .wav are reused");
+    }
+
     #[test]
     fn hitsound_only_export_writes_isolated_folder_and_leaves_mapset_untouched() {
         let map = mapset("export-hitsound-only");
@@ -3083,6 +3173,69 @@ mod tests {
         }
     }
 
+    /// Present behaviour, owner question open (review of 96d965f9, 2026-12-11): an older dawsu!'s
+    /// tiny per-role hitnormal beside a default copy.
+    /// - Copy written before: the hit is kept whole at its index, so the review no longer offers
+    ///   the copy to leave out.
+    /// - Copy left out before (not on disk): nothing is kept; the hit moves to a new index and the
+    ///   copy is offered again.
+    #[test]
+    fn a_kept_legacy_hit_keeps_its_written_default_copy() {
+        use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+        for written in [true, false] {
+            let scratch = Scratch::new(&format!("export-keep-legacy-copy-{written}"));
+            std::fs::write(
+                scratch.path("Source.osu"),
+                MAP.replace("DIFF", "Source").replace("EVENTS", "").replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,0,1:0:3:100:"),
+            )
+            .unwrap();
+            std::fs::write(scratch.path("Target.osu"), MAP.replace("DIFF", "Target").replace("EVENTS", "")).unwrap();
+            std::fs::write(scratch.path("normal-hitnormal3.wav"), dawsu_export::mixdown::encode_wav16(&[0.25; 4]).unwrap()).unwrap();
+            std::fs::write(scratch.path("soft-hitnormal4.wav"), dawsu_export::mixdown::encode_wav16(&[0.125; 4]).unwrap()).unwrap();
+            let source = scratch.path("Source.osu").canonicalize().unwrap();
+            let target = scratch.path("Target.osu").canonicalize().unwrap();
+            let mut app = opened(&source);
+            // Two hitnormals make a mix that mastering pads; the default soft clap is a copy.
+            for (set, sound, index) in [(SampleSet::Soft, Hitsound::Normal, 4), (SampleSet::Soft, Hitsound::Clap, 1)] {
+                let identity = SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
+                app.document.as_mut().unwrap().composer.add(1000.0, identity, 100, 1.0);
+            }
+            let options =
+                ExportOptions { targets: vec![target.clone()], copy: CopyOptions { leniency: 5.0, ..CopyOptions::default() }, ..ExportOptions::default() };
+            let names = |app: &Application| -> Vec<String> {
+                app.export_status().preview.unwrap().plan.mix_paths().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            };
+            let id = app.request_export_preview(options.clone()).unwrap();
+            wait_preview(&mut app);
+            let copy = app.export_status().preview.unwrap().default_copies[0].file_name.clone();
+            app.choose_default_copy(Some(&copy), written);
+            let first = names(&app);
+            app.run_export(id).unwrap();
+            wait_main(&mut app);
+            assert_eq!(app.export_status().write_error, None);
+            assert_eq!(scratch.path(&copy).is_file(), written);
+            settle_folder_watch(&mut app);
+            let hitnormal = first.iter().find(|name| name.contains("hitnormal")).unwrap_or_else(|| panic!("{first:?}")).clone();
+            // An older dawsu! wrote the hitnormal unpadded, at the same index.
+            let mastered = dawsu_audio::decode(&scratch.path(&hitnormal)).unwrap().samples.to_vec();
+            assert!(mastered.len() >= 2 * 1200 && mastered[4..].iter().all(|sample| *sample == 0.0), "padded");
+            std::fs::write(scratch.path(&hitnormal), dawsu_export::mixdown::encode_wav16(&mastered[..4]).unwrap()).unwrap();
+            settle_folder_watch(&mut app);
+
+            app.request_export_preview(options).unwrap();
+            wait_preview(&mut app);
+            let preview = app.export_status().preview.unwrap();
+            if written {
+                assert!(preview.default_copies.is_empty() && preview.held_copies.is_empty(), "the kept copy is not offered");
+                assert!(names(&app).contains(&hitnormal) && names(&app).contains(&copy), "{:?}", names(&app));
+                assert!(preview.plan.mixes.iter().all(|mix| mix.is_reused()), "the hit is kept whole");
+            } else {
+                assert!(!names(&app).contains(&hitnormal), "a new index: {:?}", names(&app));
+                assert!(preview.default_copies.len() == 1 && preview.default_copies[0].file_name != copy, "offered again at a new index");
+            }
+        }
+    }
+
     /// A failed reviewed write that keeps one of its new mixes (a rollback that could not remove
     /// it) marks that file as published, so the folder watch does not take it in as an edit.
     #[test]
@@ -3100,5 +3253,27 @@ mod tests {
         assert!(files.binary_search(&"dawsu-mix-kept.wav".to_string()).is_ok(), "{files:?}");
         assert!(files.binary_search(&"dawsu-mix-removed.wav".to_string()).is_err(), "{files:?}");
         assert!(app.export.publishing.is_empty());
+    }
+
+    /// A mix-aware write replaces the mapset's index schema: a new schema drops stale keys, an
+    /// empty one clears it, and a write without mixes (no schema) leaves it as it was.
+    #[test]
+    fn a_reviewed_write_replaces_the_index_schema() {
+        use std::collections::BTreeMap;
+        let map = mapset("export-schema-replace");
+        let mut app = opened(&map.source);
+        let schema = |pairs: &[(&str, u32)]| pairs.iter().map(|(k, v)| (k.to_string(), *v)).collect::<BTreeMap<_, _>>();
+        let finish = |app: &mut Application, written: Option<BTreeMap<String, u32>>| {
+            let (send, receive) = mpsc::channel();
+            app.jobs = Some(receive);
+            app.busy = true;
+            send.send(crate::JobResult::Output(Ok((0, None, Vec::new(), written)))).unwrap();
+            wait_main(app);
+            app.document.as_ref().unwrap().export_index_schema.clone()
+        };
+        app.document.as_mut().unwrap().export_index_schema = schema(&[("stale", 3), ("kept", 4)]);
+        assert_eq!(finish(&mut app, Some(schema(&[("kept", 4), ("new", 5)]))), schema(&[("kept", 4), ("new", 5)]));
+        assert_eq!(finish(&mut app, None), schema(&[("kept", 4), ("new", 5)]));
+        assert_eq!(finish(&mut app, Some(BTreeMap::new())), BTreeMap::new());
     }
 }

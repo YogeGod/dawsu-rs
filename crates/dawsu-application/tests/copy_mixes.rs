@@ -17,6 +17,13 @@ fn write_tone(path: &Path, value: i16) -> Vec<u8> {
     wav
 }
 
+/// A two-frame stereo mix holding `sound`, padded with silence to 25 ms (osu! ranking, 2026-12-10).
+fn assert_padded(samples: &[f32], sound: [f32; 4]) {
+    assert_eq!(samples[..4], sound);
+    assert_eq!(samples.len(), 2 * 1200);
+    assert!(samples[4..].iter().all(|sample| *sample == 0.0));
+}
+
 #[test]
 fn timed_copy_reviews_tick_and_slide_samples_and_reapplies_without_duplicates() {
     let scratch = Scratch::new("copy-timed-samples");
@@ -111,7 +118,7 @@ fn mixed_copy_reviews_without_writes_and_rolls_back_unfinished_targets() {
         assert_eq!(clip.channels, 2);
         assert_eq!(clip.sample_rate, 48_000);
         // The 40% sample at 0.25 and 80% at 0.5 are baked into the mix.
-        assert_eq!(clip.samples, [0.5; 4]);
+        assert_padded(&clip.samples, [0.5; 4]);
     }
     assert_eq!(fs::read_to_string(source_path).unwrap(), source_bytes);
     assert_eq!(fs::read(mapset.join("one.wav")).unwrap(), one);
@@ -163,7 +170,7 @@ fn indexed_slider_tail_copy_checks_sibling_reservations_and_plans_unique_files()
             panic!("expected an indexed Tail mix");
         };
         assert_eq!(actual.get(), index);
-        assert_eq!(dawsu_audio::decode(&mapset.join(format!("normal-hitnormal{index}.wav"))).unwrap().samples, [0.5; 4]);
+        assert_padded(&dawsu_audio::decode(&mapset.join(format!("normal-hitnormal{index}.wav"))).unwrap().samples, [0.5; 4]);
     }
     assert_eq!(fs::read_to_string(&source_path).unwrap(), source_bytes);
     assert_eq!(fs::read_to_string(&sibling).unwrap(), reservation);
@@ -210,7 +217,7 @@ fn copy_can_keep_original_hitnormals_for_silent_samples_and_piles() {
         assert!(written.lines().any(|candidate| candidate == line), "{line}");
     }
     assert!(written.contains("unreadable.wav"));
-    assert_eq!(dawsu_audio::decode(mix).unwrap().samples, [13_107.0 / 32_768.0; 4]);
+    assert_padded(&dawsu_audio::decode(mix).unwrap().samples, [13_107.0 / 32_768.0; 4]);
     assert_eq!(fs::read_to_string(&source_path).unwrap(), source_map);
     assert_eq!(fs::read(scratch.path("tone.wav")).unwrap(), tone);
 }

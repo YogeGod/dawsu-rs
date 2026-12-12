@@ -129,13 +129,20 @@ fn colour(hex: &str) -> egui::Color32 {
 pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
     let p = crate::theme::palette();
     let g = ui.painter().layout_no_wrap(format!("{beats}/{divisor}"), crate::theme::semibold(13.0), p.text);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(g.size().x + 16.0, 22.0), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("Snap {beats}/{divisor}")));
     ui.painter().rect_filled(rect, 4.0, p.selected);
     ui.painter().galley(egui::pos2(rect.left() + 8.0, rect.center().y - g.size().y / 2.0), g, p.text);
 }
 
-pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group) -> Option<u32> {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(174.0, 20.0), egui::Sense::click_and_drag());
+/// The snap slider's full width.
+pub const SLIDER_WIDTH: f32 = 174.0;
+/// The snap slider's width when the ribbon is narrow: the same eight stops, closer together.
+pub const NARROW_SLIDER_WIDTH: f32 = 70.0;
+
+pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group, width: f32) -> Option<u32> {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Snap divisor"));
     let response = response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" }));
     let pad = 7.0;
     let track_w = (rect.width() - pad * 2.0).max(1.0);

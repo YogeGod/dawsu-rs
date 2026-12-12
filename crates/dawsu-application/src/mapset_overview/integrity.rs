@@ -355,6 +355,16 @@ impl Application {
         self.async_jobs.mapset_overview.integrity.results.get(path).map_or(RowIntegrity::Pending, |(integrity, _)| integrity.clone())
     }
 
+    /// The difficulties "Import master hitsounds…" ticks, in row order: the flagged children
+    /// (a count badge, `discrepancies() > 0`) that Import can change. A blocked child (OD7), a
+    /// child whose only differences are its own sounds (OD4 A keeps them) or volumes (badge ✓) is
+    /// left out. Empty while the master is closed: nothing is compared then (Q3 b).
+    pub fn mapset_import_targets(&self) -> Vec<PathBuf> {
+        let flagged = |r: &IntegrityReport| r.discrepancies() > 0 && r.import_would_change();
+        let rows = &self.async_jobs.mapset_overview.overview.rows;
+        rows.iter().filter(|r| self.mapset_row_integrity(&r.path).report().is_some_and(flagged)).map(|r| r.path.clone()).collect()
+    }
+
     /// Rises when this row's stored result changes (`Report`, or a `NotChecked` from a check).
     /// States worked out on read (Master, Pending, NoMaster, the open-master and save reasons)
     /// do not move it.

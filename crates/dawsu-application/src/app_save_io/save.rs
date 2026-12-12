@@ -211,6 +211,8 @@ impl Application {
                 &mut |done, total| progress.report(done, total),
             )
             .map(|plan| {
+                // The Save check lists what mastering could not fix; Save still goes through.
+                diagnostics.extend(crate::mix_notes::problems(&plan.mix_files.staged, &plan.out, &path));
                 let settings = settings.map(|mut settings| {
                     settings.hs_circle_ownership = plan.ownership.clone();
                     // In HS mode every written loose hit is a circle; a group left out before it

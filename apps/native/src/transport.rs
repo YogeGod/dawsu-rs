@@ -154,12 +154,15 @@ impl Transport {
 /// bar of 34 × 30 segments (go to start and end, cycle, stop, play, MIDI record; stop lit while
 /// stopped, play green while playing, cycle in the accent, record red while armed), then the black
 /// readout: the time in 18 px semibold (click to type one), BPM and TIME, and the selection.
+/// `trim` (a narrow window, R-TOOLBAR-COLLAPSE) leaves parts out: `1` BPM and TIME, `2` also the
+/// SELECTION cell, `3` also Go to start / Go to end with their tab (Z and V still work).
 pub fn show(
     ui: &mut egui::Ui,
     app: &mut Application,
     state: &mut Transport,
     selection: Option<&str>,
     playback_start: dawsu_application::presentation::PlaybackStart,
+    trim: usize,
 ) {
     use crate::chrome;
     let p = crate::theme::palette();
@@ -181,21 +184,24 @@ pub fn show(
                             chrome::icon_button_radius(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink, radius)
                         };
                         // Tauri's tab: 18 px on #1e1e1e, a 12 px chevron in #98989f, outer-left corners only.
-                        let tab = chrome::icon_button_radius(
-                            ui,
-                            if state.collapsed { "ChevronRight" } else { "ChevronLeft" },
-                            egui::vec2(18.0, 30.0),
-                            12.0,
-                            egui::Color32::from_rgb(30, 30, 30),
-                            p.selected,
-                            false,
-                            egui::Color32::from_rgb(152, 152, 159),
-                            left_r,
-                        );
-                        if tab.on_hover_text("Go to start and Go to end").clicked() {
+                        let first_r = if trim >= 3 { left_r } else { egui::CornerRadius::ZERO };
+                        let tab = (trim < 3).then(|| {
+                            chrome::icon_button_radius(
+                                ui,
+                                if state.collapsed { "ChevronRight" } else { "ChevronLeft" },
+                                egui::vec2(18.0, 30.0),
+                                12.0,
+                                egui::Color32::from_rgb(30, 30, 30),
+                                p.selected,
+                                false,
+                                egui::Color32::from_rgb(152, 152, 159),
+                                left_r,
+                            )
+                        });
+                        if tab.is_some_and(|tab| tab.on_hover_text("Go to start and Go to end").clicked()) {
                             state.collapsed = !state.collapsed;
                         }
-                        if !state.collapsed {
+                        if !state.collapsed && trim < 3 {
                             if seg(ui, "SkipBack", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to start (Z; twice: the song's start)").clicked()
                             {
                                 app.command("first");
@@ -204,10 +210,7 @@ pub fn show(
                                 app.command("last");
                             }
                         }
-                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }, egui::CornerRadius::ZERO)
-                            .on_hover_text("Cycle between L and R")
-                            .clicked()
-                        {
+                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }, first_r).on_hover_text("Cycle between L and R").clicked() {
                             app.set_cycle(!cycle);
                         }
                         if seg(ui, "Square", !playing, p.text, egui::CornerRadius::ZERO).on_hover_text("Stop").clicked() {
@@ -332,9 +335,12 @@ pub fn show(
                             ui.add(egui::Label::new(RichText::new(caption).size(11.0).color(p.muted)).extend());
                         });
                     };
-                    cell(ui, &tempo, "BPM", 12.0, p.text);
-                    cell(ui, &meter, "TIME", 12.0, p.text);
+                    if trim < 1 {
+                        cell(ui, &tempo, "BPM", 12.0, p.text);
+                        cell(ui, &meter, "TIME", 12.0, p.text);
+                    }
                     match selection {
+                        _ if trim >= 2 => {}
                         Some(stamp) => {
                             chrome_divider(ui);
                             selection_cell(ui, stamp);
@@ -371,9 +377,15 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str) {
     }
     let tip = if shown == stamp { format!("Click to copy {stamp} for a mod post") } else { format!("{stamp}\nClick to copy it for a mod post") };
     if value.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
-        ui.ctx().copy_text(stamp.to_string());
-        crate::toasts::show(copy_toast(stamp));
+        copy_selection(ui.ctx(), stamp);
     }
+}
+
+/// Copies the selection's modding timestamp and says so in a toast (the SELECTION cell and the
+/// header's `…` menu in a narrow window).
+pub(crate) fn copy_selection(ctx: &egui::Context, stamp: &str) {
+    ctx.copy_text(stamp.to_string());
+    crate::toasts::show(copy_toast(stamp));
 }
 
 /// The toast after the SELECTION cell copied a modding timestamp.

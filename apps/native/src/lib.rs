@@ -33,6 +33,7 @@ mod edit_dialogs;
 mod editor_screen;
 mod event_color;
 mod export;
+mod fit;
 mod folder_dnd;
 mod follow_ui;
 mod gpu_memory;
@@ -1127,9 +1128,10 @@ impl Native {
             .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
             .show(ui, |ui| {
                 let bar_rect = ui.max_rect();
+                let header_level = top_bar::header_fit_level(ui.ctx(), editor, editor && !self.keys_mode, bar_rect.width());
                 let asked = ui
                     .horizontal_centered(|ui| {
-                        if header::brand(ui, !showing_start) {
+                        if header::brand(ui, !showing_start, header_level >= 2) {
                             go_home = true;
                         }
                         ui.add_space(12.0);
@@ -1139,20 +1141,31 @@ impl Native {
                         if !showing_start {
                             ui.add_space(12.0);
                             let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
+                            let flex_left = ui.cursor().left();
                             header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
                             if top_bar::search_button(ui, search_mode) {
                                 open_palette_from_bar = true;
                             }
+                            let flex_w = ui.cursor().left() - flex_left;
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode);
+                                header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode, header_level, selection_time.as_deref());
                                 ui.add_space(8.0);
                                 // Transport centred on the window, clipped to the gap between map_chip and Export….
                                 let transport_slot = ui.available_rect_before_wrap();
                                 if transport_slot.width() > 40.0 {
                                     top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
-                                        transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
+                                        transport::show(
+                                            ui,
+                                            &mut self.app,
+                                            &mut self.transport,
+                                            selection_time.as_deref(),
+                                            self.playback_start,
+                                            header_level.saturating_sub(3),
+                                        );
                                     });
                                 }
+                                // After the transport is drawn, so its width is this pass's at this step.
+                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width());
                             });
                         }
                         asked

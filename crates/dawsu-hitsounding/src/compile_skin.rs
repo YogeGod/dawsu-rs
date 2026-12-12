@@ -4,9 +4,9 @@
 //! false `IndexesDiffer` sample mixes when a beatmap's timing points use `sampleIndex = 1`.
 
 use crate::compile::{Native, Slot};
-use crate::model::{Hitsounds, LaneSource, Moment};
+use crate::model::{Hitsounds, LaneSource, Moment, SliderBody, legacy_sample};
 use crate::rules::{self, saved_volume};
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_osu_format::FolderIndex;
 
 const WHISTLE: i32 = 2;
@@ -77,6 +77,28 @@ pub(crate) fn native_skin_fallback(hitsounds: &Hitsounds, folder: &FolderIndex, 
     let can_use_point_1 = point_index == 1 && used.iter().all(|&(set, role)| rules::standard_plays_skin(folder, set, role, 1));
     let target_index = if can_use_point_1 { 1 } else { 0 };
     Some(Native { slot: Slot::Normal(slot_set), additions, addition_set: addition, index: Some(target_index), volume })
+}
+
+/// Whether a slider body plays the same sounds with its timing line at custom index `from` and at
+/// `to`: its slide, its ticks when it has any, and its whistle when it is on. All three read the
+/// index at the body's lookup (`rules::slider_answer`), so the green line a head shares with its
+/// body may take the head's index only when this holds (owner, 2026-12-11).
+pub(crate) fn body_plays_same(folder_files: &[String], body: &SliderBody, from: i32, to: i32) -> bool {
+    let plays = |lane: &SampleIdentity, index: i32| match lane {
+        SampleIdentity::Standard { set, sound, .. } => {
+            let at = SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(index.max(0) as u32) };
+            Some(rules::resolve_one(&legacy_sample(&at), folder_files).plays)
+        }
+        SampleIdentity::File(_) => None,
+    };
+    let mut lanes = vec![body.slide().clone()];
+    if !body.ticks().is_empty() {
+        lanes.push(body.tick().clone());
+    }
+    if body.whistle() {
+        lanes.push(body.whistle_lane());
+    }
+    lanes.iter().all(|lane| plays(lane, from).is_some_and(|a| Some(a) == plays(lane, to)))
 }
 
 #[cfg(test)]

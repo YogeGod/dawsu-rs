@@ -13,6 +13,10 @@
 //! - **Findings list** beside the rows for the selected difficulty: each item opens that
 //!   difficulty at its time. Layered moments (pile-ups) show as "layered, not compared".
 //!
+//! - **Import master hitsounds…** on the master line: opens Copy hitsounds in import mode, the
+//!   open master as the source and the flagged difficulties ticked (OD5). The write is Copy's own
+//!   reviewed one.
+//!
 //! Read-only: nothing here edits a map or writes a file (osu! Ranking Criteria).
 
 use super::Ask;
@@ -175,25 +179,41 @@ pub(crate) fn badge(integrity: &RowIntegrity, stale: bool, p: &Palette) -> Optio
 fn report_badge(report: &IntegrityReport, p: &Palette) -> Badge {
     let count = report.discrepancies();
     if report.blocking > 0 {
-        let objects = if report.blocking == 1 { "1 object needs" } else { "objects need" };
-        let lead = if report.blocking == 1 { objects.to_string() } else { format!("{} {objects}", report.blocking) };
-        return Badge {
-            text: format!("{count} !"),
-            fill: Some(p.error),
-            ink: Color32::WHITE,
-            tip: format!(
-                "Import blocked: {lead} a green-line fix first. The master layers several sounds there, and osu! can only play them as one sample mix on a green line.\n{}",
-                summary(report)
-            ),
-        };
+        return Badge { text: format!("{count} !"), fill: Some(p.error), ink: Color32::WHITE, tip: format!("{}\n{}", blocked_reason(report), summary(report)) };
     }
     if report.nothing_to_compare() {
-        return Badge { text: "?".into(), fill: None, ink: p.warning, tip: "Nothing to compare: the master has no sounds at this difficulty's objects".into() };
+        return Badge {
+            text: "?".into(),
+            fill: None,
+            ink: p.warning,
+            tip: "Nothing to compare: the master has no sounds at this difficulty's objects (check the offset)".into(),
+        };
     }
     if report.is_clean() {
         return Badge { text: "✓".into(), fill: None, ink: p.play, tip: summary(report) };
     }
     Badge { text: count.to_string(), fill: Some(p.warning), ink: p.accent_ink, tip: summary(report) }
+}
+
+/// Why Import is blocked on a row: slider heads whose body cannot follow the master's sounds,
+/// and other objects the master's sounds cannot be written on as they are.
+fn blocked_reason(report: &IntegrityReport) -> String {
+    let heads = report.blocking_slider_heads.min(report.blocking);
+    let others = report.blocking - heads;
+    let mut lines = vec!["Import blocked:".to_string()];
+    if heads > 0 {
+        let lead = if heads == 1 { "1 slider head needs".to_string() } else { format!("{heads} slider heads need") };
+        lines.push(format!(
+            "{lead} a fix first. A slider body shares one green line with its head, and that line cannot give the head the master's sounds there. Common causes: a different sliderslide, slidertick or sliderwhistle file at the master's custom index, layered sounds or a hit's own volume in the master there, or an index or volume set on the slider itself."
+        ));
+    }
+    if others > 0 {
+        let lead = if others == 1 { "1 object needs".to_string() } else { format!("{others} objects need") };
+        lines.push(format!(
+            "{lead} a green-line fix first. osu! cannot play the master's sounds there as they are: a timing point or another object is too close for the green line, or the sounds need a sample mix."
+        ));
+    }
+    lines.join(" ")
 }
 
 /// The report in words: "3 differences from the master: 2 missing · 1 extra".
@@ -281,12 +301,93 @@ pub(crate) fn master_line(ui: &mut egui::Ui, app: &Application, rows: &[DiffSumm
             _ if stale || app.mapset_overview_in_flight() => (CHECKING.to_string(), p.muted),
             _ => ("Badges compare each difficulty's hitsounds with the master's".to_string(), p.muted),
         };
-        if text == CHECKING {
+        let checking = text == CHECKING;
+        if checking {
             ui.spinner();
         }
         ui.label(egui::RichText::new(text).size(11.0).color(color));
+        if pick.path().is_some() {
+            ask = import_button(ui, app, open_master, checking).or(ask.take());
+        }
     });
     ask
+}
+
+/// The master line's button label.
+pub(crate) const IMPORT: &str = "Import master hitsounds…";
+
+/// "Import master hitsounds…": asks for Copy hitsounds in import mode with the flagged
+/// difficulties ticked (`Ask::Import`). Off, with the reason on hover, until the open master's
+/// results are current and something is flagged.
+fn import_button(ui: &mut egui::Ui, app: &Application, open_master: bool, checking: bool) -> Option<Ask> {
+    let targets = app.mapset_import_targets();
+    let why_not = if !open_master {
+        Some("Open the master first: the other difficulties are compared while it is open".to_string())
+    } else if checking {
+        Some("Wait for the check to finish".to_string())
+    } else if targets.is_empty() {
+        Some(nothing_to_import(app))
+    } else {
+        None
+    };
+    let button = ui.add_enabled(why_not.is_none(), egui::Button::new(egui::RichText::new(IMPORT).size(11.0)));
+    // A focused button would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
+    if button.has_focus() {
+        button.surrender_focus();
+    }
+    let n = targets.len();
+    let tip = format!(
+        "Opens Copy hitsounds from the master with {n} flagged {} ticked. Nothing is written until you review and apply.",
+        if n == 1 { "difficulty" } else { "difficulties" }
+    );
+    let clicked = button.on_hover_text(tip).on_disabled_hover_text(why_not.unwrap_or_default()).clicked();
+    clicked.then_some(Ask::Import(targets))
+}
+
+/// Why Import has no difficulty to tick, from the children's reports (the button's off hover).
+pub(crate) fn nothing_to_import(app: &Application) -> String {
+    let rows = &app.mapset_overview().rows;
+    // Each row holds its report behind an `Arc`: no report is copied per frame.
+    let rows: Vec<RowIntegrity> = rows.iter().map(|r| app.mapset_row_integrity(&r.path)).collect();
+    nothing_to_import_in(rows.iter().filter_map(RowIntegrity::report))
+}
+
+fn nothing_to_import_in<'a>(reports: impl Iterator<Item = &'a IntegrityReport>) -> String {
+    let (mut heads, mut objects, mut offset, mut own) = (0, 0, 0, 0);
+    for r in reports {
+        if r.blocking_slider_heads > 0 {
+            heads += 1;
+        } else if r.blocking > 0 {
+            objects += 1;
+        } else if r.nothing_to_compare() {
+            offset += 1;
+        } else if r.child_only > 0 && !r.import_would_change() {
+            own += 1;
+        }
+    }
+    let blocked = |n: usize, by: &str| match n {
+        1 => format!("1 difficulty is blocked by {by} first (hover its red badge)"),
+        n => format!("{n} difficulties are blocked by {by} first (hover their red badges)"),
+    };
+    let mut lines = Vec::new();
+    if heads > 0 {
+        lines.push(blocked(heads, "slider heads that need a fix"));
+    }
+    if objects > 0 {
+        lines.push(blocked(objects, "objects that need a green-line fix"));
+    }
+    if offset > 0 {
+        let (lead, its) = if offset == 1 { ("1 difficulty".to_string(), "its") } else { (format!("{offset} difficulties"), "their") };
+        lines.push(format!("{lead}: the master's hits do not line up with any of {its} objects (check the offset)"));
+    }
+    if own > 0 {
+        let (lead, its) = if own == 1 { ("1 difficulty only has".to_string(), "its") } else { (format!("{own} difficulties only have"), "their") };
+        lines.push(format!("{lead} sounds of {its} own left: Import keeps them, remove them by hand"));
+    }
+    if lines.is_empty() {
+        return "Nothing to import: no difficulty differs from the master in a way Import can fix".to_string();
+    }
+    format!("Nothing to import:\n• {}", lines.join("\n• "))
 }
 
 /// The picker's text when no master is picked.
@@ -527,6 +628,42 @@ mod tests {
         assert_eq!(badge(&RowIntegrity::NoMaster, false, &p), None);
         let stale = badge(&RowIntegrity::Report(report().into()), true, &p).unwrap();
         assert!(stale.tip.starts_with(CHECKING) && stale.fill != Some(p.warning), "dimmed with Checking…");
+    }
+
+    fn clean() -> IntegrityReport {
+        IntegrityReport { covered: 3, compared: 3, child_objects: 3, ..IntegrityReport::default() }
+    }
+
+    #[test]
+    fn blocked_slider_heads_name_the_slider_head_not_a_sample_mix() {
+        let p = crate::theme::DARK;
+        let heads = IntegrityReport { blocking: 2, blocking_slider_heads: 2, ..clean() };
+        let tip = badge(&RowIntegrity::Report(heads.into()), false, &p).unwrap().tip;
+        assert!(tip.starts_with("Import blocked: 2 slider heads need a fix first. A slider body shares one green line with its head"), "{tip}");
+        assert!(tip.contains("sliderslide, slidertick or sliderwhistle file") && !tip.contains("sample mix on a green line"), "{tip}");
+        assert!(!tip.contains("objects need"), "no other blocked objects: {tip}");
+        let both = IntegrityReport { blocking: 3, blocking_slider_heads: 1, ..clean() };
+        let tip = badge(&RowIntegrity::Report(both.into()), false, &p).unwrap().tip;
+        assert!(tip.starts_with("Import blocked: 1 slider head needs a fix first."), "{tip}");
+        assert!(tip.contains("2 objects need a green-line fix first. osu! cannot play the master's sounds there"), "{tip}");
+    }
+
+    #[test]
+    fn nothing_to_import_names_each_real_reason() {
+        let text = |reports: &[IntegrityReport]| nothing_to_import_in(reports.iter());
+        let heads = IntegrityReport { blocking: 1, blocking_slider_heads: 1, ..clean() };
+        let objects = IntegrityReport { blocking: 1, ..clean() };
+        let offset = IntegrityReport { child_objects: 3, uncovered_neutral: 3, ..IntegrityReport::default() };
+        let own = IntegrityReport { child_only: 1, ..clean() };
+        assert_eq!(
+            text(&[heads.clone(), heads, objects, offset, own.clone(), own, clean()]),
+            "Nothing to import:\n\
+             • 2 difficulties are blocked by slider heads that need a fix first (hover their red badges)\n\
+             • 1 difficulty is blocked by objects that need a green-line fix first (hover its red badge)\n\
+             • 1 difficulty: the master's hits do not line up with any of its objects (check the offset)\n\
+             • 2 difficulties only have sounds of their own left: Import keeps them, remove them by hand"
+        );
+        assert_eq!(text(&[clean()]), "Nothing to import: no difficulty differs from the master in a way Import can fix");
     }
 
     #[test]

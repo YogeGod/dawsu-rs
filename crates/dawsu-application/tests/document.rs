@@ -198,7 +198,9 @@ fn file_names(root: &std::path::Path) -> Vec<String> {
 fn assert_frames(path: &std::path::Path, expected: &[f32]) {
     let clip = dawsu_audio::decode(path).unwrap();
     let actual: Vec<f32> = clip.samples.chunks_exact(clip.channels).map(|frame| frame[0]).collect();
-    assert_eq!(actual.len(), expected.len(), "{}: {actual:?}", path.display());
+    // A mix dawsu! makes is padded with silence to 25 ms (osu! ranking, 2026-12-10).
+    let padded = actual.len() > expected.len() && actual.len() == 1200 && actual[expected.len()..].iter().all(|a| *a == 0.0);
+    assert!(actual.len() == expected.len() || padded, "{}: {} frames, {:?}", path.display(), actual.len(), &actual[..expected.len().min(actual.len())]);
     for (a, e) in actual.iter().zip(expected) {
         assert!((a - e).abs() < 0.0001, "{}: {actual:?} vs {expected:?}", path.display());
     }
@@ -446,14 +448,16 @@ fn a_merged_file_that_would_clip_raises_the_object_volume_instead() {
     );
     save_document(&d, scratch.path("backups")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("256,192,1000,1,8,1:2:5:75:\r\n"), "{text}");
-    // In game each file plays at 75%: 1.0 x 0.75 and 0.1667 x 0.75 match the editor's 0.75 and 0.125.
-    assert_frames(&root.join("soft-hitclap5.wav"), &[0.99997]);
-    assert_frames(&root.join("normal-hitnormal5.wav"), &[0.25 * 50.0 / 75.0]);
+    // Owner Q3 (2026-12-10): both files are turned down by s = 0.96605 / 1.5 so the clap file
+    // stays under -0.3 dBTP, and the volume rises to round(50 / s) = 78.
+    assert!(text.contains("256,192,1000,1,8,1:2:5:78:\r\n"), "{text}");
+    let s = dawsu_export::rc_master::WAV_CEILING / 1.5;
+    assert_frames(&root.join("soft-hitclap5.wav"), &[1.5 * s]);
+    assert_frames(&root.join("normal-hitnormal5.wav"), &[0.25 * s]);
 }
 
 #[test]
-fn a_merge_that_clips_even_at_full_volume_clips_in_its_file() {
+fn a_merge_that_would_clip_even_at_full_volume_is_turned_down_in_its_file() {
     let scratch = Scratch::new("application-save-role-clip");
     let (root, path) = mapset(
         &scratch,
@@ -475,8 +479,11 @@ fn a_merge_that_clips_even_at_full_volume_clips_in_its_file() {
     save_document(&d, scratch.path("backups")).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(text.contains("256,192,1000,1,8,1:2:5:100:\r\n"), "{text}");
-    // 1.2 would be needed at 100%; osu! would clip it too.
-    assert_frames(&root.join("soft-hitclap5.wav"), &[0.99997]);
+    // 1.2 would be needed at 100%, which clips: the file is turned down under -0.3 dBTP instead,
+    // and the hit plays 100 x s / 80 of its drawn loudness.
+    let s = dawsu_export::rc_master::WAV_CEILING / 1.5;
+    assert_frames(&root.join("soft-hitclap5.wav"), &[1.5 * s]);
+    assert_frames(&root.join("normal-hitnormal5.wav"), &[0.25 * s]);
 }
 
 #[test]
