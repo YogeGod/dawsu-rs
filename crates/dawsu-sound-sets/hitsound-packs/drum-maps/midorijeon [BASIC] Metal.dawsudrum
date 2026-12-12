@@ -18,24 +18,24 @@
     },
     {
       "Id": "1534e936-ec78-abdf-1924-3a3674dc6552",
-      "Name": "Snare",
+      "Name": "Low Clap",
       "LaneKey": "BeatmapFile|normal-hitclap.wav",
       "SlotKey": "BeatmapFile|normal-hitclap.wav",
-      "MidiNote": 38
+      "MidiNote": 39
     },
     {
       "Id": "af2fb283-baff-71a0-dc6c-0d3dc9ee38c1",
-      "Name": "Snare 2 or Clap",
+      "Name": "Clap",
       "LaneKey": "BeatmapFile|soft-hitclap.wav",
       "SlotKey": "BeatmapFile|soft-hitclap.wav",
-      "MidiNote": 40
+      "MidiNote": 39
     },
     {
       "Id": "52e5eb83-f30d-1e36-f359-5e8ed2e41339",
-      "Name": "High Tom",
+      "Name": "Snare",
       "LaneKey": "BeatmapFile|drum-hitclap.wav",
       "SlotKey": "BeatmapFile|drum-hitclap.wav",
-      "MidiNote": 48
+      "MidiNote": 38
     },
     {
       "Id": "1c4b6cc6-6d82-43cf-c939-43530b8f983e",

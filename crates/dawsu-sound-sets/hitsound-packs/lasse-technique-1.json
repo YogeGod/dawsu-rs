@@ -53,10 +53,6 @@
     {
       "role": "Whistle (normal)",
       "slot": "normal-hitwhistle"
-    },
-    {
-      "role": "Whistle (drum)",
-      "slot": "drum-hitwhistle"
     }
   ]
 }

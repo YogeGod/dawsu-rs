@@ -57,13 +57,6 @@
       "LaneKey": "BeatmapFile|normal-hitwhistle.wav",
       "SlotKey": "BeatmapFile|normal-hitwhistle.wav",
       "MidiNote": null
-    },
-    {
-      "Id": "fbfefce9-eb82-dfb3-6818-a5817686fb5d",
-      "Name": "Whistle (drum)",
-      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
-      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
-      "MidiNote": null
     }
   ],
   "Audio": []

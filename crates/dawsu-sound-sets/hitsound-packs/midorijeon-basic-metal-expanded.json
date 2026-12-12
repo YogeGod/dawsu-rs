@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "id": "midorijeon-basic-metal-expanded",
+  "name": "midorijeon [BASIC] Metal Expanded",
+  "authors": [
+    {
+      "name": "midorijeon"
+    }
+  ],
+  "source": "https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ",
+  "guide": "https://docs.google.com/document/d/1yr5w8D7jt7LwN8CfgDNfJicbONR3wS4nbgyiISy9NIE",
+  "license": "None stated.",
+  "redistribution": "not_stated",
+  "layout": "[BASIC] Metal plus C2 samples, no normal-hitfinish. The guide's metal method: snare on drum-hitclap; kick on normal-hitnormal (Kick 2 on drum-hitnormal), low clap on normal-hitclap, clap on soft-hitclap, low tom on drum-hitfinish",
+  "roles_from": "author_guide",
+  "slots_from": "file_name",
+  "drum_map": "midorijeon [BASIC] Metal Expanded.dawsudrum",
+  "samples": [
+    {
+      "file": "normal-hitnormal.ogg",
+      "role": "Kick",
+      "slot": "normal-hitnormal",
+      "midi_note": 36
+    },
+    {
+      "file": "drum-hitnormal.ogg",
+      "role": "Kick 2",
+      "slot": "drum-hitnormal",
+      "midi_note": 35
+    },
+    {
+      "file": "normal-hitclap.ogg",
+      "role": "Low Clap",
+      "slot": "normal-hitclap",
+      "midi_note": 39
+    },
+    {
+      "file": "soft-hitclap.ogg",
+      "role": "Clap",
+      "slot": "soft-hitclap",
+      "midi_note": 39
+    },
+    {
+      "file": "drum-hitclap.ogg",
+      "role": "Snare",
+      "slot": "drum-hitclap",
+      "midi_note": 38
+    },
+    {
+      "file": "drum-hitfinish.ogg",
+      "role": "Low Tom",
+      "slot": "drum-hitfinish",
+      "midi_note": 41
+    },
+    {
+      "file": "drum-hitwhistle.ogg",
+      "role": "Hi-Hat",
+      "slot": "drum-hitwhistle",
+      "midi_note": 42
+    },
+    {
+      "file": "soft-hitfinish.ogg",
+      "role": "Crash",
+      "slot": "soft-hitfinish",
+      "midi_note": 49
+    },
+    {
+      "file": "soft-hitwhistle.ogg",
+      "role": "Whistle",
+      "slot": "soft-hitwhistle"
+    },
+    {
+      "file": "normal-hitwhistle.ogg",
+      "role": "Whistle (normal)",
+      "slot": "normal-hitwhistle"
+    },
+    {
+      "file": "soft-sliderslide.wav",
+      "role": "Slider slide",
+      "slot": "soft-sliderslide"
+    },
+    {
+      "file": "normal-hitnormal2.ogg",
+      "role": "Kick (C2)",
+      "slot": "normal-hitnormal2",
+      "midi_note": 36
+    },
+    {
+      "file": "soft-hitclap2.ogg",
+      "role": "Clap (C2)",
+      "slot": "soft-hitclap2",
+      "midi_note": 39
+    },
+    {
+      "file": "soft-hitfinish2.ogg",
+      "role": "Crash (C2)",
+      "slot": "soft-hitfinish2",
+      "midi_note": 49
+    },
+    {
+      "file": "soft-hitwhistle2.ogg",
+      "role": "Whistle (C2)",
+      "slot": "soft-hitwhistle2"
+    },
+    {
+      "file": "soft-sliderslide2.wav",
+      "role": "Slider slide (C2)",
+      "slot": "soft-sliderslide2"
+    }
+  ]
+}

@@ -25,10 +25,11 @@ Each pack's `.json` file says where its roles and slots come from:
   (technique 1)
 - Licence: None stated.
 - Roles: his guide's technique 1 (kick and snare both on claps, the cymbal and whistle copied into
-  both sets, toms on the drum additions). Slots: the exact sample names his own ranked maps use,
-  such as BAND-MAID "I can't live without you" (<https://osu.ppy.sh/beatmapsets/1093430>). In that
-  map's folder, `normal-hitclap` measures as a kick and `soft-hitclap` as a snare. The pack's own
-  file list was not seen, so dawsu! looks for each sample under its osu! name.
+  both sets, toms on the drum additions). Slots: the sample names one of his own ranked maps uses,
+  BAND-MAID "I can't live without you" (<https://osu.ppy.sh/beatmapsets/1093430>). In that map's
+  folder, `normal-hitclap` measures as a kick and `soft-hitclap` as a snare. His other maps use
+  other custom indexes. The pack's own file list was not seen, so dawsu! looks for each sample
+  under its osu! name.
 
 ## Lasse technique 2 (kick on normal-hitnormal)
 
@@ -38,7 +39,9 @@ Each pack's `.json` file says where its roles and slots come from:
   (technique 2)
 - Licence: None stated.
 - Roles and slots: his guide's technique 2 (one snare on both claps, the kick on
-  `normal-hitnormal`; he says `drum-hitnormal` is fine too). The file list was not seen.
+  `normal-hitnormal`; he says `drum-hitnormal` is fine too). His ranked map Marie "worthless"
+  (<https://osu.ppy.sh/beatmapsets/1665052>) uses the kick on `normal-hitnormal` and the snare on
+  `soft-hitclap`. The file list was not seen.
 
 ## midorijeon [BASIC] Anime
 
@@ -48,6 +51,13 @@ Each pack's `.json` file says where its roles and slots come from:
 - Guide: <https://docs.google.com/document/d/1yr5w8D7jt7LwN8CfgDNfJicbONR3wS4nbgyiISy9NIE>
 - Licence: None stated.
 - Roles: from the guide's slot names. Slots: the files are already named for their osu! slot.
+
+## midorijeon [BASIC] Anime Expanded
+
+- Author: midorijeon
+- Source: <https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ> (subfolder
+  `[BASIC] Anime Expanded`; its "Substitute Toms" subfolder is not mapped)
+- Licence: None stated.
 
 ## midorijeon [BASIC] Electronic
 
@@ -62,9 +72,15 @@ Each pack's `.json` file says where its roles and slots come from:
 - Source: <https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ> (subfolder
   `[BASIC] Metal`)
 - Licence: None stated.
-- Roles: dawsu!'s reading of the guide's slot names. The guide's metal note puts the snare on
-  `drum-hitclap`; this preset calls that slot High Tom. Listen to check. The same goes for
-  `[BASIC] midorijeon`, which has the same file names.
+- Roles: the guide's metal method, which puts the snare on `drum-hitclap`. The other slots follow
+  the guide's slot names.
+
+## midorijeon [BASIC] Metal Expanded
+
+- Author: midorijeon
+- Source: <https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ> (subfolder
+  `[BASIC] Metal Expanded`)
+- Licence: None stated.
 
 ## midorijeon [BASIC] midorijeon
 
@@ -72,6 +88,16 @@ Each pack's `.json` file says where its roles and slots come from:
 - Source: <https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ> (subfolder
   `[BASIC] midorijeon`)
 - Licence: None stated.
+- Roles: dawsu!'s reading of the guide's slot names (`drum-hitclap` as High Tom). It has the same
+  file names as `[BASIC] Metal`, which follows the metal method instead. Listen to check.
+
+## midorijeon [BASIC] midorijeon Expanded
+
+- Author: midorijeon
+- Source: <https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ> (subfolder
+  `[BASIC] midorijeon Expanded`)
+- Licence: None stated.
+- Roles: as `[BASIC] midorijeon`.
 
 ## midorijeon [N-HC KICKS] Anime
 
