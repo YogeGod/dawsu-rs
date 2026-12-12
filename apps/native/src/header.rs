@@ -94,6 +94,7 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
     let response = response.on_hover_text(tip);
     egui::Popup::menu(&response).show(|ui| {
+        crate::theme::menu(ui);
         for difficulty in &scene.difficulties {
             let version = crate::strip::label(difficulty);
             let current = *difficulty == scene.path;

@@ -170,9 +170,17 @@ pub fn paint_row_hits(
         |ms| problem_times.contains(&(ms.round() as i64)),
         |ms| merge_times.is_some_and(|set| set.contains(&(ms.round() as i64))),
     );
+    let follow_ms = view.motion.follow_offset_ms();
     for mark in marks {
-        let x = time_left + view.x_of(mark.ms);
+        // A selected hit being dragged glides the last snap step (`hit_motion`, 0 when idle).
+        let x = time_left + view.x_of(if mark.selected { mark.ms - follow_ms } else { mark.ms });
+        // A just-placed hit pops: a slight scale-up from 70 % and a fade-in over 120 ms.
+        let (radius, height, pop_alpha) = match view.motion.pop(row.scene_row, mark.ms) {
+            Some((scale, alpha)) => (radius * scale, height * scale, alpha),
+            None => (radius, height, 1.0),
+        };
         let (base_colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
+        let base_colour = if pop_alpha < 1.0 { base_colour.gamma_multiply(pop_alpha) } else { base_colour };
         let light = if !row.muted && mark.volume.is_some() {
             hit_light_intensity(lighting.playhead_ms, mark.ms, lighting.playing, lighting.reduced_motion)
         } else {

@@ -407,6 +407,7 @@ fn instrument_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     let mut rename = false;
     let n_resp = n_resp.on_hover_text("Double-click or right-click to rename instrument");
     n_resp.context_menu(|ui| {
+        crate::theme::menu(ui);
         if ui.button("Rename").clicked() {
             rename = true;
             ui.close();

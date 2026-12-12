@@ -173,7 +173,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         .pivot(egui::Align2::LEFT_BOTTOM)
         .fixed_pos(egui::pos2(cell.left(), cell.top() - 4.0))
         .show(ui.ctx(), |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            crate::theme::popover().show(ui, |ui| {
                 ui.label(RichText::new("Sibling difficulty coverage").weak().small());
                 for (row, (_, height)) in ribbon.rows.iter().zip(&rects) {
                     let text = summary(row);

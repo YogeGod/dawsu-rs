@@ -343,66 +343,61 @@ pub fn show_folder_menu(
 
     let area =
         egui::Area::new(egui::Id::unique("sample-folder-context-menu")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(p.panel)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(6)
-                .inner_margin(6)
-                .shadow(egui::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(150) })
-                .show(ui, |ui| {
-                    ui.set_width(menu_w - 12.0);
-                    ui.label(RichText::new(format!("{} folder", folder_name(&group))).size(11.0).color(p.muted));
-                    ui.add_space(4.0);
-                    if menu_row(ui, !busy && can_up, "Move up").clicked() {
-                        if let Some(i) = pos_idx {
-                            let next = moved_order(&shown, &group, i - 1);
-                            if let Err(err) = app.reorder_folders(next) {
-                                app.set_error(Some(err));
-                            }
-                        }
-                        close = true;
-                    }
-                    if menu_row(ui, !busy && can_down, "Move down").clicked() {
-                        if let Some(i) = pos_idx {
-                            let next = moved_order(&shown, &group, i + 2);
-                            if let Err(err) = app.reorder_folders(next) {
-                                app.set_error(Some(err));
-                            }
-                        }
-                        close = true;
-                    }
-                    ui.separator();
-                    if menu_row(ui, !busy, "Folder color…").clicked() {
-                        color_popover.open_at(
-                            ctx,
-                            anchor,
-                            crate::color_popover::ColorTarget::SampleFolder {
-                                group: group.clone(),
-                                label: folder_name(&group).to_owned(),
-                                current: lanes.folder_colours.get(&group).cloned(),
-                            },
-                        );
-                        close = true;
-                    }
-                    if menu_row(ui, !busy && !folder_lane_keys.is_empty(), "Color all lanes in folder…").clicked() {
-                        color_popover.open_at(
-                            ctx,
-                            anchor,
-                            crate::color_popover::ColorTarget::HitsoundTracks {
-                                keys: folder_lane_keys,
-                                label: format!("{} lanes", folder_name(&group)),
-                                current: None,
-                            },
-                        );
-                        close = true;
-                    }
-                    if menu_row(ui, !busy && has_color, "Reset folder color").clicked() {
-                        if let Err(err) = app.set_folder_color(&group, None) {
+            crate::theme::popover().show(ui, |ui| {
+                crate::theme::menu(ui);
+                ui.set_width(menu_w - 12.0);
+                ui.label(RichText::new(format!("{} folder", folder_name(&group))).size(11.0).color(p.muted));
+                ui.add_space(4.0);
+                if menu_row(ui, !busy && can_up, "Move up").clicked() {
+                    if let Some(i) = pos_idx {
+                        let next = moved_order(&shown, &group, i - 1);
+                        if let Err(err) = app.reorder_folders(next) {
                             app.set_error(Some(err));
                         }
-                        close = true;
                     }
-                });
+                    close = true;
+                }
+                if menu_row(ui, !busy && can_down, "Move down").clicked() {
+                    if let Some(i) = pos_idx {
+                        let next = moved_order(&shown, &group, i + 2);
+                        if let Err(err) = app.reorder_folders(next) {
+                            app.set_error(Some(err));
+                        }
+                    }
+                    close = true;
+                }
+                ui.separator();
+                if menu_row(ui, !busy, "Folder color…").clicked() {
+                    color_popover.open_at(
+                        ctx,
+                        anchor,
+                        crate::color_popover::ColorTarget::SampleFolder {
+                            group: group.clone(),
+                            label: folder_name(&group).to_owned(),
+                            current: lanes.folder_colours.get(&group).cloned(),
+                        },
+                    );
+                    close = true;
+                }
+                if menu_row(ui, !busy && !folder_lane_keys.is_empty(), "Color all lanes in folder…").clicked() {
+                    color_popover.open_at(
+                        ctx,
+                        anchor,
+                        crate::color_popover::ColorTarget::HitsoundTracks {
+                            keys: folder_lane_keys,
+                            label: format!("{} lanes", folder_name(&group)),
+                            current: None,
+                        },
+                    );
+                    close = true;
+                }
+                if menu_row(ui, !busy && has_color, "Reset folder color").clicked() {
+                    if let Err(err) = app.set_folder_color(&group, None) {
+                        app.set_error(Some(err));
+                    }
+                    close = true;
+                }
+            });
         });
 
     if close {

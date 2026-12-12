@@ -250,7 +250,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
                 let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
                 if selected > 0 {
-                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.hover)));
+                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.chrome)));
                 }
                 if app.external_osu_changed() {
                     ui.label(RichText::new(".osu changed on disk").color(p.warning));

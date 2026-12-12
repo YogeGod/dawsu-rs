@@ -210,6 +210,7 @@ fn drums_with_inline_kit(
     kit_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, "Kit ▾"));
     let kit_resp = kit_resp.on_hover_text("Kit actions (Drum Map Setup, Rebuild, Hitsound Pack)");
     egui::Popup::menu(&kit_resp).show(|ui| {
+        crate::theme::menu(ui);
         if has_drum_vst {
             if ui.button("Rebuild from instrument…").clicked() {
                 state.open_rebuild_dialog(app, drums);

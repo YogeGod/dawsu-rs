@@ -194,7 +194,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     let refresh_btn = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Refresh media folder").rect();
     let filters_btn = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Filters").rect();
     assert!(
-        (right_zone.width() - crate::workspace_zones::RIGHT_ZONE_W).abs() <= 2.0 && filters_btn.right() <= right_zone.right() - 2.0,
+        (right_zone.width() - crate::panel_sizes::SIDE.2).abs() <= 2.0 && filters_btn.right() <= right_zone.right() - 2.0,
         "Right Zone width/buttons overflow: right_zone={right_zone:?}, refresh_btn={refresh_btn:?}, filters_btn={filters_btn:?}"
     );
     assert_rect_in_viewport(refresh_btn, right_zone, "1024x640 Media button Refresh media folder");

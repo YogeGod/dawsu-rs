@@ -37,7 +37,7 @@ fn write_scale_in(file: &std::path::Path, zoom: f32) -> Result<(), String> {
 }
 
 /// Toasts a save error once, until a later save of the same thing works again.
-fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Result<(), String>) {
+pub(crate) fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Result<(), String>) {
     let failed = result.is_err();
     if failing.swap(failed, std::sync::atomic::Ordering::Relaxed) != failed
         && let Err(error) = result

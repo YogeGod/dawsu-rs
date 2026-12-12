@@ -111,6 +111,7 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
     let title = info.as_ref().map_or("No active lane", |i| i.title.as_str());
     let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
     egui::Popup::menu(&presets_btn).show(|ui| {
+        crate::theme::menu(ui);
         ui.set_min_width(188.0);
         ui.label(RichText::new("Gain presets").small().strong());
         for (label, gain) in [("Unity (100%)", 1.0f32), ("Boost (+3 dB)", 1.41f32), ("Soft (70%)", 0.70f32), ("Subtle (40%)", 0.40f32)] {
@@ -234,6 +235,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
         }
     }
     egui::Popup::menu(&presets_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        crate::theme::menu(ui);
         ui.set_min_width(188.0);
         if let Some(ref t) = track
             && t.is_soundfont

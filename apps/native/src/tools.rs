@@ -156,6 +156,7 @@ pub fn show_compact(
                 // and when an overflow tool is active we also keep `"▾"` beside its icon).
                 let more = crate::chrome::pill_compact(ui, more_pill, compact && !other).on_hover_text(tip);
                 egui::Popup::menu(&more).show(|ui| {
+                    crate::theme::menu(ui);
                     for (kind, label) in pills().into_iter().filter(|(k, _)| !main.contains(k)) {
                         if ui.add(egui::Button::selectable(tool == kind, label)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
                             app.set_tool(kind);
@@ -251,7 +252,7 @@ pub fn show_compact(
             let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(grid.rect.left_bottom() + egui::vec2(0.0, 4.0)).show(
                 ui.ctx(),
                 |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+                    crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
                 },
             );
             let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
@@ -313,6 +314,7 @@ fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, ma
         more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Insert volume presets"));
         let more = more.on_hover_text("Insert volume presets");
         egui::Popup::menu(&more).show(|ui| {
+            crate::theme::menu(ui);
             if ui
                 .add(egui::Button::selectable(match_hit, "Match hit (auto)"))
                 .on_hover_text("Match each existing hit's volume when adding hitsounds (prevents extra WAV mixes)")

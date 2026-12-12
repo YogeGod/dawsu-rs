@@ -39,6 +39,7 @@ mod overview_ruler_zoom;
 mod overview_screen;
 mod palette_menus_prefs_modes;
 mod perf_timeline;
+mod redesign;
 mod ruler_zoom;
 mod sample_editor_d1;
 mod sample_editor_d2_d3;

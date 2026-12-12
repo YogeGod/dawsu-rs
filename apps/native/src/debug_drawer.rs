@@ -85,6 +85,7 @@ impl crate::Native {
             recording: self.app.midi_recorder.armed,
             meters_live: peaks,
             stroke: self.stroke,
+            animating: self.view.motion.is_active(),
             focused: focused != Some(false),
             midi_connected: self.app.midi_recorder.listener.is_connected(),
             background_jobs: self.app.has_active_background_jobs(),

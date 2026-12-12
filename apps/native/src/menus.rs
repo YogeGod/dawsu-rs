@@ -528,6 +528,7 @@ fn render_rows(
                 let resp = ui
                     .add_enabled_ui(allow, |ui| {
                         ui.menu_button(label, |ui| {
+                            crate::theme::menu(ui);
                             for (mode, text) in [
                                 (PlaybackStart::Cursor, "Playhead"),
                                 (PlaybackStart::Left, "Left locator (L)"),
@@ -550,6 +551,7 @@ fn render_rows(
                 let resp = ui
                     .add_enabled_ui(allow, |ui| {
                         ui.menu_button(label, |ui| {
+                            crate::theme::menu(ui);
                             let now = app.playback_speed();
                             for speed in SPEEDS {
                                 if ui.radio(now == speed, format!("{}%", (speed * 100.0) as u32)).clicked() {
@@ -569,6 +571,7 @@ fn render_rows(
                 let resp = ui
                     .add_enabled_ui(allow, |ui| {
                         ui.menu_button(label, |ui| {
+                            crate::theme::menu(ui);
                             let open = app.document().map(|d| d.path.clone());
                             let mut maps = app.document().map(|d| d.difficulties.clone()).unwrap_or_default();
                             maps.sort();

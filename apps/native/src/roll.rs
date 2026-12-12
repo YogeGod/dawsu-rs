@@ -963,6 +963,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 .inner
                 .on_hover_text(format!("Track instrument: {name}"));
             egui::Popup::menu(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+                crate::theme::menu(ui);
                 ribbon_instrument::show_instrument_picker_menu(ui, app, roll, &summary, track.as_ref(), "track-instruments", &mut asks);
             });
         });
@@ -1220,6 +1221,7 @@ pub fn inspector_footer(ui: &mut egui::Ui, app: &mut Application, roll: &mut Rol
         }
         if !disabled {
             egui::Popup::menu(&more_resp).show(|ui| {
+                crate::theme::menu(ui);
                 ui.set_min_width(180.0);
                 if ui.button("Export to Hitsounds").clicked() {
                     export_to_hitsounds = true;

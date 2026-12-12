@@ -81,6 +81,9 @@ pub struct View {
     pub(crate) slider_lanes: crate::slider_lanes::SliderLanesState,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
+    /// Placement pops and the drag follow of hit diamonds (`hit_motion`), and the resizable panel sizes.
+    pub(crate) motion: crate::hit_motion::HitMotion,
+    pub(crate) sizes: crate::panel_sizes::PanelSizes,
 }
 
 type NodeRadius = (f32, bool);
@@ -133,6 +136,8 @@ impl Default for View {
             zoom_steps: 0,
             slider_lanes: Default::default(),
             cache: RenderCache::default(),
+            motion: Default::default(),
+            sizes: Default::default(),
         }
     }
 }
@@ -982,7 +987,6 @@ pub fn header_width(window_width: f32) -> f32 {
 }
 pub(crate) const RULER_H: f32 = 40.0;
 const OVERVIEW_H: f32 = 45.0;
-const VOLUME_H: f32 = 160.0;
 /// How much of the view one wheel notch pans (FIX-05: 15-20%).
 const PAN_PER_NOTCH: f32 = 0.175;
 /// How far left of the song start the view may scroll.
@@ -1033,14 +1037,9 @@ pub fn show(
     let overview =
         Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
     let max_lower = (rect.height() - RULER_H - slider_drawer_h - song_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
-    let lower_h = if !app.preferences().show_controller {
-        0.0
-    } else if view.mixer {
-        (rect.height() * 0.60).clamp(210.0, 300.0).min(max_lower)
-    } else {
-        VOLUME_H.min(max_lower)
-    };
+    let lower_h = if !app.preferences().show_controller { 0.0 } else { view.sizes.lower_height(view.mixer, rect.height()).min(max_lower) };
     let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
+    let lower_grip = crate::panel_sizes::lower_grip(ui, app, view, rect, volume_lane.top(), lower_h);
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, song_top), Pos2::new(main.right(), song_top + song_h));
     let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom() + guide_h), main.max);
@@ -1375,6 +1374,7 @@ pub fn show(
                     10.0,
                 );
             let on_lanes = !song_splitter_active
+                && !lower_grip
                 && !view.ruler_scrubbing
                 && !view.volume_line.is_dragging()
                 && !vol_owned
@@ -1388,7 +1388,7 @@ pub fn show(
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
                     && view.vol_handles.contains_handle(pos));
-            let on_volume = !view.mixer && !line_mode && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
+            let on_volume = !view.mixer && !line_mode && !lower_grip && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
             let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
             let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) {
                 nearest_hit_ms(lanes_data, ms, &volume_scope, crate::timeline_paint::hit_reach_ms(view.ms_per_px)).unwrap_or(ms)
@@ -2113,7 +2113,7 @@ pub fn show(
         } else if keys.is_none() {
             painter.rect_filled(volume_lane, 0.0, p.canvas);
         }
-        painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, Stroke::new(1.0, p.border));
+        painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, crate::panel_sizes::edge_stroke(lower_grip, p));
         painter.vline(time_left - 0.5, volume_lane.top()..=volume_lane.bottom(), Stroke::new(1.0, p.border));
         volume_line::show_panel_header(ui, &painter, app, view, keys.as_ref(), rect.left(), HEADER_W, volume_lane, line_mode, &mut actions);
         if !view.mixer && keys.is_none() {

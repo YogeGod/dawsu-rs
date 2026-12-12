@@ -788,13 +788,14 @@ fn wave1_item6_color_scheme_preferences_roundtrip_and_live_theme() {
     });
     assert!(has_slate_ruler, "timeline ruler must render using active Slate theme color {slate_ruler:?}, not hardcoded Obsidian rgb(8,8,10)");
 
-    let slate_status = slate_palette.hover;
+    // The status bar matches the top bar's `chrome` fill since the 2026-12-12 redesign (was `hover`).
+    let slate_status = slate_palette.chrome;
     let status_top = super::DEFAULT_SIZE.y - 34.0;
     let has_slate_status = out.shapes.iter().any(|cs| match &cs.shape {
         egui::Shape::Rect(r) => r.fill == slate_status && r.rect.top() >= status_top && r.rect.width() > 400.0,
         _ => false,
     });
-    assert!(has_slate_status, "status bar must render using active Slate palette hover color {slate_status:?}, not hardcoded rgb(48,48,54)");
+    assert!(has_slate_status, "status bar must render using active Slate palette chrome color {slate_status:?}, not hardcoded rgb(48,48,54)");
 
     // Persisted colour-scheme.json must survive inside the isolated data root (never %LOCALAPPDATA%).
     let saved_file = scratch.path("data").join("colour-scheme.json");

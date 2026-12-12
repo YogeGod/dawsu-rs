@@ -70,6 +70,7 @@ impl Native {
                 map_preview: self.map_preview,
                 preview_window: &mut self.preview_window,
                 mode: inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled)),
+                sizes: &mut self.view.sizes,
             },
         );
         if self.zones.right_zone.is_some() && zone_outcome.rects.right_zone.is_none() {
@@ -527,8 +528,8 @@ impl Native {
             let prefs = this.app.preferences();
             let width_px = (total
                 - timeline::header_width(total)
-                - if prefs.show_inspector { workspace_zones::LEFT_INSPECTOR_W } else { 0.0 }
-                - if prefs.show_browser { workspace_zones::RIGHT_ZONE_W } else { 0.0 })
+                - if prefs.show_inspector { this.view.sizes.side_widths(total).0 } else { 0.0 }
+                - if prefs.show_browser { this.view.sizes.side_widths(total).1 } else { 0.0 })
             .max(200.0);
             this.view.start_ms = ms - f64::from(width_px) * this.view.ms_per_px / 2.0;
             this.view.clamp_start(this.song.duration_ms, width_px);

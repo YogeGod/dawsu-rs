@@ -9,10 +9,6 @@ use crate::{browser, chrome, inspector, inspector_chrome, inspector_track_header
 use dawsu_application::{Application, normalize_right_zone_tab, view::SceneSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, vec2};
 
-/// Fixed widths for the two side zones (532 px total -> 492 px timeline at 1024x640).
-pub const LEFT_INSPECTOR_W: f32 = 264.0;
-pub const RIGHT_ZONE_W: f32 = 268.0;
-
 /// Active tab inside the Right Zone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RightZoneTab {
@@ -73,6 +69,8 @@ pub struct ZoneContext<'a> {
     pub map_preview: bool,
     pub preview_window: &'a mut bool,
     pub mode: inspector::InspectorMode,
+    /// Resizable panel widths (`panel_sizes`), saved when a drag ends.
+    pub sizes: &'a mut crate::panel_sizes::PanelSizes,
 }
 
 /// Result returned by [`show`] back to `main.rs`.
@@ -101,7 +99,8 @@ pub fn hover_zone(pointer: Option<Pos2>, mixer_rect: Option<Rect>, rects: ZoneRe
 /// Renders the Left Inspector and tabbed Right Zone panels, committing any panel-fold clicks once
 /// after both `show_collapsible` closures return so local booleans never overwrite preference updates.
 pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
-    let ZoneContext { app, scene, lanes, inspector, browser, roll, preview, map_preview, preview_window, mode } = ctx;
+    let ZoneContext { app, scene, lanes, inspector, browser, roll, preview, map_preview, preview_window, mode, sizes } = ctx;
+    let (left_w, right_w) = sizes.side_widths(ui.ctx().content_rect().width());
 
     inspector.mode = mode;
     let keys_mode = mode.is_keysounds();
@@ -121,7 +120,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     let mut inspector_ask = None;
     let mut track_ask = None;
 
-    let left_panel = egui::Panel::left("inspector").exact_size(LEFT_INSPECTOR_W).frame(side(8, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
+    let left_panel = egui::Panel::left("inspector").exact_size(left_w).frame(side(8, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.right() + 6.0, r.top()), Pos2::new(r.right() + 12.0, r.bottom())), 0.0, grip_colour);
         fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
@@ -184,7 +183,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         );
     });
 
-    let right_panel = egui::Panel::right("right-zone").exact_size(RIGHT_ZONE_W).frame(side(12, 8)).show_collapsible(ui, &mut show_browser, |ui| {
+    let right_panel = egui::Panel::right("right-zone").exact_size(right_w).frame(side(12, 8)).show_collapsible(ui, &mut show_browser, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.left() - 12.0, r.top()), Pos2::new(r.left() - 6.0, r.bottom())), 0.0, grip_colour);
         let (next_tab, fold) = right_zone_tab_bar(ui, active_tab);
@@ -211,6 +210,14 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
             }
         }
     });
+
+    // Drag handles on both panels' inner edges (after the panels, so they win the press there).
+    if let Some(r) = &left_panel {
+        crate::panel_sizes::side_grip(ui, app, sizes, crate::panel_sizes::Edge::Inspector, r.response.rect);
+    }
+    if let Some(r) = &right_panel {
+        crate::panel_sizes::side_grip(ui, app, sizes, crate::panel_sizes::Edge::Side, r.response.rect);
+    }
 
     // Commit fold button clicks & collapsible edge flips in one single preference update.
     if fold_left {

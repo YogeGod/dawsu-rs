@@ -14,6 +14,8 @@ pub struct RepaintState {
     pub recording: bool,
     pub meters_live: bool,
     pub stroke: bool,
+    /// A hit placement pop or drag follow runs (`hit_motion`): frames only until it ends.
+    pub animating: bool,
     pub focused: bool,
     pub midi_connected: bool,
     pub background_jobs: bool,
@@ -26,7 +28,7 @@ pub struct RepaintState {
 pub fn repaint_policy(s: RepaintState) -> Option<Duration> {
     const FRAME_FLOOR: Duration = Duration::from_millis(4);
     const ACTIVE: Duration = Duration::from_millis(16);
-    if s.playing || s.recording || s.meters_live || s.stroke {
+    if s.playing || s.recording || s.meters_live || s.stroke || s.animating {
         Some(if s.focused { FRAME_FLOOR } else { ACTIVE })
     } else if s.midi_connected || s.background_jobs || s.osu_link || s.spectrum_open {
         Some(ACTIVE)
@@ -52,6 +54,13 @@ mod tests {
         assert_eq!(repaint_policy(playing), ms(4));
         assert_eq!(repaint_policy(RepaintState { focused: false, ..playing }), ms(16));
         assert_eq!(repaint_policy(RepaintState { playing: false, stroke: true, ..playing }), ms(4), "a stroke follows the pointer");
+    }
+
+    #[test]
+    fn a_hit_animation_repaints_only_while_it_runs() {
+        let idle = RepaintState { document_open: true, focused: true, ..Default::default() };
+        assert_eq!(repaint_policy(RepaintState { animating: true, ..idle }), ms(4), "a pop runs at the display rate");
+        assert_eq!(repaint_policy(idle), Some(Duration::from_secs(1)), "and drops back to the idle tick when it ends");
     }
 
     #[test]
