@@ -295,9 +295,10 @@ function makeTestBuild(extraArgs, targetDir, { nativeExe } = {}) {
   const out = join(dir, "out");
   const target = targetDir ?? join(dir, "target");
   if (nativeExe) {
-    mkdirSync(join(target, "release"), { recursive: true });
-    writeFileSync(join(target, "release", "dawsu-native.exe"), nativeExe);
-    writeFileSync(join(target, "release", "dawsu-helper.exe"), "not a program\r\n");
+    // make-test-build.ps1 builds with `--profile testbuild`, so cargo writes to <target>\testbuild.
+    mkdirSync(join(target, "testbuild"), { recursive: true });
+    writeFileSync(join(target, "testbuild", "dawsu-native.exe"), nativeExe);
+    writeFileSync(join(target, "testbuild", "dawsu-helper.exe"), "not a program\r\n");
   }
   const args = ["-NoProfile", "-File", join(repoRoot, "tools", "make-test-build.ps1"), "-Repo", repoRoot, "-RunsDir", join(dir, "runs"),
     "-DataDir", data, "-OutDir", out, "-TargetDir", target, "-Cargo", cargo, ...extraArgs];
