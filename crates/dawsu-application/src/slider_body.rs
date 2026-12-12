@@ -23,9 +23,16 @@ pub(crate) struct TickOverrideUndoLog {
     /// `Application::opens` the entries belong to: a Save keeps them, opening a map drops them.
     opens: u64,
     entries: BTreeMap<u64, TickOverrideStep>,
-    /// Lanes a `BODY_STEP` history step added to the lane list, keyed like `entries`: Undo removes
-    /// them again and Redo puts them back, so a body sound change leaves no empty lane behind.
-    added_lanes: BTreeMap<u64, Vec<SampleIdentity>>,
+    /// Lanes a history step (with its label) added to the lane list, keyed like `entries`: Undo
+    /// removes them again and Redo puts them back, so a body sound change or a W/E/R toggle leaves
+    /// no empty lane behind.
+    added_lanes: BTreeMap<u64, (&'static str, Vec<SampleIdentity>)>,
+}
+
+/// The history step key and lane list before a step that may add lanes (`begin_lane_step`).
+pub(crate) struct LaneStepStart {
+    old_global: u64,
+    lanes_before: Vec<SampleIdentity>,
 }
 
 /// One tick-sound change, kept as the sound before and after rather than whole files: Undo and Redo
@@ -172,11 +179,8 @@ impl Application {
             return Ok(());
         }
         let default_mode = doc.composer.default_hitsound_mode;
-        self.tick_overrides.sync_doc(self.opens);
-        let old_evicted = doc.composer.history.evicted();
-        let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
-        self.tick_overrides.added_lanes.retain(|&step, _| step > old_evicted && step <= old_global);
-        let lanes_before = doc.composer.lanes.clone();
+        let Some(lane_step) = self.begin_lane_step() else { return Err("Open a difficulty first".into()) };
+        let doc = self.document.as_mut().ok_or("Open a difficulty first")?;
         doc.composer.apply(BODY_STEP, |hits| {
             if let Some(set) = changed_set {
                 hits.set_body_set(index, set);
@@ -214,22 +218,38 @@ impl Application {
         for id in playable_lanes.into_iter().flatten() {
             let _ = self.ensure_slider_lane_clip(&id, true);
         }
-        // The lanes this step added belong to it: Undo removes them (`put_tick_step`).
-        if let Some(doc) = self.document.as_ref() {
-            let history = &doc.composer.history;
-            let new_evicted = history.evicted();
-            let new_global = new_evicted.saturating_add(history.position() as u64);
-            let added: Vec<SampleIdentity> = doc.composer.lanes.iter().filter(|lane| !lanes_before.contains(lane)).cloned().collect();
-            if new_global != old_global {
-                self.tick_overrides.added_lanes.retain(|&step, _| step > new_evicted && step < new_global);
-            }
-            if !added.is_empty() && new_global != old_global {
-                self.tick_overrides.added_lanes.insert(new_global, added);
-            }
-        }
+        self.finish_lane_step(BODY_STEP, lane_step);
         self.sync_audio();
         self.bump_view_revision();
         Ok(())
+    }
+
+    /// Call before a history step that may add lanes to the lane list; pass the answer to
+    /// `finish_lane_step` after the step and its lane registration.
+    pub(crate) fn begin_lane_step(&mut self) -> Option<LaneStepStart> {
+        self.tick_overrides.sync_doc(self.opens);
+        let doc = self.document.as_ref()?;
+        let old_evicted = doc.composer.history.evicted();
+        let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
+        self.tick_overrides.added_lanes.retain(|&step, _| step > old_evicted && step <= old_global);
+        Some(LaneStepStart { old_global, lanes_before: doc.composer.lanes.clone() })
+    }
+
+    /// The lanes history step `label` added belong to it: Undo removes them and Redo puts them back
+    /// (`put_added_lanes`). Nothing is recorded when no history step was made.
+    pub(crate) fn finish_lane_step(&mut self, label: &'static str, start: LaneStepStart) {
+        let Some(doc) = self.document.as_ref() else { return };
+        let history = &doc.composer.history;
+        let new_evicted = history.evicted();
+        let new_global = new_evicted.saturating_add(history.position() as u64);
+        if new_global == start.old_global {
+            return;
+        }
+        let added: Vec<SampleIdentity> = doc.composer.lanes.iter().filter(|lane| !start.lanes_before.contains(lane)).cloned().collect();
+        self.tick_overrides.added_lanes.retain(|&step, _| step > new_evicted && step < new_global);
+        if !added.is_empty() {
+            self.tick_overrides.added_lanes.insert(new_global, (label, added));
+        }
     }
 
     /// Auditions slider body `index`'s slide, tick, or whistle sample on demand, decoding and
@@ -520,14 +540,14 @@ impl Application {
         self.put_added_lanes(before_key, false);
     }
 
-    /// Removes (`show == false`) or puts back the lanes body sound step `key` added. A lane that
+    /// Removes (`show == false`) or puts back the lanes history step `key` added. A lane that
     /// still has hits is never removed, and an entry left from a replaced redo branch never applies.
     fn put_added_lanes(&mut self, key: u64, show: bool) {
         self.tick_overrides.sync_doc(self.opens);
-        if !self.step_label_is(key, BODY_STEP) {
+        let Some((label, lanes)) = self.tick_overrides.added_lanes.get(&key).cloned() else { return };
+        if !self.step_label_is(key, label) {
             return;
         }
-        let Some(lanes) = self.tick_overrides.added_lanes.get(&key).cloned() else { return };
         let Some(doc) = self.document.as_mut() else { return };
         let hits = doc.composer.history.document();
         let mut changed = false;

@@ -235,6 +235,7 @@ impl Application {
             Hitsound::Normal => "Toggle addition",
         };
         let mut placed_lanes: Vec<(SampleIdentity, i32)> = Vec::new();
+        let lane_step = self.begin_lane_step();
         if let Some(doc) = self.document.as_mut() {
             doc.composer.apply(label, |hits| {
                 for (id, lane) in &removals {
@@ -254,6 +255,10 @@ impl Application {
             if seen.insert(lane.clone()) {
                 let _ = self.ensure_slider_lane_clip(lane, true);
             }
+        }
+        // The lanes this toggle added belong to its history step: Undo removes them, Redo puts them back.
+        if let Some(lane_step) = lane_step {
+            self.finish_lane_step(label, lane_step);
         }
         if self.preferences.audition
             && let Some((first_lane, vol)) = placed_lanes.first()
@@ -276,16 +281,24 @@ mod tests {
     use std::time::{Duration, Instant};
 
     fn open_three_object_map(scratch: &Scratch) -> Application {
+        open_three_object_map_with_index(scratch, 0)
+    }
+
+    /// The map's one timing point plays custom sample index `index`.
+    fn open_three_object_map_with_index(scratch: &Scratch, index: u32) -> Application {
         let path = scratch.path("WerTest.osu");
-        let raw = concat!(
-            "osu file format v14\r\n",
-            "[General]\r\nMode:0\r\n",
-            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
-            "[TimingPoints]\r\n0,500,4,2,0,80,1,0\r\n",
-            "[HitObjects]\r\n",
-            "100,100,1000,1,0,0:0:0:0:\r\n",
-            "200,100,1500,2,0,L|360:100,1,140,0|0,0:0|0:0,0:0:0:0:\r\n",
-            "300,100,2500,1,0,0:0:0:0:\r\n",
+        let raw = format!(
+            concat!(
+                "osu file format v14\r\n",
+                "[General]\r\nMode:0\r\n",
+                "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+                "[TimingPoints]\r\n0,500,4,2,{},80,1,0\r\n",
+                "[HitObjects]\r\n",
+                "100,100,1000,1,0,0:0:0:0:\r\n",
+                "200,100,1500,2,0,L|360:100,1,140,0|0,0:0|0:0,0:0:0:0:\r\n",
+                "300,100,2500,1,0,0:0:0:0:\r\n",
+            ),
+            index
         );
         fs::write(&path, raw).unwrap();
         let mut app = Application::headless_persistent(scratch.path("data"));
@@ -373,6 +386,27 @@ mod tests {
         assert!(app.toggle_song_objects_addition(Hitsound::Whistle));
         assert!(!has_addition_at_time(&app, 1000.0, Hitsound::Whistle));
         assert!(!has_addition_at_time(&app, 2500.0, Hitsound::Whistle));
+    }
+
+    #[test]
+    fn undoing_a_wer_toggle_removes_the_lane_it_added_and_redo_shows_it_again() {
+        let scratch = Scratch::new("song-obj-wer-undo-lane");
+        // Custom index 1: the whistle lane W places is not in the lane list yet.
+        let mut app = open_three_object_map_with_index(&scratch, 1);
+        let lanes_start = app.document().unwrap().composer.lanes.clone();
+        app.select_song_object(0, false);
+
+        assert!(app.toggle_song_objects_addition(Hitsound::Whistle));
+        let lanes_after = app.document().unwrap().composer.lanes.clone();
+        assert!(lanes_after.len() > lanes_start.len(), "W adds the whistle lane: {lanes_after:?}");
+
+        app.command("undo");
+        assert!(!has_addition_at_time(&app, 1000.0, Hitsound::Whistle));
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_start, "Undo removes the lane W added");
+
+        app.command("redo");
+        assert!(has_addition_at_time(&app, 1000.0, Hitsound::Whistle));
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_after, "Redo shows the lane again");
     }
 
     #[test]
