@@ -123,7 +123,8 @@ fn status_text(build: &str, error: Option<&str>) -> String {
     }
 }
 
-#[cfg(all(test, feature = "test-helper"))]
+#[cfg(test)]
+#[cfg(feature = "test-helper")]
 mod tests {
     use super::*;
     use dawsu_test_support::Scratch;

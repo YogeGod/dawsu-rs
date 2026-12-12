@@ -250,6 +250,47 @@ pub fn poll_sign_in(t: &dyn Transport, cfg: &Config, device_code: &str) -> Poll 
     }
 }
 
+/// Asks GitHub every `interval` seconds until the tester typed the code. Waits in 100 ms steps, so
+/// `cancel` (Cancel, or the helper turned off) ends it soon. `None`: cancelled. Runs on a worker
+/// thread, never on the UI thread.
+pub fn wait_for_token(
+    t: &dyn Transport,
+    cfg: &Config,
+    device_code: &str,
+    interval: u64,
+    expires_in: u64,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<Result<String, String>> {
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+    const RAN_OUT: &str = "The code ran out. Click \"Sign in with GitHub\" again.";
+    let deadline = Instant::now() + Duration::from_secs(expires_in);
+    let mut interval = interval;
+    loop {
+        let wake = Instant::now() + Duration::from_secs(interval);
+        while Instant::now() < wake {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        if Instant::now() > deadline {
+            return Some(Err(RAN_OUT.to_owned()));
+        }
+        match poll_sign_in(t, cfg, device_code) {
+            Poll::Pending => {}
+            Poll::SlowDown => interval += 5,
+            Poll::Token(token) => return Some(Ok(token)),
+            Poll::Expired => return Some(Err(RAN_OUT.to_owned())),
+            Poll::Denied => return Some(Err("The sign-in was cancelled on GitHub.".to_owned())),
+            Poll::Failed(e) => return Some(Err(e)),
+        }
+    }
+}
+
 /// The tester's GitHub name.
 pub fn user_login(t: &dyn Transport, cfg: &Config, token: &str) -> Result<String, SendError> {
     #[derive(Deserialize)]

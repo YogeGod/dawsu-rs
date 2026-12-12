@@ -7,13 +7,13 @@
 
 use dawsu_test_helper::report::Report;
 use dawsu_test_helper::send::token_store::{CredentialStore, MemoryStore, SignIn, TokenStore};
-use dawsu_test_helper::send::{self, Config, DeviceCode, DryRun, Http, Poll, SendError, Sent, Transport};
+use dawsu_test_helper::send::{self, Config, DeviceCode, DryRun, Http, SendError, Sent, Transport};
 use eframe::egui;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender as Tx, TryRecvError, channel};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub(crate) const SEND_HEADING: &str = "Send it to GitHub";
 pub(crate) const SIGN_IN_LABEL: &str = "Sign in with GitHub";
@@ -241,42 +241,20 @@ fn sign_in_thread(t: &dyn Transport, store: &dyn TokenStore, cfg: &Config, cance
             return;
         }
     };
-    let (device_code, mut interval, deadline) = (code.device_code.clone(), code.interval, Instant::now() + Duration::from_secs(code.expires_in));
+    let (device_code, interval, expires_in) = (code.device_code.clone(), code.interval, code.expires_in);
     if tx.send(Event::Code(Ok(code))).is_err() {
         return;
     }
-    let result = loop {
-        // Waits in small steps so Cancel (or the helper turned off) ends the thread soon.
-        let wake = Instant::now() + Duration::from_secs(interval);
-        while Instant::now() < wake {
-            if cancel.load(Ordering::Relaxed) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-        if cancel.load(Ordering::Relaxed) {
-            return;
-        }
-        if Instant::now() > deadline {
-            break Err("The code ran out. Click \"Sign in with GitHub\" again.".to_owned());
-        }
-        match send::poll_sign_in(t, cfg, &device_code) {
-            Poll::Pending => {}
-            Poll::SlowDown => interval += 5,
-            Poll::Token(token) => {
-                break match send::user_login(t, cfg, &token) {
-                    Ok(login) => {
-                        let sign_in = SignIn { login, token };
-                        store.save(&sign_in).map(|()| sign_in)
-                    }
-                    Err(e) => Err(e.plain()),
-                };
-            }
-            Poll::Expired => break Err("The code ran out. Click \"Sign in with GitHub\" again.".into()),
-            Poll::Denied => break Err("The sign-in was cancelled on GitHub.".into()),
-            Poll::Failed(e) => break Err(e),
-        }
+    let Some(token) = send::wait_for_token(t, cfg, &device_code, interval, expires_in, cancel) else {
+        return;
     };
+    let result = token.and_then(|token| match send::user_login(t, cfg, &token) {
+        Ok(login) => {
+            let sign_in = SignIn { login, token };
+            store.save(&sign_in).map(|()| sign_in)
+        }
+        Err(e) => Err(e.plain()),
+    });
     let _ = tx.send(Event::SignedIn(result));
 }
 

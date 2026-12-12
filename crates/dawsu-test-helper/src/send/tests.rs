@@ -201,3 +201,18 @@ fn the_dry_run_answers_every_step_and_writes_no_token() {
     assert_eq!(calls.len(), 5, "{calls:?}");
     assert!(calls.iter().all(|c| c.contains(".invalid/") && !c.contains(&token)), "{calls:?}");
 }
+
+#[test]
+fn waiting_for_the_code_ends_on_the_token_a_refusal_or_cancel() {
+    use std::sync::atomic::AtomicBool;
+    let go = AtomicBool::new(false);
+    let fake = Fake::with(&[(200, r#"{"error":"authorization_pending"}"#), (200, r#"{"access_token":"ghu_ok"}"#)]);
+    assert_eq!(wait_for_token(&fake, &cfg(), "dc", 0, 60, &go), Some(Ok("ghu_ok".into())));
+    assert_eq!(fake.seen().len(), 2, "asks again while the tester types");
+    let denied = Fake::with(&[(200, r#"{"error":"access_denied"}"#)]);
+    assert_eq!(wait_for_token(&denied, &cfg(), "dc", 0, 60, &go), Some(Err("The sign-in was cancelled on GitHub.".into())));
+    let stop = AtomicBool::new(true);
+    let never = Fake::default();
+    assert_eq!(wait_for_token(&never, &cfg(), "dc", 5, 60, &stop), None, "Cancel ends it before any call");
+    assert!(never.seen().is_empty());
+}
