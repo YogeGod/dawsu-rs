@@ -223,7 +223,7 @@ fn ribbon_vis(ctx: &RibbonCtx<'_>, preset: dawsu_application::WorkspacePreset) -
 }
 
 /// The ribbon's narrow-window steps, `0` (as the preferences say) to the most collapsed.
-pub(crate) const FIT_LEVELS: usize = 6;
+pub(crate) const FIT_LEVELS: usize = 7;
 
 /// What one narrow-window step does: labels become icons with tooltips first, then the snap
 /// slider gets shorter, and last the least-used groups move to the `…` menu.
@@ -232,7 +232,8 @@ pub(crate) struct RibbonFit {
     pub icons: bool,
     pub narrow_snap: bool,
     /// `1`: the Playhead controls go to `…`; `2`: also Event Color and Object lines (with Playhead,
-    /// Studio's extras); `3`: also Default hitsounding, Audition, Vol and Keysounds Ghosts / Typing.
+    /// Studio's extras); `3`: also Default hitsounding, Audition, Vol and Keysounds Ghosts / Typing;
+    /// `4`: also the Drum VST3 slot.
     pub overflow: u8,
 }
 
@@ -246,6 +247,7 @@ pub(crate) struct Overflow {
     pub audition: bool,
     pub insert_volume: bool,
     pub keysound_toggles: bool,
+    pub drum_instrument: bool,
 }
 
 impl Overflow {
@@ -256,7 +258,7 @@ impl Overflow {
 
 impl RibbonFit {
     pub(crate) fn at(level: usize) -> Self {
-        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(3) as u8 }
+        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(4) as u8 }
     }
 
     /// The toolbar's visibility at this step and the groups moved to the `…` menu.
@@ -276,6 +278,9 @@ impl RibbonFit {
             (more.audition, more.insert_volume) = (vis.audition, vis.insert_volume && !vis.keysound_instrument);
             (shown.audition, shown.insert_volume) = (false, false);
         }
+        if self.overflow >= 4 {
+            (more.drum_instrument, shown.drum_instrument) = (vis.drum_instrument, false);
+        }
         (shown, more)
     }
 }
@@ -286,6 +291,9 @@ fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
     let (button, _) = egui::containers::menu::MenuButton::new("…").config(stay).ui(ui, |ui| {
         ui.spacing_mut().item_spacing.y = 6.0;
         let open = ctx.app.document().is_some();
+        if more.drum_instrument {
+            ui.horizontal(|ui| drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode));
+        }
         if more.default_mode {
             ui.horizontal(|ui| default_hitsound_mode_well(ui, ctx.app, false));
         }

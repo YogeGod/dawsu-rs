@@ -199,9 +199,9 @@ fn header_fit_id() -> egui::Id {
 }
 
 /// The header's narrow-window steps (`fit.rs`): `0` full, `1` Overview / Export… / Save as icons,
-/// `2` also the logo without its word, `3` no Overview button (View › Overview and F2 stay), `4`
-/// to `6` the transport leaves out BPM and TIME, then SELECTION, then Go to start / Go to end
-/// (`transport::show`'s `trim`). `overview` is whether the Overview button shows at full width.
+/// `2` also the logo without its word, `3` the Overview button moves to a `…` menu, `4` to `6` the
+/// transport leaves out BPM and TIME, then SELECTION, then Go to start / Go to end
+/// (`transport::show`'s `trim`); each part it leaves out is in the `…` menu (`header::right`). `overview` is whether the Overview button shows at full width.
 pub fn header_fit_level(ctx: &egui::Context, editor: bool, overview: bool, bar_w: f32) -> usize {
     crate::fit::level(ctx, header_fit_id(), u64::from(editor) | (u64::from(overview) << 1), HEADER_FIT_LEVELS, bar_w)
 }

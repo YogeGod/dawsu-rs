@@ -1143,7 +1143,7 @@ impl Native {
                                 open_palette_from_bar = true;
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode && header_level < 3, header_level >= 1);
+                                header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode, header_level, selection_time.as_deref());
                                 ui.add_space(8.0);
                                 // Transport centred on the window, clipped to the gap between map_chip and Export….
                                 let transport_slot = ui.available_rect_before_wrap();

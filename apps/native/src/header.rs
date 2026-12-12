@@ -117,9 +117,12 @@ pub struct Right {
 /// Zone switches (`Left Inspector`, `Volume and Mixer`, `Right Zone`) live on the pinned right
 /// edge of `ribbon.rs` (`W2-Q4`) to prevent duplicate controls and give Transport more room.
 /// `editor` is false on the Overview screen, which hides Export…; `overview` shows the Overview
-/// button (the editor outside Keysounds mode). `icons` (a narrow window) shows the three as icons
-/// with their tooltips.
-pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: bool, icons: bool) -> Right {
+/// button (the editor outside Keysounds mode). `level` is the header's narrow-window step
+/// (`top_bar::header_fit_level`): from `1` the three are icons with their tooltips, from `3` the
+/// Overview button and what the transport leaves out move to a `…` menu. `selection` is the
+/// selection's modding timestamp.
+pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: bool, level: usize, selection: Option<&str>) -> Right {
+    let icons = level >= 1;
     let p = crate::theme::palette();
     let mut asked = Right::default();
     let open = app.document().is_some();
@@ -182,7 +185,9 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     if response.clicked() {
         asked.export = true;
     }
-    if overview {
+    if level >= 3 {
+        more_menu(ui, app, &mut asked, overview, level - 3, selection);
+    } else if overview {
         ui.add_space(8.0);
         let back = chrome::pill(
             ui,
@@ -194,3 +199,47 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     }
     asked
 }
+
+/// The header's `…` menu in a narrow window: the Overview button and the transport parts that
+/// `trim` (`transport::show`) leaves out, so nothing is gone, only one click away. Not drawn when
+/// it would be empty.
+fn more_menu(ui: &mut egui::Ui, app: &mut Application, asked: &mut Right, overview: bool, trim: usize, selection: Option<&str>) {
+    if !overview && trim == 0 {
+        return;
+    }
+    ui.add_space(8.0);
+    let (button, _) = egui::containers::menu::MenuButton::new("…").ui(ui, |ui| {
+        if overview && ui.button("Overview").on_hover_text("Every difficulty of this mapset (F2)").clicked() {
+            asked.overview = true;
+        }
+        if trim >= 1 {
+            let text = dawsu_application::presentation::musical_position_text(app, app.visual_position_ms()).unwrap_or_default();
+            ui.label(egui::RichText::new(text).weak()).on_hover_text("Bar.beat, BPM and TIME at the playhead");
+        }
+        if trim >= 2 {
+            match selection {
+                Some(stamp) => {
+                    if ui.button(format!("Copy {stamp}")).on_hover_text("Copy the selection for a mod post").clicked() {
+                        crate::transport::copy_selection(ui.ctx(), stamp);
+                    }
+                }
+                None => {
+                    ui.add_enabled(false, egui::Button::new("No selection"));
+                }
+            }
+        }
+        if trim >= 3 {
+            if ui.button("Go to start").on_hover_text("Z; twice: the song's start").clicked() {
+                app.command("first");
+            }
+            if ui.button("Go to end").on_hover_text("V; twice: the song's end").clicked() {
+                app.command("last");
+            }
+        }
+    });
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MORE_TOP_BAR));
+    button.on_hover_text("More top bar controls (the window is too narrow to show them all)");
+}
+
+/// The screen-reader name of the header's `…` menu button.
+pub const MORE_TOP_BAR: &str = "More top bar controls";

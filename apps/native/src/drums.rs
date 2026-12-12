@@ -398,7 +398,7 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
     };
     let button = button.fill(if active.is_some() { p.selected } else { egui::Color32::TRANSPARENT }).corner_radius(4).min_size(egui::vec2(0.0, 26.0));
     let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let menu = egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, |ui| {
+    let list = |ui: &mut egui::Ui| {
         // The scan's list as it is now (another scan, the Keysounds one too, may have ended since).
         if !state.scanning {
             poll_scan(app, state);
@@ -478,7 +478,13 @@ fn instrument_slot(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumVie
             state.bounce = true;
             ui.close();
         }
-    });
+    };
+    // Inside the toolbar's `…` menu (a narrow window) a nested menu only opens as a submenu.
+    let menu = if egui::containers::menu::is_in_menu(ui) {
+        egui::containers::menu::SubMenuButton::from_button(button).config(stay).ui(ui, list)
+    } else {
+        egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, list)
+    };
     if std::mem::take(&mut state.force_open_picker) {
         egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&menu.0));
     }

@@ -377,9 +377,15 @@ fn selection_cell(ui: &mut egui::Ui, stamp: &str) {
     }
     let tip = if shown == stamp { format!("Click to copy {stamp} for a mod post") } else { format!("{stamp}\nClick to copy it for a mod post") };
     if value.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip).clicked() {
-        ui.ctx().copy_text(stamp.to_string());
-        crate::toasts::show(copy_toast(stamp));
+        copy_selection(ui.ctx(), stamp);
     }
+}
+
+/// Copies the selection's modding timestamp and says so in a toast (the SELECTION cell and the
+/// header's `…` menu in a narrow window).
+pub(crate) fn copy_selection(ctx: &egui::Context, stamp: &str) {
+    ctx.copy_text(stamp.to_string());
+    crate::toasts::show(copy_toast(stamp));
 }
 
 /// The toast after the SELECTION cell copied a modding timestamp.

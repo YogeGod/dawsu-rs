@@ -1,7 +1,8 @@
 //! R-TOOLBAR-COLLAPSE: as the window narrows, the top bar and the ribbon collapse step by step
-//! (labels to icons, a shorter snap slider, then the `…` menu). At 1745, 1600, 1280, 1024 and
-//! 800 points wide every control is fully inside the window, no control lies under another one,
-//! and the layout stays the same from frame to frame at one width.
+//! (labels to icons, a shorter snap slider, then the `…` menus). On the Hitsounds, Drums (with an
+//! instrument loaded) and Keysounds tabs, at 1745, 1600, 1280, 1024 and 800 points wide, every
+//! control is fully inside the window, no control lies under another one, and the layout stays the
+//! same from frame to frame and after a resize.
 
 use super::{build_harness_with_size, copy_synthetic_multi_diff, open_copied_map};
 use dawsu_application::WorkspacePreset;
@@ -42,30 +43,132 @@ fn assert_fits(width: f32, what: &str, controls: &[(String, egui::Rect)]) {
     }
 }
 
-fn check(what: &str, preset: WorkspacePreset) {
+/// The editor tab a sweep runs on. `Drums` loads a drum instrument first, so the `Kit ▾` slot shows.
+#[derive(Clone, Copy, Debug)]
+enum Tab {
+    Hitsounds,
+    Drums,
+    Keysounds,
+}
+
+/// The editor at `size`, on `tab` with `preset`, a few frames after it opened.
+fn open_at(scratch: &Scratch, size: egui::Vec2, preset: WorkspacePreset, tab: Tab) -> egui_kittest::Harness<'static, crate::Native> {
+    let (source, _) = copy_synthetic_multi_diff(scratch);
+    let mut harness = build_harness_with_size(scratch, size);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.set_workspace_preset(preset);
+    if matches!(tab, Tab::Drums) {
+        super::ux_wave3::install_silent_drum_vst(&mut harness.state_mut().app, true);
+    }
+    harness.run_steps(3);
+    match tab {
+        Tab::Hitsounds => {}
+        Tab::Drums => harness.get_by_role_and_label(egui::accesskit::Role::Button, "Drums").click(),
+        Tab::Keysounds => harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click(),
+    }
+    harness.run_steps(10);
+    harness
+}
+
+fn check(preset: WorkspacePreset, tab: Tab) {
+    let what = format!("{preset:?} {tab:?}");
     for width in [1745.0, 1600.0, 1280.0, 1024.0, 800.0] {
-        let scratch = Scratch::new(&format!("kittest-toolbar-collapse-{what}-{width}"));
-        let (source, _) = copy_synthetic_multi_diff(&scratch);
-        let mut harness = build_harness_with_size(&scratch, egui::vec2(width, 900.0));
-        open_copied_map(&mut harness, source);
-        harness.state_mut().app.set_workspace_preset(preset);
-        harness.run_steps(10);
+        let scratch = Scratch::new(&format!("kittest-toolbar-collapse-{preset:?}-{tab:?}-{width}"));
+        let mut harness = open_at(&scratch, egui::vec2(width, 900.0), preset, tab);
+        match tab {
+            Tab::Drums => assert!(harness.query_by_label("Kit ▾").is_some(), "{what} {width}: the drum kit slot shows"),
+            Tab::Keysounds => assert!(harness.state().keys_mode, "{what} {width}: the Keysounds tab is open"),
+            Tab::Hitsounds => {}
+        }
         let settled = toolbar_controls(&harness);
-        assert_fits(width, what, &settled);
+        assert_fits(width, &what, &settled);
+        assert_menu_comes_last(width, &what, &settled);
         // No control jumps at one width: more frames give the same layout.
         harness.run_steps(6);
         assert_eq!(toolbar_controls(&harness), settled, "{what} {width}: the toolbar moved between frames");
+        // With every note selected, the SELECTION readout grows; the toolbar still fits.
+        harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+        harness.run_steps(10);
+        assert_fits(width, &format!("{what} (all selected)"), &toolbar_controls(&harness));
     }
+}
+
+/// When the toolbar's `…` menu shows, the labels are already icons and the snap slider is short.
+fn assert_menu_comes_last(width: f32, what: &str, controls: &[(String, egui::Rect)]) {
+    let in_ribbon = |label: &str| controls.iter().find(|(l, r)| l == label && r.center().y > HEADER_H).map(|(_, r)| *r);
+    if in_ribbon("…").is_none() {
+        return;
+    }
+    let select = in_ribbon("Select").expect("Select stays in the toolbar");
+    assert!(select.width() <= 30.0, "{what} {width}: Select is an icon before the menu shows ({select:?})");
+    let snap = in_ribbon("Snap divisor").expect("the snap slider stays in the toolbar");
+    assert!((snap.width() - crate::snap::NARROW_SLIDER_WIDTH).abs() < 0.5, "{what} {width}: the snap slider is short before the menu shows ({snap:?})");
 }
 
 #[test]
 fn studio_toolbar_fits_every_width() {
-    check("studio", WorkspacePreset::Studio);
+    for tab in [Tab::Hitsounds, Tab::Drums, Tab::Keysounds] {
+        check(WorkspacePreset::Studio, tab);
+    }
 }
 
 #[test]
 fn focus_toolbar_fits_every_width() {
-    check("focus", WorkspacePreset::Focus);
+    for tab in [Tab::Hitsounds, Tab::Drums, Tab::Keysounds] {
+        check(WorkspacePreset::Focus, tab);
+    }
+}
+
+/// Narrowing and widening one window gives the same toolbar at each width both ways.
+#[test]
+fn resizing_gives_the_same_toolbar_at_each_width_both_ways() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-resize");
+    let mut harness = open_at(&scratch, egui::vec2(1745.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    let widths = [1745.0, 1280.0, 1024.0, 800.0];
+    let mut down = Vec::new();
+    for width in widths {
+        harness.set_size(egui::vec2(width, 900.0));
+        harness.run_steps(10);
+        let controls = toolbar_controls(&harness);
+        assert_fits(width, "resize down", &controls);
+        down.push(controls);
+    }
+    for (width, before) in widths.into_iter().zip(down).rev() {
+        harness.set_size(egui::vec2(width, 900.0));
+        harness.run_steps(10);
+        assert_eq!(toolbar_controls(&harness), before, "{width}: the toolbar differs after widening the window again");
+    }
+}
+
+/// What the narrow window moves out stays one click away: the drum instrument in the toolbar's
+/// `…` menu, and Overview, the selection and Go to start / Go to end in the top bar's `…` menu.
+#[test]
+fn moved_controls_work_from_the_menus() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-menus");
+    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    assert!(harness.query_by_label("GGD P5 ▾").is_none(), "the drum instrument moved to the menu at 800");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "…").click();
+    harness.run_steps(3);
+    harness.get_by_label("GGD P5 ▾").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("VST3 instruments").is_some(), "the drum instrument's list opens from the menu");
+    harness.key_press(egui::Key::Escape);
+    harness.run_steps(3);
+
+    harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+    harness.set_size(egui::vec2(640.0, 900.0));
+    harness.run_steps(10);
+    assert!(harness.query_by_label("Go to start (Z; twice: the song's start)").is_none(), "the transport left out Go to start at 640");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::header::MORE_TOP_BAR).click();
+    harness.run_steps(3);
+    let stamp = harness.state().selection_stamp.clone().expect("every note is selected");
+    let copy = format!("Copy {stamp}");
+    for item in ["Overview", "Go to start", "Go to end", copy.as_str()] {
+        assert!(harness.query_by_label(item).is_some(), "the top bar's … menu holds {item:?}");
+    }
+    harness.get_by_label("Overview").click();
+    harness.run_steps(3);
+    assert!(matches!(harness.state().overview.screen, crate::overview_screen::Screen::Overview), "Overview opens from the menu");
 }
 
 /// Labels become icons before the snap slider shortens, and both happen before any group moves
@@ -83,5 +186,5 @@ fn labels_collapse_before_anything_moves_to_the_menu() {
         assert!(fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap), "level {level}: each step only collapses more");
         last = fit;
     }
-    assert_eq!(last.overflow, 3, "the last level moves the most groups");
+    assert_eq!(last.overflow, 4, "the last level moves the most groups");
 }

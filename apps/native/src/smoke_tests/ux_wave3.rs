@@ -28,7 +28,7 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
     }
 }
 
-fn install_silent_drum_vst(app: &mut Application, enabled: bool) {
+pub(super) fn install_silent_drum_vst(app: &mut Application, enabled: bool) {
     let (handle, _source) = dawsu_application::drum_vst::DrumVstLiveHandle::new(
         "vst-wave3".into(),
         "GGD P5".into(),
