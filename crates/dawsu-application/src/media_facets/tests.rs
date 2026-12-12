@@ -125,6 +125,19 @@ fn a_parent_match_credits_only_the_files_the_preset_names() {
 }
 
 #[test]
+fn a_pack_folder_with_a_copy_in_a_subfolder_keeps_its_own_credits() {
+    // The pack's files sit in its folder, and an .ogg copy of them in `ogg/`. Both match.
+    let mut entries: Vec<MediaSampleEntry> = PRACTICE.iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/{n}"))).collect();
+    entries.extend(PRACTICE.iter().map(|n| entry(&format!("Drum-Hitnormal Practice 1/ogg/{}", n.replace(".wav", ".ogg")))));
+    let f = build_facets(&entries, "Hitsounds");
+    for rel in ["Drum-Hitnormal Practice 1/Kick.wav", "Drum-Hitnormal Practice 1/ogg/Kick.ogg"] {
+        let (s, pack) = facets_of(&f, &entries, rel);
+        assert!(pack.credit.is_some(), "{rel}: {pack:?}");
+        assert_eq!(s.role_source, RoleSource::Pack, "{rel}");
+    }
+}
+
+#[test]
 fn a_half_match_or_a_nameless_slot_folder_is_not_a_preset() {
     // 8 of 15 Practice files: 53 %, under the 60 % share.
     let entries: Vec<MediaSampleEntry> = PRACTICE[..8].iter().map(|n| entry(&format!("Mine/{n}"))).collect();

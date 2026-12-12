@@ -242,6 +242,16 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
 
     // A parent counts its children's files, so it matches whatever a child matched. The child is
     // the pack: drop the parent's copy, or the parent would lend its credits to unmatched siblings.
+    // A parent whose own files match too (a pack with an `ogg/` copy inside) keeps its match.
+    let direct_share = |folder: &str, pi: usize| {
+        let by_name = &matchers[pi].by_name;
+        let own: std::collections::HashSet<String> = entries
+            .iter()
+            .filter(|e| parent(&e.rel_path) == folder)
+            .map(|e| stem(&e.file_name.to_lowercase()).to_string())
+            .collect();
+        by_name.keys().filter(|k| own.contains(*k)).count() as f64 / by_name.len().max(1) as f64
+    };
     let child_hits: Vec<(&str, Option<usize>)> = folder_preset
         .iter()
         .filter(|(f, _)| !f.is_empty())
@@ -251,7 +261,9 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
     for (up, pi) in child_hits {
         match pi {
             Some(pi) if folder_preset.get(up) == Some(&pi) => {
-                folder_preset.remove(up);
+                if direct_share(up, pi) < PACK_MATCH_SHARE {
+                    folder_preset.remove(up);
+                }
             }
             _ => {
                 folder_maybe.remove(up);
