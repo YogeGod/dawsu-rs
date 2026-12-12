@@ -34,6 +34,14 @@ export function stripUserNames(text) {
     .replace(/(\/(?:Users|home)\/)[^/\s"'<>`|]+/g, "$1<user>");
 }
 
+/**
+ * Stops GitHub @mentions: a zero-width space after an @ that starts a mention, so a report never
+ * pings a user or a team. E-mail addresses (a letter before the @) stay as they are.
+ */
+export function quietMentions(text) {
+  return String(text).replace(/(^|[^A-Za-z0-9_`])@(?=[A-Za-z0-9])/g, "$1@\u200b");
+}
+
 function json(status, value) {
   return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 }
@@ -71,8 +79,12 @@ async function uploadPng(env, fetchImpl, b64, now) {
 }
 
 async function readJson(request) {
-  const size = Number(request.headers.get("content-length") ?? 0);
-  if (size > LIMITS.request) return { tooBig: true };
+  // A body without its length could be endless: ask for the length first.
+  const length = request.headers.get("content-length");
+  if (length === null || !/^\d+$/.test(length)) return { noLength: true };
+  const type = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") return { wrongType: true };
+  if (Number(length) > LIMITS.request) return { tooBig: true };
   const text = await request.text();
   if (text.length > LIMITS.request) return { tooBig: true };
   try {
@@ -131,7 +143,9 @@ export async function handle(request, env, deps = {}) {
   const { success } = await env.REPORT_LIMIT.limit({ key: `${pathname}:${ip}` });
   if (!success) return json(429, { error: "too many reports, wait a minute" });
 
-  const { value, tooBig, bad } = await readJson(request);
+  const { value, tooBig, bad, noLength, wrongType } = await readJson(request);
+  if (noLength) return json(411, { error: "content-length is needed" });
+  if (wrongType) return json(415, { error: "send application/json" });
   if (tooBig) return json(413, { error: "too big" });
   if (bad || typeof value !== "object" || value === null) return json(400, { error: "not JSON" });
 
@@ -159,8 +173,8 @@ export async function handle(request, env, deps = {}) {
     if (!(await underDailyCap(env, pathname, now))) return json(429, { error: "the daily limit is reached, try tomorrow" });
 
     const res = await github(fetchImpl, env.ISSUES_TOKEN, `https://api.github.com/repos/${env.ISSUE_REPO}/issues`, "POST", {
-      title: stripUserNames(title),
-      body: stripUserNames(body),
+      title: quietMentions(stripUserNames(title)),
+      body: quietMentions(stripUserNames(body)),
       labels: [label, "from-helper", "anonymous"],
     });
     if (res.status !== 201) return json(502, { error: `GitHub said ${res.status}` });

@@ -1,7 +1,7 @@
 // Run: node --test tools/report-relay/test/relay.test.mjs  (Node 20+; no network, fetch is stubbed)
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { handle, stripUserNames, LIMITS, TICKET_SECONDS } from "../src/relay.js";
+import { handle, stripUserNames, quietMentions, LIMITS, TICKET_SECONDS } from "../src/relay.js";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUg==";
 const NOW = () => new Date("2026-12-12T10:00:00Z");
@@ -36,7 +36,13 @@ function stub(answers) {
 }
 
 function post(path, value, headers = {}) {
-  return new Request(`https://relay.example${path}`, { method: "POST", headers: { "content-type": "application/json", "cf-connecting-ip": "1.2.3.4", ...headers }, body: JSON.stringify(value) });
+  const body = JSON.stringify(value);
+  const length = String(Buffer.byteLength(body));
+  return new Request(`https://relay.example${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "content-length": length, "cf-connecting-ip": "1.2.3.4", ...headers },
+    body,
+  });
 }
 
 const ISSUE = [201, { html_url: "https://github.com/YogeGod/dawsu-rs/issues/9", number: 9 }];
@@ -121,6 +127,20 @@ test("user names in paths are taken out of the title and body", async () => {
   assert.equal(stripUserNames("D:\\users\\Bob Smith"), "D:\\users\\<user> Smith", "stops at a space; the app strips the full name first");
 });
 
+test("@mentions in the title and body ping nobody", async () => {
+  const { fetch, calls } = stub([ISSUE]);
+  await handle(post("/report", { kind: "bug", title: "[bug] @octocat look", body: "cc @YogeGod and @org/team, mail me at a@b.com\n@start" }), env(), { fetch, now: NOW });
+  assert.equal(calls[0].body.title, "[bug] @\u200boctocat look");
+  assert.equal(calls[0].body.body, "cc @\u200bYogeGod and @\u200borg/team, mail me at a@b.com\n@\u200bstart");
+  assert.equal(quietMentions("`@code` stays"), "`@code` stays", "inside code it is no mention");
+});
+
+test("the app's charset in content-type is fine", async () => {
+  const { fetch } = stub([ISSUE]);
+  const res = await handle(post("/report", { kind: "bug", title: "t", body: "b" }, { "content-type": "application/json; charset=utf-8" }), env(), { fetch, now: NOW });
+  assert.equal(res.status, 201);
+});
+
 test("the rate limit answers 429 and sends nothing", async () => {
   const { fetch, calls } = stub([ISSUE]);
   const seenKeys = [];
@@ -150,7 +170,10 @@ test("bad input is refused before GitHub is called", async () => {
     [post("/media", { png: "not png" }), 400],
     [new Request("https://relay.example/report", { method: "GET" }), 405],
     [post("/other", {}), 404],
-    [new Request("https://relay.example/report", { method: "POST", body: "{not json" }), 400],
+    [new Request("https://relay.example/report", { method: "POST", headers: { "content-type": "application/json", "content-length": "9" }, body: "{not json" }), 400],
+    [new Request("https://relay.example/report", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }), 411],
+    [post("/report", { kind: "bug", title: "t", body: "b" }, { "content-type": "text/plain" }), 415],
+    [post("/report", { kind: "bug", title: "t", body: "b" }, { "content-type": "application/x-www-form-urlencoded" }), 415],
   ];
   for (const [req, status] of cases) assert.equal((await handle(req, env(), { fetch, now: NOW })).status, status, req.url);
   assert.equal(calls.length, 0);

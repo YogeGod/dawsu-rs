@@ -25,6 +25,8 @@ then puts it in the public media repository and links it in the issue.
 - **Rate limit:** 3 requests per minute per IP address and per route (the `REPORT_LIMIT` binding). More gives `429`.
 - **Daily totals:** at most `REPORTS_PER_DAY` reports (300) and `MEDIA_PER_DAY` pictures (100) per day from all testers together (the `RELAY_STATE` KV binding). More gives `429` until the next day (UTC). The count is approximate: two requests at the same moment can both pass.
 - **Size caps:** title 200 characters, body 65,000 characters, PNG 4 MiB, request 6 MiB. More gives `413`.
+- **Request shape:** `Content-Length` is needed (else `411`) and `Content-Type` must be `application/json` (else `415`).
+- **Mentions:** an `@name` in the title or body gets a zero-width space after the `@`, so a report pings nobody. E-mail addresses stay.
 - **User names:** `C:\Users\<name>`, `/Users/<name>` and `/home/<name>` become `<user>`. The app has already taken the Windows user name out; this is a second net.
 - **Tokens:** two fine-grained GitHub tokens are kept as Worker secrets. They are never in the app and never in this repository.
   - `ISSUES_TOKEN`: only **Issues: read and write**, only on `dawsu-rs`.
