@@ -430,12 +430,14 @@ impl Native {
                         }
                     }
                     timeline::Action::DropNewLaneSample { drag } => {
-                        if let (Some(map), Some(root)) = (self.app.document().map(|d| d.path.clone()), drag.root.filter(|_| drag.library))
-                            && let Err(error) = dawsu_application::library::Location::new(root.clone(), PathBuf::from(drag.path))
-                                .sample(Some(&root))
-                                .and_then(|s| self.app.add_lane_from_file(&map, &s))
+                        // Same checks and "Start at hit" cut as a drop on a lane.
+                        if let Some(map) = self.app.document().map(|d| d.path.clone())
+                            && drag.library
                         {
-                            self.app.set_error(Some(error));
+                            match browser::drag_source(&self.app, &drag) {
+                                Ok(source) => browser::imports::queue(&mut self.app, &mut self.browser, map, vec![source], browser::imports::ImportThen::AddLane),
+                                Err(error) => self.app.set_error(Some(error)),
+                            }
                         }
                     }
                     timeline::Action::DropSamples { replace_row, drags } => {

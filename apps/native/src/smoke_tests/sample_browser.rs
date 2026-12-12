@@ -297,6 +297,41 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     assert_eq!(walk(&scratch.path("data/trimmed")).len(), 1);
 }
 
+#[test]
+fn a_sample_dropped_on_the_empty_timeline_starts_at_its_hit() {
+    let scratch = Scratch::new("smoke-sample-browser-drop-new-lane");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = pack_library(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = true;
+    });
+    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
+    harness.run_steps(3);
+
+    let lanes_before = harness.state().lanes.rows.len();
+    let from = harness.get_by_label("snare_late.wav").rect().center();
+    let to = egui::pos2(harness.state().view.drop_geom.time_left + 120.0, harness.state().view.drop_geom.outer.bottom() - 20.0);
+    harness.input_mut().events.push(egui::Event::PointerMoved(from));
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.step();
+    for pos in [egui::pos2(from.x + 20.0, from.y), to] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(pos));
+        harness.step();
+    }
+    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.run_steps(3);
+    wait_imports(&mut harness);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    assert_eq!(harness.state().lanes.rows.len(), lanes_before + 1, "the drop adds one lane");
+    let trimmed = walk(&scratch.path("data/trimmed"));
+    assert_eq!(trimmed.len(), 1, "the late snare goes in cut to its hit: {trimmed:?}");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
     read.flatten()
