@@ -13,6 +13,7 @@ pub mod decompile;
 pub mod drums;
 mod drums_cradle;
 mod drums_io;
+mod drums_kind;
 mod drums_kits;
 pub mod error;
 pub mod generate;

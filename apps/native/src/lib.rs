@@ -535,6 +535,7 @@ impl Native {
                 Ok(())
             }
             Item::Colour => {
+                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.member_colour_keys);
                 self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
                 Ok(())
             }
@@ -1402,6 +1403,7 @@ impl Native {
             self.lane_item(item, row);
         }
         let (renamed, deleted) = self.lane_menu.dialogs(&ctx, &mut self.app);
+        self.lane_menu.apply_colour(&mut self.app, &mut self.drums, self.scene.as_ref());
         if let Some((_, colour_key, name)) = renamed.filter(|(t, ..)| path.as_ref() == Some(&t.map)) {
             self.edit_layout(|layout| match name {
                 Some(name) => _ = layout.lane_names.insert(colour_key, name),
@@ -1587,6 +1589,7 @@ impl Native {
             &ctx,
             &mut self.color_popover,
             &mut self.app,
+            (&mut self.drums, self.scene.as_ref()),
             &mut self.roll,
             showing_start || other_modal || self.palette.is_open(),
             self.keys_mode,
