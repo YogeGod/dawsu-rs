@@ -1,6 +1,6 @@
 # Feature coverage and verification ledger
 
-Checkpoint: **v2.0.0-beta.2** (audited against `main` `67e665c`, 2026-12-10). Desktop app: pure-Rust `dawsu-native` (`apps/native`, `eframe`/`egui` `0.37.0`) over 18 workspace crates plus `apps/ui-workbench` and `native/vst3-host`.
+Checkpoint: **v2.0.0-beta.2** (audited against `main` `67e665c`, 2026-12-10). Desktop app: pure-Rust `dawsu-native` (`apps/native`, `eframe`/`egui` `0.37.0`) over 18 workspace crates plus `apps/ui-workbench` and `native/vst3-host`. A 19th crate, `dawsu-test-helper` ([GUI Test Helper](wiki/GUI-Test-Helper.md)), is in test builds only and never in a release.
 
 > [!NOTE]
 > Automated verification runs via `node tools/verify-handoff.mjs --auto` (Rust formatting, zero-warning Clippy, full `cargo test --workspace --locked` including 51 headless `egui_kittest` smoke modules in `apps/native/src/smoke_tests/`, default and `--no-default-features` native builds, and Node tool tests), multi-platform GitHub Actions CI (`checks.yml`, `release.yml` for Windows x64, macOS arm64/x64, and Linux x64), and pinned `tools/lazer-oracle` (`ppy.osu.Game` `2026.1026.0`). Real OS audio output, third-party VST3/MIDI hardware, live osu! client interop, and physical macOS/Linux runtime passes are tracked separately and never claimed by automated tests.

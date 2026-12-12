@@ -397,6 +397,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
         ui.menu_button(egui::RichText::new(title).size(13.0), |ui| {
             style_menu_popup(ui);
             render_rows(ui, rows, app, checks, &keys, &hints, has_map, &mut ask);
+            #[cfg(feature = "beta-helper")]
+            if title == "Help" && crate::debug_drawer::test_helper::settings::help_menu(ui, app) {
+                ui.close();
+            }
             if title == "View" {
                 ui.separator();
                 // The palette runs editor commands, so it is off on the Overview.

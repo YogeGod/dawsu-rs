@@ -73,6 +73,17 @@ jobs:
       - name: Build release binary
         run: cargo build --release -p dawsu-native --locked
 
+      # A GUI Test Helper test build carries DAWSU_TEST_HELPER_MARKER; a release never does.
+      - name: Check the binary is not a test build
+        shell: bash
+        run: |
+          bin=target/release/dawsu-native.exe
+          test -f "$bin" || { echo "$bin not found" >&2; exit 1; }
+          if LC_ALL=C grep -aqF DAWSU_TEST_HELPER_MARKER "$bin"; then
+            echo "$bin is a test build (DAWSU_TEST_HELPER_MARKER found)" >&2
+            exit 1
+          fi
+
       - name: Package installer, portable zip & SHA256SUMS.txt
         shell: pwsh
         env:
@@ -156,6 +167,17 @@ jobs:
       - name: Build release binary
         run: cargo build --release -p dawsu-native --locked
 
+      # A GUI Test Helper test build carries DAWSU_TEST_HELPER_MARKER; a release never does.
+      - name: Check the binary is not a test build
+        shell: bash
+        run: |
+          bin=target/release/dawsu-native
+          test -f "$bin" || { echo "$bin not found" >&2; exit 1; }
+          if LC_ALL=C grep -aqF DAWSU_TEST_HELPER_MARKER "$bin"; then
+            echo "$bin is a test build (DAWSU_TEST_HELPER_MARKER found)" >&2
+            exit 1
+          fi
+
       - name: Package macOS .app bundle (.tar.gz)
         shell: bash
         env:
@@ -224,6 +246,17 @@ jobs:
 
       - name: Build release binary
         run: cargo build --release -p dawsu-native --locked
+
+      # A GUI Test Helper test build carries DAWSU_TEST_HELPER_MARKER; a release never does.
+      - name: Check the binary is not a test build
+        shell: bash
+        run: |
+          bin=target/release/dawsu-native
+          test -f "$bin" || { echo "$bin not found" >&2; exit 1; }
+          if LC_ALL=C grep -aqF DAWSU_TEST_HELPER_MARKER "$bin"; then
+            echo "$bin is a test build (DAWSU_TEST_HELPER_MARKER found)" >&2
+            exit 1
+          fi
 
       - name: Package Linux bundle (.tar.gz)
         shell: bash

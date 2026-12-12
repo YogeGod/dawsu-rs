@@ -1,0 +1,29 @@
+# Adds the labels to issues made by the dawsu! test helper. GitHub drops labels asked for by people
+# who may not set them, so issues from signed-in testers arrive without labels. Every helper issue
+# ends with a hidden marker line (`<!-- dawsu-helper:bug -->` or `<!-- dawsu-helper:idea -->`).
+# The issue text is never put into a shell command: only the kind is taken from it, by contains().
+name: Label helper reports
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  label:
+    if: contains(github.event.issue.body, '<!-- dawsu-helper:')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Add bug or idea, and from-helper
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NUMBER: ${{ github.event.issue.number }}
+          KIND: ${{ contains(github.event.issue.body, '<!-- dawsu-helper:idea -->') && 'idea' || 'bug' }}
+        run: |
+          gh label create "$KIND" --repo "$REPO" 2>/dev/null || true
+          gh label create from-helper --repo "$REPO" --color c5def5 --description "Sent from the dawsu! test helper" 2>/dev/null || true
+          gh issue edit "$NUMBER" --repo "$REPO" --add-label "$KIND" --add-label from-helper

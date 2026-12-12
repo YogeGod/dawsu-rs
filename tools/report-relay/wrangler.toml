@@ -1,0 +1,27 @@
+# dawsu! report relay (Cloudflare Worker). Setup steps: README.md. Never put a token in this file:
+# ISSUES_TOKEN and MEDIA_TOKEN are Worker secrets (`npx wrangler secret put ...`).
+name = "dawsu-report-relay"
+main = "src/relay.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ISSUE_REPO = "YogeGod/dawsu-rs"
+MEDIA_REPO = "YogeGod/dawsu-report-media"
+# Daily totals for all testers together (approximate: KV is not atomic).
+REPORTS_PER_DAY = "300"
+MEDIA_PER_DAY = "100"
+
+# Upload tickets and the daily counts. Make it with `npx wrangler kv namespace create RELAY_STATE`
+# and put the id it prints here (README step D). Without it the relay answers 503.
+[[kv_namespaces]]
+binding = "RELAY_STATE"
+id = "PUT-THE-KV-ID-HERE"
+
+# At most 3 reports (and 3 pictures) per IP address per minute.
+[[ratelimits]]
+name = "REPORT_LIMIT"
+namespace_id = "1001"
+
+  [ratelimits.simple]
+  limit = 3
+  period = 60
