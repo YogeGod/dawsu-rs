@@ -37,13 +37,36 @@ pub(super) struct VolumeBar {
     gains: Vec<(SampleIdentity, i32)>,
     scoped_only: bool,
     primary_lane: Option<SampleIdentity>,
+    /// Default mode: the bar sets its hits with `default_mode::set_default_volumes`.
+    default_mode: bool,
+}
+
+/// The `(lane, volume)` of each hit a Volume-lane stroke on moment `id` sets: the hits in `scope`
+/// (all hits when `None`). In Default mode the skin hits go as one group and a kept hit only when
+/// `scope` names its row (`default_mode::volume_targets`).
+pub(super) fn stroke_gains(hits: &Hitsounds, id: MomentId, scope: Option<&BTreeSet<SampleIdentity>>, default_mode: bool) -> Vec<(SampleIdentity, i32)> {
+    let moment = hits.moment(id);
+    let in_scope = |lane: &SampleIdentity| scope.is_none_or(|lanes| lanes.contains(hits.lane_slot(lane).unwrap_or(lane)));
+    let lanes: Vec<SampleIdentity> = if default_mode {
+        dawsu_editor_composer::default_mode::volume_targets(hits, id, scope.map(|_| &in_scope as &dyn Fn(&SampleIdentity) -> bool))
+    } else {
+        moment.hits().filter(|lane| in_scope(lane)).cloned().collect()
+    };
+    lanes.into_iter().map(|lane| (lane.clone(), moment.hit_volume(&lane))).collect()
 }
 
 impl VolumeBar {
-    fn new(id: MomentId, moment: &Moment, scope: Option<&BTreeSet<SampleIdentity>>, active_lane: Option<&SampleIdentity>, hits: &Hitsounds) -> Option<Self> {
-        if let Some(lanes) = scope {
-            let gains: Vec<_> =
-                moment.hits().filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane))).map(|lane| (lane.clone(), moment.hit_volume(lane))).collect();
+    fn new(
+        id: MomentId,
+        moment: &Moment,
+        scope: Option<&BTreeSet<SampleIdentity>>,
+        active_lane: Option<&SampleIdentity>,
+        hits: &Hitsounds,
+        default_mode: bool,
+    ) -> Option<Self> {
+        if scope.is_some() || default_mode {
+            // Default mode: every bar is scoped to the hits the stroke sets, so a kept hit outside it keeps its volume.
+            let gains = stroke_gains(hits, id, scope, default_mode);
             if gains.is_empty() {
                 return None;
             }
@@ -53,7 +76,7 @@ impl VolumeBar {
                 .or_else(|| gains.first())
                 .map(|(lane, gain)| (Some(lane.clone()), *gain))
                 .unwrap_or_else(|| (None, moment.reference_volume()));
-            Some(Self { moment: id, shared, gains, scoped_only: true, primary_lane })
+            Some(Self { moment: id, shared, gains, scoped_only: true, primary_lane, default_mode })
         } else {
             Some(Self {
                 moment: id,
@@ -61,6 +84,7 @@ impl VolumeBar {
                 gains: moment.hits().map(|lane| (lane.clone(), moment.hit_volume(lane))).collect(),
                 scoped_only: false,
                 primary_lane: None,
+                default_mode,
             })
         }
     }
@@ -90,11 +114,23 @@ impl VolumeBar {
         }
         let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
         let delta = volume.clamp(floor, 100) - self.shared;
-        for (lane, gain) in &self.gains {
-            hits.set_hit_volume(self.moment, lane, (gain + delta).clamp(floor, 100));
-        }
-        dawsu_editor_composer::collapse_uniform_moment_volume(hits, self.moment);
+        let values: Vec<_> = self.gains.iter().map(|(lane, gain)| (lane.clone(), (gain + delta).clamp(floor, 100))).collect();
+        set_gains(hits, self.moment, &values, self.default_mode);
     }
+}
+
+/// Sets each `(lane, volume)` of moment `id`. Default mode: through
+/// `default_mode::set_default_volumes`, so the skin hits keep one volume and a kept hit not in
+/// `values` keeps its own.
+pub(super) fn set_gains(hits: &mut Hitsounds, id: MomentId, values: &[(SampleIdentity, i32)], default_mode: bool) {
+    if default_mode {
+        dawsu_editor_composer::default_mode::set_default_volumes(hits, id, values);
+        return;
+    }
+    for (lane, volume) in values {
+        hits.set_hit_volume(id, lane, *volume);
+    }
+    dawsu_editor_composer::collapse_uniform_moment_volume(hits, id);
 }
 
 pub(super) struct VolumeSpread {
@@ -116,7 +152,7 @@ impl VolumeSpread {
             .into_iter()
             .filter_map(|index| {
                 let moment = hits.moments().get(index)?;
-                VolumeBar::new(MomentId(index), moment, scope, active_lane, hits)
+                VolumeBar::new(MomentId(index), moment, scope, active_lane, hits, composer.default_hitsound_mode)
             })
             .collect();
         let gains = bars.iter().flat_map(|bar| bar.gains.iter().map(|(_, gain)| *gain));
@@ -150,10 +186,8 @@ impl VolumeSpread {
                 if !bar.scoped_only {
                     hits.set_volume(bar.moment, scale(bar.shared));
                 }
-                for (lane, gain) in &bar.gains {
-                    hits.set_hit_volume(bar.moment, lane, scale(*gain));
-                }
-                dawsu_editor_composer::collapse_uniform_moment_volume(hits, bar.moment);
+                let values: Vec<_> = bar.gains.iter().map(|(lane, gain)| (lane.clone(), scale(*gain))).collect();
+                set_gains(hits, bar.moment, &values, bar.default_mode);
             }
             Ok::<_, Infallible>(())
         });
@@ -173,6 +207,7 @@ impl ControllerStroke {
             return None;
         }
         let point = point(input);
+        let default_mode = composer.default_hitsound_mode;
         let hits = composer.hitsounds();
         let moments = hits.moments();
         let (label, mut stroke) = if input.mods.alt() || tool == ToolKind::Draw {
@@ -208,7 +243,7 @@ impl ControllerStroke {
                     .into_iter()
                     .filter_map(|id| {
                         let moment = moments.get(id)?;
-                        let bar = VolumeBar::new(MomentId(id), moment, scope, active_lane, hits)?;
+                        let bar = VolumeBar::new(MomentId(id), moment, scope, active_lane, hits, default_mode)?;
                         let reference = bar.current_reference(moment);
                         Some((bar, reference))
                     })
@@ -233,8 +268,8 @@ impl ControllerStroke {
             if !span.is_finite() || span <= 0.0 {
                 return None;
             }
-            let left_bar = VolumeBar::new(MomentId(left_id), left_m, scope, active_lane, hits)?;
-            let right_bar = VolumeBar::new(MomentId(right_id), right_m, scope, active_lane, hits)?;
+            let left_bar = VolumeBar::new(MomentId(left_id), left_m, scope, active_lane, hits, default_mode)?;
+            let right_bar = VolumeBar::new(MomentId(right_id), right_m, scope, active_lane, hits, default_mode)?;
             let left_v = left_bar.current_reference(left_m);
             let right_v = right_bar.current_reference(right_m);
             let frac = (point.0 - left_t) / span;
@@ -301,6 +336,7 @@ impl ControllerStroke {
                 let to = last.0.max(current.0);
                 let click_reach_ms = (10.0 / (*zoom).max(1e-4)).max(5.0);
                 let stem_ms = (3.5 / (*zoom).max(1e-4)).max(5.0);
+                let default_mode = composer.default_hitsound_mode;
                 let hits = composer.hitsounds();
                 let moments: Vec<_> = hits
                     .moments()
@@ -337,7 +373,7 @@ impl ControllerStroke {
                 *last = current;
                 for (id, _) in &values {
                     if !originals.contains_key(&id.0)
-                        && let Some(bar) = VolumeBar::new(*id, &hits.moments()[id.0], scope.as_ref(), active_lane.as_ref(), hits)
+                        && let Some(bar) = VolumeBar::new(*id, &hits.moments()[id.0], scope.as_ref(), active_lane.as_ref(), hits, default_mode)
                     {
                         originals.insert(id.0, bar);
                     }
@@ -594,5 +630,66 @@ mod tests {
         assert_eq!(c.hitsounds().moments()[0].hit_volume(&clap()), 50, "unscoped clap stays at 50");
         c.undo();
         assert_eq!((c.hitsounds().moments()[0].hit_volume(&normal), c.hitsounds().moments()[1].hit_volume(&normal)), (80, 100));
+    }
+
+    fn normal_index_2() -> SampleIdentity {
+        SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(2) }
+    }
+
+    /// Default mode. At 1000: hitnormal and clap at 100, a kept index-2 hit at 30. At 1500: hitnormal at 100.
+    fn default_mode_with_kept_hit() -> (Composer, SampleIdentity) {
+        let map = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1500,1,0,0:0:0:0:\n".to_vec()).file;
+        let Decompiled::Done(hits) = decompile(&map, &[], &|| false, &mut |_, _| {}) else {
+            panic!("fixture");
+        };
+        let mut c = Composer::new(hits);
+        c.default_hitsound_mode = true;
+        let normal = c.hitsounds().moments()[0].hits().next().unwrap().clone();
+        c.apply("fixture", |h| {
+            h.add_hit_with_volume(MomentId(0), clap(), 100);
+            h.add_hit_with_volume(MomentId(0), normal_index_2(), 30);
+        });
+        (c, normal)
+    }
+
+    /// The (hitnormal, clap, kept) volumes at 1000.
+    fn skin_and_kept(c: &Composer, normal: &SampleIdentity) -> (i32, i32, i32) {
+        let moment = &c.hitsounds().moments()[0];
+        (moment.hit_volume(normal), moment.hit_volume(&clap()), moment.hit_volume(&normal_index_2()))
+    }
+
+    /// Fix round 1 item 1: in Default mode a Volume-lane drag, paint or spread sets the skin hits
+    /// as one group; the kept index-2 hit keeps its own volume unless the stroke is on its row.
+    #[test]
+    fn default_mode_volume_strokes_keep_the_kept_hit_volume() {
+        let (mut c, normal) = default_mode_with_kept_hit();
+        let drag = |c: &mut Composer, value: f64, mods: Mods, scope: Option<&BTreeSet<SampleIdentity>>| {
+            let mut stroke = ControllerStroke::start(c, bar(1000.0, value, mods), 1.0, scope, None, ToolKind::Select).unwrap();
+            stroke.finish(c, bar(1000.0, value, mods));
+        };
+        drag(&mut c, 70.0, Mods::NONE, None);
+        assert_eq!(skin_and_kept(&c, &normal), (70, 70, 30), "a drag sets the skin hits only");
+        c.undo();
+        assert_eq!(skin_and_kept(&c, &normal), (100, 100, 30), "undo restores the drag");
+        drag(&mut c, 60.0, Mods::ALT, None);
+        assert_eq!(skin_and_kept(&c, &normal), (60, 60, 30), "a paint sets the skin hits only");
+        c.undo();
+        drag(&mut c, 50.0, Mods::NONE, Some(&BTreeSet::from([normal.clone()])));
+        assert_eq!(skin_and_kept(&c, &normal), (50, 50, 30), "a drag on the hitnormal row keeps the skin hits one volume");
+        c.undo();
+        drag(&mut c, 50.0, Mods::NONE, Some(&BTreeSet::from([normal_index_2()])));
+        assert_eq!(skin_and_kept(&c, &normal), (100, 100, 50), "a drag on the kept row sets the kept hit only");
+        c.undo();
+        assert_eq!(skin_and_kept(&c, &normal), (100, 100, 30));
+
+        assert!(c.set_moment_volume_at(1500.0, 50, None));
+        c.selected.replace([HitKey { moment: 0, lane: normal.clone() }, HitKey { moment: 1, lane: normal.clone() }]);
+        let at = |y: f64| PointerInput { y, ..bar(1000.0, 80.0, Mods::CTRL) };
+        // Down 60 px pulls every spread sound onto the mean of 100, 100 and 50 (83); the kept hit is not one.
+        let mut spread = ControllerStroke::start(&mut c, at(0.0), 1.0, None, None, ToolKind::Select).unwrap();
+        spread.finish(&mut c, at(60.0));
+        assert_eq!((skin_and_kept(&c, &normal), c.hitsounds().moments()[1].hit_volume(&normal)), ((83, 83, 30), 83), "a spread keeps the kept hit at 30");
+        c.undo();
+        assert_eq!(skin_and_kept(&c, &normal), (100, 100, 30));
     }
 }

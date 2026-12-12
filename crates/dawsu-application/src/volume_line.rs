@@ -211,8 +211,15 @@ impl Application {
             .filter(|(_, m)| m.hits().next().is_some())
             .map(|(idx, m)| (idx, eval(m.time().ms())))
             .collect();
+        // Default mode: the line sets the skin hits; a kept hit on another lane keeps its own volume.
+        let default_mode = doc.composer.default_hitsound_mode;
         let needs_edit = targets.iter().any(|&(idx, target)| {
-            let m = doc.composer.hitsounds().moment(MomentId(idx));
+            let hits = doc.composer.hitsounds();
+            let m = hits.moment(MomentId(idx));
+            if default_mode {
+                let skin = dawsu_editor_composer::default_mode::volume_targets(hits, MomentId(idx), None);
+                return m.volume() != target || skin.iter().any(|lane| m.hit_volume(lane) != target);
+            }
             m.has_hit_volume_overrides() || m.volume() != target
         }) || body_targets.iter().any(|&(idx, target)| doc.composer.hitsounds().bodies()[idx].volume() != target);
         if needs_edit {
@@ -223,7 +230,11 @@ impl Application {
                     }
                 }
                 for &(idx, target) in &targets {
-                    hits.set_volume(MomentId(idx), target);
+                    if default_mode {
+                        dawsu_editor_composer::default_mode::set_default_volume(hits, MomentId(idx), None, target);
+                    } else {
+                        hits.set_volume(MomentId(idx), target);
+                    }
                 }
             });
             self.sync_audio();
@@ -368,5 +379,31 @@ mod tests {
         let saved = std::fs::read_to_string(&map).unwrap();
         assert!(saved.contains("\r\n998,-100,4,1,0,40,0,0\r\n"), "green line must sit on the unsnapped object at 998, not grid 1000:\n{saved}");
         assert!(!saved.contains("\r\n1000,-100,"), "must not place green line on grid line 1000:\n{saved}");
+    }
+
+    /// Fix round 1 item 1: in Default mode the line sets the skin hits; a kept index-2 hit keeps
+    /// its own volume, and applying the same line again adds no undo step.
+    #[test]
+    fn default_mode_volume_line_keeps_the_kept_hit_volume() {
+        let scratch = Scratch::new("volume-line-default-kept");
+        let (mut app, _) = open_map(&scratch, "0,500,4,1,1,80,1,0\r\n", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n");
+        let kept = std(SampleSet::Normal, Hitsound::Normal, 2);
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        composer.default_hitsound_mode = true;
+        composer.apply("fixture", |hits| hits.add_hit_with_volume(MomentId(0), kept.clone(), 30));
+        let env = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 50, curve: CurveKind::Step }]);
+        assert!(app.apply_editor_volume_line(env.clone(), "Volume line"));
+        let hits = app.document().unwrap().composer.hitsounds();
+        let skin = hits.moment(MomentId(0)).hits().find(|lane| **lane != kept).unwrap().clone();
+        let volumes = |app: &Application| {
+            let hits = app.document().unwrap().composer.hitsounds();
+            (hits.moment(MomentId(0)).hit_volume(&skin), hits.moment(MomentId(0)).hit_volume(&kept), hits.moment(MomentId(1)).volume())
+        };
+        assert_eq!(volumes(&app), (50, 30, 50), "the skin hits take the line; the kept hit keeps 30");
+        let version = app.document().unwrap().composer.history.version();
+        assert!(app.apply_editor_volume_line(env, "Volume line"));
+        assert_eq!(app.document().unwrap().composer.history.version(), version, "the same line again adds no undo step");
+        app.command("undo");
+        assert_eq!(volumes(&app), (80, 30, 80));
     }
 }

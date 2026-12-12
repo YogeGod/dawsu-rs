@@ -11,8 +11,8 @@
 //!   Such a kept hit stays unchanged, its own volume and color too: placing, nudging, moving or
 //!   pasting a skin hit onto its moment never resets it to the moment volume (orchestrator
 //!   reading of the owner's "keep the other hit", 2026-12-11). A volume edit on the moment or on
-//!   its skin hits sets the skin hits only; a volume edit on the kept hit sets only that hit
-//!   (`set_default_volume`).
+//!   its skin hits sets the skin hits only; a kept hit takes a volume edit only when the edit names
+//!   it (its row in the scope, or the hit selected) (`volume_targets`, `set_default_volume`).
 //! - At most one `hitnormal` bank per moment: placing a different `hitnormal` smart-swaps the old
 //!   one (even when `protect_normals == true`, since a `hitnormal` stays on the moment).
 //! - At most one addition bank shared across `hitwhistle`, `hitfinish`, and `hitclap` on a moment:
@@ -97,19 +97,34 @@ pub fn set_default_volume(hits: &mut Hitsounds, id: MomentId, lane: Option<&Samp
     }
 }
 
-/// The kept hits of moment `id` a Default-mode edit goes to: the hits `picked` names, when none of
-/// them is a skin hit (a Volume stroke on the kept hit's row, or only the kept hit selected).
-/// Empty: the edit is a moment edit (`set_default_volume` with `None`).
-pub fn kept_targets(hits: &Hitsounds, id: MomentId, picked: impl Fn(&SampleIdentity) -> bool) -> Vec<SampleIdentity> {
-    let named: Vec<SampleIdentity> = hits.moment(id).hits().filter(|h| picked(h)).cloned().collect();
-    if named.iter().any(|h| is_default_skin_lane(hits, h)) { Vec::new() } else { named }
+/// The hits of moment `id` a Default-mode volume edit sets (owner rule, 2026-12-11). `picked`
+/// names the hits the edit is on (a lane scope or the selection); `None` is a moment edit. The skin
+/// hits go as one group when the edit names one of them or is a moment edit; a kept hit goes only
+/// when the edit names it. A moment edit on a moment without skin hits sets all its hits.
+pub fn volume_targets(hits: &Hitsounds, id: MomentId, picked: Option<&dyn Fn(&SampleIdentity) -> bool>) -> Vec<SampleIdentity> {
+    let m = hits.moment(id);
+    let has_skin = m.hits().any(|h| is_default_skin_lane(hits, h));
+    let skin_picked = match picked {
+        None => true,
+        Some(picked) => m.hits().any(|h| is_default_skin_lane(hits, h) && picked(h)),
+    };
+    m.hits()
+        .filter(|h| match picked {
+            _ if is_default_skin_lane(hits, h) => skin_picked,
+            None => !has_skin,
+            Some(picked) => picked(h),
+        })
+        .cloned()
+        .collect()
 }
 
-/// The volume a Default-mode moment edit starts from: the skin hits' shared volume, or the
-/// moment's reference volume when it has no skin hits.
-pub fn default_moment_volume(hits: &Hitsounds, id: MomentId) -> i32 {
-    let m = hits.moment(id);
-    m.hits().find(|h| is_default_skin_lane(hits, h)).map_or_else(|| m.reference_volume(), |h| m.hit_volume(h))
+/// Sets each `(lane, volume)` of moment `id` as a Default-mode edit (`set_default_volume`), so the
+/// skin hits keep one volume and a kept hit not in `edits` keeps its own.
+pub fn set_default_volumes(hits: &mut Hitsounds, id: MomentId, edits: &[(SampleIdentity, i32)]) {
+    for (lane, volume) in edits {
+        set_default_volume(hits, id, Some(lane), *volume);
+    }
+    crate::collapse_uniform_moment_volume(hits, id);
 }
 
 /// Inserts `lane` on moment `id` under osu!stable Default Hitsounding smart-swap rules.
@@ -651,30 +666,30 @@ mod tests {
         let skin_key = crate::HitKey { moment: 0, lane: skin.clone() };
         let volumes = |c: &Composer| (c.hitsounds().moments()[0].hit_volume(&skin), hit_at(c, 1000.0, &normal2));
         type Edit = fn(&mut Composer, &crate::HitKey, &SampleIdentity);
-        let edits: [(&str, Edit); 9] = [
-            ("selected hits", |c, _, _| assert!(c.volume_for_selected_hits(85, false))),
-            ("all lanes", |c, _, _| assert!(c.volume_for_lanes(85, false, None))),
-            ("all lanes, relative", |c, _, _| assert!(c.volume_for_lanes(25, true, None))),
-            ("moment at", |c, _, _| assert!(c.set_moment_volume_at(1000.0, 85, None))),
-            ("paint stroke", |c, k, _| {
+        let edits: [(&str, i32, Edit); 9] = [
+            ("selected hits", 85, |c, _, _| assert!(c.volume_for_selected_hits(85, false))),
+            ("all lanes", 85, |c, _, _| assert!(c.volume_for_lanes(85, false, None))),
+            ("all lanes, relative", 85, |c, _, _| assert!(c.volume_for_lanes(25, true, None))),
+            ("moment at", 85, |c, _, _| assert!(c.set_moment_volume_at(1000.0, 85, None))),
+            ("paint stroke", 85, |c, k, _| {
                 c.begin("Paint");
                 c.set_hit_values(&[(k.clone(), 85)]);
                 c.commit();
             }),
-            ("ramp over both rows", |c, k, kept| {
+            ("ramp over both rows", 85, |c, k, kept| {
                 c.begin("Ramp");
                 c.set_values(&[(k.clone(), 85), (crate::HitKey { moment: 0, lane: kept.clone() }, 85)]);
                 c.commit();
             }),
-            ("scale selected hits", |c, _, _| assert!(c.scale_volume_for_selected_hits(150.0))),
-            ("scale all lanes", |c, _, _| assert!(c.scale_volume_for_lanes(150.0, None))),
-            ("scale by volume", |c, _, _| assert!(c.scale_by_volume(crate::VolumeScope::Selected, 0, 100, 150.0))),
+            ("scale selected hits", 90, |c, _, _| assert!(c.scale_volume_for_selected_hits(150.0))),
+            ("scale all lanes", 90, |c, _, _| assert!(c.scale_volume_for_lanes(150.0, None))),
+            ("scale by volume", 90, |c, _, _| assert!(c.scale_by_volume(crate::VolumeScope::Selected, 0, 100, 150.0))),
         ];
-        for (name, edit) in edits {
+        for (name, expected, edit) in edits {
             c.selected.replace([skin_key.clone()]);
             edit(&mut c, &skin_key, &normal2);
             let (skin_volume, kept_after) = volumes(&c);
-            assert!(skin_volume == 85 || skin_volume == 90, "{name}: the skin hits took the edit, got {skin_volume}");
+            assert_eq!(skin_volume, expected, "{name}: the skin hits took the edit");
             assert_eq!(kept_after, Some(kept.clone()), "{name}: the kept index-2 hit keeps its own volume and color");
             c.undo();
             assert_eq!(volumes(&c), (60, Some(kept.clone())), "{name}: undo restores both");
@@ -732,6 +747,99 @@ mod tests {
         });
         assert!(c.set_moment_volume_at(3000.0, 70, None));
         assert_eq!(hit_at(&c, 3000.0, &snare).map(|(v, _)| v), Some(70));
+    }
+
+    /// Moment 0 in Default mode: hitnormal and clap at 60, the kept index-2 hit at 30 (a color).
+    /// Returns the composer and the (hitnormal, clap, kept) lanes.
+    fn composer_with_clap_and_index_2_hit() -> (Composer, [SampleIdentity; 3]) {
+        let (mut c, normal2) = composer_with_index_2_hit();
+        let skin = canonical_default_lane(SampleSet::Normal, Hitsound::Normal);
+        let clap = canonical_default_lane(SampleSet::Normal, Hitsound::Clap);
+        c.apply("fixture", |h| h.add_hit_with_volume(MomentId(0), clap.clone(), 60));
+        (c, [skin, clap, normal2])
+    }
+
+    /// The (hitnormal, clap, kept) volumes on moment 0.
+    fn three_volumes(c: &Composer, lanes: &[SampleIdentity; 3]) -> (i32, i32, i32) {
+        let m = &c.hitsounds().moments()[0];
+        (m.hit_volume(&lanes[0]), m.hit_volume(&lanes[1]), m.hit_volume(&lanes[2]))
+    }
+
+    /// A Volume edit under test; it gets the (hitnormal, clap, kept) lanes.
+    type LaneEdit = fn(&mut Composer, &[SampleIdentity; 3]) -> bool;
+
+    /// Runs each edit with `selected` picked, checks the volumes it leaves, then checks undo.
+    fn check_edits(c: &mut Composer, lanes: &[SampleIdentity; 3], selected: &[usize], edits: &[(&str, (i32, i32, i32), LaneEdit)]) {
+        for (name, expected, edit) in edits {
+            c.selected.replace(selected.iter().map(|&i| crate::HitKey { moment: 0, lane: lanes[i].clone() }));
+            assert!(edit(c, lanes), "{name}: the edit changed something");
+            assert_eq!(three_volumes(c, lanes), *expected, "{name}");
+            c.undo();
+            assert_eq!(three_volumes(c, lanes), (60, 60, 30), "{name}: undo restores all three");
+        }
+    }
+
+    /// Fix round 1 item 2: Scale with only the kept hit selected scales that hit only.
+    #[test]
+    fn default_mode_scale_with_only_the_kept_hit_selected_sets_only_that_hit() {
+        let (mut c, lanes) = composer_with_clap_and_index_2_hit();
+        check_edits(&mut c, &lanes, &[2], &[
+            ("scale all lanes", (60, 60, 45), |c, _| c.scale_volume_for_lanes(150.0, None)),
+            ("scale by volume, selected", (60, 60, 45), |c, _| c.scale_by_volume(crate::VolumeScope::Selected, 0, 100, 150.0)),
+        ]);
+    }
+
+    /// Fix round 1 item 3: a scope that names a skin lane and the kept lane edits both, and the
+    /// skin hits stay one volume.
+    #[test]
+    fn default_mode_scope_naming_a_skin_lane_and_the_kept_lane_edits_both() {
+        let (mut c, lanes) = composer_with_clap_and_index_2_hit();
+        fn both(l: &[SampleIdentity; 3]) -> std::collections::BTreeSet<SampleIdentity> {
+            std::collections::BTreeSet::from([l[0].clone(), l[2].clone()])
+        }
+        check_edits(&mut c, &lanes, &[0], &[
+            ("lane scope", (80, 80, 80), |c, l| c.volume_for_lanes(80, false, Some(&both(l)))),
+            ("lane scope, relative", (75, 75, 45), |c, l| c.volume_for_lanes(15, true, Some(&both(l)))),
+            ("volume lane stroke", (80, 80, 80), |c, l| c.set_moment_volume_at(1000.0, 80, Some(&both(l)))),
+            ("scale lane scope", (90, 90, 45), |c, l| c.scale_volume_for_lanes(150.0, Some(&both(l)))),
+        ]);
+    }
+
+    /// Fix round 1 item 4: hitnormal, clap and the kept hit all selected: every scope edits all
+    /// three, each from its own volume, and the skin hits stay one volume.
+    #[test]
+    fn default_mode_volume_edit_with_all_three_hits_selected_edits_each() {
+        let (mut c, lanes) = composer_with_clap_and_index_2_hit();
+        check_edits(&mut c, &lanes, &[0, 1, 2], &[
+            ("all lanes", (85, 85, 55), |c, _| c.volume_for_lanes(25, true, None)),
+            ("all lanes, absolute", (80, 80, 80), |c, _| c.volume_for_lanes(80, false, None)),
+            ("selected lanes", (85, 85, 55), |c, l| c.volume_for_lanes(25, true, Some(&l.iter().cloned().collect()))),
+            ("selected hits", (85, 85, 55), |c, _| c.volume_for_selected_hits(25, true)),
+        ]);
+    }
+
+    /// Fix round 1 item 5: a lane-scoped Scale on the skin row scales the skin hits only; on the
+    /// kept row it scales the kept hit only.
+    #[test]
+    fn default_mode_lane_scoped_scale_sets_the_scoped_row_only() {
+        let (mut c, lanes) = composer_with_clap_and_index_2_hit();
+        check_edits(&mut c, &lanes, &[0], &[
+            ("scale by volume, skin row", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::SelectedLanes, 0, 100, 150.0)),
+            ("scale skin lane", (90, 90, 30), |c, l| c.scale_volume_for_lanes(150.0, Some(&std::collections::BTreeSet::from([l[0].clone()])))),
+        ]);
+        check_edits(&mut c, &lanes, &[2], &[
+            ("scale by volume, kept row", (60, 60, 45), |c, _| c.scale_by_volume(crate::VolumeScope::SelectedLanes, 0, 100, 150.0)),
+            ("scale kept lane", (60, 60, 45), |c, l| c.scale_volume_for_lanes(150.0, Some(&std::collections::BTreeSet::from([l[2].clone()])))),
+        ]);
+    }
+
+    /// Fix round 1 item 6: a moment edit to the skin hits' own volume changes nothing.
+    #[test]
+    fn default_mode_moment_volume_edit_to_the_same_volume_is_a_no_op() {
+        let (mut c, lanes) = composer_with_clap_and_index_2_hit();
+        let version = c.history.version();
+        assert!(!c.set_moment_volume_at(1000.0, 60, None));
+        assert_eq!((three_volumes(&c, &lanes), c.history.version()), ((60, 60, 30), version));
     }
 
     /// Fix round 3 item 3: a default-mode paste of an index-2 hit places it and counts it.

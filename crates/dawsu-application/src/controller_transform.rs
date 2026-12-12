@@ -19,14 +19,22 @@ struct TransformBar {
     gains: Vec<(SampleIdentity, i32)>,
     scoped_only: bool,
     primary_vol: i32,
+    default_mode: bool,
 }
 
 impl TransformBar {
-    fn new(id: MomentId, moment: &Moment, scope: Option<&BTreeSet<SampleIdentity>>, active_lane: Option<&SampleIdentity>, hits: &Hitsounds) -> Option<Self> {
+    fn new(
+        id: MomentId,
+        moment: &Moment,
+        scope: Option<&BTreeSet<SampleIdentity>>,
+        active_lane: Option<&SampleIdentity>,
+        hits: &Hitsounds,
+        default_mode: bool,
+    ) -> Option<Self> {
         let time_ms = moment.time().ms();
-        if let Some(lanes) = scope {
-            let gains: Vec<_> =
-                moment.hits().filter(|lane| lanes.contains(hits.lane_slot(lane).unwrap_or(lane))).map(|lane| (lane.clone(), moment.hit_volume(lane))).collect();
+        if scope.is_some() || default_mode {
+            // Default mode: a kept hit outside the scope is not a bar hit, so it keeps its volume.
+            let gains = controller::stroke_gains(hits, id, scope, default_mode);
             if gains.is_empty() {
                 return None;
             }
@@ -35,13 +43,13 @@ impl TransformBar {
                 .or_else(|| gains.first())
                 .map(|(_, gain)| *gain)
                 .unwrap_or_else(|| moment.reference_volume());
-            Some(Self { moment: id, time_ms, shared: primary_vol, gains, scoped_only: true, primary_vol })
+            Some(Self { moment: id, time_ms, shared: primary_vol, gains, scoped_only: true, primary_vol, default_mode })
         } else {
             let gains: Vec<_> = moment.hits().map(|lane| (lane.clone(), moment.hit_volume(lane))).collect();
             if gains.is_empty() {
                 return None;
             }
-            Some(Self { moment: id, time_ms, shared: moment.volume(), gains, scoped_only: false, primary_vol: moment.reference_volume() })
+            Some(Self { moment: id, time_ms, shared: moment.volume(), gains, scoped_only: false, primary_vol: moment.reference_volume(), default_mode })
         }
     }
 }
@@ -67,7 +75,7 @@ impl VolumeTransformStroke {
             .into_iter()
             .filter_map(|idx| {
                 let moment = moments.get(idx)?;
-                TransformBar::new(MomentId(idx), moment, scope, active_lane, hits)
+                TransformBar::new(MomentId(idx), moment, scope, active_lane, hits, composer.default_hitsound_mode)
             })
             .collect();
         if bars.len() < 2 {
@@ -138,11 +146,8 @@ impl VolumeTransformStroke {
                     let next_shared = transform_value(bar.shared, u, self.mean, mode, delta_v, bounds);
                     hits.set_volume(bar.moment, next_shared);
                 }
-                for (lane, gain) in &bar.gains {
-                    let next_gain = transform_value(*gain, u, self.mean, mode, delta_v, bounds);
-                    hits.set_hit_volume(bar.moment, lane, next_gain);
-                }
-                dawsu_editor_composer::collapse_uniform_moment_volume(hits, bar.moment);
+                let values: Vec<_> = bar.gains.iter().map(|(lane, gain)| (lane.clone(), transform_value(*gain, u, self.mean, mode, delta_v, bounds))).collect();
+                controller::set_gains(hits, bar.moment, &values, bar.default_mode);
             }
             Ok::<_, Infallible>(())
         });
@@ -357,5 +362,26 @@ mod tests {
         app.command("undo");
         assert_eq!(moment_volumes(&app), vec![50, 70]);
         assert!(!app.is_dirty());
+    }
+
+    /// Fix round 1 item 1: in Default mode a transform sets the skin hits; a kept index-2 hit keeps its volume.
+    #[test]
+    fn default_mode_volume_transform_keeps_the_kept_hit_volume() {
+        use dawsu_foundation::{CustomIndex, Hitsound, SampleSet, Sound};
+        let scratch = Scratch::new("ctrl-transform-default-kept");
+        let mut app = open_test_map(&scratch, "256,192,1000,1,0,0:0:0:60:\n256,192,2000,1,0,0:0:0:60:");
+        let kept = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(2) };
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        composer.default_hitsound_mode = true;
+        composer.apply("fixture", |h| h.add_hit_with_volume(MomentId(0), kept.clone(), 30));
+        app.command("selectAll");
+        let kept_volume = |app: &Application| app.document().unwrap().composer.hitsounds().moment(MomentId(0)).hit_volume(&kept);
+
+        assert!(app.begin_volume_transform(TransformMode::MoveVertically, None));
+        app.update_volume_transform(TransformMode::MoveVertically, 20.0);
+        app.finish_volume_transform();
+        assert_eq!((moment_volumes(&app), kept_volume(&app)), (vec![80, 80], 30), "the kept hit keeps 30");
+        app.command("undo");
+        assert_eq!((moment_volumes(&app), kept_volume(&app)), (vec![60, 60], 30));
     }
 }
