@@ -9,18 +9,19 @@ use eframe::egui::{self, CornerRadius, Sense, vec2};
 
 /// The dawsu! brand button (`icon.png` + name in 18 px semibold): acts as a Home / Start Screen
 /// button whenever `can_go_home` is true (leaving any open map edits intact).
-pub fn brand(ui: &mut egui::Ui, can_go_home: bool) -> bool {
-    ui.scope(|ui| brand_inner(ui, can_go_home)).inner
+/// `icon_only` (a narrow window) draws the logo without the "dawsu!" word.
+pub fn brand(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
+    ui.scope(|ui| brand_inner(ui, can_go_home, icon_only)).inner
 }
 
-fn brand_inner(ui: &mut egui::Ui, can_go_home: bool) -> bool {
+fn brand_inner(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
     let p = crate::theme::palette();
     let font = crate::theme::semibold(18.0);
     let galley = ui.painter().layout_no_wrap("dawsu!".into(), font, p.text);
     let icon_side = 20.0;
     let pad_x = 6.0;
     let gap = 6.0;
-    let width = pad_x + icon_side + gap + galley.size().x + pad_x;
+    let width = if icon_only { pad_x + icon_side + pad_x } else { pad_x + icon_side + gap + galley.size().x + pad_x };
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), if can_go_home { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
     if can_go_home && response.hovered() {
@@ -39,7 +40,9 @@ fn brand_inner(ui: &mut egui::Ui, can_go_home: bool) -> bool {
             egui::Stroke::NONE,
         ));
     }
-    painter.galley(egui::pos2(icon_rect.right() + gap, rect.center().y - galley.size().y * 0.5), galley, p.text);
+    if !icon_only {
+        painter.galley(egui::pos2(icon_rect.right() + gap, rect.center().y - galley.size().y * 0.5), galley, p.text);
+    }
     if can_go_home {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Home — Start screen"));
         response.on_hover_text("Start screen — your open map stays loaded").clicked()
@@ -114,8 +117,12 @@ pub struct Right {
 /// Zone switches (`Left Inspector`, `Volume and Mixer`, `Right Zone`) live on the pinned right
 /// edge of `ribbon.rs` (`W2-Q4`) to prevent duplicate controls and give Transport more room.
 /// `editor` is false on the Overview screen, which hides Export…; `overview` shows the Overview
-/// button (the editor outside Keysounds mode).
-pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: bool) -> Right {
+/// button (the editor outside Keysounds mode). `level` is the header's narrow-window step
+/// (`top_bar::header_fit_level`): from `1` the three are icons with their tooltips, from `3` the
+/// Overview button and what the transport leaves out move to a `…` menu. `selection` is the
+/// selection's modding timestamp.
+pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: bool, level: usize, selection: Option<&str>) -> Right {
+    let icons = level >= 1;
     let p = crate::theme::palette();
     let mut asked = Right::default();
     let open = app.document().is_some();
@@ -124,7 +131,14 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
         let save_label = if dirty { "Save •" } else { "Save" };
         let save = chrome::pill(
             ui,
-            chrome::Pill { height: 32.0, icon_size: 15.0, semibold: true, accent_border: dirty, ..chrome::Pill::new(Some("Save"), save_label, dirty) },
+            chrome::Pill {
+                height: 32.0,
+                icon_size: 15.0,
+                semibold: true,
+                accent_border: dirty,
+                icon_only: icons,
+                ..chrome::Pill::new(Some("Save"), save_label, dirty)
+            },
         );
         let save = save
             .on_hover_ui(|ui| {
@@ -147,7 +161,8 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     // Export…: the accent fill with dark ink, as Tauri's primary button.
     let font = crate::theme::semibold(13.0);
     let g = ui.painter().layout_no_wrap("Export…".into(), font, p.accent_ink);
-    let (rect, response) = ui.allocate_exact_size(vec2(12.0 + 15.0 + 6.0 + g.size().x + 12.0, 32.0), if open { Sense::click() } else { Sense::hover() });
+    let width = if icons { 12.0 + 15.0 + 12.0 } else { 12.0 + 15.0 + 6.0 + g.size().x + 12.0 };
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), if open { Sense::click() } else { Sense::hover() });
     let fill = if !open {
         p.control
     } else if response.hovered() {
@@ -160,7 +175,9 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
         let r = egui::Rect::from_min_size(egui::pos2(rect.left() + 12.0, rect.center().y - 7.5), vec2(15.0, 15.0));
         ui.painter().image(t.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.accent_ink);
     }
-    ui.painter().galley(egui::pos2(rect.left() + 33.0, rect.center().y - g.size().y / 2.0), g, p.accent_ink);
+    if !icons {
+        ui.painter().galley(egui::pos2(rect.left() + 33.0, rect.center().y - g.size().y / 2.0), g, p.accent_ink);
+    }
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, open, "Export…"));
     let response = response
         .on_hover_text("Copies hitsounds into other difficulties with a preview and automatic backups.")
@@ -168,12 +185,61 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     if response.clicked() {
         asked.export = true;
     }
-    if overview {
+    if level >= 3 {
+        more_menu(ui, app, &mut asked, overview, level - 3, selection);
+    } else if overview {
         ui.add_space(8.0);
-        let back = chrome::pill(ui, chrome::Pill { height: 32.0, ..chrome::Pill::new(None, "Overview", false) });
+        let back = chrome::pill(
+            ui,
+            chrome::Pill { height: 32.0, icon_size: 15.0, icon_only: icons, ..chrome::Pill::new(icons.then_some("Layers"), "Overview", false) },
+        );
         if back.on_hover_text("Every difficulty of this mapset (F2)").clicked() {
             asked.overview = true;
         }
     }
     asked
 }
+
+/// The header's `…` menu in a narrow window: the Overview button and the transport parts that
+/// `trim` (`transport::show`) leaves out, so nothing is gone, only one click away. Not drawn when
+/// it would be empty.
+fn more_menu(ui: &mut egui::Ui, app: &mut Application, asked: &mut Right, overview: bool, trim: usize, selection: Option<&str>) {
+    if !overview && trim == 0 {
+        return;
+    }
+    ui.add_space(8.0);
+    let (button, _) = egui::containers::menu::MenuButton::new("…").ui(ui, |ui| {
+        if overview && ui.button("Overview").on_hover_text("Every difficulty of this mapset (F2)").clicked() {
+            asked.overview = true;
+        }
+        if trim >= 1 {
+            let text = dawsu_application::presentation::musical_position_text(app, app.visual_position_ms()).unwrap_or_default();
+            ui.label(egui::RichText::new(text).weak()).on_hover_text("Bar.beat, BPM and TIME at the playhead");
+        }
+        if trim >= 2 {
+            match selection {
+                Some(stamp) => {
+                    if ui.button(format!("Copy {stamp}")).on_hover_text("Copy the selection for a mod post").clicked() {
+                        crate::transport::copy_selection(ui.ctx(), stamp);
+                    }
+                }
+                None => {
+                    ui.add_enabled(false, egui::Button::new("No selection"));
+                }
+            }
+        }
+        if trim >= 3 {
+            if ui.button("Go to start").on_hover_text("Z; twice: the song's start").clicked() {
+                app.command("first");
+            }
+            if ui.button("Go to end").on_hover_text("V; twice: the song's end").clicked() {
+                app.command("last");
+            }
+        }
+    });
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MORE_TOP_BAR));
+    button.on_hover_text("More top bar controls (the window is too narrow to show them all)");
+}
+
+/// The screen-reader name of the header's `…` menu button.
+pub const MORE_TOP_BAR: &str = "More top bar controls";

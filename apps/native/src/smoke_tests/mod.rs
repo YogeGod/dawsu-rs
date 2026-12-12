@@ -47,6 +47,7 @@ mod song_object_wer;
 mod start_prefs;
 mod start_songs_height;
 mod timeline_inspector_edit;
+mod toolbar_collapse;
 mod track_event_colors;
 mod ui_polish_palette_c;
 mod ux_wave1;

@@ -28,7 +28,7 @@ impl dawsu_application::drum_vst::DrumBlockProcessor for SilentDrumProcessor {
     }
 }
 
-fn install_silent_drum_vst(app: &mut Application, enabled: bool) {
+pub(super) fn install_silent_drum_vst(app: &mut Application, enabled: bool) {
     let (handle, _source) = dawsu_application::drum_vst::DrumVstLiveHandle::new(
         "vst-wave3".into(),
         "GGD P5".into(),
@@ -351,9 +351,21 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
     harness.run_steps(3);
     assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio);
     assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Focus").is_some());
+    // At 1024 px with the Drum VST3 slot, Studio's extras sit in the toolbar's `…` menu
+    // (R-TOOLBAR-COLLAPSE); they are still there, one click away. The new preset's toolbar takes a
+    // few frames to find its step.
+    harness.run_steps(6);
+    if harness.query_by_label("Follow").is_none() {
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
+        harness.run_steps(2);
+    }
     assert!(harness.query_by_label("Event Color").is_some());
     assert!(harness.query_by_label("Object lines").is_some());
     assert!(harness.query_by_label("Follow").is_some());
+    if harness.query_by_label(crate::ribbon::MORE_TOOLBAR).is_some() {
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+    }
 
     // Switching via Preferences › Editor view works too and persists to disk.
     click_menu_item(&mut harness, "File", "Preferences…");

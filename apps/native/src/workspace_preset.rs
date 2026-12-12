@@ -7,14 +7,27 @@ use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, vec2};
 /// Fixed logical width of the `Focus | Studio` toggle on the pinned right of the ribbon (both modes).
 pub const WORKSPACE_TOGGLE_WIDTH: f32 = 96.0;
 
+/// The toggle's width at the ribbon's narrowest step: one letter per half (`F | S`), the full names
+/// in the tooltips and for screen readers.
+pub const WORKSPACE_TOGGLE_SHORT_WIDTH: f32 = 44.0;
+
+/// The toggle's width, full or `short` (the ribbon's narrowest step).
+pub fn workspace_toggle_width(short: bool) -> f32 {
+    if short { WORKSPACE_TOGGLE_SHORT_WIDTH } else { WORKSPACE_TOGGLE_WIDTH }
+}
+
 /// Which optional wells and toggles render on the top workspace ribbon for the active mode & preset.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RibbonVisibility {
     pub drum_instrument: bool,
     pub keysound_instrument: bool,
     pub event_color: bool,
     pub object_lines: bool,
     pub playhead: bool,
+    /// `Audition` in the toolbar (false while the narrow-window fit moves it to the `…` menu).
+    pub audition: bool,
+    /// The snap slider at its short width with its stops closer together (narrow-window fit).
+    pub narrow_snap: bool,
 }
 
 /// Computes which ribbon wells appear for `preset` and the active editor tab.
@@ -34,6 +47,8 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             event_color: true,
             object_lines: true,
             playhead: true,
+            audition: true,
+            narrow_snap: false,
         },
         WorkspacePreset::Focus => RibbonVisibility {
             drum_instrument: !keys_mode && (drums_view || force_open_picker),
@@ -41,30 +56,35 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             event_color: false,
             object_lines: false,
             playhead: false,
+            audition: true,
+            narrow_snap: false,
         },
     }
 }
 
 /// Width of the pinned right ribbon group so the `Focus | Studio` toggle never collides with the
-/// scrollable center strip (including at `1024 px` with `compact_toolbar` on or off).
-pub fn right_group_width(base_right_width: f32, gap: f32) -> f32 {
-    WORKSPACE_TOGGLE_WIDTH + gap + base_right_width
+/// scrollable center strip (including at `1024 px` with `compact_toolbar` on or off). `short`: the
+/// toggle at its narrowest-step width.
+pub fn right_group_width(base_right_width: f32, gap: f32, short: bool) -> f32 {
+    workspace_toggle_width(short) + gap + base_right_width
 }
 
 /// What Studio adds, said on both halves of the toggle.
 const STUDIO_ADDS: &str = "Studio adds Event Color, Object lines, the Playhead controls and the Drum VST3 slot to the toolbar.";
 
 /// Renders the `Focus | Studio` toggle on the pinned right of the ribbon, the current mode
-/// highlighted. Returns the mode the user clicked when it differs from `preset`.
-pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset) -> Option<WorkspacePreset> {
+/// highlighted. `short` (the ribbon's narrowest step) shows one letter per half; the tooltips and
+/// screen readers keep the full names. Returns the mode the user clicked when it differs from `preset`.
+pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset, short: bool) -> Option<WorkspacePreset> {
     let p = crate::theme::palette();
-    let (outer, _) = ui.allocate_exact_size(vec2(WORKSPACE_TOGGLE_WIDTH, 30.0), Sense::hover());
+    let width = workspace_toggle_width(short);
+    let (outer, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
     ui.painter().rect(outer, CornerRadius::same(6), p.control, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    let half = (WORKSPACE_TOGGLE_WIDTH - 4.0) * 0.5;
+    let half = (width - 4.0) * 0.5;
     let mut picked = None;
-    for (i, (mode, label, tip)) in [
-        (WorkspacePreset::Focus, "Focus", format!("Focus mode: the simple hitsounding toolbar. {STUDIO_ADDS}")),
-        (WorkspacePreset::Studio, "Studio", format!("Studio mode: the full toolbar. {STUDIO_ADDS}")),
+    for (i, (mode, label, letter, tip)) in [
+        (WorkspacePreset::Focus, "Focus", "F", format!("Focus mode: the simple hitsounding toolbar. {STUDIO_ADDS}")),
+        (WorkspacePreset::Studio, "Studio", "S", format!("Studio mode: the full toolbar. {STUDIO_ADDS}")),
     ]
     .into_iter()
     .enumerate()
@@ -82,7 +102,7 @@ pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset) -> Option<Wo
         ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
         let ink = if active { p.accent_text_on(fill) } else { p.secondary };
         let font = if active { crate::theme::semibold(11.5) } else { crate::theme::medium(11.5) };
-        let galley = ui.painter().layout_no_wrap(label.into(), font, ink);
+        let galley = ui.painter().layout_no_wrap(if short { letter } else { label }.into(), font, ink);
         ui.painter().galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5), galley, ink);
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, label));
         if resp.on_hover_text(tip).clicked() && !active {
@@ -259,6 +279,7 @@ mod tests {
     #[test]
     fn right_group_width_holds_the_toggle_in_both_modes() {
         let base = crate::ribbon::RIGHT_GROUP_WIDTH;
-        assert_eq!(right_group_width(base, 4.0), base + WORKSPACE_TOGGLE_WIDTH + 4.0);
+        assert_eq!(right_group_width(base, 4.0, false), base + WORKSPACE_TOGGLE_WIDTH + 4.0);
+        assert_eq!(right_group_width(base, 4.0, true), base + WORKSPACE_TOGGLE_SHORT_WIDTH + 4.0);
     }
 }
