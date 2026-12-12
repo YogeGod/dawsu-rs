@@ -201,7 +201,8 @@ pub fn show(
         painter.rect_filled(pill, crate::theme::RADIUS_SMALL, if resp.hovered() { p.control } else { crate::timeline_ux::blend(p.panel, ink, 0.16) });
         painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, ink.gamma_multiply(0.55)), egui::StrokeKind::Inside);
         painter.text(pill.center(), Align2::CENTER_CENTER, set_word(shown_set), theme::semibold(11.0), ink);
-        let target = if selected.is_some() { "the selected slider" } else { "the next slider you turn on" };
+        // A click sets the selected slider's set only where it has that sound (its whistle off: the next one).
+        let target = if selected.is_some_and(|b| !whistle || b.whistle) { "the selected slider" } else { "the next slider you turn on" };
         let resp = resp.on_hover_text(format!("{name} sample set of {target}. Click: Normal, Soft, Drum."));
         if resp.clicked() || resp.secondary_clicked() {
             let next = cycle_set(shown_set);
