@@ -200,6 +200,7 @@ impl Application {
         self.drum_stem_path = None;
         self.drum_stem = None;
         self.drum_stem_waveform = None;
+        self.drum_stem_wave_levels = None;
         self.monitor_stem = false;
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
@@ -210,6 +211,7 @@ impl Application {
         self.clear_live_drum_vst();
         self.unload_all_mixer_fx();
         self.waveform.clear();
+        self.song_wave_levels = None;
         self.waveform_revision += 1;
         // The timed copy goes before cleanup reads the recovery copies: what it names is kept.
         self.drop_autosave();
@@ -258,6 +260,7 @@ impl Application {
         self.drum_stem_path = None;
         self.drum_stem = None;
         self.drum_stem_waveform = None;
+        self.drum_stem_wave_levels = None;
         self.monitor_stem = false;
         self.drum_vst_cancel.store(true, Ordering::Relaxed);
         self.drum_vst_job = None;
@@ -268,6 +271,7 @@ impl Application {
         self.clear_live_drum_vst();
         self.unload_all_mixer_fx();
         self.waveform.clear();
+        self.song_wave_levels = None;
         self.waveform_revision += 1;
         self.drop_autosave();
         self.poll_sweep(false);

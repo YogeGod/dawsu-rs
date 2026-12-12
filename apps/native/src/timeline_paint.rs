@@ -182,6 +182,74 @@ pub fn paint_waveform_lod_gain(
     }
 }
 
+/// Paints the Song row waveform in the sample browser's Cubase-style look (owner request
+/// 2026-12-12): the true min/max of each pixel column as a light peak band, a stronger RMS core,
+/// light outlines and a flat line where the song is silent. Each column takes its drum color
+/// (kick, snare, hats) from `bins`, onset columns are brighter and clipped columns get red caps.
+/// `gain` is the vertical zoom (0.25x-8x). Without `levels` (still building) it paints the
+/// band bars of `paint_waveform_lod_gain`.
+// Called from timeline.rs once its WIRE lines land (R-SONG-WAVE-CUBASE); drop the allow then.
+#[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
+pub fn paint_song_wave(
+    painter: &Painter,
+    song_row: Rect,
+    time_left: f32,
+    width: f32,
+    start_ms: f64,
+    ms_per_px: f64,
+    duration_ms: f64,
+    offset_ms: f64,
+    bins: &[WaveBin],
+    mipmap: &WaveMipmap,
+    levels: Option<&dawsu_application::WaveLevels>,
+    clip_red: Color32,
+    gain: f32,
+) {
+    let Some(levels) = levels.filter(|l| !l.levels.is_empty()) else {
+        paint_waveform_lod_gain(painter, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins, mipmap, clip_red, gain);
+        return;
+    };
+    if duration_ms <= 0.0 || bins.is_empty() || width <= 0.0 {
+        return;
+    }
+    let gain = dawsu_application::wave_gain::clamp(gain);
+    let mid = song_row.center().y;
+    let half = (song_row.height() / 2.0 - 1.0).max(1.0);
+    let bins_per_ms = bins.len() as f64 / duration_ms;
+    let pixels = levels.pixels(start_ms - offset_ms, ms_per_px, width.ceil() as usize);
+    let (mut xs, mut shown, mut colors) = (Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()));
+    let mut caps = Mesh::default();
+    let mut prev_height = 0.0f32;
+    for (column, px) in pixels.iter().enumerate() {
+        let Some(px) = *px else { continue };
+        let t0 = start_ms + column as f64 * ms_per_px - offset_ms;
+        let a = ((t0 * bins_per_ms).floor().max(0.0) as usize).min(bins.len() - 1);
+        let b = (((t0 + ms_per_px) * bins_per_ms).ceil() as usize).clamp(a + 1, bins.len());
+        let band = mipmap.column_range(bins, a, b, half);
+        let height = (px.max - px.min) * half * gain;
+        let onset = crate::wave::is_onset(prev_height, height);
+        prev_height = height;
+        let colour = band.map_or(crate::wave::KICK, |c| c.colour);
+        let x = time_left + column as f32 + 0.5;
+        if band.is_some_and(|c| c.clipped) {
+            let top = (mid - (px.max * gain).clamp(-1.0, 1.0) * half).max(song_row.top());
+            let bottom = (mid - (px.min * gain).clamp(-1.0, 1.0) * half).min(song_row.bottom());
+            push_quad(&mut caps, Rect::from_min_size(Pos2::new(x - 0.5, top), egui::vec2(1.0, 2.0)), clip_red);
+            push_quad(&mut caps, Rect::from_min_size(Pos2::new(x - 0.5, bottom - 2.0), egui::vec2(1.0, 2.0)), clip_red);
+        }
+        xs.push(x);
+        shown.push(px);
+        colors.push(if onset { onset_colour(colour) } else { colour });
+    }
+    let painter = painter.with_clip_rect(song_row);
+    let edge = crate::theme::palette().text.gamma_multiply(0.55);
+    crate::browser::wave_paint::paint_pixels(&painter, mid, half, &xs, &shown, gain, |i| colors[i], edge);
+    if !caps.vertices.is_empty() {
+        painter.add(Shape::mesh(caps));
+    }
+}
+
 /// An onset column: the drum color 40 % toward white, fully opaque.
 fn onset_colour(colour: Color32) -> Color32 {
     let lift = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * 0.4).round() as u8;
@@ -191,6 +259,7 @@ fn onset_colour(colour: Color32) -> Color32 {
 /// Ctrl+Alt+wheel over the Song row: the new vertical waveform zoom (one notch is one step, up
 /// taller), or none. The wheel events it reads are taken out of this frame's input, so the
 /// timeline's own Ctrl and Alt wheel gestures (time zoom, snap step) do not also run.
+#[allow(dead_code)] // Until the timeline.rs WIRE line lands.
 pub fn take_wave_gain_wheel(ui: &egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
     if !ui.rect_contains_pointer(song_row) {
         return None;
@@ -212,6 +281,7 @@ pub fn take_wave_gain_wheel(ui: &egui::Ui, song_row: Rect, gain: f32) -> Option<
 /// The drum color legend and the vertical zoom control at the Song row's top right: three color
 /// keys (Kick, Snare, Hats), then `-`, the zoom (click: back to 1x) and `+`. Returns the new zoom
 /// when a button asks for one.
+#[allow(dead_code)] // Until the timeline.rs WIRE line lands.
 pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
     use dawsu_application::wave_gain::{MAX, MIN, label, stepped};
     let p = crate::theme::palette();
@@ -232,10 +302,7 @@ pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option
     }
     let mut next = None;
     let button = |ui: &mut egui::Ui, at: Rect, text: &str, enabled: bool, tip: &str| {
-        ui.put(at, egui::Button::new(egui::RichText::new(text).size(11.0)).small().frame(false))
-            .on_hover_text(tip)
-            .clicked()
-            && enabled
+        ui.put(at, egui::Button::new(egui::RichText::new(text).size(11.0)).small().frame(false)).on_hover_text(tip).clicked() && enabled
     };
     let tip = "Waveform height (Ctrl+Alt+wheel over the song)";
     let minus = Rect::from_min_size(Pos2::new(strip.right() - 72.0, strip.top()), egui::vec2(16.0, h));
@@ -326,7 +393,7 @@ mod tests {
         let bins = loud_bins();
         let mip = WaveMipmap::build(&bins);
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 120.0)).build_ui(move |ui| {
-            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("wave-test")));
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("wave-test")));
             let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(400.0, 120.0));
             painter.rect_filled(row, 0.0, Color32::BLACK);
             paint_waveform_lod_gain(&painter, row, 0.0, 400.0, 0.0, 1.0, 400.0, 0.0, &bins, &mip, Color32::RED, gain);
@@ -346,6 +413,63 @@ mod tests {
         assert!(full >= 100, "1x covers the row: {full}");
         assert!(quarter < full / 2 && quarter > 15, "0.25x is much flatter: {quarter} vs {full}");
         assert!(eight <= 120 && eight >= full, "8x is cut at the row edge: {eight}");
+    }
+
+    /// The painted rows (top, bottom) of each image column, or none for an empty column.
+    fn column_extents(levels: dawsu_application::WaveLevels, gain: f32) -> Vec<Option<(u32, u32)>> {
+        let bins = loud_bins();
+        let mip = WaveMipmap::build(&bins);
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 120.0)).build_ui(move |ui| {
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("song-wave-test")));
+            let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(400.0, 120.0));
+            painter.rect_filled(row, 0.0, Color32::BLACK);
+            paint_song_wave(&painter, row, 0.0, 400.0, 0.0, 1.0, 400.0, 0.0, &bins, &mip, Some(&levels), Color32::RED, gain);
+        });
+        harness.run();
+        let img = harness.render().expect("wgpu render");
+        (0..img.width())
+            .map(|x| {
+                let lit: Vec<u32> = (0..img.height()).filter(|&y| img.get_pixel(x, y).0[..3] != [0, 0, 0]).collect();
+                Some((*lit.first()?, *lit.last()?))
+            })
+            .collect()
+    }
+
+    /// 400 ms at 8 kHz: silence, then a loud 1 kHz tone from 200 ms.
+    fn click_after_silence() -> dawsu_application::WaveLevels {
+        let samples: Vec<f32> = (0..3_200).map(|i| if i < 1_600 { 0.0 } else { 0.8 * (i as f32 * std::f32::consts::TAU * 1_000.0 / 8_000.0).sin() }).collect();
+        dawsu_application::WaveLevels::from_samples(&samples, 1, 8_000)
+    }
+
+    /// The real wgpu render of the Cubase-style song waveform: a flat line through the silence,
+    /// the attack where it really starts, and the vertical zoom scales it.
+    #[test]
+    fn render_song_wave_is_flat_before_the_attack_and_zooms() {
+        let cols = column_extents(click_after_silence(), 1.0);
+        for (x, c) in cols.iter().enumerate().take(195) {
+            let (top, bottom) = c.unwrap_or_else(|| panic!("column {x} has the flat line"));
+            assert!(bottom - top <= 3 && (57..=63).contains(&top), "column {x} is flat: {top}..{bottom}");
+        }
+        for (x, c) in cols.iter().enumerate().skip(203).take(190) {
+            let (top, bottom) = c.unwrap_or_else(|| panic!("column {x} is painted"));
+            assert!(bottom - top >= 80, "column {x} shows the loud tone: {top}..{bottom}");
+        }
+        let quarter = column_extents(click_after_silence(), 0.25);
+        let (top, bottom) = quarter[300].expect("painted");
+        assert!((20..=35).contains(&(bottom - top)), "0.25x is a quarter as tall: {top}..{bottom}");
+    }
+
+    /// One frame folds 1 to 4 stored columns per pixel, so even a 10-minute song zoomed all the
+    /// way out costs far less than a frame (criterion 4: nothing over 16 ms on the UI thread).
+    #[test]
+    fn folding_a_long_song_for_one_frame_is_fast() {
+        let samples: Vec<f32> = (0..8_000 * 600).map(|i| ((i % 97) as f32 / 97.0) - 0.5).collect();
+        let levels = dawsu_application::WaveLevels::from_samples(&samples, 1, 8_000);
+        let started = std::time::Instant::now();
+        let px = levels.pixels(0.0, 600_000.0 / 2_000.0, 2_000);
+        let took = started.elapsed();
+        assert!(px.iter().all(Option::is_some));
+        assert!(took < std::time::Duration::from_millis(16), "a frame's fold took {took:?}");
     }
 
     /// Ctrl+Alt+wheel over the Song row steps the zoom and takes the wheel events, so the

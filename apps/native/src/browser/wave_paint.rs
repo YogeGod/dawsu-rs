@@ -2,7 +2,7 @@
 //! a stronger RMS core inside it, and outline lines on both edges. Shapes only, no textures.
 
 use dawsu_application::media_facets::Role;
-use dawsu_application::media_pool_wave::{AttackTimes, WaveColumns};
+use dawsu_application::media_pool_wave::{AttackTimes, WaveColumns, WavePixel};
 use eframe::egui::{self, Color32, Mesh, Pos2, Rect, Shape, Stroke};
 
 /// Widest waveform painted at full detail; wider rects reuse this many columns.
@@ -25,11 +25,11 @@ pub fn role_color(role: Role) -> Color32 {
     }
 }
 
-fn band(mesh: &mut Mesh, xs: &[f32], top: &[f32], bottom: &[f32], color: Color32) {
+fn band(mesh: &mut Mesh, xs: &[f32], top: &[f32], bottom: &[f32], color: impl Fn(usize) -> Color32) {
     let base = mesh.vertices.len() as u32;
     for i in 0..xs.len() {
-        mesh.colored_vertex(Pos2::new(xs[i], top[i]), color);
-        mesh.colored_vertex(Pos2::new(xs[i], bottom[i]), color);
+        mesh.colored_vertex(Pos2::new(xs[i], top[i]), color(i));
+        mesh.colored_vertex(Pos2::new(xs[i], bottom[i]), color(i));
         if i > 0 {
             let a = base + 2 * (i as u32 - 1);
             mesh.add_triangle(a, a + 1, a + 2);
@@ -50,18 +50,29 @@ pub fn paint_wave(painter: &egui::Painter, rect: Rect, wave: &WaveColumns, color
     }
     let step = rect.width() / width as f32;
     let px = wave.fold(width);
-    let y = |v: f32| mid - (v * gain).clamp(-1.0, 1.0) * half;
     let xs: Vec<f32> = (0..width).map(|i| rect.left() + (i as f32 + 0.5) * step).collect();
+    paint_pixels(painter, mid, half, &xs, &px, gain, |_| color, color.gamma_multiply(0.95));
+}
+
+/// Paints folded pixel columns `px` at `xs` around the line `mid`, `half` px each way at full
+/// scale: the peak band and the RMS core in each column's `color`, and the `edge` outlines.
+/// `gain` zooms the amplitude; peaks past `half` are cut there.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_pixels(painter: &egui::Painter, mid: f32, half: f32, xs: &[f32], px: &[WavePixel], gain: f32, color: impl Fn(usize) -> Color32, edge: Color32) {
+    if xs.is_empty() {
+        return;
+    }
+    let y = |v: f32| mid - (v * gain).clamp(-1.0, 1.0) * half;
     let top: Vec<f32> = px.iter().map(|c| y(c.max)).collect();
     // Keep at least a hairline, so a quiet tail still reads as sound, not as silence.
     let bottom: Vec<f32> = px.iter().zip(&top).map(|(c, t)| y(c.min).max(t + 0.5)).collect();
     let rms_top: Vec<f32> = px.iter().map(|c| y(c.rms.min(c.max.max(0.0)))).collect();
     let rms_bottom: Vec<f32> = px.iter().map(|c| y(-c.rms.min((-c.min).max(0.0)))).collect();
     let mut mesh = Mesh::default();
-    band(&mut mesh, &xs, &top, &bottom, color.gamma_multiply(0.42));
-    band(&mut mesh, &xs, &rms_top, &rms_bottom, color.gamma_multiply(0.92));
+    band(&mut mesh, xs, &top, &bottom, |i| color(i).gamma_multiply(0.42));
+    band(&mut mesh, xs, &rms_top, &rms_bottom, |i| color(i).gamma_multiply(0.92));
     painter.add(Shape::mesh(mesh));
-    let edge = Stroke::new(1.0, color.gamma_multiply(0.95));
+    let edge = Stroke::new(1.0, edge);
     painter.add(Shape::line(xs.iter().zip(&top).map(|(x, y)| Pos2::new(*x, *y)).collect(), edge));
     painter.add(Shape::line(xs.iter().zip(&bottom).map(|(x, y)| Pos2::new(*x, *y)).collect(), edge));
 }

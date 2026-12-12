@@ -3,11 +3,18 @@ use crate::waveform::WaveBin;
 use crate::{Application, Document, JobResult, OutputBackend, OutputDevice, Preferences, open_preferred_audio, sample_watch, toggle, waveform};
 use dawsu_audio::{AudioClip, AudioEngine, AudioTelemetryHandle, ScheduledSound};
 use dawsu_foundation::SampleIdentity;
+use dawsu_media_pool::wave::WaveLevels;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 pub(crate) mod cue_schedule;
+
+/// The Song row's display data for decoded audio, built in the decode worker: the band bins and
+/// the min/max/RMS columns per zoom level.
+fn wave_display(audio: &AudioClip) -> (Vec<WaveBin>, Option<Arc<WaveLevels>>) {
+    (waveform::analyse(audio), Some(Arc::new(WaveLevels::from_samples(&audio.samples, audio.channels, audio.sample_rate))))
+}
 
 impl Application {
     pub fn is_playing(&self) -> bool {
@@ -139,28 +146,28 @@ impl Application {
                 }
             }
             if cancel.load(Ordering::Relaxed) {
-                let _ = send.send(JobResult::SongReady { generation, song: None, waveform: Vec::new(), warning: None });
+                let _ = send.send(JobResult::SongReady { generation, song: None, waveform: Vec::new(), levels: None, warning: None });
                 return;
             }
-            let (song, waveform, warning) = match dawsu_audio::decode_with_cancel(&song_path, &|| cancel.load(Ordering::Relaxed)) {
+            let (song, (waveform, levels), warning) = match dawsu_audio::decode_with_cancel(&song_path, &|| cancel.load(Ordering::Relaxed)) {
                 Ok(audio) => {
-                    let wf = if cancel.load(Ordering::Relaxed) { Vec::new() } else { waveform::analyse(&audio) };
+                    let wf = if cancel.load(Ordering::Relaxed) { (Vec::new(), None) } else { wave_display(&audio) };
                     (Some(audio), wf, None)
                 }
                 Err(e) => {
                     if cancel.load(Ordering::Relaxed) {
-                        (None, Vec::new(), None)
+                        (None, (Vec::new(), None), None)
                     } else {
-                        (None, Vec::new(), Some(format!("Song audio unavailable: {e}")))
+                        (None, (Vec::new(), None), Some(format!("Song audio unavailable: {e}")))
                     }
                 }
             };
-            let _ = send.send(JobResult::SongReady { generation, song, waveform, warning });
+            let _ = send.send(JobResult::SongReady { generation, song, waveform, levels, warning });
         });
     }
 
     pub(crate) fn apply_song_job_result(&mut self, result: JobResult) {
-        let JobResult::SongReady { generation, song, waveform, warning } = result else {
+        let JobResult::SongReady { generation, song, waveform, levels, warning } = result else {
             return;
         };
         if generation != self.song_generation || self.document.is_none() {
@@ -168,6 +175,7 @@ impl Application {
         }
         self.song = song;
         self.waveform = waveform;
+        self.song_wave_levels = levels;
         self.song_loading = false;
         self.waveform_revision += 1;
         if let Some(w) = warning {
@@ -220,6 +228,15 @@ impl Application {
         &self.waveform
     }
 
+    /// The min/max/RMS columns of `active_waveform` (the song, or the drum stem while it plays),
+    /// or none while they are not built.
+    pub fn active_wave_levels(&self) -> Option<&WaveLevels> {
+        if self.monitor_stem && self.drum_stem_waveform.is_some() {
+            return self.drum_stem_wave_levels.as_deref();
+        }
+        self.song_wave_levels.as_deref().filter(|_| !self.waveform.is_empty())
+    }
+
     pub fn has_drum_stem(&self) -> bool {
         self.drum_stem.is_some()
     }
@@ -247,6 +264,7 @@ impl Application {
         self.drum_stem_path = Some(path.clone());
         self.drum_stem = None;
         self.drum_stem_waveform = None;
+        self.drum_stem_wave_levels = None;
         self.monitor_stem = false;
         if was_monitoring {
             self.waveform_revision += 1;
@@ -269,6 +287,7 @@ impl Application {
         self.drum_stem_path = None;
         self.drum_stem = None;
         self.drum_stem_waveform = None;
+        self.drum_stem_wave_levels = None;
         self.monitor_stem = false;
         if was_monitoring {
             self.waveform_revision += 1;
@@ -315,28 +334,28 @@ impl Application {
         let generation = self.drum_stem_generation;
         std::thread::spawn(move || {
             if cancel.load(Ordering::Relaxed) {
-                let _ = send.send(JobResult::DrumStemReady { generation, path, clip: None, waveform: Vec::new(), warning: None });
+                let _ = send.send(JobResult::DrumStemReady { generation, path, clip: None, waveform: Vec::new(), levels: None, warning: None });
                 return;
             }
-            let (clip, waveform, warning) = match dawsu_audio::decode_with_cancel(&path, &|| cancel.load(Ordering::Relaxed)) {
+            let (clip, (waveform, levels), warning) = match dawsu_audio::decode_with_cancel(&path, &|| cancel.load(Ordering::Relaxed)) {
                 Ok(audio) => {
-                    let wf = if cancel.load(Ordering::Relaxed) { Vec::new() } else { waveform::analyse(&audio) };
+                    let wf = if cancel.load(Ordering::Relaxed) { (Vec::new(), None) } else { wave_display(&audio) };
                     (Some(audio), wf, None)
                 }
                 Err(e) => {
                     if cancel.load(Ordering::Relaxed) {
-                        (None, Vec::new(), None)
+                        (None, (Vec::new(), None), None)
                     } else {
-                        (None, Vec::new(), Some(format!("Drum stem unavailable: {e}")))
+                        (None, (Vec::new(), None), Some(format!("Drum stem unavailable: {e}")))
                     }
                 }
             };
-            let _ = send.send(JobResult::DrumStemReady { generation, path, clip, waveform, warning });
+            let _ = send.send(JobResult::DrumStemReady { generation, path, clip, waveform, levels, warning });
         });
     }
 
     pub(crate) fn apply_drum_stem_job_result(&mut self, result: JobResult) {
-        let JobResult::DrumStemReady { generation, path, clip, waveform, warning } = result else {
+        let JobResult::DrumStemReady { generation, path, clip, waveform, levels, warning } = result else {
             return;
         };
         if generation != self.drum_stem_generation || self.document.is_none() {
@@ -348,6 +367,7 @@ impl Application {
             self.drum_stem_path = Some(path);
             self.drum_stem = Some(clip);
             self.drum_stem_waveform = Some(Arc::new(waveform));
+            self.drum_stem_wave_levels = levels;
             if auto_monitor {
                 self.monitor_stem = true;
                 self.waveform_revision += 1;
@@ -361,6 +381,7 @@ impl Application {
             self.drum_stem_path = None;
             self.drum_stem = None;
             self.drum_stem_waveform = None;
+            self.drum_stem_wave_levels = None;
             self.monitor_stem = false;
             if let Some(w) = warning {
                 self.warnings.push(w);

@@ -59,9 +59,9 @@ pub fn column(bins: &[WaveBin], height: f32) -> Option<Column> {
 
 /// The drum colors of the Song row waveform (R-SONG-WAVE-CUBASE): low band (20-100 Hz) is the
 /// kick, mid band (100-2000 Hz) the snare, high band (2-12 kHz) the hi-hats. Three hues far apart
-/// (warm coral, sky blue, yellow; also apart for red-green color blindness) that read on every
+/// (warm rose, sky blue, yellow; also apart for red-green color blindness) that read on every
 /// built-in color scheme's canvas.
-pub const KICK: Color32 = Color32::from_rgb(255, 122, 92);
+pub const KICK: Color32 = Color32::from_rgb(255, 112, 164);
 pub const SNARE: Color32 = Color32::from_rgb(86, 180, 233);
 pub const HATS: Color32 = Color32::from_rgb(240, 228, 66);
 
@@ -69,7 +69,7 @@ pub const HATS: Color32 = Color32::from_rgb(240, 228, 66);
 pub const DRUM_LEGEND: [(&str, &str, Color32); 3] = [("Kick", "low", KICK), ("Snare", "mid", SNARE), ("Hats", "high", HATS)];
 
 /// A column's color from its band energies (each 0-1, track-normalised), quantised to 1/16. The
-/// strongest band wins clearly (each band to the 3rd power), so a kick column is coral, a snare
+/// strongest band wins clearly (each band to the 3rd power), so a kick column is rose, a snare
 /// column blue and a hi-hat column yellow, and a mix sits between them. Stronger columns are more
 /// opaque. Silence takes the quiet blue-grey.
 pub fn wave_colour(low: f32, mid: f32, high: f32) -> Color32 {
@@ -88,20 +88,6 @@ pub fn wave_colour(low: f32, mid: f32, high: f32) -> Color32 {
         mix(KICK.b(), SNARE.b(), HATS.b()),
         (a * 255.0).round() as u8,
     )
-}
-
-/// The drum band a column's bands point to (the strongest), or none in silence: the legend name.
-pub fn drum_band(low: f32, mid: f32, high: f32) -> Option<&'static str> {
-    if low.max(mid).max(high) <= 1e-4 {
-        return None;
-    }
-    Some(if low >= mid && low >= high {
-        "Kick"
-    } else if mid >= high {
-        "Snare"
-    } else {
-        "Hats"
-    })
 }
 
 /// Whether a column starts a hit: its height jumps well over the column before it. The painter
@@ -388,14 +374,14 @@ mod tests {
         let kick = column(&[bin(0.8, 1.0, 0.2, 0.05)], 40.0).unwrap().colour;
         let snare = column(&[bin(0.7, 0.25, 0.9, 0.3)], 40.0).unwrap().colour;
         let hat = column(&[bin(0.4, 0.05, 0.2, 0.85)], 40.0).unwrap().colour;
-        let near = |c: Color32, d: Color32| (i32::from(c.r()) - i32::from(d.r())).abs() + (i32::from(c.g()) - i32::from(d.g())).abs() + (i32::from(c.b()) - i32::from(d.b())).abs() < 40;
+        // The hue without its opacity (Color32 keeps premultiplied channels).
+        let near = |c: Color32, d: Color32| {
+            let [r, g, b, _] = c.to_srgba_unmultiplied();
+            (i32::from(r) - i32::from(d.r())).abs() + (i32::from(g) - i32::from(d.g())).abs() + (i32::from(b) - i32::from(d.b())).abs() < 40
+        };
         assert!(near(kick, KICK), "kick {kick:?}");
         assert!(near(snare, SNARE), "snare {snare:?}");
         assert!(near(hat, HATS), "hat {hat:?}");
-        assert_eq!(drum_band(1.0, 0.2, 0.05), Some("Kick"));
-        assert_eq!(drum_band(0.25, 0.9, 0.3), Some("Snare"));
-        assert_eq!(drum_band(0.05, 0.2, 0.85), Some("Hats"));
-        assert_eq!(drum_band(0.0, 0.0, 0.0), None);
         // The three legend colors are far apart from each other.
         for (i, a) in DRUM_LEGEND.iter().enumerate() {
             for b in &DRUM_LEGEND[i + 1..] {

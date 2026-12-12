@@ -87,18 +87,94 @@ impl WaveColumns {
         (0..width)
             .map(|px| {
                 let start = px * n / width;
-                let end = ((px + 1) * n / width).max(start + 1).min(n);
-                let lo = self.min[start..end].iter().copied().min().unwrap_or(0);
-                let hi = self.max[start..end].iter().copied().max().unwrap_or(0);
-                let sq: f32 = self.rms[start..end].iter().map(|r| f32::from(*r) / 255.0).map(|r| r * r).sum();
-                WavePixel { min: f32::from(lo) / 127.0, max: f32::from(hi) / 127.0, rms: (sq / (end - start) as f32).sqrt() }
+                self.span(start, ((px + 1) * n / width).max(start + 1).min(n))
             })
             .collect()
+    }
+
+    /// The lowest min, highest max and the RMS of columns `start..end` (a non-empty range).
+    fn span(&self, start: usize, end: usize) -> WavePixel {
+        let lo = self.min[start..end].iter().copied().min().unwrap_or(0);
+        let hi = self.max[start..end].iter().copied().max().unwrap_or(0);
+        let sq: f32 = self.rms[start..end].iter().map(|r| f32::from(*r) / 255.0).map(|r| r * r).sum();
+        WavePixel { min: f32::from(lo) / 127.0, max: f32::from(hi) / 127.0, rms: (sq / (end - start) as f32).sqrt() }
+    }
+
+    /// The columns folded to `width`, stored again as columns (one level of a `WaveLevels`).
+    fn folded(&self, width: usize) -> Self {
+        let px = self.fold(width);
+        let q = |v: f32| (v * 127.0).round() as i8;
+        Self {
+            min: px.iter().map(|p| q(p.min)).collect(),
+            max: px.iter().map(|p| q(p.max)).collect(),
+            rms: px.iter().map(|p| (p.rms.clamp(0.0, 1.0) * 255.0).round() as u8).collect(),
+        }
     }
 
     /// The first column whose min or max is not 0 (where the sound starts), if any.
     pub fn onset(&self) -> Option<usize> {
         (0..self.len()).find(|&i| self.min[i] != 0 || self.max[i] != 0)
+    }
+}
+
+/// Base columns per second of a `WaveLevels` (0.25 ms each), so an attack stays sharp at the
+/// timeline's deepest zoom.
+pub const LEVEL_COLUMNS_PER_SECOND: usize = 4_000;
+/// The coarsest level keeps at least this many columns.
+const LEVEL_MIN_COLUMNS: usize = 1_024;
+
+/// A long waveform (the song) as min/max/RMS columns at several zoom levels: 0.25 ms columns,
+/// then each level folds four columns into one. Built once off the UI thread; a frame reads only
+/// the level nearest its zoom, so one pixel always folds 1 to 4 columns.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct WaveLevels {
+    /// The length of the audio in ms.
+    pub duration_ms: f64,
+    /// Level 0 is the finest.
+    pub levels: Vec<WaveColumns>,
+}
+
+impl WaveLevels {
+    /// The levels of interleaved `samples` (`channels` channels at `sample_rate`). Empty audio
+    /// has no levels.
+    pub fn from_samples(samples: &[f32], channels: usize, sample_rate: u32) -> Self {
+        let frames = samples.len() / channels.max(1);
+        if frames == 0 || sample_rate == 0 {
+            return Self::default();
+        }
+        let per_column = (sample_rate as usize / LEVEL_COLUMNS_PER_SECOND).max(1);
+        let mut levels = vec![WaveColumns::from_samples(samples, channels, frames.div_ceil(per_column))];
+        while let Some(last) = levels.last()
+            && last.len() / 4 >= LEVEL_MIN_COLUMNS
+        {
+            let next = last.folded(last.len().div_ceil(4));
+            levels.push(next);
+        }
+        Self { duration_ms: frames as f64 * 1000.0 / f64::from(sample_rate), levels }
+    }
+
+    /// One pixel per entry for the `width` pixels from `start_ms`, `ms_per_px` each (times in
+    /// the audio, so the song offset is already taken off). A pixel outside the audio is `None`.
+    pub fn pixels(&self, start_ms: f64, ms_per_px: f64, width: usize) -> Vec<Option<WavePixel>> {
+        let ms_per_px = if ms_per_px.is_finite() { ms_per_px.max(f64::EPSILON) } else { 1.0 };
+        let level_ms = |w: &WaveColumns| self.duration_ms / w.len().max(1) as f64;
+        // The coarsest level that still has at least one column per pixel.
+        let Some(wave) = self.levels.iter().rev().find(|w| level_ms(w) <= ms_per_px).or(self.levels.first()) else {
+            return vec![None; width];
+        };
+        let (n, col_ms) = (wave.len(), level_ms(wave));
+        (0..width)
+            .map(|px| {
+                let t0 = start_ms + px as f64 * ms_per_px;
+                let t1 = t0 + ms_per_px;
+                if t1 <= 0.0 || t0 >= self.duration_ms || !t0.is_finite() {
+                    return None;
+                }
+                let a = ((t0 / col_ms).floor().max(0.0) as usize).min(n - 1);
+                let b = ((t1 / col_ms).ceil() as usize).clamp(a + 1, n);
+                Some(wave.span(a, b))
+            })
+            .collect()
     }
 }
 
@@ -189,5 +265,30 @@ mod tests {
         assert_eq!(wide[0], wide[1]);
         assert_eq!(wide[2].max, 1.0);
         assert!(WaveColumns::default().fold(3).iter().all(|p| p.max == 0.0));
+    }
+
+    #[test]
+    fn song_levels_keep_a_click_in_place_at_every_zoom() {
+        // 10 s at 8 kHz mono: silence, then a negative click at 2.5 s.
+        let rate = 8_000;
+        let mut s = vec![0.0_f32; 10 * rate as usize];
+        s[20_000] = -0.75;
+        let levels = WaveLevels::from_samples(&s, 1, rate);
+        assert_eq!(levels.duration_ms, 10_000.0);
+        assert_eq!(levels.levels[0].len(), 40_000, "0.25 ms columns");
+        assert!(levels.levels.len() == 3 && levels.levels.last().unwrap().len() >= LEVEL_MIN_COLUMNS);
+        for ms_per_px in [0.05, 0.3, 1.0, 5.0, 20.0] {
+            let width = 200;
+            let start = 2_500.0 - 100.0 * ms_per_px;
+            let px = levels.pixels(start, ms_per_px, width);
+            let first = px.iter().position(|p| p.is_some_and(|p| p.min < 0.0)).expect("the click shows");
+            assert!((first as i64 - 100).abs() <= 1, "click at pixel {first} at {ms_per_px} ms/px");
+            assert!(px[..first].iter().all(|p| p.is_some_and(|p| p.max == 0.0 && p.min == 0.0)), "flat before the attack");
+            assert!((px[first].unwrap().min + 0.75).abs() < 0.01, "the click keeps its depth and sign");
+        }
+        let edge = levels.pixels(-10.0, 1.0, 20);
+        assert!(edge[..10].iter().all(Option::is_none) && edge[10].is_some(), "before the audio is empty");
+        assert!(levels.pixels(10_000.0, 1.0, 3).iter().all(Option::is_none), "after the audio is empty");
+        assert!(WaveLevels::from_samples(&[], 2, 44_100).pixels(0.0, 1.0, 2).iter().all(Option::is_none));
     }
 }
