@@ -3,6 +3,7 @@
 
 use crate::lanes::HeaderRow;
 use crate::timeline::Lanes;
+use dawsu_application::{drum_view::DrumView, view::SceneSnapshot};
 
 /// One row of the lane menu, in Tauri's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,6 +157,8 @@ pub struct LaneMenu {
     pub colour: Option<(std::path::PathBuf, Vec<String>, String)>,
     pub delete: Option<(Target, String, usize)>,
     rename_focused: bool,
+    /// The Lane colour… dialog's pick (color keys, color), for [`LaneMenu::apply_colour`].
+    colour_pick: Option<(Vec<String>, Option<String>)>,
 }
 
 impl LaneMenu {
@@ -195,6 +198,14 @@ impl LaneMenu {
             self.open = None;
         }
         picked
+    }
+
+    /// Applies the Lane colour… dialog's pick: on a Drums view lane of a drum row the
+    /// instrument's color, else the lanes' color ([`crate::color_popover::set_lanes_color`]).
+    pub fn apply_colour(&mut self, app: &mut dawsu_application::Application, drums: &mut DrumView, scene: Option<&SceneSnapshot>) {
+        if let Some((keys, colour)) = self.colour_pick.take() {
+            crate::color_popover::set_lanes_color(app, drums, scene, &keys, colour.as_deref());
+        }
     }
 
     /// The Rename…, Lane colour… and Delete lane… dialogs. Returns a rename to apply (target, new
@@ -261,7 +272,7 @@ impl LaneMenu {
             let (keys, name) = (colour_keys.clone(), name.clone());
             let title = format!("Lane color · {name}");
             let popup_open = egui::Popup::is_any_open(ctx);
-            let (mut done, mut open) = (false, true);
+            let (mut done, mut open, mut colour_pick) = (false, true, None);
             let mut spec = crate::chrome::ModalSpec::new("lane-colour", &title, 340.0);
             spec.close_on_escape = !popup_open;
             crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
@@ -272,9 +283,7 @@ impl LaneMenu {
                         current.as_deref(),
                         Some("Propagates to non-overridden notes"),
                     ) {
-                        if let Err(err) = app.set_lanes_color(&keys, picked.as_deref()) {
-                            app.set_error(Some(err));
-                        }
+                        colour_pick = Some((keys.clone(), picked));
                         done = true;
                     }
                 });
@@ -292,6 +301,7 @@ impl LaneMenu {
             if done || !open {
                 self.colour = None;
             }
+            self.colour_pick = colour_pick;
         }
         if let Some((target, name, hits)) = &self.delete {
             let (mut yes, mut cancel, mut open) = (false, false, true);

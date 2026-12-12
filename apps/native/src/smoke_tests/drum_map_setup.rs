@@ -662,6 +662,62 @@ fn drum_map_setup_color_swatch_sets_the_instrument_color() {
     assert!(harness.state().app.saved_drum_map().0.is_some_and(|json| json.contains("#ef4444")), "the session file saves the color");
 }
 
+/// R-DRUM-KIT-COLORS fix round 2: a lane color control on a Drums view lane (color popover, lane
+/// menu) sets the instrument's color, which that lane shows; on a Hitsounds view lane it still
+/// sets the osu! lane color.
+#[test]
+fn a_lane_color_pick_on_a_drums_view_lane_changes_the_shown_color() {
+    use crate::color_popover::ColorTarget;
+    let scratch = Scratch::new("kittest-drum-lane-color-controls");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Lane Color (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    settle_jobs(&mut harness, "after opening the map");
+    let ctx = harness.ctx.clone();
+
+    // Hitsounds view: the color popover sets the osu! lane color.
+    let lane = harness.state().lanes.rows.first().expect("a Hitsounds view lane").clone();
+    let target = ColorTarget::HitsoundTracks { keys: lane.member_colour_keys.clone(), label: lane.name.clone(), current: lane.colour.clone() };
+    harness.state_mut().color_popover.open_at(&ctx, egui::pos2(300.0, 200.0), target);
+    harness.run_steps(2);
+    harness.get_by_label("Coral Red (#ef4444)").click();
+    harness.run_steps(3);
+    assert!(lanes_colored(harness.state(), "#ef4444") > 0, "a Hitsounds view lane takes the osu! lane color");
+
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "after entering the Drums view");
+    assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled), "the Drums view is on");
+    let name = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.assigned).expect("an assigned drum row").name.clone();
+    let drum_lane = |native: &crate::Native| native.lanes.rows.iter().find(|l| l.name == name).expect("the drum's Drums view lane").clone();
+    let row_color = |native: &crate::Native| native.drum_view.as_ref().unwrap().rows.iter().find(|r| r.name == name).and_then(|r| r.color.clone());
+
+    // The color popover on the drum's lane: the lane shows the pick, the osu! lane color stays.
+    let lane = drum_lane(harness.state());
+    let target = ColorTarget::HitsoundTracks { keys: lane.member_colour_keys.clone(), label: lane.name.clone(), current: lane.colour.clone() };
+    harness.state_mut().color_popover.open_at(&ctx, egui::pos2(300.0, 200.0), target);
+    harness.run_steps(2);
+    harness.get_by_label("Tangerine (#f97316)").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    assert_eq!(row_color(harness.state()).as_deref(), Some("#f97316"), "the pick is the instrument's color");
+    assert_eq!(drum_lane(harness.state()).colour.as_deref(), Some("#f97316"), "the Drums view lane shows the pick");
+    assert_eq!(lanes_colored(harness.state(), "#f97316"), 0, "the hidden osu! lane color is not changed");
+
+    // The lane menu's Lane color… dialog does the same.
+    let map = harness.state().app.document().unwrap().path.clone();
+    let lane = drum_lane(harness.state());
+    harness.state_mut().lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
+    // The modal settles its position over the first frames.
+    harness.run_steps(4);
+    harness.get_by_label("Amber (#f59e0b)").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    assert_eq!(row_color(harness.state()).as_deref(), Some("#f59e0b"), "the lane menu's pick is the instrument's color");
+    assert_eq!(drum_lane(harness.state()).colour.as_deref(), Some("#f59e0b"), "the Drums view lane shows the lane menu's pick");
+    assert_eq!(lanes_colored(harness.state(), "#f59e0b"), 0);
+}
+
 /// R-DRUM-DEFAULTS-SETUP: "Drum sound defaults…" opens its window over Drum Map Setup, a picker
 /// changes a default (kept in preferences), Apply reports, and Escape closes only that window.
 #[test]

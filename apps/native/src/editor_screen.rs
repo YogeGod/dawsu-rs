@@ -97,6 +97,9 @@ impl Native {
             Some(inspector_track_header::TrackHeaderAsk::PlaceSoundSet) => self.sound_sets.open_place(&self.app),
             Some(inspector_track_header::TrackHeaderAsk::SaveSoundSet) => self.sound_sets.open_save(),
             Some(inspector_track_header::TrackHeaderAsk::OpenDrumMap) => self.drum_ui.setup = true,
+            Some(inspector_track_header::TrackHeaderAsk::ResetLaneColor(keys)) => {
+                color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, None)
+            }
             None => {}
         }
         self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
@@ -360,9 +363,7 @@ impl Native {
                     }
                     timeline::Action::SelectLane { members, click, shown } => lane_select::apply(&mut self.app, &members, click, &shown),
                     timeline::Action::Colour { keys, colour } => {
-                        if let Err(e) = self.app.set_lanes_color(&keys, colour.as_deref()) {
-                            self.app.set_error(Some(e));
-                        }
+                        color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, colour.as_deref())
                     }
                     timeline::Action::OpenTrackColor { keys, label, current, at } => {
                         self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current })

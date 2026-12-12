@@ -156,7 +156,7 @@ const COLUMNS: [(&str, f32, &str, bool); 12] = [
     ("Listen", 40.0, "Listen to this drum (Aud)", false),
     ("Sample", 118.0, "Sample, or the drum VST output (Sample / Output)", false),
     ("osu! lane", 128.0, "The osu! hitsound lane this drum writes to", false),
-    ("Color", 40.0, "This drum's lane color on the timeline", false),
+    ("Color", 40.0, "Instrument color (saved with the drum map)", false),
 ];
 
 /// The color a row's Drums view lane shows: the row's own color, else its timeline lanes' color
@@ -357,7 +357,7 @@ fn sound_row(
             // 11. osu! lane (color-coded set ComboBox).
             lane_cell(ui, app, drums, row, choices);
 
-            // 12. Lane color (the same color the timeline lane shows).
+            // 12. Instrument color (saved with the drum map; its Drums view lane shows it).
             colour_cell(ui, app, drums, row, colour);
         });
     });

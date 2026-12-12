@@ -5,7 +5,7 @@
 //! - Independent event/note colorizing via the top ribbon `Color` swatch picker
 
 use crate::event_color::{parse_hex_color32, rgb_to_hex};
-use dawsu_application::{Application, view::SceneSnapshot};
+use dawsu_application::{Application, drum_view::DrumView, view::SceneSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, vec2};
 use serde_json::json;
 
@@ -274,7 +274,16 @@ pub fn inline_swatch_grid(
 }
 
 /// Renders the floating Cubase 8×2 color swatch popover when open and dispatches color mutations.
-pub fn show_popover(ctx: &egui::Context, state: &mut ColorPopoverState, app: &mut Application, roll: &mut crate::roll::Roll, dismiss: bool, keys_mode: bool) {
+/// `drum_lanes`: the Drums view, whose drum lanes take their instrument's color ([`set_lanes_color`]).
+pub fn show_popover(
+    ctx: &egui::Context,
+    state: &mut ColorPopoverState,
+    app: &mut Application,
+    drum_lanes: (&mut DrumView, Option<&SceneSnapshot>),
+    roll: &mut crate::roll::Roll,
+    dismiss: bool,
+    keys_mode: bool,
+) {
     if dismiss {
         state.toolbar_rect = None;
         state.close();
@@ -327,7 +336,7 @@ pub fn show_popover(ctx: &egui::Context, state: &mut ColorPopoverState, app: &mu
     });
 
     if let Some(choice) = chosen {
-        dispatch_choice(app, roll, &target, choice);
+        dispatch_choice(app, drum_lanes, roll, &target, choice);
         state.close();
         return;
     }
@@ -347,13 +356,24 @@ pub fn show_popover(ctx: &egui::Context, state: &mut ColorPopoverState, app: &mu
     }
 }
 
-fn dispatch_choice(app: &mut Application, roll: &mut crate::roll::Roll, target: &ColorTarget, choice: Option<String>) {
+/// A lane color control's pick for the lanes with these color keys: on a Drums view lane of a
+/// drum row it sets the instrument's own color (`None`: its standard color), the color that lane
+/// shows; anywhere else the lanes' osu! lane color.
+pub(crate) fn set_lanes_color(app: &mut Application, drums: &mut DrumView, scene: Option<&SceneSnapshot>, keys: &[String], color: Option<&str>) {
+    if let Err(err) = drums.set_lanes_color(app, scene, keys, color) {
+        app.set_error(Some(err));
+    }
+}
+
+fn dispatch_choice(
+    app: &mut Application,
+    (drums, scene): (&mut DrumView, Option<&SceneSnapshot>),
+    roll: &mut crate::roll::Roll,
+    target: &ColorTarget,
+    choice: Option<String>,
+) {
     match target {
-        ColorTarget::HitsoundTracks { keys, .. } => {
-            if let Err(err) = app.set_lanes_color(keys, choice.as_deref()) {
-                app.set_error(Some(err));
-            }
-        }
+        ColorTarget::HitsoundTracks { keys, .. } => set_lanes_color(app, drums, scene, keys, choice.as_deref()),
         ColorTarget::SampleFolder { group, .. } => {
             if let Err(err) = app.set_folder_color(group, choice.as_deref()) {
                 app.set_error(Some(err));

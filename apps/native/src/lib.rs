@@ -1402,6 +1402,7 @@ impl Native {
             self.lane_item(item, row);
         }
         let (renamed, deleted) = self.lane_menu.dialogs(&ctx, &mut self.app);
+        self.lane_menu.apply_colour(&mut self.app, &mut self.drums, self.scene.as_ref());
         if let Some((_, colour_key, name)) = renamed.filter(|(t, ..)| path.as_ref() == Some(&t.map)) {
             self.edit_layout(|layout| match name {
                 Some(name) => _ = layout.lane_names.insert(colour_key, name),
@@ -1587,6 +1588,7 @@ impl Native {
             &ctx,
             &mut self.color_popover,
             &mut self.app,
+            (&mut self.drums, self.scene.as_ref()),
             &mut self.roll,
             showing_start || other_modal || self.palette.is_open(),
             self.keys_mode,
