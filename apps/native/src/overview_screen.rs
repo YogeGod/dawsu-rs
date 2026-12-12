@@ -294,6 +294,10 @@ impl Native {
     /// Draws the screen in the central panel and runs its asks.
     pub(crate) fn show_overview(&mut self, ui: &mut egui::Ui, keys: Option<Ask>) {
         let jumped_ms = self.transport.take_jumped_ms();
+        // No toolbar here to open Lane options: Filter lanes (Ctrl+F) is dropped, not kept for later.
+        if self.app.requested_edit() == Some("filter") {
+            self.app.cancel_timeline_edit();
+        }
         let (asked, actions) = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(crate::theme::palette().canvas))
             .show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow, jumped_ms))

@@ -196,11 +196,21 @@ fn the_ruler_corner_holds_lane_options_and_add_lane() {
     h.state_mut().keys_mode = true;
     h.run_steps(2);
     h.state_mut().app.command("filter");
+    assert_eq!(h.state().app.requested_edit(), Some("filter"), "the command asks for the Lane options popover");
     h.run_steps(2);
     assert_eq!(h.state().app.requested_edit(), None, "Keysounds drops the Filter lanes request");
     h.state_mut().keys_mode = false;
     h.run_steps(3);
     assert!(h.query_by_label("Collapse sample layers").is_none(), "back in Hitsounds the popover stays closed");
+    // The Overview screen has no toolbar: the request is dropped there too.
+    h.key_press(egui::Key::F2);
+    h.run_steps(3);
+    h.state_mut().app.command("filter");
+    h.run_steps(2);
+    let left = h.state().app.requested_edit();
+    h.key_press(egui::Key::F2);
+    h.run_steps(3);
+    assert!(left.is_none() && h.query_by_label("Collapse sample layers").is_none(), "Overview drops the request ({left:?})");
 }
 
 fn pointer(h: &mut Harness<'_, Native>, pos: egui::Pos2, pressed: Option<bool>) {

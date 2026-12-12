@@ -253,6 +253,8 @@ pub fn show_compact(
         // Grid options and Lane options (Tauri's popovers beside the snap).
         // They stay open while their controls are used, as Tauri's popovers do; a click outside closes them.
         let stay = || egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        // Room for the Snap group's grip, which the Grid options button would cover.
+        ui.add_space(gap);
         let (grid, _) = egui::containers::menu::MenuButton::new("  ").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
         grid.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Grid options"));
         crate::chrome::chevron(ui.painter(), grid.rect.center(), true, crate::theme::palette().secondary);

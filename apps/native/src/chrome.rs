@@ -82,11 +82,11 @@ pub fn icon(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
     Some(texture)
 }
 
-/// A 6 px rounded well of `height` px holding a row of pills (Tauri `.ui-well`).
+/// A small-radius well of `height` px holding a row of pills (Tauri `.ui-well`).
 pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     egui::Frame::new()
         .fill(well_fill())
-        .corner_radius(crate::theme::RADIUS_PANEL)
+        .corner_radius(crate::theme::RADIUS_SMALL)
         .inner_margin(egui::Margin::symmetric(3, 3))
         .show(ui, |ui| {
             ui.set_height(height - 6.0);

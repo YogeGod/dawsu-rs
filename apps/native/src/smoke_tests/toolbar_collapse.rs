@@ -409,7 +409,7 @@ fn compact_toolbar_in_the_menu_flips_the_preference_at_760() {
         assert_eq!(harness.state().app.preferences().compact_toolbar, want, "760 Drums: Compact toolbar in the … menu flips the preference");
         harness.key_press(egui::Key::Escape);
         harness.run_steps(6);
-        // Below the 800 px minimum only the toolbar row is checked; the top bar is checked from 800 up.
+        // Below 800 px (the narrowest width the fit sweeps check the top bar at) only the toolbar row is checked.
         let row: Vec<_> = toolbar_controls(&harness).into_iter().filter(|(_, r)| r.center().y > HEADER_H).collect();
         assert_fits(760.0, "760 Drums compact toggled from the menu", &row);
     }
