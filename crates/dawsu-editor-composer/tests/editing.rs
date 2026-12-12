@@ -150,6 +150,19 @@ fn object_and_relative_snapping_use_the_kernel_settings() {
 }
 
 #[test]
+fn a_step_toggle_in_objects_snap_lands_on_the_closest_object() {
+    use dawsu_editor::tempo::SnapMode;
+    let mut c = composer();
+    c.lanes.push(clap());
+    let row = c.lanes.len() - 1;
+    c.snap_mode = SnapMode::Objects;
+    assert!(c.toggle_step_hit(row, 1380.0));
+    let at = |ms: f64| c.hitsounds().moments().iter().any(|m| (m.time().ms() - ms).abs() < 0.5 && m.has_hit(&clap()));
+    assert!(at(1500.0), "the step snaps to the object at 1500 ms");
+    assert!(!at(1380.0), "no hit at the raw click time");
+}
+
+#[test]
 fn nudge_and_ruler_follow_the_tempo_change() {
     use dawsu_editor::tempo::{TempoMap, TimingSection};
     use dawsu_foundation::SongTime;

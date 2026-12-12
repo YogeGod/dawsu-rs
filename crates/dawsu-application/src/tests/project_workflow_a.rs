@@ -1326,8 +1326,8 @@ fn a_hitsounds_diff_with_no_project_opens_in_hs_mode_with_grid_snap() {
         open(&mut app, path);
         let doc = app.document().unwrap();
         assert_eq!(doc.hs_mode, hs, "{version}");
-        let snap = if hs { dawsu_editor::tempo::SnapMode::Grid } else { dawsu_editor::tempo::SnapMode::Objects };
-        assert_eq!(doc.composer.snap_mode, snap, "{version}");
+        // Grid snap is the default on every first open (owner, 2026-12-12).
+        assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Grid, "{version}");
         let visible: Vec<_> = doc
             .composer
             .hitsounds()
@@ -1341,7 +1341,7 @@ fn a_hitsounds_diff_with_no_project_opens_in_hs_mode_with_grid_snap() {
 }
 
 #[test]
-fn fresh_gameplay_diff_opens_with_objects_snap_and_used_lanes_only_and_persists_overrides() {
+fn fresh_gameplay_diff_opens_with_grid_snap_and_used_lanes_only_and_persists_overrides() {
     let fixture = Scratch::new("task1-path3-defaults");
     let path = fixture.path("map.osu");
     let map = b"osu file format v14\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,8,0:0:0:0:\n";
@@ -1352,7 +1352,7 @@ fn fresh_gameplay_diff_opens_with_objects_snap_and_used_lanes_only_and_persists_
     open(&mut app, path.clone());
 
     let doc = app.document().unwrap();
-    assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Objects);
+    assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Grid, "Grid snap is the default on a first open");
     let visible: Vec<_> = doc
         .composer
         .hitsounds()
@@ -1363,10 +1363,10 @@ fn fresh_gameplay_diff_opens_with_objects_snap_and_used_lanes_only_and_persists_
         .collect();
     assert_eq!(visible, vec!["normal-hitnormal", "normal-hitclap"]);
 
-    // Switch to Grid snap and unhide every lane, then save session and reopen:
-    // both Grid snap and the empty hidden_lanes list must persist.
+    // Switch to Objects snap and unhide every lane, then save session and reopen:
+    // both Objects snap and the empty hidden_lanes list must persist.
     let doc = app.document.as_mut().unwrap();
-    doc.composer.snap_mode = dawsu_editor::tempo::SnapMode::Grid;
+    doc.composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
     doc.composer.history.update_external(|hits| {
         hits.restore_hidden_lanes(std::iter::empty());
     });
@@ -1374,7 +1374,7 @@ fn fresh_gameplay_diff_opens_with_objects_snap_and_used_lanes_only_and_persists_
 
     open(&mut app, path.clone());
     let doc = app.document().unwrap();
-    assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Grid);
+    assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Objects);
     assert_eq!(doc.composer.hitsounds().hidden_lanes().count(), 0);
 }
 
@@ -1390,10 +1390,10 @@ fn live_reload_preserves_unsaved_snap_mode_and_unhidden_lanes() {
     app.project_root = Some(projects);
     open(&mut app, path.clone());
 
-    // Change snap_mode to Grid and unhide all lanes without saving the session first.
+    // Change snap_mode to Objects and unhide all lanes without saving the session first.
     {
         let doc = app.document.as_mut().unwrap();
-        doc.composer.snap_mode = dawsu_editor::tempo::SnapMode::Grid;
+        doc.composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
         doc.composer.snap_enabled = false;
         doc.composer.history.update_external(|hits| {
             hits.restore_hidden_lanes(std::iter::empty());
@@ -1407,7 +1407,7 @@ fn live_reload_preserves_unsaved_snap_mode_and_unhidden_lanes() {
 
     let doc = app.document().unwrap();
     assert_eq!(doc.composer.hitsounds().moments().len(), 2);
-    assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Grid);
+    assert_eq!(doc.composer.snap_mode, dawsu_editor::tempo::SnapMode::Objects);
     assert!(!doc.composer.snap_enabled);
     assert_eq!(doc.composer.hitsounds().hidden_lanes().count(), 0);
 }

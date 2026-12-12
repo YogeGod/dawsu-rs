@@ -1101,6 +1101,21 @@ mod tests {
     }
 
     #[test]
+    fn toggle_step_hit_group_in_objects_snap_lands_on_the_closest_object() {
+        // Snap mode Objects: a drum step lands only on a hit object (owner, 2026-12-12).
+        let osu = "osu file format v14\n\n[General]\nMode:0\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n";
+        let (hits, file) = decompile_fixture(osu, &[]);
+        let mut composer = Composer::new(hits);
+        composer.lanes = vec![kick_a(), kick_b(), snare(), normal()];
+        composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
+        assert!(toggle_step_hit_group(&mut composer, &file, &[2], 1130.0));
+        assert!(has(&composer, 1000.0, &snare()), "the step snaps to the object at 1000 ms");
+        assert!(!has(&composer, 1130.0, &snare()), "no hit at the raw click time");
+        assert!(toggle_step_hit_group(&mut composer, &file, &[0, 1], 1800.0));
+        assert!(has(&composer, 2000.0, &kick_a()) || has(&composer, 2000.0, &kick_b()), "a grouped step snaps to the object at 2000 ms");
+    }
+
+    #[test]
     fn select_across_drum_groups_steps_to_the_nearest_next_group() {
         let (mut composer, _file, groups) = grouped_fixture();
         let m = seed(&mut composer, 1000.0, &[kick_a()], 100);
