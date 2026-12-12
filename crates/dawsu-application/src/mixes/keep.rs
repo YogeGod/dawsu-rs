@@ -153,6 +153,51 @@ pub(super) fn merge(
     Ok(kept)
 }
 
+/// Copy and Export (R-EXPORT-REPEAT-INDEX, 2026-12-12): the earlier index among the target's
+/// circles (`earlier_at`) and the reuse set where this hit already plays as the write would leave
+/// it, when some of its role files are default copies the write may leave out. Every other file
+/// is on disk there with the same bytes, and each copy's slot has no file there, so osu! plays
+/// the skin's default sound, the copy's own sound. A repeat Export then keeps its own index and
+/// holds the copy back on it again, instead of taking a new index. `None` without a copy, or when
+/// every file is a copy.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn found_with_left_out_copies(
+    assets: &Assets,
+    indexes: &IndexedMixes,
+    earlier_at: &BTreeSet<u32>,
+    target: &Hitsounds,
+    merge: &RoleMerge,
+    merged: &Merged,
+    layers: &[(SampleIdentity, i32)],
+) -> Option<u32> {
+    let Merged { volume, orig_indices, outputs, skin_slots, needs_skin_hitnormal, .. } = merged;
+    let (volume, needs_skin_hitnormal) = (*volume, *needs_skin_hitnormal);
+    // The same rule that marks the staged files (`default_copies::mark`), on a throwaway copy.
+    let mut probe: Vec<super::StagedMix> = outputs
+        .iter()
+        .map(|(_, _, _, bytes)| super::StagedMix {
+            path: PathBuf::new(),
+            wav: bytes.clone(),
+            reuse: false,
+            index: None,
+            notes: MixNotes::default(),
+            default_copy: None,
+        })
+        .collect();
+    crate::default_copies::mark(&mut probe, orig_indices.iter().map(|&i| merge.files[i].layers.as_slice()), volume, [assets.source, target], layers);
+    let (copies, kept): (Vec<_>, Vec<_>) = outputs.iter().zip(&probe).partition(|(_, mix)| mix.default_copy.is_some());
+    if copies.is_empty() || kept.is_empty() {
+        return None;
+    }
+    let kept: Vec<RoleOutput> = kept.into_iter().map(|(output, _)| output.clone()).collect();
+    let mut slots = skin_slots.clone();
+    slots.extend(copies.iter().map(|((set, role, _, _), _)| (*set, *role)));
+    let (root, listing, folder) = (assets.root, assets.folder_files, &assets.folder_index);
+    indexes
+        .reusable_roles_at(earlier_at.iter().copied(), root, listing, folder, &kept, &slots, needs_skin_hitnormal)
+        .or_else(|| indexes.reusable_roles(root, listing, folder, &kept, &slots, needs_skin_hitnormal))
+}
+
 #[cfg(test)]
 #[allow(clippy::disallowed_methods)] // Lists a scratch mapset folder.
 mod tests {
