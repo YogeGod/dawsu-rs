@@ -74,11 +74,10 @@ fn the_cache_file_survives_a_restart_and_a_changed_file_is_made_again() {
     first.wait_idle();
     let made = first.get(&root, &entry).unwrap();
 
-    // A new cache (app restart) reads the file: the same thumbnail, without the audio file.
+    // A new cache (app restart) reads the file: the same thumbnail, with the audio file gone, so
+    // it can only come from the cache file.
     std::fs::remove_file(root.join("a.wav")).unwrap();
-    std::fs::write(root.join("a.wav"), wav_bytes(8_000, &late_hit())).unwrap();
-    let mut same = entry_for(&root, "a.wav");
-    same.mtime_ms = entry.mtime_ms;
+    let same = entry.clone();
     let second = ThumbCache::new(scratch.path("cache"));
     second.request(&root, &same);
     second.wait_idle();
