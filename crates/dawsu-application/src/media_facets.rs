@@ -304,5 +304,4 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
 }
 
 #[cfg(test)]
-#[path = "media_facets_tests.rs"]
 mod tests;

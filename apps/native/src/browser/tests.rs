@@ -26,10 +26,7 @@ fn a_dropped_sample_replaces_the_lane_s_sample() {
     let mapset = SampleDrag { path: "drums/snare.wav".into(), library: false, root: None };
     assert_eq!(drop_action(&mapset, lane), Some(SampleDrop::Mapset { lane: "file:kick.wav".into(), path: "drums/snare.wav".into() }));
     let library = SampleDrag { path: "kits/clap.wav".into(), library: true, root: Some("E:/lib".into()) };
-    assert_eq!(
-        drop_action(&library, lane),
-        Some(SampleDrop::Library { lane: "file:kick.wav".into(), root: "E:/lib".into(), path: "kits/clap.wav".into() })
-    );
+    assert_eq!(drop_action(&library, lane), Some(SampleDrop::Library { lane: "file:kick.wav".into(), root: "E:/lib".into(), path: "kits/clap.wav".into() }));
     let a = SampleDrag { path: "a.wav".into(), library: false, root: None };
     assert_eq!(drop_action(&a, Some(("file:kick.wav", false))), None, "a slider-body lane keeps its sample");
     assert_eq!(drop_action(&a, None), None, "no lane under the drop");

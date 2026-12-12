@@ -37,7 +37,14 @@ fn select_one(state: &mut Browser, key: String) {
 }
 
 /// Applies a table event from either view.
-pub(crate) fn handle_table_event(app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, root: Option<&Path>, root_key: &str, ev: TableEvent) {
+pub(crate) fn handle_table_event(
+    app: &mut Application,
+    scene: Option<&SceneSnapshot>,
+    state: &mut Browser,
+    root: Option<&Path>,
+    root_key: &str,
+    ev: TableEvent,
+) {
     let auto_play = app.preferences().media_auto_play;
     match ev {
         TableEvent::Pick { idx, ctrl, shift } => {

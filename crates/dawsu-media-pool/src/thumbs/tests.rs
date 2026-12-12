@@ -147,7 +147,8 @@ fn a_cut_cache_file_reads_up_to_the_damage() {
     let mut thumbs = HashMap::new();
     for name in ["a.wav", "b.wav"] {
         let wave = WaveColumns::from_samples(&[0.5, -0.25], 1, 4);
-        thumbs.insert(name.to_string(), Thumb { size: 3, mtime: -7, wave: Arc::new(SampleThumb { wave, attack: AttackTimes { lead_ms: 1.5, impact_ms: 2.0 } }) });
+        thumbs
+            .insert(name.to_string(), Thumb { size: 3, mtime: -7, wave: Arc::new(SampleThumb { wave, attack: AttackTimes { lead_ms: 1.5, impact_ms: 2.0 } }) });
     }
     let bytes = encode(&thumbs);
     let all = decode(&bytes);

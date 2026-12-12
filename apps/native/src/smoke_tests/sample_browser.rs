@@ -37,7 +37,8 @@ fn write_hit(path: &Path, rate: u32, lead: usize, frames: usize) {
 pub(crate) fn pack_library(scratch: &Scratch) -> PathBuf {
     let lib = scratch.path("library");
     let anime = lib.join("midorijeon [PRESETS]/[BASIC] Anime");
-    for name in ["drum-hitnormal", "soft-hitclap", "drum-hitclap", "drum-hitfinish", "drum-hitwhistle", "soft-hitfinish", "soft-hitwhistle", "soft-sliderslide"] {
+    for name in ["drum-hitnormal", "soft-hitclap", "drum-hitclap", "drum-hitfinish", "drum-hitwhistle", "soft-hitfinish", "soft-hitwhistle", "soft-sliderslide"]
+    {
         write_hit(&anime.join(format!("{name}.wav")), 44_100, 0, 6_000);
     }
     write_hit(&lib.join("Lasse/kick_punchy_02.wav"), 44_100, 0, 9_000);
@@ -186,8 +187,12 @@ fn the_docked_tab_pops_out_shows_the_picked_card_and_brings_it_back() {
     }
     harness.get_by_label("Slot filter").click();
     harness.run_steps(2);
-    let cells: Vec<egui::Rect> = ["normal-hitnormal", "normal-hitclap", "soft-hitnormal", "drum-hitwhistle"].iter().map(|n| harness.get_by_label(n).rect()).collect();
-    assert!(cells.iter().all(|r| (r.width() - cells[0].width()).abs() < 0.5 && (r.height() - cells[0].height()).abs() < 0.5), "every slot button is the same size: {cells:?}");
+    let cells: Vec<egui::Rect> =
+        ["normal-hitnormal", "normal-hitclap", "soft-hitnormal", "drum-hitwhistle"].iter().map(|n| harness.get_by_label(n).rect()).collect();
+    assert!(
+        cells.iter().all(|r| (r.width() - cells[0].width()).abs() < 0.5 && (r.height() - cells[0].height()).abs() < 0.5),
+        "every slot button is the same size: {cells:?}"
+    );
     assert!((cells[0].left() - cells[2].left()).abs() < 0.5, "the grid's columns line up");
     harness.get_by_label("Slot filter").click();
     harness.run_steps(2);
@@ -233,7 +238,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     assert_eq!(trimmed.len(), 1, "one trimmed copy: {trimmed:?}");
     assert!(trimmed[0].ends_with("snare_late.wav"));
     let pcm = fs::read(&trimmed[0]).unwrap();
-    let first = pcm[44..].chunks_exact(2).position(|c| i16::from_le_bytes([c[0], c[1]]).unsigned_abs() >= 33).unwrap();
+    let first = pcm[44..].as_chunks::<2>().0.iter().position(|c| i16::from_le_bytes(*c).unsigned_abs() >= 33).unwrap();
     assert!(first <= 23, "the hit starts within 0.5 ms (22 frames at 44.1 kHz): frame {first}");
 
     // Off: the original goes in, no new trimmed copy.

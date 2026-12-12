@@ -386,10 +386,15 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     });
     let select_tooltip = target_title.as_ref().map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
     let selected_count = actions::selected_visible(state).len();
-    let import_tooltip = if selected_count > 1 { format!("Import {selected_count} selected samples as new timeline lanes") } else { "Import as a new timeline lane".to_string() };
+    let import_tooltip = if selected_count > 1 {
+        format!("Import {selected_count} selected samples as new timeline lanes")
+    } else {
+        "Import as a new timeline lane".to_string()
+    };
     let preview_snap = state.selected_key.as_deref().and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
     let tags_ready = state.services.tags.as_ref().is_some_and(|t| t.state() == TagsState::Ready);
-    let favorite = tags_ready.then(|| state.query_cache.as_ref().zip(state.selected_key.as_ref()).is_some_and(|(c, k)| c.tags.get(k).is_some_and(|t| t.favorite)));
+    let favorite =
+        tags_ready.then(|| state.query_cache.as_ref().zip(state.selected_key.as_ref()).is_some_and(|(c, k)| c.tags.get(k).is_some_and(|t| t.favorite)));
     let mut notes = Vec::new();
     if let Some(d) = &selected {
         notes.push((d.pack_line.clone(), p.muted));

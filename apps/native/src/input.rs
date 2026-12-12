@@ -186,11 +186,12 @@ pub fn collect_editor_chords(
         let maybe = match e {
             egui::Event::Key { key, pressed: true, .. } if over_graph && *key != egui::Key::Space => None,
             // A focused Browser sample row takes plain Up, Down, Enter, Space and F (favorite).
-            egui::Event::Key { key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space | egui::Key::F, pressed: true, modifiers, .. }
-                if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) =>
-            {
-                None
-            }
+            egui::Event::Key {
+                key: egui::Key::ArrowUp | egui::Key::ArrowDown | egui::Key::Enter | egui::Key::Space | egui::Key::F,
+                pressed: true,
+                modifiers,
+                ..
+            } if browser_keys && !(modifiers.ctrl || modifiers.alt || modifiers.shift || modifiers.command) => None,
             // A focused problem-strip mark takes Left, Right, Home and End (Tauri `problemMarkHandlers`).
             egui::Event::Key { key: egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::Home | egui::Key::End, pressed: true, .. } if mark_keys => None,
             egui::Event::Key { key, pressed: true, modifiers, .. }

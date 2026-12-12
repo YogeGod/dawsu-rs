@@ -5,9 +5,9 @@
 use crate::media_facets::{FacetIndex, Role, RoleSource, Slot};
 use crate::media_pool::MediaSampleEntry;
 use crate::media_pool_query::{MediaQuery, MediaQueryRow, SortColumn, SortDirection, query_media_pool};
-use dawsu_media_pool::query::compare_names;
 use crate::sample_fingerprint::SampleFingerprintIndex;
 use dawsu_foundation::{SampleSet, Sound};
+use dawsu_media_pool::query::compare_names;
 use std::collections::{BTreeSet, HashMap};
 
 /// The custom index part of the slot filter.
@@ -188,5 +188,4 @@ pub fn query_browser(
 }
 
 #[cfg(test)]
-#[path = "browser_query_tests.rs"]
 mod tests;

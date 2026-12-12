@@ -8,7 +8,8 @@ use eframe::egui::{self, CornerRadius, FontId, RichText, Sense, Stroke};
 use std::collections::BTreeSet;
 
 pub(crate) const SETS: [(SampleSet, &str); 3] = [(SampleSet::Normal, "normal"), (SampleSet::Soft, "soft"), (SampleSet::Drum, "drum")];
-pub(crate) const SOUNDS: [(Hitsound, &str); 4] = [(Hitsound::Normal, "hitnormal"), (Hitsound::Whistle, "whistle"), (Hitsound::Finish, "finish"), (Hitsound::Clap, "clap")];
+pub(crate) const SOUNDS: [(Hitsound, &str); 4] =
+    [(Hitsound::Normal, "hitnormal"), (Hitsound::Whistle, "whistle"), (Hitsound::Finish, "finish"), (Hitsound::Clap, "clap")];
 
 /// What the filter widgets read.
 pub(crate) struct FacetView<'a> {
@@ -27,7 +28,13 @@ fn toggle<T: Ord + Clone>(set: &mut BTreeSet<T>, value: &T) {
 fn item(ui: &mut egui::Ui, label: &str, count: usize, on: bool, color: Option<egui::Color32>) -> bool {
     let p = crate::theme::palette();
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 20.0), Sense::click());
-    let (fill, ink) = if on { (p.accent, p.accent_ink) } else if resp.hovered() { (p.hover, p.text) } else { (egui::Color32::TRANSPARENT, p.secondary) };
+    let (fill, ink) = if on {
+        (p.accent, p.accent_ink)
+    } else if resp.hovered() {
+        (p.hover, p.text)
+    } else {
+        (egui::Color32::TRANSPARENT, p.secondary)
+    };
     ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
     let mut x = rect.left() + 6.0;
     if let Some(c) = color {
@@ -47,15 +54,18 @@ fn item(ui: &mut egui::Ui, label: &str, count: usize, on: bool, color: Option<eg
 
 fn column(ui: &mut egui::Ui, title: &str, height: f32, body: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-        ui.set_height(height - 12.0);
-        ui.set_width(ui.available_width());
-        ui.label(RichText::new(title.to_uppercase()).font(crate::theme::semibold(10.5)).color(p.muted));
-        egui::ScrollArea::vertical().id_salt(("facet-col", title)).auto_shrink([false, false]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 1.0;
-            body(ui);
-        });
-    });
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(
+        ui,
+        |ui| {
+            ui.set_height(height - 12.0);
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new(title.to_uppercase()).font(crate::theme::semibold(10.5)).color(p.muted));
+            egui::ScrollArea::vertical().id_salt(("facet-col", title)).auto_shrink([false, false]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                body(ui);
+            });
+        },
+    );
 }
 
 fn role_items(ui: &mut egui::Ui, filters: &mut BrowserFilters, view: &FacetView<'_>) {
@@ -148,7 +158,13 @@ fn slot_grid(ui: &mut egui::Ui, filters: &mut BrowserFilters, view: &FacetView<'
 pub(crate) fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
     let p = crate::theme::palette();
     let (fill, ink, stroke) = if on { (p.accent, p.accent_ink, Stroke::new(1.0, p.accent)) } else { (p.control, p.secondary, Stroke::new(1.0, p.border)) };
-    ui.add(egui::Button::new(RichText::new(text).size(10.5).color(ink)).fill(fill).stroke(stroke).corner_radius(CornerRadius::same(9)).min_size(egui::vec2(0.0, 18.0)))
+    ui.add(
+        egui::Button::new(RichText::new(text).size(10.5).color(ink))
+            .fill(fill)
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(9))
+            .min_size(egui::vec2(0.0, 18.0)),
+    )
 }
 
 /// The window's four filter columns.
@@ -158,10 +174,18 @@ pub(crate) fn filter_columns(ui: &mut egui::Ui, filters: &mut BrowserFilters, vi
     let widths = [(w - 3.0 * gap) * 0.3, (w - 3.0 * gap) * 0.18, (w - 3.0 * gap) * 0.32, (w - 3.0 * gap) * 0.2];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        ui.allocate_ui_with_layout(egui::vec2(widths[0], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Pack", height, |ui| pack_items(ui, filters, view)));
-        ui.allocate_ui_with_layout(egui::vec2(widths[1], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Role", height, |ui| role_items(ui, filters, view)));
-        ui.allocate_ui_with_layout(egui::vec2(widths[2], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Slot (sample set × sound)", height, |ui| slot_grid(ui, filters, view)));
-        ui.allocate_ui_with_layout(egui::vec2(widths[3], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Tags", height, |ui| tag_items(ui, filters, view)));
+        ui.allocate_ui_with_layout(egui::vec2(widths[0], height), egui::Layout::top_down(egui::Align::Min), |ui| {
+            column(ui, "Pack", height, |ui| pack_items(ui, filters, view))
+        });
+        ui.allocate_ui_with_layout(egui::vec2(widths[1], height), egui::Layout::top_down(egui::Align::Min), |ui| {
+            column(ui, "Role", height, |ui| role_items(ui, filters, view))
+        });
+        ui.allocate_ui_with_layout(egui::vec2(widths[2], height), egui::Layout::top_down(egui::Align::Min), |ui| {
+            column(ui, "Slot (sample set × sound)", height, |ui| slot_grid(ui, filters, view))
+        });
+        ui.allocate_ui_with_layout(egui::vec2(widths[3], height), egui::Layout::top_down(egui::Align::Min), |ui| {
+            column(ui, "Tags", height, |ui| tag_items(ui, filters, view))
+        });
     });
 }
 
@@ -251,7 +275,9 @@ pub(crate) fn docked_filters(ui: &mut egui::Ui, filters: &mut BrowserFilters, vi
         DockedFilter::Slot => slot_grid(ui, filters, view),
         DockedFilter::Pack => {
             egui::ScrollArea::vertical().id_salt("docked-packs").max_height(5.0 * 25.0).show(ui, |ui| {
-                let mut order: Vec<usize> = (0..view.facets.packs.len()).filter(|i| view.counts.packs.get(*i).copied().unwrap_or(0) > 0 || filters.packs.contains(&view.facets.packs[*i].folder)).collect();
+                let mut order: Vec<usize> = (0..view.facets.packs.len())
+                    .filter(|i| view.counts.packs.get(*i).copied().unwrap_or(0) > 0 || filters.packs.contains(&view.facets.packs[*i].folder))
+                    .collect();
                 order.sort_by_cached_key(|i| view.facets.packs[*i].name.to_lowercase());
                 grid(ui, 1, order.len(), |ui, i, w| {
                     let pack = &view.facets.packs[order[i]];
@@ -281,12 +307,15 @@ pub(crate) fn docked_filters(ui: &mut egui::Ui, filters: &mut BrowserFilters, vi
     }
 }
 
+/// Takes one filter off (the × of its chip).
+type RemoveFilter = Box<dyn FnOnce(&mut BrowserFilters)>;
+
 /// The active filters as chips with ×, the result count, and Clear all.
 pub(crate) fn active_row(ui: &mut egui::Ui, filters: &mut BrowserFilters, facets: &FacetIndex, shown: usize, total: usize) {
     let p = crate::theme::palette();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-        let mut remove: Option<Box<dyn FnOnce(&mut BrowserFilters)>> = None;
+        let mut remove: Option<RemoveFilter> = None;
         for folder in filters.packs.clone() {
             let name = facets.packs.iter().find(|p| p.folder == folder).map_or(folder.clone(), |p| p.name.clone());
             if chip(ui, &format!("{name} ×"), true).on_hover_text("Remove this filter").clicked() {

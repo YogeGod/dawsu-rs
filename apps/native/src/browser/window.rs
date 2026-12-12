@@ -47,7 +47,9 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
 
     // Top strip: place, refresh and the file-property filters; where the list starts; Dock.
     ui.horizontal(|ui| {
-        ui.allocate_ui(egui::vec2((ui.available_width() - 130.0).max(300.0), 26.0), |ui| crate::browser_filters::show_top_bar(ui, app, state, &pool, &fingerprints));
+        ui.allocate_ui(egui::vec2((ui.available_width() - 130.0).max(300.0), 26.0), |ui| {
+            crate::browser_filters::show_top_bar(ui, app, state, &pool, &fingerprints)
+        });
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let dock = ui.add(egui::Button::new(RichText::new("⇤ Dock").size(11.5)).min_size(egui::vec2(0.0, 24.0)));
             if dock.on_hover_text("Put the sample browser back in the side panel").clicked() {
@@ -62,21 +64,24 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
     let left = egui::Rect::from_min_size(body.min, egui::vec2(LEFT_W, body.height()));
     let right = egui::Rect::from_min_max(egui::pos2(left.right() + 8.0, body.top()), body.max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-        egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-            ui.set_min_size(egui::vec2(LEFT_W - 14.0, body.height() - 14.0));
-            ui.set_max_width(LEFT_W - 14.0);
-            ui.label(RichText::new("FOLDERS").font(crate::theme::semibold(10.5)).color(p.muted));
-            let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
-            if let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) {
-                egui::ScrollArea::vertical().id_salt("browser-tree").max_height(body.height() - 70.0).auto_shrink([false, false]).show(ui, |ui| {
-                    let current = state.query.folder.clone();
-                    if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
-                        state.query.folder = picked;
-                    }
-                });
-            }
-            ui.checkbox(&mut state.query.folder_only, "This folder only");
-        });
+        egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(
+            ui,
+            |ui| {
+                ui.set_min_size(egui::vec2(LEFT_W - 14.0, body.height() - 14.0));
+                ui.set_max_width(LEFT_W - 14.0);
+                ui.label(RichText::new("FOLDERS").font(crate::theme::semibold(10.5)).color(p.muted));
+                let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
+                if let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) {
+                    egui::ScrollArea::vertical().id_salt("browser-tree").max_height(body.height() - 70.0).auto_shrink([false, false]).show(ui, |ui| {
+                        let current = state.query.folder.clone();
+                        if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
+                            state.query.folder = picked;
+                        }
+                    });
+                }
+                ui.checkbox(&mut state.query.folder_only, "This folder only");
+            },
+        );
     });
     ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
         ui.set_max_width(right.width());

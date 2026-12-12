@@ -4,9 +4,9 @@
 use crate::Application;
 use crate::desktop_services::{PREVIEW_BARS, SampleOutline};
 use crate::sample_watch;
+use dawsu_audio::{AudioClip, AudioCodec, AudioFileMetadata};
 use dawsu_media_pool::thumbs::SampleThumb;
 use dawsu_media_pool::wave::{PREVIEW_COLUMNS, WaveColumns, attack_times};
-use dawsu_audio::{AudioClip, AudioCodec, AudioFileMetadata};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};

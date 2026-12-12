@@ -98,14 +98,26 @@ pub fn format_date(mtime_ms: i128) -> String {
 
 fn columns(wide: bool) -> Vec<(&'static str, f32, Option<SortColumn>)> {
     if wide {
-        vec![("Slot", SLOT_COL_W, None), ("Late", LATE_COL_W, None), ("Length", LENGTH_COL_W, Some(SortColumn::Length)), ("Date", DATE_COL_W, Some(SortColumn::Date))]
+        vec![
+            ("Slot", SLOT_COL_W, None),
+            ("Late", LATE_COL_W, None),
+            ("Length", LENGTH_COL_W, Some(SortColumn::Length)),
+            ("Date", DATE_COL_W, Some(SortColumn::Date)),
+        ]
     } else {
         vec![("Length", LENGTH_COL_W, Some(SortColumn::Length))]
     }
 }
 
 /// Renders the sticky column headers and the virtualized rows.
-pub fn show(ui: &mut egui::Ui, entries: &[MediaSampleEntry], rows: &[MediaQueryRow], query: &mut MediaQuery, max_height: f32, state: TableState<'_>) -> Option<TableEvent> {
+pub fn show(
+    ui: &mut egui::Ui,
+    entries: &[MediaSampleEntry],
+    rows: &[MediaQueryRow],
+    query: &mut MediaQuery,
+    max_height: f32,
+    state: TableState<'_>,
+) -> Option<TableEvent> {
     let p = crate::theme::palette();
     let table_id = ui.scope_id();
     let mut event = None;
@@ -241,7 +253,15 @@ pub fn show(ui: &mut egui::Ui, entries: &[MediaSampleEntry], rows: &[MediaQueryR
     event
 }
 
-fn set_drag_payload(ui: &egui::Ui, table_id: egui::Id, resp: &egui::Response, entry: &MediaSampleEntry, entries: &[MediaSampleEntry], rows: &[MediaQueryRow], state: &TableState<'_>) {
+fn set_drag_payload(
+    ui: &egui::Ui,
+    table_id: egui::Id,
+    resp: &egui::Response,
+    entry: &MediaSampleEntry,
+    entries: &[MediaSampleEntry],
+    rows: &[MediaQueryRow],
+    state: &TableState<'_>,
+) {
     let multi_drag = state.selected_keys.len() > 1 && state.selected_keys.iter().any(|k| k == &entry.rel_path);
     let root_buf = state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten();
     let batch_items: Vec<SampleDrag> = if multi_drag {
@@ -383,7 +403,9 @@ fn sample_table_row(
     let name_color = if selected { p.text } else { p.secondary };
     text_at(ui, entry.file_name.clone(), crate::theme::medium(12.0), name_color, x, rect.center().y - 7.0, l.name_w, false);
     let mut sub = pack.map_or_else(String::new, |p| p.name.clone());
-    if !l.wide && let Some(slot) = &slot {
+    if !l.wide
+        && let Some(slot) = &slot
+    {
         sub = if sub.is_empty() { slot.clone() } else { format!("{sub} · {slot}") };
     }
     text_at(ui, sub, FontId::proportional(10.5), p.muted, x, rect.center().y + 7.0, l.name_w, false);
@@ -393,13 +415,13 @@ fn sample_table_row(
     // name is only a guess.
     let sure = facets.is_some_and(|f| f.role_source == RoleSource::Pack);
     if l.wide {
-    let badge = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(ROLE_COL_W - 4.0, 16.0));
-    if sure {
-        ui.painter().rect_filled(badge, CornerRadius::same(8), tint.gamma_multiply(0.25));
-    }
-    ui.painter().rect_stroke(badge, CornerRadius::same(8), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
-    text_at(ui, role.label().into(), FontId::proportional(10.5), tint, badge.left() + 6.0, badge.center().y, badge.width() - 8.0, false);
-    x += ROLE_COL_W + 4.0;
+        let badge = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(ROLE_COL_W - 4.0, 16.0));
+        if sure {
+            ui.painter().rect_filled(badge, CornerRadius::same(8), tint.gamma_multiply(0.25));
+        }
+        ui.painter().rect_stroke(badge, CornerRadius::same(8), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
+        text_at(ui, role.label().into(), FontId::proportional(10.5), tint, badge.left() + 6.0, badge.center().y, badge.width() - 8.0, false);
+        x += ROLE_COL_W + 4.0;
     }
 
     if l.wide {
@@ -432,7 +454,11 @@ fn sample_table_row(
     if entry.duration_ms > (THUMB_MAX_SECONDS * 1000) as f64 {
         tip.push_str(&format!("\nThe waveform shows the first {THUMB_MAX_SECONDS} s."));
     }
-    tip.push_str(if entry.codec == AudioCodec::Flac { "\nFLAC (preview only)" } else { "\nClick to preview. Double-click or Enter puts it on the active lane." });
+    tip.push_str(if entry.codec == AudioCodec::Flac {
+        "\nFLAC (preview only)"
+    } else {
+        "\nClick to preview. Double-click or Enter puts it on the active lane."
+    });
     (resp.on_hover_text(RichText::new(tip).size(11.0)), star_clicked)
 }
 

@@ -113,7 +113,14 @@ impl ThumbCache {
         if !state.queued.insert((key.clone(), entry.rel_path.clone())) {
             return;
         }
-        state.queue.push_front(Job { root: root.to_path_buf(), key, generation, rel_path: entry.rel_path.clone(), size: entry.size_bytes, mtime: entry.mtime_ms });
+        state.queue.push_front(Job {
+            root: root.to_path_buf(),
+            key,
+            generation,
+            rel_path: entry.rel_path.clone(),
+            size: entry.size_bytes,
+            mtime: entry.mtime_ms,
+        });
         while state.queue.len() > MAX_THUMB_QUEUE {
             if let Some(old) = state.queue.pop_back() {
                 state.queued.remove(&(old.key, old.rel_path));
@@ -267,7 +274,10 @@ fn make_thumb(root: &Path, rel_path: &str) -> Option<SampleThumb> {
     }
     let max_frames = meta.map_or(48_000, |m| m.sample_rate.max(1) as usize) * THUMB_MAX_SECONDS;
     let clip = dawsu_audio::decode_prefix_with_cancel(&path, max_frames, &|| false).ok()?;
-    Some(SampleThumb { wave: WaveColumns::from_samples(&clip.samples, clip.channels, THUMB_COLUMNS), attack: attack_times(&clip.samples, clip.channels, clip.sample_rate) })
+    Some(SampleThumb {
+        wave: WaveColumns::from_samples(&clip.samples, clip.channels, THUMB_COLUMNS),
+        attack: attack_times(&clip.samples, clip.channels, clip.sample_rate),
+    })
 }
 
 fn encode(thumbs: &HashMap<String, Thumb>) -> Vec<u8> {
@@ -326,5 +336,4 @@ fn decode(bytes: &[u8]) -> Vec<(String, Thumb)> {
 }
 
 #[cfg(test)]
-#[path = "thumbs_tests.rs"]
 mod tests;
