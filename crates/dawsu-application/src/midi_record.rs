@@ -766,7 +766,8 @@ mod tests {
     #[test]
     fn recording_in_snap_mode_objects_lands_on_the_closest_object() {
         // Snap mode Objects: recorded MIDI notes and taps land on a hit object, never on a grid line.
-        let map = "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1270,1,0,0:0:0:0:\n";
+        let map =
+            "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1270,1,0,0:0:0:0:\n";
         let osu = OsuFile::read(map.as_bytes().to_vec()).file;
         let Decompiled::Done(hitsounds) = decompile(&osu, &[], &|| false, &mut |_, _| {}) else {
             panic!("minimal osu file must decompile");

@@ -102,7 +102,10 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
             let beat_label = ui.label("Beat").id;
             let id = ui.make_persistent_id("snap-parts");
             let (mut beats, mut divisor) = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).unwrap_or((scene.beats.to_string(), scene.divisor.to_string()));
-            let b = ui.add(egui::TextEdit::singleline(&mut beats).desired_width(28.0)).labelled_by(beat_label).on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
+            let b = ui
+                .add(egui::TextEdit::singleline(&mut beats).desired_width(28.0))
+                .labelled_by(beat_label)
+                .on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
             ui.label("/");
             let d = ui.add(egui::TextEdit::singleline(&mut divisor).desired_width(28.0));
             d.widget_info(|| egui::WidgetInfo {
@@ -122,7 +125,8 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
         })
     });
     let mut triplets = group == crate::snap::Group::Triplets;
-    let mut triplets_row = ui.add_enabled(ready && grid, egui::Checkbox::new(&mut triplets, "Triplets")).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel");
+    let mut triplets_row =
+        ui.add_enabled(ready && grid, egui::Checkbox::new(&mut triplets, "Triplets")).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel");
     if !grid {
         triplets_row = triplets_row.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
     }

@@ -277,7 +277,10 @@ pub(crate) fn audition_well(ui: &mut egui::Ui, app: &mut Application, audition: 
             let on = crate::menus::toggle(app, id).unwrap_or(false);
             // Snap mode Objects: Object lines are always on, so the button shows on, grayed out.
             let forced = id == "objectLines" && crate::grid::object_lines_forced(app);
-            let mut pill = ui.add_enabled_ui(!forced, |ui| crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact)).inner.on_hover_text(tip);
+            let mut pill = ui
+                .add_enabled_ui(!forced, |ui| crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact))
+                .inner
+                .on_hover_text(tip);
             if forced {
                 pill = pill.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP);
             }
