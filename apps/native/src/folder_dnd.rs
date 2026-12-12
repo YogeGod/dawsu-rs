@@ -48,6 +48,8 @@ fn folder_spans(geom: &LaneDropGeometry, lanes: &Lanes) -> Vec<(String, f32, f32
         let top = geom.rows_top + slot as f32 * geom.row_h;
         match header {
             HeaderRow::Folder { group, .. } => spans.push((group.clone(), top, top + geom.row_h)),
+            // The lanes under the "Other lanes" divider belong to no folder.
+            HeaderRow::Divider => break,
             HeaderRow::Lane(i) if lanes.rows.get(*i).is_some_and(|r| r.group.is_some()) => {
                 if let Some(last) = spans.last_mut() {
                     last.2 = top + geom.row_h;

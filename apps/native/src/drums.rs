@@ -778,13 +778,14 @@ mod tests {
         let (lanes, rows) = shown(&app, &drums);
         let rows = rows.expect("the kit is on");
         assert!(!rows.is_empty());
-        let names: Vec<String> = lanes
-            .header
+        // The "Other lanes in this map" label row stands for no drum row.
+        let drum_headers: Vec<&HeaderRow> = lanes.header.iter().filter(|h| !matches!(h, HeaderRow::Divider)).collect();
+        let names: Vec<String> = drum_headers
             .iter()
             .map(|h| match h {
                 HeaderRow::Lane(i) => lanes.rows[*i].name.clone(),
                 HeaderRow::Drum { name, .. } => name.clone(),
-                HeaderRow::Folder { .. } => panic!("no folders in the Drums view"),
+                HeaderRow::Folder { .. } | HeaderRow::Divider => panic!("no folders in the Drums view"),
             })
             .collect();
         let want: Vec<String> =
@@ -792,7 +793,7 @@ mod tests {
         assert_eq!(names, want);
         let hits_of = |row: usize| plain.rows.iter().find(|r| r.scene_row == row).map_or(0, |r| r.hits_ms.len());
         let mut shown_hits = 0;
-        for (header, drum) in lanes.header.iter().zip(&rows) {
+        for (header, drum) in drum_headers.iter().zip(&rows) {
             if let HeaderRow::Lane(i) = header {
                 let members = if drum.rows.is_empty() { vec![drum.row.unwrap()] } else { drum.rows.clone() };
                 assert_eq!(lanes.rows[*i].hits_ms.len(), members.iter().map(|&m| hits_of(m)).sum::<usize>(), "{:?}", drum.name);

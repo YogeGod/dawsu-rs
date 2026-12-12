@@ -676,9 +676,14 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     solo
 }
 
-/// The header's second line: the hit count, then the mapper.
+/// "1 moment" or "N moments": a time with one or more sounds (build 3 finding 35).
+fn moments(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "moment" } else { "moments" })
+}
+
+/// The header's second line: the moment count, then the mapper.
 pub(crate) fn header_detail(diff: &DiffSummary) -> String {
-    format!("{} hits · Mapper: {}", diff.hits.len(), diff.creator)
+    format!("{} · Mapper: {}", moments(diff.hits.len()), diff.creator)
 }
 
 /// The row's region (R-OVX-REGIONS): the song from start to end as a rounded block, `fill` with a
@@ -707,14 +712,14 @@ pub(crate) fn hover_text((ms, volume): (f64, u8)) -> String {
     format!("{} · Volume {volume}%\n{OPEN_HINT}", crate::transport::clock(ms))
 }
 
-/// The info strip for the selected row (no HS coverage yet): hit count, average volume, and the
+/// The info strip for the selected row (no HS coverage yet): moment count, average volume, and the
 /// volume of the last hit at or before the playhead (plan § 8.3 m1).
 pub(crate) fn info_text(row: &DiffSummary, hits: &[(f64, u8)], playhead: f64) -> String {
     let percent = |v: Option<u32>| v.map_or_else(|| "–".to_string(), |v| format!("{v}%"));
     format!(
-        "{}: {} hits · Average volume {} · Volume at playhead {}",
+        "{}: {} · Average volume {} · Volume at playhead {}",
         row.version,
-        hits.len(),
+        moments(hits.len()),
         percent(view::average_volume(hits)),
         percent(view::volume_at(hits, playhead).map(u32::from)),
     )

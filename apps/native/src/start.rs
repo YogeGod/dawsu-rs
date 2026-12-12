@@ -1088,7 +1088,7 @@ fn songs(ui: &mut egui::Ui, app: &mut Application, start: &mut Start, folder: &P
         }
         let names = active_songs_filters(start.mode, start.stars.0, start.stars.1, &start.collection, start.group == GroupMode::MyMaps);
         if result.matches.is_empty() && result.groups.is_empty() {
-            songs_empty::show(ui, start, &query, &names, busy);
+            songs_empty::show(ui, start, &query, &names, busy, result.needs_osu_db);
             return;
         }
         // Scrollable card grid (max-height 440 px, responsive >= 230 px columns, 10 px gap).

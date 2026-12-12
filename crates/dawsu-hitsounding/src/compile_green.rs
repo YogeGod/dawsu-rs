@@ -11,7 +11,7 @@
 use crate::compile::ProblemKind;
 use crate::green_line_text::{beat_length_text, meter_and_effects, time_text};
 use crate::lazer::control_points::{CONTROL_POINT_LENIENCY, ControlPoints, SamplePointData};
-use dawsu_osu_format::{LineId, OsuFile};
+use dawsu_osu_format::{LineId, LineSnapshot, OsuFile};
 
 /// The timing point an object part reads, with lazer's defaults when there is none.
 pub(crate) struct Point<'a>(pub(crate) Option<&'a SamplePointData>);
@@ -74,6 +74,43 @@ pub(crate) struct PendingRestore {
 #[derive(Default, Clone, Debug)]
 pub(crate) struct GreenState {
     pub(crate) pending: Vec<PendingRestore>,
+    /// Existing green lines edited in place in this `compile()` call, as they were before the
+    /// edit, so a refused object puts them back.
+    pub(crate) edited: Vec<LineSnapshot>,
+}
+
+/// When a green line already sits at exactly `time` (lazer time), sets its index (when given) and
+/// volume and keeps every other byte, instead of adding a second line at the same millisecond
+/// that Save's same-time cleanup would keep in place of the mapper's line (owner decision
+/// 2026-12-10). The sample set is left as written: the caller's values come from this
+/// line, so lazer reads the same bank. Returns false when there is no such line.
+fn edit_in_place(trial: &mut OsuFile, state: &mut GreenState, offset: f64, time: f64, index: Option<i32>, volume: i32) -> bool {
+    const EPS: f64 = 1e-6;
+    // Lazer reads the last line at one time; that is the one the caller's values came from.
+    let Some(tp) = trial.timing_points().into_iter().rfind(|t| !t.uninherited() && (t.time() + offset - time).abs() <= EPS) else {
+        return false;
+    };
+    let Some(snapshot) = trial.snapshot_line(tp.line()) else {
+        return false;
+    };
+    // Compared as lazer reads them (index below 0 is 0, volume clamped to 0-100), so a field that
+    // already plays the wanted value keeps its bytes, for example a volume written as 120.
+    let (index_now, volume_now) = (tp.sample_index().map(|i| i.max(0)), tp.volume().map(|v| v.clamp(0, 100)));
+    let mut changed = false;
+    for (field, current, want) in [(4, index_now, index), (5, volume_now, Some(volume))] {
+        let Some(want) = want else { continue };
+        if current != Some(want) {
+            if trial.set_field(tp.line(), field, &want.to_string()).is_err() {
+                trial.restore_line(snapshot);
+                return false;
+            }
+            changed = true;
+        }
+    }
+    if changed {
+        state.edited.push(snapshot);
+    }
+    true
 }
 
 fn format_green(trial: &OsuFile, offset: f64, time: f64, point: &Point<'_>, index: i32, volume: i32) -> String {
@@ -206,10 +243,14 @@ pub(crate) fn place_green(
     let body_text =
         before_body.as_ref().filter(|b| b.volume() != g.volume).map(|b| format_green(trial, offset, g.body_lookup.unwrap(), b, b.index(), g.volume));
 
-    if let Some(line) = head_text {
+    if let Some(line) = head_text
+        && !edit_in_place(trial, state, offset, at, Some(g.index), g.volume)
+    {
         trial.insert_green_line(&line);
     }
-    if let Some(line) = body_text {
+    if let Some(line) = body_text
+        && !edit_in_place(trial, state, offset, g.body_lookup.unwrap(), None, g.volume)
+    {
         trial.insert_green_line(&line);
     }
     if let Some((restore_time, restore_str)) = restore {

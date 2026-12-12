@@ -8,7 +8,7 @@
 
 use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools, workspace_preset};
 use dawsu_application::{
-    Application, WorkspacePreset,
+    Application,
     drum_view::{DrumView, DrumViewSnapshot},
     view::SceneSnapshot,
 };
@@ -82,7 +82,7 @@ pub fn show(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
 pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
     let compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
-    let right_w = workspace_preset::right_group_width(preset, RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
+    let right_w = workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
     let gap = if compact { 1.5 } else { 6.0 };
     let row_rect = ui.max_rect();
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
@@ -170,18 +170,16 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk 
         });
     }
 
-    // 3. Pinned Right: optional Studio ▸ switch (Focus mode) + Compact toggle + 3-zone switches well.
+    // 3. Pinned Right: Focus | Studio toggle + Compact toggle + 3-zone switches well.
     if right_rect.width() > 1.0 {
         ui.scope_builder(egui::UiBuilder::new().id_salt("ribbon-right").max_rect(right_rect), |ui| {
             ui.set_clip_rect(right_rect);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                if vis.studio_switch {
-                    if workspace_preset::studio_switch_pill(ui).clicked() {
-                        ctx.app.set_workspace_preset(WorkspacePreset::Studio);
-                    }
-                    ui.add_space(RIGHT_INNER_GAP);
+                if let Some(mode) = workspace_preset::workspace_toggle(ui, preset) {
+                    ctx.app.set_workspace_preset(mode);
                 }
+                ui.add_space(RIGHT_INNER_GAP);
                 if compact_toggle_button(ui, compact).clicked() {
                     ctx.app.set_compact_toolbar(!compact);
                 }
@@ -642,5 +640,113 @@ mod tests {
         let before_rz = app.preferences().show_browser;
         let _ = step(&mut app, click(center_of("Side Panel")));
         assert_eq!(app.preferences().show_browser, !before_rz, "Right Zone button must toggle show_browser");
+    }
+
+    /// Build 3 findings 57/11 (T7) and 9 (T8), in the real window.
+    mod chrome_journey {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        use dawsu_application::WorkspacePreset;
+        use dawsu_test_support::Scratch;
+        use eframe::egui::{self, accesskit::Role};
+        use egui_kittest::kittest::Queryable;
+
+        #[test]
+        fn the_workspace_toggle_shows_in_both_modes_and_goes_back_to_focus() {
+            let scratch = Scratch::new("kittest-workspace-toggle");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            harness.state_mut().app.set_workspace_preset(WorkspacePreset::Focus);
+            open_copied_map(&mut harness, source);
+            assert!(harness.query_by_role_and_label(Role::Button, "Focus").is_some(), "Focus mode shows the Focus side of the toggle");
+            harness.get_by_role_and_label(Role::Button, "Studio").click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio);
+            assert!(harness.query_by_role_and_label(Role::Button, "Studio").is_some(), "Studio mode still shows the toggle");
+            harness.get_by_role_and_label(Role::Button, "Focus").click();
+            harness.run_steps(3);
+            assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Focus, "the toggle goes back to Focus");
+        }
+
+        #[test]
+        fn space_plays_after_a_button_click_and_does_not_press_the_button_again() {
+            let scratch = Scratch::new("kittest-space-after-click");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
+            harness.get_by_label("Compact toolbar").click();
+            harness.run_steps(2);
+            // A real click on a button leaves it with the keyboard focus; the test pointer does not.
+            harness.get_by_label("Compact toolbar").focus();
+            harness.run_steps(2);
+            let compact = harness.state().app.preferences().compact_toolbar;
+            let button = harness.ctx.memory(|m| m.focused()).expect("the click leaves the button focused");
+            // A held Space: one press, then key repeats while it stays down, then the release.
+            let space =
+                |pressed: bool, repeat: bool| egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat, modifiers: egui::Modifiers::NONE };
+            harness.event(space(true, false));
+            harness.run_steps(2);
+            assert!(harness.state().app.is_playing(), "Space plays");
+            assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button again");
+            assert_eq!(harness.ctx.memory(|m| m.focused()), Some(button), "the same button keeps its focus, so the Tab order stays");
+            // One repeat: if it toggled, play would stop.
+            harness.event(space(true, true));
+            harness.step();
+            harness.event(space(false, false));
+            harness.run_steps(2);
+            assert!(harness.state().app.is_playing(), "a held Space toggles play once");
+            assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "the repeats do not press the button");
+        }
+
+        /// Keysounds mode: plain Space plays with a button focused and keeps the focus; Shift+Space does not play.
+        #[test]
+        fn space_plays_in_keysounds_with_a_button_focused() {
+            let scratch = Scratch::new("kittest-space-keysounds");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            {
+                let native = harness.state_mut();
+                native.keys_mode = true;
+                native.roll.refresh(&mut native.app);
+                native.app.set_simulated_playing_for_tests(Some(false));
+            }
+            harness.run_steps(2);
+            harness.get_by_label("Compact toolbar").focus();
+            harness.run_steps(2);
+            let compact = harness.state().app.preferences().compact_toolbar;
+            let button = harness.ctx.memory(|m| m.focused()).expect("the button has the focus");
+            harness.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Space);
+            harness.run_steps(2);
+            assert!(!harness.state().app.is_playing(), "Shift+Space does not play in Keysounds");
+            harness.key_press(egui::Key::Space);
+            harness.run_steps(2);
+            assert!(harness.state().app.is_playing(), "Space plays in Keysounds");
+            assert_eq!(harness.state().app.preferences().compact_toolbar, compact, "Space does not press the focused button");
+            assert_eq!(harness.ctx.memory(|m| m.focused()), Some(button), "the same button keeps its focus");
+        }
+
+        /// Space in a text field types a space and does not play.
+        #[test]
+        fn space_in_a_text_field_types_and_does_not_play() {
+            let scratch = Scratch::new("kittest-space-in-text");
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut harness = build_harness(&scratch);
+            open_copied_map(&mut harness, source);
+            harness.state_mut().app.set_simulated_playing_for_tests(Some(false));
+            harness.state_mut().app.update_preferences(|p| p.show_browser = true);
+            harness.run_steps(2);
+            // The Browser's search field: a text field in the editor with no dialog open.
+            harness.query_all_by_role(Role::TextInput).next().expect("a text field in the editor").focus();
+            harness.run_steps(2);
+            assert!(harness.ctx.text_edit_focused(), "a text field has the keyboard");
+            harness.key_press(egui::Key::Space);
+            harness.event(egui::Event::Text(" ".into()));
+            harness.run_steps(2);
+            assert!(!harness.state().app.is_playing(), "Space in a text field does not play");
+            let text = harness.query_all_by_role(Role::TextInput).next().and_then(|n| n.value()).unwrap_or_default();
+            assert_eq!(text, " ", "the text field gets the space");
+            assert!(harness.ctx.text_edit_focused(), "the text field keeps the keyboard");
+        }
     }
 }

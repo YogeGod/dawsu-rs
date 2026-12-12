@@ -76,7 +76,8 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                         _ => name.clone(),
                     };
                     let tip = match matched.get(path) {
-                        Some(&count) if base_on => format!("{name} · {count} matched with Base"),
+                        Some(&1) if base_on => format!("{name} · 1 object matches the Shared Base"),
+                        Some(&count) if base_on => format!("{name} · {count} objects match the Shared Base"),
                         _ => name,
                     };
                     if tab(ui, &display, current, false, &tip) && !current {

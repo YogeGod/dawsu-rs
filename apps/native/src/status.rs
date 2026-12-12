@@ -32,8 +32,16 @@ pub fn problem_tooltip(messages: &[&str]) -> String {
 }
 
 /// `hitLaneCounts`.
-pub fn hit_lane_counts(hits: usize, lanes: usize) -> String {
-    format!("{hits} {} · {lanes} {}", if hits == 1 { "hit" } else { "hits" }, if lanes == 1 { "lane" } else { "lanes" })
+/// One word per count (build 3 finding 35): a "moment" is a time with one or more sounds, a
+/// "sound" is one lane at one moment.
+pub fn sound_moment_lane_counts(sounds: usize, moments: usize, lanes: usize) -> String {
+    let n = |count: usize, one: &str, many: &str| format!("{count} {}", if count == 1 { one } else { many });
+    format!("{} · {} · {} shown", n(sounds, "sound", "sounds"), n(moments, "moment", "moments"), n(lanes, "lane", "lanes"))
+}
+
+/// The open difficulty's moments: the one count the status bar and Export say "moments" for.
+pub fn moment_count(app: &Application) -> usize {
+    app.document().map_or(0, |document| document.composer.hitsounds().moments().len())
 }
 
 /// `audioLabel`: the device's name, or "Audio output".
@@ -198,8 +206,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.set_error(Some(error));
                     }
                 }
-                let hits = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-                ui.label(RichText::new(hit_lane_counts(hits, scene.lane_order.len())).size(12.5).color(p.secondary));
+                let sounds = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+                let counts = sound_moment_lane_counts(sounds, moment_count(app), scene.lane_order.len());
+                ui.label(RichText::new(counts).size(12.5).color(p.secondary));
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
@@ -345,6 +354,55 @@ mod tests {
                 assert_eq!(got[i], x[1][name].as_bool().unwrap(), "{x} {name}");
             }
         }
+    }
+
+    #[test]
+    fn the_counts_use_one_word_each() {
+        assert_eq!(sound_moment_lane_counts(15, 10, 4), "15 sounds · 10 moments · 4 lanes shown");
+        assert_eq!(sound_moment_lane_counts(1, 1, 1), "1 sound · 1 moment · 1 lane shown");
+    }
+
+    /// Build 3 finding 35: the status bar's "moments" is the same count Export says, and a stacked
+    /// moment (two sounds at one time) counts once as a moment and twice as sounds.
+    #[test]
+    fn kittest_the_status_bar_counts_moments_like_export() {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        use egui_kittest::kittest::Queryable;
+        let scratch = dawsu_test_support::Scratch::new("kittest-status-moments");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source);
+        harness.run_steps(2);
+        let n = harness.state();
+        let moments = moment_count(&n.app);
+        let scene = n.scene.as_ref().expect("a scene");
+        let sounds: usize = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+        assert!(moments > 0 && sounds > moments, "the map has a stacked moment: {sounds} sounds, {moments} moments");
+        let label = sound_moment_lane_counts(sounds, moments, scene.lane_order.len());
+        assert!(harness.query_by_label(&label).is_some(), "the status bar says {label}");
+
+        // Delete lanes until one object's moment has no sound left: it is still a moment.
+        let lanes: Vec<_> = n.app.document().unwrap().composer.hitsounds().lanes().iter().map(|l| l.identity.clone()).collect();
+        let has_empty = |n: &crate::Native| n.app.document().unwrap().composer.hitsounds().moments().iter().any(|m| m.hits().count() == 0);
+        for lane in lanes {
+            if has_empty(harness.state()) {
+                break;
+            }
+            let (map, revision) = {
+                let d = harness.state().app.document().unwrap();
+                (d.path.clone(), d.composer.history.version())
+            };
+            let _ = harness.state_mut().app.delete_lane(&map, &lane, revision);
+            harness.run_steps(2);
+        }
+        let n = harness.state();
+        assert!(has_empty(n), "a moment with no sound");
+        let export_moments = n.app.document().unwrap().composer.hitsounds().moments().len();
+        let scene = n.scene.as_ref().expect("a scene");
+        let sounds: usize = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+        assert!(sounds < export_moments, "{sounds} sounds, {export_moments} moments");
+        let label = sound_moment_lane_counts(sounds, export_moments, scene.lane_order.len());
+        assert!(harness.query_by_label(&label).is_some(), "the status bar says Export's {export_moments} moments: {label}");
     }
 
     #[test]

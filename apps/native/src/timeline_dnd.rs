@@ -96,7 +96,7 @@ pub fn hit_test_lane_drop(geom: &LaneDropGeometry, lanes: &Lanes, pos: Pos2, all
                     .intersect(geom.outer);
                     Some(DropTarget::ReplaceDrumRow { header_slot: slot, drum_row_index: *drum_row_index, band })
                 }
-                HeaderRow::Drum { index: None, .. } => None,
+                HeaderRow::Drum { index: None, .. } | HeaderRow::Divider => None,
                 HeaderRow::Folder { .. } => allow_add_new.then(|| add_new_lane_target(geom, lanes)),
             };
         }

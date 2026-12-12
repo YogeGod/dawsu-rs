@@ -7,6 +7,7 @@ mod autosave;
 mod drum_map_setup;
 mod drum_rebuild;
 mod drum_vst_routing;
+mod export_unsaved;
 mod greenline_cleanup;
 mod lane_bulk;
 mod lane_drop;

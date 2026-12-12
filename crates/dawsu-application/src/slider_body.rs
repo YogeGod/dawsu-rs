@@ -1,8 +1,7 @@
 use super::{Application, Document, SampleSet, lane_name, sample_path};
 use crate::tick_sounds::put_tick_sound;
 use dawsu_foundation::{CustomIndex, SampleIdentity, SliderSound, Sound};
-use dawsu_hitsounding::lazer::control_points::offset_for;
-use dawsu_hitsounding::tick_render::{TickSound, find_tick_pair};
+use dawsu_hitsounding::tick_render::{TickSound, find_tick_pair, tick_pairs_at};
 use dawsu_hitsounding::{Lane, LaneSource, Place};
 use dawsu_osu_format::LineId;
 use std::collections::{BTreeMap, HashMap};
@@ -24,6 +23,9 @@ pub(crate) struct TickOverrideUndoLog {
     /// `Application::opens` the entries belong to: a Save keeps them, opening a map drops them.
     opens: u64,
     entries: BTreeMap<u64, TickOverrideStep>,
+    /// Lanes a `BODY_STEP` history step added to the lane list, keyed like `entries`: Undo removes
+    /// them again and Redo puts them back, so a body sound change leaves no empty lane behind.
+    added_lanes: BTreeMap<u64, Vec<SampleIdentity>>,
 }
 
 /// One tick-sound change, kept as the sound before and after rather than whole files: Undo and Redo
@@ -40,9 +42,13 @@ impl TickOverrideUndoLog {
         if self.opens != opens {
             self.opens = opens;
             self.entries.clear();
+            self.added_lanes.clear();
         }
     }
 }
+
+/// History label of a slider body sound step (keys `TickOverrideUndoLog::added_lanes` entries).
+const BODY_STEP: &str = "Slider body sounds";
 
 /// Read-only snapshot of a single slider's body, whistle, and tick sound settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -166,7 +172,12 @@ impl Application {
             return Ok(());
         }
         let default_mode = doc.composer.default_hitsound_mode;
-        doc.composer.apply("Slider body sounds", |hits| {
+        self.tick_overrides.sync_doc(self.opens);
+        let old_evicted = doc.composer.history.evicted();
+        let old_global = old_evicted.saturating_add(doc.composer.history.position() as u64);
+        self.tick_overrides.added_lanes.retain(|&step, _| step > old_evicted && step <= old_global);
+        let lanes_before = doc.composer.lanes.clone();
+        doc.composer.apply(BODY_STEP, |hits| {
             if let Some(set) = changed_set {
                 hits.set_body_set(index, set);
             }
@@ -202,6 +213,19 @@ impl Application {
         };
         for id in playable_lanes.into_iter().flatten() {
             let _ = self.ensure_slider_lane_clip(&id, true);
+        }
+        // The lanes this step added belong to it: Undo removes them (`put_tick_step`).
+        if let Some(doc) = self.document.as_ref() {
+            let history = &doc.composer.history;
+            let new_evicted = history.evicted();
+            let new_global = new_evicted.saturating_add(history.position() as u64);
+            let added: Vec<SampleIdentity> = doc.composer.lanes.iter().filter(|lane| !lanes_before.contains(lane)).cloned().collect();
+            if new_global != old_global {
+                self.tick_overrides.added_lanes.retain(|&step, _| step > new_evicted && step < new_global);
+            }
+            if !added.is_empty() && new_global != old_global {
+                self.tick_overrides.added_lanes.insert(new_global, added);
+            }
         }
         self.sync_audio();
         self.bump_view_revision();
@@ -306,23 +330,13 @@ impl Application {
                 }
             })
             .collect();
-        let offset = offset_for(doc.file.format_version());
-        let mut tick_overrides = BTreeMap::new();
-        for tp in doc.file.timing_points() {
-            if tp.uninherited() {
-                continue;
-            }
-            let idx = tp.sample_index().unwrap_or(0).max(0) as u32;
-            if idx < 2 {
-                continue;
-            }
-            let set = match tp.sample_set().unwrap_or(1) {
-                2 => SampleSet::Soft,
-                3 => SampleSet::Drum,
-                _ => SampleSet::Normal,
-            };
-            tick_overrides.insert((tp.time() + offset).round() as i64, (set, idx));
-        }
+        // Only a tick sound dawsu! wrote counts as a custom tick: a mapper's own green line with
+        // index 2+ at a tick (one that also changes SV or kiai) is not shown as one (`find_tick_pair`).
+        let tick_times: Vec<f64> = bodies.iter().flat_map(|body| body.tick_times_ms.iter().copied()).collect();
+        let tick_overrides = tick_pairs_at(&doc.file, &tick_times)
+            .into_iter()
+            .map(|(time_ms, pair)| (time_ms.round() as i64, (pair.sound.sample_set, pair.sound.custom_index)))
+            .collect();
         SliderDrawerSnapshot { bodies, tick_overrides }
     }
 
@@ -365,26 +379,12 @@ impl Application {
         Ok(next_on)
     }
 
-    /// Returns any custom per-tick green-line override `(SampleSet, custom_index >= 2)` at `time_ms`
-    /// (format-offset aware for `.osu` v4 and earlier).
+    /// Returns the custom per-tick override `(SampleSet, custom_index >= 2)` dawsu! wrote at
+    /// `time_ms` (format-offset aware for `.osu` v4 and earlier). A mapper's own green line with
+    /// index 2+ that also changes SV or kiai is not one (`find_tick_pair`, the rule clearing uses).
     pub fn slider_tick_override_at(&self, time_ms: f64) -> Option<(SampleSet, u32)> {
         let doc = self.document()?;
-        let offset = offset_for(doc.file.format_version());
-        let near: Vec<_> = doc.file.timing_points().into_iter().filter(|tp| !tp.uninherited() && ((tp.time() + offset) - time_ms).abs() <= 1.0).collect();
-        // osu! plays the later of two lines at the same time, so the last line at the tick's
-        // rounded time (where dawsu! writes) wins; else the first line within 1 ms.
-        let raw_time = (time_ms - offset).round();
-        let tp = near.iter().rev().find(|tp| tp.time() == raw_time).or(near.first())?;
-        let idx = tp.sample_index().unwrap_or(0).max(0) as u32;
-        if idx < 2 {
-            return None;
-        }
-        let set = match tp.sample_set().unwrap_or(1) {
-            2 => SampleSet::Soft,
-            3 => SampleSet::Drum,
-            _ => SampleSet::Normal,
-        };
-        Some((set, idx))
+        find_tick_pair(&doc.file, time_ms).map(|pair| (pair.sound.sample_set, pair.sound.custom_index))
     }
 
     /// Auditions a slider tick at `time_ms`, playing its active custom `<set>-slidertick<N>`
@@ -504,15 +504,46 @@ impl Application {
     /// Whether history step `key` (`evicted + position`) is still a tick-override step: an entry
     /// left from a redo branch that another edit replaced never applies.
     fn is_tick_step(&self, key: u64) -> bool {
+        self.step_label_is(key, TICK_STEP)
+    }
+
+    fn step_label_is(&self, key: u64, label: &str) -> bool {
         self.document.as_ref().is_some_and(|d| {
             let history = &d.composer.history;
             let index = key.checked_sub(history.evicted()).and_then(|p| usize::try_from(p).ok()).and_then(|p| p.checked_sub(1));
-            index.and_then(|i| history.steps().get(i).copied()) == Some(TICK_STEP)
+            index.and_then(|i| history.steps().get(i).copied()) == Some(label)
         })
     }
 
     pub(crate) fn apply_tick_override_undo(&mut self, before_key: u64) {
         self.put_tick_step(before_key, |step| step.before);
+        self.put_added_lanes(before_key, false);
+    }
+
+    /// Removes (`show == false`) or puts back the lanes body sound step `key` added. A lane that
+    /// still has hits is never removed, and an entry left from a replaced redo branch never applies.
+    fn put_added_lanes(&mut self, key: u64, show: bool) {
+        self.tick_overrides.sync_doc(self.opens);
+        if !self.step_label_is(key, BODY_STEP) {
+            return;
+        }
+        let Some(lanes) = self.tick_overrides.added_lanes.get(&key).cloned() else { return };
+        let Some(doc) = self.document.as_mut() else { return };
+        let hits = doc.composer.history.document();
+        let mut changed = false;
+        for lane in lanes {
+            let in_list = doc.composer.lanes.contains(&lane);
+            if show && !in_list && hits.lane(&lane).is_some() {
+                doc.composer.lanes.push(lane);
+                changed = true;
+            } else if !show && in_list && hits.lane(&lane).is_none() {
+                doc.composer.lanes.retain(|l| *l != lane);
+                changed = true;
+            }
+        }
+        if changed {
+            self.bump_view_revision();
+        }
     }
 
     /// Re-applies the tick sound history step `key` names (`pick` chooses before or after) to the
@@ -546,6 +577,7 @@ impl Application {
 
     pub(crate) fn apply_tick_override_redo(&mut self, after_key: u64) {
         self.put_tick_step(after_key, |step| step.after);
+        self.put_added_lanes(after_key, true);
     }
 }
 
@@ -588,6 +620,57 @@ mod tests {
         let head = hits.moments().iter().find(|m| m.place() == Place::SliderNode { object, node: 0 }).expect("the slider has a head");
         assert_eq!(head.volume(), 5, "the head moves with the body and stops at 5");
         assert!(head.hits().all(|lane| head.hit_volume(lane) >= 5));
+    }
+
+    #[test]
+    fn undoing_a_slider_body_sound_change_removes_the_lane_it_added() {
+        let (_fixture, _path, mut app) = open_tick_map("slider-body-undo-lane", TICK_MAP);
+        let lanes_before = app.document().unwrap().composer.lanes.clone();
+        let set_before = app.slider_body_info(0).unwrap().set;
+
+        assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Soft).unwrap(), SampleSet::Drum);
+        let lanes_after = app.document().unwrap().composer.lanes.clone();
+        assert!(lanes_after.len() > lanes_before.len(), "the changed body sound adds its lane: {lanes_after:?}");
+
+        app.command("undo");
+        assert_eq!(app.slider_body_info(0).unwrap().set, set_before, "Undo puts the body sound back");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_before, "Undo removes the lane the body sound change added");
+
+        app.command("redo");
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Drum), "Redo changes the body sound again");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_after, "Redo shows the lane again");
+
+        // A History panel jump back removes it too.
+        let at = app.document().unwrap().composer.history.position();
+        app.go_to_history(at - 1);
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_before, "a History jump back removes the added lane");
+        app.go_to_history(at);
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_after, "a History jump forward shows it again");
+    }
+
+    #[test]
+    fn two_body_sound_changes_in_a_row_undo_and_redo_their_own_lanes() {
+        let (_fixture, _path, mut app) = open_tick_map("slider-body-undo-two-lanes", TICK_MAP);
+        let lanes_start = app.document().unwrap().composer.lanes.clone();
+
+        // Two double-clicks on the bar: Soft -> Drum -> Normal.
+        assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Soft).unwrap(), SampleSet::Drum);
+        let lanes_one = app.document().unwrap().composer.lanes.clone();
+        assert_eq!(app.toggle_slider_slide_lane(0, SampleSet::Drum).unwrap(), SampleSet::Normal);
+        let lanes_two = app.document().unwrap().composer.lanes.clone();
+        assert!(lanes_one.len() > lanes_start.len() && lanes_two.len() > lanes_one.len(), "each change adds its lane: {lanes_two:?}");
+
+        app.command("undo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_one, "the first Undo removes only the second change's lane");
+        app.command("undo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_start, "the second Undo removes the first change's lane");
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Soft));
+
+        app.command("redo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_one, "the first Redo shows the first lane again");
+        app.command("redo");
+        assert_eq!(app.document().unwrap().composer.lanes, lanes_two, "the second Redo shows both lanes again");
+        assert_eq!(app.slider_body_info(0).unwrap().set, Some(SampleSet::Normal));
     }
 
     #[test]
@@ -986,6 +1069,36 @@ mod tests {
 
         app.set_slider_tick_native_set(0, 1500.0, SampleSet::Normal).unwrap();
         assert!(osu_text(&app).contains("1500,-50,4,3,2,60,0,1") && osu_text(&app).contains("1505,-100,4,2,1,60,0,0"));
+    }
+
+    #[test]
+    fn a_mappers_index_2_line_at_a_tick_is_not_shown_or_auditioned_as_a_custom_tick() {
+        let map = concat!(
+            "osu file format v14\n\n[Difficulty]\nSliderMultiplier:1.4\nSliderTickRate:1\n\n",
+            "[TimingPoints]\n0,500,4,2,1,60,1,0\n1500,-50,4,3,2,60,0,1\n1505,-100,4,2,1,60,0,0\n\n[HitObjects]\n",
+            "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\n",
+        );
+        let (_fixture, _path, mut app) = open_tick_map("tick-mapper-line-not-custom", map);
+        let tick_ms = *app.slider_body_info(0).unwrap().tick_times_ms.iter().find(|&&t| (t - 1500.0).abs() < 1.0).expect("a tick at 1500 ms");
+
+        // Display: neither the Inspector nor the SliderSamples lanes call the mapper's line custom.
+        assert_eq!(app.slider_tick_override_at(tick_ms), None, "the mapper's SV/kiai line is not a dawsu! tick sample");
+        assert!(app.slider_drawer_snapshot().tick_overrides.is_empty(), "the lanes show no custom tick for the mapper's line");
+
+        // Audition plays the slider's own (soft) tick, never the mapper's drum-slidertick2 line.
+        let loaded_before: Vec<SampleIdentity> = app.samples.keys().cloned().collect();
+        app.audition_slider_tick_at(0, tick_ms).unwrap();
+        let drum_tick_loaded = app.samples.keys().any(|id| {
+            !loaded_before.contains(id) && matches!(id, SampleIdentity::Standard { set: SampleSet::Drum, sound: Sound::Slider(SliderSound::Tick), .. })
+        });
+        assert!(!drum_tick_loaded, "audition must not play the mapper's line as a custom tick");
+
+        // A tick sample dawsu! writes at the same tick is shown as custom.
+        app.set_slider_tick_override(0, tick_ms, Some((SampleSet::Soft, 3))).unwrap();
+        assert_eq!(app.slider_tick_override_at(tick_ms), Some((SampleSet::Soft, 3)));
+        let snapshot = app.slider_drawer_snapshot();
+        assert_eq!(snapshot.tick_overrides.get(&(tick_ms.round() as i64)), Some(&(SampleSet::Soft, 3)));
+        assert_eq!(snapshot.tick_overrides.len(), 1, "only dawsu!'s tick sample is listed");
     }
 
     #[test]

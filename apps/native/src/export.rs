@@ -391,7 +391,8 @@ fn close_cleanup(app: &mut Application, export: &mut Export, targets: &[PathBuf]
     export.show_warnings = false;
 }
 
-pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
+/// `shown_lanes`: the lanes the timeline shows, the same count as the status bar.
+pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, shown_lanes: usize) {
     if !export.open {
         if export.was_open {
             let targets = export.cache.refresh_targets(app).to_vec();
@@ -521,7 +522,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
             let source = document.path.clone();
             let source_name = difficulty_name(&source);
             let source_lanes = document.composer.lanes.len();
-            let source_hits = document.composer.hitsounds().moments().len();
+            let source_moments = crate::status::moment_count(app);
             let backups_display = crate::prompts::display_path(&app.backups_folder().to_string_lossy());
             let is_busy = app.is_busy();
             let status = app.export_status();
@@ -655,7 +656,8 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export) {
                             options_card::OptionsCardInputs {
                                 source_name: &source_name,
                                 lanes: source_lanes,
-                                hits: source_hits,
+                                shown_lanes,
+                                moments: source_moments,
                                 mute_candidates,
                                 col_w,
                                 folder: &places.folder,
@@ -1467,7 +1469,8 @@ mod tests {
                     options_card::OptionsCardInputs {
                         source_name: "Very Long Source Difficulty Name For Testing",
                         lanes: 12,
-                        hits: 420,
+                        shown_lanes: 4,
+                        moments: 420,
                         mute_candidates: Some(3),
                         col_w,
                         folder: "exports/m-hitsound-only",
@@ -1558,9 +1561,15 @@ mod tests {
         export.listen_saw_playing = true;
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| window(ui.ctx(), &mut app, &mut export));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| window(ui.ctx(), &mut app, &mut export, 0));
         out.textures_delta.clear();
         assert!(export.listening_target.is_none(), "the natural-stop branch ran");
         assert!(!app.overview_export_preview(), "the preview's end restores the playback target");
+    }
+
+    #[test]
+    fn the_source_counts_say_moments_and_shown_lanes() {
+        assert_eq!(options_card::source_counts(10, 17, 4), "10 moments · 17 lanes (4 shown)");
+        assert_eq!(options_card::source_counts(1, 1, 1), "1 moment · 1 lane (1 shown)");
     }
 }
