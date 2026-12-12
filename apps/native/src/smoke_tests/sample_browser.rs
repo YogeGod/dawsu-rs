@@ -323,13 +323,23 @@ fn a_sample_dropped_on_the_empty_timeline_starts_at_its_hit() {
     let from = harness.get_by_label("snare_late.wav").rect().center();
     let to = egui::pos2(harness.state().view.drop_geom.time_left + 120.0, harness.state().view.drop_geom.outer.bottom() - 20.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(from));
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: from, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: from,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.step();
     for pos in [egui::pos2(from.x + 20.0, from.y), to] {
         harness.input_mut().events.push(egui::Event::PointerMoved(pos));
         harness.step();
     }
-    harness.input_mut().events.push(egui::Event::PointerButton { pos: to, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: to,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
     harness.run_steps(3);
     wait_imports(&mut harness);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());

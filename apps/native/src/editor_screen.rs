@@ -435,7 +435,9 @@ impl Native {
                             && drag.library
                         {
                             match browser::drag_source(&self.app, &drag) {
-                                Ok(source) => browser::imports::queue(&mut self.app, &mut self.browser, map, vec![source], browser::imports::ImportThen::AddLane),
+                                Ok(source) => {
+                                    browser::imports::queue(&mut self.app, &mut self.browser, map, vec![source], browser::imports::ImportThen::AddLane)
+                                }
                                 Err(error) => self.app.set_error(Some(error)),
                             }
                         }

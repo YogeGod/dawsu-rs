@@ -2,11 +2,11 @@
 //! map (Assign to the active lane, Import as new lanes). Shared by the docked tab and the window.
 
 use super::Browser;
+use super::imports::{self, ImportThen};
 use crate::browser_preview::PreviewAction;
 use crate::browser_table::TableEvent;
 use dawsu_application::media_pool::{AudioFileMetadata, MediaLocation, MediaSampleEntry, resolve_importable_sample, resolve_media_path};
 use dawsu_application::sample_trim::ImportSource;
-use super::imports::{self, ImportThen};
 use dawsu_application::{Application, view::SceneSnapshot};
 use std::path::Path;
 

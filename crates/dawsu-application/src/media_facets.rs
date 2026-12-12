@@ -245,11 +245,8 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
     // A parent whose own files match too (a pack with an `ogg/` copy inside) keeps its match.
     let direct_share = |folder: &str, pi: usize| {
         let by_name = &matchers[pi].by_name;
-        let own: std::collections::HashSet<String> = entries
-            .iter()
-            .filter(|e| parent(&e.rel_path) == folder)
-            .map(|e| stem(&e.file_name.to_lowercase()).to_string())
-            .collect();
+        let own: std::collections::HashSet<String> =
+            entries.iter().filter(|e| parent(&e.rel_path) == folder).map(|e| stem(&e.file_name.to_lowercase()).to_string()).collect();
         by_name.keys().filter(|k| own.contains(*k)).count() as f64 / by_name.len().max(1) as f64
     };
     let child_hits: Vec<(&str, Option<usize>)> = folder_preset

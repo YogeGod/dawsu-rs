@@ -45,13 +45,21 @@ pub struct RowData<'a> {
 }
 
 pub enum TableEvent {
-    Pick { idx: usize, ctrl: bool, shift: bool },
+    Pick {
+        idx: usize,
+        ctrl: bool,
+        shift: bool,
+    },
     Assign(usize),
     TogglePlay,
     MoveFocus(usize),
     ToggleFavorite(usize),
     /// Right-click menu: add (`on`) or remove a user tag on the row (and the selection it is in).
-    SetTag { idx: usize, tag: String, on: bool },
+    SetTag {
+        idx: usize,
+        tag: String,
+        on: bool,
+    },
 }
 
 pub struct TableState<'a> {
@@ -272,9 +280,7 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
     let mut out = None;
     let title = ui.label(RichText::new("Add tag").strong());
     ui.horizontal(|ui| {
-        let edit = ui
-            .add(egui::TextEdit::singleline(&mut draft).hint_text("Punchy").desired_width(140.0).id(table_id.with("tag-field")))
-            .labelled_by(title.id);
+        let edit = ui.add(egui::TextEdit::singleline(&mut draft).hint_text("Punchy").desired_width(140.0).id(table_id.with("tag-field"))).labelled_by(title.id);
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let has_name = !draft.trim().is_empty();
         if (ui.add_enabled(has_name, egui::Button::new("Add")).clicked() || enter) && has_name {

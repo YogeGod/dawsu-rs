@@ -148,7 +148,8 @@ fn the_result_names_each_row_by_the_role_the_filter_used() {
 fn facets_tree_and_query_each_answer_quickly_at_the_file_cap() {
     let budget_ms = 250;
     let slot_names = ["drum-hitnormal", "soft-hitclap", "normal-hitwhistle", "drum-hitfinish", "soft-sliderslide", "normal-hitnormal2"];
-    let shapes: [(&str, Box<dyn Fn(usize) -> String>); 3] = [
+    type Shape = (&'static str, Box<dyn Fn(usize) -> String>);
+    let shapes: [Shape; 3] = [
         ("nested packs", Box::new(|i| format!("Pack{}/kit{}/snare_{i:04}.wav", i % 40, i % 9))),
         ("one flat folder", Box::new(|i| format!("All/hit_{i:04}.wav"))),
         ("osu!-named kits", Box::new(move |i| format!("Kits/kit{}/{}{}.wav", i / 6, slot_names[i % 6], i / 600))),
