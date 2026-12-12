@@ -149,7 +149,8 @@ impl Composer {
             self.history.commit();
             return true;
         }
-        let target = if self.snap_mode == SnapMode::Objects { SongTime::from_ms(ms) } else { self.snap(SongTime::from_ms(ms)) };
+        // Every snap mode goes through `snap`: Objects lands on the closest object.
+        let target = self.snap(SongTime::from_ms(ms));
         let (inherit, fallback, default_mode) = (self.inherit_moment_volume, self.insert_volume, self.default_hitsound_mode);
         if default_mode && !default_mode::is_default_skin_lane(self.hitsounds(), &lane) {
             return false;

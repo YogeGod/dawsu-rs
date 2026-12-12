@@ -783,10 +783,15 @@ mod tests {
     #[test]
     fn default_mode_scale_with_only_the_kept_hit_selected_sets_only_that_hit() {
         let (mut c, lanes) = composer_with_clap_and_index_2_hit();
-        check_edits(&mut c, &lanes, &[2], &[
-            ("scale all lanes", (60, 60, 45), |c, _| c.scale_volume_for_lanes(150.0, None)),
-            ("scale by volume, selected", (60, 60, 45), |c, _| c.scale_by_volume(crate::VolumeScope::Selected, 0, 100, 150.0)),
-        ]);
+        check_edits(
+            &mut c,
+            &lanes,
+            &[2],
+            &[
+                ("scale all lanes", (60, 60, 45), |c, _| c.scale_volume_for_lanes(150.0, None)),
+                ("scale by volume, selected", (60, 60, 45), |c, _| c.scale_by_volume(crate::VolumeScope::Selected, 0, 100, 150.0)),
+            ],
+        );
     }
 
     /// Fix round 1 item 3: a scope that names a skin lane and the kept lane edits both, and the
@@ -797,12 +802,17 @@ mod tests {
         fn both(l: &[SampleIdentity; 3]) -> std::collections::BTreeSet<SampleIdentity> {
             std::collections::BTreeSet::from([l[0].clone(), l[2].clone()])
         }
-        check_edits(&mut c, &lanes, &[0], &[
-            ("lane scope", (80, 80, 80), |c, l| c.volume_for_lanes(80, false, Some(&both(l)))),
-            ("lane scope, relative", (75, 75, 45), |c, l| c.volume_for_lanes(15, true, Some(&both(l)))),
-            ("volume lane stroke", (80, 80, 80), |c, l| c.set_moment_volume_at(1000.0, 80, Some(&both(l)))),
-            ("scale lane scope", (90, 90, 45), |c, l| c.scale_volume_for_lanes(150.0, Some(&both(l)))),
-        ]);
+        check_edits(
+            &mut c,
+            &lanes,
+            &[0],
+            &[
+                ("lane scope", (80, 80, 80), |c, l| c.volume_for_lanes(80, false, Some(&both(l)))),
+                ("lane scope, relative", (75, 75, 45), |c, l| c.volume_for_lanes(15, true, Some(&both(l)))),
+                ("volume lane stroke", (80, 80, 80), |c, l| c.set_moment_volume_at(1000.0, 80, Some(&both(l)))),
+                ("scale lane scope", (90, 90, 45), |c, l| c.scale_volume_for_lanes(150.0, Some(&both(l)))),
+            ],
+        );
     }
 
     /// Fix round 1 item 4: hitnormal, clap and the kept hit all selected: every scope edits all
@@ -810,12 +820,17 @@ mod tests {
     #[test]
     fn default_mode_volume_edit_with_all_three_hits_selected_edits_each() {
         let (mut c, lanes) = composer_with_clap_and_index_2_hit();
-        check_edits(&mut c, &lanes, &[0, 1, 2], &[
-            ("all lanes", (85, 85, 55), |c, _| c.volume_for_lanes(25, true, None)),
-            ("all lanes, absolute", (80, 80, 80), |c, _| c.volume_for_lanes(80, false, None)),
-            ("selected lanes", (85, 85, 55), |c, l| c.volume_for_lanes(25, true, Some(&l.iter().cloned().collect()))),
-            ("selected hits", (85, 85, 55), |c, _| c.volume_for_selected_hits(25, true)),
-        ]);
+        check_edits(
+            &mut c,
+            &lanes,
+            &[0, 1, 2],
+            &[
+                ("all lanes", (85, 85, 55), |c, _| c.volume_for_lanes(25, true, None)),
+                ("all lanes, absolute", (80, 80, 80), |c, _| c.volume_for_lanes(80, false, None)),
+                ("selected lanes", (85, 85, 55), |c, l| c.volume_for_lanes(25, true, Some(&l.iter().cloned().collect()))),
+                ("selected hits", (85, 85, 55), |c, _| c.volume_for_selected_hits(25, true)),
+            ],
+        );
     }
 
     /// Fix round 1 item 5: a lane-scoped Scale on the skin row scales the skin hits only; on the
@@ -823,14 +838,24 @@ mod tests {
     #[test]
     fn default_mode_lane_scoped_scale_sets_the_scoped_row_only() {
         let (mut c, lanes) = composer_with_clap_and_index_2_hit();
-        check_edits(&mut c, &lanes, &[0], &[
-            ("scale by volume, skin row", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::SelectedLanes, 0, 100, 150.0)),
-            ("scale skin lane", (90, 90, 30), |c, l| c.scale_volume_for_lanes(150.0, Some(&std::collections::BTreeSet::from([l[0].clone()])))),
-        ]);
-        check_edits(&mut c, &lanes, &[2], &[
-            ("scale by volume, kept row", (60, 60, 45), |c, _| c.scale_by_volume(crate::VolumeScope::SelectedLanes, 0, 100, 150.0)),
-            ("scale kept lane", (60, 60, 45), |c, l| c.scale_volume_for_lanes(150.0, Some(&std::collections::BTreeSet::from([l[2].clone()])))),
-        ]);
+        check_edits(
+            &mut c,
+            &lanes,
+            &[0],
+            &[
+                ("scale by volume, skin row", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::SelectedLanes, 0, 100, 150.0)),
+                ("scale skin lane", (90, 90, 30), |c, l| c.scale_volume_for_lanes(150.0, Some(&std::collections::BTreeSet::from([l[0].clone()])))),
+            ],
+        );
+        check_edits(
+            &mut c,
+            &lanes,
+            &[2],
+            &[
+                ("scale by volume, kept row", (60, 60, 45), |c, _| c.scale_by_volume(crate::VolumeScope::SelectedLanes, 0, 100, 150.0)),
+                ("scale kept lane", (60, 60, 45), |c, l| c.scale_volume_for_lanes(150.0, Some(&std::collections::BTreeSet::from([l[2].clone()])))),
+            ],
+        );
     }
 
     /// Fix round 2 (tests#2 M1): Scale by volume on "All hits" is a moment edit (the kept hit keeps
@@ -841,10 +866,15 @@ mod tests {
         let all: LaneEdit = |c, _| c.scale_by_volume(crate::VolumeScope::All, 0, 100, 150.0);
         check_edits(&mut c, &lanes, &[], &[("all hits, none selected", (90, 90, 30), all)]);
         check_edits(&mut c, &lanes, &[2], &[("all hits, kept hit selected", (90, 90, 30), all)]);
-        check_edits(&mut c, &lanes, &[0, 1, 2], &[
-            ("selected, range 50..100", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::Selected, 50, 100, 150.0)),
-            ("all hits, range 50..100", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::All, 50, 100, 150.0)),
-        ]);
+        check_edits(
+            &mut c,
+            &lanes,
+            &[0, 1, 2],
+            &[
+                ("selected, range 50..100", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::Selected, 50, 100, 150.0)),
+                ("all hits, range 50..100", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::All, 50, 100, 150.0)),
+            ],
+        );
     }
 
     /// Fix round 1 item 6: a moment edit to the skin hits' own volume changes nothing.

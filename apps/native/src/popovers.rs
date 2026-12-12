@@ -71,7 +71,9 @@ fn mode_of(scene: &SceneSnapshot) -> SnapMode {
 pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, group: crate::snap::Group) {
     let ready = !app.is_busy();
     let mut lines = crate::menus::toggle(app, "objectLines").unwrap_or(false);
-    if ui.checkbox(&mut lines, "Object lines").changed() {
+    // Snap mode Objects: the object lines are always on, so the checkbox shows on, grayed out.
+    let forced = crate::grid::object_lines_forced(app);
+    if ui.add_enabled(!forced, egui::Checkbox::new(&mut lines, "Object lines")).on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP).changed() {
         crate::menus::set_toggle(app, "objectLines", lines);
     }
     let (mut on, mode) = (scene.snap, mode_of(scene));
@@ -93,25 +95,42 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     if picked != mode {
         app.set_snap_options(scene.snap, scene.beats.max(1), scene.divisor, picked);
     }
-    ui.horizontal(|ui| {
-        ui.label("Beat");
-        let id = ui.make_persistent_id("snap-parts");
-        let (mut beats, mut divisor) = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).unwrap_or((scene.beats.to_string(), scene.divisor.to_string()));
-        let b = ui.add(egui::TextEdit::singleline(&mut beats).desired_width(28.0));
-        ui.label("/");
-        let d = ui.add(egui::TextEdit::singleline(&mut divisor).desired_width(28.0));
-        if (b.lost_focus() || d.lost_focus()) && !b.has_focus() && !d.has_focus() {
-            let (nb, nd) = (clamp_snap_part(&beats, scene.beats.max(1)), clamp_snap_part(&divisor, scene.divisor));
-            if (nb, nd) != (scene.beats, scene.divisor) {
-                app.set_snap_options(scene.snap, nb, nd, mode);
+    // Snap mode Objects snaps only to hit objects: the grid snap controls show, grayed out.
+    let grid = mode != SnapMode::Objects;
+    ui.add_enabled_ui(grid, |ui| {
+        ui.horizontal(|ui| {
+            let beat_label = ui.label("Beat").id;
+            let id = ui.make_persistent_id("snap-parts");
+            let (mut beats, mut divisor) = ui.data_mut(|d| d.get_temp::<(String, String)>(id)).unwrap_or((scene.beats.to_string(), scene.divisor.to_string()));
+            let b = ui
+                .add(egui::TextEdit::singleline(&mut beats).desired_width(28.0))
+                .labelled_by(beat_label)
+                .on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
+            ui.label("/");
+            let d = ui.add(egui::TextEdit::singleline(&mut divisor).desired_width(28.0));
+            d.widget_info(|| egui::WidgetInfo {
+                current_text_value: Some(divisor.clone()),
+                ..egui::WidgetInfo::labeled(egui::Role::TextInput, ui.is_enabled(), "Divisor")
+            });
+            let d = d.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
+            if (b.lost_focus() || d.lost_focus()) && !b.has_focus() && !d.has_focus() {
+                let (nb, nd) = (clamp_snap_part(&beats, scene.beats.max(1)), clamp_snap_part(&divisor, scene.divisor));
+                if (nb, nd) != (scene.beats, scene.divisor) {
+                    app.set_snap_options(scene.snap, nb, nd, mode);
+                }
+                ui.data_mut(|d| d.remove::<(String, String)>(id));
+            } else if b.has_focus() || d.has_focus() {
+                ui.data_mut(|data| data.insert_temp(id, (beats, divisor)));
             }
-            ui.data_mut(|d| d.remove::<(String, String)>(id));
-        } else if b.has_focus() || d.has_focus() {
-            ui.data_mut(|data| data.insert_temp(id, (beats, divisor)));
-        }
+        })
     });
     let mut triplets = group == crate::snap::Group::Triplets;
-    if ui.add_enabled(ready, egui::Checkbox::new(&mut triplets, "Triplets")).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel").changed() {
+    let mut triplets_row =
+        ui.add_enabled(ready && grid, egui::Checkbox::new(&mut triplets, "Triplets")).on_hover_text("Step through 1/3, 1/6 and 1/12 with the wheel");
+    if !grid {
+        triplets_row = triplets_row.on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
+    }
+    if triplets_row.changed() {
         app.set_snap_options(scene.snap, 1, triplet_divisor(triplets), mode);
     }
     if ui.add_enabled(ready, egui::Button::new("Time signatures…")).clicked() {

@@ -150,6 +150,19 @@ fn object_and_relative_snapping_use_the_kernel_settings() {
 }
 
 #[test]
+fn a_step_toggle_in_objects_snap_lands_on_the_closest_object() {
+    use dawsu_editor::tempo::SnapMode;
+    let mut c = composer();
+    c.lanes.push(clap());
+    let row = c.lanes.len() - 1;
+    c.snap_mode = SnapMode::Objects;
+    assert!(c.toggle_step_hit(row, 1380.0));
+    let at = |ms: f64| c.hitsounds().moments().iter().any(|m| (m.time().ms() - ms).abs() < 0.5 && m.has_hit(&clap()));
+    assert!(at(1500.0), "the step snaps to the object at 1500 ms");
+    assert!(!at(1380.0), "no hit at the raw click time");
+}
+
+#[test]
 fn nudge_and_ruler_follow_the_tempo_change() {
     use dawsu_editor::tempo::{TempoMap, TimingSection};
     use dawsu_foundation::SongTime;
@@ -780,4 +793,25 @@ fn volume_for_selected_hits_edits_only_selected_hits_with_floor_and_bounds_safet
     assert_eq!(single.hitsounds().moments()[0].volume(), 100);
     assert!(single.volume_for_selected_hits(i32::MIN, true));
     assert_eq!(single.hitsounds().moments()[0].volume(), 5);
+}
+
+#[test]
+fn quantize_in_snap_mode_objects_moves_loose_hits_to_the_closest_object() {
+    // Snap mode Objects: Quantize lands on a hit object, never on a grid line (owner, 2026-12-12).
+    let map = OsuFile::read(
+        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1270,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n"
+            .to_vec(),
+    )
+    .file;
+    let Decompiled::Done(hits) = decompile(&map, &[], &|| false, &mut |_, _| {}) else {
+        panic!("fixture");
+    };
+    let mut c = Composer::new(hits);
+    c.tempo = TempoMap::new(vec![TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
+    c.add(1160.0, clap(), 80, 0.0);
+    c.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
+    c.select_all();
+    c.quantize();
+    let times: Vec<f64> = c.hitsounds().moments().iter().filter(|m| m.has_hit(&clap())).map(|m| m.time().ms()).collect();
+    assert_eq!(times, [1270.0], "the loose clap moves to the closest object (1270 ms), not the grid line at 1125 ms");
 }

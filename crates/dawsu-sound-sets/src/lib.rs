@@ -6,12 +6,14 @@
 
 pub mod library;
 pub mod links;
+pub mod pack_presets;
 pub mod placement;
 pub mod save;
 pub mod snapshot;
 
 pub use library::{InLibrary, LibrarySet, PlacementView, PromptCheck, SetUpdatePrompt, SoundSetLibrary};
 pub use links::{AppliedRecord, LinkRecord, Links, PlacementRecord, RestoredLinks, live_placements};
+pub use pack_presets::{Basis, PackAuthor, PackFiles, PackPreset, PackSample, Redistribution, built_in_pack_presets, read_pack_preset};
 pub use placement::{HitnormalAsset, HitnormalRule, MovedHitnormal, PlannedPlacementSnapshot, PlannedUpdateSnapshot};
 pub use save::{PreparedSaveSoundSet, PreparedSaveSoundSetItem, SaveSetError, SelectionValidation, execute_save_sound_set};
 pub use snapshot::{RecordFile, SnapshotEntry, SnapshotFile, SnapshotRecord};

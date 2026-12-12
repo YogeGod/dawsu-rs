@@ -143,7 +143,8 @@ pub(crate) fn toggle(app: &Application, id: &str) -> Option<bool> {
         "muteSong" => p.song_muted,
         // Playback › Skin sounds only: hear the map as players who ignore beatmap hitsounds.
         "skinSoundsOnly" => app.skin_sounds_only(),
-        "objectLines" => p.object_lines,
+        // Always on in Snap mode Objects, where the object lines are the only lines.
+        "objectLines" => crate::grid::object_lines_on(app),
         "showSetMerges" => p.show_set_merges,
         "referenceGuide" => match app.guide_choice() {
             dawsu_application::guide::GuideChoice::Off => false,
@@ -181,6 +182,8 @@ pub(crate) fn set_toggle(app: &mut Application, id: &str, on: bool) {
             app.gains_changed();
         }
         "skinSoundsOnly" => app.set_skin_sounds_only(on),
+        // Snap mode Objects forces the lines on: a shortcut toggle there keeps the saved choice.
+        "objectLines" if crate::grid::object_lines_forced(app) => {}
         "objectLines" => {
             app.update_preferences(|p| p.object_lines = on);
             app.save_preferences();
@@ -528,9 +531,12 @@ fn render_rows(
                 }
             }
             Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
-                let allow = enabled(id, has_map, &checks.rules);
+                let forced = id == "objectLines" && crate::grid::object_lines_forced(app);
+                let allow = enabled(id, has_map, &checks.rules) && !forced;
                 let mut on = toggle(app, id).unwrap_or(false);
-                let row = ux_hints::attach(ui.add_enabled(allow, egui::Checkbox::new(&mut on, label)), id, allow, hints);
+                let checkbox = ui.add_enabled(allow, egui::Checkbox::new(&mut on, label));
+                let row =
+                    if forced { checkbox.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP) } else { ux_hints::attach(checkbox, id, allow, hints) };
                 if row.clicked() {
                     set_toggle(app, id, on);
                 }

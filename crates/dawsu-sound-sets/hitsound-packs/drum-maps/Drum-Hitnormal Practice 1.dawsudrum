@@ -1,0 +1,112 @@
+{
+  "Id": "6ff7470d-fe33-de43-be16-ebca7d0f7e90",
+  "Name": "Drum-Hitnormal Practice 1",
+  "Rows": [
+    {
+      "Id": "f2bb4995-4b96-f4ba-b947-4079136bfa5c",
+      "Name": "Kick",
+      "LaneKey": "BeatmapFile|normal-hitnormal.wav",
+      "SlotKey": "BeatmapFile|normal-hitnormal.wav",
+      "MidiNote": 36
+    },
+    {
+      "Id": "a2909c6f-465e-0050-f8ee-a409843ca905",
+      "Name": "Snare",
+      "LaneKey": "BeatmapFile|normal-hitclap.wav",
+      "SlotKey": "BeatmapFile|normal-hitclap.wav",
+      "MidiNote": 38
+    },
+    {
+      "Id": "fc26b368-6987-158c-1dbc-98d3c65b39f3",
+      "Name": "Snare (open rimshot)",
+      "LaneKey": "BeatmapFile|normal-hitclap2.wav",
+      "SlotKey": "BeatmapFile|normal-hitclap2.wav",
+      "MidiNote": 40
+    },
+    {
+      "Id": "f92a185b-1f17-311d-d9e2-5f3a2a8024c3",
+      "Name": "Rimshot",
+      "LaneKey": "BeatmapFile|soft-hitclap.wav",
+      "SlotKey": "BeatmapFile|soft-hitclap.wav",
+      "MidiNote": 37
+    },
+    {
+      "Id": "28f75ff4-0bb5-16a0-4079-8709a099b953",
+      "Name": "Tom 1",
+      "LaneKey": "BeatmapFile|drum-hitclap.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap.wav",
+      "MidiNote": 48
+    },
+    {
+      "Id": "dbe34bb7-c35d-7a34-0286-6375aa6d3ded",
+      "Name": "Tom 2",
+      "LaneKey": "BeatmapFile|drum-hitclap2.wav",
+      "SlotKey": "BeatmapFile|drum-hitclap2.wav",
+      "MidiNote": 45
+    },
+    {
+      "Id": "4aa1addb-7142-1ddb-4f8d-36e742e4c202",
+      "Name": "Tom 3",
+      "LaneKey": "BeatmapFile|drum-hitfinish.wav",
+      "SlotKey": "BeatmapFile|drum-hitfinish.wav",
+      "MidiNote": 41
+    },
+    {
+      "Id": "f8db3d34-6451-1e50-dfb3-5bb004139e76",
+      "Name": "Hi-Hat (closed)",
+      "LaneKey": "BeatmapFile|soft-hitnormal.wav",
+      "SlotKey": "BeatmapFile|soft-hitnormal.wav",
+      "MidiNote": 42
+    },
+    {
+      "Id": "8d457f64-9a19-3040-b39b-d885d28f5d44",
+      "Name": "Hi-Hat (open)",
+      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
+      "MidiNote": 46
+    },
+    {
+      "Id": "55de4d33-e184-e41f-44eb-3172dd2693bb",
+      "Name": "Ride",
+      "LaneKey": "BeatmapFile|drum-hitwhistle2.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle2.wav",
+      "MidiNote": 51
+    },
+    {
+      "Id": "a5b31b0d-5cb0-cff5-e55e-37c5abe361ff",
+      "Name": "Ride (cup)",
+      "LaneKey": "BeatmapFile|drum-hitwhistle3.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle3.wav",
+      "MidiNote": 53
+    },
+    {
+      "Id": "df9e5bb5-945d-f7c2-39b2-f92c8556973c",
+      "Name": "Crash (left)",
+      "LaneKey": "BeatmapFile|soft-hitfinish.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish.wav",
+      "MidiNote": 49
+    },
+    {
+      "Id": "7f9635a6-4fd8-366d-574a-9d494591ac64",
+      "Name": "Crash (right)",
+      "LaneKey": "BeatmapFile|normal-hitfinish.wav",
+      "SlotKey": "BeatmapFile|normal-hitfinish.wav",
+      "MidiNote": 57
+    },
+    {
+      "Id": "4b32699e-b770-a386-5a50-6fb4923a0d33",
+      "Name": "China",
+      "LaneKey": "BeatmapFile|soft-hitfinish2.wav",
+      "SlotKey": "BeatmapFile|soft-hitfinish2.wav",
+      "MidiNote": 52
+    },
+    {
+      "Id": "32a3fe80-c9a8-fcf6-1c85-19a88d84bfc9",
+      "Name": "Splash",
+      "LaneKey": "BeatmapFile|normal-hitfinish2.wav",
+      "SlotKey": "BeatmapFile|normal-hitfinish2.wav",
+      "MidiNote": 55
+    }
+  ],
+  "Audio": []
+}

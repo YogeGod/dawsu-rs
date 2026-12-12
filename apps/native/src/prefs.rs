@@ -877,9 +877,14 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.lane_names = lane_names);
         app.save_preferences();
     }
-    let mut object_lines = app.preferences().object_lines;
+    // Snap mode Objects: the object lines are always on, so the switch shows on, grayed out.
+    let forced = crate::grid::object_lines_forced(app);
+    let mut object_lines = app.preferences().object_lines || forced;
     let was_object_lines = object_lines;
-    crate::chrome::switch_row(ui, &mut object_lines, "Show object lines", true);
+    let row = crate::chrome::switch_row(ui, &mut object_lines, "Show object lines", !forced);
+    if forced {
+        row.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP);
+    }
     if object_lines != was_object_lines {
         app.update_preferences(|p| p.object_lines = object_lines);
         app.save_preferences();

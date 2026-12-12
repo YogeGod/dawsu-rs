@@ -477,5 +477,6 @@
   "awayLoop": {"offer":true},
   "issues": {"onPush":"comment"},
   "shape": {"nudge":"always-shape"},
-  "contextGuard": {"stopOrchestratorK":550, "windDownK": 350}
+  "contextGuard": {"stopOrchestratorK":800, "windDownK": 620},
+  "trackContext": {"partialK": 580}
 }

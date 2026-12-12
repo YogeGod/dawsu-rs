@@ -43,6 +43,7 @@ mod sample_editor_d1;
 mod sample_editor_d2_d3;
 mod shared_base_sound_sets;
 mod slider_samples_lanes;
+mod snap_objects_mode;
 mod song_object_wer;
 mod start_prefs;
 mod start_songs_height;
