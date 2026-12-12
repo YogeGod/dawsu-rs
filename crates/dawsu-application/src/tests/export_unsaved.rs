@@ -144,8 +144,12 @@ fn export_again_without_save_leaves_normal_and_its_samples_unchanged() {
 
 #[test]
 fn a_repeat_export_can_write_the_left_out_copy_on_its_own_index() {
-    // The first Export leaves the drum clap copy out; the second writes it on the same index.
-    let (scratch, mut app, hard) = edited("export-repeat-write-copy");
+    let (scratch, app, hard) = edited("export-repeat-write-copy");
+    assert_repeat_export_writes_the_copy(scratch, app, hard);
+}
+
+/// The first Export leaves the drum clap copy out; the second writes it, once, on the same index.
+fn assert_repeat_export_writes_the_copy(scratch: Scratch, mut app: Application, hard: PathBuf) {
     let normal = normal_target(&app);
     let root = hard.parent().unwrap().to_path_buf();
     export_into_normal(&scratch, &mut app);
