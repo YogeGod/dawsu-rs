@@ -60,6 +60,7 @@ mod volume_line_toggle;
 mod wave1_bugs;
 mod wave2_layout;
 mod zoom_sliders;
+mod zz_redesign_fix_shots;
 mod zz_screenshot_capture;
 
 use crate::{Native, theme, updater};
