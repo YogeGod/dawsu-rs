@@ -27,6 +27,7 @@ mod floral;
 mod ideas_io;
 mod ideas_ui;
 mod ideas_zoom;
+mod intro;
 mod layout;
 mod mascot;
 mod panel;
@@ -35,6 +36,7 @@ pub(crate) mod profile;
 mod quips;
 mod recorder;
 mod recorder_ui;
+mod report_ui;
 pub(crate) mod settings;
 mod state;
 mod tokens;
@@ -100,6 +102,20 @@ pub(crate) fn publish_state(ctx: &egui::Context, native: &mut crate::Native) {
         native.app.save_preferences();
         helper.panel.open |= yes;
     }
+    if std::mem::take(&mut helper.panel.intro_done) {
+        native.app.update_preferences(|p| p.helper.intro_seen = true);
+        native.app.save_preferences();
+    }
+    if std::mem::take(&mut helper.panel.turn_off) {
+        native.app.update_preferences(|p| {
+            p.helper.asked = true;
+            p.helper.enabled = false;
+        });
+        native.app.save_preferences();
+    }
+    if helper.panel.report.data_root.is_none() {
+        helper.panel.report.data_root = Some(native.app.data_root().to_path_buf());
+    }
     helper.sync(ctx, native.app.preferences().helper);
     if let Some(line) = helper.panel.voice_due.take() {
         line.play(native);
@@ -137,6 +153,8 @@ impl Helper {
             self.panel.hush();
         }
         self.prefs = prefs;
+        self.panel.developer = prefs.developer;
+        self.panel.intro_seen = prefs.intro_seen;
         if wants_worker(prefs) {
             if self.worker.is_none() {
                 let worker = worker::spawn(self.root.clone(), ctx.clone());
@@ -199,6 +217,10 @@ impl Helper {
             // where the owner left it unless the box covers it.
             let home = self.panel.mascot_rect(ctx.content_rect());
             recorder_ui::show_recording(ctx, &self.recorder, &palette, home, &mut self.panel)
+        } else if self.panel.report.shot_due() {
+            // The report's window picture: this pass draws no part of the helper.
+            self.panel.report.take_shot(ctx, &mut self.recorder);
+            None
         } else if self.panel.ideas.shot_due() {
             // An idea's box picture: this pass draws no part of the helper (S6).
             self.panel.ideas.take_shot(ctx, &mut self.recorder);
@@ -212,6 +234,10 @@ impl Helper {
             self.act(ctx, action);
         }
         self.panel.ideas.poll_shot(ctx, self.worker.as_ref());
+        if self.panel.report.poll(ctx).is_some() {
+            self.panel.react(mascot::Reaction::BugSaved);
+            self.panel.say(if self.panel.report.kind == dawsu_test_helper::report::Kind::Bug { quips::Event::BugSaved } else { quips::Event::IdeaSaved });
+        }
         let (finished, wake) = self.recorder.step(ctx, ctx.input(|i| i.time));
         if let (Some(finished), Some(worker)) = (finished, self.worker.as_ref()) {
             worker.send(worker::ToWorker::RecordFinish { asked: finished.asked, stopped: finished.stopped });
@@ -319,6 +345,9 @@ impl HelperPlugin {
             prefs,
             answer: None,
         };
+        let mut helper = helper;
+        helper.panel.developer = prefs.developer;
+        helper.panel.intro_seen = prefs.intro_seen;
         HelperPlugin { shared: Arc::new(Mutex::new(helper)), title_sent: false, passes: Vec::new() }
     }
 }
@@ -433,6 +462,15 @@ pub(crate) use recorder_ui::RecAction;
 #[cfg(test)]
 pub(crate) use worker::{Author, NOT_READING, OTHER_WINDOW, saved_history};
 
+#[cfg(test)]
+pub(crate) use intro::{BACK_LABEL as INTRO_BACK, CARDS as INTRO_CARDS, DONE_LABEL as INTRO_DONE, NEXT_LABEL as INTRO_NEXT, SKIP_LABEL as INTRO_SKIP};
+#[cfg(test)]
+pub(crate) use panel::TURN_OFF_LABEL;
+#[cfg(test)]
+pub(crate) use report_ui::{
+    COPIED, COPY_LABEL, IDEA_LABEL, ISSUE_LABEL, ISSUE_NOTE, Open, PREVIEW_LABEL, REPORTS_FOLDER, SAVE_LABEL as REPORT_SAVE, SHOT_LABEL, SHOW_FILE_LABEL,
+    TEXT_LABEL, VERSION_LABEL,
+};
 #[cfg(test)]
 pub(crate) use settings::{DEVELOPER_LABEL, MENU_OPEN, MENU_TOGGLE, SHOW_LABEL};
 #[cfg(test)]

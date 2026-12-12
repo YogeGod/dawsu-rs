@@ -9,12 +9,14 @@ use super::floral;
 use super::ideas_io::IdeaNews;
 use super::ideas_ui::{self, IdeasView};
 use super::ideas_zoom;
+use super::intro::Intro;
 use super::layout::Layout;
 use super::mascot;
 use super::picker;
 use super::quips::{self, Event};
 use super::recorder::{Recorder, Stage};
 use super::recorder_ui::{self, RecAction};
+use super::report_ui::ReportView;
 use super::tools::Tools;
 use super::worker::{Author, ChatLine, FromWorker, HISTORY_KEEP, ToWorker, WorkerHandle};
 use crate::theme;
@@ -22,6 +24,10 @@ use dawsu_test_helper::checklist::Mark;
 use dawsu_test_helper::protocol::Element;
 use eframe::egui::{self, Align2, Order, Pos2, RichText, vec2};
 use std::collections::VecDeque;
+
+mod public;
+#[cfg(test)]
+pub(crate) use public::TURN_OFF_LABEL;
 
 pub(crate) const MASCOT_LABEL: &str = "Test helper";
 pub(crate) const MESSAGE_LABEL: &str = "Message to Claude";
@@ -48,6 +54,8 @@ pub(crate) const PAGE_MAX: f32 = 440.0;
 /// The panel's height without its page, before the first frame measured it (measured: about
 /// 234 points with no warning line). A close guess keeps the panel still on its first frames.
 const CHROME_GUESS: f32 = 234.0;
+/// The public panel's height without its page (header and footer).
+const PUBLIC_CHROME: f32 = 90.0;
 /// The thinking dots stop this long after a message with no reply (Claude may not be reading).
 pub(crate) const THINK_SECS: f64 = 60.0;
 const MARGIN: f32 = 12.0;
@@ -137,6 +145,17 @@ pub(crate) struct Panel {
     sent_at: Option<f64>,
     /// The panel's height without its page, as last drawn.
     chrome: Option<f32>,
+    /// The developer tools are on (`Preferences.helper.developer`): chat, checklist, ideas, recordings.
+    pub(crate) developer: bool,
+    /// The intro cards were shown (`Preferences.helper.intro_seen`).
+    pub(crate) intro_seen: bool,
+    pub(crate) intro: Intro,
+    /// The intro just ended: `publish_state` saves `intro_seen`.
+    pub(crate) intro_done: bool,
+    /// "Turn off the helper" was clicked: `publish_state` turns it off in the preferences.
+    pub(crate) turn_off: bool,
+    /// "Report a bug" and "Share an idea" (public beta).
+    pub(crate) report: ReportView,
 }
 
 impl Panel {
@@ -224,7 +243,8 @@ impl Panel {
 
     pub(crate) fn start_line(&mut self, event: Event, now: f64) {
         self.quips.stir(now.to_bits());
-        let set = if self.beta_lines { quips::LineSet::Public } else { quips::LineSet::Test };
+        // Testers without the developer tools hear the public lines.
+        let set = if self.beta_lines || !self.developer { quips::LineSet::Public } else { quips::LineSet::Test };
         self.bubble = Some(Bubble::new(event, self.quips.pick(set, event), now));
     }
 
@@ -336,7 +356,9 @@ impl Panel {
             }
         });
         let mut action = None;
-        if self.open {
+        if self.open && !self.developer {
+            self.show_public(ctx, mascot_rect, &palette);
+        } else if self.open {
             action = self.show_panel(ctx, worker, tools, rec, mascot_rect, &palette);
         } else {
             self.more_open = false;
