@@ -192,54 +192,122 @@ pub fn tail(text: &str, lines: usize) -> String {
     all[all.len().saturating_sub(lines)..].join("\n")
 }
 
-/// Takes the Windows user name out of text: in `Users\<name>` paths (any slash, any case), and as
-/// a whole word when it has 3 or more letters (a shorter one would hit ordinary words).
+/// Takes the user name out of text. Three nets:
+/// 1. `USERNAME` and the last folder of `USERPROFILE` (they can differ), in `Users\<name>` paths
+///    and as a whole word when it has 3 or more letters (a shorter one would hit ordinary words).
+/// 2. Any folder name right after `Users\`, `Documents and Settings\` or `home/` (any slash, any
+///    case), as the report relay does: another account's path, or a renamed profile folder.
 #[derive(Clone, Debug)]
 pub struct Redactor {
-    name: Vec<char>,
+    names: Vec<Vec<char>>,
 }
+
+/// The folders whose next folder is a user name.
+const HOME_FOLDERS: [&str; 3] = ["users", "documents and settings", "home"];
 
 impl Redactor {
     pub fn new(name: &str) -> Redactor {
-        Redactor { name: name.trim().chars().collect() }
+        Redactor::with_names(&[name])
     }
 
-    /// The user running the app (`USERNAME`), or a redactor that changes nothing.
+    /// One redactor for several names (empty and repeated ones are dropped; longest first).
+    pub fn with_names(names: &[&str]) -> Redactor {
+        let mut out: Vec<Vec<char>> = Vec::new();
+        for name in names {
+            let name: Vec<char> = name.trim().chars().collect();
+            if !name.is_empty() && !out.iter().any(|n| same(n, &name) && n.len() == name.len()) {
+                out.push(name);
+            }
+        }
+        out.sort_by_key(|n| std::cmp::Reverse(n.len()));
+        Redactor { names: out }
+    }
+
+    /// The user running the app: `USERNAME` and the last folder of `USERPROFILE`.
     pub fn from_env() -> Redactor {
-        Redactor::new(&std::env::var("USERNAME").unwrap_or_default())
+        let user = std::env::var("USERNAME").unwrap_or_default();
+        let profile = std::env::var("USERPROFILE").unwrap_or_default();
+        Redactor::with_names(&[&user, last_folder(&profile)])
     }
 
     pub fn apply(&self, text: &str) -> String {
-        if self.name.is_empty() {
-            return text.to_owned();
+        let mut out = text.to_owned();
+        for name in &self.names {
+            out = replace_name(&out, name);
         }
-        let hay: Vec<char> = text.chars().collect();
-        let n = self.name.len();
-        let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        while i < hay.len() {
-            if i + n <= hay.len() && same(&hay[i..i + n], &self.name) && self.cut_here(&hay, i) {
-                out.push_str(USER_MARK);
-                i += n;
-            } else {
-                out.push(hay[i]);
-                i += 1;
+        strip_home_folders(&out)
+    }
+}
+
+/// The last folder of a path (`C:\Users\Bob Smith` gives `Bob Smith`).
+fn last_folder(path: &str) -> &str {
+    path.trim_end_matches(['\\', '/']).rsplit(['\\', '/']).next().unwrap_or("")
+}
+
+fn replace_name(text: &str, name: &[char]) -> String {
+    let hay: Vec<char> = text.chars().collect();
+    let n = name.len();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < hay.len() {
+        if i + n <= hay.len() && same(&hay[i..i + n], name) && cut_here(&hay, i, n) {
+            out.push_str(USER_MARK);
+            i += n;
+        } else {
+            out.push(hay[i]);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Whether the name found at `at` is a whole word (and, for a short name, a `Users\` folder).
+fn cut_here(hay: &[char], at: usize, len: usize) -> bool {
+    let end = at + len;
+    let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
+    if word(at.checked_sub(1).and_then(|p| hay.get(p))) || word(hay.get(end)) {
+        return false;
+    }
+    let users: Vec<char> = "users".chars().collect();
+    let in_users = at >= 6 && matches!(hay[at - 1], '\\' | '/') && same(&hay[at - 6..at - 1], &users);
+    in_users || len >= 3
+}
+
+/// Replaces the folder after `\Users\`, `\Documents and Settings\` and `/home/` with `<user>`.
+fn strip_home_folders(text: &str) -> String {
+    let hay: Vec<char> = text.chars().collect();
+    let sep = |c: char| c == '\\' || c == '/';
+    let ends_name = |c: char| sep(c) || c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>' | '`' | '|');
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < hay.len() {
+        out.push(hay[i]);
+        i += 1;
+        if !sep(hay[i - 1]) {
+            continue;
+        }
+        for folder in HOME_FOLDERS {
+            let folder: Vec<char> = folder.chars().collect();
+            let after = i + folder.len();
+            if after < hay.len() && same(&hay[i..after], &folder) && sep(hay[after]) {
+                let mut j = after;
+                while j < hay.len() && sep(hay[j]) {
+                    j += 1;
+                }
+                let mut k = j;
+                while k < hay.len() && !ends_name(hay[k]) {
+                    k += 1;
+                }
+                if k > j {
+                    out.extend(&hay[i..j]);
+                    out.push_str(USER_MARK);
+                    i = k;
+                }
+                break;
             }
         }
-        out
     }
-
-    /// Whether the name found at `at` is a whole word (and, for a short name, a `Users\` folder).
-    fn cut_here(&self, hay: &[char], at: usize) -> bool {
-        let end = at + self.name.len();
-        let word = |c: Option<&char>| c.is_some_and(|c| c.is_alphanumeric() || *c == '_');
-        if word(at.checked_sub(1).and_then(|p| hay.get(p))) || word(hay.get(end)) {
-            return false;
-        }
-        let users: Vec<char> = "users".chars().collect();
-        let in_users = at >= 6 && matches!(hay[at - 1], '\\' | '/') && same(&hay[at - 6..at - 1], &users);
-        in_users || self.name.len() >= 3
-    }
+    out
 }
 
 fn same(a: &[char], b: &[char]) -> bool {

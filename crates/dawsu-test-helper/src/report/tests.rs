@@ -46,7 +46,28 @@ fn a_short_name_goes_only_from_user_folders_and_other_letters_work() {
     assert_eq!(r.apply(r"C:\Users\AL\x and al too"), r"C:\Users\<user>\x and al too");
     let r = Redactor::new("Bjørn");
     assert_eq!(r.apply(r"C:\Users\BJØRN\x"), r"C:\Users\<user>\x");
-    assert_eq!(Redactor::new("").apply(r"C:\Users\x"), r"C:\Users\x", "no name, no change");
+    assert_eq!(Redactor::new("").apply(r"C:\Users\x"), r"C:\Users\<user>", "no name: the folder after Users still goes");
+    assert_eq!(Redactor::new("").apply("no paths here"), "no paths here");
+}
+
+#[test]
+fn any_folder_after_users_goes_as_in_the_relay() {
+    let r = Redactor::new("Yoge");
+    assert_eq!(r.apply(r"D:\Users\Alice\x and c:/users/bob/y"), r"D:\Users\<user>\x and c:/users/<user>/y");
+    assert_eq!(r.apply(r"C:\Documents and Settings\Carol\z"), r"C:\Documents and Settings\<user>\z");
+    assert_eq!(r.apply("/home/dave/x and /Users/erin/y"), "/home/<user>/x and /Users/<user>/y");
+    assert_eq!(r.apply(r"C:\\Users\\frank\\x"), r"C:\\Users\\<user>\\x", "escaped slashes too");
+    assert_eq!(r.apply(r"see C:\Users\"), r"see C:\Users\", "no folder, nothing to take");
+    assert_eq!(r.apply("my users/ folder and /homework/x"), "my users/ folder and /homework/x", "only a whole folder name after a slash");
+}
+
+#[test]
+fn the_profile_folder_name_goes_too_when_it_differs_from_the_user_name() {
+    // USERNAME "yoge", but the profile folder was made as "Yoge Gaming" (a space).
+    let r = Redactor::with_names(&["yoge", "Yoge Gaming"]);
+    assert_eq!(r.apply(r"C:\Users\Yoge Gaming\Songs and Yoge Gaming said hi"), r"C:\Users\<user>\Songs and <user> said hi");
+    assert_eq!(last_folder(r"C:\Users\Yoge Gaming\"), "Yoge Gaming");
+    assert_eq!(last_folder("/home/x"), "x");
 }
 
 #[test]
