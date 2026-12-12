@@ -126,3 +126,39 @@ fn query_cache_reuses_sorted_rows_across_repeated_frames_and_invalidates_on_chan
     assert_eq!(browser.cache_rebuilds(), rebuilds_after_scan + 1);
     assert_eq!(browser.cached_row_count(), 1);
 }
+
+#[test]
+fn facets_and_query_run_on_workers_and_the_list_keeps_its_rows_meanwhile() {
+    let scratch = dawsu_test_support::Scratch::new("browser-query-workers");
+    let lib = scratch.path("library");
+    std::fs::create_dir_all(&lib).unwrap();
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+    for name in ["kick.wav", "snare_tight.wav", "clap.wav"] {
+        std::fs::write(lib.join(name), wav).unwrap();
+    }
+    let mut app = Application::with_data_root(scratch.path("data"));
+    app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
+    let mut browser = Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() };
+    browser.jobs.no_wait = true;
+    let ctx = egui::Context::default();
+    let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0))), ..Default::default() };
+    let mut frame = |browser: &mut Browser| {
+        ctx.run_ui(input(), |ui| show(ui, &mut app, None, browser)).textures_delta.clear();
+    };
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while browser.cached_row_count() != 3 {
+        frame(&mut browser);
+        assert!(std::time::Instant::now() < deadline, "the scan and the worker jobs never filled the list");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    browser.query.search = "*snare*".into();
+    while browser.cached_row_count() != 1 {
+        frame(&mut browser);
+        assert_eq!(browser.cached_row_count() % 2, 1, "while the worker runs the list keeps its last rows (3), then shows the new ones (1)");
+        assert!(std::time::Instant::now() < deadline, "the query worker never answered");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!browser.jobs.busy());
+}

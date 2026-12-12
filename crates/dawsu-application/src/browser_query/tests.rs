@@ -139,3 +139,50 @@ fn the_result_names_each_row_by_the_role_the_filter_used() {
     assert_eq!(r.roles.get(&0), Some(&Role::Snare), "the row shows the role it was filtered by");
     assert_eq!(r.roles.get(&1), Some(&Role::Kick), "a filtered-out row keeps its role too");
 }
+
+/// Review M4: the browser builds the facets and folder tree after a rescan, and the query after
+/// every filter or search change, on worker threads. At the 8,000-file cap each still answers
+/// within a quarter second, so the list follows typing without a visible wait. Measured in release
+/// on 2026-12-13 with other builds running: facets 6-17 ms, tree 1-14 ms, query 3-12 ms.
+#[test]
+fn facets_tree_and_query_each_answer_quickly_at_the_file_cap() {
+    let budget_ms = 250;
+    let slot_names = ["drum-hitnormal", "soft-hitclap", "normal-hitwhistle", "drum-hitfinish", "soft-sliderslide", "normal-hitnormal2"];
+    let shapes: [(&str, Box<dyn Fn(usize) -> String>); 3] = [
+        ("nested packs", Box::new(|i| format!("Pack{}/kit{}/snare_{i:04}.wav", i % 40, i % 9))),
+        ("one flat folder", Box::new(|i| format!("All/hit_{i:04}.wav"))),
+        ("osu!-named kits", Box::new(move |i| format!("Kits/kit{}/{}{}.wav", i / 6, slot_names[i % 6], i / 600))),
+    ];
+    for (shape, path) in &shapes {
+        let lib: Vec<MediaSampleEntry> = (0..8_000).map(|i| entry(&path(i), 100.0 + (i % 300) as f64)).collect();
+        let analysis = SampleFingerprintIndex::from_entries(
+            lib.iter()
+                .map(|e| dawsu_sample_analysis::sample_fingerprint::SampleFingerprint {
+                    rel_path: e.rel_path.clone(),
+                    size: 1,
+                    mtime_ms: 0,
+                    tag: "Snare".into(),
+                    duration_ms: e.duration_ms,
+                    vector: [0.0; dawsu_sample_analysis::sample_fingerprint::FINGERPRINT_DIM],
+                })
+                .collect(),
+        );
+        let tags: HashMap<String, FileTags> =
+            lib.iter().step_by(40).map(|e| (e.rel_path.clone(), FileTags { favorite: true, tags: ["Punchy".to_string()].into() })).collect();
+
+        let t = std::time::Instant::now();
+        let facets = build_facets(&lib, "Hitsounds");
+        let facets_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let t = std::time::Instant::now();
+        let tree = crate::media_pool_wave::folder_tree(&lib);
+        let tree_ms = t.elapsed().as_secs_f64() * 1000.0;
+        let filters = BrowserFilters { roles: [Role::Snare].into(), user_tags: ["Punchy".to_string()].into(), ..Default::default() };
+        let t = std::time::Instant::now();
+        let r = query_browser(&lib, &facets, &MediaQuery { search: "hit".into(), ..MediaQuery::default() }, &filters, &tags, Some(&analysis), 0);
+        let query_ms = t.elapsed().as_secs_f64() * 1000.0;
+        println!("{shape}: facets {facets_ms:.2} ms, tree {tree_ms:.2} ms, query {query_ms:.2} ms ({} rows, {} folders)", r.rows.len(), tree.children.len());
+        for (what, ms) in [("facets", facets_ms), ("tree", tree_ms), ("query", query_ms)] {
+            assert!(ms < f64::from(budget_ms), "{shape}: {what} took {ms:.2} ms (budget {budget_ms} ms)");
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! The browser's shared data for both views (docked tab and pop-out window): the place's scan,
 //! the entries with their facets and folder tree, the query result, favorites and tags. Each piece
-//! is cached and rebuilt only when what it depends on changes.
+//! is cached and rebuilt only when what it depends on changes. The facets, folder tree and query
+//! are rebuilt on worker threads (review M4): the list keeps the last result until the new one is in.
 
 use super::Browser;
 use dawsu_application::browser_query::{BrowserFilters, BrowserResult, FileTags, query_browser};
@@ -14,12 +15,13 @@ use dawsu_application::sample_tags::SampleTagStore;
 use dawsu_application::{Application, view::SceneSnapshot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+#[derive(Clone)]
 pub(crate) enum CachedEntries {
     Index(Arc<MediaPoolIndex>),
-    Owned(Vec<MediaSampleEntry>),
+    Owned(Arc<Vec<MediaSampleEntry>>),
 }
 
 impl CachedEntries {
@@ -31,7 +33,7 @@ impl CachedEntries {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct SourceKey {
     location: MediaLocation,
     active_root: Option<PathBuf>,
@@ -49,7 +51,7 @@ pub(crate) struct SourceCache {
     pub(crate) truncated: bool,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 struct QueryKey {
     source_gen: u64,
     fp_ptr: usize,
@@ -64,6 +66,72 @@ pub(crate) struct QueryCache {
     _fp_hold: Option<Arc<SampleFingerprintIndex>>,
     pub(crate) result: BrowserResult,
     pub(crate) tags: Arc<HashMap<String, FileTags>>,
+}
+
+/// A rescan's facets and folder tree, being built on a worker.
+pub(crate) struct SourceJob {
+    key: SourceKey,
+    entries: CachedEntries,
+    lane_rows: HashMap<String, usize>,
+    truncated: bool,
+    rx: mpsc::Receiver<(FacetIndex, FolderNode)>,
+}
+
+/// A query being run on a worker.
+pub(crate) struct QueryJob {
+    key: QueryKey,
+    fp: Option<Arc<SampleFingerprintIndex>>,
+    tags: Arc<HashMap<String, FileTags>>,
+    rx: mpsc::Receiver<BrowserResult>,
+}
+
+/// The browser's worker jobs: at most one of each; a newer request replaces an older one.
+#[derive(Default)]
+pub(crate) struct Jobs {
+    source: Option<SourceJob>,
+    query: Option<QueryJob>,
+    /// Headless tests wait for each job so their frames stay step-for-step; this one lets a test
+    /// see the real, non-blocking behaviour.
+    #[cfg(test)]
+    pub(crate) no_wait: bool,
+}
+
+impl Jobs {
+    /// Forgets the running jobs (another place): their answers are never used.
+    pub(crate) fn drop_all(&mut self) {
+        self.source = None;
+        self.query = None;
+    }
+
+    pub(crate) fn busy(&self) -> bool {
+        self.source.is_some() || self.query.is_some()
+    }
+
+    fn wait(&self) -> bool {
+        #[cfg(test)]
+        return !self.no_wait;
+        #[cfg(not(test))]
+        false
+    }
+}
+
+fn spawn_job<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Send + 'static) -> mpsc::Receiver<T> {
+    let (tx, rx) = mpsc::channel();
+    // A thread that cannot start drops `tx`; `answer` then reports it and the caller works inline.
+    let _ = std::thread::Builder::new().name(name.into()).spawn(move || {
+        let _ = tx.send(work());
+    });
+    rx
+}
+
+/// A job's answer: `None` while it runs, `Some(None)` when the worker stopped without one.
+fn answer<T>(rx: &mpsc::Receiver<T>, wait: bool) -> Option<Option<T>> {
+    let got = if wait { rx.recv().map_err(|_| mpsc::TryRecvError::Disconnected) } else { rx.try_recv() };
+    match got {
+        Ok(v) => Some(Some(v)),
+        Err(mpsc::TryRecvError::Empty) => None,
+        Err(mpsc::TryRecvError::Disconnected) => Some(None),
+    }
 }
 
 /// The services the browser keeps (created on first use under the app's data folder, so headless
@@ -178,12 +246,14 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         index_ptr: snap_index.as_ref().map_or(0, |arc| Arc::as_ptr(arc) as usize),
         mapset_token: matches!(state.location, MediaLocation::Mapset).then(|| app.view_state_token().without_transport()),
     };
-    if state.source.as_ref().is_none_or(|c| c.key != source_key) {
+    let wait = state.jobs.wait();
+    let source_wanted = state.source.as_ref().is_none_or(|c| c.key != source_key);
+    if source_wanted && state.jobs.source.as_ref().is_none_or(|j| j.key != source_key) {
         let truncated = snap_index.as_ref().is_some_and(|i| i.truncated());
         let (entries, lane_rows) = match (&state.location, snap_index) {
             (MediaLocation::Mapset, idx) => {
                 let (merged, lanes) = build_location_entries(app, scene, &state.location, idx.as_deref().map_or(&[], MediaPoolIndex::entries));
-                (CachedEntries::Owned(merged), lanes)
+                (CachedEntries::Owned(Arc::new(merged)), lanes)
             }
             (_, Some(idx)) => {
                 if let Some(root) = &place.root {
@@ -191,18 +261,27 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
                 }
                 (CachedEntries::Index(idx), HashMap::new())
             }
-            (_, None) => (CachedEntries::Owned(Vec::new()), HashMap::new()),
+            (_, None) => (CachedEntries::Owned(Arc::default()), HashMap::new()),
         };
+        let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("").to_string();
+        let work = entries.clone();
+        let rx = spawn_job("dawsu-browser-facets", move || (build_facets(work.as_slice(), &root_name), folder_tree(work.as_slice())));
+        state.jobs.source = Some(SourceJob { key: source_key, entries, lane_rows, truncated, rx });
+    }
+    if let Some(job) = &state.jobs.source
+        && let Some(built) = answer(&job.rx, wait)
+    {
+        let job = state.jobs.source.take().expect("checked above");
         let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("");
-        let facets = Arc::new(build_facets(entries.as_slice(), root_name));
-        let tree = Arc::new(folder_tree(entries.as_slice()));
+        let (facets, tree) = built.unwrap_or_else(|| (build_facets(job.entries.as_slice(), root_name), folder_tree(job.entries.as_slice())));
         // A folder that is gone after a rescan sends the view back to the place's root.
         if let Some(folder) = state.query.folder.as_deref()
             && tree.find(folder).is_none()
         {
             state.query.folder = None;
         }
-        state.source = Some(SourceCache { key: source_key, entries, lane_rows, facets, tree, truncated });
+        let (facets, tree) = (Arc::new(facets), Arc::new(tree));
+        state.source = Some(SourceCache { key: job.key, entries: job.entries, lane_rows: job.lane_rows, facets, tree, truncated: job.truncated });
         state.source_gen = state.source_gen.wrapping_add(1);
         #[cfg(test)]
         {
@@ -219,15 +298,32 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         tags_rev: tags.revision(),
         date_bucket: if state.query.date == DateFilter::Any { 0 } else { (now_ms / 60_000) as i64 },
     };
-    if state.query_cache.as_ref().is_none_or(|c| c.key != query_key) {
-        let source = state.source.as_ref().expect("built above");
+    if let Some(source) = state.source.as_ref()
+        && state.query_cache.as_ref().is_none_or(|c| c.key != query_key)
+        && state.jobs.query.as_ref().is_none_or(|j| j.key != query_key)
+    {
         let tag_map = Arc::new(tags.files_for_root(&place.root_key));
-        let result = query_browser(source.entries.as_slice(), &source.facets, &state.query, &state.filters, &tag_map, fp_index.as_deref(), now_ms);
-        state.query_cache = Some(QueryCache { key: query_key, _fp_hold: fp_index, result, tags: tag_map });
+        let (entries, facets, query, filters, job_tags, fp) =
+            (source.entries.clone(), source.facets.clone(), state.query.clone(), state.filters.clone(), tag_map.clone(), fp_index.clone());
+        let rx = spawn_job("dawsu-browser-query", move || query_browser(entries.as_slice(), &facets, &query, &filters, &job_tags, fp.as_deref(), now_ms));
+        state.jobs.query = Some(QueryJob { key: query_key, fp: fp_index, tags: tag_map, rx });
+    }
+    if let Some(job) = &state.jobs.query
+        && let Some(result) = answer(&job.rx, wait)
+    {
+        let job = state.jobs.query.take().expect("checked above");
+        let result = result.unwrap_or_else(|| {
+            let source = state.source.as_ref().expect("a query job needs a source");
+            query_browser(source.entries.as_slice(), &source.facets, &state.query, &state.filters, &job.tags, job.fp.as_deref(), now_ms)
+        });
+        state.query_cache = Some(QueryCache { key: job.key, _fp_hold: job.fp, result, tags: job.tags });
         #[cfg(test)]
         {
             state.cache_rebuilds = state.cache_rebuilds.saturating_add(1);
         }
+    }
+    if state.jobs.busy() {
+        ctx.request_repaint_after(Duration::from_millis(4));
     }
     place
 }

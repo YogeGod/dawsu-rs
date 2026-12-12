@@ -195,6 +195,8 @@ pub struct Browser {
     pub(crate) docked_filter: facets_ui::DockedFilter,
     /// Imports waiting for "Start at hit" to stage their samples on a worker, in order.
     pub(crate) pending_imports: Vec<imports::PendingImport>,
+    /// Facets, folder tree and query being rebuilt on workers.
+    pub(crate) jobs: state::Jobs,
 }
 
 impl Browser {
@@ -208,6 +210,7 @@ impl Browser {
         self.filters.packs.clear();
         self.source = None;
         self.query_cache = None;
+        self.jobs.drop_all();
         self.docked = ListView::default();
         self.wide = ListView::default();
         self.tree_expanded.clear();

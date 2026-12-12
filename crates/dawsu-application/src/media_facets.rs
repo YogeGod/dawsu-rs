@@ -197,7 +197,7 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
         if files.len() < PACK_MIN_FILES {
             continue;
         }
-        let names: Vec<String> = files.iter().map(|f| stem(&f.rsplit('/').next().unwrap_or(f).to_lowercase()).to_string()).collect();
+        let names: std::collections::HashSet<String> = files.iter().map(|f| stem(&f.rsplit('/').next().unwrap_or(f).to_lowercase()).to_string()).collect();
         let leaf = if folder.is_empty() { root_name } else { folder.rsplit('/').next().unwrap_or(folder) };
         let path_words = words(&format!("{root_name}/{folder}"));
         let mut scored: Vec<(usize, (bool, f64))> = Vec::new();
@@ -205,7 +205,7 @@ pub fn build_facets_with(entries: &[MediaSampleEntry], root_name: &str, presets:
             if m.by_name.is_empty() {
                 continue;
             }
-            let found = m.by_name.keys().filter(|k| names.iter().any(|n| n == *k)).count();
+            let found = m.by_name.keys().filter(|k| names.contains(*k)).count();
             let share = found as f64 / m.by_name.len() as f64;
             if share < PACK_MATCH_SHARE {
                 continue;
