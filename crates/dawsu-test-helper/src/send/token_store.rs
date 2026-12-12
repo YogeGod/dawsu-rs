@@ -3,11 +3,18 @@
 
 use std::sync::Mutex;
 
-/// The stored sign-in: the GitHub name and the token.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The stored sign-in: the GitHub name and the token. Its `Debug` hides the token, so a log line
+/// or a panic message never shows it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct SignIn {
     pub login: String,
     pub token: String,
+}
+
+impl std::fmt::Debug for SignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SignIn").field("login", &self.login).field("token", &"<hidden>").finish()
+    }
 }
 
 pub trait TokenStore: Send + Sync {
@@ -160,6 +167,14 @@ impl TokenStore for CredentialStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn debug_never_shows_the_token() {
+        let sign_in = SignIn { login: "tester".into(), token: "ghu_secret123".into() };
+        let shown = format!("{sign_in:?} {:?}", Some(&sign_in));
+        assert!(!shown.contains("ghu_secret123"), "{shown}");
+        assert!(shown.contains("tester"), "the name still helps when debugging: {shown}");
+    }
 
     #[test]
     fn memory_store_keeps_and_forgets_the_sign_in() {
