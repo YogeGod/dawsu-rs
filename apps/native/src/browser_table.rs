@@ -185,7 +185,8 @@ pub fn show(
             scroll.show_rows(ui, row_h, rows.len(), |ui, row_range| {
                 for idx in row_range {
                     let row = &rows[idx];
-                    let entry = &entries[row.entry_index];
+                    // Rows always come with their entries; a stale row is skipped, never a panic.
+                    let Some(entry) = entries.get(row.entry_index) else { continue };
                     let selected = state.selected_keys.iter().any(|k| k == &entry.rel_path) || state.selected_key == Some(entry.rel_path.as_str());
                     let want_focus = state.focus_next.as_deref() == Some(entry.rel_path.as_str());
                     let (resp, star_clicked) = sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected);
@@ -249,8 +250,10 @@ pub fn show(
                 event = Some(TableEvent::TogglePlay);
             } else if f_hit {
                 event = Some(TableEvent::ToggleFavorite(at));
-            } else if let Some(next) = next {
-                let next_key = entries[rows[next].entry_index].rel_path.as_str();
+            } else if let Some(next) = next
+                && let Some(next_entry) = entries.get(rows[next].entry_index)
+            {
+                let next_key = next_entry.rel_path.as_str();
                 ui.memory_mut(|m| m.request_focus(row_id(table_id, next_key)));
                 *state.focus_next = Some(next_key.to_string());
                 *state.scroll_to_row = Some(next);

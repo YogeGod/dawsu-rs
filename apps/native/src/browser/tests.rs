@@ -162,3 +162,45 @@ fn facets_and_query_run_on_workers_and_the_list_keeps_its_rows_meanwhile() {
     }
     assert!(!browser.jobs.busy());
 }
+
+#[test]
+fn a_smaller_rescan_lands_with_its_own_rows_and_never_shows_stale_ones() {
+    let scratch = dawsu_test_support::Scratch::new("browser-smaller-rescan");
+    let lib = scratch.path("library");
+    std::fs::create_dir_all(&lib).unwrap();
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+    for name in ["kick.wav", "snare_tight.wav", "zz_clap.wav"] {
+        std::fs::write(lib.join(name), wav).unwrap();
+    }
+    let mut app = Application::with_data_root(scratch.path("data"));
+    app.update_preferences(|p| p.hitsound_library = Some(lib.clone()));
+    let mut browser = Browser { location: MediaLocation::HitsoundLibrary, ..Default::default() };
+    browser.jobs.no_wait = true;
+    let ctx = egui::Context::default();
+    let input = || egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 500.0))), ..Default::default() };
+    // Every drawn frame: each shown row points at an entry of the shown source.
+    let frame = |app: &mut Application, browser: &mut Browser| {
+        ctx.run_ui(input(), |ui| show(ui, app, None, browser)).textures_delta.clear();
+        if let (Some(source), Some(cache)) = (browser.source.as_ref(), browser.query_cache.as_ref()) {
+            let n = source.entries.as_slice().len();
+            assert!(cache.result.rows.iter().all(|r| r.entry_index < n), "a row points past the {n} shown entries");
+        }
+    };
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while browser.cached_row_count() != 3 {
+        frame(&mut app, &mut browser);
+        assert!(std::time::Instant::now() < deadline, "the list never filled");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Sort so the last row is the last entry: the stale-row bug would point past the new end.
+    std::fs::remove_file(lib.join("snare_tight.wav")).unwrap();
+    std::fs::remove_file(lib.join("zz_clap.wav")).unwrap();
+    let root = dawsu_application::media_pool::resolve_location_root(&app, &browser.location).unwrap();
+    browser.services.pool.as_ref().unwrap().refresh(root);
+    while browser.cached_row_count() != 1 {
+        frame(&mut app, &mut browser);
+        assert!(std::time::Instant::now() < deadline, "the rescan never landed");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
