@@ -13,6 +13,8 @@ pub struct Closing {
     pub(crate) allowed: bool,
     /// User chose "Save" in the quit prompt; finish closing once the async save succeeds.
     pub(crate) pending_close_after_save: bool,
+    /// Where the question was drawn last frame (layout checks).
+    pub(crate) dialog_rect: Option<egui::Rect>,
 }
 
 /// Tauri's close: save the session, stop the background jobs, close the document, keep the
@@ -68,7 +70,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     let mut answer = None;
     let spec = crate::chrome::ModalSpec::new("closing", "Quit with unsaved changes?", 460.);
     let mut open = true;
-    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+    state.dialog_rect = Some(crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
             ui.label(if beatmap {
                 "Save or discard the current difficulty before quitting."
@@ -77,19 +79,20 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
             });
         });
         m.footer(|ui| {
-            ui.horizontal_wrapped(|ui| {
-                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
-                    answer = Some("cancel");
+            // Right to left, as the other dialogs: Cancel | Quit without saving | Save.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if beatmap && crate::chrome::primary_button(ui, "Save", true).clicked() {
+                    answer = Some("save");
                 }
                 if crate::chrome::danger_button(ui, "Quit without saving", false, true).clicked() {
                     answer = Some("discard");
                 }
-                if beatmap && crate::chrome::primary_button(ui, "Save", true).clicked() {
-                    answer = Some("save");
+                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                    answer = Some("cancel");
                 }
             });
         });
-    });
+    }));
     if !open {
         answer = Some("cancel");
     }

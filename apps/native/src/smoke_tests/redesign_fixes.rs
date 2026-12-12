@@ -1,0 +1,99 @@
+//! The owner's hand-test findings on the app redesign (2026-12-12), driven through real input:
+//! the quit dialog, the slider sounds rows, the slider selection outline, the ruler corner and the
+//! Focus | Studio switch in the top bar.
+
+use super::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
+use crate::Native;
+use dawsu_test_support::Scratch;
+use eframe::egui;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use std::time::Duration;
+
+/// A copied map with one unsaved edit, and the window's close button pressed: the quit dialog shows.
+fn quit_dialog(scratch: &Scratch) -> Harness<'static, Native> {
+    let (source, _) = copy_synthetic_multi_diff(scratch);
+    let mut h = build_harness(scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    let lanes = h.state().scene.as_ref().unwrap().lanes.len();
+    assert!((0..lanes).any(|row| h.state_mut().app.toggle_step_hit(row, 750.0)));
+    h.run_steps(2);
+    assert!(h.state().app.is_dirty());
+    h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    h.run_steps(3);
+    assert!(h.state().closing.asking, "a close with unsaved changes asks first");
+    h
+}
+
+fn sent_close(h: &Harness<'_, Native>) -> bool {
+    h.output().viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::Close))
+}
+
+/// The footer was a band cut short after Save with the buttons hanging off the dialog's bottom
+/// edge: every button sits inside the dialog, in one row, the last one at the dialog's inset.
+#[test]
+fn quit_dialog_buttons_sit_inside_the_dialog_in_one_row() {
+    let scratch = Scratch::new("redesign-quit-layout");
+    let h = quit_dialog(&scratch);
+    let dialog = h.state().closing.dialog_rect.expect("the dialog was drawn");
+    let rects: Vec<egui::Rect> = ["Cancel", "Quit without saving", "Save"].iter().map(|l| h.get_by_label(l).rect()).collect();
+    for (label, r) in ["Cancel", "Quit without saving", "Save"].iter().zip(&rects) {
+        assert!(dialog.shrink(4.0).contains_rect(*r), "{label} {r:?} must sit inside the dialog {dialog:?}");
+        assert!(dialog.bottom() - r.bottom() >= 10.0, "{label} {r:?} needs room under it in the footer of {dialog:?}");
+        assert!((r.center().y - rects[0].center().y).abs() < 0.5, "{label} is in the one footer row");
+    }
+    assert!(rects[0].right() < rects[1].left() && rects[1].right() < rects[2].left(), "Cancel, Quit without saving, Save from left to right");
+    let inset = dialog.right() - rects[2].right();
+    assert!((inset - f32::from(crate::theme::INSET)).abs() <= 2.0, "Save ends at the dialog's inset like the other dialogs, not {inset}");
+}
+
+#[test]
+fn quit_dialog_cancel_escape_close_and_backdrop_keep_the_app_open() {
+    let scratch = Scratch::new("redesign-quit-cancel");
+    let mut h = quit_dialog(&scratch);
+    let ask_again = |h: &mut Harness<'_, Native>| {
+        h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+        h.run_steps(3);
+        assert!(h.state().closing.asking);
+    };
+    h.get_by_label("Cancel").click();
+    h.step();
+    assert!(!h.state().closing.asking && !h.state().closing.allowed && !sent_close(&h), "Cancel closes the dialog and keeps the app");
+    ask_again(&mut h);
+    h.key_press(egui::Key::Escape);
+    h.step();
+    assert!(!h.state().closing.asking && !h.state().closing.allowed && !sent_close(&h), "Esc is Cancel");
+    ask_again(&mut h);
+    h.get_by_label("Close").click();
+    h.step();
+    assert!(!h.state().closing.asking && !h.state().closing.allowed && !sent_close(&h), "the x is Cancel");
+    ask_again(&mut h);
+    let corner = egui::pos2(40.0, 860.0);
+    h.input_mut().events.push(egui::Event::PointerMoved(corner));
+    h.input_mut().events.push(egui::Event::PointerButton { pos: corner, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.input_mut().events.push(egui::Event::PointerButton { pos: corner, button: egui::PointerButton::Primary, pressed: false, modifiers: egui::Modifiers::NONE });
+    h.step();
+    assert!(!h.state().closing.asking && !h.state().closing.allowed && !sent_close(&h), "a click beside the dialog is Cancel");
+    assert!(h.state().app.is_dirty(), "nothing was saved or thrown away");
+}
+
+#[test]
+fn quit_dialog_quit_without_saving_closes_the_window() {
+    let scratch = Scratch::new("redesign-quit-discard");
+    let mut h = quit_dialog(&scratch);
+    h.get_by_label("Quit without saving").click();
+    h.step();
+    assert!(h.state().closing.allowed, "Quit without saving lets the window go");
+    assert!(sent_close(&h), "Quit without saving asks the window to close");
+    assert!(h.state().app.document().is_none(), "the difficulty is closed without saving");
+}
+
+#[test]
+fn quit_dialog_save_saves_then_closes_the_window() {
+    let scratch = Scratch::new("redesign-quit-save");
+    let mut h = quit_dialog(&scratch);
+    h.get_by_label("Save").click();
+    step_until(&mut h, Duration::from_secs(10), |n| n.closing.allowed);
+    assert!(sent_close(&h), "Save asks the window to close once the save is done");
+}

@@ -324,6 +324,7 @@ impl ModalLayout<'_> {
             .inner_margin(egui::Margin::symmetric(crate::theme::INSET, 0))
             .show(self.ui, |ui| {
                 ui.allocate_ui_with_layout(vec2(inner_w, self.header_h), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.set_min_size(vec2(inner_w, self.header_h));
                     let title_budget = (inner_w - if self.show_close { 56.0 } else { 8.0 }).max(80.0);
                     let mut job = egui::text::LayoutJob::simple_singleline(self.title.to_string(), crate::theme::semibold(15.0), p.text);
                     job.wrap = egui::text::TextWrapping::truncate_at_width(title_budget);
@@ -373,6 +374,8 @@ impl ModalLayout<'_> {
             .inner_margin(egui::Margin::symmetric(crate::theme::INSET, 0))
             .show(self.ui, |ui| {
                 ui.allocate_ui_with_layout(vec2(inner_w, 52.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // The band always spans the dialog and is 52 px tall, whatever row `add` lays out.
+                    ui.set_min_size(vec2(inner_w, 52.0));
                     ui.spacing_mut().item_spacing.x = 8.0;
                     add(ui);
                 });
