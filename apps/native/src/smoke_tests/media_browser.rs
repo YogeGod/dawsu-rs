@@ -166,6 +166,7 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     // + Import adds a new lane and becomes visible in Mapset Folder even before Save.
     harness.get_by_label("+ Import").click();
     harness.run_steps(3);
+    wait_imports(&mut harness);
     assert_eq!(harness.state().scene.as_ref().unwrap().lanes.len(), initial_lanes + 1, "+ Import must add a new timeline lane");
 
     harness.state_mut().browser.location = MediaLocation::Mapset;
@@ -256,7 +257,9 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
     let mapset_drag = SampleDrag { path: "unattached_clap.wav".into(), library: false, root: None };
     let drop = drop_action(&mapset_drag, Some((&lane_key, true))).unwrap();
     assert!(matches!(drop, SampleDrop::Mapset { .. }));
-    apply_drop(&mut harness.state_mut().app, &doc_path, drop).expect("unattached mapset drop");
+    let st = harness.state_mut();
+    apply_drop(&mut st.app, &mut st.browser, &doc_path, drop).expect("unattached mapset drop");
+    assert!(harness.state().browser.pending_imports.is_empty(), "the map's own file needs no staging");
 
     // Custom Folder sample assigns cleanly via SampleDrag -> apply_drop.
     let updated_lane_key = {
@@ -264,9 +267,18 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
         let scene = harness.state().scene.as_ref().unwrap();
         scene.lanes[harness.state().app.active_lane()].source_key.clone()
     };
+    let active_sample_key = |harness: &egui_kittest::Harness<'_, crate::Native>| {
+        let scene = harness.state().scene.as_ref().unwrap();
+        scene.lanes[harness.state().app.active_lane()].source_key.clone()
+    };
     let custom_drag = SampleDrag { path: "custom_hat.wav".into(), library: true, root: Some(custom.clone()) };
     let drop = drop_action(&custom_drag, Some((&updated_lane_key, true))).unwrap();
-    apply_drop(&mut harness.state_mut().app, &doc_path, drop).expect("custom folder drop");
+    let st = harness.state_mut();
+    apply_drop(&mut st.app, &mut st.browser, &doc_path, drop).expect("custom folder drop");
+    // "Start at hit" checks the sample on a worker; the lane changes when it is done.
+    step_until(&mut harness, Duration::from_secs(5), |n| n.browser.pending_imports.is_empty());
+    harness.run_steps(2);
+    assert_ne!(active_sample_key(&harness), updated_lane_key, "the custom sample is on the lane");
 
     // FLAC from Custom and Mapset converts to a WAV lane (P2-04 S6, owner decision 2026-12-04).
     // WAV-bodied .flac files decode by content, so the import path runs end to end.
@@ -283,8 +295,11 @@ fn media_tab_sample_drop_validates_mapset_library_custom_and_rejects_flac() {
         harness.run_steps(2);
         let lane_key = active_sample(&harness);
         let drop = drop_action(&drag, Some((&lane_key, true))).unwrap();
-        apply_drop(&mut harness.state_mut().app, &doc_path, drop).unwrap_or_else(|e| panic!("{} drop: {e}", drag.path));
+        let st = harness.state_mut();
+        apply_drop(&mut st.app, &mut st.browser, &doc_path, drop).unwrap_or_else(|e| panic!("{} drop: {e}", drag.path));
+        step_until(&mut harness, Duration::from_secs(5), |n| n.browser.pending_imports.is_empty());
         harness.run_steps(2);
+        assert_ne!(active_sample(&harness), lane_key, "{} is on the lane", drag.path);
         // The conversion itself is covered by the Application test flac_and_mp3_..._become_wav_lanes.
         let after = active_sample(&harness);
         assert!(!format!("{after:?}").contains(".flac"), "{} is no FLAC lane, got {after:?}", drag.path);

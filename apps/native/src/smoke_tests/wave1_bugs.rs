@@ -3,7 +3,7 @@
 //! Each test drives the real `Native::draw_ui` loop with real events, pointers, and AccessKit
 //! queries in an isolated scratch directory.
 
-use super::{CTRL, build_harness, copy_synthetic_multi_diff, open_copied_map, selection_count, total_hits};
+use super::{CTRL, build_harness, copy_synthetic_multi_diff, open_copied_map, selection_count, total_hits, wait_imports};
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -314,6 +314,7 @@ fn wave1_item2_os_audio_drop_and_browser_sample_drag_onto_lanes() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.run_steps(3);
+    wait_imports(&mut harness);
     assert!(harness.state().app.error().is_none(), "Browser drag onto lane header must succeed, got {:?}", harness.state().app.error());
     let active_after_browser = harness.state().app.active_lane();
     assert_ne!(

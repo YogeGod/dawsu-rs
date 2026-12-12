@@ -8,6 +8,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod facets_ui;
+pub(crate) mod imports;
 pub(crate) mod state;
 pub(crate) mod tree_ui;
 pub(crate) mod wave_paint;
@@ -21,6 +22,7 @@ use dawsu_application::media_pool::{AudioCodec, MediaLocation, resolve_importabl
 use dawsu_application::media_pool_query::MediaQuery;
 use dawsu_application::media_pool_wave::MAX_MEDIA_POOL_FILES;
 use dawsu_application::sample_tags::TagsState;
+use dawsu_application::sample_trim::ImportSource;
 use dawsu_application::{Application, view::SceneSnapshot};
 use eframe::egui::{self, RichText};
 use std::cmp::Ordering;
@@ -44,15 +46,15 @@ pub struct SampleDragBatch {
     pub items: Vec<SampleDrag>,
 }
 
-/// Resolves a `SampleDrag` to the file to import: checked against its place, and cut to its attack
-/// when "Start at hit" is on (Library and Custom samples only).
-pub(crate) fn resolve_drag_path(app: &Application, drag: &SampleDrag) -> Result<PathBuf, String> {
+/// Resolves a `SampleDrag` to the file to import: checked against its place, and marked to be cut
+/// to its attack when "Start at hit" is on (Library and Custom samples only). Cheap: no decode.
+pub(crate) fn drag_source(app: &Application, drag: &SampleDrag) -> Result<ImportSource, String> {
     if drag.library {
         let root = drag.root.as_ref().ok_or("Missing sample folder root.")?;
         let loc = dawsu_application::media_pool::resolve_library_or_custom_location(app, root)?;
-        actions::importable(app, &loc, &drag.path)
+        actions::import_source(app, &loc, &drag.path)
     } else {
-        resolve_importable_sample(app, &MediaLocation::Mapset, &drag.path)
+        actions::import_source(app, &MediaLocation::Mapset, &drag.path)
     }
 }
 
@@ -80,8 +82,9 @@ pub fn drop_action(drag: &SampleDrag, lane: Option<(&str, bool)>) -> Option<Samp
 
 /// Applies a validated `SampleDrop` onto a target timeline lane, enforcing allowlisted roots,
 /// canonical containment, and osu! format rules (WAV/OGG/MP3) with pending mapset fallback. A
-/// Library sample is cut to its attack when "Start at hit" is on.
-pub fn apply_drop(app: &mut Application, map: &Path, drop: SampleDrop) -> Result<(), String> {
+/// Library sample is cut to its attack when "Start at hit" is on; that cut runs on a worker and the
+/// lane changes when it is done ([`imports::poll`]).
+pub fn apply_drop(app: &mut Application, browser: &mut Browser, map: &Path, drop: SampleDrop) -> Result<(), String> {
     match drop {
         SampleDrop::Mapset { lane, path } => {
             let canonical = resolve_importable_sample(app, &MediaLocation::Mapset, &path)?;
@@ -89,8 +92,9 @@ pub fn apply_drop(app: &mut Application, map: &Path, drop: SampleDrop) -> Result
         }
         SampleDrop::Library { lane, root, path } => {
             let loc = dawsu_application::media_pool::resolve_library_or_custom_location(app, &root)?;
-            let file = actions::importable(app, &loc, &path)?;
-            dawsu_application::presentation::assign_sample(app, map, &lane, file, false)
+            let source = actions::import_source(app, &loc, &path)?;
+            imports::queue(app, browser, map.to_path_buf(), vec![source], imports::ImportThen::Assign { lane });
+            Ok(())
         }
     }
 }
@@ -189,6 +193,8 @@ pub struct Browser {
     pub(crate) tree_expanded: BTreeSet<String>,
     /// The docked tab's open filter grid.
     pub(crate) docked_filter: facets_ui::DockedFilter,
+    /// Imports waiting for "Start at hit" to stage their samples on a worker, in order.
+    pub(crate) pending_imports: Vec<imports::PendingImport>,
 }
 
 impl Browser {

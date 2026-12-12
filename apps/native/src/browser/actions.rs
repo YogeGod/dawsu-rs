@@ -5,9 +5,10 @@ use super::Browser;
 use crate::browser_preview::PreviewAction;
 use crate::browser_table::TableEvent;
 use dawsu_application::media_pool::{AudioFileMetadata, MediaLocation, MediaSampleEntry, resolve_importable_sample, resolve_media_path};
-use dawsu_application::sample_trim::prepare_import;
+use dawsu_application::sample_trim::ImportSource;
+use super::imports::{self, ImportThen};
 use dawsu_application::{Application, view::SceneSnapshot};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// The rows on show, as `rel_path`s in list order.
 pub(crate) fn visible_keys(state: &Browser) -> Vec<String> {
@@ -90,7 +91,7 @@ pub(crate) fn handle_table_event(
         TableEvent::Assign(idx) => {
             if let Some(entry) = entry_at(state, idx) {
                 select_one(state, entry.rel_path.clone());
-                assign_to_active_lane(app, scene, &state.location, &entry.rel_path);
+                assign_to_active_lane(app, scene, state, &entry.rel_path);
             }
         }
         TableEvent::ToggleFavorite(idx) => {
@@ -131,58 +132,50 @@ pub(crate) fn trigger_preview(app: &mut Application, state: &Browser, root: Opti
     }
 }
 
-/// The file to put in the map for `rel_key`: checked against the place, then cut to its attack
-/// when "Start at hit" is on. A Mapset sample is already the map's own file and stays as it is.
-pub(crate) fn importable(app: &Application, location: &MediaLocation, rel_key: &str) -> Result<PathBuf, String> {
+/// The file to put in the map for `rel_key`: checked against the place, and marked to be cut to its
+/// attack when "Start at hit" is on. A Mapset sample is already the map's own file and stays as it is.
+pub(crate) fn import_source(app: &Application, location: &MediaLocation, rel_key: &str) -> Result<ImportSource, String> {
     let canonical = resolve_importable_sample(app, location, rel_key)?;
-    if matches!(location, MediaLocation::Mapset) {
-        return Ok(canonical);
-    }
-    prepare_import(app, &canonical)
+    Ok(dawsu_application::sample_trim::import_source(app, canonical, matches!(location, MediaLocation::Mapset)))
 }
 
 /// Puts `rel_key` on the active lane (Enter, double-click, Select, Assign).
-pub(crate) fn assign_to_active_lane(app: &mut Application, scene: Option<&SceneSnapshot>, location: &MediaLocation, rel_key: &str) {
+pub(crate) fn assign_to_active_lane(app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, rel_key: &str) {
     if app.is_busy() {
         return;
     }
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
-    let Some(lane_key) = scene.and_then(|s| s.lanes.get(app.active_lane())).filter(|l| l.can_replace).map(|l| l.source_key.clone()) else {
+    let Some(lane) = scene.and_then(|s| s.lanes.get(app.active_lane())).filter(|l| l.can_replace).map(|l| l.source_key.clone()) else {
         return;
     };
-    let assigned = importable(app, location, rel_key).and_then(|path| dawsu_application::presentation::assign_sample(app, &map, &lane_key, path, false));
-    if let Err(err) = assigned {
-        app.set_error(Some(err));
+    match import_source(app, &state.location.clone(), rel_key) {
+        Ok(source) => imports::queue(app, state, map, vec![source], ImportThen::Assign { lane }),
+        Err(err) => app.set_error(Some(err)),
     }
 }
 
 /// Adds `keys` as new lanes (Import).
-pub(crate) fn import_as_lanes(app: &mut Application, location: &MediaLocation, keys: &[String]) {
+pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: &[String]) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
-    if keys.len() == 1 {
-        if let Err(err) = importable(app, location, &keys[0]).and_then(|path| app.add_lane_from_file(&map, &path).map(|_| ())) {
+    let location = state.location.clone();
+    let mut sources = Vec::new();
+    let mut first_err = None;
+    for key in keys {
+        match import_source(app, &location, key) {
+            Ok(source) => sources.push(source),
+            Err(err) => {
+                first_err.get_or_insert(err);
+            }
+        }
+    }
+    if sources.is_empty() {
+        if let Some(err) = first_err {
             app.set_error(Some(err));
         }
         return;
     }
-    let mut paths = Vec::new();
-    let mut errors = Vec::new();
-    for key in keys {
-        match importable(app, location, key) {
-            Ok(path) => paths.push(path),
-            Err(err) => errors.push(err),
-        }
-    }
-    if paths.is_empty() {
-        if let Some(err) = errors.into_iter().next() {
-            app.set_error(Some(err));
-        }
-    } else if let Err(err) = app.drop_samples(&map, None, &paths) {
-        app.set_error(Some(err));
-    } else {
-        let failed_tail = app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
-        crate::timeline_dnd::warn_mp3_drops(app, &paths, &failed_tail);
-    }
+    let then = if keys.len() == 1 { ImportThen::AddLane } else { ImportThen::AddLanes { replace: None } };
+    imports::queue(app, state, map, sources, then);
 }
 
 /// Applies a preview-card action from either view.
@@ -217,12 +210,12 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
         }
         PreviewAction::Select => {
             if let Some(key) = state.selected_key.clone() {
-                assign_to_active_lane(app, scene, &state.location, &key);
+                assign_to_active_lane(app, scene, state, &key);
             }
         }
         PreviewAction::Import => {
             let keys = selected_visible(state);
-            import_as_lanes(app, &state.location, &keys);
+            import_as_lanes(app, state, &keys);
         }
         PreviewAction::ToggleFavorite => {
             let keys = selected_visible(state);
