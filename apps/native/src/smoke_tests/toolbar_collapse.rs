@@ -375,7 +375,7 @@ fn compact_toolbar_button_flips_the_preference_at_1024() {
 fn fresh_open_and_resize_give_the_same_toolbar() {
     for preset in [WorkspacePreset::Focus, WorkspacePreset::Studio] {
         for tab in [Tab::Hitsounds, Tab::Drums] {
-            for width in [1650.0, 1600.0, 1500.0, 1400.0, 1280.0, 1190.0, 1150.0, 1024.0, 900.0, 800.0] {
+            for width in [1650.0, 1600.0, 1500.0, 1400.0, 1280.0, 1264.0, 1190.0, 1150.0, 1024.0, 900.0, 800.0] {
                 let fresh_scratch = Scratch::new(&format!("kittest-toolbar-collapse-fresh-{preset:?}-{tab:?}-{width}"));
                 let fresh = open_at(&fresh_scratch, egui::vec2(width, 900.0), preset, tab);
                 let resized_scratch = Scratch::new(&format!("kittest-toolbar-collapse-resized-{preset:?}-{tab:?}-{width}"));
@@ -389,6 +389,26 @@ fn fresh_open_and_resize_give_the_same_toolbar() {
                 );
             }
         }
+    }
+}
+
+/// At 800 px on the Drums tab the Compact toolbar button is in the toolbar's `…` menu: a click there
+/// flips the preference, the toolbar still fits, and a second click flips it back.
+#[test]
+fn compact_toolbar_in_the_menu_flips_the_preference_at_800() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-compact-800");
+    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "800 Drums: Compact toolbar left the row");
+    let before = harness.state().app.preferences().compact_toolbar;
+    for want in [!before, before] {
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
+        harness.run_steps(3);
+        harness.get_by_label("Compact toolbar").click();
+        harness.run_steps(10);
+        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "800 Drums: Compact toolbar in the … menu flips the preference");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(6);
+        assert_fits(800.0, "800 Drums compact toggled from the menu", &toolbar_controls(&harness));
     }
 }
 

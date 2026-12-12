@@ -143,8 +143,9 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
     let was_folded = ui.ctx().data(|d| d.get_temp(folded_id())).unwrap_or(false);
     let folded = center_x.is_some_and(|c| fold_menus(was_folded, ui.cursor().left(), menus_w, width, c));
     ui.ctx().data_mut(|d| d.insert_temp(folded_id(), folded));
-    // The folded row: the 16 px Menus icon button inside the frame's padding.
-    let folded_w = FOLD_ICON + 2.0 * ui.spacing().button_padding.x + 2.0 * MENU_PAD;
+    // The folded row: the 16 px Menus icon inside the frame's padding (the icon button adds none;
+    // measured 40 px).
+    let folded_w = FOLD_ICON + 2.0 * MENU_PAD;
     let shown = egui::Frame::new().fill(p.panel).corner_radius(6).inner_margin(egui::Margin::symmetric(MENU_PAD as i8, 0)).show(ui, |ui| {
         ui.set_height(32.0);
         if folded {
