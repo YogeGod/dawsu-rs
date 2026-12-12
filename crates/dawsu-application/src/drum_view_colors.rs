@@ -69,34 +69,49 @@ impl DrumView {
     }
 
     /// A lane color control's pick (Ctrl+Alt+wheel, lane menu, color popover, Reset) for the
-    /// lanes with these color keys (`SceneLane::colour_key`). On a Drums view lane of a drum row
-    /// it sets the instrument's own color (`None`: back to its standard color), the color that
-    /// lane shows; anywhere else it sets the lanes' osu! lane color.
+    /// lanes with these color keys (`SceneLane::colour_key`; one lane, or several picked lanes).
+    /// Each Drums view lane of a drum row among them takes the color as its instrument's own
+    /// color (`None`: back to its standard color), the color that lane shows; the other lanes
+    /// take it as their osu! lane color. A reset (`None`) clears the osu! lane color of every lane
+    /// too, so a drum lane falls back to its standard color.
     pub fn set_lanes_color(&mut self, app: &mut Application, scene: Option<&SceneSnapshot>, keys: &[String], color: Option<&str>) -> Result<(), String> {
-        let row = scene.and_then(|scene| self.drum_row_of_colour_keys(app, scene, keys));
-        let map = app.document().map(|d| d.path.clone());
-        match (row, map) {
-            (Some(row_index), Some(map)) => self.apply_action_and_sync(app, &map, DrumMapAction::SetRowColor { row_index, color: color.map(str::to_string) }),
-            _ => app.set_lanes_color(keys, color).map(|_| ()),
+        let (rows, mut rest) = match scene {
+            Some(scene) => self.drum_rows_of_colour_keys(app, scene, keys),
+            None => (Vec::new(), keys.to_vec()),
+        };
+        if color.is_none() {
+            rest = keys.to_vec();
         }
+        if let Some(map) = app.document().map(|d| d.path.clone()) {
+            for row_index in rows {
+                self.apply_action_and_sync(app, &map, DrumMapAction::SetRowColor { row_index, color: color.map(str::to_string) })?;
+            }
+        }
+        if rest.is_empty() { Ok(()) } else { app.set_lanes_color(&rest, color).map(|_| ()) }
     }
 
-    /// The drum row whose Drums view lane has exactly the lanes with these color keys, while the
-    /// Drums view is on.
-    fn drum_row_of_colour_keys(&self, app: &Application, scene: &SceneSnapshot, keys: &[String]) -> Option<usize> {
-        if keys.is_empty() {
-            return None;
-        }
+    /// The drum rows whose Drums view lanes lie wholly among the lanes with these color keys
+    /// (while the Drums view is on), and the keys left over for the osu! lane color.
+    fn drum_rows_of_colour_keys(&self, app: &Application, scene: &SceneSnapshot, keys: &[String]) -> (Vec<usize>, Vec<String>) {
         let lane_keys: Vec<(String, String)> = scene.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect();
-        let decorated = self.build_decorated_view(app, Some((scene.lane_order.as_slice(), lane_keys.as_slice())))?;
-        if !decorated.drum_view.enabled {
-            return None;
-        }
+        let drum_rows = self
+            .build_decorated_view(app, Some((scene.lane_order.as_slice(), lane_keys.as_slice())))
+            .filter(|d| d.drum_view.enabled)
+            .and_then(|d| d.drum_rows)
+            .unwrap_or_default();
         let wanted: HashSet<&str> = keys.iter().map(String::as_str).collect();
-        decorated.drum_rows?.into_iter().find_map(|drum| {
-            let members = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows };
+        let mut taken: HashSet<&str> = HashSet::new();
+        let mut rows = Vec::new();
+        for drum in &drum_rows {
+            let Some(index) = drum.drum_row_index else { continue };
+            let members = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
             let colour_keys: HashSet<&str> = members.iter().filter_map(|&m| scene.lanes.get(m)).map(|l| l.colour_key.as_str()).collect();
-            drum.drum_row_index.filter(|_| colour_keys == wanted)
-        })
+            if !colour_keys.is_empty() && colour_keys.is_subset(&wanted) {
+                rows.push(index);
+                taken.extend(colour_keys);
+            }
+        }
+        let rest = keys.iter().filter(|k| !taken.contains(k.as_str())).cloned().collect();
+        (rows, rest)
     }
 }

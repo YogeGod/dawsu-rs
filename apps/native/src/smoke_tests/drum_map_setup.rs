@@ -716,6 +716,19 @@ fn a_lane_color_pick_on_a_drums_view_lane_changes_the_shown_color() {
     assert_eq!(row_color(harness.state()).as_deref(), Some("#f59e0b"), "the lane menu's pick is the instrument's color");
     assert_eq!(drum_lane(harness.state()).colour.as_deref(), Some("#f59e0b"), "the Drums view lane shows the lane menu's pick");
     assert_eq!(lanes_colored(harness.state(), "#f59e0b"), 0);
+
+    // Several picked drum lanes at once: each instrument takes the color.
+    let drums: Vec<_> = harness.state().drum_view.as_ref().unwrap().rows.iter().filter(|r| r.assigned).map(|r| r.name.clone()).take(2).collect();
+    let picked: Vec<_> = harness.state().lanes.rows.iter().filter(|l| drums.contains(&l.name)).cloned().collect();
+    assert_eq!(picked.len(), 2, "two drum lanes to pick");
+    let keys = picked.iter().flat_map(|l| l.member_colour_keys.clone()).collect();
+    harness.state_mut().color_popover.open_at(&ctx, egui::pos2(300.0, 200.0), ColorTarget::HitsoundTracks { keys, label: "2 lanes".into(), current: None });
+    harness.run_steps(2);
+    harness.get_by_label("Gold (#eab308)").click();
+    harness.run_steps(3);
+    let shown: Vec<_> = harness.state().lanes.rows.iter().filter(|l| drums.contains(&l.name)).map(|l| l.colour.clone()).collect();
+    assert_eq!(shown, [Some("#eab308".to_string()), Some("#eab308".to_string())], "both picked drum lanes show the pick");
+    assert_eq!(lanes_colored(harness.state(), "#eab308"), 0);
 }
 
 /// R-DRUM-DEFAULTS-SETUP: "Drum sound defaults…" opens its window over Drum Map Setup, a picker

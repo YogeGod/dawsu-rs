@@ -140,18 +140,19 @@ impl DrumKind {
 /// The row with the same row id comes first (two rows with one name keep their own colors); it
 /// counts only for the same instrument, as row ids can repeat by position between drum maps.
 pub fn carry_row_colors(old: &DrumMap, new: &mut DrumMap) {
-    let by_id = |row: &DrumRow| old.rows.iter().find(|o| o.id == row.id && instrument_key(o) == instrument_key(row));
-    let claimed: Vec<&str> = new.rows.iter().filter_map(|r| by_id(r).map(|o| o.id.as_str())).collect();
+    let by_id = |row: &DrumRow| old.rows.iter().position(|o| o.id == row.id && instrument_key(o) == instrument_key(row));
+    let claimed: Vec<usize> = new.rows.iter().filter_map(by_id).collect();
     let colors: Vec<Option<String>> = new
         .rows
         .iter()
         .map(|row| match by_id(row) {
-            Some(same) => same.color.clone(),
+            Some(same) => old.rows[same].color.clone(),
             None => old
                 .rows
                 .iter()
-                .find(|o| o.color.is_some() && !claimed.contains(&o.id.as_str()) && instrument_key(o) == instrument_key(row))
-                .and_then(|o| o.color.clone()),
+                .enumerate()
+                .find(|(i, o)| o.color.is_some() && !claimed.contains(i) && instrument_key(o) == instrument_key(row))
+                .and_then(|(_, o)| o.color.clone()),
         })
         .collect();
     for (row, color) in new.rows.iter_mut().zip(colors) {

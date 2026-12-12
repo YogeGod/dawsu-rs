@@ -1181,4 +1181,11 @@ fn two_rows_with_one_name_keep_their_own_colors() {
     let mut other = map(vec![row(3, "Snare", None, Some(38))]);
     carry_row_colors(&old, &mut other);
     assert_eq!(other.rows[0].color, None, "same row id, other instrument: no color");
+    // Rows joined from two drum maps can share a row id: the snare taking its row by id does not
+    // hide the remembered kick's color.
+    let mut joined = map(vec![row(1, "Snare", None, Some(38)), row(1, "Kick", None, Some(36))]);
+    joined.rows[1].color = Some("#111111".into());
+    let mut next = map(vec![row(1, "Snare", None, Some(38)), row(2, "Kick", None, Some(36))]);
+    carry_row_colors(&joined, &mut next);
+    assert_eq!(next.rows[1].color.as_deref(), Some("#111111"), "the kick keeps its remembered color");
 }
