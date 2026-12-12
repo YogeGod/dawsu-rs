@@ -200,7 +200,8 @@ pub fn show_compact(
             }
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 5.0 });
             let slider_w = if vis.narrow_snap { crate::snap::NARROW_SLIDER_WIDTH } else { crate::snap::SLIDER_WIDTH };
-            let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w);
+            // Snap mode Objects snaps only to hit objects: the divisor slider shows, grayed out.
+            let picked = ui.add_enabled_ui(!objects, |ui| crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w)).inner;
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
             let title = if objects {
                 "Snapping to beatmap objects — click to switch to beat grid"
@@ -217,7 +218,7 @@ pub fn show_compact(
                 objects = !objects;
             }
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
-            crate::snap::chip(ui, beats, scene.divisor);
+            ui.add_enabled_ui(!objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
             ui.add_space(if compact { if keys { 0.0 } else { 1.0 } } else { 3.0 });
             picked
         });
@@ -274,7 +275,13 @@ pub(crate) fn audition_well(ui: &mut egui::Ui, app: &mut Application, audition: 
                 continue;
             }
             let on = crate::menus::toggle(app, id).unwrap_or(false);
-            if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact).on_hover_text(tip).clicked() {
+            // Snap mode Objects: Object lines are always on, so the button shows on, grayed out.
+            let forced = id == "objectLines" && crate::grid::object_lines_forced(app);
+            let mut pill = ui.add_enabled_ui(!forced, |ui| crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact)).inner.on_hover_text(tip);
+            if forced {
+                pill = pill.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP);
+            }
+            if pill.clicked() {
                 crate::menus::set_toggle(app, id, !on);
             }
         }

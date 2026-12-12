@@ -321,6 +321,8 @@ mod tests {
         for (name, on) in [("off", false), ("on", true)] {
             let mut app = open_in(&scratch, name);
             app.set_skin_sounds_only(on);
+            // A first open starts in Grid snap: snap to the object so the edit lands on it.
+            app.set_snap_options(true, 1, 4, dawsu_editor::tempo::SnapMode::Objects);
             let rows = app.document().unwrap().composer.lanes.len();
             let placed = (0..rows).find(|&row| app.paint_hits_on_lane(row, 900.0, 1100.0) > 0);
             assert!(placed.is_some(), "an edit to save");

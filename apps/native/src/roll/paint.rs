@@ -6,7 +6,6 @@ use crate::grid::Kind as GridKind;
 use crate::keysounds::{self as ks, Note, RollAxis, TimeAxis};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke};
 
-const OBJECT_LINE: Color32 = Color32::from_rgba_premultiplied(0x43, 0x36, 0x1e, 0x47);
 /// Height of the band along the roll's bottom edge that shows where the sustain pedal is held.
 const SUSTAIN_BAND_PX: f32 = 4.0;
 
@@ -93,12 +92,14 @@ pub(super) fn paint_roll(
         area_painter.vline(x, area.top()..=area.bottom(), stroke);
     }
 
-    // 3. Object lines and ghost notes from other tracks.
-    if roll.object_lines {
+    // 3. Object lines (always in Snap mode Objects, where the grid is gone) and ghost notes from
+    // other tracks.
+    if roll.object_lines || frame.snap.objects {
+        let object_line = crate::grid::object_line_colour(p);
         for &time in frame.objects {
             let x = x_of(time).round();
             if (area.left()..=area.right()).contains(&x) {
-                area_painter.line_segment([Pos2::new(x, area.top()), Pos2::new(x, area.bottom())], Stroke::new(1.0, OBJECT_LINE));
+                area_painter.line_segment([Pos2::new(x, area.top()), Pos2::new(x, area.bottom())], Stroke::new(1.0, object_line));
             }
         }
     }
