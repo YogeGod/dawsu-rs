@@ -191,6 +191,40 @@ fn drum_instrument_list_in_the_menu_picks() {
     assert!(harness.state().app.drum_vst().is_some_and(|v| !v.is_enabled()), "Lane samples switches the loaded VST3 off");
 }
 
+/// Typing in the drum instrument filter inside the toolbar's `…` menu keeps the list open and
+/// filters it. The plug-ins come from a scan cache in the app's data folder (no plug-in loads).
+#[test]
+fn drum_instrument_filter_in_the_menu_types() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-filter");
+    let data = scratch.path("data");
+    std::fs::create_dir_all(&data).expect("create the data folder");
+    let plugin = |name: &str| {
+        format!(
+            r#"{{"pluginPath":"C:/fake-vst3/{name}.vst3","binaryPath":"C:/fake-vst3/{name}.vst3","binarySize":1,"modifiedNanos":1,"plugins":[{{"path":"C:/fake-vst3/{name}.vst3","uid":"fake-{name}","name":"{name}","vendor":"","is_instrument":true,"is_effect":false}}]}}"#
+        )
+    };
+    let cache = format!(r#"{{"version":1,"entries":[{},{}]}}"#, plugin("Fake Kit Alpha"), plugin("Fake Kit Beta"));
+    std::fs::write(data.join("vst3-scan-cache.json"), cache).expect("write the scan cache");
+    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "…").click();
+    harness.run_steps(3);
+    harness.get_by_label("GGD P5 ▾").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Fake Kit Alpha").is_some(), "the scanned instruments show in the list");
+    let heading = harness.get_by_label("VST3 instruments").rect();
+    let filter = harness
+        .query_all_by_role(egui::accesskit::Role::TextInput)
+        .find(|node| node.rect().top() >= heading.bottom())
+        .expect("the instrument filter shows below the VST3 instruments heading");
+    filter.click();
+    harness.run_steps(2);
+    harness.get_all_by_role(egui::accesskit::Role::TextInput).find(|node| node.rect().top() >= heading.bottom()).expect("filter").type_text("Beta");
+    harness.run_steps(4);
+    assert!(harness.query_by_label("VST3 instruments").is_some(), "typing in the filter keeps the list open");
+    assert!(harness.query_by_label("Fake Kit Beta").is_some(), "the filter keeps the match");
+    assert!(harness.query_by_label("Fake Kit Alpha").is_none(), "the filter hides the other instrument");
+}
+
 /// A new "VST3 drum kit" Hitsound diff opens the drum instrument list by itself (PR #174), also
 /// when the narrow window keeps the drum slot in the toolbar's `…` menu.
 #[test]
@@ -211,6 +245,11 @@ fn new_vst3_kit_diff_opens_the_instrument_list_in_a_narrow_window() {
         assert_eq!(in_menu, width < 1000.0, "{width}: the slot {slot:?} is in the toolbar's … menu only in the narrow window");
         harness.run_steps(6);
         assert!(harness.query_by_label("VST3 instruments").is_some(), "{width}: the drum instrument list stays open");
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(6);
+        assert!(harness.query_by_label("VST3 instruments").is_none(), "{width}: Esc closes the drum instrument list");
+        assert!(!harness.state().drum_ui.picker_wanted(), "{width}: the closed list no longer holds the slot");
+        assert!(harness.query_by_label("Lane samples ▾").is_none(), "{width}: the slot goes away again (no drum map, no VST3)");
     }
 }
 
