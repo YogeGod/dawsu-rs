@@ -200,7 +200,8 @@ pub fn show_compact(
             }
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 5.0 });
             let slider_w = if vis.narrow_snap { crate::snap::NARROW_SLIDER_WIDTH } else { crate::snap::SLIDER_WIDTH };
-            let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w);
+            // Snap mode Objects snaps only to hit objects: the divisor slider shows, grayed out.
+            let picked = ui.add_enabled_ui(!objects, |ui| crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w)).inner;
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
             let title = if objects {
                 "Snapping to beatmap objects — click to switch to beat grid"

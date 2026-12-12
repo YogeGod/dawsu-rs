@@ -52,7 +52,8 @@ fn object_lines_use_the_palette_teal() {
     let line = crate::grid::object_line_colour(&p);
     let [r, g, b, a] = line.to_srgba_unmultiplied();
     let [tr, tg, tb, _] = p.teal.to_srgba_unmultiplied();
-    assert_eq!((r, g, b), (tr, tg, tb), "the line takes the palette teal");
+    // Within 2 per channel: a see-through colour is stored premultiplied, so it rounds.
+    assert!([(r, tr), (g, tg), (b, tb)].iter().all(|&(c, t)| c.abs_diff(t) <= 2), "the line takes the palette teal: {line:?} vs {:?}", p.teal);
     assert!(a > 0 && a < 255, "the line is see-through");
     assert!(g > r, "not amber or yellow");
 }
@@ -66,8 +67,14 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
     let (_scratch, mut harness) = opened("kittest-snap-objects-controls");
     set_mode(&mut harness, SnapMode::Objects);
     assert!(disabled(&harness, "Snap divisor"), "Objects mode: the snap divisor slider is grayed out");
-    // Grid options, the "▾" beside the snap.
-    harness.get_by_label("▾").click();
+    // Grid options, the first "▾" right of the snap divisor slider.
+    let slider = harness.get_by_label("Snap divisor").rect();
+    let grid_options = harness
+        .query_all_by_label("▾")
+        .filter(|n| n.rect().left() > slider.right() && (n.rect().center().y - slider.center().y).abs() < 20.0)
+        .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+        .expect("Grid options button beside the snap");
+    grid_options.click();
     harness.run_steps(3);
     for label in ["Beat", "Divisor", "Triplets"] {
         assert!(disabled(&harness, label), "Objects mode: {label} is shown but grayed out");

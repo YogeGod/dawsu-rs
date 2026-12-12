@@ -1732,10 +1732,10 @@ pub fn show(
         };
         actions.extend(crate::roll::show(ui, keys.roll, &frame, roll_hovered).into_iter().map(Action::Keys));
     }
-    // Object lines (View › Object lines): a teal line at each hit object, across the lanes, as the
-    // Tauri canvas draws them (`#62d6cf65`); Keysounds mode has its own in the roll.
+    // Object lines (View › Object lines, and always in Snap mode Objects): a teal line at each hit
+    // object, across the lanes, as the Tauri canvas draws them; Keysounds mode has its own in the roll.
     let mut object_xs: Vec<f32> = Vec::new();
-    if keys.is_none() && app.preferences().object_lines && width > 0.0 {
+    if keys.is_none() && crate::grid::object_lines_on(app) && width > 0.0 {
         let vis_lo_ms = view.ms_of(-0.5);
         let vis_hi_ms = view.ms_of(width + 0.5);
         let lo = song.objects.partition_point(|o| o.1 < vis_lo_ms);
@@ -1748,7 +1748,7 @@ pub fn show(
         }
     }
     let object_lines = |from: f32, to: f32| {
-        let line = egui::Color32::from_rgba_unmultiplied(0x62, 0xd6, 0xcf, 0x65);
+        let line = crate::grid::object_line_colour(p);
         for &x in &object_xs {
             painter.line_segment([Pos2::new(x + 0.5, from), Pos2::new(x + 0.5, to)], Stroke::new(1.0, line));
         }

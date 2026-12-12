@@ -7,12 +7,14 @@ use eframe::egui::Color32;
 
 /// What the grid is drawn from: the tempo sections (start, beat length, beats per bar), the
 /// editor's own time-signature bars (start, beat length, beats per bar, first bar number), and the
-/// snap (on with Grid or Relative, the long-snap beats and the divisor).
+/// snap (on with Grid or Relative, the long-snap beats and the divisor) and Snap mode Objects (the
+/// lanes then show lines only at the hit objects, no grid).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spec {
     pub sections: Vec<(f64, f64, u32)>,
     pub editor_bars: Vec<(f64, f64, u32, i64)>,
     pub snap_grid: bool,
+    pub objects_only: bool,
     pub beats: u32,
     pub divisor: u32,
 }
@@ -24,20 +26,28 @@ impl Spec {
             sections: c.tempo.sections().iter().map(|s| (s.start.ms(), s.beat_length_ms, s.beats_per_bar)).collect(),
             editor_bars: document.editor_bars().iter().map(|b| (b.start, b.beat, b.numerator, b.bar)).collect(),
             snap_grid: c.snap_enabled && c.snap_mode != dawsu_editor::tempo::SnapMode::Objects,
+            objects_only: objects_mode(document),
             beats: c.spacing.beats(),
             divisor: c.spacing.divisions(),
         }
     }
 }
 
-/// Whether the lanes show a line at each hit object: View › Object lines.
-pub fn object_lines_on(app: &dawsu_application::Application) -> bool {
-    app.preferences().object_lines
+/// Snap mode Objects: placing, moving and resizing snap only to hit objects.
+pub fn objects_mode(document: &Document) -> bool {
+    document.composer.snap_mode == dawsu_editor::tempo::SnapMode::Objects
 }
 
-/// The colour of the lines at hit objects (`#62d6cf65`).
-pub fn object_line_colour(_p: &crate::theme::Palette) -> Color32 {
-    Color32::from_rgba_unmultiplied(0x62, 0xd6, 0xcf, 0x65)
+/// Whether the lanes show a line at each hit object: View › Object lines, or always in Snap mode
+/// Objects, where they are the only lines.
+pub fn object_lines_on(app: &dawsu_application::Application) -> bool {
+    app.preferences().object_lines || app.document().is_some_and(objects_mode)
+}
+
+/// The colour of the lines at hit objects: the palette's calm teal, see-through (alpha `0x65`).
+pub fn object_line_colour(p: &crate::theme::Palette) -> Color32 {
+    let [r, g, b, _] = p.teal.to_srgba_unmultiplied();
+    Color32::from_rgba_unmultiplied(r, g, b, 0x65)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -116,9 +126,13 @@ fn section_bars(sections: &[(f64, f64, u32)]) -> Vec<i64> {
 }
 
 /// The marks of one `drawTimingGrid` pass from `start` to `end` at `zoom` px/ms; `ruler` thins the
-/// editor's bars as the ruler does (60 px, not 28) and gives bar numbers.
+/// editor's bars as the ruler does (60 px, not 28) and gives bar numbers. In Snap mode Objects the
+/// lanes get no marks (only the object lines); the ruler keeps its bars and numbers.
 pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<Mark> {
     let mut out = Vec::new();
+    if spec.objects_only && !ruler {
+        return out;
+    }
     let first_bars = section_bars(&spec.sections);
     let x_of = |t: f64| ((t - start) * zoom) as f32;
     for (i, &(origin, beat, meter)) in spec.sections.iter().enumerate() {
