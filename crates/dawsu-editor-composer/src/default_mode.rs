@@ -833,6 +833,20 @@ mod tests {
         ]);
     }
 
+    /// Fix round 2 (tests#2 M1): Scale by volume on "All hits" is a moment edit (the kept hit keeps
+    /// its volume, whatever is selected); the min..max range checks each hit's own volume.
+    #[test]
+    fn default_mode_scale_by_volume_all_and_range_keep_the_kept_hit() {
+        let (mut c, lanes) = composer_with_clap_and_index_2_hit();
+        let all: LaneEdit = |c, _| c.scale_by_volume(crate::VolumeScope::All, 0, 100, 150.0);
+        check_edits(&mut c, &lanes, &[], &[("all hits, none selected", (90, 90, 30), all)]);
+        check_edits(&mut c, &lanes, &[2], &[("all hits, kept hit selected", (90, 90, 30), all)]);
+        check_edits(&mut c, &lanes, &[0, 1, 2], &[
+            ("selected, range 50..100", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::Selected, 50, 100, 150.0)),
+            ("all hits, range 50..100", (90, 90, 30), |c, _| c.scale_by_volume(crate::VolumeScope::All, 50, 100, 150.0)),
+        ]);
+    }
+
     /// Fix round 1 item 6: a moment edit to the skin hits' own volume changes nothing.
     #[test]
     fn default_mode_moment_volume_edit_to_the_same_volume_is_a_no_op() {

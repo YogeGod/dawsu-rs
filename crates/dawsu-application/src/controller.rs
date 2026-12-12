@@ -713,4 +713,19 @@ mod tests {
         c.undo();
         assert_eq!(skin_and_kept(&c, &normal), (100, 100, 30));
     }
+
+    /// Fix round 2 (tests#2 M2): in Default mode a segment grab between the bars at 1000 and 1500
+    /// is a moment edit on both bars: the skin hits move, the kept hit stays at 30, even when the
+    /// kept hit is the only hit selected.
+    #[test]
+    fn default_mode_segment_grab_keeps_the_kept_hit_volume() {
+        let (mut c, normal) = default_mode_with_kept_hit();
+        c.selected.replace([HitKey { moment: 0, lane: normal_index_2() }]);
+        let at_1500 = |c: &Composer| c.hitsounds().moments()[1].hit_volume(&normal);
+        let mut stroke = ControllerStroke::start(&mut c, bar(1250.0, 100.0, Mods::NONE), 1.0, None, None, ToolKind::Select).expect("a click on the segment grabs it");
+        stroke.finish(&mut c, bar(1250.0, 70.0, Mods::NONE));
+        assert_eq!((skin_and_kept(&c, &normal), at_1500(&c)), ((70, 70, 30), 70), "a segment grab keeps the kept hit at 30");
+        c.undo();
+        assert_eq!((skin_and_kept(&c, &normal), at_1500(&c)), ((100, 100, 30), 100), "undo restores both bars");
+    }
 }
