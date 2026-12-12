@@ -135,6 +135,9 @@ pub(crate) struct SessionSettings {
     /// Explicit per-hit event color overrides (`#rrggbb`). Older builds ignore the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hit_colors: Option<Vec<ProjectHitColor>>,
+    /// The Song row's vertical waveform zoom (0.25x to 8x). Older builds ignore the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wave_gain: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -190,6 +193,7 @@ impl Default for SessionSettings {
             drum_stem_path: None,
             export_index_schema: BTreeMap::new(),
             hit_colors: None,
+            wave_gain: None,
         }
     }
 }

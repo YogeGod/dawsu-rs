@@ -110,12 +110,35 @@ pub fn paint_waveform_lod(
     mipmap: &WaveMipmap,
     clip_red: Color32,
 ) {
+    paint_waveform_lod_gain(painter, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins, mipmap, clip_red, 1.0);
+}
+
+/// `paint_waveform_lod` with the vertical zoom `gain` (0.25x-8x, `Application::wave_gain`): the
+/// amplitude scales, peaks past the row are cut at its edge. Onset columns (a clear jump over the
+/// column before) are drawn brighter, so attacks read sharp.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_waveform_lod_gain(
+    painter: &Painter,
+    song_row: Rect,
+    time_left: f32,
+    width: f32,
+    start_ms: f64,
+    ms_per_px: f64,
+    duration_ms: f64,
+    offset_ms: f64,
+    bins: &[WaveBin],
+    mipmap: &WaveMipmap,
+    clip_red: Color32,
+    gain: f32,
+) {
     if duration_ms <= 0.0 || bins.is_empty() || width <= 0.0 {
         return;
     }
     let bins_per_ms = bins.len() as f64 / duration_ms;
     let mid = song_row.center().y;
-    let height = song_row.height() / 2.0;
+    let half = song_row.height() / 2.0;
+    let height = half * dawsu_application::wave_gain::clamp(gain);
+    let mut prev_height = 0.0f32;
     let cols = width.ceil() as usize;
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(cols.saturating_mul(8));
@@ -132,11 +155,20 @@ pub fn paint_waveform_lod(
             break;
         }
         let b = (((t0 + ms_per_px) * bins_per_ms).ceil() as usize).max(a + 1).min(bins.len());
-        let Some(c) = mipmap.column_range(bins, a, b, height) else {
+        let Some(mut c) = mipmap.column_range(bins, a, b, height) else {
             continue;
         };
         let x = time_left + column as f32;
-        push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), c.colour);
+        let column_height = c.peak_l + c.peak_r;
+        let onset = crate::wave::is_onset(prev_height, column_height);
+        prev_height = column_height;
+        // Peaks past the row are cut at its edge (the clip rect), so the clip caps sit there too.
+        c.peak_l = c.peak_l.min(half);
+        c.peak_r = c.peak_r.min(half);
+        c.rms_l = c.rms_l.min(half);
+        c.rms_r = c.rms_r.min(half);
+        let fill = if onset { onset_colour(c.colour) } else { c.colour };
+        push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), fill);
         if c.rms_l + c.rms_r >= 1.5 {
             push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)), rms_color);
         }
@@ -150,10 +182,82 @@ pub fn paint_waveform_lod(
     }
 }
 
+/// An onset column: the drum color 40 % toward white, fully opaque.
+fn onset_colour(colour: Color32) -> Color32 {
+    let lift = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * 0.4).round() as u8;
+    Color32::from_rgb(lift(colour.r()), lift(colour.g()), lift(colour.b()))
+}
+
+/// Ctrl+Alt+wheel over the Song row: the new vertical waveform zoom (one notch is one step, up
+/// taller), or none. The wheel events it reads are taken out of this frame's input, so the
+/// timeline's own Ctrl and Alt wheel gestures (time zoom, snap step) do not also run.
+pub fn take_wave_gain_wheel(ui: &egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
+    if !ui.rect_contains_pointer(song_row) {
+        return None;
+    }
+    let is_gain_wheel = |e: &egui::Event| matches!(e, egui::Event::MouseWheel { modifiers, delta, .. } if (modifiers.ctrl || modifiers.command) && modifiers.alt && delta.y != 0.0);
+    let (count, notches) = ui.input(|i| {
+        i.events.iter().filter(|e| is_gain_wheel(e)).fold((0, 0i32), |(n, sum), e| match e {
+            egui::Event::MouseWheel { delta, .. } if delta.y > 0.0 => (n + 1, sum + 1),
+            _ => (n + 1, sum - 1),
+        })
+    });
+    if count == 0 {
+        return None;
+    }
+    ui.ctx().input_mut(|i| i.events.retain(|e| !is_gain_wheel(e)));
+    Some(dawsu_application::wave_gain::stepped(gain, notches))
+}
+
+/// The drum color legend and the vertical zoom control at the Song row's top right: three color
+/// keys (Kick, Snare, Hats), then `-`, the zoom (click: back to 1x) and `+`. Returns the new zoom
+/// when a button asks for one.
+pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
+    use dawsu_application::wave_gain::{MAX, MIN, label, stepped};
+    let p = crate::theme::palette();
+    let (w, h) = (236.0, 18.0);
+    let strip = Rect::from_min_size(Pos2::new(song_row.right() - w - 6.0, song_row.top() + 4.0), egui::vec2(w, h));
+    if song_row.height() < 2.0 * h || song_row.width() < w + 12.0 {
+        return None;
+    }
+    ui.painter().rect_filled(strip, 4.0, p.canvas.gamma_multiply(0.85));
+    let mut x = strip.left() + 6.0;
+    for (name, band, colour) in crate::wave::DRUM_LEGEND {
+        let key = Rect::from_center_size(Pos2::new(x + 4.0, strip.center().y), egui::vec2(8.0, 8.0));
+        ui.painter().rect_filled(key, 2.0, colour);
+        let text = Rect::from_min_size(Pos2::new(x + 11.0, strip.top()), egui::vec2(34.0, h));
+        ui.put(text, egui::Label::new(egui::RichText::new(name).size(11.0).color(p.text)).selectable(false))
+            .on_hover_text(format!("{name}: the {band} band is the loudest here"));
+        x = text.right() + 4.0;
+    }
+    let mut next = None;
+    let button = |ui: &mut egui::Ui, at: Rect, text: &str, enabled: bool, tip: &str| {
+        ui.put(at, egui::Button::new(egui::RichText::new(text).size(11.0)).small().frame(false))
+            .on_hover_text(tip)
+            .clicked()
+            && enabled
+    };
+    let tip = "Waveform height (Ctrl+Alt+wheel over the song)";
+    let minus = Rect::from_min_size(Pos2::new(strip.right() - 72.0, strip.top()), egui::vec2(16.0, h));
+    let value = Rect::from_min_size(Pos2::new(strip.right() - 56.0, strip.top()), egui::vec2(38.0, h));
+    let plus = Rect::from_min_size(Pos2::new(strip.right() - 18.0, strip.top()), egui::vec2(16.0, h));
+    if button(ui, minus, "−", gain > MIN, tip) {
+        next = Some(stepped(gain, -1));
+    }
+    if button(ui, value, &label(gain), true, "Waveform height: click for 1x") {
+        next = Some(1.0);
+    }
+    if button(ui, plus, "+", gain < MAX, tip) {
+        next = Some(stepped(gain, 1));
+    }
+    next
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::wave::{WaveMipmap, column};
+    use egui_kittest::kittest::Queryable;
 
     #[test]
     fn diamond_batch_packs_four_vertices_and_six_indices_per_hit() {
@@ -201,5 +305,150 @@ mod tests {
             assert_eq!(exact.colour, lod.colour, "colour mismatch on {a}..{b}");
             assert_eq!(exact.clipped, lod.clipped, "clipped mismatch on {a}..{b}");
         }
+    }
+
+    fn loud_bins() -> Vec<WaveBin> {
+        (0..400)
+            .map(|i| {
+                let (low, mid, high) = match (i / 100) % 3 {
+                    0 => (1.0, 0.2, 0.05),
+                    1 => (0.25, 0.9, 0.3),
+                    _ => (0.05, 0.2, 0.85),
+                };
+                let amp = if i % 100 < 50 { 0.9 } else { 0.05 };
+                WaveBin { peak: amp, true_peak: amp, amp_l: amp, amp_r: amp, low, mid, high }
+            })
+            .collect()
+    }
+
+    /// Rows of the rendered image whose pixels differ from the black background.
+    fn painted_rows(gain: f32) -> usize {
+        let bins = loud_bins();
+        let mip = WaveMipmap::build(&bins);
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 120.0)).build_ui(move |ui| {
+            let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("wave-test")));
+            let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(400.0, 120.0));
+            painter.rect_filled(row, 0.0, Color32::BLACK);
+            paint_waveform_lod_gain(&painter, row, 0.0, 400.0, 0.0, 1.0, 400.0, 0.0, &bins, &mip, Color32::RED, gain);
+        });
+        harness.run();
+        let img = harness.render().expect("wgpu render");
+        (0..img.height()).filter(|&y| (0..img.width()).any(|x| img.get_pixel(x, y).0[..3] != [0, 0, 0])).count()
+    }
+
+    /// The real wgpu render: the waveform at 1x fills most of the row; at 0.25x it is about a
+    /// quarter as tall; at 8x it fills the row and stops at its edge.
+    #[test]
+    fn render_song_waveform_vertical_zoom_scales_the_height() {
+        let full = painted_rows(1.0);
+        let quarter = painted_rows(0.25);
+        let eight = painted_rows(8.0);
+        assert!(full >= 100, "1x covers the row: {full}");
+        assert!(quarter < full / 2 && quarter > 15, "0.25x is much flatter: {quarter} vs {full}");
+        assert!(eight <= 120 && eight >= full, "8x is cut at the row edge: {eight}");
+    }
+
+    /// Ctrl+Alt+wheel over the Song row steps the zoom and takes the wheel events, so the
+    /// timeline's own Ctrl wheel zoom does not also run; elsewhere it does nothing.
+    #[test]
+    fn ctrl_alt_wheel_over_the_song_row_steps_the_vertical_zoom() {
+        struct State {
+            gain: f32,
+            left_over: usize,
+        }
+        let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(300.0, 60.0));
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(300.0, 100.0)).build_ui_state(
+            move |ui, state: &mut State| {
+                if let Some(next) = take_wave_gain_wheel(ui, row, state.gain) {
+                    state.gain = next;
+                }
+                state.left_over = ui.input(|i| i.events.iter().filter(|e| matches!(e, egui::Event::MouseWheel { .. })).count());
+            },
+            State { gain: 1.0, left_over: 0 },
+        );
+        let wheel = |harness: &mut egui_kittest::Harness<'_, State>, at: Pos2, y: f32| {
+            harness.event(egui::Event::PointerMoved(at));
+            harness.event(egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0.0, y),
+                modifiers: egui::Modifiers { ctrl: true, alt: true, command: true, ..Default::default() },
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+            });
+            harness.step();
+        };
+        for _ in 0..4 {
+            wheel(&mut harness, Pos2::new(100.0, 30.0), -1.0);
+        }
+        assert!((harness.state().gain - 0.5).abs() < 1e-3, "four notches down halve the height: {}", harness.state().gain);
+        assert_eq!(harness.state().left_over, 0, "the wheel is taken");
+        for _ in 0..40 {
+            wheel(&mut harness, Pos2::new(100.0, 30.0), 1.0);
+        }
+        assert_eq!(harness.state().gain, dawsu_application::wave_gain::MAX, "clamped at 8x");
+        wheel(&mut harness, Pos2::new(100.0, 90.0), -1.0);
+        assert_eq!(harness.state().gain, dawsu_application::wave_gain::MAX, "outside the row the wheel is not taken");
+        assert_eq!(harness.state().left_over, 1);
+    }
+
+    /// The control shows the legend and the zoom; - and + step it, the value resets it to 1x.
+    #[test]
+    fn the_song_row_control_shows_the_legend_and_steps_the_zoom() {
+        let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(500.0, 80.0));
+        let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(500.0, 80.0)).build_ui_state(
+            move |ui, gain: &mut f32| {
+                if let Some(next) = wave_gain_control(ui, row, *gain) {
+                    *gain = next;
+                }
+            },
+            2.0f32,
+        );
+        harness.run();
+        for name in ["Kick", "Snare", "Hats"] {
+            let _ = harness.get_by_label(name);
+        }
+        harness.get_by_label("+").click();
+        harness.run();
+        assert!((*harness.state() - 2.0 * dawsu_application::wave_gain::STEP).abs() < 1e-3);
+        harness.get_by_label("−").click();
+        harness.run();
+        assert!((*harness.state() - 2.0).abs() < 1e-3);
+        harness.get_by_label("2.0x").click();
+        harness.run();
+        assert_eq!(*harness.state(), 1.0);
+    }
+
+    /// Song-waveform shot for before/after reviews (R-SONG-WAVE-CUBASE). Off by default: set
+    /// `DAWSU_WAVE_SHOT=<out.png>` and `DAWSU_WAVE_MAP=<mapset folder>`. The mapset folder is
+    /// copied into a scratch folder first, so the original stays untouched.
+    #[test]
+    fn render_song_waveform_shot() {
+        let (Ok(out), Ok(map_dir)) = (std::env::var("DAWSU_WAVE_SHOT"), std::env::var("DAWSU_WAVE_MAP")) else {
+            return;
+        };
+        let _guard = crate::smoke_tests::warp_snapshot_guard();
+        let scratch = dawsu_test_support::Scratch::new("song-wave-shot");
+        let copy = scratch.path("mapset");
+        std::fs::create_dir_all(&copy).expect("scratch mapset");
+        let mut osu = None;
+        for entry in std::fs::read_dir(&map_dir).expect("read mapset").flatten() {
+            if !entry.file_type().is_ok_and(|t| t.is_file()) {
+                continue;
+            }
+            let dst = copy.join(entry.file_name());
+            std::fs::copy(entry.path(), &dst).expect("copy mapset file");
+            if dst.extension().is_some_and(|e| e == "osu") && osu.is_none() {
+                osu = Some(dst);
+            }
+        }
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        crate::smoke_tests::open_copied_map(&mut harness, osu.expect("an .osu in the mapset"));
+        crate::smoke_tests::step_until(&mut harness, std::time::Duration::from_secs(60), |n| !n.app.active_waveform().is_empty());
+        if let Some(at) = std::env::var("DAWSU_WAVE_AT_MS").ok().and_then(|v| v.parse::<f64>().ok()) {
+            harness.state_mut().view.start_ms = at;
+        }
+        harness.run_steps(10);
+        let img = harness.render().expect("wgpu render");
+        img.save(&out).expect("save png");
     }
 }

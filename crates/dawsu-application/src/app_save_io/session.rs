@@ -377,6 +377,7 @@ impl Application {
             mixer_fx: (!self.mixer_fx.session().is_empty()).then(|| self.mixer_fx.session().clone()),
             drum_stem_path: self.drum_stem_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
             hit_colors: crate::colors::collect_project_hit_colors(document.composer.hitsounds()),
+            wave_gain: crate::wave_gain::saved(self.wave_gain),
         })
     }
 

@@ -151,6 +151,7 @@ pub mod spectrum;
 mod unwritten;
 use skin_only::sample_path;
 pub mod waveform;
+pub mod wave_gain;
 pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
 use dawsu_editor::commands::CommandCatalog;
 pub use dawsu_editor::commands::KeyMap;
@@ -470,6 +471,8 @@ pub struct Application {
     /// Zoom steps asked by Zoom in/out (+1 in, -1 out) for the native timeline to take.
     zoom_steps: i32,
     pub(crate) row_height: f32,
+    /// The Song row's vertical waveform zoom, saved per map (`wave_gain`).
+    pub(crate) wave_gain: f32,
     project_root: Option<PathBuf>,
     project: Option<project::Project>,
     pub(crate) base_layer: base_layer::SharedBaseRuntime,
@@ -712,6 +715,7 @@ impl Application {
             zoom: 0.12,
             zoom_steps: 0,
             row_height: 30.0,
+            wave_gain: 1.0,
             locator_left: 0.0,
             locator_right: 10000.0,
             cycle: false,

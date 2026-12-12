@@ -278,6 +278,7 @@ impl Application {
                         self.zoom = settings.zoom.unwrap_or(0.12).clamp(MIN_ZOOM, 3.0);
                         self.row_height = settings.row_height.unwrap_or(30.0).clamp(20.0, 65.0);
                         self.set_view_start(settings.view_start.clamp(0.0, duration));
+                        self.wave_gain = crate::wave_gain::clamp(settings.wave_gain.unwrap_or(1.0));
                         self.set_playback_position(0.0);
                     }
                     self.cycle_changed();
