@@ -1147,7 +1147,6 @@ impl Native {
                                 ui.add_space(8.0);
                                 // Transport centred on the window, clipped to the gap between map_chip and Export….
                                 let transport_slot = ui.available_rect_before_wrap();
-                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), bar_rect.width());
                                 if transport_slot.width() > 40.0 {
                                     top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
                                         transport::show(
@@ -1160,6 +1159,8 @@ impl Native {
                                         );
                                     });
                                 }
+                                // After the transport is drawn, so its width is this pass's at this step.
+                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), bar_rect.width());
                             });
                         }
                         asked
