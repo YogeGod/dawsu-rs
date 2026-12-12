@@ -73,8 +73,11 @@ impl EditDialog {
 
     /// Opens the dialog the editor asks for and draws it.
     pub fn show(&mut self, ctx: &egui::Context, app: &mut Application, scene: Option<&SceneSnapshot>) {
+        // "filter" is the toolbar's Lane options popover (`tools::show_compact` takes it): a request
+        // from a timeline button arrives after the toolbar drew, so it must wait for the next frame.
         if self.kind.is_none()
             && let (Some(kind), Some(scene)) = (app.requested_edit(), scene)
+            && kind != "filter"
         {
             match EditDialog::start(kind, app, scene) {
                 Some(dialog) => *self = dialog,
