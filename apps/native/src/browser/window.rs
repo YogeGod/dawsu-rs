@@ -57,46 +57,46 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
     });
     let ctrl_f = ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
 
-    let body_h = ui.available_height();
-    ui.horizontal_top(|ui| {
-        // Left: where browsing starts, and the folders under it.
-        ui.allocate_ui_with_layout(egui::vec2(LEFT_W, body_h), egui::Layout::top_down(egui::Align::Min), |ui| {
-            ui.set_width(LEFT_W);
-            egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
-                ui.set_min_height(body_h - 14.0);
-                ui.label(RichText::new("FOLDERS").font(crate::theme::semibold(10.5)).color(p.muted));
-                let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
-                if let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) {
-                    egui::ScrollArea::vertical().id_salt("browser-tree").max_height(body_h - 70.0).auto_shrink([false, false]).show(ui, |ui| {
-                        let current = state.query.folder.clone();
-                        if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
-                            state.query.folder = picked;
-                        }
-                    });
-                }
-                ui.checkbox(&mut state.query.folder_only, "This folder only");
-            });
-        });
-
-        // Right: search, filter columns, the list, the preview.
-        ui.vertical(|ui| {
-            crate::browser_filters::show_search_bar(ui, &mut state.query.search, ctrl_f);
-            if state.filters_open {
-                crate::browser_filters::show(ui, &mut state.query);
+    // Two fixed columns from explicit rects, so wide content never pushes the right side out.
+    let body = ui.available_rect_before_wrap();
+    let left = egui::Rect::from_min_size(body.min, egui::vec2(LEFT_W, body.height()));
+    let right = egui::Rect::from_min_max(egui::pos2(left.right() + 8.0, body.top()), body.max);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+        egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(ui, |ui| {
+            ui.set_min_size(egui::vec2(LEFT_W - 14.0, body.height() - 14.0));
+            ui.set_max_width(LEFT_W - 14.0);
+            ui.label(RichText::new("FOLDERS").font(crate::theme::semibold(10.5)).color(p.muted));
+            let root_name = place.root.as_deref().and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
+            if let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) {
+                egui::ScrollArea::vertical().id_salt("browser-tree").max_height(body.height() - 70.0).auto_shrink([false, false]).show(ui, |ui| {
+                    let current = state.query.folder.clone();
+                    if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
+                        state.query.folder = picked;
+                    }
+                });
             }
-            if let (Some(source), Some(cache)) = (state.source.as_ref(), state.query_cache.as_ref()) {
-                let tag_names = state.services.tags.as_ref().map(|t| t.tag_names()).unwrap_or_default();
-                let view = facets_ui::FacetView { facets: &source.facets, counts: &cache.result.counts, tag_names: &tag_names };
-                facets_ui::filter_columns(ui, &mut state.filters, &view, FILTER_H);
-                facets_ui::active_row(ui, &mut state.filters, &source.facets, cache.result.rows.len(), cache.result.total_indexed);
-            }
-            let budget = (ui.available_height() - 196.0).max(120.0);
-            if let Some(ev) = super::list(ui, app, state, &place, budget, true) {
-                actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
-            }
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| super::preview(ui, app, scene, state, 72.0));
+            ui.checkbox(&mut state.query.folder_only, "This folder only");
         });
     });
+    ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+        ui.set_max_width(right.width());
+        crate::browser_filters::show_search_bar(ui, &mut state.query.search, ctrl_f);
+        if state.filters_open {
+            crate::browser_filters::show(ui, &mut state.query);
+        }
+        if let (Some(source), Some(cache)) = (state.source.as_ref(), state.query_cache.as_ref()) {
+            let tag_names = state.services.tags.as_ref().map(|t| t.tag_names()).unwrap_or_default();
+            let view = facets_ui::FacetView { facets: &source.facets, counts: &cache.result.counts, tag_names: &tag_names };
+            facets_ui::filter_columns(ui, &mut state.filters, &view, FILTER_H);
+            facets_ui::active_row(ui, &mut state.filters, &source.facets, cache.result.rows.len(), cache.result.total_indexed);
+        }
+        let budget = (ui.available_height() - 214.0).max(120.0);
+        if let Some(ev) = super::list(ui, app, state, &place, budget, true) {
+            actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| super::preview(ui, app, scene, state, 72.0));
+    });
+    ui.allocate_rect(body, Sense::hover());
 }
 
 /// The docked Media tab while the browser is in its own window: the picked sample as a card to
@@ -119,7 +119,7 @@ pub(crate) fn picked_card(ui: &mut egui::Ui, app: &mut Application, scene: Optio
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     let name = key.rsplit('/').next().unwrap_or(key);
-                    ui.label(RichText::new(format!("⠿ {name}")).font(crate::theme::semibold(12.0)).color(p.text));
+                    ui.label(RichText::new(name).font(crate::theme::semibold(12.0)).color(p.text));
                     ui.label(RichText::new(&d.pack_line).size(10.5).color(p.muted));
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::hover());
                     ui.painter().rect_filled(rect, CornerRadius::same(4), p.panel);

@@ -27,7 +27,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const PREVIEW_CARD_RESERVE_H: f32 = 168.0;
+const PREVIEW_CARD_RESERVE_H: f32 = 192.0;
 
 /// A Browser sample being dragged (Tauri `sampleDragType`): its path in the location's folder, and
 /// the folder root when it comes from Hitsound Library or a Custom Folder.
@@ -243,7 +243,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     crate::browser_filters::show_top_bar(ui, app, state, &pool, &fingerprints);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let pop = ui.add(egui::Button::new(RichText::new("⧉ Window").size(11.0)).min_size(egui::vec2(0.0, 22.0)));
+        let pop = ui.add(egui::Button::new(RichText::new("Open in window").size(11.0)).min_size(egui::vec2(0.0, 22.0)));
         if pop.on_hover_text("Open the sample browser in its own window (you can move it to a second screen)").clicked() {
             state.window_open = true;
             state.row_focused = false;
@@ -278,7 +278,7 @@ fn folder_menu(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>) {
     let root_name = root.and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
     let current = state.query.folder.clone().filter(|f| !f.is_empty());
     let label = current.as_deref().map_or(root_name.clone(), |f| f.rsplit('/').next().unwrap_or(f).to_string());
-    let button = egui::Button::new(RichText::new(format!("📁 {label} ▾")).size(11.0)).min_size(egui::vec2(ui.available_width(), 22.0));
+    let button = egui::Button::new(RichText::new(format!("Folder: {label}")).size(11.0)).min_size(egui::vec2(ui.available_width(), 22.0));
     egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
         ui.set_min_width(240.0);
         ui.set_max_height(380.0);

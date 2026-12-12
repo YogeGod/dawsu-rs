@@ -61,6 +61,8 @@ fn wide_harness(scratch: &Scratch, lib: &Path) -> Harness<'static, WideState> {
         .build_ui_state(
             |ui, (app, browser): &mut WideState| {
                 theme::apply(ui.ctx());
+                // The app's own frame polls its background jobs (the preview decode) the same way.
+                app.poll();
                 egui::Frame::new().fill(theme::palette().panel).inner_margin(10).show(ui, |ui| window::show_wide(ui, app, None, browser));
             },
             (app, browser),
@@ -193,11 +195,11 @@ fn the_docked_tab_pops_out_shows_the_picked_card_and_brings_it_back() {
     harness.run_steps(3);
     assert_eq!(harness.state().browser.selected_key(), Some("Lasse/kick_punchy_02.wav"));
 
-    harness.get_by_label("⧉ Window").click();
+    harness.get_by_label("Open in window").click();
     harness.run_steps(3);
     assert!(harness.state().browser.window_open);
     assert!(harness.query_by_label("The sample browser is in its own window.").is_some());
-    assert!(harness.query_by_label("⠿ kick_punchy_02.wav").is_some(), "the picked sample is a card to drag");
+    assert!(harness.query_by_label("Drag this card onto a lane.").is_some(), "the picked sample is a card to drag");
     // In the headless test the window is drawn inside the main one: press the button through accessibility.
     harness.get_by_label("⇤ Bring back").click_accesskit();
     harness.run_steps(3);
@@ -253,4 +255,59 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
             if p.is_dir() { walk(&p) } else { vec![p] }
         })
         .collect()
+}
+
+/// Renders the browser for the owner's "dawsu! UI changes" page: `DAWSU_BROWSER_SHOTS=<folder>`
+/// writes `sample-browser-window.png` and `sample-browser-docked.png` there. Off by default.
+#[test]
+fn render_sample_browser_shots() {
+    let Ok(dir) = std::env::var("DAWSU_BROWSER_SHOTS") else { return };
+    let _guard = warp_snapshot_guard();
+    let dir = PathBuf::from(dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // The window, 1180 x 760, with a folder open and a sample picked.
+    let scratch = Scratch::new("shots-sample-browser-wide");
+    let lib = pack_library(&scratch);
+    let mut h = wide_harness(&scratch, &lib);
+    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    wide_until(&mut h, "the library scan", |(_, b)| cache.is_file() && b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    h.state_mut().1.tree_expanded.insert("midorijeon [PRESETS]".into());
+    h.run_steps(2);
+    h.get_by_label("drum-hitnormal.wav").click();
+    let root = lib.clone();
+    wide_until(&mut h, "thumbnails and the preview", |(app, b)| {
+        let done = b.services.thumbs.as_ref().is_some_and(|t| !t.busy()) && b.source.is_some() && !root.as_os_str().is_empty();
+        done && app.media_preview_snapshot().is_some_and(|s| s.wave.is_some())
+    });
+    h.event(egui::Event::PointerGone);
+    h.run_steps(10);
+    h.render().expect("wgpu render").save(dir.join("sample-browser-window.png")).unwrap();
+
+    // The docked tab in the editor, 1600 x 900, the Role grid open.
+    let scratch = Scratch::new("shots-sample-browser-docked");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = pack_library(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = true;
+    });
+    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
+    harness.run_steps(3);
+    harness.get_by_label("Role filter").click();
+    harness.run_steps(2);
+    harness.get_by_label("snare_late.wav").click();
+    let root = lib.clone();
+    step_until(&mut harness, Duration::from_secs(10), |n| {
+        let b = &n.browser;
+        let done = b.services.thumbs.as_ref().is_some_and(|t| !t.busy()) && b.source.is_some() && !root.as_os_str().is_empty();
+        done && n.app.media_preview_snapshot().is_some_and(|s| s.wave.is_some())
+    });
+    harness.event(egui::Event::PointerGone);
+    harness.run_steps(10);
+    harness.render().expect("wgpu render").save(dir.join("sample-browser-docked.png")).unwrap();
 }

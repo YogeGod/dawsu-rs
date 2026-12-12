@@ -66,8 +66,12 @@ pub struct ThumbCache {
 struct WorkerGuard(Arc<Mutex<State>>);
 
 impl Drop for WorkerGuard {
+    /// A worker that panics frees the slot, so the next request starts a new one. A worker that
+    /// ends normally frees it itself, under the lock that saw the queue empty.
     fn drop(&mut self) {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).worker = false;
+        if std::thread::panicking() {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).worker = false;
+        }
     }
 }
 
@@ -175,9 +179,15 @@ impl ThumbCache {
                 let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 let Some(job) = state.queue.pop_front() else {
                     let keys: Vec<String> = state.roots.iter().filter(|(_, r)| r.unsaved > 0).map(|(k, _)| k.clone()).collect();
+                    if keys.is_empty() {
+                        // Free the slot under the lock that saw the queue empty: a request after
+                        // this starts a new worker instead of waiting on this one.
+                        state.worker = false;
+                        return;
+                    }
                     drop(state);
                     keys.iter().for_each(|k| self.save(k));
-                    return;
+                    continue;
                 };
                 state.queued.remove(&(job.key.clone(), job.rel_path.clone()));
                 let load = state.roots.get(&job.key).is_none_or(|r| !r.loaded);

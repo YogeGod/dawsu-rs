@@ -60,8 +60,14 @@ fn row(ui: &mut egui::Ui, name: &str, count: usize, depth: usize, arrow: Option<
     let mut arrow_clicked = false;
     if let Some(open) = arrow {
         let a = ui.interact(arrow_rect, resp.id.with("arrow"), Sense::click());
-        let g = ui.painter().layout_no_wrap((if open { "▾" } else { "▸" }).into(), FontId::proportional(11.0), p.muted);
-        ui.painter().galley(egui::pos2(arrow_rect.left(), rect.center().y - g.size().y * 0.5), g, p.muted);
+        // A painted triangle: the UI font has no small arrow glyphs.
+        let c = egui::pos2(arrow_rect.left() + 5.0, rect.center().y);
+        let pts = if open {
+            vec![c + egui::vec2(-3.5, -2.0), c + egui::vec2(3.5, -2.0), c + egui::vec2(0.0, 2.5)]
+        } else {
+            vec![c + egui::vec2(-2.0, -3.5), c + egui::vec2(2.5, 0.0), c + egui::vec2(-2.0, 3.5)]
+        };
+        ui.painter().add(egui::Shape::convex_polygon(pts, p.muted, egui::Stroke::NONE));
         a.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, if open { format!("Fold {name}") } else { format!("Open {name}") }));
         arrow_clicked = a.clicked();
     }

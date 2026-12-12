@@ -78,7 +78,9 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
 
     egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(
         ui,
-        |ui| {
+        // Top to bottom even inside the side panel's bottom-up layout: name, notes, waveform,
+        // switches, actions.
+        |ui| ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             let playing = snapshot.is_some_and(|s| s.playing);
             let loading = snapshot.is_some_and(|s| s.loading);
@@ -313,7 +315,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     }
                 });
             });
-        },
+        }).inner,
     );
 
     action

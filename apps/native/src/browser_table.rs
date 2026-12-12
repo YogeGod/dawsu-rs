@@ -112,7 +112,9 @@ pub fn show(ui: &mut egui::Ui, entries: &[MediaSampleEntry], rows: &[MediaQueryR
     let row_h = if state.wide { WIDE_ROW_HEIGHT } else { ROW_HEIGHT };
     let avail_w = ui.available_width().max(180.0);
     let wave_w = if state.wide { 120.0 } else { 52.0 };
-    let right_cols: f32 = columns(state.wide).iter().map(|c| c.1 + 4.0).sum::<f32>() + ROLE_COL_W + 4.0;
+    // The docked tab has no Role column: the waveform's color says the role, the name gets the room.
+    let role_w = if state.wide { ROLE_COL_W + 4.0 } else { 0.0 };
+    let right_cols: f32 = columns(state.wide).iter().map(|c| c.1 + 4.0).sum::<f32>() + role_w;
     let lead_w = wave_w + if state.wide { STAR_COL_W + 4.0 } else { 0.0 } + 10.0;
     let name_w = (avail_w - lead_w - right_cols - 8.0).max(72.0);
 
@@ -122,7 +124,9 @@ pub fn show(ui: &mut egui::Ui, entries: &[MediaSampleEntry], rows: &[MediaQueryR
         ui.add_space(lead_w - 4.0);
         header_cell(ui, "Name", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Name), query);
         header_cell(ui, "Pack", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Folder), query);
-        header_cell(ui, "Role", ROLE_COL_W, egui::Align::LEFT, None, query);
+        if state.wide {
+            header_cell(ui, "Role", ROLE_COL_W, egui::Align::LEFT, None, query);
+        }
         for (title, w, col) in columns(state.wide) {
             header_cell(ui, title, w, egui::Align::RIGHT, col, query);
         }
@@ -388,6 +392,7 @@ fn sample_table_row(
     // Role badge: filled for a sure role, outlined when the pack says "listen to check" or the
     // name is only a guess.
     let sure = facets.is_some_and(|f| f.role_source == RoleSource::Pack);
+    if l.wide {
     let badge = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(ROLE_COL_W - 4.0, 16.0));
     if sure {
         ui.painter().rect_filled(badge, CornerRadius::same(8), tint.gamma_multiply(0.25));
@@ -395,6 +400,7 @@ fn sample_table_row(
     ui.painter().rect_stroke(badge, CornerRadius::same(8), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
     text_at(ui, role.label().into(), FontId::proportional(10.5), tint, badge.left() + 6.0, badge.center().y, badge.width() - 8.0, false);
     x += ROLE_COL_W + 4.0;
+    }
 
     if l.wide {
         text_at(ui, slot.clone().unwrap_or_else(|| "—".into()), FontId::monospace(10.5), p.muted, x, rect.center().y, SLOT_COL_W, false);
@@ -414,7 +420,7 @@ fn sample_table_row(
     }
 
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, &entry.file_name));
-    let mut tip = entry.rel_path.clone();
+    let mut tip = format!("{}\n{}", entry.rel_path, role.label());
     if let Some(late) = &late {
         tip.push_str(&format!("\nStarts {late} late: the hit sounds after the beat. \"Start at hit\" cuts the silence when it goes into the map."));
     }

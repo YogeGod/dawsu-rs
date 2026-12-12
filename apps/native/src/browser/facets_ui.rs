@@ -155,13 +155,13 @@ pub(crate) fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
 pub(crate) fn filter_columns(ui: &mut egui::Ui, filters: &mut BrowserFilters, view: &FacetView<'_>, height: f32) {
     let w = ui.available_width();
     let gap = 8.0;
-    let widths = [w * 0.31, w * 0.18, w * 0.31, w * 0.2 - 3.0 * gap];
+    let widths = [(w - 3.0 * gap) * 0.3, (w - 3.0 * gap) * 0.18, (w - 3.0 * gap) * 0.32, (w - 3.0 * gap) * 0.2];
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = gap;
-        ui.allocate_ui(egui::vec2(widths[0], height), |ui| column(ui, "Pack", height, |ui| pack_items(ui, filters, view)));
-        ui.allocate_ui(egui::vec2(widths[1], height), |ui| column(ui, "Role", height, |ui| role_items(ui, filters, view)));
-        ui.allocate_ui(egui::vec2(widths[2], height), |ui| column(ui, "Slot (sample set × sound)", height, |ui| slot_grid(ui, filters, view)));
-        ui.allocate_ui(egui::vec2(widths[3], height), |ui| column(ui, "Tags", height, |ui| tag_items(ui, filters, view)));
+        ui.allocate_ui_with_layout(egui::vec2(widths[0], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Pack", height, |ui| pack_items(ui, filters, view)));
+        ui.allocate_ui_with_layout(egui::vec2(widths[1], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Role", height, |ui| role_items(ui, filters, view)));
+        ui.allocate_ui_with_layout(egui::vec2(widths[2], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Slot (sample set × sound)", height, |ui| slot_grid(ui, filters, view)));
+        ui.allocate_ui_with_layout(egui::vec2(widths[3], height), egui::Layout::top_down(egui::Align::Min), |ui| column(ui, "Tags", height, |ui| tag_items(ui, filters, view)));
     });
 }
 
