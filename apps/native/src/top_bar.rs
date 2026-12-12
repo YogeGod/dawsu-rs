@@ -191,6 +191,23 @@ fn fold_button(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Opti
     asked
 }
 
+fn header_fit_id() -> egui::Id {
+    egui::Id::unique("dawsu-top-bar-fit")
+}
+
+/// The header's narrow-window steps (`fit.rs`): `0` full, `1` Overview / Export… / Save as icons,
+/// `2` also the logo without its word, `3` no Overview button (View › Overview and F2 stay).
+/// `overview` is whether the Overview button shows at full width.
+pub fn header_fit_level(ctx: &egui::Context, editor: bool, overview: bool, bar_w: f32) -> usize {
+    crate::fit::level(ctx, header_fit_id(), u64::from(editor) | (u64::from(overview) << 1), 4, bar_w)
+}
+
+/// Records the bar width `level` needs: the transport's width more than its `slot_w` slot.
+pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, bar_w: f32) {
+    let width = last_transport_rect(ctx).map_or(FIRST_FRAME_WIDTH, |r| r.width());
+    crate::fit::record(ctx, header_fit_id(), level, bar_w - slot_w + width, bar_w);
+}
+
 /// Draws `add` inside `slot`, clipped to it, with its centre on `center_x` where it fits.
 pub fn centered_in_slot(ui: &mut egui::Ui, slot: Rect, center_x: f32, add: impl FnOnce(&mut egui::Ui)) {
     let width = last_transport_rect(ui.ctx()).map_or(FIRST_FRAME_WIDTH, |r| r.width());

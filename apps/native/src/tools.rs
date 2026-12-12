@@ -165,28 +165,15 @@ pub fn show_compact(
                 });
             });
         }
-        if !keys && let Some(s) = scene {
+        if !keys && vis.insert_volume && let Some(s) = scene {
             ui.add_space(if compact { 4.0 } else { 6.0 });
             insert_volume_well(ui, app, s.insert_volume, s.insert_volume_match, compact);
         }
         ui.add_space(gap);
-        // Audition (always shown) and Object lines (hidden in Focus mode).
-        crate::chrome::well(ui, 32.0, |ui| {
-            let items: &[(&str, &str, &str, &str, bool)] = &[
-                ("audition", "Audition", "Audition", "Audition when placing hits", true),
-                ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects", vis.object_lines),
-            ];
-            for &(id, label, icon, tip, shown) in items {
-                if !shown {
-                    continue;
-                }
-                let on = crate::menus::toggle(app, id).unwrap_or(false);
-                if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact).on_hover_text(tip).clicked() {
-                    crate::menus::set_toggle(app, id, !on);
-                }
-            }
-        });
-        ui.add_space(gap);
+        if vis.audition || vis.object_lines {
+            audition_well(ui, app, vis.audition, vis.object_lines, compact);
+            ui.add_space(gap);
+        }
         if vis.playhead {
             crate::transport::playhead_group_compact(ui, app, follow, compact);
             ui.add_space(gap);
@@ -212,7 +199,8 @@ pub fn show_compact(
                 on = !on;
             }
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 5.0 });
-            let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group);
+            let slider_w = if vis.narrow_snap { crate::snap::NARROW_SLIDER_WIDTH } else { crate::snap::SLIDER_WIDTH };
+            let picked = crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w);
             ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
             let title = if objects {
                 "Snapping to beatmap objects — click to switch to beat grid"
@@ -273,11 +261,31 @@ pub fn show_compact(
     lanes_changed
 }
 
+/// `Audition` and `Object lines` in one well (each only when `audition` / `object_lines`); the
+/// ribbon and its narrow-window `…` menu share it.
+pub(crate) fn audition_well(ui: &mut egui::Ui, app: &mut Application, audition: bool, object_lines: bool, compact: bool) {
+    crate::chrome::well(ui, 32.0, |ui| {
+        let items: &[(&str, &str, &str, &str, bool)] = &[
+            ("audition", "Audition", "Audition", "Audition when placing hits", audition),
+            ("objectLines", "Object lines", "ObjectLines", "Show vertical lines at gameplay objects", object_lines),
+        ];
+        for &(id, label, icon, tip, shown) in items {
+            if !shown {
+                continue;
+            }
+            let on = crate::menus::toggle(app, id).unwrap_or(false);
+            if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon), label, on), compact).on_hover_text(tip).clicked() {
+                crate::menus::set_toggle(app, id, !on);
+            }
+        }
+    });
+}
+
 /// Cubase Drum Editor Note Insert Velocity (`Insert Vol`) toolbar control: compact `5..=100%`
 /// numeric DragValue plus a preset dropdown synced with `scene.insert_volume` / `app.set_insert_volume`.
 /// Defaults to `Match hit (auto)` when opening a difficulty so drawing additions onto existing
 /// circles/sliders inherits their green-line volume instead of triggering `VolumesDiffer` WAV mixes.
-fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, match_hit: bool, compact: bool) {
+pub(crate) fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, match_hit: bool, compact: bool) {
     const PRESETS: [(i32, &str); 4] = [(35, "35% Ghost"), (70, "70% Mid"), (85, "85% Loud"), (100, "100% Hard")];
     let p = crate::theme::palette();
     let label = if !compact && ui.ctx().content_rect().width() >= 1680.0 { "Insert Vol" } else { "Vol" };

@@ -33,6 +33,7 @@ mod edit_dialogs;
 mod editor_screen;
 mod event_color;
 mod export;
+mod fit;
 mod folder_dnd;
 mod follow_ui;
 mod gpu_memory;
@@ -1124,9 +1125,10 @@ impl Native {
             .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
             .show(ui, |ui| {
                 let bar_rect = ui.max_rect();
+                let header_level = top_bar::header_fit_level(ui.ctx(), editor, editor && !self.keys_mode, bar_rect.width());
                 let asked = ui
                     .horizontal_centered(|ui| {
-                        if header::brand(ui, !showing_start) {
+                        if header::brand(ui, !showing_start, header_level >= 2) {
                             go_home = true;
                         }
                         ui.add_space(12.0);
@@ -1141,10 +1143,11 @@ impl Native {
                                 open_palette_from_bar = true;
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode);
+                                header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode && header_level < 3, header_level >= 1);
                                 ui.add_space(8.0);
                                 // Transport centred on the window, clipped to the gap between map_chip and Export….
                                 let transport_slot = ui.available_rect_before_wrap();
+                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), bar_rect.width());
                                 if transport_slot.width() > 40.0 {
                                     top_bar::centered_in_slot(ui, transport_slot, bar_rect.center().x, |ui| {
                                         transport::show(ui, &mut self.app, &mut self.transport, selection_time.as_deref(), self.playback_start);
