@@ -893,6 +893,8 @@ pub struct Song {
     pub peaks: Vec<f32>,
     /// Circles and slider heads (`kind`, time), and slider bodies and spinners (start, end).
     pub objects: Vec<(&'static str, f64)>,
+    /// The times Snap mode Objects snaps to (`Composer::object_times`), sorted: its lines.
+    pub snap_objects: Vec<f64>,
     pub spans: Vec<(f64, f64)>,
     /// Every moment's time and volume, for the overview strip.
     pub moments: Vec<(f64, i32)>,
@@ -927,6 +929,7 @@ pub fn song(app: &Application) -> Song {
         duration_ms: app.duration_ms().max(document.duration_ms()),
         peaks: app.active_waveform().iter().map(|bin| bin.peak).collect(),
         objects: overlay.points.iter().map(|&(kind, time, _)| (kind, time)).collect(),
+        snap_objects: document.composer.object_times().iter().map(|t| t.ms()).collect(),
         spans: overlay.spans.iter().map(|&(_, start, end, _)| (start, end)).collect(),
         moments: document.composer.hitsounds().moments().iter().map(|m| (m.time().ms(), m.volume())).collect(),
         points: overlay.points.clone(),
@@ -939,6 +942,17 @@ pub fn song(app: &Application) -> Song {
         max_span_ms: gameplay_spans.iter().map(|s| s.2 - s.1).fold(0.0, f64::max),
         gameplay_spans,
         slider_ticks,
+    }
+}
+
+/// The times of the object lines, sorted: in Snap mode Objects exactly the snap targets (so every
+/// line is a place an edit can land, and every such place has a line); otherwise the Song row's
+/// circles and slider points (View > Object lines).
+pub fn object_line_times<'a>(app: &Application, song: &'a Song) -> std::borrow::Cow<'a, [f64]> {
+    if app.document().is_some_and(crate::grid::objects_mode) {
+        std::borrow::Cow::Borrowed(&song.snap_objects)
+    } else {
+        std::borrow::Cow::Owned(song.objects.iter().map(|o| o.1).collect())
     }
 }
 
@@ -1704,7 +1718,7 @@ pub fn show(
     let reduced_motion = app.preferences().reduced_motion || ui.style().animation_time == 0.0;
     if let Some(keys) = keys.as_mut() {
         // Keysounds mode: the track list and keys, the roll and the velocity lane.
-        let objects: Vec<f64> = song.objects.iter().map(|o| o.1).collect();
+        let objects = object_line_times(app, song);
         let roll_hovered = !view.ruler_scrubbing
             && !song_splitter_active
             && !egui::Popup::is_any_open(ui.ctx())
@@ -1738,9 +1752,10 @@ pub fn show(
     if keys.is_none() && crate::grid::object_lines_on(app) && width > 0.0 {
         let vis_lo_ms = view.ms_of(-0.5);
         let vis_hi_ms = view.ms_of(width + 0.5);
-        let lo = song.objects.partition_point(|o| o.1 < vis_lo_ms);
-        let hi = song.objects.partition_point(|o| o.1 <= vis_hi_ms).max(lo);
-        for &(_, time) in &song.objects[lo..hi] {
+        let times = object_line_times(app, song);
+        let lo = times.partition_point(|&t| t < vis_lo_ms);
+        let hi = times.partition_point(|&t| t <= vis_hi_ms).max(lo);
+        for &time in &times[lo..hi] {
             let x = (time_left + view.x_of(time)).round();
             if x >= time_left && x <= main.right() && object_xs.last() != Some(&x) {
                 object_xs.push(x);

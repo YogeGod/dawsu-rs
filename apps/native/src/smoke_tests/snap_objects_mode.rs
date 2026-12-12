@@ -91,6 +91,21 @@ fn objects_mode_shows_lines_only_at_objects_and_grid_mode_brings_the_grid_back()
     assert!(crate::grid::object_lines_on(&harness.state().app), "Grid mode: object lines follow View > Object lines (on)");
 }
 
+/// Objects mode: every line is a snap target and every snap target has a line, on a map with a
+/// repeat slider (head, repeats, end) and a spinner (its end is a snap target too).
+#[test]
+fn objects_mode_lines_are_exactly_the_snap_targets() {
+    let (_scratch, mut harness) = opened("kittest-snap-objects-targets");
+    set_mode(&mut harness, SnapMode::Objects);
+    let app = &harness.state().app;
+    let targets: Vec<f64> = app.document().expect("a difficulty is open").composer.object_times().iter().map(|t| t.ms()).collect();
+    let song = crate::timeline::song(app);
+    let lines = crate::timeline::object_line_times(app, &song);
+    assert!(targets.iter().any(|&t| (t - 3500.0).abs() < 0.5), "the spinner end is a snap target: {targets:?}");
+    assert!(targets.iter().filter(|&&t| t > 1000.0 && t < 2500.0).count() >= 3, "the repeat slider's repeats and end are snap targets: {targets:?}");
+    assert_eq!(lines.as_ref(), targets.as_slice(), "Objects mode: the lines are the snap targets");
+}
+
 /// The object lines are a calm teal from the palette, never the old amber of the Keysounds roll.
 #[test]
 fn object_lines_use_the_palette_teal() {

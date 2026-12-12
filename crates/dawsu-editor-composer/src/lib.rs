@@ -114,6 +114,11 @@ impl Composer {
     pub fn hitsounds(&self) -> &Hitsounds {
         self.history.document()
     }
+    /// The times Snap mode Objects snaps to (every moment on a hit object: circles, slider heads,
+    /// repeats and ends, spinner ends), sorted and without duplicates.
+    pub fn object_times(&self) -> &[SongTime] {
+        &self.object_times
+    }
     pub fn dirty(&self) -> bool {
         self.history.is_dirty()
     }
