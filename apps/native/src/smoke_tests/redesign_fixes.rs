@@ -7,7 +7,7 @@ use crate::Native;
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::time::Duration;
 
 /// A copied map with one unsaved edit, and the window's close button pressed: the quit dialog shows.
@@ -96,4 +96,52 @@ fn quit_dialog_save_saves_then_closes_the_window() {
     h.get_by_label("Save").click();
     step_until(&mut h, Duration::from_secs(10), |n| n.closing.allowed);
     assert!(sent_close(&h), "Save asks the window to close once the save is done");
+}
+
+/// One slider on a copied map, the "Slider sounds" rows shown.
+fn slider_rows(scratch: &Scratch) -> Harness<'static, Native> {
+    let map = scratch.path("SliderRows.osu");
+    let raw = concat!(
+        "osu file format v14\r\n",
+        "[General]\r\nMode:0\r\n",
+        "[Metadata]\r\nTitle:SliderRows\r\nArtist:Test\r\nVersion:Hard\r\n",
+        "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+        "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n",
+        "[HitObjects]\r\n",
+        "100,100,1000,2,0,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\r\n",
+    );
+    std::fs::write(&map, raw).unwrap();
+    let mut h = build_harness(scratch);
+    open_copied_map(&mut h, map);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+    h.get_by_label(crate::slider_lanes::HEADER_LABEL).click();
+    h.run_steps(2);
+    assert!(h.state().app.preferences().slider_samples_drawer_open, "the \"Slider sounds\" header opens the rows");
+    h
+}
+
+/// The rows were "sliderslide / sliderwhistle / slidertick" with a "click dot" and a hint line in
+/// the timeline. Now they read as the lanes below and their switch and set change the slider.
+#[test]
+fn slider_sounds_rows_switch_the_selected_sliders_whistle_and_set() {
+    let scratch = Scratch::new("redesign-slider-rows");
+    let mut h = slider_rows(&scratch);
+    assert!(h.query_by_label(crate::slider_lanes::WHISTLE_SWITCH_LABEL).is_some_and(|n| n.accesskit_node().is_disabled()), "no slider selected: the switch cannot be used");
+    let object = h.state().app.slider_bodies_summary()[0].object;
+    h.state_mut().app.select_song_object(object, false);
+    h.run_steps(2);
+    let set_before = h.state().app.slider_body_info(0).unwrap().set;
+    h.get_by_label(crate::slider_lanes::WHISTLE_SWITCH_LABEL).click();
+    h.run_steps(2);
+    assert!(h.state().app.slider_body_info(0).unwrap().whistle, "the switch turns the slide whistle on");
+    h.get_by_label(crate::slider_lanes::WHISTLE_SWITCH_LABEL).click();
+    h.run_steps(2);
+    assert!(!h.state().app.slider_body_info(0).unwrap().whistle, "and off again");
+    h.get_by_label("Slide sample set").click();
+    h.run_steps(2);
+    let set_after = h.state().app.slider_body_info(0).unwrap().set;
+    assert_ne!(set_after, set_before, "the Slide set pill changes the selected slider's set");
+    let row_h = crate::slider_lanes::lane_h(&h.state().app);
+    assert!((row_h - h.state().app.row_height().clamp(24.0, 30.0)).abs() < 0.01, "the rows take the lanes' height");
 }

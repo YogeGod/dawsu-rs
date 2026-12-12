@@ -52,7 +52,7 @@ fn slider_samples_drawer_alt_click_draw_double_click_select_and_tick_override() 
         let time_left = s.view.drop_geom.time_left;
         let info = s.app.slider_body_info(0).unwrap();
         let mid_ms = (info.start_ms + info.end_ms) * 0.5;
-        let y = tl.top() + crate::timeline::RULER_H + crate::slider_lanes::HEADER_H + crate::slider_lanes::LANE_H * 1.5;
+        let y = tl.top() + crate::timeline::RULER_H + crate::slider_lanes::HEADER_H + crate::slider_lanes::lane_h(&s.app) * 1.5;
         egui::pos2(time_left + s.view.x_of(mid_ms), y)
     };
     assert!(!h.state().app.slider_body_info(0).unwrap().whistle);

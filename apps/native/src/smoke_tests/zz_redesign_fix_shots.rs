@@ -71,6 +71,12 @@ fn render_redesign_fix_shots() {
         h.state_mut().app.set_slider_samples_drawer_open(true);
         h.run_steps(3);
     });
+    shoot("slider-samples-selected", full, &|h| {
+        h.state_mut().app.set_slider_samples_drawer_open(true);
+        let (object, _, _) = first_slider(h.state());
+        h.state_mut().app.select_song_object(object, false);
+        h.run_steps(3);
+    });
     shoot("topbar-focus", full, &|h| h.state_mut().app.set_workspace_preset(dawsu_application::WorkspacePreset::Focus));
     shoot("topbar-studio", full, &|h| h.state_mut().app.set_workspace_preset(dawsu_application::WorkspacePreset::Studio));
     shoot("topbar-1024", egui::vec2(1024., 640.), &|_| {});
