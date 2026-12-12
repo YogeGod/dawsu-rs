@@ -137,8 +137,15 @@ pub fn brighten_for_hit(base: Color32, intensity: f32) -> Color32 {
     crate::timeline_ux::blend(base, Color32::WHITE, intensity.clamp(0.0, 1.0) * 0.45)
 }
 
-/// Paints row `row`'s visible hits into `batch`, and queues the custom-fill volume bars and amber
-/// sample-set merge underlines.
+/// Distance in px from mark `i` to its nearest neighbour in `xs` (`f32::INFINITY` when alone).
+fn neighbour_px(xs: &[f32], i: usize) -> f32 {
+    let before = i.checked_sub(1).and_then(|j| xs.get(j)).map_or(f32::INFINITY, |&p| xs[i] - p);
+    let after = xs.get(i + 1).map_or(f32::INFINITY, |&n| n - xs[i]);
+    before.min(after)
+}
+
+/// Paints row `row`'s visible hits into `batch`, and queues the volume meters
+/// (`(x, meter bottom, row top, volume)`) and amber sample-set merge underlines.
 #[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
 pub fn paint_row_hits(
     batch: &mut DiamondBatch,
@@ -170,9 +177,11 @@ pub fn paint_row_hits(
         |ms| problem_times.contains(&(ms.round() as i64)),
         |ms| merge_times.is_some_and(|set| set.contains(&(ms.round() as i64))),
     );
-    for mark in marks {
-        let x = time_left + view.x_of(mark.ms);
-        let (base_colour, custom_fill) = crate::event_color::resolve_hitsound_fill(row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
+    let mode = crate::event_color::note_colors();
+    let xs: Vec<f32> = marks.iter().map(|m| time_left + view.x_of(m.ms)).collect();
+    for (i, mark) in marks.into_iter().enumerate() {
+        let x = xs[i];
+        let (base_colour, _) = crate::event_color::resolve_hitsound_fill(mode, row.muted, mark.volume, row.colour.as_deref(), mark.rgb);
         let light = if !row.muted && mark.volume.is_some() {
             hit_light_intensity(lighting.playhead_ms, mark.ms, lighting.playing, lighting.reduced_motion)
         } else {
@@ -193,8 +202,12 @@ pub fn paint_row_hits(
             batch.push(x, mid, radius + RING_GAP, height + RING_GAP, Color32::TRANSPARENT, ring);
         }
         batch.push(x, mid, radius, height, colour, stroke);
-        if custom_fill && let Some(vol) = mark.volume {
-            custom_vol_bars.push((x, mid, top, vol));
+        // The volume meter shows in both Note colors modes, unless the note is too small or crowded.
+        if !row.muted
+            && let Some(vol) = mark.volume
+            && crate::event_color::volume_meter_visible(radius, neighbour_px(&xs, i))
+        {
+            custom_vol_bars.push((x, crate::event_color::volume_meter_bottom(mid, radius, top, row_h, mark.merged), top, vol));
         }
         if mark.merged {
             let (y0, y1) = merge_underline_y_range(top, row_h, mid, height);
@@ -332,6 +345,92 @@ mod tests {
                 assert!(y1 <= top + row_h, "y1 {y1} > bottom {} (row_h={row_h})", top + row_h);
                 assert!((y1 - y0 - 2.0).abs() < 1e-4, "expected 2 px height, got {}", y1 - y0);
             }
+        }
+    }
+
+    /// The volume meter shows under spaced notes, and hides on crowded or too-small notes (kittest map).
+    #[test]
+    fn kittest_volume_meter_follows_zoom_and_lane_height_thresholds() {
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        let scratch = dawsu_test_support::Scratch::new("kittest-volume-meter");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source);
+        let mut row = harness.state().lanes.rows.iter().find(|r| !r.hits_ms.is_empty() && !r.muted).expect("unmuted lane with hits").clone();
+        let empty = std::collections::HashSet::new();
+        let meters = |row: &crate::timeline::Row, gap_ms: f64, row_h: f32| {
+            let mut row = row.clone();
+            row.hits_ms = (0..4).map(|i| 1000.0 + f64::from(i) * gap_ms).collect();
+            row.volumes = vec![Some(72); 4];
+            row.selected = vec![false; 4];
+            row.hit_colors = vec![None; 4];
+            let view = crate::timeline::View { start_ms: 900.0, ms_per_px: 1.0, ..Default::default() };
+            let mut bars = Vec::new();
+            let mut batch = DiamondBatch::with_capacity(8);
+            super::paint_row_hits(
+                &mut batch,
+                &mut bars,
+                &mut Vec::new(),
+                &row,
+                &view,
+                200.0,
+                2000.0,
+                100.0 + row_h / 2.0,
+                100.0,
+                row_h,
+                &empty,
+                None,
+                super::HitLighting::default(),
+            );
+            bars
+        };
+        let spaced = meters(&row, 40.0, 30.0);
+        assert_eq!(spaced.len(), 4, "spaced notes each show a meter");
+        assert!(spaced.iter().all(|&(_, bottom, top, vol)| vol == 72 && bottom <= top + 30.0), "the meter carries the exact volume and stays in the lane");
+        assert!(meters(&row, 10.0, 30.0).is_empty(), "notes 10 px apart are too crowded for a meter");
+        assert!(meters(&row, 40.0, 14.0).is_empty(), "a short lane makes notes too small to read a meter");
+        row.muted = true;
+        assert!(meters(&row, 40.0, 30.0).is_empty(), "a muted lane shows no meter");
+    }
+
+    /// Note colors screenshots (Volume and Lane color) on a copy of a showcase map. Off unless
+    /// `DAWSU_NOTE_SHOTS` names the showcase map folder and `DAWSU_NOTE_SHOTS_OUT` the PNG folder.
+    #[test]
+    fn render_note_colors_shots() {
+        let (Some(map_dir), Some(out)) = (std::env::var_os("DAWSU_NOTE_SHOTS"), std::env::var_os("DAWSU_NOTE_SHOTS_OUT")) else { return };
+        let _guard = crate::smoke_tests::warp_snapshot_guard();
+        let scratch = dawsu_test_support::Scratch::new("note-colors-shots");
+        let copy = scratch.path("map");
+        std::fs::create_dir_all(&copy).unwrap();
+        let mut osu = None;
+        for entry in std::fs::read_dir(&map_dir).unwrap().flatten() {
+            let target = copy.join(entry.file_name());
+            std::fs::copy(entry.path(), &target).unwrap();
+            if target.extension().is_some_and(|e| e == "osu") {
+                osu = Some(target);
+            }
+        }
+        let root = crate::mockups::harness::DataRoot::create();
+        let mut harness = crate::mockups::harness::build(&root, eframe::egui::vec2(1600.0, 900.0), None);
+        crate::smoke_tests::open_copied_map(&mut harness, osu.expect("a .osu in the showcase folder"));
+        crate::smoke_tests::settle_jobs(&mut harness, "showcase open");
+        // Give the lanes with hits their own colors, so the Lane color shot shows them.
+        let palette = ["#ff5a52", "#3cc4d8", "#9be37a", "#a67cff", "#ffcc4d"];
+        let rows: Vec<String> = harness.state().lanes.rows.iter().filter(|r| !r.hits_ms.is_empty()).map(|r| r.colour_key.clone()).collect();
+        for (i, key) in rows.into_iter().enumerate() {
+            let native = harness.state_mut();
+            crate::color_popover::set_lanes_color(&mut native.app, &mut native.drums, native.scene.as_ref(), &[key], Some(palette[i % palette.len()]));
+        }
+        harness.run_steps(5);
+        let start = std::env::var("DAWSU_NOTE_SHOTS_START").ok().and_then(|s| s.parse().ok()).unwrap_or(30_000.0);
+        let out = std::path::PathBuf::from(out);
+        for (mode, name) in [(crate::event_color::NoteColors::Volume, "note-colors-volume.png"), (crate::event_color::NoteColors::Lane, "note-colors-lane.png")]
+        {
+            crate::event_color::set_note_colors(&root.0, mode).unwrap();
+            harness.state_mut().view.start_ms = start;
+            harness.state_mut().view.ms_per_px = 3.0;
+            harness.run_steps(5);
+            crate::mockups::harness::render_png(&mut harness, &out.join(name));
         }
     }
 
