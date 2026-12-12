@@ -1,0 +1,379 @@
+//! Sending a public beta report to GitHub (owner, 2026-12-12: "everything on the GitHub"). Two
+//! routes, both started only by a click in the report form:
+//!
+//! - **Signed in**: the tester signs in with GitHub's device flow (the app shows a code, the tester
+//!   types it on github.com). The app only knows the public client id of the owner's GitHub App;
+//!   there is no secret in the app. The issue is then made in the tester's name.
+//! - **Without an account**: the report goes to the owner's small relay (`tools/report-relay`),
+//!   which holds its own GitHub token and makes the issue with the label `anonymous`.
+//!
+//! The client id and the relay address are public values set at build time
+//! (`DAWSU_GITHUB_CLIENT_ID`, `DAWSU_REPORT_RELAY`). When they are empty the routes are off and the
+//! form keeps its zip file and prefilled-link fallback. No token, secret or key is ever built in.
+//!
+//! The HTTP calls go through [`Transport`], so the tests answer them without a network.
+
+use crate::report::{Kind, Report};
+use serde::Deserialize;
+use std::time::Duration;
+
+pub mod token_store;
+
+/// The public client id of the owner's GitHub App (device flow on). Empty: no sign-in.
+pub const GITHUB_CLIENT_ID: &str = match option_env!("DAWSU_GITHUB_CLIENT_ID") {
+    Some(id) => id,
+    None => "",
+};
+/// The address of the owner's report relay (a Cloudflare Worker). Empty: no "Send without an account".
+pub const RELAY_URL: &str = match option_env!("DAWSU_REPORT_RELAY") {
+    Some(url) => url,
+    None => "",
+};
+/// The repository the issues go to.
+pub const REPO: &str = "YogeGod/dawsu-rs";
+/// The label every helper issue asks for (GitHub keeps labels only from people who may set them;
+/// the repository's labelling workflow adds them from the marker line).
+pub const FROM_HELPER_LABEL: &str = "from-helper";
+/// GitHub refuses issue bodies over 65,536 characters; above this the log stays out.
+pub const BODY_CAP: usize = 60_000;
+/// The biggest screenshot sent (the relay refuses bigger ones too).
+pub const SCREENSHOT_CAP: usize = 4 * 1024 * 1024;
+
+/// Where the calls go. Tests point it at nothing real.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub client_id: String,
+    pub relay_url: String,
+    pub github_web: String,
+    pub github_api: String,
+}
+
+impl Config {
+    /// The values built into this exe.
+    pub fn built_in() -> Config {
+        Config {
+            client_id: GITHUB_CLIENT_ID.trim().to_owned(),
+            relay_url: RELAY_URL.trim().trim_end_matches('/').to_owned(),
+            github_web: "https://github.com".into(),
+            github_api: "https://api.github.com".into(),
+        }
+    }
+
+    pub fn can_sign_in(&self) -> bool {
+        !self.client_id.is_empty()
+    }
+
+    pub fn can_relay(&self) -> bool {
+        !self.relay_url.is_empty()
+    }
+}
+
+/// One HTTP call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Request {
+    pub method: &'static str,
+    pub url: String,
+    /// A form body (`application/x-www-form-urlencoded`) or a JSON body.
+    pub body: Option<Body>,
+    /// The tester's GitHub token, sent as `Authorization: Bearer`. Never logged or shown.
+    pub token: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Body {
+    Form(String),
+    Json(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Response {
+    pub status: u16,
+    pub body: String,
+}
+
+pub trait Transport: Send + Sync {
+    fn send(&self, request: Request) -> Result<Response, String>;
+}
+
+/// The real transport: `reqwest` blocking, made on first use (call it off the egui thread).
+#[derive(Default)]
+pub struct Http {
+    client: std::sync::OnceLock<reqwest::blocking::Client>,
+}
+
+impl Transport for Http {
+    fn send(&self, request: Request) -> Result<Response, String> {
+        let client = match self.client.get() {
+            Some(client) => client,
+            None => {
+                let client = reqwest::blocking::Client::builder()
+                    .user_agent(concat!("dawsu-test-helper/", env!("CARGO_PKG_VERSION")))
+                    .timeout(Duration::from_secs(40))
+                    .build()
+                    .map_err(|e| format!("No connection could be set up: {e}"))?;
+                self.client.get_or_init(|| client)
+            }
+        };
+        let mut req = match request.method {
+            "GET" => client.get(&request.url),
+            _ => client.post(&request.url),
+        };
+        req = req.header("Accept", "application/json").header("X-GitHub-Api-Version", "2022-11-28");
+        if let Some(token) = &request.token {
+            req = req.bearer_auth(token);
+        }
+        req = match request.body {
+            Some(Body::Form(form)) => req.header("Content-Type", "application/x-www-form-urlencoded").body(form),
+            Some(Body::Json(json)) => req.header("Content-Type", "application/json").body(json),
+            None => req,
+        };
+        // The error text names the host only: no token or body can end up in it.
+        let response = req.send().map_err(|e| format!("No answer from {}: {}", host(&request.url), short_error(&e)))?;
+        let status = response.status().as_u16();
+        let body = response.text().unwrap_or_default();
+        Ok(Response { status, body })
+    }
+}
+
+fn short_error(e: &reqwest::Error) -> &'static str {
+    if e.is_timeout() {
+        "it took too long"
+    } else if e.is_connect() {
+        "no connection (are you online?)"
+    } else {
+        "the connection failed"
+    }
+}
+
+fn host(url: &str) -> &str {
+    url.split("://").nth(1).unwrap_or(url).split('/').next().unwrap_or(url)
+}
+
+/// The code the tester types on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct DeviceCode {
+    pub device_code: String,
+    pub user_code: String,
+    pub verification_uri: String,
+    #[serde(default = "five")]
+    pub interval: u64,
+    #[serde(default = "fifteen_minutes")]
+    pub expires_in: u64,
+}
+
+fn five() -> u64 {
+    5
+}
+
+fn fifteen_minutes() -> u64 {
+    900
+}
+
+/// One answer while the tester types the code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Poll {
+    Pending,
+    /// Ask less often (GitHub adds 5 seconds).
+    SlowDown,
+    Token(String),
+    Expired,
+    Denied,
+    Failed(String),
+}
+
+/// Why a send failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SendError {
+    /// The token is no longer good: the tester signs in again.
+    SignedOut,
+    /// Too many reports from this network in a short time (the relay).
+    TooMany,
+    Other(String),
+}
+
+impl SendError {
+    pub fn plain(&self) -> String {
+        match self {
+            SendError::SignedOut => "GitHub signed you out. Sign in again, then send.".into(),
+            SendError::TooMany => "Too many reports from your network just now. Wait a minute, then send again.".into(),
+            SendError::Other(e) => e.clone(),
+        }
+    }
+}
+
+/// A sent report: the issue on GitHub.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Sent {
+    #[serde(alias = "html_url")]
+    pub url: String,
+    pub number: u64,
+}
+
+/// Step 1 of the sign-in: asks GitHub for a code.
+pub fn start_sign_in(t: &dyn Transport, cfg: &Config) -> Result<DeviceCode, String> {
+    let form = format!("client_id={}", form_encode(&cfg.client_id));
+    let res = t.send(Request { method: "POST", url: format!("{}/login/device/code", cfg.github_web), body: Some(Body::Form(form)), token: None })?;
+    if res.status != 200 {
+        return Err(format!("GitHub did not give a sign-in code (error {}).", res.status));
+    }
+    serde_json::from_str(&res.body).map_err(|_| "GitHub gave an answer the helper does not understand.".to_owned())
+}
+
+/// Step 2, every `interval` seconds: has the tester typed the code?
+pub fn poll_sign_in(t: &dyn Transport, cfg: &Config, device_code: &str) -> Poll {
+    #[derive(Deserialize)]
+    struct Answer {
+        access_token: Option<String>,
+        error: Option<String>,
+    }
+    let form = format!(
+        "client_id={}&device_code={}&grant_type={}",
+        form_encode(&cfg.client_id),
+        form_encode(device_code),
+        form_encode("urn:ietf:params:oauth:grant-type:device_code")
+    );
+    let res = match t.send(Request { method: "POST", url: format!("{}/login/oauth/access_token", cfg.github_web), body: Some(Body::Form(form)), token: None }) {
+        Ok(res) => res,
+        Err(e) => return Poll::Failed(e),
+    };
+    let Ok(answer) = serde_json::from_str::<Answer>(&res.body) else {
+        return Poll::Failed(format!("GitHub gave an answer the helper does not understand (error {}).", res.status));
+    };
+    match (answer.access_token, answer.error.as_deref()) {
+        (Some(token), _) if !token.is_empty() => Poll::Token(token),
+        (_, Some("authorization_pending")) => Poll::Pending,
+        (_, Some("slow_down")) => Poll::SlowDown,
+        (_, Some("expired_token")) => Poll::Expired,
+        (_, Some("access_denied")) => Poll::Denied,
+        (_, Some(other)) => Poll::Failed(format!("GitHub said no to the sign-in ({other}).")),
+        _ => Poll::Failed("GitHub gave no sign-in answer.".into()),
+    }
+}
+
+/// The tester's GitHub name.
+pub fn user_login(t: &dyn Transport, cfg: &Config, token: &str) -> Result<String, SendError> {
+    #[derive(Deserialize)]
+    struct User {
+        login: String,
+    }
+    let res =
+        t.send(Request { method: "GET", url: format!("{}/user", cfg.github_api), body: None, token: Some(token.to_owned()) }).map_err(SendError::Other)?;
+    match res.status {
+        200 => serde_json::from_str::<User>(&res.body).map(|u| u.login).map_err(|_| SendError::Other("GitHub did not say who you are.".into())),
+        401 => Err(SendError::SignedOut),
+        s => Err(SendError::Other(format!("GitHub did not say who you are (error {s})."))),
+    }
+}
+
+/// The issue labels asked for: the kind, `from-helper`, and `anonymous` on the relay route.
+pub fn labels(kind: Kind, anonymous: bool) -> Vec<&'static str> {
+    let mut labels = vec![kind.label(), FROM_HELPER_LABEL];
+    if anonymous {
+        labels.push("anonymous");
+    }
+    labels
+}
+
+/// The marker line the labelling workflow reads (an HTML comment: GitHub does not show it).
+pub fn marker(kind: Kind) -> String {
+    format!("<!-- dawsu-helper:{} -->", kind.word())
+}
+
+/// The issue text: the report's own text (as the preview shows it), the picture as a link when
+/// it was uploaded, a line that says how it was sent, and the marker line.
+pub fn issue_body(report: &Report, screenshot_url: Option<&str>, anonymous: bool) -> String {
+    let shown = Report { screenshot_png: None, ..report.clone() };
+    let mut body = shown.body();
+    if body.chars().count() > BODY_CAP {
+        body = Report { log: None, ..shown }.body();
+    }
+    match (screenshot_url, report.screenshot_png.is_some()) {
+        (Some(url), _) => body.push_str(&format!("\n### Screenshot\n\n![Screenshot of the dawsu! window]({url})\n")),
+        (None, true) => body.push_str("\nThe tester also has a screenshot in their zip file (it could not be uploaded).\n"),
+        (None, false) => {}
+    }
+    let how = if anonymous { "without a GitHub account" } else { "by the tester's GitHub account" };
+    body.push_str(&format!("\n---\nSent from the dawsu! test helper, {how}.\n{}\n", marker(report.kind)));
+    body
+}
+
+/// The signed-in route: makes the issue in the tester's name.
+pub fn create_issue(t: &dyn Transport, cfg: &Config, token: &str, report: &Report, screenshot_url: Option<&str>) -> Result<Sent, SendError> {
+    let json = serde_json::json!({
+        "title": report.title(),
+        "body": issue_body(report, screenshot_url, false),
+        "labels": labels(report.kind, false),
+    });
+    let url = format!("{}/repos/{REPO}/issues", cfg.github_api);
+    let res = t.send(Request { method: "POST", url, body: Some(Body::Json(json.to_string())), token: Some(token.to_owned()) }).map_err(SendError::Other)?;
+    match res.status {
+        201 => serde_json::from_str(&res.body).map_err(|_| SendError::Other("The issue was made, but GitHub did not say where.".into())),
+        401 => Err(SendError::SignedOut),
+        403 | 404 => Err(SendError::Other(format!("GitHub did not let your account make the issue (error {}).", res.status))),
+        s => Err(SendError::Other(format!("GitHub did not take the report (error {s})."))),
+    }
+}
+
+/// Uploads the picture to the relay; returns its web address.
+pub fn upload_screenshot(t: &dyn Transport, cfg: &Config, png: &[u8]) -> Result<String, SendError> {
+    #[derive(Deserialize)]
+    struct Uploaded {
+        url: String,
+    }
+    if png.len() > SCREENSHOT_CAP {
+        return Err(SendError::Other("The screenshot is too big to send.".into()));
+    }
+    let json = serde_json::json!({ "png": base64(png) });
+    let res = relay(t, cfg, "media", json)?;
+    serde_json::from_str::<Uploaded>(&res.body).map(|u| u.url).map_err(|_| SendError::Other("The relay did not say where the picture is.".into()))
+}
+
+/// The route without an account: the relay makes the issue (label `anonymous`).
+pub fn send_anonymous(t: &dyn Transport, cfg: &Config, report: &Report) -> Result<Sent, SendError> {
+    let png = report.screenshot_png.as_deref().filter(|png| png.len() <= SCREENSHOT_CAP);
+    let json = serde_json::json!({
+        "kind": report.kind.word(),
+        "title": report.title(),
+        "body": issue_body(&Report { screenshot_png: None, ..report.clone() }, None, true),
+        "screenshot": png.map(base64),
+    });
+    let res = relay(t, cfg, "report", json)?;
+    serde_json::from_str(&res.body).map_err(|_| SendError::Other("The report was sent, but the relay did not say where it is.".into()))
+}
+
+fn relay(t: &dyn Transport, cfg: &Config, path: &str, json: serde_json::Value) -> Result<Response, SendError> {
+    let res = t
+        .send(Request { method: "POST", url: format!("{}/{path}", cfg.relay_url), body: Some(Body::Json(json.to_string())), token: None })
+        .map_err(SendError::Other)?;
+    match res.status {
+        200 | 201 => Ok(res),
+        429 => Err(SendError::TooMany),
+        413 => Err(SendError::Other("The report is too big to send. Untick the crash log or the screenshot.".into())),
+        s => Err(SendError::Other(format!("The report relay did not take it (error {s})."))),
+    }
+}
+
+/// `application/x-www-form-urlencoded` value encoding.
+fn form_encode(value: &str) -> String {
+    crate::report::percent_encode(value)
+}
+
+/// Standard base64 with padding.
+pub fn base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ABC[(n >> (18 - 6 * i) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

@@ -17,6 +17,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # Public beta reports: the zip file a tester attaches to an issue (`report.rs`).
 zip = { workspace = true }
+# Sending a public beta report to GitHub or the report relay (`send.rs`), only on the tester's click.
+reqwest = { workspace = true }
 # The bug recorder (S4): PNG pictures and the GIF. Test builds only (owner, DECISIONS.md
 # 2026-12-11); `gif` adds the `gif` and `color_quant` crates, never in a release build.
 image = { version = "0.25.10", default-features = false, features = ["png", "gif"] }

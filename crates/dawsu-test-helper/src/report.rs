@@ -1,7 +1,8 @@
 //! Public beta reports (plan `2026-12-12-public-beta-helper`, task 5): a bug or an idea, written
 //! by the tester, with the app version, the system and the recent log when the tester keeps them
 //! ticked. Nothing here uploads anything: the report becomes a zip file on disk, text for the
-//! clipboard, or a prefilled GitHub issue link the tester opens in the browser.
+//! clipboard, or a prefilled GitHub issue link the tester opens in the browser. Sending to GitHub
+//! is in `send.rs`, started only by the tester's click.
 //!
 //! Every output (preview, zip, clipboard, link) comes from one [`Report`] after [`Report::redacted`],
 //! so the tester sees exactly what goes out, with the Windows user name taken out of it.
@@ -36,11 +37,11 @@ impl Kind {
         }
     }
 
-    /// The GitHub label of the issue.
-    fn label(self) -> &'static str {
+    /// The GitHub label of the issue (owner, 2026-12-12: "bug" or "idea").
+    pub fn label(self) -> &'static str {
         match self {
             Kind::Bug => "bug",
-            Kind::Idea => "enhancement",
+            Kind::Idea => "idea",
         }
     }
 

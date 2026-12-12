@@ -1342,6 +1342,7 @@ dependencies = [
  "dawsu-foundation",
  "dawsu-test-support",
  "image",
+ "reqwest",
  "serde",
  "serde_json",
  "zip",

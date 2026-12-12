@@ -77,7 +77,7 @@ fn the_issue_link_is_prefilled_and_never_longer_than_the_cap() {
     assert!(url.starts_with(&format!("{ISSUES_URL}?labels=bug&title=")));
     assert!(decode(&url).contains(&report.body()), "a short report goes in whole");
     let idea = Report { kind: Kind::Idea, ..sample() }.issue_url();
-    assert!(idea.contains("labels=enhancement"));
+    assert!(idea.contains("labels=idea"));
 
     let long_log = Report { log: Some("line\n".repeat(5_000)), ..sample() };
     let url = long_log.issue_url();
