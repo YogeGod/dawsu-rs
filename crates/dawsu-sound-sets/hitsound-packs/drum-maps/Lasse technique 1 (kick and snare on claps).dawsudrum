@@ -45,6 +45,13 @@
       "MidiNote": 45
     },
     {
+      "Id": "fbfefce9-eb82-dfb3-6818-a5817686fb5d",
+      "Name": "Drum whistle",
+      "LaneKey": "BeatmapFile|drum-hitwhistle.wav",
+      "SlotKey": "BeatmapFile|drum-hitwhistle.wav",
+      "MidiNote": null
+    },
+    {
       "Id": "b4e43e99-af09-c5a5-e7ef-f7606bc6ae75",
       "Name": "Whistle",
       "LaneKey": "BeatmapFile|soft-hitwhistle.wav",

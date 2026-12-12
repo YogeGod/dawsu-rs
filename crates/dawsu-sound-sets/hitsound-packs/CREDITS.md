@@ -23,13 +23,16 @@ Each pack's `.json` file says where its roles and slots come from:
   `hitsounds_lasse_jan2021.7z`)
 - Guide: <https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8>
   (technique 1)
-- Licence: None stated.
+- Licence: None stated. The `useful defaults` folder holds osu! default samples (copyright ppy).
+- Files: his `hitsounding_starter_pack.zip` as he ships it (`kick_a.wav`, `snare_a.wav`,
+  `cymbal_a.wav`, `useful defaults/…`).
 - Roles: his guide's technique 1 (kick and snare both on claps, the cymbal and whistle copied into
-  both sets, toms on the drum additions). Slots: the sample names one of his own ranked maps uses,
-  BAND-MAID "I can't live without you" (<https://osu.ppy.sh/beatmapsets/1093430>). In that map's
-  folder, `normal-hitclap` measures as a kick and `soft-hitclap` as a snare. His other maps use
-  other custom indexes. The pack's own file list was not seen, so dawsu! looks for each sample
-  under its osu! name.
+  both sets, toms on the drum additions). Slots: his own ranked maps. The same audio (SHA-256) as
+  `kick_a` is `normal-hitclap` in BAND-MAID "DICE" (<https://osu.ppy.sh/beatmapsets/1248526>),
+  "I can't live without you" (1093430), "Watch out!" (1130504), "affection" (1160766) and
+  "Orange Iro no Ketsui" (910951); `snare_a` is `soft-hitclap` in the same maps; `cymbal_a` is
+  `soft-hitfinish` and `normal-hitfinish`; the `useful defaults` drum files are his drum slots in
+  15 maps.
 
 ## Lasse technique 2 (kick on normal-hitnormal)
 
@@ -38,10 +41,13 @@ Each pack's `.json` file says where its roles and slots come from:
 - Guide: <https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8>
   (technique 2)
 - Licence: None stated.
-- Roles and slots: his guide's technique 2 (one snare on both claps, the kick on
-  `normal-hitnormal`; he says `drum-hitnormal` is fine too). His ranked map Marie "worthless"
-  (<https://osu.ppy.sh/beatmapsets/1665052>) uses the kick on `normal-hitnormal` and the snare on
-  `soft-hitclap`. The file list was not seen.
+- Files: his `hitsounding_starter_pack.zip` as he ships it.
+- Roles: his guide's technique 2 (one snare on both claps, the kick on `normal-hitnormal`; he says
+  `drum-hitnormal` is fine too). Slots: his own ranked maps. `all purpose clap` is both
+  `soft-hitclap` and `normal-hitclap` in Rita "Laugh it up, Roll with it!"
+  (<https://osu.ppy.sh/beatmapsets/1963851>) and Primary "Inai Sekai" (560389). Marie "worthless"
+  (1665052) has its kick on `normal-hitnormal`. Those maps' kicks are not in the starter pack;
+  `kick_a` is the pack's kick, which his map "Yume Chizu" (467337) uses on `drum-hitnormal`.
 
 ## midorijeon [BASIC] Anime
 

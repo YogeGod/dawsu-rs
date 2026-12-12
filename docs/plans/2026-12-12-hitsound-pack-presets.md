@@ -8,10 +8,12 @@ not merged, not pushed.
 - **Trust level:** for midorijeon's kits the slots are sure (his files carry osu! sample names), but
   the drum names (Kick, Snare, Tom) are read from his guide. Nobody has listened to any file. Treat
   every drum name as "listen to check".
-- **Lasse's own preset files were not seen.** His pack is two archives on MEGA; reading them needs a
-  download (open question 3). His two presets follow his guide's techniques 1 and 2, and technique
-  1's slot names were checked in one of his ranked maps (BAND-MAID), where his kick and snare files
-  were measured.
+- **Lasse's presets now use his own files and his own slot choices.** His pack was already on this
+  PC (`E:\Claude\hitsounds_lasse_jan2021`, with `hitsounding_starter_pack.zip` inside). It ships no
+  preset file, but its samples are role-named (`kick_a.wav`, `snare_a.wav`, `cymbal_a.wav`). The
+  same audio (SHA-256) sits on fixed slots in 15 of his 20 ranked maps on this PC: `kick_a` on
+  `normal-hitclap`, `snare_a` on `soft-hitclap`, `cymbal_a` on the finishes. Both Lasse presets
+  name these files, so dawsu! finds them in the unzipped starter pack.
 - 13 presets for 4 real, public hitsound packs (Lasse's samples, midorijeon's `[PRESETS]` kits,
   Drum-Hitnormal's "Practice 1" set, Serendipity's 2014 custom sampleset). Each maps every file of
   the pack to an osu! sample slot and comes with a drum map in dawsu!'s own `.dawsudrum` format.
@@ -90,10 +92,13 @@ note back to one row.
 - **Web** (full notes: `side-session-notes/.../hitsound-packs-web-research.md`): the osu! forum,
   the osu! wiki, HackMD, GitHub, and the libraries listed in chapter 5 of Leomine's "Hitsound
   Resource Guide" (it already lists "dawsu! by Yoge God (WIP)" under tools).
-- **This PC**: a search of folder and file names (depth 4-5) on C:, D:, E: and F: found no
-  downloaded hitsound pack (only dawsu!'s own drum corpus). A pack in a deeper or oddly named folder
-  would be missed. The osu! `Songs` folder (read-only) has maps by Lasse, Net0, Leomine and Kibbleru;
-  their sample file lists were read as evidence of real practice (below).
+- **This PC**: a file-name search at any depth on C:, D:, E: and F: (for "lasse", the starter
+  pack's name and "hitsound pack") found Lasse's sample library at `E:\Claude\hitsounds_lasse_jan2021`
+  (2,430 files, with his starter pack zip and LKs's 2013 pack inside), its archive
+  `E:\hitsounds_lasse_jan2021.7z`, and 20 of his mapsets in `F:\osu!\Songs` and
+  `C:\Users\yogem\AppData\Local\osu!\Songs`. All were read only. The osu! `Songs` folder also has
+  maps by Net0, Leomine and Kibbleru; their sample file lists were read as evidence of real practice
+  (below).
 
 ## Packs
 
@@ -102,7 +107,7 @@ note back to one row.
 | midorijeon `[PRESETS]` (12 kits) | midorijeon | [Drive](https://drive.google.com/drive/folders/1kC2cUYk5rJp6wlIA2dOKyDGSNPX1VlaZ) | none stated | yes, all 12 kits (not their "Substitute/Alternate Toms" subfolders) | **9 presets**; the 3 `[MANIA]` kits are mania keysounds with free file names (`crash 1.wav`, `metal kick 6.wav`), so they have no osu! slots to map |
 | Practice 1 set | Drum-Hitnormal | [Drive](https://drive.google.com/open?id=1QrRoLkhigq2r3zdEA8dU7WU4iMdIsvli), [guide](https://osu.ppy.sh/community/forums/topics/573344) | none stated | yes, 15 files | **1 preset** |
 | Custom sampleset (2014) | Serendipity | [puu.sh zip](http://puu.sh/ctGvM/c2469cf7c2.zip), [post](https://osu.ppy.sh/community/forums/topics/15407) | none stated | readme only | **1 preset** |
-| Lasse's HS library | Lasse | [hitsounds.lasse.moe](http://hitsounds.lasse.moe) (MEGA), [guide](https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8) | none stated | two archives only: `hitsounding_starter_pack.zip` (1.9 MB, 2020) and `hitsounds_lasse_jan2021.7z` (257 MB); his own maps' sample folders | **2 presets** (his guide's techniques 1 and 2); exact pack file names: open question 3 |
+| Lasse's HS library | Lasse | [hitsounds.lasse.moe](http://hitsounds.lasse.moe) (MEGA), [guide](https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8) | none stated | two archives: `hitsounding_starter_pack.zip` (1.9 MB, 2020; read on this PC) and `hitsounds_lasse_jan2021.7z` (257 MB) | **2 presets** (his guide's techniques 1 and 2, with the starter pack's own file names, slots proved by hash in his maps) |
 | Net0's HS library | Net0 | [Drive](https://drive.google.com/drive/folders/1xpfSzxPxBH932BKHr5rk6lk6lGd1DbIq) | none stated | folders only (hundreds of files, many from commercial kits) | no: the built-in "Net0 hitsound kit" drum map covers its layout |
 | Leomine's HS library | Leomine | [Drive](https://drive.google.com/drive/folders/1AZPvyRn2S1m75B3Zu9Hna-zrwhmzFHKe) | none stated | `Drummers/Clear` only: a pick-list of variants | no: not one kit |
 | Mentai's samples | Mentai | s-ul.eu links in [his guide](https://osu.ppy.sh/community/forums/topics/722435) | none stated | no | no: single files; the built-in "Kick on normal-hitnormal" covers his layout |
@@ -124,7 +129,8 @@ Kibbleru wrote a guide but shares no pack. No osu! hitsound pack exists on GitHu
 
 No machine-readable preset file (for example a Mapping Tools or dawsu! file) was seen. The
 "presets" seen are folders of slot-named files (midorijeon), folder names (Net0) or guide text
-(Lasse, Serendipity). Not opened: Lasse's two archives, Net0's `Hitsounding by Net0.txt` and
+(Lasse, Serendipity). Lasse's starter pack (read on this PC) holds role-named samples and a link to
+his guide, no preset file. Not opened: Net0's `Hitsounding by Net0.txt` and
 `Hitsounding.png` (sign-in needed), and midorijeon's "Substitute/Alternate Toms" subfolders. Any of
 them could hold a mapping sheet.
 
@@ -152,12 +158,32 @@ hashed the files to find exact copies. No file was copied:
 
 BAND-MAID uses technique 1: its objects are mostly soft hitnormals with normal-clap additions
 (kick) and soft-clap additions (snare). Inai Sekai and Ouka Enbu put one snare on both claps, and
-Marie - worthless puts the kick on `normal-hitnormal`, as technique 2 says. Only one of four maps
-confirms technique 1's exact slots, so `slots_from: "author_maps"` rests on one map. `drum-hitclap`
-is one file in all four maps and measures as a tom;
-it may be osu!'s classic default tom, so the rows say "Tom 1" and "Tom 2", not "Lasse's toms".
-`drum-hitwhistle` differs between maps (a whistle copy, another file, a kick), so technique 1 has
-no drum-whistle row.
+Marie - worthless puts the kick on `normal-hitnormal`, as technique 2 says.
+
+**His starter pack settles the slots.** His sample library was found on this PC at
+`E:\Claude\hitsounds_lasse_jan2021` (read-only; the `hitsounds_lasse_jan2021.7z` archive is at
+`E:\`). Its `hitsounding starter pack\hitsounding_starter_pack.zip` (March 2020) holds
+`all purpose clap`, `kick_a/b/c`, `kick_electronic_a/b/c`, `snare_a/b/c`, `snare_electronic_a/b/c`,
+`cymbal_a/b/c`, a `useful defaults` folder (`drum-hitclap`, `drum-hitfinish`, `drum-hitwhistle`,
+`soft-hitfinish`, `soft-hitwhistle`) and a link to his guide. No preset file, no licence. A script
+hashed each zip member in memory and found the same audio in his 20 mapsets on this PC
+(`F:\osu!\Songs` and `C:\Users\yogem\AppData\Local\osu!\Songs`):
+
+| Starter-pack file | Slot in his maps (uses) |
+| --- | --- |
+| `kick_a` | `normal-hitclap` in 5 maps (DICE, I can't live without you, Watch out!, affection, Orange Iro no Ketsui); `drum-hitnormal` in Yume Chizu |
+| `snare_a` | `soft-hitclap` in 9 maps (the 5 above, Arrival of Tears, Yume Chizu, Inai Sekai, Countdown to the Blue) |
+| `all purpose clap` | both `soft-hitclap` and `normal-hitclap` in Rita "Laugh it up" and Inai Sekai (technique 2) |
+| `cymbal_a` | `soft-hitfinish` and `normal-hitfinish` in 4 maps |
+| `useful defaults/drum-hitclap` | `drum-hitclap` in 15 maps |
+| `useful defaults/drum-hitfinish` | `drum-hitfinish` in 4 maps |
+| `useful defaults/drum-hitwhistle` | `drum-hitwhistle` in DICE and I can't live without you |
+| `useful defaults/soft-hitwhistle` | `soft-hitwhistle` and `normal-hitwhistle` in DICE and Orange Iro no Ketsui |
+
+So technique 1 is his most used layout, and both presets now name these files. Technique 1 gets a
+drum-whistle row back (`useful defaults/drum-hitwhistle`, in 2 maps). The technique 2 kick is
+`kick_a`: the kicks in his technique 2 maps are not in the starter pack. The `useful defaults`
+files are osu! default samples (copyright ppy), so the rows say "Tom 1" and "Tom 2".
 
 Technique 1 lays out the same slots as the built-in drum map "Kick and snare on claps", which was
 already based on his guide. The pack preset adds his credits, his download link and the tom rows.
@@ -194,32 +220,33 @@ alone, as the built-in maps do). "C2" is custom index 2, the file with `2` in it
 
 ### Lasse technique 1 (kick and snare on claps) (roles from his guide; slots from his maps)
 
-File names not seen: dawsu! looks for each slot's own name, which is how his maps name the files.
+Files from his `hitsounding_starter_pack.zip` (`ud/` = `useful defaults/`).
 
-| Slot | Row | Pad |
-| --- | --- | --- |
-| normal-hitclap | Kick | 36 |
-| soft-hitclap | Snare | 38 |
-| soft-hitfinish | Cymbal | 49 |
-| normal-hitfinish | Cymbal (normal) | 49 |
-| drum-hitclap | Tom 1 | 48 |
-| drum-hitfinish | Tom 2 | 45 |
-| soft-hitwhistle | Whistle | - |
-| normal-hitwhistle | Whistle (normal) | - |
+| Pack file | Slot | Row | Pad |
+| --- | --- | --- | --- |
+| kick_a.wav | normal-hitclap | Kick | 36 |
+| snare_a.wav | soft-hitclap | Snare | 38 |
+| cymbal_a.wav | soft-hitfinish | Cymbal | 49 |
+| cymbal_a.wav | normal-hitfinish | Cymbal (normal) | 49 |
+| ud/drum-hitclap.wav | drum-hitclap | Tom 1 | 48 |
+| ud/drum-hitfinish.wav | drum-hitfinish | Tom 2 | 45 |
+| ud/drum-hitwhistle.wav | drum-hitwhistle | Drum whistle | - |
+| ud/soft-hitwhistle.wav | soft-hitwhistle | Whistle | - |
+| ud/soft-hitwhistle.wav | normal-hitwhistle | Whistle (normal) | - |
 
-### Lasse technique 2 (kick on normal-hitnormal) (roles and slots from his guide)
+### Lasse technique 2 (kick on normal-hitnormal) (roles from his guide; slots from his maps)
 
-| Slot | Row | Pad |
-| --- | --- | --- |
-| normal-hitnormal | Kick | 36 |
-| soft-hitclap | Snare | 38 |
-| normal-hitclap | Snare (normal) | 38 |
-| soft-hitfinish | Cymbal | 49 |
-| normal-hitfinish | Cymbal (normal) | 49 |
-| drum-hitclap | Tom 1 | 48 |
-| drum-hitfinish | Tom 2 | 45 |
-| soft-hitwhistle | Whistle | - |
-| normal-hitwhistle | Whistle (normal) | - |
+| Pack file | Slot | Row | Pad |
+| --- | --- | --- | --- |
+| kick_a.wav | normal-hitnormal | Kick | 36 |
+| all purpose clap.wav | soft-hitclap | Snare | 38 |
+| all purpose clap.wav | normal-hitclap | Snare (normal) | 38 |
+| cymbal_a.wav | soft-hitfinish | Cymbal | 49 |
+| cymbal_a.wav | normal-hitfinish | Cymbal (normal) | 49 |
+| ud/drum-hitclap.wav | drum-hitclap | Tom 1 | 48 |
+| ud/drum-hitfinish.wav | drum-hitfinish | Tom 2 | 45 |
+| ud/soft-hitwhistle.wav | soft-hitwhistle | Whistle | - |
+| ud/soft-hitwhistle.wav | normal-hitwhistle | Whistle (normal) | - |
 
 ### midorijeon [BASIC] Anime (roles from his guide's "Generic" method; files are slot-named)
 
@@ -359,12 +386,13 @@ File names not seen: dawsu! looks for each slot's own name.
 
 ## Checks
 
-`cargo test -p dawsu-sound-sets` (19 passed, 1 ignored: the drum-map writer),
+`cargo test -p dawsu-sound-sets` (20 passed, 1 ignored: the drum-map writer),
 `cargo test -p dawsu-application --test architecture` (11 passed) and
 `cargo clippy -p dawsu-sound-sets --all-targets -- -D warnings`. Tests cover: every built-in preset
 reads; ids and file names are unique; each drum map is exactly what dawsu! writes for its JSON;
 `CREDITS.md` names every pack, author, source and licence; the folder holds no audio; bad slots,
 duplicate slots, escaping paths and unknown fields are refused; slider sounds get no drum-map row;
+both Lasse presets find every file in a folder laid out like his starter pack;
 `find_files` matches any case, other extensions, a subfolder and the slot name.
 
 ## Open questions for the owner
@@ -376,13 +404,10 @@ duplicate slots, escaping paths and unknown fields are refused; slider sounds ge
    **View > Open drum map...**.
 2. **Show the 13 drum maps in the built-in drum map list now?** Recommend: not yet, because the list
    is the 11 layout presets and its count is tested; these belong to the pack list of question 1.
-3. **Lasse's pack file names.** His two presets now exist (his guide's layout, checked in his own
-   maps). They look for each sample under its osu! name. His MEGA folder
-   (<https://mega.nz/folder/949EkByL#Sp4yr1pwpFMVY600J2fqVw>) holds only two archives, so the
-   pack's own file names need a download. Recommend: you download `hitsounding_starter_pack.zip`
-   (1.9 MB) and paste its file list; then the presets get a `file` per sample (about 15 minutes).
-   If the starter pack holds a ready preset or template map, it replaces these. dawsu! still copies
-   no audio.
+3. **Lasse's big library.** Settled for the starter pack: both presets name its files (found on
+   this PC, no download). His 257 MB library (`E:\Claude\hitsounds_lasse_jan2021`) has more kits
+   (`kicks etc`, `claps-snares`, `cymbals-finishes`). Recommend: no more presets from it; it is a
+   pick-list, not a kit. Yes adds nothing; no is the same.
 4. **Foxy Grandpa's "gOwO" kit** (15 role-named files: Kick, Snare, HiHat, Crash 1-4, Toms). A
    good preset, but who made "gOwO" is unknown. Recommend: skip until the maker is known.
 5. **Ask the authors?** midorijeon's guide invites contact on Discord. Recommend: ask midorijeon
@@ -407,8 +432,6 @@ flowchart TD
   A[Owner reads this report] --> B{Q1: pack presets in the app?}
   B -- yes --> C[Queue a task: Apply pack preset in Drum Map Setup]
   B -- no --> D[Keep data only; open drum maps by hand]
-  A --> E{Q3: Lasse file list?}
-  E -- pasted --> F[Add file names to the 2 Lasse presets]
   A --> G{Q5: ask authors?}
   G -- yes --> H[Owner contacts midorijeon and Drum-Hitnormal]
   C --> I[Review and merge feat/hitsound-pack-presets first]

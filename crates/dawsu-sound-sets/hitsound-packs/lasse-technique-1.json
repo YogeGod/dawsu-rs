@@ -11,7 +11,7 @@
   "guide": "https://docs.google.com/document/d/1tS5udToW_SEiCKNFSg7DUuZmsdroUOO8cRYEcwZV9P8",
   "license": "None stated.",
   "redistribution": "not_stated",
-  "layout": "Lasse's main technique: kick on normal-hitclap, snare on soft-hitclap, the same cymbal and whistle on both sets so normal additions give the kick and soft additions the snare; toms on the drum additions",
+  "layout": "Lasse's main technique, with his hitsounding starter pack: kick_a on normal-hitclap, snare_a on soft-hitclap, cymbal_a and the soft whistle on both sets, so normal additions give the kick and soft additions the snare; the pack's default toms and drum whistle on the drum additions",
   "roles_from": "author_guide",
   "slots_from": "author_maps",
   "drum_map": "Lasse technique 1 (kick and snare on claps).dawsudrum",
@@ -19,40 +19,53 @@
     {
       "role": "Kick",
       "slot": "normal-hitclap",
+      "file": "kick_a.wav",
       "midi_note": 36
     },
     {
       "role": "Snare",
       "slot": "soft-hitclap",
+      "file": "snare_a.wav",
       "midi_note": 38
     },
     {
       "role": "Cymbal",
       "slot": "soft-hitfinish",
+      "file": "cymbal_a.wav",
       "midi_note": 49
     },
     {
       "role": "Cymbal (normal)",
       "slot": "normal-hitfinish",
+      "file": "cymbal_a.wav",
       "midi_note": 49
     },
     {
       "role": "Tom 1",
       "slot": "drum-hitclap",
+      "file": "useful defaults/drum-hitclap.wav",
       "midi_note": 48
     },
     {
       "role": "Tom 2",
       "slot": "drum-hitfinish",
+      "file": "useful defaults/drum-hitfinish.wav",
       "midi_note": 45
     },
     {
+      "role": "Drum whistle",
+      "slot": "drum-hitwhistle",
+      "file": "useful defaults/drum-hitwhistle.wav"
+    },
+    {
       "role": "Whistle",
-      "slot": "soft-hitwhistle"
+      "slot": "soft-hitwhistle",
+      "file": "useful defaults/soft-hitwhistle.wav"
     },
     {
       "role": "Whistle (normal)",
-      "slot": "normal-hitwhistle"
+      "slot": "normal-hitwhistle",
+      "file": "useful defaults/soft-hitwhistle.wav"
     }
   ]
 }

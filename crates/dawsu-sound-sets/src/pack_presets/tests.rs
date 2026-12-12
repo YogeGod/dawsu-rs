@@ -140,6 +140,26 @@ fn find_files_matches_names_in_any_case_other_extensions_and_one_subfolder() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn both_lasse_presets_find_every_file_in_his_starter_pack_as_he_ships_it() {
+    // The file list of `hitsounding_starter_pack.zip` (March 2020), audio replaced by empty files.
+    let dir = scratch("lasse");
+    fs::create_dir_all(dir.join("useful defaults")).unwrap();
+    for name in ["all purpose clap", "cymbal_a", "cymbal_b", "cymbal_c", "kick_a", "kick_b", "kick_c", "snare_a", "snare_b", "snare_c"] {
+        fs::write(dir.join(format!("{name}.wav")), b"").unwrap();
+    }
+    for name in ["drum-hitclap", "drum-hitfinish", "drum-hitwhistle", "soft-hitfinish", "soft-hitwhistle"] {
+        fs::write(dir.join("useful defaults").join(format!("{name}.wav")), b"").unwrap();
+    }
+    for id in ["lasse-technique-1", "lasse-technique-2"] {
+        let p = built_in_pack_presets().into_iter().find(|p| p.id == id).unwrap();
+        let files = p.find_files(&dir);
+        assert!(files.missing.is_empty(), "{id} misses {:?}", files.missing);
+        assert_eq!(files.found.len(), p.samples.len(), "{id}");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 /// Writes each pack's drum map from its `.json` file (`hitsound-packs/CREDITS.md`, "Changing a preset").
 #[test]
 #[ignore = "writes the drum map files; run by hand after editing a pack preset"]
