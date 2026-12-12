@@ -110,6 +110,27 @@ fn an_instrument_keeps_its_color_when_another_drum_map_is_chosen() {
     drums2.apply_action_and_sync(&mut app2, &map, DrumMapAction::SelectMap { id: format!("builtin:{FULL_KIT}") }).unwrap();
     assert_eq!(own_color(&app2, &drums2, "Kick").as_deref(), Some("#111111"));
     assert_eq!(own_color(&app2, &drums2, "Crash").as_deref(), Some("#222222"));
+
+    // Loading the same built-in map again (fresh rows, the same ids) keeps the colors.
+    drums2.apply_action_and_sync(&mut app2, &map, DrumMapAction::LoadBuiltin { name: FULL_KIT.into() }).unwrap();
+    assert_eq!(own_color(&app2, &drums2, "Kick").as_deref(), Some("#111111"), "a reloaded map keeps the instrument's color");
+}
+
+#[test]
+fn a_color_in_a_user_drum_map_is_saved_in_its_library_file() {
+    let (scratch, map, mut app, mut drums) = open_fixture("drum-colors-library");
+    drums.ensure_initialized(&mut app, &map).unwrap();
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::NewMap).unwrap();
+    let custom_id = drums.build_view(&app, true).unwrap().drum_view.active_id;
+    let snare = row_index(&app, &drums, "Acoustic Snare");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index: snare, color: Some("#778899".into()) }).unwrap();
+    // Another map whose rows have other names, so nothing carries the color back.
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: FULL_KIT.into() }).unwrap();
+    drop(app);
+
+    let (mut app2, mut drums2) = reopen(&scratch, &map);
+    drums2.apply_action_and_sync(&mut app2, &map, DrumMapAction::SelectMap { id: custom_id }).unwrap();
+    assert_eq!(own_color(&app2, &drums2, "Acoustic Snare").as_deref(), Some("#778899"), "the library file holds the color");
 }
 
 #[test]
