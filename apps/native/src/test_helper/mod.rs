@@ -37,6 +37,7 @@ mod quips;
 mod recorder;
 mod recorder_ui;
 mod report_ui;
+mod send_ui;
 pub(crate) mod settings;
 mod state;
 mod tokens;
@@ -151,6 +152,7 @@ impl Helper {
             self.recorder.cancel(&mut self.tools.boxes);
             self.panel.open = false;
             self.panel.hush();
+            self.panel.report.sender.cancel_sign_in();
         }
         self.prefs = prefs;
         self.panel.developer = prefs.developer;
@@ -470,6 +472,10 @@ pub(crate) use panel::TURN_OFF_LABEL;
 pub(crate) use report_ui::{
     COPIED, COPY_LABEL, IDEA_LABEL, ISSUE_LABEL, ISSUE_NOTE, Open, PREVIEW_LABEL, REPORTS_FOLDER, SAVE_LABEL as REPORT_SAVE, SHOT_LABEL, SHOW_FILE_LABEL,
     TEXT_LABEL, VERSION_LABEL,
+};
+#[cfg(test)]
+pub(crate) use send_ui::{
+    Account, CANCEL_LABEL, NO_ACCOUNT_LABEL, NOT_SET_UP, OPEN_SENT_LABEL, PUBLIC_NOTE, SEND_LABEL, SIGN_IN_LABEL, SIGN_OUT_LABEL, Sender,
 };
 #[cfg(test)]
 pub(crate) use settings::{DEVELOPER_LABEL, MENU_OPEN, MENU_TOGGLE, SHOW_LABEL};

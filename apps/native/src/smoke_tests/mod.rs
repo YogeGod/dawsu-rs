@@ -59,6 +59,8 @@ mod test_helper_record;
 #[cfg(feature = "beta-helper")]
 mod test_helper_report;
 #[cfg(feature = "beta-helper")]
+mod test_helper_send;
+#[cfg(feature = "beta-helper")]
 mod test_helper_settings;
 #[cfg(feature = "beta-helper")]
 mod test_helper_shots;

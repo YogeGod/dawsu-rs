@@ -1,6 +1,7 @@
 //! "Report a bug" and "Share an idea" for public beta testers (plan `2026-12-12-public-beta-helper`,
 //! task 5): one text box, a tick box per item that goes in, a preview of the exact text, and
-//! three ways out that never upload: save a zip file, copy the text, open a prefilled GitHub issue.
+//! the ways out: save a zip file, copy the text, open a prefilled GitHub issue, and (when this
+//! build has them, `send_ui.rs`) send it to GitHub signed in or without an account.
 //!
 //! Slow work stays off the egui thread: the crash log is read, and the picture is encoded and the
 //! zip file written, on short-lived threads. The window's picture is taken in a pass that draws
@@ -8,6 +9,7 @@
 
 use super::floral;
 use super::recorder::{Deliver, Recorder, Shot};
+use super::send_ui::{self, Happened, Route, Sender};
 use dawsu_test_helper::report::{self, Kind, LOG_LINES, Redactor, Report};
 use eframe::egui::{self, RichText};
 use std::path::{Path, PathBuf};
@@ -49,6 +51,7 @@ fn open_for_real(what: Open<'_>) -> Result<(), String> {
 enum Then {
     Nothing,
     OpenIssue,
+    Send(Route),
 }
 
 #[derive(Default)]
@@ -67,6 +70,9 @@ enum LogState {
     Read(Option<String>),
 }
 
+/// A save's result: the zip file and the report in it (with its picture), for sending.
+type Saved = Result<(PathBuf, Report), String>;
+
 /// The report form's state. Lives in the panel; only the egui thread touches it.
 pub(crate) struct ReportView {
     pub(crate) kind: Kind,
@@ -80,7 +86,7 @@ pub(crate) struct ReportView {
     pub(crate) data_root: Option<PathBuf>,
     log: LogState,
     picture: Picture,
-    saving: Option<(Then, Receiver<Result<PathBuf, String>>)>,
+    saving: Option<(Then, Receiver<Saved>)>,
     /// The issue link made when "Open GitHub issue" was clicked, opened once the zip file is saved.
     last_url: Option<String>,
     pub(crate) saved: Option<PathBuf>,
@@ -89,6 +95,8 @@ pub(crate) struct ReportView {
     pub(crate) open: fn(Open<'_>) -> Result<(), String>,
     system: String,
     redactor: Redactor,
+    /// "Send to GitHub" and "Send without an account".
+    pub(crate) sender: Sender,
 }
 
 impl Default for ReportView {
@@ -111,6 +119,7 @@ impl Default for ReportView {
             open: open_for_real,
             system: report::system_line(),
             redactor: Redactor::from_env(),
+            sender: Sender::default(),
         }
     }
 }
@@ -145,7 +154,7 @@ impl ReportView {
     }
 
     fn busy(&self) -> bool {
-        self.saving.is_some() || !matches!(self.picture, Picture::Off)
+        self.saving.is_some() || !matches!(self.picture, Picture::Off) || self.sender.busy()
     }
 
     /// Starts reading the crash log once (a short thread: the file can be large).
@@ -177,6 +186,9 @@ impl ReportView {
     /// Takes the log, the picture and the save result when they arrive. Returns the saved file
     /// on the frame it is saved.
     pub(crate) fn poll(&mut self, ctx: &egui::Context) -> Option<PathBuf> {
+        if let Some(happened) = self.sender.poll(ctx) {
+            self.on_send(ctx, happened);
+        }
         if let LogState::Reading(rx) = &self.log {
             match rx.try_recv() {
                 Ok(text) => self.log = LogState::Read(text),
@@ -212,12 +224,17 @@ impl ReportView {
         let then = *then;
         self.saving = None;
         match result {
-            Ok(path) => {
-                self.text.clear();
+            Ok((path, report)) => {
                 self.status = Some((format!("Saved: {}", dawsu_foundation::display_path(&path)), false));
                 self.saved = Some(path.clone());
-                if then == Then::OpenIssue {
-                    self.open_issue_after_save();
+                match then {
+                    Then::Nothing => self.text.clear(),
+                    Then::OpenIssue => {
+                        self.text.clear();
+                        self.open_issue_after_save();
+                    }
+                    // The text stays until GitHub has it: a failed send can be tried again.
+                    Then::Send(route) => self.sender.send(route, report),
                 }
                 Some(path)
             }
@@ -226,6 +243,29 @@ impl ReportView {
                 None
             }
         }
+    }
+
+    fn on_send(&mut self, ctx: &egui::Context, happened: Happened) {
+        self.status = Some(match happened {
+            Happened::CodeReady { user_code, url } => {
+                ctx.copy_text(user_code.clone());
+                match (self.open)(Open::Url(&url)) {
+                    Ok(()) => (format!("Your browser opens GitHub. Paste the code {user_code} there (it is copied), then click Authorize."), false),
+                    Err(_) => (format!("Open {url} in your browser and type the code {user_code}."), false),
+                }
+            }
+            Happened::SignedIn(login) => (format!("Signed in as @{login}. Now click \"Send to GitHub\"."), false),
+            Happened::SignInFailed(e) => (e, true),
+            Happened::Sent(sent) => {
+                self.text.clear();
+                if sent.number == 0 {
+                    ("Dry run done: nothing was sent.".into(), false)
+                } else {
+                    (format!("Sent! It is issue #{} on GitHub now. Thank you!", sent.number), false)
+                }
+            }
+            Happened::SendFailed(e) => (format!("Not sent: {} The report is saved in the zip file.", e.plain()), true),
+        });
     }
 
     fn open_issue_after_save(&mut self) {
@@ -246,6 +286,7 @@ impl ReportView {
             self.status = Some(("The report could not be saved: no data folder.".into(), true));
             return;
         };
+        self.sender.log_dry_run_to(&dir);
         let report = self.report(None);
         let (tx, rx) = sync_channel(1);
         std::thread::spawn(move || {
@@ -255,7 +296,7 @@ impl ReportView {
             });
             let report = Report { screenshot_png: png, ..report };
             let stamp = dawsu_test_helper::ideas::store::idea_id_from_ms(dawsu_test_helper::utc_now_ms());
-            let _ = tx.send(report.save(&dir, &stamp));
+            let _ = tx.send(report.save(&dir, &stamp).map(|path| (path, report)));
         });
         self.saving = Some((then, rx));
         self.status = Some(("Saving…".into(), false));
@@ -316,8 +357,12 @@ impl ReportView {
             });
         }
         let can_send = !self.text.trim().is_empty() && !self.busy();
+        if let Some(route) = send_ui::show(ui, &mut self.sender, can_send, palette, self.open) {
+            self.start_save(Then::Send(route));
+        }
         ui.horizontal_wrapped(|ui| {
-            let save = ui.add_enabled(can_send, floral::primary(SAVE_LABEL)).on_hover_text("Saves a zip file in the reports folder. Nothing is sent.");
+            let save_button = if self.sender.any_route() { egui::Button::new(SAVE_LABEL) } else { floral::primary(SAVE_LABEL) };
+            let save = ui.add_enabled(can_send, save_button).on_hover_text("Saves a zip file in the reports folder. Nothing leaves your PC.");
             if save.clicked() {
                 self.start_save(Then::Nothing);
             }
@@ -336,6 +381,9 @@ impl ReportView {
         });
         if self.text.trim().is_empty() && !self.busy() {
             ui.label(RichText::new("Write a few words first.").small().color(palette.muted));
+        }
+        if !self.sender.any_route() {
+            ui.add(egui::Label::new(RichText::new(send_ui::NOT_SET_UP).small().color(palette.muted)).wrap());
         }
         if let Some((text, error)) = &self.status {
             ui.add(egui::Label::new(RichText::new(text.as_str()).color(if *error { palette.warning } else { palette.accent })).wrap());

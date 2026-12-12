@@ -375,5 +375,74 @@ pub fn base64(bytes: &[u8]) -> String {
     out
 }
 
+/// Turns on the dry run (`DAWSU_HELPER_DRY_RUN=1`): both routes show, nothing leaves the PC.
+pub const DRY_RUN_ENV: &str = "DAWSU_HELPER_DRY_RUN";
+/// The GitHub name a dry-run sign-in gets.
+pub const DRY_RUN_LOGIN: &str = "dry-run-tester";
+
+/// Whether this run is a dry run.
+pub fn dry_run_wanted() -> bool {
+    std::env::var(DRY_RUN_ENV).is_ok_and(|v| !v.trim().is_empty() && v.trim() != "0")
+}
+
+impl Config {
+    /// The dry run's values: both routes on, nowhere real.
+    pub fn dry_run() -> Config {
+        Config {
+            client_id: "dry-run".into(),
+            relay_url: "https://relay.dry-run.invalid".into(),
+            github_web: "https://github.dry-run.invalid".into(),
+            github_api: "https://api.dry-run.invalid".into(),
+        }
+    }
+}
+
+/// A transport that sends nothing: it answers every call as GitHub or the relay would, and
+/// writes one line per call (method, address, body size, never the token) to `log`.
+pub struct DryRun {
+    pub log: Option<std::path::PathBuf>,
+    pub calls: std::sync::Mutex<Vec<String>>,
+}
+
+impl DryRun {
+    pub fn new(log: Option<std::path::PathBuf>) -> DryRun {
+        DryRun { log, calls: std::sync::Mutex::new(Vec::new()) }
+    }
+}
+
+impl Transport for DryRun {
+    fn send(&self, request: Request) -> Result<Response, String> {
+        let size = match &request.body {
+            Some(Body::Form(b) | Body::Json(b)) => b.len(),
+            None => 0,
+        };
+        let line = format!("{} {} ({size} bytes{})", request.method, request.url, if request.token.is_some() { ", signed in" } else { "" });
+        if let Ok(mut calls) = self.calls.lock() {
+            calls.push(line.clone());
+        }
+        if let Some(log) = &self.log {
+            use std::io::Write as _;
+            if let Some(dir) = log.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(log) {
+                let _ = writeln!(file, "{line}");
+            }
+        }
+        let issue = r#"{"html_url":"https://github.com/YogeGod/dawsu-rs/issues","number":0}"#;
+        let (status, body) = match request.url.rsplit('/').next().unwrap_or("") {
+            "code" => {
+                (200, r#"{"device_code":"dry","user_code":"DRY-RUN0","verification_uri":"https://github.com/login/device","interval":1,"expires_in":900}"#)
+            }
+            "access_token" => (200, r#"{"access_token":"dry-run-token","token_type":"bearer"}"#),
+            "user" => (200, r#"{"login":"dry-run-tester"}"#),
+            "media" => (201, r#"{"url":"https://github.com/YogeGod/dawsu-rs"}"#),
+            "issues" | "report" => (201, issue),
+            _ => (404, "{}"),
+        };
+        Ok(Response { status, body: body.to_owned() })
+    }
+}
+
 #[cfg(test)]
 mod tests;

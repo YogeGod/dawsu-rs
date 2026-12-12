@@ -60,6 +60,9 @@ fn quiet(h: &mut Harness<'static, Native>) {
 /// Clicks `label` and lets two frames pass. The pointer moves there one frame early: near the right
 /// edge the last button's tooltip is pushed left over its neighbour and would take the click.
 fn click(h: &mut Harness<'static, Native>, label: &str) {
+    // The form scrolls in a short window: bring the button into view first.
+    h.get_by_label(label).scroll_to_me();
+    h.run_steps(2);
     h.get_by_label(label).hover();
     h.run_steps(2);
     h.get_by_label(label).click();

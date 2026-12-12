@@ -187,3 +187,17 @@ fn user_login_reads_the_name() {
     assert_eq!(user_login(&fake, &cfg(), "ghu_x").unwrap(), "tester");
     assert_eq!(user_login(&Fake::with(&[(401, "")]), &cfg(), "ghu_x").unwrap_err(), SendError::SignedOut);
 }
+
+#[test]
+fn the_dry_run_answers_every_step_and_writes_no_token() {
+    let dry = DryRun::new(None);
+    let cfg = Config::dry_run();
+    let code = start_sign_in(&dry, &cfg).unwrap();
+    let Poll::Token(token) = poll_sign_in(&dry, &cfg, &code.device_code) else { panic!("dry run signs in") };
+    assert_eq!(user_login(&dry, &cfg, &token).unwrap(), DRY_RUN_LOGIN);
+    create_issue(&dry, &cfg, &token, &report(), None).unwrap();
+    send_anonymous(&dry, &cfg, &report()).unwrap();
+    let calls = dry.calls.lock().unwrap().clone();
+    assert_eq!(calls.len(), 5, "{calls:?}");
+    assert!(calls.iter().all(|c| c.contains(".invalid/") && !c.contains(&token)), "{calls:?}");
+}

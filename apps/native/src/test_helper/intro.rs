@@ -14,7 +14,7 @@ pub(crate) const CARDS: [(&str, &str); 3] = [
     ("Found a bug? Have an idea?", "Pick \"Report a bug\" or \"Share an idea\", write a few words, and save. It takes about 30 seconds."),
     (
         "You decide what goes out.",
-        "Tick what goes in and look at the exact text first. Nothing is uploaded: you save a zip file, copy the text, or open a GitHub issue yourself. To turn me off, use Preferences or the Help menu.",
+        "Tick what goes in and read the exact text first. Then send it to GitHub, with or without a GitHub account, or keep it as a zip file. Nothing leaves your PC before you click. To turn me off, use Preferences or the Help menu.",
     ),
 ];
 
