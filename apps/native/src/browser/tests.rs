@@ -204,3 +204,14 @@ fn a_smaller_rescan_lands_with_its_own_rows_and_never_shows_stale_ones() {
         std::thread::sleep(Duration::from_millis(2));
     }
 }
+
+#[test]
+fn the_closed_hint_stays_closed_after_a_restart() {
+    let scratch = dawsu_test_support::Scratch::new("browser-hint-seen");
+    let data = scratch.path("data");
+    let mut app = Application::headless_persistent(data.clone());
+    assert!(!app.preferences().sample_browser_hint_seen, "a first start shows the hint");
+    super::entry_ui::close_hint(&mut app);
+    let again = Application::headless_persistent(data);
+    assert!(again.preferences().sample_browser_hint_seen, "the closed hint is saved");
+}

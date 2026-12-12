@@ -1220,6 +1220,7 @@ impl Native {
                 Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
                 // View › Map preview: on or off for this window only, as Tauri keeps it.
                 Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
+                Some(menus::Ask::Window("sampleBrowser")) => self.browser.window_open = !self.browser.window_open,
                 Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                 Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                 Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),

@@ -18,6 +18,7 @@ const FILTER_H: f32 = 176.0;
 pub(crate) fn show_viewport(ctx: &egui::Context, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
     // Runs every frame, so staged imports land whether or not any browser view shows.
     super::imports::poll(ctx, app, state);
+    super::entry_ui::handle_shortcut(ctx, app, state);
     if !state.window_open {
         return;
     }

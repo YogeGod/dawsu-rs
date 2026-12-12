@@ -129,6 +129,10 @@ pub struct Preferences {
     /// is cut (owner direction 2026-12-12, default true; off keeps effect sounds' lead-in).
     #[serde(default = "default_true")]
     pub media_trim_to_attack: bool,
+    /// The sidebar's one-time "the sample browser has a folder tree" hint was closed (owner request
+    /// 2026-12-13); it never shows again.
+    #[serde(default)]
+    pub sample_browser_hint_seen: bool,
     /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
     #[serde(default)]
     pub vst3_always_on_top: bool,
@@ -285,6 +289,7 @@ impl Default for Preferences {
             custom_media_folders: Vec::new(),
             media_auto_play: true,
             media_trim_to_attack: true,
+            sample_browser_hint_seen: false,
             vst3_always_on_top: false,
             open_mapset_in_overview: true,
             last_vst3_instrument: None,
