@@ -108,6 +108,14 @@ fn render_redesign_fix_shots() {
     });
     zoom("radius-zoom-topbar", &editor, (0, 0, 800, 95));
     zoom("radius-zoom-popover", &editor, (0, 90, 520, 300));
+    // The transport stopped (Stop lit) and playing (Play lit): the same rects, flush in the well.
+    for (name, playing) in [("transport-stopped", false), ("transport-playing", true)] {
+        let img = shoot(name, full, &|h| {
+            h.state_mut().app.set_simulated_playing_for_tests(Some(playing));
+            h.run_steps(3);
+        });
+        zoom(&format!("{name}-zoom"), &img, (500, 0, 600, 56));
+    }
     shoot("quit-dialog", full, &|h| {
         h.state_mut().app.reset_fresh_open_for_tests();
         let lanes = h.state().scene.as_ref().unwrap().lanes.len();

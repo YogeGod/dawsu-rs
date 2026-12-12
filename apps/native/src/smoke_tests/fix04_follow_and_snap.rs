@@ -239,10 +239,19 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     out.textures_delta.clear();
     let amber = crate::theme::palette().warning;
     let has_amber_follow = out.shapes.iter().any(|cs| match &cs.shape {
-        egui::Shape::Rect(r) => r.fill == amber && r.rect.intersects(follow_rect) && (r.rect.width() - 26.0).abs() < 1.5,
+        // The lit fill sits 2 px inside the 26 px button (owner, 2026-12-13: a lit button never grows).
+        egui::Shape::Rect(r) => r.fill == amber && r.rect.intersects(follow_rect) && (r.rect.width() - 22.0).abs() < 1.5,
         _ => false,
     });
-    assert!(has_amber_follow, "Suspended Follow button must paint with amber warning fill ({amber:?})");
+    let ambers: Vec<egui::Rect> = out
+        .shapes
+        .iter()
+        .filter_map(|cs| match &cs.shape {
+            egui::Shape::Rect(r) if r.fill == amber => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    assert!(has_amber_follow, "Suspended Follow button must paint with amber warning fill ({amber:?}) inside {follow_rect:?}: {ambers:?}");
 
     // 5. While Suspended, advancing playback never writes view.start_ms.
     harness.state_mut().app.advance_simulated_playback_for_tests(2000.0);

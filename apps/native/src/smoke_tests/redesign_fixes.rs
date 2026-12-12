@@ -269,3 +269,123 @@ fn a_toolbar_groups_grip_drags_it_to_icons_and_the_width_survives_a_restart() {
     assert!(width(&h, "Select") > 40.0, "a double-click gives the labels back");
     assert!(crate::toolbar_groups::ToolbarGroups::read(h.state().app.data_root()).narrow.is_empty(), "and saves it");
 }
+
+/// Owner bug on app-redesign-2: the snap divisor slider did nothing. In Grid mode a click and a
+/// drag on it change the divisor; in Objects mode it is grayed out and a click changes nothing.
+#[test]
+fn the_snap_divisor_slider_picks_a_divisor_by_click_and_drag() {
+    use dawsu_application::WorkspacePreset;
+    for (preset, width) in [WorkspacePreset::Focus, WorkspacePreset::Studio]
+        .into_iter()
+        .flat_map(|p| [1024.0, 1152.0, 1280.0, 1366.0, 1440.0, 1536.0, 1600.0, 1920.0, 2560.0].map(move |w| (p, w)))
+    {
+        snap_slider_case(preset, width);
+    }
+}
+
+fn snap_slider_case(preset: dawsu_application::WorkspacePreset, width: f32) {
+    use dawsu_editor::tempo::SnapMode;
+    use egui_kittest::kittest::NodeT;
+    let scratch = Scratch::new(&format!("redesign-snap-slider-{preset:?}-{width}"));
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = super::build_harness_with_size(&scratch, egui::vec2(width, 900.0));
+    h.state_mut().app.set_workspace_preset(preset);
+    open_copied_map(&mut h, source);
+    h.run_steps(8);
+    h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
+    h.run_steps(4);
+    let divisor = |h: &Harness<'_, Native>| h.state().scene.as_ref().expect("a scene").divisor;
+    assert_eq!(divisor(&h), 4);
+    let slider = h.get_by_label("Snap divisor").rect();
+    assert!(!h.get_by_label("Snap divisor").accesskit_node().is_disabled(), "Grid mode: the slider works");
+    // A click near the left end picks the first stop.
+    let left = egui::pos2(slider.left() + 8.0, slider.center().y);
+    pointer(&mut h, left, None);
+    pointer(&mut h, left, Some(true));
+    pointer(&mut h, left, Some(false));
+    h.run_steps(4);
+    let clicked = divisor(&h);
+    assert_ne!(clicked, 4, "{preset:?} {width}: a click on the slider changes the divisor");
+    // A drag to the right end picks the last stop.
+    let right = egui::pos2(slider.right() - 8.0, slider.center().y);
+    pointer(&mut h, left, Some(true));
+    for t in [0.3, 0.6, 1.0] {
+        pointer(&mut h, left + (right - left) * t, None);
+    }
+    pointer(&mut h, right, Some(false));
+    h.run_steps(4);
+    assert!(divisor(&h) > clicked, "{preset:?} {width}: a drag to the right picks a finer divisor ({} after {clicked})", divisor(&h));
+
+    h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Objects);
+    h.run_steps(4);
+    assert!(h.get_by_label("Snap divisor").accesskit_node().is_disabled(), "Objects mode: the slider is grayed out");
+    pointer(&mut h, left, None);
+    pointer(&mut h, left, Some(true));
+    pointer(&mut h, left, Some(false));
+    h.run_steps(4);
+    assert_eq!(divisor(&h), 4, "Objects mode: a click on the grayed slider changes nothing");
+}
+
+/// The rect of every transport button, and the lit or hover fills painted inside the transport.
+fn transport_rects(h: &Harness<'_, Native>) -> (Vec<egui::Rect>, Vec<egui::Rect>) {
+    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
+            other => out.push(other.clone()),
+        }
+    }
+    let transport = crate::top_bar::last_transport_rect(&h.ctx).expect("transport drawn");
+    let mut buttons: Vec<egui::Rect> = h
+        .get_all_by_role(egui::accesskit::Role::Button)
+        .map(|n| n.rect())
+        .filter(|r| transport.contains_rect(*r) && r.height() >= 29.0 && r.height() <= 31.0)
+        .collect();
+    buttons.sort_by(|a, b| a.left().total_cmp(&b.left()));
+    let p = crate::theme::palette();
+    let mut shapes = Vec::new();
+    for clipped in &h.output().shapes {
+        flatten(&clipped.shape, &mut shapes);
+    }
+    let lit = shapes
+        .iter()
+        .filter_map(|s| match s {
+            egui::Shape::Rect(r) if (r.fill == p.selected || r.fill == p.hover) && transport.intersects(r.rect) && r.rect.top() < 60.0 => Some(r.rect),
+            _ => None,
+        })
+        .collect();
+    (buttons, lit)
+}
+
+/// Owner bug: a lit transport button drew a box that stood out past the well. Stopped (Stop lit),
+/// playing (Play lit) and hovered, every button keeps the same rect, and a lit or hovered fill
+/// stays inside its own button.
+#[test]
+fn transport_buttons_keep_their_rects_when_lit_or_hovered() {
+    let scratch = Scratch::new("redesign-transport-states");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    let mut seen: Option<Vec<egui::Rect>> = None;
+    for (playing, hover) in [(false, false), (true, false), (false, true), (true, true)] {
+        h.state_mut().app.set_simulated_playing_for_tests(Some(playing));
+        h.run_steps(3);
+        if hover {
+            let stop = transport_rects(&h).0[3];
+            pointer(&mut h, stop.center(), None);
+            h.run_steps(2);
+        } else {
+            h.event(egui::Event::PointerGone);
+            h.run_steps(2);
+        }
+        let (buttons, lit) = transport_rects(&h);
+        assert!(buttons.len() >= 6, "the transport buttons are found: {buttons:?}");
+        if let Some(first) = &seen {
+            assert_eq!(&buttons, first, "playing {playing}, hover {hover}: the buttons keep their rects");
+        }
+        assert!(!lit.is_empty(), "playing {playing}: a lit button is painted");
+        for fill in &lit {
+            assert!(buttons.iter().any(|b| b.contains_rect(*fill)), "playing {playing}, hover {hover}: the fill {fill:?} stays inside one button {buttons:?}");
+        }
+        seen = Some(buttons);
+    }
+}

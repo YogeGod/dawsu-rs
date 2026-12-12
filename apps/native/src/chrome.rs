@@ -90,7 +90,7 @@ pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -
         .inner_margin(egui::Margin::symmetric(3, 3))
         .show(ui, |ui| {
             ui.set_height(height - 6.0);
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = crate::theme::CONTROL_GAP;
             ui.horizontal_centered(add).inner
         })
         .inner
@@ -227,14 +227,20 @@ pub fn icon_button_radius(
     let pal = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let enabled = ui.is_enabled();
-    let bg = if on {
-        on_fill
+    // Every state keeps the button's own rect (owner, 2026-12-13: a lit transport button stood out
+    // past the well): the base fill takes `radius`, and lit or hovered only adds a fill inset 2 px
+    // inside it, with the small radius. No stroke, no expansion.
+    ui.painter().rect_filled(rect, radius, fill);
+    let lit = if on {
+        Some(on_fill)
     } else if response.hovered() && enabled {
-        pal.hover
+        Some(pal.hover)
     } else {
-        fill
+        None
     };
-    ui.painter().rect_filled(rect, radius, bg);
+    if let Some(lit) = lit {
+        ui.painter().rect_filled(rect.shrink(2.0), crate::theme::RADIUS_SMALL, lit);
+    }
     if let Some(tex) = icon(ui.ctx(), name) {
         let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
         ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), if enabled { ink } else { pal.disabled });

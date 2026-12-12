@@ -167,7 +167,8 @@ pub fn show(
     use crate::chrome;
     let p = crate::theme::palette();
     let has_map = app.document().is_some();
-    egui::Frame::new().fill(p.panel).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(5, 3)).show(ui, |ui| {
+    // No box around the two wells (declutter, owner 2026-12-13): they sit on the bar itself.
+    egui::Frame::new().inner_margin(egui::Margin::symmetric(5, 3)).show(ui, |ui| {
         ui.set_height(34.0);
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.horizontal_centered(|ui| {
