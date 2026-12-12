@@ -1343,6 +1343,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "zip",
 ]
 
 [[package]]
