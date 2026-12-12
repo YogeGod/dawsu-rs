@@ -138,6 +138,51 @@ fn the_window_browses_a_folder_filters_by_pack_and_role_credits_the_pack_and_sta
 }
 
 #[test]
+fn a_right_click_adds_a_tag_the_tags_filter_finds_it_and_remove_takes_it_off() {
+    let scratch = Scratch::new("smoke-sample-browser-tags");
+    let lib = pack_library(&scratch);
+    let mut h = wide_harness(&scratch, &lib);
+    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    wide_until(&mut h, "the library scan", |(_, b)| cache.is_file() && b.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    wide_until(&mut h, "the tags file", |(_, b)| b.services.tags.as_ref().is_some_and(|t| t.state() == dawsu_application::sample_tags::TagsState::Ready));
+
+    // Right-click a row, type a new tag, press Add.
+    h.get_by_label("hat_closed.wav").click_secondary();
+    h.run_steps(3);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Add tag").focus();
+    h.run_steps(1);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Add tag").type_text("Punchy");
+    h.run_steps(2);
+    h.get_by_label("Add").click();
+    h.run_steps(3);
+    let tagged = |h: &Harness<'static, WideState>| {
+        h.state().1.services.tags.as_ref().unwrap().files_for_root(&h.state().1.root_key).get("Lasse/hat_closed.wav").is_some_and(|t| t.tags.contains("Punchy"))
+    };
+    assert!(tagged(&h), "the tag is on the right-clicked row");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::TextInput, "Add tag").is_none(), "the menu closes");
+
+    // The Tags column lists the new tag; picking it shows only that row.
+    wide_until(&mut h, "the tag in the Tags column", |_| true);
+    h.get_by_label("Punchy (1)").click();
+    h.run_steps(3);
+    assert_eq!(shown(&h), 1);
+    assert!(h.query_by_label("hat_closed.wav").is_some());
+
+    // Remove it again from the same menu.
+    h.get_by_label("hat_closed.wav").click_secondary();
+    h.run_steps(3);
+    h.get_by_label("Remove tag \"Punchy\"").click();
+    h.run_steps(3);
+    assert!(!tagged(&h), "the tag is gone");
+    let tags_file = scratch.path("data/sample-tags.json");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fs::read_to_string(&tags_file).map_or(true, |t| t.contains("Punchy")) {
+        assert!(Instant::now() < deadline, "the removal was not saved");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
 fn a_late_sample_shows_its_delay_and_ctrl_f_focuses_the_search() {
     let scratch = Scratch::new("smoke-sample-browser-late");
     let lib = pack_library(&scratch);

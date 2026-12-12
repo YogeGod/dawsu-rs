@@ -148,20 +148,19 @@ impl SampleTagStore {
         })
     }
 
-    /// Adds `tag` to all of `rel_paths`, or removes it when all have it.
-    pub fn toggle_tag(&self, root_key: &str, rel_paths: &[String], tag: &str) -> bool {
+    /// Adds `tag` to all of `rel_paths` (`on`), or removes it from all of them. The name is trimmed;
+    /// an empty name changes nothing.
+    pub fn set_tag(&self, root_key: &str, rel_paths: &[String], tag: &str, on: bool) -> bool {
         let tag = tag.trim();
-        if tag.is_empty() {
+        if tag.is_empty() || rel_paths.is_empty() {
             return false;
         }
         self.edit(|files| {
-            let all = rel_paths.iter().all(|r| files.get(&key(root_key, r)).is_some_and(|f| f.tags.contains(tag)));
             for r in rel_paths {
-                let f = files.entry(key(root_key, r)).or_default();
-                if all {
+                if on {
+                    files.entry(key(root_key, r)).or_default().tags.insert(tag.to_string());
+                } else if let Some(f) = files.get_mut(&key(root_key, r)) {
                     f.tags.remove(tag);
-                } else {
-                    f.tags.insert(tag.to_string());
                 }
             }
         })
@@ -236,7 +235,8 @@ mod tests {
         store.wait_idle();
         assert_eq!(store.state(), TagsState::Ready, "a missing file is an empty store");
         assert!(store.toggle_favorite("e:/lib", &rels(&["a.wav", "Kit/b.wav"])));
-        assert!(store.toggle_tag("e:/lib", &rels(&["a.wav"]), " Punchy "));
+        assert!(store.set_tag("e:/lib", &rels(&["a.wav"]), " Punchy ", true));
+        assert!(!store.set_tag("e:/lib", &rels(&["a.wav"]), "  ", true), "an empty name is no tag");
         assert!(store.toggle_favorite("e:/other", &rels(&["a.wav"])));
         store.wait_idle();
 
@@ -254,6 +254,13 @@ mod tests {
         assert!(again.toggle_favorite("e:/lib", &rels(&["a.wav", "Kit/b.wav"])));
         assert!(again.revision() > before);
         assert!(!again.files_for_root("e:/lib").contains_key("Kit/b.wav"));
+
+        // Removing a tag from a mixed selection removes it; it never adds it to the others.
+        assert!(again.set_tag("e:/lib", &rels(&["a.wav", "Kit/c.wav"]), "Punchy", false));
+        let lib = again.files_for_root("e:/lib");
+        assert!(!lib.contains_key("a.wav"), "a file with no tag and no star leaves the file: {lib:?}");
+        assert!(!lib.contains_key("Kit/c.wav"), "{lib:?}");
+        assert!(again.tag_names().is_empty());
         again.wait_idle();
     }
 

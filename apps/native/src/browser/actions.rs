@@ -100,6 +100,13 @@ pub(crate) fn handle_table_event(
                 tags.toggle_favorite(root_key, &keys);
             }
         }
+        TableEvent::SetTag { idx, tag, on } => {
+            let Some(entry) = entry_at(state, idx) else { return };
+            let keys = if state.selected_keys.contains(&entry.rel_path) { selected_visible(state) } else { vec![entry.rel_path.clone()] };
+            if let Some(tags) = state.services.tags.as_ref() {
+                tags.set_tag(root_key, &keys, &tag, on);
+            }
+        }
     }
 }
 

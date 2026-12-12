@@ -48,6 +48,8 @@ pub enum TableEvent {
     TogglePlay,
     MoveFocus(usize),
     ToggleFavorite(usize),
+    /// Right-click menu: add (`on`) or remove a user tag on the row (and the selection it is in).
+    SetTag { idx: usize, tag: String, on: bool },
 }
 
 pub struct TableState<'a> {
@@ -198,7 +200,11 @@ pub fn show(
                         });
                         focused = Some(idx);
                     }
-                    if star_clicked {
+                    let mut tag_change = None;
+                    resp.context_menu(|ui| tag_change = tag_menu(ui, table_id, entry, &state.data));
+                    if let Some((tag, on)) = tag_change {
+                        event = Some(TableEvent::SetTag { idx, tag, on });
+                    } else if star_clicked {
                         event = Some(TableEvent::ToggleFavorite(idx));
                     } else if resp.double_clicked() {
                         event = Some(TableEvent::Assign(idx));
@@ -251,6 +257,47 @@ pub fn show(
         }
     }
     event
+}
+
+/// A row's right-click menu: a field to add a new tag, one-click buttons for this place's other
+/// tags, and a Remove button for each tag the row has. Returns the tag and whether to add it.
+fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, data: &RowData<'_>) -> Option<(String, bool)> {
+    let draft_id = table_id.with("tag-draft");
+    let mut draft: String = ui.data_mut(|d| d.get_temp(draft_id)).unwrap_or_default();
+    let mut out = None;
+    let title = ui.label(RichText::new("Add tag").strong());
+    ui.horizontal(|ui| {
+        let edit = ui
+            .add(egui::TextEdit::singleline(&mut draft).hint_text("Punchy").desired_width(140.0).id(table_id.with("tag-field")))
+            .labelled_by(title.id);
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let has_name = !draft.trim().is_empty();
+        if (ui.add_enabled(has_name, egui::Button::new("Add")).clicked() || enter) && has_name {
+            out = Some((draft.trim().to_string(), true));
+        }
+    });
+    let own = data.tags.get(&entry.rel_path).map(|t| &t.tags);
+    let mut others: std::collections::BTreeSet<&String> = data.tags.values().flat_map(|t| t.tags.iter()).collect();
+    others.retain(|t| !own.is_some_and(|o| o.contains(*t)));
+    for tag in others.into_iter().take(8) {
+        if ui.button(format!("Tag \"{tag}\"")).clicked() {
+            out = Some((tag.clone(), true));
+        }
+    }
+    if let Some(own) = own.filter(|o| !o.is_empty()) {
+        ui.separator();
+        for tag in own {
+            if ui.button(format!("Remove tag \"{tag}\"")).clicked() {
+                out = Some((tag.clone(), false));
+            }
+        }
+    }
+    if out.is_some() {
+        draft.clear();
+        ui.close();
+    }
+    ui.data_mut(|d| d.insert_temp(draft_id, draft));
+    out
 }
 
 fn set_drag_payload(
