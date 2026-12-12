@@ -110,21 +110,25 @@ fn assert_menu_comes_last(width: f32, what: &str, controls: &[(String, egui::Rec
     assert!((snap.width() - crate::snap::NARROW_SLIDER_WIDTH).abs() < 0.5, "{what} {width}: the snap slider is short before the menu shows ({snap:?})");
 }
 
-/// The owner's rule: the `Focus | Studio` switch stays in the toolbar row at every width (at the
-/// narrowest step it only gets shorter), never in the `…` menu. At 800 px on the Drums tab a click
-/// on Focus switches the preset and a click on Studio switches it back.
+/// The owner's rule: the `Focus | Studio` switch stays in the top bar, right of the transport, at
+/// every width (in a narrow window it only gets shorter), never in a `…` menu. At 800 px on the
+/// Drums tab a click on Focus switches the preset and a click on Studio switches it back.
 #[test]
-fn workspace_switch_stays_in_the_row_at_800() {
+fn workspace_switch_stays_in_the_top_bar_at_800() {
     let scratch = Scratch::new("kittest-toolbar-collapse-switch-800");
     let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
     for (click, want) in [("Focus", WorkspacePreset::Focus), ("Studio", WorkspacePreset::Studio)] {
         for label in ["Focus", "Studio"] {
             let rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
             assert!(
-                rect.left() >= 0.0 && rect.right() <= 800.0 && rect.center().y > HEADER_H && rect.center().y < HEADER_H + crate::ribbon::RIBBON_HEIGHT,
-                "800 Drums: {label:?} {rect:?} is in the toolbar row"
+                rect.left() >= 0.0 && rect.right() <= 800.0 && rect.center().y < HEADER_H,
+                "800 Drums: {label:?} {rect:?} is in the top bar"
             );
+            assert!(rect.width() < 30.0, "800 Drums: {label:?} {rect:?} is short (F | S) in a narrow window");
         }
+        let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
+        let focus = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus").rect();
+        assert!(focus.left() >= transport.right(), "800 Drums: the switch {focus:?} sits right of the transport {transport:?}");
         harness.get_by_role_and_label(egui::accesskit::Role::Button, click).click();
         harness.run_steps(10);
         assert_eq!(harness.state().app.preferences().workspace_preset, want, "800 Drums: {click} switches the preset");
@@ -321,7 +325,6 @@ fn every_hidden_group_is_in_the_menu() {
                     assert!(!had || kept || moved, "{at}: {group} left the row but is not in the … menu");
                     assert!(!(kept && moved), "{at}: {group} is in the row and in the … menu");
                 }
-                assert_eq!(fit.short_switch, level + 1 == crate::ribbon::FIT_LEVELS, "{at}: the Focus | Studio switch gets shorter only at the last step");
                 assert_eq!(more.compact_toggle, fit.overflow >= 5, "{at}: the Compact toolbar button moves to the … menu at overflow step 5");
                 assert_eq!(shown.keysound_instrument, vis.keysound_instrument, "{at}: the Keysounds instrument stays in the row");
                 // Default hitsounding (Hitsounds/Drums) and Ghosts / Typing (Keysounds) leave the row only through the menu.
@@ -392,23 +395,26 @@ fn fresh_open_and_resize_give_the_same_toolbar() {
     }
 }
 
-/// At 800 px on the Drums tab the Compact toolbar button is in the toolbar's `…` menu: a click there
-/// flips the preference, the toolbar still fits, and a second click flips it back.
+/// At 760 px on the Drums tab the Compact toolbar button is in the toolbar's `…` menu (with the
+/// `Focus | Studio` switch in the top bar, 800 px keeps it in the row): a click there flips the
+/// preference, the toolbar still fits, and a second click flips it back.
 #[test]
-fn compact_toolbar_in_the_menu_flips_the_preference_at_800() {
-    let scratch = Scratch::new("kittest-toolbar-collapse-compact-800");
-    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "800 Drums: Compact toolbar left the row");
+fn compact_toolbar_in_the_menu_flips_the_preference_at_760() {
+    let scratch = Scratch::new("kittest-toolbar-collapse-compact-760");
+    let mut harness = open_at(&scratch, egui::vec2(760.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "760 Drums: Compact toolbar left the row");
     let before = harness.state().app.preferences().compact_toolbar;
     for want in [!before, before] {
         harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
         harness.run_steps(3);
         harness.get_by_label("Compact toolbar").click();
         harness.run_steps(10);
-        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "800 Drums: Compact toolbar in the … menu flips the preference");
+        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "760 Drums: Compact toolbar in the … menu flips the preference");
         harness.key_press(egui::Key::Escape);
         harness.run_steps(6);
-        assert_fits(800.0, "800 Drums compact toggled from the menu", &toolbar_controls(&harness));
+        // Below the 800 px minimum only the toolbar row is checked; the top bar is checked from 800 up.
+        let row: Vec<_> = toolbar_controls(&harness).into_iter().filter(|(_, r)| r.center().y > HEADER_H).collect();
+        assert_fits(760.0, "760 Drums compact toggled from the menu", &row);
     }
 }
 
@@ -425,11 +431,28 @@ fn labels_collapse_before_anything_moves_to_the_menu() {
             assert!(fit.icons && fit.narrow_snap, "level {level}: the menu comes only after icons and the short snap slider");
         }
         assert!(
-            fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap) && (fit.short_switch || !last.short_switch),
+            fit.overflow >= last.overflow && (fit.narrow_snap || !last.narrow_snap),
             "level {level}: each step only collapses more"
         );
         last = fit;
     }
     assert_eq!(last.overflow, 5, "the last level moves the most groups");
-    assert!(last.short_switch, "the last level makes the Focus | Studio switch shorter");
+}
+
+/// The `Focus | Studio` switch shows full names in a wide window and `F | S` in a narrow one; the
+/// mode in use is the lit half at both sizes, and it never collides with the transport.
+#[test]
+fn the_top_bar_switch_shortens_to_f_s_in_a_narrow_window() {
+    for (width, short) in [(1600.0, false), (800.0, true)] {
+        let scratch = Scratch::new(&format!("kittest-toolbar-collapse-switch-{width}"));
+        let harness = open_at(&scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, Tab::Hitsounds);
+        let focus = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus");
+        let studio = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio");
+        assert_eq!(focus.rect().width() < 30.0, short, "{width}: the switch is short ({:?})", focus.rect());
+        assert!(studio.rect().center().y < HEADER_H, "{width}: the switch is in the top bar");
+        assert_eq!(studio.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True), "{width}: Studio is the lit half");
+        assert_eq!(focus.accesskit_node().toggled(), Some(egui::accesskit::Toggled::False), "{width}: Focus is not lit");
+        let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
+        assert!(focus.rect().left() >= transport.right(), "{width}: the switch sits right of the transport");
+    }
 }

@@ -112,9 +112,12 @@ pub struct Right {
     pub export: bool,
     /// The Overview button (P3-02b): back to the Overview screen.
     pub overview: bool,
+    /// The room kept for the `Focus | Studio` switch at its short width ([`workspace_switch`]).
+    pub switch_slot: Option<egui::Rect>,
 }
 
-/// Export… (filled with the accent) and Save, laid out right to left.
+/// Export… (filled with the accent) and Save, laid out right to left, then (in the editor) the
+/// `Focus | Studio` switch beside the transport.
 /// Zone switches (`Left Inspector`, `Volume and Mixer`, `Right Zone`) live on the pinned right
 /// edge of `ribbon.rs` (`W2-Q4`) to prevent duplicate controls and give Transport more room.
 /// `editor` is false on the Overview screen, which hides Export…; `overview` shows the Overview
@@ -198,7 +201,31 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
             asked.overview = true;
         }
     }
+    // `Focus | Studio` (owner, 2026-12-12): room for its short form is kept here, so it stays in the
+    // bar at every width and never goes to the `…` menu; [`workspace_switch`] draws it.
+    ui.add_space(8.0);
+    let short = vec2(crate::workspace_preset::WORKSPACE_TOGGLE_SHORT_WIDTH, 30.0);
+    asked.switch_slot = Some(ui.allocate_exact_size(short, Sense::hover()).0);
     asked
+}
+
+/// Draws the `Focus | Studio` switch right of the transport, after the transport is drawn: at full
+/// width in the free gap beside it when the gap holds it, else as `F | S` in `slot` (the room
+/// [`right`] kept). The transport keeps its centre either way.
+pub fn workspace_switch(ui: &mut egui::Ui, app: &mut Application, slot: Option<egui::Rect>) {
+    let Some(slot) = slot else { return };
+    let full = crate::workspace_preset::WORKSPACE_TOGGLE_WIDTH;
+    let beside = crate::top_bar::last_transport_rect(ui.ctx())
+        .map(|t| t.right() + 8.0)
+        .filter(|&x| x <= slot.left() && slot.right() - x >= full)
+        .map(|x| egui::Rect::from_min_size(egui::pos2(x, slot.top()), vec2(full, slot.height())));
+    let rect = beside.unwrap_or(slot);
+    let layout = egui::Layout::left_to_right(egui::Align::Center);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+        if let Some(mode) = crate::workspace_preset::workspace_toggle(ui, app.preferences().workspace_preset, beside.is_none()) {
+            app.set_workspace_preset(mode);
+        }
+    });
 }
 
 /// The header's `…` menu in a narrow window: the Overview button and the transport parts that

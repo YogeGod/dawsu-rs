@@ -1168,6 +1168,7 @@ impl Native {
                                 }
                                 // After the transport is drawn, so its width is this pass's at this step.
                                 top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width());
+                                header::workspace_switch(ui, &mut self.app, header_right.switch_slot);
                             });
                         }
                         asked

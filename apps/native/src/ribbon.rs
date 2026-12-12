@@ -4,10 +4,11 @@
 //!   `Tools` -> `Vol` (always full, immediately after `Tools` per `M2`) -> `Audition` + `Object lines`
 //!   -> `Playhead` -> `Snap` + Grid `▾` -> conditional Keysounds `Ghosts` + `Typing` well.
 //! - **Pinned Right** (outside horizontal scroll): `Compact toolbar` (`30×30`) + `4 px` gap +
-//!   3-zone switches well (`Left Inspector`, `Volume and Mixer`, `Right Zone`).
+//!   3-zone switches well (`Left Inspector`, `Volume and Mixer`, `Right Zone`). The `Focus | Studio`
+//!   switch is in the top bar, right of the transport (`header::right`).
 //! - **Narrow window** ([`RibbonFit`], R-TOOLBAR-COLLAPSE): labels become icons, then the snap
-//!   slider gets shorter, then the least-used groups move to a `…` menu at the end of Center
-//!   (last of all the `Focus | Studio` switch). `Vol` stays in the row at every width.
+//!   slider gets shorter, then the least-used groups move to a `…` menu at the end of Center.
+//!   `Vol` stays in the row at every width.
 
 use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools, workspace_preset};
 use dawsu_application::{
@@ -97,11 +98,9 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
     };
     let level = crate::fit::level(ui.ctx(), fit_id, fit_key, FIT_LEVELS, row_rect.width());
     let fit = RibbonFit::at(level);
-    // The `Focus | Studio` switch stays pinned at every step; the last step makes it shorter. One
-    // step before, the Compact toolbar button moves into the `…` menu.
+    // The last step moves the Compact toolbar button into the `…` menu.
     let compact_pinned = fit.overflow < 5;
-    let right_w = workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP, fit.short_switch)
-        - if compact_pinned { 0.0 } else { COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP };
+    let right_w = RIGHT_GROUP_WIDTH - if compact_pinned { 0.0 } else { COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP };
     let compact = pref_compact || fit.icons;
     let gap = if compact { 1.5 } else { 6.0 };
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
@@ -196,16 +195,12 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
         ctx.drum_ui.force_open_picker = false;
     }
 
-    // 3. Pinned Right: Focus | Studio toggle + Compact toggle + 3-zone switches well.
+    // 3. Pinned Right: Compact toggle + 3-zone switches well.
     if right_rect.width() > 1.0 {
         ui.scope_builder(egui::UiBuilder::new().id_salt("ribbon-right").max_rect(right_rect), |ui| {
             ui.set_clip_rect(right_rect);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                if let Some(mode) = workspace_preset::workspace_toggle(ui, preset, fit.short_switch) {
-                    ctx.app.set_workspace_preset(mode);
-                }
-                ui.add_space(RIGHT_INNER_GAP);
                 // The toggle shows and flips the preference, not the narrow-window fit.
                 if compact_pinned {
                     if compact_toggle_button(ui, pref_compact).clicked() {
@@ -234,11 +229,10 @@ fn ribbon_vis(ctx: &RibbonCtx<'_>, preset: dawsu_application::WorkspacePreset) -
 }
 
 /// The ribbon's narrow-window steps, `0` (as the preferences say) to the most collapsed.
-pub(crate) const FIT_LEVELS: usize = 9;
+pub(crate) const FIT_LEVELS: usize = 8;
 
 /// What one narrow-window step does: labels become icons with tooltips first, then the snap
-/// slider gets shorter, then the least-used groups move to the `…` menu, and last the
-/// `Focus | Studio` switch gets shorter (one letter per half).
+/// slider gets shorter, then the least-used groups move to the `…` menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RibbonFit {
     pub icons: bool,
@@ -246,11 +240,9 @@ pub(crate) struct RibbonFit {
     /// `1`: the Playhead controls go to `…`; `2`: also Event Color and Object lines (with Playhead,
     /// Studio's extras); `3`: also Default hitsounding, Audition and Keysounds Ghosts / Typing;
     /// `4`: also the Drum VST3 slot; `5`: also the Compact toolbar button from the pinned right (the
-    /// labels are icons already at that step). `Vol` and the `Focus | Studio` switch never move: they
-    /// stay in the row at every width (owner decision).
+    /// labels are icons already at that step). `Vol` never moves: it stays in the row at every
+    /// width (owner decision); the `Focus | Studio` switch is in the top bar.
     pub overflow: u8,
-    /// The last step: the `Focus | Studio` switch shows `F | S` (full names in its tooltips).
-    pub short_switch: bool,
 }
 
 /// The groups the `…` menu holds at the current step.
@@ -274,7 +266,7 @@ impl Overflow {
 
 impl RibbonFit {
     pub(crate) fn at(level: usize) -> Self {
-        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(5) as u8, short_switch: level >= 8 }
+        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(5) as u8 }
     }
 
     /// The toolbar's visibility at this step and the groups moved to the `…` menu.
