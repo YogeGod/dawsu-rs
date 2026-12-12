@@ -215,6 +215,8 @@ impl DrumMapLibrary {
             used.insert(id.clone());
             rows.push(DrumRow {
                 id,
+                kind: dawsu_hitsounding::drums::DrumKind::from_name(s.name),
+                color: None,
                 name: s.name.into(),
                 lane: None,
                 slot: None,
@@ -360,6 +362,8 @@ pub(crate) fn add_row(preset: &mut DrumMap, library: &mut DrumMapLibrary) -> Res
     let name = format!("Sound {}", preset.rows.len() + 1);
     preset.rows.push(DrumRow {
         id,
+        kind: dawsu_hitsounding::drums::DrumKind::from_name(&name),
+        color: None,
         name,
         lane: None,
         slot: None,
@@ -387,6 +391,10 @@ pub(crate) fn rename_row(preset: &mut DrumMap, row_index: usize, name: &str) -> 
         return Err("Instrument name must be 1 to 128 characters.".into());
     }
     let row = preset.rows.get_mut(row_index).ok_or("That drum row does not exist.")?;
+    // A kind the old name gave follows the new name; a kind set on its own stays.
+    if row.kind == dawsu_hitsounding::drums::DrumKind::from_name(&row.name) {
+        row.kind = dawsu_hitsounding::drums::DrumKind::from_name(trimmed);
+    }
     row.name = trimmed.to_string();
     Ok(())
 }
@@ -1022,6 +1030,8 @@ mod osu_target_tests {
             midi_channel: None,
             snap_divisor: None,
             muted: false,
+            kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
+            color: None,
         };
         let id = "d1000000-0000-4000-8000-0000000000aa";
         let map = DrumMap { id: id.into(), name: "Mine".into(), rows: vec![row("Kick", Some("Skin|soft-hitwhistle")), row("Snare", None)], audio: Vec::new() };
@@ -1069,6 +1079,8 @@ mod osu_target_tests {
                 midi_channel: None,
                 snap_divisor: None,
                 muted: false,
+                kind: dawsu_hitsounding::drums::DrumKind::Kick,
+                color: None,
             }],
             audio: Vec::new(),
         };
@@ -1091,5 +1103,40 @@ mod osu_target_tests {
         let m0 = at(&app);
         assert!(m0.has_hit(&old) && !m0.has_hit(&drum_hitnormal()), "Undo puts the note back");
         assert!(!app.document().unwrap().composer.hitsounds().is_lane_hidden(&old), "Undo shows the old lane again");
+    }
+
+    /// A kind the old name gave follows the new name; a kind set apart from the name stays; the
+    /// row's standard color follows its kind.
+    #[test]
+    fn a_renamed_row_takes_its_new_names_kind_unless_its_kind_was_set_apart() {
+        use dawsu_hitsounding::colors::drum_kind_color;
+        use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow};
+        let row = |name: &str, kind: DrumKind| DrumRow {
+            id: format!("r-{name}"),
+            name: name.into(),
+            lane: None,
+            slot: None,
+            midi_note: None,
+            choke_group: None,
+            input_note: None,
+            midi_channel: None,
+            snap_divisor: None,
+            muted: false,
+            kind,
+            color: None,
+        };
+        // "Sound 5" gives no kind (Other); "Low Drum" gives none either, so FloorTom was set apart.
+        let mut kit =
+            DrumMap { id: "k".into(), name: "Kit".into(), rows: vec![row("Sound 5", DrumKind::Other), row("Low Drum", DrumKind::FloorTom)], audio: Vec::new() };
+        assert_ne!(drum_kind_color(DrumKind::Crash), drum_kind_color(DrumKind::Other), "the test needs two different colors");
+
+        super::rename_row(&mut kit, 0, "Crash").unwrap();
+        assert_eq!(kit.rows[0].kind, DrumKind::Crash, "a name-given kind follows the new name");
+        assert_eq!(kit.rows[0].shown_color(), drum_kind_color(DrumKind::Crash), "the new kind decides the standard color");
+
+        super::rename_row(&mut kit, 1, "Tom X").unwrap();
+        assert_eq!(kit.rows[1].kind, DrumKind::FloorTom, "a kind set apart from the name stays");
+        assert_eq!(kit.rows[1].shown_color(), drum_kind_color(DrumKind::FloorTom));
+        assert_eq!(kit.rows[1].name, "Tom X");
     }
 }

@@ -148,7 +148,8 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, ui.is_enabled(), "Snap divisor"));
     // Grayed out only in Snap mode Objects (its one caller, the ribbon's snap).
-    let response = response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" })).on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
+    let response =
+        response.on_hover_text(format!("Snap {beats}/{divisor}{}", if on { "" } else { ", snap off" })).on_disabled_hover_text(crate::grid::GRID_SNAP_OFF_TIP);
     let pad = 7.0;
     let track_w = (rect.width() - pad * 2.0).max(1.0);
     let mut picked = None;

@@ -12,11 +12,14 @@ use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Se
 use serde_json::json;
 
 /// Requests that the Track Header strip forwards up to `main.rs` so it stays decoupled from modals.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrackHeaderAsk {
     PlaceSoundSet,
     SaveSoundSet,
     OpenDrumMap,
+    /// Reset lane color on the lanes with these color keys; on a Drums view lane of a drum row it
+    /// clears the instrument's color ([`crate::color_popover::set_lanes_color`]).
+    ResetLaneColor(Vec<String>),
 }
 
 /// Active Hitsounds/Drums lane metadata resolved from either visible timeline rows or `SceneSnapshot`.
@@ -148,10 +151,8 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         }
         let has_colour = info.as_ref().is_some_and(|i| i.colour.is_some());
         if ui.add_enabled(!busy && has_colour, egui::Button::new("Reset lane color")).clicked() {
-            if let Some(ref i) = info
-                && let Err(error) = app.set_lanes_color(&i.member_colour_keys, None)
-            {
-                app.set_error(Some(error));
+            if let Some(ref i) = info {
+                ask = Some(TrackHeaderAsk::ResetLaneColor(i.member_colour_keys.clone()));
             }
             ui.close();
         }

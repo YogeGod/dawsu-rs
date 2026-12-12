@@ -1,8 +1,8 @@
 //! Collapsible Cubase-style filter drawer for the Right Zone Media tab
 //! (`w4-q1-media-search.png` Option A): Sample Rate, Bit Depth, Channels, Size, Date modified,
-//! plus instrument tag chips (`BROWSER_TAGS`) and active acoustic similarity chip.
+//! plus the active acoustic similarity chip. Pack, role, slot and tag filters are in `browser::facets_ui`.
 
-use crate::browser::{BROWSER_TAGS, Browser};
+use crate::browser::Browser;
 use dawsu_application::Application;
 use dawsu_application::desktop_services::SampleFingerprintCache;
 use dawsu_application::media_pool::{MediaLocation, MediaPoolCache, normalize_custom_folders, resolve_location_root};
@@ -137,8 +137,9 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
     });
 }
 
-/// Renders the wildcard `Name` search bar (`*snare*`).
-pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String) {
+/// Renders the wildcard `Name` search bar (`*snare*`); `focus` puts the cursor in it (Ctrl+F in the
+/// browser window).
+pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String, focus: bool) {
     let p = crate::theme::palette();
     egui::Frame::new()
         .fill(crate::chrome::WELL)
@@ -154,13 +155,16 @@ pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String) {
                 }
                 let clear_w = if search.is_empty() { 0.0 } else { 20.0 };
                 let input_w = (ui.available_width() - clear_w - 4.0).max(60.0);
-                ui.add(
+                let edit = ui.add(
                     egui::TextEdit::singleline(search)
                         .hint_text(RichText::new("*snare*").size(11.5).color(p.muted))
                         .frame(egui::Frame::NONE)
                         .font(egui::FontId::proportional(11.5))
                         .desired_width(input_w),
                 );
+                if focus {
+                    edit.request_focus();
+                }
                 if !search.is_empty()
                     && ui
                         .add(egui::Button::new(RichText::new("×").size(12.0).color(p.muted)).frame(false).min_size(egui::vec2(18.0, 18.0)))
@@ -270,16 +274,9 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
                 }
             });
 
-            // Row 4: Instrument tag chips + active Similar chip
+            // Row 4: the active Similar chip (drum roles are in the Role filter)
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
-                for tag in BROWSER_TAGS {
-                    let on = query.tag.as_deref().is_some_and(|t| t.eq_ignore_ascii_case(tag));
-                    if tag_chip(ui, tag, on).clicked() {
-                        query.tag = if on { None } else { Some(tag.to_string()) };
-                        changed = true;
-                    }
-                }
                 if let Some(similar) = query.similar_to.clone() {
                     let name = similar.rsplit('/').next().unwrap_or(&similar);
                     if tag_chip(ui, &format!("Similar: {name} ×"), true).clicked() {

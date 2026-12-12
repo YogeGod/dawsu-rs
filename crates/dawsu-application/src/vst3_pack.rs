@@ -262,6 +262,8 @@ fn preset_row(file: &PackFile) -> DrumRow {
         midi_channel: None,
         snap_divisor: None,
         muted: false,
+        kind: dawsu_hitsounding::drums::DrumKind::from_name(file.names.first().map_or("", String::as_str)),
+        color: None,
     }
 }
 
@@ -512,6 +514,8 @@ mod tests {
             midi_channel: None,
             snap_divisor: None,
             muted: false,
+            kind: dawsu_hitsounding::drums::DrumKind::from_name(name),
+            color: None,
         }
     }
 

@@ -97,6 +97,9 @@ impl Native {
             Some(inspector_track_header::TrackHeaderAsk::PlaceSoundSet) => self.sound_sets.open_place(&self.app),
             Some(inspector_track_header::TrackHeaderAsk::SaveSoundSet) => self.sound_sets.open_save(),
             Some(inspector_track_header::TrackHeaderAsk::OpenDrumMap) => self.drum_ui.setup = true,
+            Some(inspector_track_header::TrackHeaderAsk::ResetLaneColor(keys)) => {
+                color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, None)
+            }
             None => {}
         }
         self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
@@ -360,9 +363,7 @@ impl Native {
                     }
                     timeline::Action::SelectLane { members, click, shown } => lane_select::apply(&mut self.app, &members, click, &shown),
                     timeline::Action::Colour { keys, colour } => {
-                        if let Err(e) = self.app.set_lanes_color(&keys, colour.as_deref()) {
-                            self.app.set_error(Some(e));
-                        }
+                        color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, colour.as_deref())
                     }
                     timeline::Action::OpenTrackColor { keys, label, current, at } => {
                         self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current })
@@ -422,7 +423,7 @@ impl Native {
                             self.app.set_active_lane(row);
                         }
                         let set = match (map, browser::drop_action(&drag, lane.as_ref().map(|(k, c)| (k.as_str(), *c)))) {
-                            (Some(map), Some(drop)) => browser::apply_drop(&mut self.app, &map, drop),
+                            (Some(map), Some(drop)) => browser::apply_drop(&mut self.app, &mut self.browser, &map, drop),
                             _ => Ok(()),
                         };
                         if let Err(error) = set {
@@ -430,12 +431,16 @@ impl Native {
                         }
                     }
                     timeline::Action::DropNewLaneSample { drag } => {
-                        if let (Some(map), Some(root)) = (self.app.document().map(|d| d.path.clone()), drag.root.filter(|_| drag.library))
-                            && let Err(error) = dawsu_application::library::Location::new(root.clone(), PathBuf::from(drag.path))
-                                .sample(Some(&root))
-                                .and_then(|s| self.app.add_lane_from_file(&map, &s))
+                        // Same checks and "Start at hit" cut as a drop on a lane.
+                        if let Some(map) = self.app.document().map(|d| d.path.clone())
+                            && drag.library
                         {
-                            self.app.set_error(Some(error));
+                            match browser::drag_source(&self.app, &drag) {
+                                Ok(source) => {
+                                    browser::imports::queue(&mut self.app, &mut self.browser, map, vec![source], browser::imports::ImportThen::AddLane)
+                                }
+                                Err(error) => self.app.set_error(Some(error)),
+                            }
                         }
                     }
                     timeline::Action::DropSamples { replace_row, drags } => {
@@ -449,24 +454,23 @@ impl Native {
                                     None
                                 }
                             });
-                            let mut paths = Vec::new();
+                            let mut sources = Vec::new();
                             let mut first_err: Option<String> = None;
                             for drag in &drags {
-                                match browser::resolve_drag_path(&self.app, drag) {
-                                    Ok(p) => paths.push(p),
+                                match browser::drag_source(&self.app, drag) {
+                                    Ok(source) => sources.push(source),
                                     Err(err) if first_err.is_none() => first_err = Some(err),
                                     Err(_) => {}
                                 }
                             }
-                            if paths.is_empty() {
+                            if sources.is_empty() {
                                 if let Some(err) = first_err {
                                     self.app.set_error(Some(err));
                                 }
-                            } else if let Err(error) = self.app.drop_samples(&map, replace, &paths) {
-                                self.app.set_error(Some(error));
                             } else {
-                                let failed_tail = self.app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
-                                timeline_dnd::warn_mp3_drops(&mut self.app, &paths, &failed_tail);
+                                // "Start at hit" cuts on a worker; the lanes change when it is done.
+                                let then = browser::imports::ImportThen::AddLanes { replace };
+                                browser::imports::queue(&mut self.app, &mut self.browser, map, sources, then);
                             }
                         }
                     }

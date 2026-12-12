@@ -184,11 +184,24 @@ impl PackPreset {
             if !slots.insert(s.slot.as_str()) {
                 return Err(format!("{who}: {} has two samples", s.slot));
             }
-            if s.file.as_deref().is_some_and(|f| f.trim().is_empty() || f.contains('\\') || f.starts_with('/') || f.split('/').any(|part| part == "..")) {
-                return Err(format!("{who}: the file for {} needs a plain name inside the pack", s.slot));
+            if let Some(f) = s.file.as_deref() {
+                if f.trim().is_empty()
+                    || f.contains(['\\', ':'])
+                    || f.starts_with('/')
+                    || f.split('/').any(|part| part.is_empty() || part == "." || part == "..")
+                {
+                    return Err(format!("{who}: the file for {} needs a plain name inside the pack", s.slot));
+                }
+                // `find_files` lists the pack folder and one level of subfolders, no deeper.
+                if f.matches('/').count() > 1 {
+                    return Err(format!("{who}: the file for {} is at most one folder deep in the pack", s.slot));
+                }
             }
             if s.role.trim().is_empty() || s.midi_note.is_some_and(|n| n > 127) {
                 return Err(format!("{who}: the sample on {} needs a role and a MIDI note of 0-127", s.slot));
+            }
+            if s.midi_note.is_some() && is_slider_slot(&s.slot) {
+                return Err(format!("{who}: {} is a slider sound, so it gets no MIDI note: a drum map has no row for it", s.slot));
             }
         }
         Ok(())
@@ -215,6 +228,8 @@ impl PackPreset {
                     midi_channel: None,
                     snap_divisor: None,
                     muted: false,
+                    kind: dawsu_hitsounding::drums::DrumKind::from_name(&s.role),
+                    color: None,
                 }
             })
             .collect();
@@ -253,7 +268,9 @@ impl PackPreset {
         let mut missing = Vec::new();
         for s in &self.samples {
             let wanted = s.file.clone().unwrap_or_else(|| format!("{}.wav", s.slot)).to_lowercase();
-            let stem = wanted.rsplit_once('.').map_or(wanted.as_str(), |(stem, _)| stem);
+            // The extension is only in the last part: `v1.2/kick` has none.
+            let name_start = wanted.rfind('/').map_or(0, |i| i + 1);
+            let stem = wanted[name_start..].rfind('.').map_or(wanted.as_str(), |dot| &wanted[..name_start + dot]);
             let candidates = [wanted.clone(), format!("{stem}.wav"), format!("{stem}.ogg"), format!("{stem}.mp3")];
             match candidates.iter().find_map(|c| names.iter().find(|(n, _)| n == c)) {
                 Some((_, path)) => found.push((s.slot.clone(), path.clone())),

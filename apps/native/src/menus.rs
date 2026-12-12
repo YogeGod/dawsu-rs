@@ -531,7 +531,8 @@ fn render_rows(
                 let allow = enabled(id, has_map, &checks.rules) && !forced;
                 let mut on = toggle(app, id).unwrap_or(false);
                 let checkbox = ui.add_enabled(allow, egui::Checkbox::new(&mut on, label));
-                let row = if forced { checkbox.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP) } else { ux_hints::attach(checkbox, id, allow, hints) };
+                let row =
+                    if forced { checkbox.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP) } else { ux_hints::attach(checkbox, id, allow, hints) };
                 if row.clicked() {
                     set_toggle(app, id, on);
                 }

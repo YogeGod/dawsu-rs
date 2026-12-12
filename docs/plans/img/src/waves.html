@@ -1,0 +1,28 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="wf.css">
+<style>body{height:760px}canvas{display:block;background:#101012;border:1px solid var(--border);border-radius:4px}.h{font:600 15px "Segoe UI";margin:0 0 6px}.g{position:absolute}</style></head><body>
+<div class="cap" style="left:14px">Waveforms: today's bars (left) vs Cubase-style peak + RMS (right). Same synthetic kick, snare, hat.</div>
+<div class="g" style="left:14px;top:56px"><div class="h" style="color:var(--muted)">Today: 40 bars, abs peak, min height</div><div id="old"></div></div>
+<div class="g" style="left:812px;top:56px"><div class="h" style="color:var(--accent)">New: min/max per pixel column + RMS core</div><div id="new"></div></div>
+<script>
+const SR=44100;
+function synth(kind){const n=Math.round(SR*(kind=="hat"?0.15:kind=="snare"?0.3:0.4));const s=new Float32Array(n);let seed=7;const rnd=()=>{seed=(seed*16807)%2147483647;return seed/2147483647*2-1};
+for(let i=0;i<n;i++){const t=i/SR;const att=Math.min(1,t/0.0015);
+ if(kind=="kick"){const f=50+180*Math.exp(-t*35);s[i]=att*Math.exp(-t*9)*Math.sin(2*Math.PI*f*t*(1+0.0*t))*0.95+att*Math.exp(-t*160)*rnd()*0.35;}
+ else if(kind=="snare"){s[i]=att*(Math.exp(-t*22)*Math.sin(2*Math.PI*190*t)*0.55+Math.exp(-t*14)*rnd()*0.5);}
+ else {s[i]=att*Math.exp(-t*30)*rnd()*0.7;}}
+ // 25 ms silence lead to show where the transient starts
+ const lead=Math.round(SR*0.012);const out=new Float32Array(n+lead);out.set(s,lead);return out;}
+function oldBars(c,s){const x=c.getContext("2d"),W=c.width,H=c.height,B=40,per=Math.ceil(s.length/B);for(let b=0;b<B;b++){let p=0;for(let i=b*per;i<Math.min(s.length,(b+1)*per);i++)p=Math.max(p,Math.abs(s[i]));const h=Math.max(0.04,Math.min(1,p));const step=W/B;x.fillStyle="rgba(90,200,250,.72)";x.fillRect((b+0.15)*step,(1-h)/2*H,0.7*step,h*H);}}
+function cubase(c,s){const x=c.getContext("2d"),W=c.width,H=c.height,mid=H/2,per=s.length/W;
+ x.strokeStyle="#2b2b30";x.beginPath();x.moveTo(0,mid);x.lineTo(W,mid);x.stroke();
+ const mn=[],mx=[],rm=[];for(let col=0;col<W;col++){let a=1,b=-1,q=0,n=0;for(let i=Math.floor(col*per);i<Math.min(s.length,Math.floor((col+1)*per)+1);i++){a=Math.min(a,s[i]);b=Math.max(b,s[i]);q+=s[i]*s[i];n++;}mn.push(n?a:0);mx.push(n?b:0);rm.push(n?Math.sqrt(q/n):0);}
+ const g=(v)=>mid-v*(mid-2);
+ x.fillStyle="rgba(90,200,250,.38)";x.beginPath();x.moveTo(0,g(mx[0]));for(let i=0;i<W;i++)x.lineTo(i+.5,g(mx[i]));for(let i=W-1;i>=0;i--)x.lineTo(i+.5,g(mn[i]));x.closePath();x.fill();
+ x.strokeStyle="rgba(142,224,255,.95)";x.lineWidth=1;x.beginPath();for(let i=0;i<W;i++)x.lineTo(i+.5,g(mx[i]));x.stroke();x.beginPath();for(let i=0;i<W;i++)x.lineTo(i+.5,g(mn[i]));x.stroke();
+ x.fillStyle="rgba(90,200,250,.85)";x.beginPath();for(let i=0;i<W;i++)x.lineTo(i+.5,g(Math.min(rm[i],mx[i])));for(let i=W-1;i>=0;i--)x.lineTo(i+.5,g(-Math.min(rm[i],-mn[i])));x.closePath();x.fill();}
+function block(id,draw){const root=document.getElementById(id);for(const k of ["kick","snare","hat"]){const s=synth(k);
+ const lab=document.createElement("div");lab.className="meta";lab.style.margin="8px 0 4px";lab.textContent=k+" · row thumbnail (120×30) and preview strip (760×90)";root.appendChild(lab);
+ const row=document.createElement("div");row.style.display="flex";row.style.gap="10px";row.style.alignItems="center";
+ const a=document.createElement("canvas");a.width=120;a.height=30;const b=document.createElement("canvas");b.width=640;b.height=90;row.appendChild(a);row.appendChild(b);root.appendChild(row);draw(a,s);draw(b,s);}}
+block("old",oldBars);block("new",cubase);
+</script></body></html>

@@ -391,7 +391,8 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             caption: None,
             set: String::new(),
             member_colour_keys: members.iter().map(|&m| all[m].colour_key.clone()).collect(),
-            colour: members.iter().find_map(|&m| all[m].colour.clone()),
+            // The drum row's own color, else its lanes' color, else its kind's standard color.
+            colour: drum.color.clone().or_else(|| members.iter().find_map(|&m| all[m].colour.clone())).or_else(|| drum.standard_color.clone()),
             muted: members.iter().all(|&m| all[m].muted),
             solo: members.iter().any(|&m| all[m].solo),
             keys: members.iter().map(|&m| all[m].key.clone()).collect(),

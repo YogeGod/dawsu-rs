@@ -6,6 +6,7 @@ mod async_song_decode;
 mod autosave;
 mod drum_map_setup;
 mod drum_rebuild;
+mod drum_row_colors;
 mod drum_vst_routing;
 mod export_unsaved;
 mod greenline_cleanup;

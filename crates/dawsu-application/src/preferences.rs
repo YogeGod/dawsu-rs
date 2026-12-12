@@ -125,6 +125,10 @@ pub struct Preferences {
     /// Auto-play samples when clicking or arrow-navigating rows in the Media tab (default true).
     #[serde(default = "default_true")]
     pub media_auto_play: bool,
+    /// Start a sample at its attack when the browser puts it in the map: silence before the hit
+    /// is cut (owner direction 2026-12-12, default true; off keeps effect sounds' lead-in).
+    #[serde(default = "default_true")]
+    pub media_trim_to_attack: bool,
     /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
     #[serde(default)]
     pub vst3_always_on_top: bool,
@@ -280,6 +284,7 @@ impl Default for Preferences {
             compact_toolbar: false,
             custom_media_folders: Vec::new(),
             media_auto_play: true,
+            media_trim_to_attack: true,
             vst3_always_on_top: false,
             open_mapset_in_overview: true,
             last_vst3_instrument: None,

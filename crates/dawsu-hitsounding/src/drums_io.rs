@@ -1,6 +1,6 @@
 //! `.dawsudrum` JSON, Cubase `.drm` XML, and base64 codecs for [`crate::drums`].
 
-use crate::drums::{DrumAudio, DrumFileRefusal, DrumMap, DrumRow, MAX_DAWSUDRUM_BYTES, VALID_SNAP_DIVISORS, default_note};
+use crate::drums::{DrumAudio, DrumFileRefusal, DrumKind, DrumMap, DrumRow, MAX_DAWSUDRUM_BYTES, VALID_SNAP_DIVISORS, default_note};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashSet;
 
@@ -48,6 +48,12 @@ struct RowJson {
     snap_divisor: Option<i64>,
     #[serde(default, skip_serializing_if = "is_false")]
     muted: bool,
+    /// Written only when it differs from the kind the row's name gives (older files have none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    /// The row's own `#rrggbb` color; none shows the kind's standard color.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,6 +115,9 @@ pub fn read_dawsudrum(text: &str) -> Result<DrumMap, DrumFileRefusal> {
             };
             Ok(DrumRow {
                 id: r.id.ok_or_else(|| missing("row id"))?,
+                // A kind or color this version cannot read falls back to the standard one.
+                kind: r.kind.as_deref().and_then(DrumKind::parse).unwrap_or_else(|| DrumKind::from_name(&name)),
+                color: r.color.as_deref().and_then(crate::colors::normalize_hex_color),
                 name,
                 lane: r.lane_key,
                 slot: r.slot_key,
@@ -159,6 +168,8 @@ pub fn write_dawsudrum(map: &DrumMap) -> Result<String, DrumFileRefusal> {
                         midi_channel: r.midi_channel.map(i64::from),
                         snap_divisor: r.snap_divisor.map(i64::from),
                         muted: r.muted,
+                        kind: (r.kind != DrumKind::from_name(&r.name)).then(|| r.kind.as_str().to_owned()),
+                        color: r.color.clone(),
                     })
                 })
                 .collect(),
@@ -246,6 +257,8 @@ pub fn read_drm(text: &str, fallback_name: &str, new_id: &mut dyn FnMut() -> Str
             .map(|ch| (ch + 1) as u8);
         rows.push(DrumRow {
             id: new_id(),
+            kind: DrumKind::from_name(name),
+            color: None,
             name: name.to_string(),
             lane: None,
             slot: None,

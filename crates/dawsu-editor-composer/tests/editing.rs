@@ -799,7 +799,8 @@ fn volume_for_selected_hits_edits_only_selected_hits_with_floor_and_bounds_safet
 fn quantize_in_snap_mode_objects_moves_loose_hits_to_the_closest_object() {
     // Snap mode Objects: Quantize lands on a hit object, never on a grid line (owner, 2026-12-12).
     let map = OsuFile::read(
-        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1270,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n".to_vec(),
+        b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1270,1,0,0:0:0:0:\n256,192,2000,1,0,0:0:0:0:\n"
+            .to_vec(),
     )
     .file;
     let Decompiled::Done(hits) = decompile(&map, &[], &|| false, &mut |_, _| {}) else {

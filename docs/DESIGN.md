@@ -35,6 +35,26 @@ Hit diamonds and volume controller bars interpolate across three stops (`theme::
 
 Custom accent and focus colours automatically elevate to a **4.5:1** contrast floor when drawn as text or focus outlines (`Palette::accent_text`, `Palette::accent_text_on`, `Palette::focus_text`).
 
+### Drum kit colors
+
+Each drum row has an instrument kind (from its name, e.g. `Floor Tom`, `HH Pedal`) and a standard color for that kind. All colors are at least **3:1** against the lane background of every built-in scheme. The table lives in `crates/dawsu-hitsounding/src/colors.rs` (`DRUM_KIND_COLORS`).
+
+| Kind | Color | Kind | Color |
+| --- | --- | --- | --- |
+| Kick | `#ff5a52` red | Pedal Hat | `#2a9fb3` cyan (darkest) |
+| Snare | `#ff9f43` orange | Closed Hat | `#3cc4d8` cyan |
+| Clap | `#ffcc4d` amber | Open Hat | `#8fe8f2` cyan (lightest) |
+| Rim | `#d9a92e` amber | Ride | `#5b8cff` blue |
+| High Tom | `#9be37a` green (light) | Crash | `#a67cff` violet |
+| Mid Tom | `#5cc46a` green | China | `#e05fd0` magenta |
+| Floor Tom | `#3d9a52` green (dark) | Splash | `#f08ae6` magenta |
+| Perc | `#7fa8a3` teal-grey | FX | `#ff7aa8` pink |
+| Other | `#9e9e9e` grey (the default lane grey) | | |
+
+- A Drums view lane shows its drum row's own color, else a color set on the osu! lane, else the kind's standard color. Lanes with no drum row keep their lane color.
+- On a Drums view lane of a drum row, the lane color controls (Ctrl+Alt+wheel, the color popover, the lane menu's `Instrument color` dialog, `Reset lane color`) set or clear the instrument's own color. They never change the osu! lane color, which the Hitsounds view shows: after a reset the drum lane shows that osu! lane color if one is set, else the standard color.
+- The swatch in Drum Map Setup sets the row's own color. The drum map keeps it: it is saved in the `.dawsudrum` file and the session, and it follows the instrument (same kind and name) to another drum map or a rebuilt kit.
+
 ## Typography and spacing
 
 - **Typefaces:** Embedded variable `Inter` (`Regular`, `Medium` 500, `SemiBold` 600) for UI chrome and `Roboto Mono` for timestamps, BPM, and numeric readouts.
