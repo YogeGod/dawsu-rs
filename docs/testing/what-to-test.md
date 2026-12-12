@@ -28,6 +28,24 @@ at most about 25 words, and no code names or commands. Steps for developers do n
 - Look at Fit, the zoom buttons, bookmark Remove and the Save message — the mascot and panel cover none of them.
 - Start a bug recording — the mascot stays where it was and does not jump over the zoom buttons.
 
+## Beta helper
+
+- Start the beta build for the first time — a small box asks "Use the test helper?" with Yes and No.
+- Click No, then close and open dawsu! — the box does not come back and there is no mascot.
+- Open Help and tick Test helper — the mascot comes back; untick it and the mascot goes away.
+- Open Preferences, General — Show the test helper and Developer tools switches show, each with a hover tip.
+- Click the mascot the first time — three short cards explain the helper; Next, Back and Skip work.
+- Click Got it, close and open dawsu!, click the mascot — the cards do not come back.
+- Write a few words under Report a bug and click Save report — a zip file appears in the reports folder.
+- Untick App version and open Show what goes in — the version line is gone from the text.
+- Type a path with your Windows user name, open Show what goes in — the name shows as <user>.
+- Click Copy report and paste it in Notepad — the same text as Show what goes in.
+- Click Open GitHub issue — the browser opens a filled-in new issue and the reports folder opens.
+- In this build without the GitHub setup — a line says sending is not set up yet; no send buttons show.
+- Start dawsu! with the dry run on, write a report, click Send without an account — "Dry run done: nothing was sent."
+- With the dry run on, click Sign in with GitHub — a code shows, then "Signed in as @dry-run-tester".
+- Click Turn off the helper in the panel — the mascot goes away until you turn it on in Help.
+
 ## Open from osu!
 
 - Keep a map open in the osu! stable editor, with osu! installed outside the normal folder. Use File, Open from osu! — dawsu! opens that map.

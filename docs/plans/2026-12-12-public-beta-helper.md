@@ -6,7 +6,9 @@ Supersedes `docs/plans/2026-12-11-beta-helper.md` (two exclusive features, no ch
 
 Goal: a new dawsu! user can report a bug or share an idea in about 30 seconds, sees exactly what goes in the report, and nothing leaves the PC by itself.
 
-Non-goals: no upload, no server, no API key, no GitHub token. No change to the release workflows or `package-release.ps1` in this task (see 5).
+Non-goals (first version): no upload, no server, no API key, no GitHub token.
+
+> **Superseded 2026-12-12 (owner):** "everything on the GitHub, send it to the GitHub. If someone doesn't have an account, find a solution." Reports now go to GitHub issues: signed in with a GitHub App (device flow, public client id, token in the Credential Manager), or without an account through the relay in `tools/report-relay/` (Worker secrets only). No token or secret is in the exe or the repo. A build without the client id and relay address keeps the zip and prefilled-issue route. Nothing is sent without a click. No change to the release workflows or `package-release.ps1` in this task (see 5).
 
 ## 2. Build flavours
 

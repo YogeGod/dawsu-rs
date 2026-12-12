@@ -11,6 +11,26 @@ Click the drum to open the panel and hear “おっす！” The drum teases Yog
 
 ---
 
+## 0. The public beta helper
+
+The beta build (`--features beta-helper`) has a smaller helper made for public beta testers: report a bug or share an idea in about 30 seconds.
+
+- **First start:** a small box asks **Use the test helper?** with **Yes** and **No**. It says you can change this later. The answer is kept; the box never comes back.
+- **On and off:** **Preferences → General → Show the test helper**, or **Help → Test helper**. When it is off there is no mascot, no panel and no background thread. **Help → Report a bug or share an idea…** turns it on and opens the form.
+- **Intro:** three short cards the first time the panel opens (**Next**, **Back**, **Skip**, **Got it**). Every control has a hover tip in plain words.
+- **The form:** **Report a bug** or **Share an idea**, one text box, and a tick box for each item that goes in: **Screenshot of the window**, **App version**, **Windows version**, **Crash log** (the last 200 lines of `crash.log`). **Show what goes in** shows the exact text. The Windows user name is replaced by `<user>` everywhere.
+- **Ways out:**
+  - **Send to GitHub** (after **Sign in with GitHub**): the issue is made in the tester's name. Sign-in shows a code; the tester types it on GitHub. The sign-in is kept in the Windows Credential Manager; **Sign out** forgets it.
+  - **Send without an account:** the [report relay](../../tools/report-relay/README.md) makes the issue, marked `anonymous`.
+  - **Save report:** a zip file in `%LOCALAPPDATA%\dawsu-rs\reports\` (`report.md` and `screenshot.png`). It is also saved before every send.
+  - **Copy report** and **Open GitHub issue** (a prefilled issue in the browser; drag the zip file in).
+- **Not set up yet:** a build without the GitHub App's client id and the relay address shows no send buttons. It says so in plain words and keeps the zip and the prefilled issue. The owner's setup steps are in the [relay README](../../tools/report-relay/README.md#owner-setup-about-10-minutes).
+- **Dry run:** start the exe with `DAWSU_HELPER_DRY_RUN=1`. Both send routes show, nothing is sent, and each call is listed in `%LOCALAPPDATA%\dawsu-rs\reports\dry-run.log`.
+- **Developer tools** (**Preferences → General → Developer tools**, off by default): the chat with Claude, **Point at it**, **Record a bug**, **What to test** and **UI ideas** below. A test build (`--features test-helper`) turns them on after **Yes**.
+
+Nothing leaves the PC before a click on a send button. Sent reports are public on GitHub.
+
+
 ## 1. Make a test build
 
 1. Close any test build that is open.
