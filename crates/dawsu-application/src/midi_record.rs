@@ -2,7 +2,7 @@
 
 use dawsu_audio::ClockSnapshot;
 use dawsu_audio_instruments::midi_in::{MidiInputEvent, MidiInputRouter, TimestampedMidiEvent, list_midi_input_ports};
-use dawsu_editor::tempo::{SnapSpacing, TempoMap};
+use dawsu_editor::tempo::{Snap, SnapSpacing};
 use dawsu_editor::tools::ToolTarget;
 use dawsu_editor_composer::{BatchHit, BatchOptions, Composer, Policy};
 use dawsu_foundation::{SampleIdentity, SongTime};
@@ -407,14 +407,16 @@ pub(crate) fn build_pitch_to_lane_map(composer: &Composer, drum_map: Option<&Dru
     note_to_lane
 }
 
-fn quantize_ms(tempo: &TempoMap, time_ms: f64, snap_divisor: Option<u32>) -> f64 {
+/// `time_ms` quantized to `snap_divisor` in the composer's snap mode: Snap mode Objects lands on
+/// the closest object time, the grid modes on the closest `1/divisor` line.
+fn quantize_ms(composer: &Composer, time_ms: f64, snap_divisor: Option<u32>) -> f64 {
     let Some(divisor) = snap_divisor.filter(|d| *d > 0) else {
         return time_ms;
     };
     let Ok(spacing) = SnapSpacing::fraction(divisor) else {
         return time_ms;
     };
-    tempo.snap(SongTime::from_ms(time_ms), spacing).ms().max(0.0)
+    Snap { on: true, mode: composer.snap_mode, spacing }.time(&composer.tempo, composer.object_times(), SongTime::from_ms(time_ms)).ms().max(0.0)
 }
 
 fn map_pitch_to_lane(pitch: u8, note_to_lane: &HashMap<u8, SampleIdentity>) -> Option<SampleIdentity> {
@@ -433,7 +435,7 @@ pub fn commit_to_composer(notes: &[RecordedMidiNote], composer: &mut Composer, d
         let Some(lane) = map_pitch_to_lane(note.pitch, &note_to_lane) else {
             continue;
         };
-        let time_ms = quantize_ms(&composer.tempo, note.time_ms, snap_divisor);
+        let time_ms = quantize_ms(composer, note.time_ms, snap_divisor);
         let strength = (f64::from(note.velocity) / 127.0).clamp(0.05, 1.0);
         let grid = snap_divisor.filter(|d| *d > 0).map(|d| composer.grid_line(time_ms, d).0);
         hits.push(BatchHit { time: time_ms, lane, strength, grid });
@@ -528,7 +530,7 @@ pub fn commit_retrospective_to_composer(
         };
         let raw_ms = note.time_ms.max(0.0);
         let time_ms = if snap_divisor.is_some() {
-            quantize_ms(&composer.tempo, raw_ms, snap_divisor)
+            quantize_ms(composer, raw_ms, snap_divisor)
         } else if composer.snap_enabled {
             composer.snap(SongTime::from_ms(raw_ms)).ms().max(0.0)
         } else {
@@ -540,7 +542,7 @@ pub fn commit_retrospective_to_composer(
     for tap in taps {
         let raw_ms = tap.time_ms.max(0.0);
         let time_ms = if snap_divisor.is_some() {
-            quantize_ms(&composer.tempo, raw_ms, snap_divisor)
+            quantize_ms(composer, raw_ms, snap_divisor)
         } else if composer.snap_enabled {
             composer.snap(SongTime::from_ms(raw_ms)).ms().max(0.0)
         } else {
@@ -569,6 +571,7 @@ pub fn commit_to_keysounds(notes: &[RecordedMidiNote], project: &mut KeysoundPro
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_editor::tempo::TempoMap;
     use dawsu_hitsounding::{Decompiled, decompile};
     use dawsu_osu_format::OsuFile;
 
@@ -758,5 +761,35 @@ mod tests {
 
         composer.undo();
         assert_eq!(composer.hitsounds().moments().len(), before);
+    }
+
+    #[test]
+    fn recording_in_snap_mode_objects_lands_on_the_closest_object() {
+        // Snap mode Objects: recorded MIDI notes and taps land on a hit object, never on a grid line.
+        let map = "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n256,192,1270,1,0,0:0:0:0:\n";
+        let osu = OsuFile::read(map.as_bytes().to_vec()).file;
+        let Decompiled::Done(hitsounds) = decompile(&osu, &[], &|| false, &mut |_, _| {}) else {
+            panic!("minimal osu file must decompile");
+        };
+        let fresh = || {
+            let mut composer = Composer::new(hitsounds.clone());
+            composer.tempo = TempoMap::new(vec![dawsu_editor::tempo::TimingSection { start: SongTime::from_ms(0.0), beat_length_ms: 500.0, beats_per_bar: 4 }]);
+            composer.snap_enabled = true;
+            composer.spacing = SnapSpacing::fraction(4).unwrap();
+            composer.snap_mode = dawsu_editor::tempo::SnapMode::Objects;
+            composer
+        };
+        let times = |composer: &Composer| -> Vec<f64> { composer.hitsounds().moments().iter().map(|m| m.time().ms()).collect() };
+        // 1180 ms: the closest grid line is 1125 ms, the closest object 1270 ms.
+        let note = vec![RecordedMidiNote { time_ms: 1180.0, pitch: 36, velocity: 100, channel: 9, duration_ms: None }];
+
+        let mut composer = fresh();
+        assert_eq!(commit_to_composer(&note, &mut composer, None, Some(4)).unwrap(), 1);
+        assert_eq!(times(&composer), [1000.0, 1270.0], "Record MIDI lands on the closest object, no new moment");
+
+        let mut composer = fresh();
+        let tap = vec![RecordedTap { time_ms: 1180.0, lane: composer.lanes[1].clone(), volume: 75 }];
+        assert_eq!(commit_retrospective_to_composer(&note, &tap, &mut composer, None, Some(4)).unwrap(), 2);
+        assert_eq!(times(&composer), [1000.0, 1270.0], "a captured note and tap land on the closest object, no new moment");
     }
 }
