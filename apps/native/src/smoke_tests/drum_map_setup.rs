@@ -707,9 +707,16 @@ fn a_lane_color_pick_on_a_drums_view_lane_changes_the_shown_color() {
     // The lane menu's Lane color… dialog does the same.
     let map = harness.state().app.document().unwrap().path.clone();
     let lane = drum_lane(harness.state());
-    harness.state_mut().lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
+    {
+        let native = harness.state_mut();
+        native.lane_menu.colour_instrument = native.drums.instrument_color_of_colour_keys(&native.app, native.scene.as_ref(), &lane.member_colour_keys);
+        native.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
+    }
+    assert_eq!(harness.state().lane_menu.colour_instrument, Some(Some("#f97316".into())), "the dialog knows the instrument's color");
     // The modal settles its position over the first frames.
     harness.run_steps(4);
+    assert!(harness.query_by_label_contains(&format!("Instrument color · {name}")).is_some(), "the dialog names the instrument color");
+    assert!(harness.query_by_label_contains("Propagates to non-overridden notes").is_none(), "no osu! lane hint on a drum lane");
     harness.get_by_label("Amber (#f59e0b)").click();
     harness.run_steps(3);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
@@ -729,6 +736,60 @@ fn a_lane_color_pick_on_a_drums_view_lane_changes_the_shown_color() {
     let shown: Vec<_> = harness.state().lanes.rows.iter().filter(|l| drums.contains(&l.name)).map(|l| l.colour.clone()).collect();
     assert_eq!(shown, [Some("#eab308".to_string()), Some("#eab308".to_string())], "both picked drum lanes show the pick");
     assert_eq!(lanes_colored(harness.state(), "#eab308"), 0);
+}
+
+/// R-DRUM-KIT-COLORS fix round 3: Ctrl+Alt+wheel over a Drums view lane's header sets the
+/// instrument's color, and the track header's Reset lane color clears only that color: the osu!
+/// lane color (the Hitsounds view's) stays.
+#[test]
+fn ctrl_alt_wheel_and_reset_on_a_drums_view_lane_change_only_the_instrument_color() {
+    let scratch = Scratch::new("kittest-drum-lane-wheel-reset");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drum Lane Wheel (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "after entering the Drums view");
+    assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled), "the Drums view is on");
+    let name = harness.state().drum_view.as_ref().unwrap().rows.iter().find(|r| r.assigned).expect("an assigned drum row").name.clone();
+    let row_color = |native: &crate::Native| native.drum_view.as_ref().unwrap().rows.iter().find(|r| r.name == name).and_then(|r| r.color.clone());
+    let lane_index = harness.state().lanes.rows.iter().position(|l| l.name == name).expect("the drum's Drums view lane");
+    let lane = harness.state().lanes.rows[lane_index].clone();
+    // An osu! lane color set before (in the Hitsounds view): it must stay through both controls.
+    harness.state_mut().app.set_lanes_color(&lane.member_colour_keys, Some("#010203")).unwrap();
+    harness.run_steps(2);
+    let osu_lane_colored = lanes_colored(harness.state(), "#010203");
+    assert!(osu_lane_colored > 0, "the osu! lane color is set");
+
+    // Ctrl+Alt+wheel over the lane's header.
+    let header = harness.state().view.header_rects.iter().find(|(i, _)| *i == lane_index).expect("the lane's header").1;
+    harness.input_mut().events.push(egui::Event::PointerMoved(header.center()));
+    harness.step();
+    let modifiers = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND).plus(egui::Modifiers::ALT);
+    harness.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -1.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers,
+    });
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    let picked = row_color(harness.state()).expect("Ctrl+Alt+wheel sets the instrument's color");
+    let shown = harness.state().lanes.rows.iter().find(|l| l.name == name).and_then(|l| l.colour.clone());
+    assert_eq!(shown.as_deref(), Some(picked.as_str()), "the Drums view lane shows the wheel's color");
+    assert_eq!(lanes_colored(harness.state(), "#010203"), osu_lane_colored, "the wheel does not change the osu! lane color");
+
+    // Track header: Reset lane color on the active drum lane.
+    harness.state_mut().app.set_active_lane(lane.scene_row);
+    harness.run_steps(2);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Track presets").click();
+    harness.run_steps(2);
+    harness.get_by_label("Reset lane color").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    assert_eq!(row_color(harness.state()), None, "Reset clears the instrument's color");
+    assert_eq!(lanes_colored(harness.state(), "#010203"), osu_lane_colored, "Reset does not change the osu! lane color");
 }
 
 /// R-DRUM-DEFAULTS-SETUP: "Drum sound defaults…" opens its window over Drum Map Setup, a picker

@@ -71,23 +71,42 @@ impl DrumView {
     /// A lane color control's pick (Ctrl+Alt+wheel, lane menu, color popover, Reset) for the
     /// lanes with these color keys (`SceneLane::colour_key`; one lane, or several picked lanes).
     /// Each Drums view lane of a drum row among them takes the color as its instrument's own
-    /// color (`None`: back to its standard color), the color that lane shows; the other lanes
-    /// take it as their osu! lane color. A reset (`None`) clears the osu! lane color of every lane
-    /// too, so a drum lane falls back to its standard color.
+    /// color (`None`: its own color is cleared), the color that lane shows; the other lanes take
+    /// it as their osu! lane color. A drum row's osu! lane color is never changed here: the
+    /// Hitsounds view and the other drum rows on that osu! lane keep it. Every lane is tried; the
+    /// first error is returned.
     pub fn set_lanes_color(&mut self, app: &mut Application, scene: Option<&SceneSnapshot>, keys: &[String], color: Option<&str>) -> Result<(), String> {
-        let (rows, mut rest) = match scene {
+        let (rows, rest) = match scene {
             Some(scene) => self.drum_rows_of_colour_keys(app, scene, keys),
             None => (Vec::new(), keys.to_vec()),
         };
-        if color.is_none() {
-            rest = keys.to_vec();
-        }
+        let mut first_error = None;
         if let Some(map) = app.document().map(|d| d.path.clone()) {
             for row_index in rows {
-                self.apply_action_and_sync(app, &map, DrumMapAction::SetRowColor { row_index, color: color.map(str::to_string) })?;
+                if let Err(err) = self.apply_action_and_sync(app, &map, DrumMapAction::SetRowColor { row_index, color: color.map(str::to_string) }) {
+                    first_error.get_or_insert(err);
+                }
             }
         }
-        if rest.is_empty() { Ok(()) } else { app.set_lanes_color(&rest, color).map(|_| ()) }
+        if !rest.is_empty()
+            && let Err(err) = app.set_lanes_color(&rest, color)
+        {
+            first_error.get_or_insert(err);
+        }
+        first_error.map_or(Ok(()), Err)
+    }
+
+    /// When the lanes with these color keys are the Drums view lanes of drum rows (a lane color
+    /// control there sets the instrument's color, [`DrumView::set_lanes_color`]): the first such
+    /// row's own color (`None`: it shows its standard color). `None` on any other lanes.
+    pub fn instrument_color_of_colour_keys(&self, app: &Application, scene: Option<&SceneSnapshot>, keys: &[String]) -> Option<Option<String>> {
+        let (rows, rest) = self.drum_rows_of_colour_keys(app, scene?, keys);
+        if !rest.is_empty() {
+            return None;
+        }
+        let row = *rows.first()?;
+        let kit = self.kit_for(app.document()?)?;
+        Some(kit.preset.rows.get(row)?.color.clone())
     }
 
     /// The drum rows whose Drums view lanes lie wholly among the lanes with these color keys

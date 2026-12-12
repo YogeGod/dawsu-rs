@@ -535,6 +535,7 @@ impl Native {
                 Ok(())
             }
             Item::Colour => {
+                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.member_colour_keys);
                 self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
                 Ok(())
             }

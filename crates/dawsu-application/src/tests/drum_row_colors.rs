@@ -202,3 +202,36 @@ fn an_old_session_drum_map_opens_with_standard_colors() {
         ]
     );
 }
+
+/// Fix round 3: a lane color control on a Drums view lane sets and resets only the instrument's
+/// color. The osu! lane color, which the Hitsounds view and the other drum rows on that osu! lane
+/// show, stays.
+#[test]
+fn reset_on_a_drum_lane_leaves_the_osu_lane_color() {
+    let (_scratch, map, mut app, mut drums) = open_fixture("drum-colors-lane-reset");
+    drums.apply_action_and_sync(&mut app, &map, DrumMapAction::LoadBuiltin { name: FULL_KIT.into() }).unwrap();
+    let scene = crate::view::snapshot_native_scene(&app).expect("a scene");
+    let lane_keys: Vec<(String, String)> = scene.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect();
+    let drum_rows = drums.build_decorated_view(&app, Some((scene.lane_order.as_slice(), lane_keys.as_slice()))).and_then(|d| d.drum_rows).unwrap();
+    let drum = drum_rows.iter().find(|r| r.drum_row_index.is_some() && r.row.is_some()).expect("a drum row with a Drums view lane");
+    let members = if drum.rows.is_empty() { vec![drum.row.unwrap()] } else { drum.rows.clone() };
+    let keys: Vec<String> = members.iter().map(|&m| scene.lanes[m].colour_key.clone()).collect();
+    let osu_lane_color = |app: &Application| {
+        let layout = app.document().and_then(|d| d.lane_layout()).cloned().unwrap_or_default();
+        keys.iter().map(|k| layout.lane_colours.get(k).cloned()).collect::<Vec<_>>()
+    };
+    let name = drum.name.clone().unwrap();
+
+    app.set_lanes_color(&keys, Some("#010203")).unwrap();
+    let before = osu_lane_color(&app);
+    assert!(before.iter().all(|c| c.as_deref() == Some("#010203")), "the osu! lane color is set: {before:?}");
+
+    drums.set_lanes_color(&mut app, Some(&scene), &keys, Some("#abcdef")).unwrap();
+    assert_eq!(own_color(&app, &drums, &name).as_deref(), Some("#abcdef"), "the pick is the instrument's color");
+    assert_eq!(osu_lane_color(&app), before, "a pick leaves the osu! lane color");
+    assert_eq!(drums.instrument_color_of_colour_keys(&app, Some(&scene), &keys), Some(Some("#abcdef".into())));
+
+    drums.set_lanes_color(&mut app, Some(&scene), &keys, None).unwrap();
+    assert_eq!(own_color(&app, &drums, &name), None, "Reset clears the instrument's color");
+    assert_eq!(osu_lane_color(&app), before, "Reset leaves the osu! lane color (the Hitsounds view's)");
+}

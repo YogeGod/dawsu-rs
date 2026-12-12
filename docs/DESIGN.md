@@ -52,6 +52,7 @@ Each drum row has an instrument kind (from its name, e.g. `Floor Tom`, `HH Pedal
 | Other | `#9e9e9e` grey (the default lane grey) | | |
 
 - A Drums view lane shows its drum row's own color, else a color set on the osu! lane, else the kind's standard color. Lanes with no drum row keep their lane color.
+- On a Drums view lane of a drum row, the lane color controls (Ctrl+Alt+wheel, the color popover, the lane menu's `Instrument color` dialog, `Reset lane color`) set or clear the instrument's own color. They never change the osu! lane color, which the Hitsounds view shows: after a reset the drum lane shows that osu! lane color if one is set, else the standard color.
 - The swatch in Drum Map Setup sets the row's own color. The drum map keeps it: it is saved in the `.dawsudrum` file and the session, and it follows the instrument (same kind and name) to another drum map or a rebuilt kit.
 
 ## Typography and spacing
