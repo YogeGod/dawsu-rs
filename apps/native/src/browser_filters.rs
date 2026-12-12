@@ -141,7 +141,7 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
 pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String) {
     let p = crate::theme::palette();
     egui::Frame::new()
-        .fill(crate::chrome::WELL)
+        .fill(crate::chrome::well_fill())
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(CornerRadius::same(6))
         .inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 })

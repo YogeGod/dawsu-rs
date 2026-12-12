@@ -13,7 +13,7 @@ use std::path::PathBuf;
 const PROBE: &str = "Height Probe";
 
 /// A Songs folder with `count` one-difficulty mapsets named "Height Probe NN".
-fn songs_folder(scratch: &Scratch, count: usize) -> PathBuf {
+pub(super) fn songs_folder(scratch: &Scratch, count: usize) -> PathBuf {
     let songs = scratch.path("Songs");
     std::fs::create_dir_all(&songs).expect("create Songs folder");
     for i in 0..count {

@@ -47,10 +47,10 @@ impl Native {
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
-        // The status bar follows the active colour scheme (`#303036` in Obsidian).
+        // Match the top bar.
         let asked = egui::Panel::bottom("status")
             .exact_size(32.0)
-            .frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0)))
+            .frame(egui::Frame::new().fill(theme::palette().chrome).inner_margin(egui::Margin::symmetric(12, 0)))
             .show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, &mut self.musical_typing))
             .inner;
         if let Some(status::Ask::Audio) = asked {

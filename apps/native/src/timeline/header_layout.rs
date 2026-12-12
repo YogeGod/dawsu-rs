@@ -272,7 +272,8 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     if let (Some(x), Some(family)) = (c.slots.arrow, &row.family) {
         let arrow = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         let label = format!("{} {} layers", if c.collapsed { "Expand" } else { "Collapse" }, row.name);
-        if ui.put(arrow, egui::Button::new(if c.collapsed { "▸" } else { "▾" }).small().frame(false)).on_hover_text(label).clicked() {
+        crate::chrome::chevron(painter, arrow.center(), !c.collapsed, crate::theme::palette().secondary);
+        if ui.put(arrow, egui::Button::new("").small().frame(false)).on_hover_text(label).clicked() {
             actions.push(Action::ToggleFamily(family.clone()));
         }
     }

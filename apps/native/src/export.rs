@@ -489,9 +489,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, export: &mut Export, s
     let current_key = PreviewKey { source: path.clone(), targets: included_targets(&targets, &export.choices), choices: export.choices.clone() };
     let mut spec = crate::chrome::ModalSpec::new("export-window", &title, 1080.0);
     spec.max_height = 680.0;
-    spec.radius = 12;
-    spec.backdrop_alpha = 148;
-    spec.fill = Some(p.canvas);
 
     struct FooterInfo {
         can_preview: bool,

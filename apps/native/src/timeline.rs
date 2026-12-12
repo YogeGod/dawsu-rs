@@ -1869,12 +1869,12 @@ pub fn show(
         // (a numbered layer aside) the tile with the lane's kind: a target for a skin sound, a file.
         let strip = crate::colour::colour32(&shades.strip, 255);
         if row.group.is_some() {
-            painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(6.0, header_rect.height())), 0.0, p.disabled);
+            painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(4.0, header_rect.height())), 0.0, if active { p.accent } else { strip });
         }
         let number = lanes_data.header[..i].iter().filter(|h| matches!(h, HeaderRow::Lane(_))).count() + 1;
         let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
-        painter.rect_filled(num, 0.0, strip);
-        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.0), egui::Color32::BLACK);
+        painter.rect_filled(num.shrink2(egui::vec2(2., 3.)), 4., strip.gamma_multiply(if active { 0.32 } else { 0.12 }));
+        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.), if active { p.text } else { p.secondary });
         let num_resp = ui.interact(num, ui.scope_id().with(("lane-strip", row.scene_row)), Sense::click());
         num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
         let num_resp = num_resp.on_hover_text("Alt-click to choose lane color, Ctrl+Alt+wheel to cycle it\nDouble-click to hear the sample");

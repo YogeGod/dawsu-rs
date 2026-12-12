@@ -144,9 +144,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, 
     let mut load = None;
     let mut refresh = false;
     let mut open = true;
-    let mut spec = crate::chrome::ModalSpec::new("drum-vst", "Drum instrument (VST3)", 620.0);
-    spec.radius = 12;
-    spec.backdrop_alpha = 166;
+    let spec = crate::chrome::ModalSpec::new("drum-vst", "Drum instrument (VST3)", 620.0);
     let mut render_now = false;
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {

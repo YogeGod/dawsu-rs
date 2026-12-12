@@ -11,7 +11,7 @@ use crate::timeline::{Action, View};
 use dawsu_application::{Application, SliderDrawerSnapshot, ViewStateToken};
 use dawsu_editor::tools::ToolKind;
 use dawsu_foundation::SampleSet;
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, vec2};
 
 pub const HEADER_H: f32 = 22.0;
 pub const LANE_H: f32 = 24.0;
@@ -88,11 +88,11 @@ pub fn show(
     if toggle_resp.hovered() {
         painter.rect_filled(header_left, 0.0, p.control);
     }
-    let arrow = if open { "▾" } else { "▸" };
+    crate::chrome::chevron(painter, Pos2::new(header_left.left() + 14., header_left.center().y), open, p.secondary);
     painter.text(
-        Pos2::new(header_left.left() + 10.0, header_left.center().y),
+        Pos2::new(header_left.left() + 26.0, header_left.center().y),
         Align2::LEFT_CENTER,
-        format!("{arrow} SliderSamples"),
+        "SliderSamples",
         theme::semibold(11.0),
         if open { p.text } else { p.secondary },
     );
@@ -289,63 +289,57 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
     let mut close_now = false;
 
     let area = egui::Area::new(egui::Id::unique("slider-tick-popover")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
-        egui::Frame::new()
-            .fill(p.panel)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(10)
-            .shadow(egui::Shadow { offset: [0, 8], blur: 20, spread: 0, color: Color32::from_black_alpha(150) })
-            .show(ui, |ui| {
-                ui.set_width(pop_w - 20.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Slider tick").size(12.0).family(theme::semi_family()).color(p.text));
-                    ui.label(RichText::new(format!("{tick_ms:.0} ms")).size(10.5).color(p.muted));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false)).clicked() {
-                            close_now = true;
-                        }
-                        if ui.small_button("▶").on_hover_text("Audition tick").clicked() {
-                            let _ = app.audition_slider_tick_at(body_index, tick_ms);
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-                ui.label(RichText::new("Native set (osu! rule: shared with sliderslide)").size(10.0).color(p.muted));
-                ui.horizontal(|ui| {
-                    for (set, lbl) in [(SampleSet::Normal, "Normal"), (SampleSet::Soft, "Soft"), (SampleSet::Drum, "Drum")] {
-                        let active = current_custom.is_none() && info.set == Some(set);
-                        let resp = ui.selectable_label(active, lbl);
-                        if resp.clicked() {
-                            let _ = app.set_slider_tick_native_set(body_index, tick_ms, set);
-                        }
+        crate::theme::surface().inner_margin(10).show(ui, |ui| {
+            ui.set_width(pop_w - 20.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Slider tick").size(12.0).family(theme::semi_family()).color(p.text));
+                ui.label(RichText::new(format!("{tick_ms:.0} ms")).size(10.5).color(p.muted));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false)).clicked() {
+                        close_now = true;
+                    }
+                    if ui.small_button("▶").on_hover_text("Audition tick").clicked() {
+                        let _ = app.audition_slider_tick_at(body_index, tick_ms);
                     }
                 });
-                ui.add_space(6.0);
-                ui.label(RichText::new("Custom tick sample (+5 ms green line)").size(10.0).color(p.muted));
-                if let Some((set, idx)) = current_custom {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("{}-slidertick{idx}", set_slug(set))).size(10.5).color(p.warning));
-                        if ui.small_button("Reset").clicked() {
-                            let _ = app.set_slider_tick_override(body_index, tick_ms, None);
-                        }
-                    });
-                }
-                if custom_files.is_empty() {
-                    let set = info.set.unwrap_or(SampleSet::Soft);
-                    if ui.small_button(format!("Use custom index 2 ({}-slidertick2)", set_slug(set))).clicked() {
-                        let _ = app.set_slider_tick_override(body_index, tick_ms, Some((set, 2)));
+            });
+            ui.add_space(4.0);
+            ui.label(RichText::new("Native set (osu! rule: shared with sliderslide)").size(10.0).color(p.muted));
+            ui.horizontal(|ui| {
+                for (set, lbl) in [(SampleSet::Normal, "Normal"), (SampleSet::Soft, "Soft"), (SampleSet::Drum, "Drum")] {
+                    let active = current_custom.is_none() && info.set == Some(set);
+                    let resp = ui.selectable_label(active, lbl);
+                    if resp.clicked() {
+                        let _ = app.set_slider_tick_native_set(body_index, tick_ms, set);
                     }
-                } else {
-                    egui::ScrollArea::vertical().max_height(96.0).show(ui, |ui| {
-                        for (set, idx, filename) in &custom_files {
-                            let active = current_custom == Some((*set, *idx));
-                            if ui.selectable_label(active, filename).clicked() {
-                                let _ = app.set_slider_tick_override(body_index, tick_ms, Some((*set, *idx)));
-                            }
-                        }
-                    });
                 }
             });
+            ui.add_space(6.0);
+            ui.label(RichText::new("Custom tick sample (+5 ms green line)").size(10.0).color(p.muted));
+            if let Some((set, idx)) = current_custom {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{}-slidertick{idx}", set_slug(set))).size(10.5).color(p.warning));
+                    if ui.small_button("Reset").clicked() {
+                        let _ = app.set_slider_tick_override(body_index, tick_ms, None);
+                    }
+                });
+            }
+            if custom_files.is_empty() {
+                let set = info.set.unwrap_or(SampleSet::Soft);
+                if ui.small_button(format!("Use custom index 2 ({}-slidertick2)", set_slug(set))).clicked() {
+                    let _ = app.set_slider_tick_override(body_index, tick_ms, Some((set, 2)));
+                }
+            } else {
+                egui::ScrollArea::vertical().max_height(96.0).show(ui, |ui| {
+                    for (set, idx, filename) in &custom_files {
+                        let active = current_custom == Some((*set, *idx));
+                        if ui.selectable_label(active, filename).clicked() {
+                            let _ = app.set_slider_tick_override(body_index, tick_ms, Some((*set, *idx)));
+                        }
+                    }
+                });
+            }
+        });
     });
 
     if close_now {

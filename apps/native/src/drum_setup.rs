@@ -185,8 +185,6 @@ pub fn show_setup_window(
     // Escape or a click outside closes only a child dialog drawn on top of Drum Map Setup.
     let child_open = state.setup_ui.defaults.open || state.pack.is_some() || state.rebuild.is_open();
     let mut spec = crate::chrome::ModalSpec::new("drum-map-setup", "Drum Map Setup", width);
-    spec.radius = 10;
-    spec.backdrop_alpha = 166;
     spec.max_height = max_height;
 
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {

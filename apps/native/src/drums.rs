@@ -567,8 +567,6 @@ pub fn windows(
         if state.editor {
             let mut editor = true;
             let mut spec = crate::chrome::ModalSpec::new("drum-map-editor", "Drum Map Editor", 720.0);
-            spec.radius = 12;
-            spec.backdrop_alpha = 166;
             spec.max_height = 640.0;
             spec.close_on_escape = !rebuild_was_open && !pack_was_open;
             spec.close_on_backdrop = !rebuild_was_open && !pack_was_open;

@@ -172,7 +172,35 @@ pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("medium".into()))
 }
 
-/// Puts dawsu!'s fonts, sizes, spacing and colours on `ctx`.
+/// Shared geometry for native chrome, menus and floating surfaces.
+pub const CONTROL: CornerRadius = CornerRadius::same(6);
+pub const PANEL_HEADER: f32 = 36.;
+pub const DIALOG: u8 = 10;
+pub const GAP: f32 = 8.;
+pub const INSET: i8 = 16;
+pub const BUTTON_H: f32 = 30.;
+
+fn shadow() -> egui::Shadow {
+    egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(145) }
+}
+pub fn surface() -> egui::Frame {
+    let p = palette();
+    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1., p.major)).corner_radius(DIALOG).shadow(shadow())
+}
+pub fn scrim() -> Color32 {
+    palette().canvas.gamma_multiply(0.72)
+}
+pub fn menu(ui: &mut egui::Ui) {
+    let p = palette();
+    let style = ui.style_mut();
+    style.spacing.item_spacing.y = 3.;
+    style.spacing.button_padding = egui::vec2(GAP, 4.);
+    style.spacing.interact_size.y = 24.;
+    style.visuals.widgets.inactive.fg_stroke.color = p.text;
+    style.visuals.widgets.hovered.bg_fill = p.hover;
+    style.visuals.widgets.hovered.weak_bg_fill = p.hover;
+    style.visuals.widgets.hovered.fg_stroke.color = p.text;
+}
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let fonts_dir = include_bytes!("../assets/fonts/Inter-Variable.ttf");
@@ -201,17 +229,21 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
     let mut visuals = Visuals::dark();
     visuals.override_text_color = Some(p.text);
     visuals.panel_fill = p.panel;
-    visuals.window_fill = p.chrome;
+    visuals.window_fill = p.panel;
+    visuals.window_corner_radius = CornerRadius::same(DIALOG);
+    visuals.menu_corner_radius = CornerRadius::same(8);
+    visuals.window_shadow = shadow();
+    visuals.popup_shadow = shadow();
     visuals.extreme_bg_color = p.canvas;
     visuals.faint_bg_color = p.grid;
     visuals.code_bg_color = p.control;
-    visuals.window_stroke = Stroke::new(1.0, p.border);
+    visuals.window_stroke = Stroke::new(1., p.major);
     visuals.hyperlink_color = p.accent_text();
     visuals.error_fg_color = p.error;
     visuals.warn_fg_color = p.warning;
     visuals.selection.bg_fill = p.selected;
     visuals.selection.stroke = Stroke::new(1.0, p.accent);
-    let radius = CornerRadius::same(6);
+    let radius = CONTROL;
     for (w, fill) in [
         (&mut visuals.widgets.noninteractive, p.panel),
         (&mut visuals.widgets.inactive, p.control),
@@ -225,6 +257,11 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
         w.bg_stroke = Stroke::new(1.0, p.border);
         w.fg_stroke = Stroke::new(1.0, p.text);
     }
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1., p.major);
+    visuals.widgets.open.bg_stroke = Stroke::new(1., p.accent);
+    visuals.widgets.active.bg_stroke = Stroke::new(1., p.focus);
+    visuals.widgets.hovered.expansion = 0.;
+    visuals.widgets.active.expansion = 0.;
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.secondary);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus_text());
     visuals
@@ -240,12 +277,14 @@ fn apply_visuals(ctx: &egui::Context) {
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
             (TextStyle::Body, FontId::proportional(13.0)),
-            (TextStyle::Button, FontId::proportional(13.0)),
-            (TextStyle::Heading, FontId::proportional(20.0)),
+            (TextStyle::Button, medium(13.0)),
+            (TextStyle::Heading, semibold(20.0)),
             (TextStyle::Monospace, FontId::monospace(12.0)),
         ]
         .into();
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.item_spacing = egui::vec2(GAP, 6.);
+        style.spacing.window_margin = egui::Margin::same(12);
+        style.spacing.menu_margin = egui::Margin::same(6);
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
     });
 }

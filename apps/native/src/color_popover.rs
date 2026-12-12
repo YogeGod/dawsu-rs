@@ -302,28 +302,22 @@ pub fn show_popover(ctx: &egui::Context, state: &mut ColorPopoverState, app: &mu
 
     let mut chosen: Option<Option<String>> = None;
     let area = egui::Area::new(egui::Id::unique("cubase-color-popover")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
-        egui::Frame::new()
-            .fill(p.panel)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(8)
-            .inner_margin(12)
-            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) })
-            .show(ui, |ui| {
-                ui.set_min_width(pop_w - 24.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(target.heading()).size(12.5).family(crate::theme::semi_family()).color(p.text));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let badge = target.badge();
-                        let bg = p.control;
-                        let g = ui.painter().layout_no_wrap(badge, FontId::proportional(10.0), p.muted);
-                        let (br, _) = ui.allocate_exact_size(vec2(g.size().x + 12.0, 18.0), Sense::hover());
-                        ui.painter().rect(br, CornerRadius::same(4), bg, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-                        ui.painter().galley(Pos2::new(br.center().x - g.size().x * 0.5, br.center().y - g.size().y * 0.5), g, p.muted);
-                    });
+        crate::theme::surface().inner_margin(12).show(ui, |ui| {
+            ui.set_min_width(pop_w - 24.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(target.heading()).size(12.5).family(crate::theme::semi_family()).color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let badge = target.badge();
+                    let bg = p.control;
+                    let g = ui.painter().layout_no_wrap(badge, FontId::proportional(10.0), p.muted);
+                    let (br, _) = ui.allocate_exact_size(vec2(g.size().x + 12.0, 18.0), Sense::hover());
+                    ui.painter().rect(br, CornerRadius::same(4), bg, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+                    ui.painter().galley(Pos2::new(br.center().x - g.size().x * 0.5, br.center().y - g.size().y * 0.5), g, p.muted);
                 });
-                ui.add_space(8.0);
-                chosen = inline_swatch_grid(ui, "cubase-popover-swatches", target.current_hex(), Some(target.footer_hint()));
             });
+            ui.add_space(8.0);
+            chosen = inline_swatch_grid(ui, "cubase-popover-swatches", target.current_hex(), Some(target.footer_hint()));
+        });
     });
 
     if let Some(choice) = chosen {

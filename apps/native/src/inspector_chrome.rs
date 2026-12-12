@@ -68,7 +68,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     let section_top = ui.cursor().top();
     let bar_w = ui.available_width().max(80.0);
     let sense = if spec.dock.is_some() { Sense::click_and_drag() } else { Sense::click() };
-    let (bar_rect, resp) = ui.allocate_exact_size(vec2(bar_w, 28.0), sense);
+    let (bar_rect, resp) = ui.allocate_exact_size(vec2(bar_w, theme::BUTTON_H), sense);
 
     let fill = if open {
         if resp.hovered() { p.hover } else { p.control }
@@ -77,8 +77,10 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     } else {
         p.chrome
     };
-    let border = if open { Stroke::new(1.0, p.accent.gamma_multiply(0.62)) } else { Stroke::new(1.0, p.border) };
-    ui.painter().rect(bar_rect, CornerRadius::same(5), fill, border, egui::StrokeKind::Inside);
+    ui.painter().rect_filled(bar_rect, theme::CONTROL, fill);
+    if open {
+        ui.painter().vline(bar_rect.left() + 1., bar_rect.top() + 6. ..=bar_rect.bottom() - 6., Stroke::new(2., p.accent));
+    }
 
     // Left chevron indicator.
     let chev_name = if open { "ChevronDown" } else { "ChevronRight" };

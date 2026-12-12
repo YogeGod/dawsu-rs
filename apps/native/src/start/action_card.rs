@@ -56,12 +56,25 @@ pub(super) fn action_card(ui: &mut egui::Ui, width: f32, min_height: f32, icon: 
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height), sense);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, title));
     let hovered = enabled && response.hovered();
-    let fill = if hovered { p.chrome } else { p.panel };
-    let stroke = egui::Stroke::new(1.0, if hovered { p.accent } else { p.border });
+    let primary = enabled && matches!(icon, ActionIcon::Bundled("FolderOpen"));
+    let fill = if hovered {
+        p.hover
+    } else if primary {
+        p.control
+    } else {
+        p.chrome
+    };
+    let stroke = egui::Stroke::new(1.0, if hovered || primary { p.accent } else { p.major });
     let painter = ui.painter();
     painter.rect(rect, egui::CornerRadius::same(8), fill, stroke, egui::StrokeKind::Inside);
     let icon_rect = egui::Rect::from_min_size(egui::pos2(rect.left() + pad_x, rect.center().y - icon_sz * 0.5), egui::Vec2::splat(icon_sz));
-    let icon_tint = if enabled { p.accent } else { p.disabled };
+    let icon_tint = if primary || hovered {
+        p.accent
+    } else if enabled {
+        p.secondary
+    } else {
+        p.disabled
+    };
     match icon {
         ActionIcon::Bundled(name) => {
             if let Some(tex) = crate::chrome::icon(ui.ctx(), name) {

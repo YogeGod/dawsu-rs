@@ -172,7 +172,7 @@ pub fn show(
         ui.spacing_mut().item_spacing.x = 8.0;
         ui.horizontal_centered(|ui| {
             ui.add_enabled_ui(has_map, |ui| {
-                egui::Frame::new().fill(chrome::WELL).corner_radius(6).inner_margin(1).show(ui, |ui| {
+                egui::Frame::new().fill(chrome::well_fill()).corner_radius(6).inner_margin(1).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 1.0;
                     ui.horizontal(|ui| {
                         let playing = app.is_playing();
@@ -247,7 +247,7 @@ pub fn show(
                 });
             });
             // The readout: time, BPM, TIME and the selection, on black.
-            egui::Frame::new().fill(chrome::WELL).corner_radius(7).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
+            egui::Frame::new().fill(chrome::well_fill()).corner_radius(7).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
                 ui.set_height(34.0);
                 ui.spacing_mut().item_spacing.x = 10.0;
                 ui.horizontal_centered(|ui| {

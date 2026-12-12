@@ -392,7 +392,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
     let hints = HintContext { has_map, diff_label: diff_label.as_deref(), rules: &checks.rules };
     for (title, rows) in MENUS {
         ui.menu_button(egui::RichText::new(title).size(13.0), |ui| {
-            style_menu_popup(ui);
+            crate::theme::menu(ui);
             render_rows(ui, rows, app, checks, &keys, &hints, has_map, &mut ask);
             if title == "View" {
                 ui.separator();
@@ -409,15 +409,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
         });
     }
     ask
-}
-
-fn style_menu_popup(ui: &mut egui::Ui) {
-    let p = crate::theme::palette();
-    ui.spacing_mut().button_padding = egui::vec2(8.0, 4.0);
-    ui.visuals_mut().widgets.inactive.fg_stroke.color = p.text;
-    ui.visuals_mut().widgets.hovered.bg_fill = p.control;
-    ui.visuals_mut().widgets.hovered.weak_bg_fill = p.control;
-    ui.visuals_mut().widgets.hovered.fg_stroke.color = p.text;
 }
 
 #[expect(clippy::too_many_arguments, reason = "recursive menu renderer shares per-frame menu lookup context")]
@@ -440,7 +431,7 @@ fn render_rows(
             // why each child is currently unavailable on hover.
             Row::Submenu { label, rows } => {
                 ui.menu_button(label, |ui| {
-                    style_menu_popup(ui);
+                    crate::theme::menu(ui);
                     render_rows(ui, rows, app, checks, keys, hints, has_map, ask);
                 });
             }

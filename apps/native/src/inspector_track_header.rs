@@ -78,7 +78,7 @@ pub fn show(
     let p = theme::palette();
     let mut ask = None;
 
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::symmetric(8, 6)).show(
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(crate::theme::CONTROL).inner_margin(egui::Margin::symmetric(8, 6)).show(
         ui,
         |ui| {
             ui.set_width((ui.available_width()).max(120.0));

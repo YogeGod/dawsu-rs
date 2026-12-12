@@ -1269,12 +1269,7 @@ pub fn chord_window(ctx: &egui::Context, app: &mut Application, roll: &mut Roll)
     let rows = roll.checks.rows.clone();
     let mut open = true;
     let mut jump = None;
-    let frame = egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(10).inner_margin(14).shadow(egui::Shadow {
-        offset: [0, 10],
-        blur: 28,
-        spread: 0,
-        color: Color32::from_black_alpha(150),
-    });
+    let frame = crate::theme::surface().inner_margin(14);
     egui::Window::new("Things to check")
         .id(egui::Id::unique("ks-chord-resolver"))
         .title_bar(false)

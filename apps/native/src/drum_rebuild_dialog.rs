@@ -63,8 +63,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
     let scroll_h = (max_height - 255.0).clamp(180.0, 440.0);
 
     let mut spec = crate::chrome::ModalSpec::new("drum-rebuild-dialog", "Rebuild from Instrument", width);
-    spec.radius = 10;
-    spec.backdrop_alpha = 174;
     spec.max_height = max_height;
 
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {

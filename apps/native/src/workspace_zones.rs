@@ -184,7 +184,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         );
     });
 
-    let right_panel = egui::Panel::right("right-zone").exact_size(RIGHT_ZONE_W).frame(side(12, 6)).show_collapsible(ui, &mut show_browser, |ui| {
+    let right_panel = egui::Panel::right("right-zone").exact_size(RIGHT_ZONE_W).frame(side(12, 8)).show_collapsible(ui, &mut show_browser, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.left() - 12.0, r.top()), Pos2::new(r.left() - 6.0, r.bottom())), 0.0, grip_colour);
         let (next_tab, fold) = right_zone_tab_bar(ui, active_tab);
@@ -241,9 +241,9 @@ fn left_header(ui: &mut egui::Ui, title: &str, icon_name: &str, fold_label: &str
     let p = theme::palette();
     let mut fold = false;
     ui.horizontal(|ui| {
-        ui.set_height(36.0);
+        ui.set_height(theme::PANEL_HEADER);
         ui.add_space(4.0);
-        ui.label(RichText::new(title).size(13.0).family(theme::semi_family()).color(p.text));
+        ui.label(RichText::new(title).size(14.0).family(theme::semi_family()).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let btn = chrome::icon_button(ui, icon_name, vec2(26.0, 26.0), 15.0, Color32::TRANSPARENT, p.selected, false, p.secondary);
             btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fold_label));
@@ -265,7 +265,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     let mut picked = None;
     let mut fold = false;
     let avail = ui.available_width().max(120.0);
-    let (bar_rect, _) = ui.allocate_exact_size(vec2(avail, 32.0), Sense::hover());
+    let (bar_rect, _) = ui.allocate_exact_size(vec2(avail, theme::PANEL_HEADER), Sense::hover());
 
     // Bottom 1 px border separating tab strip from tab body.
     ui.painter().hline(bar_rect.left()..=bar_rect.right(), bar_rect.bottom() - 0.5, Stroke::new(1.0, p.border));

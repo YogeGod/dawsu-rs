@@ -48,8 +48,14 @@ pub struct MidiImport {
 impl MidiImport {
     /// `openMidiImport`: a file to pick, then its tracks read (all picked) and the default options.
     pub fn open(&mut self, app: &Application, drums: &DrumView) {
-        let Some(document) = app.document() else { return };
+        if app.document().is_none() {
+            return;
+        }
         let Some(file) = rfd::FileDialog::new().add_filter("MIDI", &["mid", "midi"]).pick_file() else { return };
+        self.open_file(app, drums, file);
+    }
+    pub(crate) fn open_file(&mut self, app: &Application, drums: &DrumView, file: std::path::PathBuf) {
+        let Some(document) = app.document() else { return };
         *self = MidiImport { open: true, use_beatmap_tempo: true, offset_ms: "0".into(), snap: true, ..MidiImport::default() };
         match dawsu_application::inspect_midi_file(&file, document.composer.hitsounds().lanes(), drums.active_map(app)) {
             Ok(info) => {
@@ -73,7 +79,6 @@ impl MidiImport {
         let p = crate::theme::palette();
         let title = self.info.as_ref().map_or("Import MIDI".to_string(), |i| format!("Import MIDI · {}", i.name));
         let mut spec = crate::chrome::ModalSpec::new("midi-import", &title, 560.0);
-        spec.header_h = 50.0;
         spec.max_height = 540.0;
         spec.body_margin = egui::Margin::symmetric(20, 18);
         let offset_ok = parse_offset(&self.offset_ms).is_some();

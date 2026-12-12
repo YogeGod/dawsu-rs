@@ -171,7 +171,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     let mut start = None;
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("stem-separation", "Separate drums (AI)", 500.0);
-    spec.header_h = 50.0;
     spec.max_height = 540.0;
     spec.body_margin = egui::Margin::symmetric(20, 18);
     spec.close_on_escape = !state.confirm_remove;

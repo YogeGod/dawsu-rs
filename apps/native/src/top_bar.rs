@@ -86,7 +86,7 @@ pub fn search_button(ui: &mut egui::Ui, mode: SearchPillMode) -> bool {
         SearchPillMode::Hidden => return false,
     };
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if response.hovered() { p.control } else { crate::chrome::WELL };
+    let fill = if response.hovered() { p.control } else { crate::chrome::well_fill() };
     ui.painter().rect(rect, egui::CornerRadius::same(6), fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let icon_tint = if response.hovered() { p.text } else { p.secondary };
     match mode {

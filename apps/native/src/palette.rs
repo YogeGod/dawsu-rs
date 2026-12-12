@@ -223,9 +223,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
     let top_y = (screen.height() * 0.13).clamp(48.0, 140.0);
     let list_max_h = (screen.height() * 0.54).clamp(180.0, 400.0);
     let modal = egui::Modal::new(egui::Id::unique("command-palette"))
-        .backdrop_color(egui::Color32::from_rgba_unmultiplied(0, 0, 0, 143))
+        .backdrop_color(crate::theme::scrim())
         .area(egui::Area::new(egui::Id::unique("command-palette-area")).anchor(egui::Align2::CENTER_TOP, [0.0, top_y]))
-        .frame(egui::Frame::new().fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(8).inner_margin(0))
+        .frame(crate::theme::surface().inner_margin(0))
         .show(ctx, |ui| {
             let width = 560.0f32.min((screen.width() - 40.0).max(320.0));
             ui.set_width(width);
@@ -234,7 +234,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, palette: &mut Palette) {
             // Search bar (#1c1c1f, padding 12 14, 16x16 Search icon, 14 px input, Esc chip).
             let search_resp = egui::Frame::new()
                 .fill(p.chrome)
-                .corner_radius(egui::CornerRadius { nw: 8, ne: 8, sw: 0, se: 0 })
+                .corner_radius(egui::CornerRadius { nw: crate::theme::DIALOG, ne: crate::theme::DIALOG, sw: 0, se: 0 })
                 .inner_margin(egui::Margin::symmetric(14, 12))
                 .show(ui, |ui| {
                     ui.allocate_ui_with_layout(egui::vec2((width - 28.0).max(160.0), 24.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {

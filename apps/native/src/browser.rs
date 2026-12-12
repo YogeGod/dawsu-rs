@@ -24,7 +24,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// `BROWSER_TAGS`: the instrument tag chips.
 pub const BROWSER_TAGS: [&str; 7] = ["Kick", "Snare", "Clap", "Hat", "Tom", "Cymbal", "Perc"];
-const PREVIEW_CARD_RESERVE_H: f32 = 132.0;
+const PREVIEW_CARD_RESERVE_H: f32 = 156.0;
 
 /// A Browser sample being dragged (Tauri `sampleDragType`): its path in the location's folder, and
 /// the folder root when it comes from Hitsound Library or a Custom Folder.

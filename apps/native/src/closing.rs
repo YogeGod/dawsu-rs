@@ -3,7 +3,7 @@
 //! Tauri shell does, before the window goes.
 
 use dawsu_application::Application;
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 #[derive(Default)]
 pub struct Closing {
@@ -66,23 +66,33 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     }
     let beatmap = app.has_dirty_beatmap();
     let mut answer = None;
-    egui::Modal::new(egui::Id::unique("closing")).show(ctx, |ui| {
-        ui.set_max_width(460.0);
-        ui.heading("Quit with unsaved changes?");
-        ui.label(if beatmap { "Save or discard the current difficulty before quitting." } else { "Save or discard unsaved Keysound changes before quitting." });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                answer = Some("cancel");
-            }
-            if ui.button("Quit without saving").clicked() {
-                answer = Some("discard");
-            }
-            if beatmap && ui.button(RichText::new("Save").strong()).clicked() {
-                answer = Some("save");
-            }
+    let spec = crate::chrome::ModalSpec::new("closing", "Quit with unsaved changes?", 460.);
+    let mut open = true;
+    crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            ui.label(if beatmap {
+                "Save or discard the current difficulty before quitting."
+            } else {
+                "Save or discard unsaved Keysound changes before quitting."
+            });
+        });
+        m.footer(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                    answer = Some("cancel");
+                }
+                if crate::chrome::danger_button(ui, "Quit without saving", false, true).clicked() {
+                    answer = Some("discard");
+                }
+                if beatmap && crate::chrome::primary_button(ui, "Save", true).clicked() {
+                    answer = Some("save");
+                }
+            });
         });
     });
+    if !open {
+        answer = Some("cancel");
+    }
     match answer {
         Some("discard") => {
             state.asking = false;

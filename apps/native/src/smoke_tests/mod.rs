@@ -8,6 +8,7 @@ pub(crate) mod corpus_sampler;
 mod corpus_sweep;
 mod cycle_ruler;
 mod default_mode_and_sliders;
+mod design_gallery;
 mod drum_map_setup;
 mod drum_rebuild;
 mod drums_copy_paste;

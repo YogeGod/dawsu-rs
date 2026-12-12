@@ -505,3 +505,35 @@ fn batch_volume_shows_only_with_selection_or_range() {
     let edit_range = harness.get_by_label("Edit range…");
     assert!(!edit_range.accesskit_node().is_disabled(), "Edit range… is enabled with a marked range");
 }
+
+#[test]
+fn workspace_drag_grips_persist_dimensions() {
+    let scratch = Scratch::new("workspace-grips");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let open = || {
+        let mut h = build_harness(&scratch);
+        open_copied_map(&mut h, source.clone());
+        h.state_mut().app.update_preferences(|p| p.show_browser = true);
+        h.state_mut().mixer.open();
+        h.run_steps(5);
+        h
+    };
+    let mut h = open();
+    let left = h.state().zones.left_inspector.unwrap();
+    let right = h.state().zones.right_zone.unwrap();
+    let mixer = h.state().mixer_rect.unwrap();
+    for (from, delta) in [(left.right_center() - egui::vec2(3., 0.), egui::vec2(45., 0.)), (right.left_center() + egui::vec2(3., 0.), egui::vec2(-52., 0.))] {
+        drag_canvas(&mut h, from, from + delta);
+    }
+    let from = h.state().mixer_rect.unwrap().center_top() + egui::vec2(0., 2.);
+    drag_canvas(&mut h, from, from - egui::vec2(0., 36.));
+    let check = |n: &crate::Native| {
+        assert!((n.zones.left_inspector.unwrap().width() - left.width() - 45.).abs() < 2.);
+        assert!((n.zones.right_zone.unwrap().width() - right.width() - 52.).abs() < 2.);
+        assert!((n.mixer_rect.unwrap().height() - mixer.height() - 36.).abs() < 2.);
+        assert!(!n.app.is_dirty());
+    };
+    check(h.state());
+    drop(h);
+    check(open().state());
+}

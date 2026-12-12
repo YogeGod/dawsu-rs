@@ -76,7 +76,7 @@ pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSn
     let width = (12.0 + title_g.size().x + version_total + 8.0 + 14.0 + 10.0).min(max_width.max(110.0));
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(6), if response.hovered() { p.control } else { chrome::WELL });
+    painter.rect_filled(rect, CornerRadius::same(6), if response.hovered() { p.control } else { chrome::well_fill() });
     let mut x = rect.left() + 12.0;
     painter.galley(egui::pos2(x, rect.center().y - title_g.size().y / 2.0), title_g.clone(), p.text);
     x += title_g.size().x;

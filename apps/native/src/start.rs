@@ -559,7 +559,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
     let view_h = ui.available_height();
     egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         let page_top = ui.cursor().top();
-        ui.add_space(24.0);
+        ui.add_space((ui.available_height() * 0.06).clamp(20., 48.));
         let pad_x = 24.0;
         let col_w = (ui.available_width() - pad_x * 2.0).clamp(320.0, 1040.0);
         let side_pad = ((ui.available_width() - col_w) * 0.5).max(pad_x);
@@ -584,7 +584,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Opti
                     ui.add_space(14.0);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(RichText::new("Open a map to start hitsounding").size(20.0).family(crate::theme::semi_family()).color(p.text));
+                        ui.label(RichText::new("Open a map to start hitsounding").size(23.0).family(crate::theme::semi_family()).color(p.text));
                         ui.label(RichText::new("Every sample in the mapset becomes a lane you draw hits on, over the song.").size(13.0).color(p.muted));
                     });
                     if start.home && app.document().is_some() {
