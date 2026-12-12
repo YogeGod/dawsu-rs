@@ -642,7 +642,8 @@ mod tests {
         let kept = hit_at(&c, 1000.0, &normal2).expect("fixture hit");
         let skin_key = crate::HitKey { moment: 0, lane: skin.clone() };
         let volumes = |c: &Composer| (c.hitsounds().moments()[0].hit_volume(&skin), hit_at(c, 1000.0, &normal2));
-        let edits: [(&str, fn(&mut Composer, &crate::HitKey, &SampleIdentity)); 9] = [
+        type Edit = fn(&mut Composer, &crate::HitKey, &SampleIdentity);
+        let edits: [(&str, Edit); 9] = [
             ("selected hits", |c, _, _| assert!(c.volume_for_selected_hits(85, false))),
             ("all lanes", |c, _, _| assert!(c.volume_for_lanes(85, false, None))),
             ("all lanes, relative", |c, _, _| assert!(c.volume_for_lanes(25, true, None))),
