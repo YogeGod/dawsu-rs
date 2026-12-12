@@ -17,8 +17,6 @@ pub struct RibbonVisibility {
     pub playhead: bool,
     /// `Audition` in the toolbar (false while the narrow-window fit moves it to the `…` menu).
     pub audition: bool,
-    /// `Vol` (Insert volume) in the toolbar (false while the narrow-window fit moves it to `…`).
-    pub insert_volume: bool,
     /// The snap slider at its short width with its stops closer together (narrow-window fit).
     pub narrow_snap: bool,
 }
@@ -41,7 +39,6 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             object_lines: true,
             playhead: true,
             audition: true,
-            insert_volume: true,
             narrow_snap: false,
         },
         WorkspacePreset::Focus => RibbonVisibility {
@@ -51,7 +48,6 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             object_lines: false,
             playhead: false,
             audition: true,
-            insert_volume: true,
             narrow_snap: false,
         },
     }

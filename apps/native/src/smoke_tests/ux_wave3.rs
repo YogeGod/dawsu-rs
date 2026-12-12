@@ -356,13 +356,13 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
     // few frames to find its step.
     harness.run_steps(6);
     if harness.query_by_label("Follow").is_none() {
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, "…").click();
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
         harness.run_steps(2);
     }
     assert!(harness.query_by_label("Event Color").is_some());
     assert!(harness.query_by_label("Object lines").is_some());
     assert!(harness.query_by_label("Follow").is_some());
-    if harness.query_by_label("…").is_some() {
+    if harness.query_by_label(crate::ribbon::MORE_TOOLBAR).is_some() {
         harness.key_press(egui::Key::Escape);
         harness.run_steps(2);
     }

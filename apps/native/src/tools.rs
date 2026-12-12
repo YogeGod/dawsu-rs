@@ -165,10 +165,7 @@ pub fn show_compact(
                 });
             });
         }
-        if !keys
-            && vis.insert_volume
-            && let Some(s) = scene
-        {
+        if !keys && let Some(s) = scene {
             ui.add_space(if compact { 4.0 } else { 6.0 });
             insert_volume_well(ui, app, s.insert_volume, s.insert_volume_match, compact);
         }
@@ -288,7 +285,7 @@ pub(crate) fn audition_well(ui: &mut egui::Ui, app: &mut Application, audition: 
 /// numeric DragValue plus a preset dropdown synced with `scene.insert_volume` / `app.set_insert_volume`.
 /// Defaults to `Match hit (auto)` when opening a difficulty so drawing additions onto existing
 /// circles/sliders inherits their green-line volume instead of triggering `VolumesDiffer` WAV mixes.
-pub(crate) fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, match_hit: bool, compact: bool) {
+fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, match_hit: bool, compact: bool) {
     const PRESETS: [(i32, &str); 4] = [(35, "35% Ghost"), (70, "70% Mid"), (85, "85% Loud"), (100, "100% Hard")];
     let p = crate::theme::palette();
     let label = if !compact && ui.ctx().content_rect().width() >= 1680.0 { "Insert Vol" } else { "Vol" };

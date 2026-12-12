@@ -206,11 +206,15 @@ pub fn header_fit_level(ctx: &egui::Context, editor: bool, overview: bool, bar_w
     crate::fit::level(ctx, header_fit_id(), u64::from(editor) | (u64::from(overview) << 1), HEADER_FIT_LEVELS, bar_w)
 }
 
-/// Records the bar width `level` needs: the transport's width more than its `slot_w` slot. Only a
-/// drawn transport counts (the first frame's guess would stay as the level's width).
-pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, bar_w: f32) {
+/// Records the bar width `level` needs: the transport's width more than its `slot_w` slot. The map
+/// chip and the Search button (`flex_w` together) shrink with the window on their own, so they count
+/// at the chip's floor: a wide window's long chip and full Search button do not make a narrower
+/// window collapse more than a freshly opened one. Only a drawn transport counts (the first frame's
+/// guess would stay as the level's width).
+pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, flex_w: f32, bar_w: f32) {
     if let Some(transport) = last_transport_rect(ctx) {
-        crate::fit::record(ctx, header_fit_id(), level, bar_w - slot_w + transport.width(), bar_w);
+        let flex_extra = (flex_w - CHIP_FLOOR).max(0.0);
+        crate::fit::record(ctx, header_fit_id(), level, bar_w - slot_w - flex_extra + transport.width(), bar_w);
     }
 }
 

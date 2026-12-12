@@ -6,7 +6,8 @@
 //! - **Pinned Right** (outside horizontal scroll): `Compact toolbar` (`30×30`) + `4 px` gap +
 //!   3-zone switches well (`Left Inspector`, `Volume and Mixer`, `Right Zone`).
 //! - **Narrow window** ([`RibbonFit`], R-TOOLBAR-COLLAPSE): labels become icons, then the snap
-//!   slider gets shorter, then the least-used groups move to a `…` menu at the end of Center.
+//!   slider gets shorter, then the least-used groups move to a `…` menu at the end of Center
+//!   (last of all the `Focus | Studio` switch). `Vol` stays in the row at every width.
 
 use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools, workspace_preset};
 use dawsu_application::{
@@ -84,7 +85,6 @@ pub fn show(ui: &mut egui::Ui, ctx: RibbonCtx<'_>) -> RibbonAsk {
 pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> RibbonAsk {
     let pref_compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
-    let right_w = workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP);
     let row_rect = ui.max_rect();
     // Narrow-window fit: the level comes from the widths measured for this content (`fit.rs`).
     let fit_id = egui::Id::unique("dawsu-ribbon-fit");
@@ -92,11 +92,14 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
         let vis = ribbon_vis(&ctx, preset);
-        (preset == dawsu_application::WorkspacePreset::Studio, *ctx.keys_mode, pref_compact, vis).hash(&mut h);
+        (preset == dawsu_application::WorkspacePreset::Studio, *ctx.keys_mode, pref_compact, vis, crate::fit::label_band(ui.ctx())).hash(&mut h);
         h.finish()
     };
     let level = crate::fit::level(ui.ctx(), fit_id, fit_key, FIT_LEVELS, row_rect.width());
     let fit = RibbonFit::at(level);
+    // The last step moves the `Focus | Studio` switch from the pinned right into the `…` menu.
+    let toggle_pinned = fit.overflow < 5;
+    let right_w = if toggle_pinned { workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP) } else { RIGHT_GROUP_WIDTH };
     let compact = pref_compact || fit.icons;
     let gap = if compact { 1.5 } else { 6.0 };
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
@@ -197,10 +200,12 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
             ui.set_clip_rect(right_rect);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                if let Some(mode) = workspace_preset::workspace_toggle(ui, preset) {
-                    ctx.app.set_workspace_preset(mode);
+                if toggle_pinned {
+                    if let Some(mode) = workspace_preset::workspace_toggle(ui, preset) {
+                        ctx.app.set_workspace_preset(mode);
+                    }
+                    ui.add_space(RIGHT_INNER_GAP);
                 }
-                ui.add_space(RIGHT_INNER_GAP);
                 // The toggle shows and flips the preference, not the narrow-window fit.
                 if compact_toggle_button(ui, pref_compact).clicked() {
                     ctx.app.set_compact_toolbar(!pref_compact);
@@ -227,7 +232,7 @@ fn ribbon_vis(ctx: &RibbonCtx<'_>, preset: dawsu_application::WorkspacePreset) -
 }
 
 /// The ribbon's narrow-window steps, `0` (as the preferences say) to the most collapsed.
-pub(crate) const FIT_LEVELS: usize = 7;
+pub(crate) const FIT_LEVELS: usize = 8;
 
 /// What one narrow-window step does: labels become icons with tooltips first, then the snap
 /// slider gets shorter, and last the least-used groups move to the `…` menu.
@@ -236,8 +241,9 @@ pub(crate) struct RibbonFit {
     pub icons: bool,
     pub narrow_snap: bool,
     /// `1`: the Playhead controls go to `…`; `2`: also Event Color and Object lines (with Playhead,
-    /// Studio's extras); `3`: also Default hitsounding, Audition, Vol and Keysounds Ghosts / Typing;
-    /// `4`: also the Drum VST3 slot.
+    /// Studio's extras); `3`: also Default hitsounding, Audition and Keysounds Ghosts / Typing;
+    /// `4`: also the Drum VST3 slot; `5`: also the `Focus | Studio` switch from the pinned right.
+    /// `Vol` never moves: it stays in the row at every width (owner decision).
     pub overflow: u8,
 }
 
@@ -249,9 +255,9 @@ pub(crate) struct Overflow {
     pub playhead: bool,
     pub default_mode: bool,
     pub audition: bool,
-    pub insert_volume: bool,
     pub keysound_toggles: bool,
     pub drum_instrument: bool,
+    pub workspace_toggle: bool,
 }
 
 impl Overflow {
@@ -262,7 +268,7 @@ impl Overflow {
 
 impl RibbonFit {
     pub(crate) fn at(level: usize) -> Self {
-        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(4) as u8 }
+        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(5) as u8 }
     }
 
     /// The toolbar's visibility at this step and the groups moved to the `…` menu.
@@ -279,15 +285,18 @@ impl RibbonFit {
         if self.overflow >= 3 {
             more.default_mode = !vis.keysound_instrument;
             more.keysound_toggles = vis.keysound_instrument;
-            (more.audition, more.insert_volume) = (vis.audition, vis.insert_volume && !vis.keysound_instrument);
-            (shown.audition, shown.insert_volume) = (false, false);
+            (more.audition, shown.audition) = (vis.audition, false);
         }
         if self.overflow >= 4 {
             (more.drum_instrument, shown.drum_instrument) = (vis.drum_instrument, false);
         }
+        more.workspace_toggle = self.overflow >= 5;
         (shown, more)
     }
 }
+
+/// The screen-reader name of the toolbar's `…` button.
+pub const MORE_TOOLBAR: &str = "More toolbar controls";
 
 /// The `…` button at the end of the toolbar: the groups the narrow window moved out, full size.
 fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
@@ -304,11 +313,6 @@ fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
         if more.event_color {
             ui.horizontal(|ui| color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, false));
         }
-        if more.insert_volume
-            && let Some(s) = ctx.scene
-        {
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| tools::insert_volume_well(ui, ctx.app, s.insert_volume, s.insert_volume_match, false)));
-        }
         if more.audition || more.object_lines {
             ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| tools::audition_well(ui, ctx.app, more.audition, more.object_lines, false)));
         }
@@ -318,6 +322,11 @@ fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
         if more.keysound_toggles {
             ui.horizontal(|ui| keysounds_toggles_well(ui, ctx.app, ctx.roll, false));
         }
+        if more.workspace_toggle
+            && let Some(mode) = ui.horizontal(|ui| workspace_preset::workspace_toggle(ui, ctx.app.preferences().workspace_preset)).inner
+        {
+            ctx.app.set_workspace_preset(mode);
+        }
     });
     // The drum instrument list asked to open (PR #174) opens inside this menu; it opens first.
     if more.drum_instrument && ctx.drum_ui.force_open_picker {
@@ -325,6 +334,7 @@ fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
     } else if more.drum_instrument && shown.is_none() {
         ctx.drum_ui.menu_closed();
     }
+    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MORE_TOOLBAR));
     button.on_hover_text("More toolbar controls (the window is too narrow to show them all)");
 }
 

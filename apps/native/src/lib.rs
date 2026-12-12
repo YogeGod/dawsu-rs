@@ -1138,10 +1138,12 @@ impl Native {
                         if !showing_start {
                             ui.add_space(12.0);
                             let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
+                            let flex_left = ui.cursor().left();
                             header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
                             if top_bar::search_button(ui, search_mode) {
                                 open_palette_from_bar = true;
                             }
+                            let flex_w = ui.cursor().left() - flex_left;
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode, header_level, selection_time.as_deref());
                                 ui.add_space(8.0);
@@ -1160,7 +1162,7 @@ impl Native {
                                     });
                                 }
                                 // After the transport is drawn, so its width is this pass's at this step.
-                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), bar_rect.width());
+                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width());
                             });
                         }
                         asked
