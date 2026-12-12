@@ -5,6 +5,7 @@
 mod error;
 mod file;
 mod folder;
+mod memo;
 pub mod number;
 mod osz;
 mod records;

@@ -205,6 +205,8 @@ pub struct OsuFile {
     original: Vec<u8>,
     removed: Vec<(String, Vec<u8>)>,
     next_id: u64,
+    /// The parsed `[HitObjects]`; every `&mut self` method clears it.
+    hit_objects: crate::memo::HitObjectMemo,
 }
 
 /// Sections in the order osu! writes them, for adding a missing one.
@@ -285,7 +287,7 @@ impl OsuFile {
             }
             line.section = current.clone();
         }
-        let file = OsuFile { bom, lines, original: bytes.clone(), removed: Vec::new(), next_id };
+        let file = OsuFile { bom, lines, original: bytes.clone(), removed: Vec::new(), next_id, hit_objects: Default::default() };
         let warnings = file.scan_warnings();
         Read { file, warnings }
     }
@@ -300,6 +302,7 @@ impl OsuFile {
                 line.id = before.id;
             }
             file.next_id = self.next_id;
+            file.hit_objects.clear();
         }
         file
     }
@@ -421,6 +424,7 @@ impl OsuFile {
     /// spacing after its colon. A missing line is added at the end of the section, and a missing
     /// section in osu!'s order (Responsibility 4).
     pub fn set_value(&mut self, section_name: &str, key: &str, text: &str) -> Result<SetOutcome, Refusal> {
+        self.hit_objects.clear();
         if text.contains(['\r', '\n']) {
             return Err(Refusal::LineBreak);
         }
@@ -452,6 +456,7 @@ impl OsuFile {
     /// The index of the last non-blank line of `section` (its header when it has none), adding
     /// the section when it is missing.
     fn last_line_of(&mut self, section_name: &str) -> usize {
+        self.hit_objects.clear();
         let header = self.ensure_section(section_name);
         let mut after = header;
         for (i, line) in self.lines.iter().enumerate().skip(header + 1) {
@@ -539,6 +544,7 @@ impl OsuFile {
 
     /// Removes one storyboard sample line (Responsibility 5).
     pub fn remove_storyboard_sample(&mut self, id: LineId) -> Result<(), Refusal> {
+        self.hit_objects.clear();
         if !self.storyboard_samples().iter().any(|s| s.line == id) {
             return Err(if self.index_of(id).is_some() { Refusal::WrongKind } else { Refusal::NotFound });
         }
@@ -568,7 +574,12 @@ impl OsuFile {
 
     /// Every hit-object line lazer can read, in file order.
     pub fn hit_objects(&self) -> Vec<HitObject> {
-        self.records_in("HitObjects").into_iter().filter_map(|(_, id, t)| records::parse_hit_object(id, &t).ok()).collect()
+        self.hit_objects_shared().to_vec()
+    }
+
+    /// [`Self::hit_objects`] without the copy: parsed once per edit and shared.
+    pub fn hit_objects_shared(&self) -> std::sync::Arc<[HitObject]> {
+        self.hit_objects.get_or_parse(|| self.records_in("HitObjects").into_iter().filter_map(|(_, id, t)| records::parse_hit_object(id, &t).ok()).collect()).clone()
     }
 
     // ---------------------------------------------------------------- editing (Responsibility 4)
@@ -576,6 +587,7 @@ impl OsuFile {
     /// Sets field `index` (0-based, comma-separated) of a line, filling any missing fields
     /// before it with what osu! played for them (invariant 6).
     pub fn set_field(&mut self, id: LineId, index: usize, text: &str) -> Result<SetOutcome, Refusal> {
+        self.hit_objects.clear();
         if text.contains(['\r', '\n']) {
             return Err(Refusal::LineBreak);
         }
@@ -669,6 +681,7 @@ impl OsuFile {
 
     /// Inserts a line after line index `after` (or at the start), copying a neighbour's ending (invariant 7).
     fn insert_after(&mut self, after: Option<usize>, text: &str) -> LineId {
+        self.hit_objects.clear();
         let id = LineId(self.next_id);
         self.next_id += 1;
         let at = after.map_or(0, |a| a + 1);
@@ -692,6 +705,7 @@ impl OsuFile {
 
     /// The index of the header line of `name`, adding the section in osu!'s order when missing.
     fn ensure_section(&mut self, name: &str) -> usize {
+        self.hit_objects.clear();
         let sections = self.sections();
         for (i, line) in self.lines.iter().enumerate() {
             if let Some(text) = logical_text(&line.content, sections[i].as_deref())
@@ -729,6 +743,7 @@ impl OsuFile {
     /// The index of the last record line in `section` whose time is at or before `time`,
     /// or the section's header when there is none.
     fn insertion_point(&mut self, section: &str, time: f64) -> usize {
+        self.hit_objects.clear();
         let header = self.ensure_section(section);
         let mut after = header;
         for (i, _, text) in self.records_in(section) {
@@ -744,6 +759,7 @@ impl OsuFile {
 
     /// Inserts a green line after the last timing point at or before its time.
     pub fn insert_green_line(&mut self, text: &str) -> LineId {
+        self.hit_objects.clear();
         let time = text.split(',').next().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(f64::MIN);
         let after = self.insertion_point("TimingPoints", time);
         self.insert_after(Some(after), text)
@@ -751,6 +767,7 @@ impl OsuFile {
 
     /// Inserts a hit-object line in time order.
     pub fn insert_hit_object(&mut self, text: &str) -> LineId {
+        self.hit_objects.clear();
         let time = text.split(',').nth(2).and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(f64::MIN);
         let after = self.insertion_point("HitObjects", time);
         self.insert_after(Some(after), text)
@@ -758,6 +775,7 @@ impl OsuFile {
 
     /// Removes a green line; a red line is refused (invariant 8).
     pub fn remove_green_line(&mut self, id: LineId) -> Result<(), Refusal> {
+        self.hit_objects.clear();
         let tp = self.timing_points().into_iter().find(|t| t.line() == id);
         match tp {
             None => Err(if self.index_of(id).is_some() { Refusal::WrongKind } else { Refusal::NotFound }),
@@ -771,6 +789,7 @@ impl OsuFile {
 
     /// Removes a hit-object line.
     pub fn remove_hit_object(&mut self, id: LineId) -> Result<(), Refusal> {
+        self.hit_objects.clear();
         if !self.hit_objects().iter().any(|o| o.line() == id) {
             return Err(if self.index_of(id).is_some() { Refusal::WrongKind } else { Refusal::NotFound });
         }
@@ -782,6 +801,7 @@ impl OsuFile {
     /// caller gives them in time order), adding the section when it is missing. For a new hitsound
     /// difficulty, whose section is empty; one pass instead of a search per line.
     pub fn append_hit_objects(&mut self, texts: &[String]) -> Vec<LineId> {
+        self.hit_objects.clear();
         let mut after = self.last_line_of("HitObjects");
         texts
             .iter()
@@ -807,6 +827,7 @@ impl OsuFile {
 
     /// Removes every line added since [`OsuFile::next_line_id`] gave `mark`, a header included.
     pub fn remove_lines_added_since(&mut self, mark: LineId) {
+        self.hit_objects.clear();
         let added: Vec<LineId> = self.lines.iter().filter(|l| l.id >= mark).map(|l| l.id).collect();
         for id in added.into_iter().rev() {
             // An added line is never in the change summary's removed list, so the section is unused.
@@ -816,6 +837,7 @@ impl OsuFile {
 
     /// Puts a line back as a snapshot holds it.
     pub fn restore_line(&mut self, snapshot: LineSnapshot) {
+        self.hit_objects.clear();
         if let Some(i) = self.index_of(snapshot.id) {
             let line = &mut self.lines[i];
             line.content = snapshot.content;
@@ -827,12 +849,14 @@ impl OsuFile {
     /// Removes every `[HitObjects]` record line, those lazer cannot read included; blank lines,
     /// comments and the header stay. For a new hitsound difficulty, which starts from a copy.
     pub fn remove_all_hit_objects(&mut self) {
+        self.hit_objects.clear();
         for (_, id, _) in self.records_in("HitObjects") {
             self.remove_line(id, "HitObjects");
         }
     }
 
     fn remove_line(&mut self, id: LineId, section: &str) {
+        self.hit_objects.clear();
         let Some(i) = self.index_of(id) else {
             return;
         };
@@ -848,6 +872,7 @@ impl OsuFile {
 
     /// Writes the `[Editor]` bookmarks line, adding the line or the section when missing.
     pub fn set_bookmarks(&mut self, times: &[i64]) {
+        self.hit_objects.clear();
         let text = format!("Bookmarks: {}", times.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
         let header = self.ensure_section("Editor");
         let sections = self.sections();
@@ -869,6 +894,7 @@ impl OsuFile {
 
     /// Adds a storyboard sample line at the end of `[Events]`.
     pub fn insert_storyboard_sample(&mut self, text: &str) -> LineId {
+        self.hit_objects.clear();
         let after = self.last_line_of("Events");
         self.insert_after(Some(after), text)
     }
