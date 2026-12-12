@@ -1,4 +1,6 @@
-# Beta-user helper: implementation plan (PLAN ONLY, waiting for owner approval)
+# Beta-user helper: implementation plan (SUPERSEDED)
+
+> Superseded on 2026-12-12 by [2026-12-12-public-beta-helper.md](2026-12-12-public-beta-helper.md): the owner asked for one public exe with the chat and checklist behind a developer setting.
 
 Status: draft, 2026-12-11. No code yet. Source: owner decision "Beta-user helper" (`E:\Obsidian\Workspace\dawsu-rewrite\DECISIONS.md`, 2026-12-11). This plan changes the "test builds only" release proof (helper plan section 3.9), so it needs a red-team review (`/plan-review`) and the owner's yes before any code.
 
