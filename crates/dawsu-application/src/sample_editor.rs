@@ -937,6 +937,74 @@ mod tests {
         assert!(!snap.leading_silence_trims_nothing, "a trimmed start shows no message");
     }
 
+    fn leading_on() -> SampleEditRecipe {
+        SampleEditRecipe { remove_leading_silence: true, ..Default::default() }
+    }
+
+    #[test]
+    fn leading_silence_message_stays_off_for_a_silent_render() {
+        let scratch = dawsu_test_support::Scratch::new("se-leading-silence-silent");
+        let path = scratch.path("silent.wav");
+        std::fs::write(&path, encode_pcm16_wav(&[0.0f32; 4410], 44_100, 1).unwrap()).unwrap();
+        let mut app = Application::headless();
+        app.open_sample_editor_for_file(&path).unwrap();
+        wait_for_render(&mut app);
+        app.sample_editor_set_recipe(leading_on(), true);
+        let snap = wait_for_render(&mut app);
+        assert!(snap.metrics.unwrap().is_silent, "a file of zeros renders silent");
+        assert!(!snap.leading_silence_trims_nothing, "a silent render shows no message");
+    }
+
+    #[test]
+    fn leading_silence_message_waits_for_the_render_to_end() {
+        let scratch = dawsu_test_support::Scratch::new("se-leading-silence-rendering");
+        let path = scratch.path("fast.wav");
+        std::fs::write(&path, sine_wav(440.0, 4410, 0.4)).unwrap();
+        let mut app = Application::headless();
+        app.open_sample_editor_for_file(&path).unwrap();
+        wait_for_render(&mut app);
+        app.sample_editor_set_recipe(leading_on(), true);
+        // No poll yet: the render is still running and the metrics are from the box-off render.
+        let snap = app.sample_editor_snapshot().unwrap();
+        assert!(snap.rendering && snap.metrics.is_some());
+        assert!(!snap.leading_silence_trims_nothing, "a running render shows no message");
+        assert!(wait_for_render(&mut app).leading_silence_trims_nothing, "the finished render shows it");
+    }
+
+    #[test]
+    fn leading_silence_message_stays_off_after_a_render_error() {
+        let scratch = dawsu_test_support::Scratch::new("se-leading-silence-error");
+        let path = scratch.path("long.wav");
+        // 16 s: stretched x4 it is over the 60 s maximum, so the render fails.
+        std::fs::write(&path, sine_wav(440.0, 44_100 * 16, 0.4)).unwrap();
+        let mut app = Application::headless();
+        app.open_sample_editor_for_file(&path).unwrap();
+        wait_for_render(&mut app);
+        app.sample_editor_set_recipe(leading_on(), true);
+        assert!(wait_for_render(&mut app).leading_silence_trims_nothing, "a fast onset trims nothing");
+        app.sample_editor_set_recipe(SampleEditRecipe { time_stretch: 4.0, ..leading_on() }, true);
+        let snap = wait_for_render(&mut app);
+        assert!(snap.error.is_some(), "the x4 stretch fails");
+        assert!(!snap.leading_silence_trims_nothing, "a render error shows no message");
+    }
+
+    #[test]
+    fn leading_silence_message_shows_for_a_peak_between_minus_90_and_minus_60_db() {
+        let scratch = dawsu_test_support::Scratch::new("se-leading-silence-quiet");
+        let path = scratch.path("quiet.wav");
+        // About -75 dB: not silent (-90 dB), but under the -60 dB onset level, so nothing is trimmed.
+        std::fs::write(&path, sine_wav(440.0, 4410, 10f32.powf(-75.0 / 20.0))).unwrap();
+        let mut app = Application::headless();
+        app.open_sample_editor_for_file(&path).unwrap();
+        wait_for_render(&mut app);
+        app.sample_editor_set_recipe(leading_on(), true);
+        let snap = wait_for_render(&mut app);
+        let metrics = snap.metrics.unwrap();
+        assert!(!metrics.is_silent, "-75 dB is not silent: {}", metrics.sample_peak_db);
+        assert_eq!(metrics.trim_start_frame, 0, "no sample reaches the onset level");
+        assert!(snap.leading_silence_trims_nothing, "a quiet sample with no onset trims nothing: the message shows");
+    }
+
     #[test]
     fn leading_silence_message_follows_a_manual_start_above_0() {
         let scratch = dawsu_test_support::Scratch::new("se-leading-silence-manual-start");
