@@ -1,7 +1,7 @@
 //! Export "into the mapset" with unsaved edits writes the same target bytes as Save, then Export
 //! (owner check on test build 4, 2026-12-11). Practice mapset copies in a scratch folder only.
-//! A second Export after a Save is not checked here yet: it moves Export's own custom index
-//! (queue task R-EXPORT-REPEAT-INDEX).
+//! A repeat Export, with or without a Save between, changes nothing (queue task
+//! R-EXPORT-REPEAT-INDEX).
 
 use super::*;
 
@@ -89,4 +89,46 @@ fn export_with_unsaved_edits_writes_the_same_target_as_save_then_export() {
     assert_ne!(std::fs::read(&saved_hard).unwrap(), hard_before, "Save wrote the clap into [Hard]");
     export_into_normal(&saved, &mut app);
     assert!(std::fs::read(normal_target(&app)).unwrap() == from_unsaved, "Export before Save and Save-then-Export differ");
+}
+
+/// The sample files in the mapset folder, with their bytes.
+fn folder_samples(root: &Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+    std::fs::read_dir(root)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| [".wav", ".ogg", ".mp3"].iter().any(|ext| name.to_ascii_lowercase().ends_with(ext)))
+        .map(|name| (name.clone(), std::fs::read(root.join(&name)).unwrap()))
+        .collect()
+}
+
+/// Export into `[Normal]`, maybe Save, then Export again: the second Export leaves `[Normal]` and
+/// every sample file in the folder as the first left them.
+fn assert_repeat_export_changes_nothing(name: &str, save_between: bool) {
+    let (scratch, mut app, hard) = edited(name);
+    let normal = normal_target(&app);
+    let root = hard.parent().unwrap().to_path_buf();
+    export_into_normal(&scratch, &mut app);
+    if save_between {
+        save_through_summary(&mut app, scratch.path("save-backups"));
+        assert!(!app.is_dirty());
+    }
+    let normal_before = std::fs::read(&normal).unwrap();
+    let samples_before = folder_samples(&root);
+    export_into_normal(&scratch, &mut app);
+    let samples_after = folder_samples(&root);
+    assert_eq!(samples_after.keys().collect::<Vec<_>>(), samples_before.keys().collect::<Vec<_>>(), "the second Export changed the sample files");
+    assert!(samples_after == samples_before, "the second Export changed a sample file's bytes");
+    assert!(std::fs::read(&normal).unwrap() == normal_before, "the second Export changed [Normal]");
+}
+
+#[test]
+fn save_then_export_again_leaves_normal_and_its_samples_unchanged() {
+    assert_repeat_export_changes_nothing("export-repeat-after-save", true);
+}
+
+#[test]
+fn export_again_without_save_leaves_normal_and_its_samples_unchanged() {
+    assert_repeat_export_changes_nothing("export-repeat-no-save", false);
 }
