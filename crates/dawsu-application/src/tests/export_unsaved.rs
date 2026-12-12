@@ -8,10 +8,14 @@ use super::*;
 /// The `[Normal].osu` target of the open practice mapset.
 fn normal_target(app: &Application) -> PathBuf {
     let targets = app.export_targets();
-    assert_eq!(targets.len(), 1, "{targets:?}");
-    let normal = targets[0].clone();
-    assert!(normal.to_string_lossy().ends_with(crate::practice::NORMAL_FILENAME), "{normal:?}");
-    normal
+    targets.iter().find(|path| path.to_string_lossy().ends_with(crate::practice::NORMAL_FILENAME)).cloned().unwrap_or_else(|| panic!("{targets:?}"))
+}
+
+/// `[Normal]` and the `[Easy]` copy of it a test adds to the practice mapset.
+fn normal_and_easy_targets(app: &Application) -> Vec<PathBuf> {
+    let targets = app.export_targets();
+    assert_eq!(targets.len(), 2, "{targets:?}");
+    targets
 }
 
 /// A fresh practice mapset in its own scratch folder, opened on `[Hard]`, with a drum clap added
@@ -57,7 +61,13 @@ fn export_into_normal(scratch: &Scratch, app: &mut Application) -> Vec<String> {
 /// The review of an Export into `[Normal]`, run until current: its id and its default copies,
 /// each chosen to be written when `write_copies`.
 fn review_into_normal(app: &mut Application, write_copies: bool) -> (u64, Vec<String>) {
-    let options = crate::ExportOptions { targets: vec![normal_target(app)], ..crate::ExportOptions::default() };
+    let targets = vec![normal_target(app)];
+    review_into(app, targets, write_copies)
+}
+
+/// `review_into_normal` into `targets`.
+fn review_into(app: &mut Application, targets: Vec<PathBuf>, write_copies: bool) -> (u64, Vec<String>) {
+    let options = crate::ExportOptions { targets, ..crate::ExportOptions::default() };
     for _ in 0..20 {
         app.request_export_preview(options.clone()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(60);
@@ -212,10 +222,36 @@ fn a_repeat_export_stops_on_a_file_planted_under_the_copy_name() {
     std::fs::write(root.join(copy), b"RIFFplanted").unwrap();
     let before = folder_samples(&root);
     write_review(&scratch, &mut app, id);
-    let status = app.export_status();
-    assert!(status.write_error.is_some() || app.error.is_some(), "the write stops on the planted file");
+    let error = app.export_status().write_error.map(str::to_string).or_else(|| app.error.clone()).expect("the write stops on the planted file");
+    // safe_write::create refuses the existing file and names it.
+    assert!(error.contains(copy.as_str()) && error.contains("creating the file"), "{error}");
     assert!(folder_samples(&root) == before, "no file added or changed");
     assert!(std::fs::read(&normal).unwrap() == normal_before, "[Normal] unchanged");
+}
+
+/// Export into `[Normal]`, make `[Easy]` as a copy of the written `[Normal]` (so its circle
+/// also points at the earlier index), then Export into both and write the copy: both targets find
+/// the same earlier index, and the copy is written there once (challenger#2 M1).
+#[test]
+fn a_repeat_export_into_two_targets_writes_the_copy_once() {
+    let (scratch, mut app, hard) = edited("export-repeat-two-targets");
+    let root = hard.parent().unwrap().to_path_buf();
+    let copies = export_into_normal(&scratch, &mut app);
+    assert_held_back_on_a_custom_index(&root, &copies);
+    let normal = normal_target(&app);
+    let easy = normal.with_file_name(crate::practice::NORMAL_FILENAME.replace("[Normal]", "[Easy]"));
+    std::fs::write(&easy, std::fs::read_to_string(&normal).unwrap().replace("Version: Normal", "Version: Easy")).unwrap();
+    app.document.as_mut().unwrap().add_difficulty(easy);
+    let before = folder_samples(&root);
+    let targets = normal_and_easy_targets(&app);
+    let (id, _) = review_into(&mut app, targets, true);
+    write_review(&scratch, &mut app, id);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_eq!(app.export_status().write_error, None);
+    let after = folder_samples(&root);
+    let added: Vec<_> = after.keys().filter(|name| !before.contains_key(*name)).collect();
+    assert_eq!(added, vec![&copies[0]], "the held copy written once, on the earlier index");
+    assert!(before.iter().all(|(name, bytes)| after.get(name) == Some(bytes)), "every earlier file is kept");
 }
 
 /// The first Export leaves the drum clap copy out; the second writes it, once, on the same index.
