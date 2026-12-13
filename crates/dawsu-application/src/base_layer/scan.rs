@@ -104,7 +104,6 @@ pub(crate) struct SharedBaseScanJobs {
     last_leniency_bits: u64,
     pub(crate) sibling_cache: SiblingObjectCache,
     pub(super) cached_status: Option<SharedBaseStatus>,
-    pub(super) cached_projections: Vec<DiffProjectionTab>,
 }
 
 impl Default for SharedBaseScanJobs {
@@ -122,7 +121,6 @@ impl Default for SharedBaseScanJobs {
             last_leniency_bits: DEFAULT_LENIENCY_MS.to_bits(),
             sibling_cache: SiblingObjectCache::default(),
             cached_status: None,
-            cached_projections: Vec::new(),
         }
     }
 }
@@ -142,7 +140,6 @@ impl SharedBaseScanJobs {
         self.last_history_version = 0;
         self.sibling_cache.clear();
         self.cached_status = None;
-        self.cached_projections.clear();
     }
 }
 
@@ -373,17 +370,13 @@ impl Application {
     pub(super) fn recompute_scan_cache(&mut self) {
         let Some(document) = self.document.as_ref() else {
             self.async_jobs.shared_base_scan.cached_status = None;
-            self.async_jobs.shared_base_scan.cached_projections.clear();
             return;
         };
-        let layer_ref = self.base_layer.cache.cached_layer.as_ref();
-        let status = build_status(document, layer_ref);
-        let default_layer = SharedBaseLayer::default();
-        let layer = layer_ref.unwrap_or(&default_layer);
-        let leniency = self.async_jobs.shared_base_scan.desired_leniency_ms;
-        let projections = compute_diff_projections(document, layer, &self.async_jobs.shared_base_scan.sibling_cache, leniency);
+        // Only the status is kept: the difficulty projections are computed where they are shown
+        // (`shared_base_diff_projections`). Computing them here on every edit cost ~7 ms a time on
+        // a 7,000-hit map and nothing read them (perf/hit-placement).
+        let status = build_status(document, self.base_layer.cache.cached_layer.as_ref());
         self.async_jobs.shared_base_scan.cached_status = Some(status);
-        self.async_jobs.shared_base_scan.cached_projections = projections;
     }
 
     fn spawn_shared_base_scan_worker(&mut self) {
