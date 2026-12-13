@@ -403,6 +403,78 @@ fn transport_buttons_keep_their_rects_when_lit_or_hovered() {
         }
         seen = Some(buttons);
     }
+    // Pressed (button held down on Stop, released off the transport so nothing is clicked).
+    let stop = transport_rects(&h).0[3];
+    pointer(&mut h, stop.center(), None);
+    pointer(&mut h, stop.center(), Some(true));
+    h.run_steps(2);
+    let (buttons, lit) = transport_rects(&h);
+    assert_eq!(Some(&buttons), seen.as_ref(), "pressed: the buttons keep their rects");
+    for fill in &lit {
+        assert!(buttons.iter().any(|b| b.contains_rect(*fill)), "pressed: the fill {fill:?} stays inside one button {buttons:?}");
+    }
+    pointer(&mut h, egui::pos2(stop.center().x, 600.0), None);
+    pointer(&mut h, egui::pos2(stop.center().x, 600.0), Some(false));
+}
+
+/// Every filled rect the frame paints.
+fn painted_fills(h: &Harness<'_, Native>) -> Vec<(egui::Rect, egui::Color32)> {
+    fn flatten(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
+        match shape {
+            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
+            egui::Shape::Rect(r) if r.fill.a() > 0 => out.push((r.rect, r.fill)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for clipped in &h.output().shapes {
+        flatten(&clipped.shape, &mut out);
+    }
+    out
+}
+
+/// Owner rule (transport bug, 2026-12-13) for every other toggle and pill: hovered or held down,
+/// a control keeps its rect, and each fill the new state adds stays inside the control.
+#[test]
+fn toggles_and_pills_stay_inside_their_rect_when_hovered_or_pressed() {
+    use dawsu_editor::tempo::SnapMode;
+    let scratch = Scratch::new("redesign-toggle-states");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = super::build_harness_with_size(&scratch, egui::vec2(1920.0, 900.0));
+    open_copied_map(&mut h, source);
+    h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
+    h.run_steps(6);
+    let labels = ["Focus", "Studio", "Snap mode", "Compact toolbar", "Left Inspector", "Volume and Mixer", "Side Panel", "Follow"];
+    let mut checked = 0;
+    for label in labels {
+        let Some(node) = h.query_all_by_label(label).find(|n| n.rect().top() < 100.0) else { continue };
+        let rect = node.rect();
+        h.event(egui::Event::PointerGone);
+        h.run_steps(2);
+        let idle = painted_fills(&h);
+        for press in [None, Some(true)] {
+            pointer(&mut h, rect.center(), None);
+            if press.is_some() {
+                pointer(&mut h, rect.center(), press);
+            }
+            h.run_steps(2);
+            let now = h.query_all_by_label(label).find(|n| n.rect().top() < 100.0).expect("the control stays").rect();
+            assert_eq!(now, rect, "{label} {press:?}: the control keeps its rect");
+            for (fill, colour) in painted_fills(&h) {
+                if !idle.contains(&(fill, colour)) && fill.intersects(rect) {
+                    assert!(rect.expand(0.5).contains_rect(fill), "{label} {press:?}: the new fill {fill:?} stays inside {rect:?}");
+                }
+            }
+            if press.is_some() {
+                // Release off the toolbar so nothing is clicked.
+                pointer(&mut h, egui::pos2(rect.center().x, 600.0), None);
+                pointer(&mut h, egui::pos2(rect.center().x, 600.0), Some(false));
+                h.run_steps(2);
+            }
+        }
+        checked += 1;
+    }
+    assert!(checked >= 6, "the toggles and pills are found ({checked} of {})", labels.len());
 }
 
 /// The owner's dead snap slider: a toolbar group grip drag whose release was lost (the grip was
@@ -449,4 +521,66 @@ fn the_status_bar_speed_menu_sets_the_playback_speed() {
     h.run_steps(3);
     assert_eq!(h.state().app.playback_speed(), 0.5, "50% from the Speed menu");
     assert!(h.query_by_label("Speed 50%").is_some(), "the menu button names the speed in use");
+}
+
+/// The owner's dead snap slider, red before the grip fix: with the owner's narrowed groups and a
+/// grip drag whose release was lost, a drag on the snap slider changed nothing (the Audition
+/// grip followed the hover). Every grip, with and without narrowed groups: click and drag work.
+#[test]
+fn a_lost_grip_release_never_blocks_the_snap_slider() {
+    use dawsu_editor::tempo::SnapMode;
+    let mut fails = Vec::new();
+    for key in ["modes", "tools", "vol", "audition", "snap"] {
+        for narrow in [false, true] {
+            let scratch = Scratch::new(&format!("redesign-lost-release-{key}-{narrow}"));
+            let (source, _) = copy_synthetic_multi_diff(&scratch);
+            let mut h = super::build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
+            open_copied_map(&mut h, source);
+            if narrow {
+                for k in ["snap", "vol", "audition"] {
+                    crate::toolbar_groups::set_narrow_for_tests(&h.ctx, k);
+                }
+            }
+            h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
+            h.run_steps(6);
+            let label = format!(
+                "Resize {}",
+                match key {
+                    "modes" => "Modes",
+                    "tools" => "Tools",
+                    "vol" => "Vol",
+                    "audition" => "Audition",
+                    _ => "Snap",
+                }
+            );
+            let Some(grip) = h.query_by_label(&label).map(|n| n.rect()) else {
+                fails.push(format!("{key}: no grip"));
+                continue;
+            };
+            crate::toolbar_groups::lose_drag_release_for_tests(&h.ctx, key, 120.0, grip.center().x);
+            let slider = h.get_by_label("Snap divisor").rect();
+            let left = egui::pos2(slider.left() + 8.0, slider.center().y);
+            pointer(&mut h, grip.center(), None);
+            pointer(&mut h, left, None);
+            h.run_steps(3);
+            let slider = h.get_by_label("Snap divisor").rect();
+            let left = egui::pos2(slider.left() + 8.0, slider.center().y);
+            pointer(&mut h, left, Some(true));
+            pointer(&mut h, left, Some(false));
+            h.run_steps(4);
+            let d = h.state().scene.as_ref().unwrap().divisor;
+            let right = egui::pos2(slider.right() - 8.0, slider.center().y);
+            pointer(&mut h, left, Some(true));
+            for t in [0.3, 0.6, 1.0] {
+                pointer(&mut h, left + (right - left) * t, None);
+            }
+            pointer(&mut h, right, Some(false));
+            h.run_steps(4);
+            let d2 = h.state().scene.as_ref().unwrap().divisor;
+            if d == 4 || d2 <= d {
+                fails.push(format!("{key} narrow={narrow}: click {d} drag {d2}"));
+            }
+        }
+    }
+    assert!(fails.is_empty(), "the slider after a lost grip release: {fails:?}");
 }
