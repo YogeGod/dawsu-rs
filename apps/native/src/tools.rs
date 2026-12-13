@@ -103,7 +103,7 @@ pub fn show_compact(
     vis: crate::workspace_preset::RibbonVisibility,
 ) -> bool {
     let mut lanes_changed = false;
-    let gap = crate::theme::GROUP_GAP;
+    let gap = if vis.tight { crate::theme::SPACE_XS } else { crate::theme::GROUP_GAP };
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         if keys {
             crate::toolbar_groups::group(ui, "keysound-tools", "Tools", compact, gap, |ui, compact| {
@@ -203,8 +203,10 @@ pub fn show_compact(
             crate::chrome::well(ui, 32.0, |ui| {
                 ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
                 let p = crate::theme::palette();
+                // Narrow: the divisor (1/5, 1/7 …) reads without hover, in the word's place.
+                let word = if vis.narrow_snap { format!("{beats}/{}", scene.divisor) } else { "Snap".to_owned() };
                 if ui
-                    .add(egui::Label::new(egui::RichText::new("Snap").color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click()))
+                    .add(egui::Label::new(egui::RichText::new(word).color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click()))
                     .on_hover_text("Snap on or off")
                     .clicked()
                 {
@@ -233,7 +235,7 @@ pub fn show_compact(
                 {
                     objects = !objects;
                 }
-                // The 1/4 readout repeats the slider: in a narrow toolbar it is the slider's tooltip.
+                // The 1/4 chip needs room: a narrow toolbar shows the divisor in place of the word Snap.
                 if !vis.narrow_snap {
                     ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
                     ui.add_enabled_ui(!objects, |ui| crate::snap::chip(ui, beats, scene.divisor));

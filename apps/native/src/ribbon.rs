@@ -114,7 +114,7 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
     let compact_pinned = fit.overflow < 5;
     let right_w = RIGHT_GROUP_WIDTH - if compact_pinned { 0.0 } else { COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP };
     let compact = pref_compact || fit.icons;
-    let gap = theme::GROUP_GAP;
+    let gap = if fit.overflow >= 5 { theme::SPACE_XS } else { theme::GROUP_GAP };
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
 
     let mut ask = RibbonAsk::default();
@@ -290,7 +290,7 @@ impl RibbonFit {
 
     /// The toolbar's visibility at this step and the groups moved to the `…` menu.
     pub(crate) fn apply(self, vis: workspace_preset::RibbonVisibility) -> (workspace_preset::RibbonVisibility, Overflow) {
-        let mut shown = workspace_preset::RibbonVisibility { narrow_snap: self.narrow_snap, ..vis };
+        let mut shown = workspace_preset::RibbonVisibility { narrow_snap: self.narrow_snap, tight: self.overflow >= 5, ..vis };
         let mut more = Overflow::default();
         if self.overflow >= 1 {
             (more.playhead, shown.playhead) = (vis.playhead, false);

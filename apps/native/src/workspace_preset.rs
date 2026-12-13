@@ -28,6 +28,8 @@ pub struct RibbonVisibility {
     pub audition: bool,
     /// The snap slider at its short width with its stops closer together (narrow-window fit).
     pub narrow_snap: bool,
+    /// The last narrow-window step: groups sit 4 px apart instead of 8.
+    pub tight: bool,
 }
 
 /// Computes which ribbon wells appear for `preset` and the active editor tab.
@@ -48,6 +50,7 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             object_lines: true,
             playhead: true,
             audition: true,
+            tight: false,
             narrow_snap: false,
         },
         WorkspacePreset::Focus => RibbonVisibility {
@@ -57,6 +60,7 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             object_lines: false,
             playhead: false,
             audition: true,
+            tight: false,
             narrow_snap: false,
         },
     }
