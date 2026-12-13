@@ -396,19 +396,32 @@ fn fresh_open_and_resize_give_the_same_toolbar() {
 /// flips the preference, the toolbar still fits, and a second click flips it back.
 #[test]
 fn compact_toolbar_in_the_menu_flips_the_preference_at_800() {
-    let scratch = Scratch::new("kittest-toolbar-collapse-compact-800");
-    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "800 Drums: Compact toolbar left the row");
+    compact_toolbar_in_the_menu_case(800.0);
+}
+
+/// The same below the 800 px minimum the fit sweeps check the top bar at: at 760 px only the
+/// toolbar row is checked.
+#[test]
+fn compact_toolbar_in_the_menu_flips_the_preference_at_760() {
+    compact_toolbar_in_the_menu_case(760.0);
+}
+
+fn compact_toolbar_in_the_menu_case(width: f32) {
+    let scratch = Scratch::new(&format!("kittest-toolbar-collapse-compact-{width}"));
+    let mut harness = open_at(&scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, Tab::Drums);
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "{width} Drums: Compact toolbar left the row");
     let before = harness.state().app.preferences().compact_toolbar;
     for want in [!before, before] {
         harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
         harness.run_steps(3);
         harness.get_by_label("Compact toolbar").click();
         harness.run_steps(10);
-        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "800 Drums: Compact toolbar in the … menu flips the preference");
+        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "{width} Drums: Compact toolbar in the … menu flips the preference");
         harness.key_press(egui::Key::Escape);
         harness.run_steps(6);
-        assert_fits(800.0, "800 Drums compact toggled from the menu", &toolbar_controls(&harness));
+        let controls = toolbar_controls(&harness);
+        let checked: Vec<_> = if width < 800.0 { controls.into_iter().filter(|(_, r)| r.center().y > HEADER_H).collect() } else { controls };
+        assert_fits(width, &format!("{width} Drums compact toggled from the menu"), &checked);
     }
 }
 
