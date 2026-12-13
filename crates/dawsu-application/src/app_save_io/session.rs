@@ -174,10 +174,8 @@ impl Application {
     }
     pub(crate) fn refresh_recovery_edit(&mut self) {
         if let (Some(copy), Some(document)) = (&mut self.checkpoint, &self.document) {
-            let _p = crate::perf_probe::Span::new("app.recovery.checkpoint");
             copy.refresh(document);
         }
-        let _p = crate::perf_probe::Span::new("app.recovery.shared_base");
         self.record_shared_base_overrides_if_needed();
     }
 

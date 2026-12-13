@@ -42,9 +42,7 @@ impl Drop for Span {
 #[cfg(test)]
 /// Takes the totals so far: (name, total, max, count).
 pub(crate) fn take() -> Vec<(&'static str, Duration, Duration, u32)> {
-    let mut all = TOTALS.with(|t| std::mem::take(&mut *t.borrow_mut()));
-    all.extend(dawsu_application::perf_probe::take());
-    all
+    TOTALS.with(|t| std::mem::take(&mut *t.borrow_mut()))
 }
 
 macro_rules! probe {

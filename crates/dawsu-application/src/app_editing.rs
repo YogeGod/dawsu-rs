@@ -239,10 +239,7 @@ impl Application {
     }
 
     pub fn pointer_in_view(&mut self, phase: PointerPhase, input: PointerInput, volume_lanes: Option<&[usize]>, visible_rows: Option<&[usize]>) {
-        {
-            let _p = crate::perf_probe::Span::new("app.pointer_input");
-            self.pointer_input(phase, input, volume_lanes, visible_rows);
-        }
+        self.pointer_input(phase, input, volume_lanes, visible_rows);
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }

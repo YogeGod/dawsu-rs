@@ -163,7 +163,6 @@ fn perf_hit_edits_showcase() {
         eprintln!("perf_hit_edits: skipped, no map folder at {}", src.display());
         return;
     }
-    dawsu_application::perf_probe::ENABLED.store(true, Ordering::Relaxed);
     let scratch = Scratch::new("perf-hit-edits");
     let map = copy_mapset(&scratch, &src).expect("copy the showcase mapset");
     let mut h = build_timed_harness(&scratch);

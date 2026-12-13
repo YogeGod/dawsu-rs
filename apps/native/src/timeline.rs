@@ -1260,11 +1260,9 @@ pub fn show(
     let (vtok, vlane) = (app.view_state_token().without_transport(), app.active_lane());
     let show_merges = app.preferences().show_set_merges;
     if keys.is_none() && !view.cache.set_merges.as_ref().is_some_and(|(t, s, _)| *t == vtok && *s == show_merges) {
-        crate::perf_probe::probe!("timeline.set_merges");
         view.cache.set_merges = Some((vtok, show_merges, crate::timeline_merges::SetMergeOverlay::build(app)));
     }
     if keys.is_none() && !view.cache.volume_bars.as_ref().is_some_and(|(t, a, _)| *t == vtok && *a == vlane) {
-        crate::perf_probe::probe!("timeline.volume_bars");
         view.cache.volume_bars = Some((vtok, vlane, volume_bars(lanes_data, vlane)));
     }
     let line_mode = !view.mixer && keys.is_none() && app.preferences().volume_lane_line_mode;
@@ -1468,7 +1466,6 @@ pub fn show(
             }
         }
     }
-    crate::perf_probe::probe!(tl_a = "timeline.dnd+bg");
     // Record lane drop geometry and handle Browser SampleDrag, OS audio hover, and lane drag-reorder.
     view.drop_geom = crate::timeline_dnd::LaneDropGeometry {
         timeline: rect,
@@ -1511,8 +1508,6 @@ pub fn show(
     painter.rect_filled(ruler_band, 0.0, p.ruler);
     crate::slider_lanes::show(ui, &painter, app, view, slider_drawer_rect, time_left, &mut actions);
     painter.rect_filled(song_row, 0.0, crate::timeline_ux::blend(p.canvas, p.teal, 0.08));
-    crate::perf_probe::probe_end!(tl_a);
-    crate::perf_probe::probe!(tl_b = "timeline.grid+song");
     // Rows across the timeline: active lane, striped canvas/alternate_row, folder group, border divider.
     if keys.is_none() {
         let rows_painter = painter.with_clip_rect(lanes);
@@ -1775,8 +1770,6 @@ pub fn show(
             painter.line_segment([Pos2::new(x + 0.5, from), Pos2::new(x + 0.5, to)], Stroke::new(1.0, line));
         }
     };
-    crate::perf_probe::probe_end!(tl_b);
-    crate::perf_probe::probe!(tl_c = "timeline.problems");
     // Save problems on this difficulty: subtle 9 px amber column highlight across lanes and red
     // `#e86b72` rings around hits at those times (Tauri `canvas.js`; hidden in Sound-first mode).
     let problem_times: std::collections::HashSet<i64> = if keys.is_none() && !view.sound_first {
@@ -1801,8 +1794,6 @@ pub fn show(
     }
     object_lines(lanes.top(), lanes.bottom());
     crate::bookmark_pins::paint_guides(&painter.with_clip_rect(lanes), lanes, shown_marks, |ms| time_left + view.x_of(ms), p.accent);
-    crate::perf_probe::probe_end!(tl_c);
-    crate::perf_probe::probe!(tl_d = "timeline.rows");
     view.header_rects.clear();
     let mut diamond_batch = crate::timeline_paint::DiamondBatch::with_capacity(256);
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
@@ -2048,8 +2039,6 @@ pub fn show(
         crate::event_color::paint_hit_volume_bar(&lanes_painter, x, mid, top, ROW_H, vol);
     }
 
-    crate::perf_probe::probe_end!(tl_d);
-    crate::perf_probe::probe!(tl_e = "timeline.card+volume");
     // 'Show N default lanes' (Tauri `show-default-skin-lanes`) when the map hides some of osu!'s
     // default lanes, then the lane column's last row: Add lane (Tauri `LaneHeaders`' add-lane row).
     let show_top = rows_top + lanes_data.header.len() as f32 * ROW_H;
@@ -2245,8 +2234,6 @@ pub fn show(
         }
     }
 
-    crate::perf_probe::probe_end!(tl_e);
-    crate::perf_probe::probe!(tl_f = "timeline.overview+rest");
     // Overview: every moment of the song as a dot in its volume band, and the clamped part in view.
     let strip_w = (overview.right() - 8.0 - time_left).max(0.0);
     let columns = OVERVIEW_COLUMNS.min((strip_w / 3.0) as usize).max(1);
