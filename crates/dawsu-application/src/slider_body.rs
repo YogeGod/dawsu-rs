@@ -103,7 +103,7 @@ impl Application {
     /// Looks up the slider body index matching beatmap `object_index`, if that object is a slider.
     pub fn slider_body_for_object(&self, object_index: usize) -> Option<usize> {
         let doc = self.document()?;
-        let line = doc.file.hit_objects().get(object_index)?.line();
+        let line = doc.file.hit_objects_shared().get(object_index)?.line();
         doc.composer.hitsounds().bodies().iter().position(|body| body.object().line() == line)
     }
 
@@ -116,7 +116,7 @@ impl Application {
         let slide = body.slide();
         let whistle_lane = body.whistle_lane();
         let tick = body.tick();
-        let object = doc.file.hit_objects().iter().position(|o| o.line() == body.object().line()).unwrap_or(0);
+        let object = doc.file.hit_objects_shared().iter().position(|o| o.line() == body.object().line()).unwrap_or(0);
         Some(SliderBodyInfo {
             index,
             object,
@@ -323,7 +323,7 @@ impl Application {
         let Some(doc) = self.document() else {
             return SliderDrawerSnapshot::default();
         };
-        let obj_index_by_line: HashMap<LineId, usize> = doc.file.hit_objects().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
+        let obj_index_by_line: HashMap<LineId, usize> = doc.file.hit_objects_shared().iter().enumerate().map(|(i, o)| (o.line(), i)).collect();
         let hits = doc.composer.hitsounds();
         let bodies: Vec<SliderBodyInfo> = hits
             .bodies()

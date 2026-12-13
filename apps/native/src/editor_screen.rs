@@ -8,6 +8,7 @@ impl Native {
     pub(crate) fn show_editor(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, path: &Option<PathBuf>, other_modal: bool) {
         // Edge-pinned compact/full workspace ribbon (Wave 2 W2-Q4).
         let mixer_active = self.mixer.open && self.app.preferences().show_controller;
+        crate::perf_probe::probe!(ribbon_probe = "editor.ribbon");
         let ribbon_ask = crate::ribbon::show(
             ui,
             crate::ribbon::RibbonCtx {
@@ -26,6 +27,8 @@ impl Native {
                 mixer_active,
             },
         );
+        crate::perf_probe::probe_end!(ribbon_probe);
+        crate::perf_probe::probe!(status_probe = "editor.status");
         if ribbon_ask.entered_keysounds {
             self.roll_for = None;
         }
@@ -56,6 +59,8 @@ impl Native {
         if let Some(status::Ask::Audio) = asked {
             self.prefs.show_tab("audio");
         }
+        crate::perf_probe::probe_end!(status_probe);
+        crate::perf_probe::probe!(zones_probe = "editor.zones");
         // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
         let zone_outcome = workspace_zones::show(
             ui,
@@ -77,6 +82,7 @@ impl Native {
             self.browser.row_focused = false;
         }
         self.zones = zone_outcome.rects;
+        crate::perf_probe::probe_end!(zones_probe);
         match zone_outcome.inspector_ask {
             Some(inspector::Ask::Generate) => self.generate.open(&self.app),
             Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
@@ -106,6 +112,7 @@ impl Native {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`), visible across Hitsounds, Drums, and Keysounds.
+            crate::perf_probe::probe!(strip_probe = "editor.strip");
             if let Some(scene) = self.scene.as_ref() {
                 match strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) {
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
@@ -135,6 +142,7 @@ impl Native {
                     None => {}
                 }
             }
+            crate::perf_probe::probe_end!(strip_probe);
             let playhead = self.app.visual_position_ms();
             let prev_follow = self.follow.mode;
             let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());
@@ -165,11 +173,14 @@ impl Native {
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             self.view.zoom_steps += self.app.take_zoom_steps();
+            crate::perf_probe::probe!(timeline_probe = "editor.timeline");
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, &mut self.preview.skin);
+            crate::perf_probe::probe_end!(timeline_probe);
             if (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
                 self.follow.suspend_if_playing(self.app.is_playing());
             }
             self.mixer_rect = self.view.mixer_rect;
+            crate::perf_probe::probe!(diag_probe = "editor.mixer+diagnostics");
             if let Some(mr) = self.mixer_rect {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(mr), |ui| {
                     ui.set_clip_rect(mr);
@@ -185,6 +196,8 @@ impl Native {
             // The problem strip's object ticks and view frame.
             self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
 
+            crate::perf_probe::probe_end!(diag_probe);
+            crate::perf_probe::probe!("editor.actions");
             for action in actions {
                 match action {
                     timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => {

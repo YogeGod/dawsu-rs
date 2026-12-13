@@ -66,6 +66,7 @@ mod mode_tabs;
 mod osu_link_ui;
 mod overview_screen;
 mod palette;
+mod perf_probe;
 mod popovers;
 mod prefs;
 mod preview;
@@ -580,7 +581,10 @@ impl Native {
     pub fn draw_ui(&mut self, ui: &mut egui::Ui) {
         let prev_mode = self.mode_tuple();
         let ctx = ui.ctx().clone();
-        self.app.poll();
+        {
+            perf_probe::probe!("app.poll");
+            self.app.poll();
+        }
         self.prefs.poll_updates(&ctx);
         let linking = self.osu_link_rx.is_some();
         self.poll_osu_link(&ctx);
@@ -597,6 +601,7 @@ impl Native {
         let scene_token = self.app.view_state_token().without_transport();
         let scene_changed = self.token != Some(scene_token) || self.drum_rev != self.drums.revision();
         if scene_changed {
+            perf_probe::probe!("scene.rebuild");
             self.drum_rev = self.drums.revision();
             self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
             self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
@@ -1386,6 +1391,7 @@ impl Native {
             self.show_overview(ui, overview_ask);
         } else {
             let picker_before = self.tool_picker.is_some();
+            perf_probe::probe!("show_editor");
             self.show_editor(ui, &ctx, &path, other_modal);
             picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
         }

@@ -232,12 +232,9 @@ impl Application {
         }
         let doc_path = document.path.clone();
         let key = diff_key(document);
-        let current_snapshot = snapshot_moments(document.composer.hitsounds());
-        let changed = match self.base_layer.track.as_ref() {
-            Some(track) if track.path == doc_path => diff_changed_times(&track.snapshot, &current_snapshot),
-            _ => Vec::new(),
-        };
 
+        // Without an enabled Base there is nothing to record: check that before the full-map
+        // snapshot, which this runs from every poll while no Base is tracked (perf/hit-placement).
         let Ok((mapset_root, path, Some(mut layer))) = self.load_base_for_write() else {
             self.base_layer.track = None;
             return;
@@ -246,6 +243,12 @@ impl Application {
             self.base_layer.track = None;
             return;
         }
+        let Some(document) = self.document.as_ref() else { return };
+        let current_snapshot = snapshot_moments(document.composer.hitsounds());
+        let changed = match self.base_layer.track.as_ref() {
+            Some(track) if track.path == doc_path => diff_changed_times(&track.snapshot, &current_snapshot),
+            _ => Vec::new(),
+        };
         if !changed.is_empty() {
             let dirty = {
                 let Some(doc) = self.document.as_ref() else {
