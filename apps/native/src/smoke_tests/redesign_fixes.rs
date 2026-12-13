@@ -389,3 +389,32 @@ fn transport_buttons_keep_their_rects_when_lit_or_hovered() {
         seen = Some(buttons);
     }
 }
+
+/// The owner's dead snap slider: a toolbar group grip drag whose release was lost (the grip was
+/// not drawn in the release frame) followed the plain mouse hover afterwards, so moving to the
+/// slider flipped groups between icons and labels and the toolbar was laid out again every frame.
+/// With the button up, a grip never drags: the slider picks a divisor and no group changes.
+#[test]
+fn a_lost_grip_release_never_drags_with_the_button_up() {
+    use dawsu_editor::tempo::SnapMode;
+    let scratch = Scratch::new("redesign-lost-grip-release");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
+    h.run_steps(4);
+    let tools = h.get_by_role_and_label(egui::accesskit::Role::Splitter, "Resize Tools").rect();
+    crate::toolbar_groups::lose_drag_release_for_tests(&h.ctx, "tools", 60.0, tools.center().x + 600.0);
+    let slider = h.get_by_label("Snap divisor").rect();
+    // Hover across the toolbar to the slider with no button down.
+    for t in [0.0_f32, 0.5, 1.0] {
+        pointer(&mut h, tools.center() + (slider.left_center() - tools.center()) * t, None);
+    }
+    h.run_steps(2);
+    assert!(!crate::toolbar_groups::is_narrow(&h.ctx, "tools"), "hovering with the button up changes no group");
+    let left = egui::pos2(slider.left() + 8.0, slider.center().y);
+    pointer(&mut h, left, Some(true));
+    pointer(&mut h, left, Some(false));
+    h.run_steps(4);
+    assert_ne!(h.state().scene.as_ref().unwrap().divisor, 4, "the slider picks a divisor after a lost grip release");
+}

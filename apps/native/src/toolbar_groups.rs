@@ -77,6 +77,12 @@ pub(crate) fn set_narrow_for_tests(ctx: &egui::Context, key: &str) {
     with_state(ctx, |s| s.groups.narrow.insert(key.to_string(), 1.0));
 }
 
+/// A grip drag whose release was never seen (its grip was not drawn that frame).
+#[cfg(test)]
+pub(crate) fn lose_drag_release_for_tests(ctx: &egui::Context, key: &str, start: f32, origin: f32) {
+    with_state(ctx, |s| s.drag = Some((key.to_string(), start, origin)));
+}
+
 /// A hash of the narrow groups, for the toolbar's narrow-window fit key.
 pub fn fit_hash(ctx: &egui::Context) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -125,7 +131,13 @@ fn grip(ui: &mut egui::Ui, key: &str, label: &str, group: Rect, gap: f32, compac
         let origin = ui.input(|i| i.pointer.press_origin()).map_or(x, |o| o.x);
         with_state(&ctx, |s| s.drag = Some((key.to_string(), group.width(), origin)));
     }
-    if let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+    // A drag lives only while the button is down. Its release can go unseen when the grip is not
+    // drawn in that frame (the group moved to the `…` menu): the drag then ends here, so it never
+    // follows the plain hover (the owner's dead snap slider, 2026-12-13).
+    if !ui.input(|i| i.pointer.primary_down()) && with_state(&ctx, |s| s.drag.take_if(|(k, _, _)| k == key).is_some()) {
+        save(&ctx);
+    }
+    if let Some(pos) = ui.input(|i| i.pointer.interact_pos()).filter(|_| ui.input(|i| i.pointer.primary_down())) {
         with_state(&ctx, |s| {
             let Some((_, start, origin)) = s.drag.clone().filter(|(k, _, _)| k == key) else { return };
             let target = (start + pos.x - origin).max(1.0);
