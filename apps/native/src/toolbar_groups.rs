@@ -100,6 +100,11 @@ pub fn is_narrow(ctx: &egui::Context, key: &str) -> bool {
 /// icon state; `gap` is the space after the group, where the grip's dotted line sits. `add` draws
 /// the group with the compact state to use.
 pub fn group<R>(ui: &mut egui::Ui, key: &str, label: &str, compact: bool, gap: f32, add: impl FnOnce(&mut egui::Ui, bool) -> R) -> R {
+    // Any group, drawn or not, ends a leftover drag while the button is up (also one whose grip
+    // went to the `…` menu, so its own check never runs).
+    if !ui.input(|i| i.pointer.primary_down()) && with_state(ui.ctx(), |s| s.drag.take().is_some()) {
+        save(ui.ctx());
+    }
     let narrow = is_narrow(ui.ctx(), key);
     let icons = compact || narrow;
     let shown = ui.scope(|ui| add(ui, icons));
