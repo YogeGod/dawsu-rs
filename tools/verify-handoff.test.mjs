@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,6 +9,7 @@ import {
   FEATURE_OFF_CHECKS,
   NODE_TEST_FILES,
   autoSkipsRustChecks,
+  featureOnChecks,
   isRustAffectingPath,
   nodeTestLabel,
   parsePorcelainZ,
@@ -124,7 +126,7 @@ test("tools/verify-handoff.mjs --ui-only --with-everyday skips Clippy, Rust test
   assert.match(res.stdout, /\[SKIP\] Rust tests/);
   assert.match(res.stdout, /\[SKIP\] Editor build \(cargo build -p dawsu-native --locked\)/);
   assert.match(res.stdout, /\[SKIP\] Everyday check \(manual native checklist\)/);
-  for (const check of FEATURE_OFF_CHECKS) {
+  for (const check of [...FEATURE_OFF_CHECKS, ...featureOnChecks()]) {
     assert.ok(res.stdout.includes(`[SKIP] ${check.label}`), `expected SKIP for ${check.label}`);
   }
   for (const file of NODE_TEST_FILES) {
@@ -141,6 +143,32 @@ test("the full gate checks the workspace and the editor without default features
   ]);
   for (const check of FEATURE_OFF_CHECKS) {
     assert.ok(check.label.includes(`cargo ${check.args.join(" ")}`), `label names its command: ${check.label}`);
+  }
+});
+
+// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 item 6): the helper code is linted and
+// tested with its feature on, in the gate and in CI, or it is never checked.
+test("the full gate lints and tests the GUI Test Helper with its feature on", () => {
+  const scope = "-p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper";
+  assert.deepEqual(featureOnChecks().map(check => check.args.join(" ")), [
+    `clippy ${scope} --all-targets --locked -- -D warnings`,
+    `test ${scope} --locked --no-fail-fast`,
+  ]);
+  assert.deepEqual(featureOnChecks({ nextest: true }).map(check => check.args.join(" ")), [
+    `clippy ${scope} --all-targets --locked -- -D warnings`,
+    `nextest run ${scope} --locked --no-fail-fast`,
+  ]);
+  for (const check of [...featureOnChecks(), ...featureOnChecks({ nextest: true })]) {
+    assert.ok(check.label.includes(`cargo ${check.args.join(" ")}`), `label names its command: ${check.label}`);
+  }
+});
+
+test("CI runs the same feature-on GUI Test Helper checks as the gate", () => {
+  const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
+  const runLines = checks.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith("run: "));
+  for (const check of featureOnChecks()) {
+    const want = `run: cargo ${check.args.join(" ")}`;
+    assert.ok(runLines.includes(want), `checks.yml has no step "${want}"`);
   }
 });
 
@@ -233,4 +261,231 @@ test("the default dawsu-native build still bundles the osu! default sounds", () 
   const features = dawsuApplicationFeatures([]);
   assert.ok(features.includes("bundle-osu-defaults"), `dawsu-application features: ${features.join(",")}`);
   assert.ok(features.includes("stem-separation"), `dawsu-application features: ${features.join(",")}`);
+});
+
+// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 item 3): a default build of the editor never
+// links dawsu-test-helper; only `--features test-helper` (test builds) does.
+test("a default dawsu-native build never contains the GUI Test Helper", () => {
+  const plain = cargoTree(["-e", "normal", "--prefix", "none"]);
+  assert.doesNotMatch(plain, /dawsu-test-helper/);
+  const helper = cargoTree(["-e", "normal", "--prefix", "none", "--features", "test-helper"]);
+  assert.match(helper, /dawsu-test-helper/, "positive control: the test-helper feature pulls in the crate");
+  // The bug recorder's GIF writer (S4) is test-build only: `gif` and `color_quant` come in
+  // through dawsu-test-helper's `image` features and never into a default build.
+  for (const krate of ["gif", "color_quant"]) {
+    const line = new RegExp(`^${krate} v`, "m");
+    assert.doesNotMatch(plain, line, `${krate} in a default build`);
+    assert.match(helper, line, `positive control: the test-helper feature pulls in ${krate}`);
+  }
+});
+
+// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.6, S5): tools/make-test-build.ps1 appends to
+// builds.json only after the build and the copy both worked, refuses the inspection feature and
+// a target folder inside <repo>\target. A fake cargo stands in for the real one: it records each
+// call and fails, so no real build runs.
+const hasPwsh = process.platform === "win32" && spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
+
+// With `nativeExe` (bytes), the fake cargo "builds" fine and the release folder already holds that
+// dawsu-native.exe and a dawsu-helper.exe that is not a real program.
+function makeTestBuild(extraArgs, targetDir, { nativeExe } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-make-test-build-"));
+  const cargo = join(dir, "fake-cargo.cmd");
+  writeFileSync(cargo, `@echo %* >> "%~dp0cargo-calls.txt"\r\n@exit /b ${nativeExe ? 0 : 1}\r\n`);
+  const data = join(dir, "data");
+  const out = join(dir, "out");
+  const target = targetDir ?? join(dir, "target");
+  if (nativeExe) {
+    // make-test-build.ps1 builds with `--profile testbuild`, so cargo writes to <target>\testbuild.
+    mkdirSync(join(target, "testbuild"), { recursive: true });
+    writeFileSync(join(target, "testbuild", "dawsu-native.exe"), nativeExe);
+    writeFileSync(join(target, "testbuild", "dawsu-helper.exe"), "not a program\r\n");
+  }
+  const args = ["-NoProfile", "-File", join(repoRoot, "tools", "make-test-build.ps1"), "-Repo", repoRoot, "-RunsDir", join(dir, "runs"),
+    "-DataDir", data, "-OutDir", out, "-TargetDir", target, "-Cargo", cargo, ...extraArgs];
+  const res = spawnSync("pwsh", args, { encoding: "utf8" });
+  const result = {
+    status: res.status,
+    output: `${res.stdout}\n${res.stderr}`,
+    cargoCalled: existsSync(join(dir, "cargo-calls.txt")),
+    cargoCalls: existsSync(join(dir, "cargo-calls.txt")) ? readFileSync(join(dir, "cargo-calls.txt"), "utf8").trim().split(/\r?\n/) : [],
+    buildsJson: existsSync(join(data, "builds.json")),
+    checklistJson: existsSync(join(data, "checklist.json")),
+    copied: existsSync(join(out, "dawsu-native.exe")) || existsSync(join(out, "dawsu-helper.exe")),
+  };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+test("make-test-build.ps1 writes no builds.json entry when the build fails", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
+  const run = makeTestBuild([]);
+  assert.notEqual(run.status, 0, run.output);
+  assert.ok(run.cargoCalled, `positive control: the script reached the build\n${run.output}`);
+  assert.match(run.output, /The app build failed/);
+  assert.equal(run.cargoCalls.length, 1, `the script stops at the first failed build\n${run.cargoCalls.join("\n")}`);
+  assert.ok(!run.buildsJson && !run.checklistJson, "no list and no builds.json after a failed build");
+  assert.ok(!run.copied, "nothing copied after a failed build");
+});
+
+test("make-test-build.ps1 refuses the inspection feature and a target folder inside <repo>\\target", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
+  const inspection = makeTestBuild(["-Features", "inspection"]);
+  assert.notEqual(inspection.status, 0);
+  assert.match(inspection.output, /inspection/);
+  assert.ok(!inspection.cargoCalled, "refused before any build");
+  const inRepo = makeTestBuild([], join(repoRoot, "target", "test-helper"));
+  assert.notEqual(inRepo.status, 0);
+  assert.match(inRepo.output, /must be outside/);
+  assert.ok(!inRepo.cargoCalled, "refused before any build");
+});
+
+// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 items 4-5, S8): a test build of the editor
+// carries a marker. Every release package script and release.yml refuse an exe that holds it, also
+// with -SkipBuild, and make-test-build.ps1 checks the test exe has it. The marker comes from the
+// Rust source, so a typo in one scan cannot pass unseen.
+const MARKER_SOURCE = join(repoRoot, "crates", "dawsu-test-helper", "src", "marker.rs");
+const PACKAGE_REFUSAL = /is a test build \(DAWSU_TEST_HELPER_MARKER found\)/;
+
+function testBuildMarker() {
+  const source = readFileSync(MARKER_SOURCE, "utf8");
+  const found = source.match(/static DAWSU_TEST_HELPER_MARKER: \[u8; (\d+)\] = \*b"([^"]+)";/);
+  assert.ok(found, `no DAWSU_TEST_HELPER_MARKER byte string in ${MARKER_SOURCE}`);
+  assert.equal(Number(found[1]), found[2].length, "array length matches the bytes");
+  return found[2];
+}
+
+// An "exe" with bytes that are not valid UTF-8 around the marker, as in a real binary.
+function fakeExe(withMarker) {
+  const parts = [Buffer.from([0x4d, 0x5a, 0x90, 0x00]), Buffer.alloc(4096, 0xcc), Buffer.from([0xff, 0xfe, 0x00])];
+  if (withMarker) parts.push(Buffer.from(testBuildMarker(), "ascii"));
+  parts.push(Buffer.from([0x00, 0xff]), Buffer.alloc(4096, 0x00));
+  return Buffer.concat(parts);
+}
+
+test("every release scan and the test-build check look for the marker the app carries", () => {
+  const marker = testBuildMarker();
+  // The only name architecture.rs allows in release paths (they must never name the feature).
+  assert.equal(marker, "DAWSU_TEST_HELPER_MARKER");
+  for (const file of ["tools/package-release.ps1", "tools/package-linux.sh", "tools/package-macos.sh", "tools/make-test-build.ps1"]) {
+    assert.ok(readFileSync(join(repoRoot, file), "utf8").includes(marker), `${file} does not look for ${marker}`);
+  }
+  // release.yml: every release build of the editor is scanned before it is packaged.
+  const lines = readFileSync(join(repoRoot, ".github", "workflows", "release.yml"), "utf8").split(/\r?\n/);
+  const builds = lines.flatMap((line, i) => (line.includes("cargo build --release -p dawsu-native") ? [i] : []));
+  assert.equal(builds.length, 3, "one release build per platform");
+  for (const start of builds) {
+    const packageAt = lines.findIndex((line, i) => i > start && /tools\/package-/.test(line));
+    assert.ok(packageAt > start, `no package step after release.yml line ${start + 1}`);
+    const between = lines.slice(start + 1, packageAt).join("\n");
+    assert.ok(between.includes(`grep -aqF ${marker}`), `release.yml line ${start + 1}: no marker scan before packaging`);
+  }
+});
+
+const windowsShells = process.platform === "win32"
+  ? ["pwsh", "powershell"].filter(shell => spawnSync(shell, ["-NoProfile", "-Command", "exit 0"]).status === 0)
+  : [];
+
+// pwsh 7 wraps an error message over several "     | " lines; join them back into one.
+function unwrapErrorView(text) {
+  return text.replace(/\r?\n\s*\|[ \t]*/g, " ").replace(/[ \t]+/g, " ");
+}
+
+// Runs a copy of package-release.ps1 in a scratch repo whose target\release holds `exeBytes`, the
+// way release.yml runs it (-SkipBuild). Nothing is written in the real repo.
+function packageRelease(shell, exeBytes) {
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-package-release-"));
+  for (const rel of ["tools/package-release.ps1", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml"]) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    cpSync(join(repoRoot, rel), join(dir, rel));
+  }
+  mkdirSync(join(dir, "target", "release"), { recursive: true });
+  writeFileSync(join(dir, "target", "release", "dawsu-native.exe"), exeBytes);
+  // No CARGO_TARGET_DIR, so the script reads <scratch repo>\target. No PSModulePath either: one
+  // inherited from pwsh 7 hides Windows PowerShell 5.1's own modules (Get-FileHash).
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !["CARGO_TARGET_DIR", "PSMODULEPATH"].includes(key.toUpperCase()))
+  );
+  const res = spawnSync(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(dir, "tools", "package-release.ps1"), "-SkipBuild", "-SkipInstaller"], {
+    env,
+    encoding: "utf8",
+  });
+  const releaseDir = join(dir, "dist", "release");
+  const result = {
+    status: res.status,
+    output: unwrapErrorView(`${res.stdout}\n${res.stderr}`),
+    staged: existsSync(join(dir, "dist", "stage")),
+    zipped: existsSync(releaseDir) && readdirSync(releaseDir).some(name => name.endsWith("-portable.zip")),
+  };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+for (const shell of windowsShells) {
+  test(`package-release.ps1 -SkipBuild refuses a test-build exe in target\\release (${shell})`, () => {
+    const marked = packageRelease(shell, fakeExe(true));
+    assert.notEqual(marked.status, 0, marked.output);
+    assert.match(marked.output, PACKAGE_REFUSAL);
+    assert.ok(!marked.staged && !marked.zipped, "refused before anything is staged or zipped");
+    const plain = packageRelease(shell, fakeExe(false));
+    assert.equal(plain.status, 0, `positive control: a release exe packages fine\n${plain.output}`);
+    assert.ok(plain.zipped, "positive control: the portable zip is made");
+  });
+}
+if (windowsShells.length === 0) {
+  test("package-release.ps1 -SkipBuild refuses a test-build exe in target\\release", { skip: "needs Windows and PowerShell" }, () => {});
+}
+
+// Git's bash on Windows (the bash in System32 is WSL's).
+function findBash() {
+  if (process.platform !== "win32") return spawnSync("bash", ["-c", "exit 0"]).status === 0 ? "bash" : null;
+  const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"]].filter(Boolean);
+  return roots.map(root => join(root, "Git", "bin", "bash.exe")).find(path => existsSync(path)) ?? null;
+}
+const bash = findBash();
+
+function packageUnix(script, exeBytes) {
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-package-unix-"));
+  const binary = join(dir, "dawsu-native");
+  writeFileSync(binary, exeBytes);
+  const out = join(dir, "out");
+  // Git's bash wants /c/... paths: GNU tar reads "C:/..." as a remote host.
+  const slash = path => path.replace(/^([A-Za-z]):[\\/]/, (_, drive) => `/${drive.toLowerCase()}/`).replaceAll("\\", "/");
+  const res = spawnSync(bash, [slash(join(repoRoot, "tools", script)), "--binary", slash(binary), "--out-dir", slash(out), "--arch", "x64"], {
+    encoding: "utf8",
+  });
+  const result = {
+    status: res.status,
+    output: `${res.stdout}\n${res.stderr}`,
+    outMade: existsSync(out),
+    archived: existsSync(out) && readdirSync(out).some(name => name.endsWith(".tar.gz")),
+  };
+  rmSync(dir, { recursive: true, force: true });
+  return result;
+}
+
+for (const script of ["package-linux.sh", "package-macos.sh"]) {
+  test(`${script} refuses a test-build binary`, { skip: !bash && "needs bash" }, () => {
+    const marked = packageUnix(script, fakeExe(true));
+    assert.notEqual(marked.status, 0, marked.output);
+    assert.match(marked.output, PACKAGE_REFUSAL);
+    assert.ok(!marked.outMade, "refused before the output folder is made");
+    // Positive control: a release binary gets past the scan. The macOS script needs sips and the
+    // Linux one GNU tar after it, so only the Linux script runs to the end off macOS.
+    const plain = packageUnix(script, fakeExe(false));
+    assert.doesNotMatch(plain.output, PACKAGE_REFUSAL);
+    if (script === "package-linux.sh" && process.platform !== "darwin") {
+      assert.equal(plain.status, 0, plain.output);
+      assert.ok(plain.archived, "positive control: the Linux archive is made");
+    }
+  });
+}
+
+test("make-test-build.ps1 stops before the copy when the app has no test-build marker", { skip: !hasPwsh && "needs Windows and pwsh" }, () => {
+  const plain = makeTestBuild([], undefined, { nativeExe: fakeExe(false) });
+  assert.notEqual(plain.status, 0, plain.output);
+  assert.match(plain.output, /has no test-build marker/);
+  assert.equal(plain.cargoCalls.length, 2, `both builds ran first\n${plain.cargoCalls.join("\n")}`);
+  assert.ok(!plain.copied && !plain.buildsJson && !plain.checklistJson, "nothing copied, no list, no builds.json");
+  // Positive control: a marked exe gets past the check and is copied (the fake dawsu-helper.exe then fails).
+  const marked = makeTestBuild([], undefined, { nativeExe: fakeExe(true) });
+  assert.doesNotMatch(marked.output, /has no test-build marker/);
+  assert.ok(marked.copied, `positive control: a marked exe is copied\n${marked.output}`);
 });

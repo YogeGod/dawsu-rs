@@ -272,7 +272,7 @@ impl LaneMenu {
         }
         if let Some((_, colour_keys, name)) = &self.colour {
             let (current, title, hint) = match &self.colour_instrument {
-                Some(own) => (own.clone(), format!("Instrument color · {name}"), "Instrument color (saved with the drum map)"),
+                Some(own) => (own.clone(), format!("Instrument color · {name}"), crate::color_popover::INSTRUMENT_COLOR_HINT),
                 None => (
                     app.document().and_then(|d| d.lane_layout()).and_then(|l| colour_keys.iter().find_map(|k| l.lane_colours.get(k).cloned())),
                     format!("Lane color · {name}"),

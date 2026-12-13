@@ -13,6 +13,13 @@ default = ["bundle-osu-defaults", "stem-separation"]
 bundle-osu-defaults = ["dawsu-application/bundle-osu-defaults"]
 stem-separation = ["dawsu-application/stem-separation"]
 inspection = ["eframe/inspection"]
+# Bug & idea helper for public beta builds (mascot, Report a bug, Share an idea; developer tools
+# behind a setting). Never in `default`.
+beta-helper = ["dep:dawsu-test-helper"]
+# GUI Test Helper for the owner's test builds: the beta helper plus the reset test profile and the
+# `dawsu! TEST` title. Never in `default`, and no release path may name it
+# (crates/dawsu-application/tests/architecture.rs).
+test-helper = ["beta-helper", "dep:dawsu-test-helper"]
 
 [dependencies]
 dawsu-application = { path = "../../crates/dawsu-application", default-features = false }
@@ -20,6 +27,7 @@ dawsu-editor = { path = "../../crates/dawsu-editor" }
 dawsu-foundation = { path = "../../crates/dawsu-foundation" }
 dawsu-hitsounding = { path = "../../crates/dawsu-hitsounding" }
 dawsu-updater = { path = "../../crates/dawsu-updater" }
+dawsu-test-helper = { path = "../../crates/dawsu-test-helper", optional = true }
 eframe = "0.37.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 rfd = "=0.17.2"
@@ -30,3 +38,5 @@ serde_json.workspace = true
 dawsu-test-support = { path = "../../crates/dawsu-test-support" }
 # `wgpu`: `Harness::render` for the env-gated docs screenshot harness (smoke_tests/zz_screenshot_capture.rs).
 egui_kittest = { version = "0.37.0", features = ["wgpu"] }
+# Reads the public beta helper's report zip files back (smoke_tests/test_helper_report.rs).
+zip = { workspace = true }

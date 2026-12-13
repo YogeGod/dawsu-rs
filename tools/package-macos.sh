@@ -98,6 +98,11 @@ if [ ! -f "$BINARY" ]; then
   echo "Built binary not found at $BINARY" >&2
   exit 1
 fi
+# A GUI Test Helper test build carries DAWSU_TEST_HELPER_MARKER. Never package one.
+if LC_ALL=C grep -aqF DAWSU_TEST_HELPER_MARKER "$BINARY"; then
+  echo "Refusing to package $BINARY: it is a test build (DAWSU_TEST_HELPER_MARKER found). Build the release without extra features." >&2
+  exit 1
+fi
 
 ICON_PNG="$REPO_ROOT/apps/native/icons/icon.png"
 if [ ! -f "$ICON_PNG" ]; then

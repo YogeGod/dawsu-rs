@@ -842,10 +842,10 @@ mod tests {
         assert!(shown_hits > 0, "the drum rows carry the map's hits");
     }
 
-    /// A Drums view lane shows its drum row's own color, else its lanes' color, else the standard
-    /// color of the row's instrument kind.
+    /// A Drums view lane shows its drum row's own color, else the standard color of the row's
+    /// instrument kind: the osu! lane color does not show there (owner decision R-DRUM-KIT-COLORS-r3).
     #[test]
-    fn a_drum_lane_shows_its_rows_color_then_its_lanes_color_then_the_standard_color() {
+    fn a_drum_lane_shows_its_rows_color_then_the_standard_color() {
         let (_scratch, mut app) = open("native-drum-colors");
         let mut drums = DrumView::for_editor();
         load_kit(&mut app, &mut drums);
@@ -856,12 +856,15 @@ mod tests {
         assert_eq!(lane.colour, drum.standard_color, "no color set: the kind's standard color");
 
         app.set_lanes_color(&lane.member_colour_keys, Some("#010203")).unwrap();
-        assert_eq!(lane_of(&shown(&app, &drums).0).colour.as_deref(), Some("#010203"), "a lane color set before still shows");
+        assert_eq!(lane_of(&shown(&app, &drums).0).colour, drum.standard_color, "an osu! lane color does not show on the drum lane");
 
         let map = app.document().unwrap().path.clone();
         let row_index = drum.drum_row_index.unwrap();
         drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index, color: Some("#abcdef".into()) }).unwrap();
-        assert_eq!(lane_of(&shown(&app, &drums).0).colour.as_deref(), Some("#abcdef"), "the instrument's own color wins");
+        assert_eq!(lane_of(&shown(&app, &drums).0).colour.as_deref(), Some("#abcdef"), "the instrument's own color shows");
+
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index, color: None }).unwrap();
+        assert_eq!(lane_of(&shown(&app, &drums).0).colour, drum.standard_color, "Reset: the kind's standard color, not the osu! lane color");
     }
 
     #[test]

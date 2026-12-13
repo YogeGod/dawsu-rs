@@ -225,11 +225,7 @@ impl Application {
         let project_root = self.project_root.clone();
         let data_root = self.data_root.clone();
         let imports = self.data_root.join("imports");
-        let legacy_root = self
-            .persist_preferences
-            .then(|| std::env::var_os("LOCALAPPDATA"))
-            .flatten()
-            .map(|base| PathBuf::from(base).join("OsuHitsoundEditor").join("projects"));
+        let legacy_root = self.persist_preferences.then(crate::data_folder::legacy_editor_folder).flatten().map(|base| base.join("projects"));
         let (send, receive) = mpsc::channel();
         self.jobs = Some(receive);
         self.busy = true;
