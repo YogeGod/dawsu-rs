@@ -236,6 +236,14 @@ pub struct EndControls<'a> {
     pub reveal: bool,
 }
 
+/// A hidden − or + shows while it has keyboard focus (Tab reaches it).
+fn show_when_focused(ui: &egui::Ui, resp: &egui::Response, glyph: &str, reveal: bool) {
+    if !reveal && resp.has_focus() {
+        let font = egui::FontId::new(ui.style().text_styles[&egui::TextStyle::Button].size, crate::theme::semi_family());
+        ui.painter().text(resp.rect.center(), egui::Align2::CENTER_CENTER, glyph, font, crate::theme::palette().muted);
+    }
+}
+
 /// Draws the − and + buttons, the fold arrow and the VST tag where
 /// `header_slots` put them, and queues what a click asks for.
 pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Application, c: &EndControls<'_>, actions: &mut Vec<Action>) {
@@ -247,26 +255,23 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     if let (Some(can_delete), Some(x)) = (row.remove, c.slots.minus) {
         let minus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         let tip = format!("Remove {}", row.name);
-        if ui
+        let resp = ui
             .add_enabled_ui(can_delete && !busy, |ui| {
                 ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(ink)).frame(false))
             })
-            .inner
-            .on_hover_text(&tip)
-            .on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane"))
-            .clicked()
-        {
+            .inner;
+        show_when_focused(ui, &resp, "−", c.reveal);
+        if resp.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
             actions.push(if c.bulk { Action::RemoveSelectedLanes } else { Action::RemoveLane(row.source_key.clone()) });
         }
     }
     if let Some(x) = c.slots.plus {
         let plus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
-        if ui
+        let resp = ui
             .add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(ink)).frame(false)))
-            .inner
-            .on_hover_text(format!("Add numbered {} layer", row.name))
-            .clicked()
-        {
+            .inner;
+        show_when_focused(ui, &resp, "+", c.reveal);
+        if resp.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
             actions.push(Action::AddLayer(row.scene_row));
         }
     }
