@@ -228,7 +228,10 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     let speed_tip = if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" };
                     ui.add_enabled_ui(!busy, |ui| {
                         let label = egui::RichText::new(format!("Speed {}%", (speed * 100.0).round())).size(11.0).color(p.secondary);
-                        let (menu, _) = egui::containers::menu::MenuButton::new(label).ui(ui, |ui| {
+                        // Room for the dropdown arrow, painted below (the font has no ▾); not part of the name.
+                        let arrow = egui::Atom::custom(egui::IdSalt::new("speed-arrow"), egui::vec2(8.0, 8.0));
+                        let button = egui::Button::new(label).right_text(arrow);
+                        let (menu, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
                             for s in PLAYBACK_SPEEDS {
                                 if ui.add(egui::Button::selectable(speed == s, format!("{}%", (s * 100.0).round()))).clicked() {
                                     app.set_speed(s);
@@ -236,6 +239,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 }
                             }
                         });
+                        let at = egui::pos2(menu.rect.right() - ui.spacing().button_padding.x - 4.0, menu.rect.center().y);
+                        crate::chrome::chevron(ui.painter(), at, true, p.secondary);
                         menu.on_hover_text(speed_tip);
                     });
                     let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
