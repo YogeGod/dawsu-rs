@@ -58,19 +58,23 @@ pub fn column(bins: &[WaveBin], height: f32) -> Option<Column> {
 }
 
 /// The drum colors of the Song row waveform (R-SONG-WAVE-CUBASE): low band (20-100 Hz) is the
-/// kick, mid band (100-2000 Hz) the snare, high band (2-12 kHz) the hi-hats. Three hues far apart
-/// (warm rose, sky blue, yellow; also apart for red-green color blindness) that read on every
-/// built-in color scheme's canvas.
-pub const KICK: Color32 = Color32::from_rgb(255, 112, 164);
-pub const SNARE: Color32 = Color32::from_rgb(86, 180, 233);
-pub const HATS: Color32 = Color32::from_rgb(240, 228, 66);
+/// kick, mid band (100-2000 Hz) the snare, high band (2-12 kHz) the hi-hats. They are the sample
+/// browser's role colors (`role_color`), so one drum has one color on every screen.
+pub fn drum_colors() -> [Color32; 3] {
+    use dawsu_application::media_facets::Role;
+    let role = crate::browser::wave_paint::role_color;
+    [role(Role::Kick), role(Role::Snare), role(Role::Hat)]
+}
 
 /// The Song row legend: each drum color, its name and its band.
-pub const DRUM_LEGEND: [(&str, &str, Color32); 3] = [("Kick", "low", KICK), ("Snare", "mid", SNARE), ("Hats", "high", HATS)];
+pub fn drum_legend() -> [(&'static str, &'static str, Color32); 3] {
+    let [kick, snare, hats] = drum_colors();
+    [("Kick", "low", kick), ("Snare", "mid", snare), ("Hats", "high", hats)]
+}
 
 /// A column's color from its band energies (each 0-1, track-normalised), quantised to 1/16. The
-/// strongest band wins clearly (each band to the 3rd power), so a kick column is rose, a snare
-/// column blue and a hi-hat column yellow, and a mix sits between them. Stronger columns are more
+/// strongest band wins clearly (each band to the 3rd power), so a column takes the color of its
+/// loudest drum (`drum_colors`), and a mix sits between them. Stronger columns are more
 /// opaque. Silence takes the quiet blue-grey.
 pub fn wave_colour(low: f32, mid: f32, high: f32) -> Color32 {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 16.0).round() / 16.0;
@@ -82,10 +86,11 @@ pub fn wave_colour(low: f32, mid: f32, high: f32) -> Color32 {
     let sum = if wl + wm + wh > 0.0 { wl + wm + wh } else { 1.0 };
     let mix = |k: u8, s: u8, h: u8| ((f32::from(k) * wl + f32::from(s) * wm + f32::from(h) * wh) / sum).round() as u8;
     let a = 0.55 + 0.40 * low.max(mid).max(high).clamp(0.0, 1.0);
+    let [kick, snare, hats] = drum_colors();
     Color32::from_rgba_unmultiplied(
-        mix(KICK.r(), SNARE.r(), HATS.r()),
-        mix(KICK.g(), SNARE.g(), HATS.g()),
-        mix(KICK.b(), SNARE.b(), HATS.b()),
+        mix(kick.r(), snare.r(), hats.r()),
+        mix(kick.g(), snare.g(), hats.g()),
+        mix(kick.b(), snare.b(), hats.b()),
         (a * 255.0).round() as u8,
     )
 }
@@ -361,7 +366,8 @@ mod tests {
         assert!(!c.clipped);
         assert!(column(&[bin(1.0, 0.5, 0.5, 0.0)], 40.0).unwrap().clipped);
         assert!((c.rms_l - 14.4).abs() < 1e-4);
-        assert_eq!(c.colour, Color32::from_rgba_unmultiplied(SNARE.r(), SNARE.g(), SNARE.b(), 242));
+        let snare = drum_colors()[1];
+        assert_eq!(c.colour, Color32::from_rgba_unmultiplied(snare.r(), snare.g(), snare.b(), 242));
         assert_eq!(column(&[], 40.0), None);
         // Silence takes the quiet blue.
         assert_eq!(wave_colour(0.0, 0.0, 0.0), Color32::from_rgba_unmultiplied(110, 160, 195, 71));
@@ -379,14 +385,34 @@ mod tests {
             let [r, g, b, _] = c.to_srgba_unmultiplied();
             (i32::from(r) - i32::from(d.r())).abs() + (i32::from(g) - i32::from(d.g())).abs() + (i32::from(b) - i32::from(d.b())).abs() < 40
         };
-        assert!(near(kick, KICK), "kick {kick:?}");
-        assert!(near(snare, SNARE), "snare {snare:?}");
-        assert!(near(hat, HATS), "hat {hat:?}");
-        // The three legend colors are far apart from each other.
-        for (i, a) in DRUM_LEGEND.iter().enumerate() {
-            for b in &DRUM_LEGEND[i + 1..] {
-                let distance = u32::from(a.2.r().abs_diff(b.2.r())) + u32::from(a.2.g().abs_diff(b.2.g())) + u32::from(a.2.b().abs_diff(b.2.b()));
-                assert!(distance > 200, "{} vs {}: {distance}", a.0, b.0);
+        let [k, s, h] = drum_colors();
+        assert!(near(kick, k), "kick {kick:?}");
+        assert!(near(snare, s), "snare {snare:?}");
+        assert!(near(hat, h), "hat {hat:?}");
+        // The Song row uses the sample browser's drum colors.
+        use dawsu_application::media_facets::Role;
+        let role = crate::browser::wave_paint::role_color;
+        assert_eq!([k, s, h], [role(Role::Kick), role(Role::Snare), role(Role::Hat)]);
+        // The three legend colors are far apart in hue (at least 60 degrees).
+        let hue = |c: Color32| {
+            let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0);
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            let d = max - min;
+            let h = if max == r {
+                ((g - b) / d).rem_euclid(6.0)
+            } else if max == g {
+                (b - r) / d + 2.0
+            } else {
+                (r - g) / d + 4.0
+            };
+            h * 60.0
+        };
+        let legend = drum_legend();
+        for (i, a) in legend.iter().enumerate() {
+            for b in &legend[i + 1..] {
+                let gap = (hue(a.2) - hue(b.2)).abs();
+                let gap = gap.min(360.0 - gap);
+                assert!(gap >= 60.0, "{} vs {}: {gap:.0} degrees", a.0, b.0);
             }
         }
     }
@@ -397,7 +423,7 @@ mod tests {
     fn drum_colors_read_on_every_color_scheme() {
         for (scheme, name, _) in crate::schemes::SCHEMES {
             let canvas = crate::schemes::parse_css_color(&crate::schemes::base_palette(scheme)["canvas"]).expect("canvas color");
-            for (drum, _, colour) in DRUM_LEGEND {
+            for (drum, _, colour) in drum_legend() {
                 let over = |c: u8, bg: u8| (0.75 * f32::from(c) + 0.25 * f32::from(bg)).round() as u8;
                 let shown = Color32::from_rgb(over(colour.r(), canvas.r()), over(colour.g(), canvas.g()), over(colour.b(), canvas.b()));
                 let ratio = crate::schemes::contrast32(shown, canvas);

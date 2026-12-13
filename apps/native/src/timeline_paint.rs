@@ -213,6 +213,7 @@ pub fn paint_song_row_wave(
             clip_red,
             app.wave_gain(),
         );
+        paint_drum_legend(painter, song_row);
     }
 }
 
@@ -252,6 +253,7 @@ pub fn paint_song_wave(
     let pixels = levels.pixels(start_ms - offset_ms, ms_per_px, width.ceil() as usize);
     let (mut xs, mut shown, mut colors) = (Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()));
     let mut caps = Mesh::default();
+    let fallback = crate::wave::drum_colors()[0];
     let mut prev_height = 0.0f32;
     for (column, px) in pixels.iter().enumerate() {
         let Some(px) = *px else { continue };
@@ -263,7 +265,7 @@ pub fn paint_song_wave(
         let height = band.map_or((px.max - px.min) * half, |c| c.peak_l + c.peak_r) * gain;
         let onset = crate::wave::is_onset(prev_height, height);
         prev_height = height;
-        let colour = band.map_or(crate::wave::KICK, |c| c.colour);
+        let colour = band.map_or(fallback, |c| c.colour);
         let x = time_left + column as f32 + 0.5;
         if band.is_some_and(|c| c.clipped) {
             let top = (mid - (px.max * gain).clamp(-1.0, 1.0) * half).max(song_row.top());
@@ -310,40 +312,75 @@ pub fn take_wave_gain_wheel(ui: &egui::Ui, song_row: Rect, gain: f32) -> Option<
     Some(dawsu_application::wave_gain::stepped(gain, notches))
 }
 
-/// Where `wave_gain_control` sits in the Song row (its top right), or none in a row too small.
+/// Where the legend and `wave_gain_control` sit in the Song row (its top right), or none in a
+/// row too small.
 fn wave_gain_strip(song_row: Rect) -> Option<Rect> {
     let (w, h) = (236.0, 18.0);
     (song_row.height() >= 2.0 * h && song_row.width() >= w + 12.0)
         .then(|| Rect::from_min_size(Pos2::new(song_row.right() - w - 6.0, song_row.top() + 4.0), egui::vec2(w, h)))
 }
 
-/// Whether the pointer is on the Song row's legend and zoom control, so the row's own press
-/// (scrub the playhead, click an object) leaves it to the control.
-pub fn over_wave_gain_control(ui: &egui::Ui, song_row: Rect) -> bool {
-    wave_gain_strip(song_row).is_some_and(|strip| ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| strip.contains(p)))
+/// Width of the strip's right end with the `-`, value and `+` buttons.
+const GAIN_BUTTONS_W: f32 = 76.0;
+
+/// The strip's right end with the zoom buttons: the only part that takes clicks.
+fn wave_gain_buttons(song_row: Rect) -> Option<Rect> {
+    wave_gain_strip(song_row).map(|strip| Rect::from_min_max(Pos2::new(strip.right() - GAIN_BUTTONS_W, strip.top()), strip.max))
 }
 
-/// The drum color legend and the vertical zoom control at the Song row's top right: three color
-/// keys (Kick, Snare, Hats), then `-`, the zoom (click: back to 1x) and `+`. Returns the new zoom
-/// when a button asks for one.
+/// Each drum's name, band, color and the rect of its name in the legend.
+fn legend_items(strip: Rect) -> [(&'static str, &'static str, Color32, Rect); 3] {
+    let mut x = strip.left() + 6.0;
+    crate::wave::drum_legend().map(|(name, band, colour)| {
+        let text = Rect::from_min_size(Pos2::new(x + 11.0, strip.top()), egui::vec2(34.0, strip.height()));
+        x = text.right() + 4.0;
+        (name, band, colour, text)
+    })
+}
+
+/// The drum color legend (Kick, Snare, Hats) at the Song row's top right. It is painted with
+/// the waveform, under the hit circles, and takes no clicks.
+fn paint_drum_legend(painter: &Painter, song_row: Rect) {
+    let Some(strip) = wave_gain_strip(song_row) else { return };
+    let p = crate::theme::palette();
+    let legend = Rect::from_min_max(strip.min, Pos2::new(strip.right() - GAIN_BUTTONS_W, strip.bottom()));
+    painter.rect_filled(legend, 4.0, p.canvas.gamma_multiply(0.6));
+    for (name, _, colour, text) in legend_items(strip) {
+        let key = Rect::from_center_size(Pos2::new(text.left() - 7.0, strip.center().y), egui::vec2(8.0, 8.0));
+        painter.rect_filled(key, 2.0, colour);
+        painter.text(text.left_center(), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(11.0), p.text);
+    }
+}
+
+/// Whether the pointer is on the Song row's zoom buttons, so the row's own press (scrub the
+/// playhead, click an object) leaves it to them. The legend beside them takes no clicks.
+pub fn over_wave_gain_control(ui: &egui::Ui, song_row: Rect) -> bool {
+    wave_gain_buttons(song_row).is_some_and(|at| ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| at.contains(p)))
+}
+
+/// The vertical zoom control at the Song row's top right: `-`, the zoom (click: back to 1x) and
+/// `+`; `-` is off at 0.25x and `+` at 8x. The legend names beside it (painted by
+/// `paint_drum_legend`) get their hover text here and take no clicks. Returns the new zoom when a
+/// button asks for one.
 pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
     use dawsu_application::wave_gain::{MAX, MIN, label, stepped};
     let p = crate::theme::palette();
-    let strip = wave_gain_strip(song_row)?;
-    let h = strip.height();
-    ui.painter().rect_filled(strip, 4.0, p.canvas.gamma_multiply(0.85));
-    let mut x = strip.left() + 6.0;
-    for (name, band, colour) in crate::wave::DRUM_LEGEND {
-        let key = Rect::from_center_size(Pos2::new(x + 4.0, strip.center().y), egui::vec2(8.0, 8.0));
-        ui.painter().rect_filled(key, 2.0, colour);
-        let text = Rect::from_min_size(Pos2::new(x + 11.0, strip.top()), egui::vec2(34.0, h));
-        ui.put(text, egui::Label::new(egui::RichText::new(name).size(11.0).color(p.text)).selectable(false))
-            .on_hover_text(format!("{name}: the {band} band is the loudest here"));
-        x = text.right() + 4.0;
+    let (strip, buttons) = (wave_gain_strip(song_row)?, wave_gain_buttons(song_row)?);
+    for (name, band, _, text) in legend_items(strip) {
+        let id = ui.scope_id().with(("song-wave-legend", name));
+        let legend = ui.interact(text, id, egui::Sense::hover());
+        legend.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
+        legend.on_hover_text(format!("{name}: the {band} band is the loudest here"));
     }
+    ui.painter().rect_filled(buttons, 4.0, p.canvas.gamma_multiply(0.85));
+    let h = strip.height();
     let mut next = None;
     let button = |ui: &mut egui::Ui, at: Rect, text: &str, enabled: bool, tip: &str| {
-        ui.put(at, egui::Button::new(egui::RichText::new(text).size(11.0)).small().frame(false)).on_hover_text(tip).clicked() && enabled
+        ui.add_enabled_ui(enabled, |ui| ui.put(at, egui::Button::new(egui::RichText::new(text).size(11.0)).small().frame(false)))
+            .inner
+            .on_hover_text(tip)
+            .on_disabled_hover_text(tip)
+            .clicked()
     };
     let tip = "Waveform height (Ctrl+Alt+wheel over the song)";
     let minus = Rect::from_min_size(Pos2::new(strip.right() - 72.0, strip.top()), egui::vec2(16.0, h));
@@ -365,7 +402,7 @@ pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option
 mod tests {
     use super::*;
     use crate::wave::{WaveMipmap, column};
-    use egui_kittest::kittest::Queryable;
+    use egui_kittest::kittest::{NodeT, Queryable};
 
     #[test]
     fn diamond_batch_packs_four_vertices_and_six_indices_per_hit() {
@@ -583,6 +620,41 @@ mod tests {
         harness.get_by_label("2.0x").click();
         harness.run();
         assert_eq!(*harness.state(), 1.0);
+        // - is off at 0.25x and + at 8x.
+        for (gain, off, on) in [(dawsu_application::wave_gain::MIN, "−", "+"), (dawsu_application::wave_gain::MAX, "+", "−")] {
+            *harness.state_mut() = gain;
+            harness.run();
+            assert!(harness.get_by_label(off).accesskit_node().is_disabled(), "{off} is off at {gain}x");
+            assert!(!harness.get_by_label(on).accesskit_node().is_disabled(), "{on} is on at {gain}x");
+            harness.get_by_label(off).click();
+            harness.run();
+            assert_eq!(*harness.state(), gain, "a click on the off {off} does nothing");
+        }
+    }
+
+    /// Only the zoom buttons block the Song row's own clicks: the legend beside them does not, so
+    /// a hit circle under it still takes its click.
+    #[test]
+    fn only_the_zoom_buttons_take_the_song_rows_clicks() {
+        let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(500.0, 80.0));
+        let strip = wave_gain_strip(row).expect("strip");
+        let buttons = wave_gain_buttons(row).expect("buttons");
+        for (name, _, _, text) in legend_items(strip) {
+            assert!(!buttons.intersects(text), "{name} is outside the buttons");
+        }
+        let probe = |at: Pos2| {
+            let ctx = egui::Context::default();
+            let mut over = false;
+            let input = egui::RawInput { events: vec![egui::Event::PointerMoved(at)], ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                over = over_wave_gain_control(ui, row);
+            })
+            .textures_delta
+            .clear();
+            over
+        };
+        assert!(probe(buttons.center()), "the buttons take the press");
+        assert!(!probe(legend_items(strip)[0].3.center()), "the Kick legend does not");
     }
 
     /// A 2 s mono 16-bit WAV of a loud 1 kHz tone at 22.05 kHz.
