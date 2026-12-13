@@ -125,16 +125,12 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
 
     if open {
         ui.add_space(3.0);
-        egui::Frame::new()
-            .fill(p.canvas)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-            .inner_margin(egui::Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.set_width((bar_w - 16.0).max(80.0));
-                ui.spacing_mut().item_spacing.y = 4.0;
-                body(ui);
-            });
+        // No box inside the panel (declutter, owner 2026-12-13): the section header is the separator.
+        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 4, bottom: 8 }).show(ui, |ui| {
+            ui.set_width((bar_w - 16.0).max(80.0));
+            ui.spacing_mut().item_spacing.y = 4.0;
+            body(ui);
+        });
     }
 
     let section_bottom = ui.cursor().top();

@@ -120,7 +120,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     let mut inspector_ask = None;
     let mut track_ask = None;
 
-    let left_panel = egui::Panel::left("inspector").exact_size(left_w).frame(side(8, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
+    let left_panel = egui::Panel::left("inspector").exact_size(left_w).frame(side(theme::PANEL_PAD, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.right() + 6.0, r.top()), Pos2::new(r.right() + 12.0, r.bottom())), 0.0, grip_colour);
         fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
@@ -183,7 +183,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         );
     });
 
-    let right_panel = egui::Panel::right("right-zone").exact_size(right_w).frame(side(12, 8)).show_collapsible(ui, &mut show_browser, |ui| {
+    let right_panel = egui::Panel::right("right-zone").exact_size(right_w).frame(side(12, theme::PANEL_PAD)).show_collapsible(ui, &mut show_browser, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.left() - 12.0, r.top()), Pos2::new(r.left() - 6.0, r.bottom())), 0.0, grip_colour);
         let (next_tab, fold) = right_zone_tab_bar(ui, active_tab);
