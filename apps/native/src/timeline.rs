@@ -880,10 +880,6 @@ pub enum Action {
     },
 }
 
-/// Minimum row height (logical px) at which lane headers show a two-line sample subtitle
-/// (matches Tauri `editor/lanes.js` `rowHeight >= 40`).
-const CAPTION_MIN_ROW_H: f32 = 40.0;
-
 /// The volume at `y` in the volume panel, on the scale its bars are drawn at (Tauri's pointer
 /// `value`: `(height - y) / (height - 3) * 100`), from 5 to 100.
 pub fn volume_at(y: f32, top: f32, height: f32) -> i32 {
@@ -1889,9 +1885,16 @@ pub fn show(
             painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(4.0, header_rect.height())), 0.0, if active { p.accent } else { strip });
         }
         let number = lanes_data.header[..i].iter().filter(|h| matches!(h, HeaderRow::Lane(_))).count() + 1;
+        // Declutter (owner, 2026-12-13): the number shows on hover or when the lane is active or picked.
         let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
-        painter.rect_filled(num.shrink2(egui::vec2(2., 3.)), crate::theme::RADIUS_SMALL, strip.gamma_multiply(if active { 0.32 } else { 0.12 }));
-        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.), if active { p.text } else { p.secondary });
+        let reveal = hovered || active || row_picked;
+        painter.text(
+            num.center(),
+            Align2::CENTER_CENTER,
+            number.to_string(),
+            crate::theme::semibold(11.),
+            if reveal { p.secondary } else { egui::Color32::TRANSPARENT },
+        );
         let num_resp = ui.interact(num, ui.scope_id().with(("lane-strip", row.scene_row)), Sense::click());
         num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
         let num_resp = num_resp.on_hover_text("Alt-click to choose lane color, Ctrl+Alt+wheel to cycle it\nDouble-click to hear the sample");
@@ -1957,7 +1960,7 @@ pub fn show(
             });
         }
         let collapsed = row.family.as_ref().is_some_and(|family| !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family)));
-        let end = header_layout::EndControls { row, slots, mid, bulk: row_picked && picked_rows.len() > 1, collapsed };
+        let end = header_layout::EndControls { row, slots, mid, bulk: row_picked && picked_rows.len() > 1, collapsed, reveal };
         header_layout::paint_end_controls(ui, &painter, app, &end, &mut actions);
         let name_left = slots.name_left;
         let name_rect = Rect::from_min_max(Pos2::new(name_left, top), Pos2::new(slots.name_right, top + ROW_H));
@@ -1988,31 +1991,13 @@ pub fn show(
             }
         }
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
-        // When row height has room (>= 40 px, matching Tauri) and a distinct sample filename exists,
-        // draw a crisp two-line stack: title above, muted truncated sample subtitle below.
+        // One line (declutter, owner 2026-12-13): the sample file name is in the name's tooltip.
         if app.preferences().lane_names {
-            let name_painter = ui.painter_at(name_rect);
-            let max_w = (name_rect.width() - 6.0).max(8.0);
             let ink = if row.muted { p.muted } else { p.text };
-            if ROW_H >= CAPTION_MIN_ROW_H
-                && let Some(caption) = &row.caption
-            {
-                let mut main_job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(12.5), ink);
-                main_job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
-                let main_g = ui.fonts_mut(|f| f.layout_job(main_job));
-                let mut cap_job = egui::text::LayoutJob::simple_singleline(caption.clone(), FontId::proportional(10.0), p.muted);
-                cap_job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
-                let cap_g = ui.fonts_mut(|f| f.layout_job(cap_job));
-                let total_h = main_g.size().y + 1.0 + cap_g.size().y;
-                let y0 = mid - total_h / 2.0;
-                name_painter.galley(Pos2::new(name_left + 4.0, y0), main_g, ink);
-                name_painter.galley(Pos2::new(name_left + 4.0, y0 + total_h - cap_g.size().y), cap_g, p.muted);
-            } else {
-                let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), ink);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
-                let galley = ui.fonts_mut(|f| f.layout_job(job));
-                name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
-            }
+            let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), ink);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            ui.painter_at(name_rect).galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
         }
         crate::hit_paint::paint_row_hits(
             &mut diamond_batch,

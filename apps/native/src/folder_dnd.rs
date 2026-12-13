@@ -259,14 +259,16 @@ pub fn paint_folder_header(
         actions.push(Action::Solo(keys));
     }
 
-    // Label + count chip.
+    // Label + count chip; the chip shows on hover (declutter, owner 2026-12-13).
     let label_left = rect_left + 92.0;
     let count_text = count.to_string();
     let count_galley = painter.layout_no_wrap(count_text, FontId::proportional(11.0), p.muted);
     let chip_w = (count_galley.size().x + 12.0).max(20.0);
     let chip_rect = Rect::from_center_size(Pos2::new(time_left - 10.0 - chip_w * 0.5, mid), vec2(chip_w, 17.0));
-    painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel.gamma_multiply(0.85));
-    painter.galley(Pos2::new(chip_rect.center().x - count_galley.size().x * 0.5, mid - count_galley.size().y * 0.5), count_galley, p.muted);
+    if ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| head.contains(h)) {
+        painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel.gamma_multiply(0.85));
+        painter.galley(Pos2::new(chip_rect.center().x - count_galley.size().x * 0.5, mid - count_galley.size().y * 0.5), count_galley, p.muted);
+    }
     let name_max_x = (chip_rect.left() - 6.0).max(label_left);
     let name_painter = painter.with_clip_rect(Rect::from_min_max(Pos2::new(label_left, top), Pos2::new(name_max_x, top + row_h)));
     name_painter.text(Pos2::new(label_left, mid), Align2::LEFT_CENTER, folder_name(group), FontId::proportional(13.0), p.text);

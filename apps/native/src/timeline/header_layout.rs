@@ -232,6 +232,8 @@ pub struct EndControls<'a> {
     pub bulk: bool,
     /// Whether a family's layers are folded away.
     pub collapsed: bool,
+    /// The header is hovered, active or picked: − and + show (they stay clickable either way).
+    pub reveal: bool,
 }
 
 /// Draws the − and + buttons, the fold arrow and the VST tag where
@@ -240,12 +242,14 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     let p = crate::theme::palette();
     let (row, mid) = (c.row, c.mid);
     let busy = app.is_busy();
+    // Declutter (owner, 2026-12-13): − and + show on hover or for the active or picked lane.
+    let ink = if c.reveal { p.muted } else { egui::Color32::TRANSPARENT };
     if let (Some(can_delete), Some(x)) = (row.remove, c.slots.minus) {
         let minus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         let tip = format!("Remove {}", row.name);
         if ui
             .add_enabled_ui(can_delete && !busy, |ui| {
-                ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(p.muted)).frame(false))
+                ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(ink)).frame(false))
             })
             .inner
             .on_hover_text(&tip)
@@ -258,9 +262,7 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     if let Some(x) = c.slots.plus {
         let plus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         if ui
-            .add_enabled_ui(!busy, |ui| {
-                ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(p.muted)).frame(false))
-            })
+            .add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(ink)).frame(false)))
             .inner
             .on_hover_text(format!("Add numbered {} layer", row.name))
             .clicked()
