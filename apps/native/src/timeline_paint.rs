@@ -485,6 +485,7 @@ mod tests {
     /// The real wgpu render: the waveform at 1x fills most of the row; at 0.25x it is about a
     /// quarter as tall; at 8x it fills the row and stops at its edge.
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "the Linux CI runner has no wgpu adapter; runs on Windows (WARP) and macOS")]
     fn render_song_waveform_vertical_zoom_scales_the_height() {
         let full = painted_rows(1.0);
         let quarter = painted_rows(0.25);
@@ -524,6 +525,7 @@ mod tests {
     /// The real wgpu render of the Cubase-style song waveform: a flat line through the silence,
     /// the attack where it really starts, and the vertical zoom scales it.
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "the Linux CI runner has no wgpu adapter; runs on Windows (WARP) and macOS")]
     fn render_song_wave_is_flat_before_the_attack_and_zooms() {
         let cols = column_extents(click_after_silence(), 1.0);
         for (x, c) in cols.iter().enumerate().take(195) {
