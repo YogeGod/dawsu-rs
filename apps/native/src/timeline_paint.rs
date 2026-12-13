@@ -96,6 +96,8 @@ impl DiamondBatch {
 }
 
 /// Paints the Song row waveform into a single batched `egui::Mesh` using `WaveMipmap` LOD.
+// Only the timeline.rs call before its WIRE lines uses this; remove it once timeline.rs calls paint_song_wave.
+#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn paint_waveform_lod(
     painter: &Painter,
