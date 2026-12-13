@@ -228,6 +228,8 @@ impl PackPreset {
                     midi_channel: None,
                     snap_divisor: None,
                     muted: false,
+                    kind: dawsu_hitsounding::drums::DrumKind::from_name(&s.role),
+                    color: None,
                 }
             })
             .collect();

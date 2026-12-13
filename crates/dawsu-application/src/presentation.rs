@@ -14,7 +14,7 @@ pub struct GameplayOverlay {
 
 pub fn gameplay_overlay(document: &Document) -> GameplayOverlay {
     let model = document.composer.hitsounds();
-    let objects = document.file.hit_objects();
+    let objects = document.file.hit_objects_shared();
     let index_by_line: HashMap<_, _> = objects.iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
     let mut points = Vec::new();
     let mut spans: Vec<_> = model
@@ -58,7 +58,7 @@ pub fn gameplay_overlay(document: &Document) -> GameplayOverlay {
 /// Each object's combo number, combo index, and combo index with offsets (osu!lazer's
 /// `IHasComboInformation.UpdateComboInformation`), in file order, plus `[Colours]` overrides.
 pub fn combo_info(document: &Document) -> (Vec<(u32, usize, usize)>, Vec<String>) {
-    let objects = document.file.hit_objects();
+    let objects = document.file.hit_objects_shared();
     let map_colours: Vec<String> = document
         .file
         .section_values("Colours")
@@ -136,7 +136,7 @@ pub fn selection_timestamp(app: &Application) -> Option<String> {
     if !start.is_finite() {
         return None;
     }
-    let objects = document.file.hit_objects();
+    let objects = document.file.hit_objects_shared();
     let (combos, _) = combo_info(document);
     let mut picked: Vec<(f64, usize)> =
         objects.iter().enumerate().filter(|(_, object)| lines.contains(&object.line())).map(|(index, object)| (object.time(), index)).collect();
@@ -224,7 +224,7 @@ pub fn map_preview_data(app: &Application, map: &Path) -> Result<MapPreviewResul
     let colour_of = |(_, combo, with_offsets): (u32, usize, usize)| {
         if map_colours.is_empty() { combo % colours.len() } else { with_offsets % colours.len() }
     };
-    let file_index: HashMap<_, _> = document.file.hit_objects().iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
+    let file_index: HashMap<_, _> = document.file.hit_objects_shared().iter().enumerate().map(|(index, object)| (object.line(), index)).collect();
     let round = |value: f32| (f64::from(value) * 100.0).round() / 100.0;
     let objects = field
         .objects

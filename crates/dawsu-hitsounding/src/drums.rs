@@ -10,6 +10,7 @@ pub use crate::drums_cradle::{
     parse_cradle_state_bytes,
 };
 pub use crate::drums_io::{base64_decode, base64_encode, read_dawsudrum, read_drm, write_dawsudrum};
+pub use crate::drums_kind::{DrumKind, carry_row_colors, instrument_key};
 pub use crate::drums_kits::{
     DRUM_FAMILY_SOUNDS, DrumFamily, GGD_HEADER, INSTRUMENT_KIT_PRESETS, default_osu_lanes, drum_family, general_midi_kit, ggd_invasion, ggd_kit,
     ggd_matt_garstka, ggd_p5, instrument_kit_by_name, match_instrument_kit,
@@ -56,6 +57,10 @@ pub struct DrumRow {
     pub snap_divisor: Option<u32>,
     /// Row-level mute state (synced with mapped osu! lanes when assigned).
     pub muted: bool,
+    /// The instrument the row plays; new rows take [`DrumKind::from_name`].
+    pub kind: DrumKind,
+    /// The row's own color (`#rrggbb`); `None` shows the kind's standard color.
+    pub color: Option<String>,
 }
 
 /// Supported per-row snap divisors in Drum Map Setup.
@@ -178,6 +183,9 @@ impl DrumMap {
             }
             for key in [&r.lane, &r.slot].into_iter().flatten() {
                 check_key(key)?;
+            }
+            if r.color.as_deref().is_some_and(|c| crate::colors::normalize_hex_color(c).as_deref() != Some(c)) {
+                return Err(invalid(format!("row \"{}\" has a color that is not #rrggbb", r.name)));
             }
         }
         let mut lanes = HashSet::new();
@@ -428,6 +436,8 @@ pub fn default_drum_maps(new_id: &mut dyn FnMut() -> String) -> DrumMaps {
                 midi_channel: None,
                 snap_divisor: None,
                 muted: false,
+                kind: DrumKind::from_name(n),
+                color: None,
             })
             .collect(),
         audio: Vec::new(),
@@ -650,6 +660,8 @@ pub fn drum_map_from_kit(name: &str, kit: &[Articulation], include_chokes: bool,
             };
             DrumRow {
                 id: new_id(),
+                kind: DrumKind::from_name(&display_name),
+                color: None,
                 choke_group: is_hihat_row(&display_name).then_some(1),
                 name: display_name,
                 lane: None,

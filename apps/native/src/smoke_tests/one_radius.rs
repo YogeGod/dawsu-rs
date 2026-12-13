@@ -134,7 +134,9 @@ fn every_corner_radius_comes_from_the_theme() {
     assert!(files.len() > 100, "the scan reads the app's source ({} files)", files.len());
     let this = Path::new(file!()).file_name().unwrap();
     let mut literal = Vec::new();
-    for file in files.iter().filter(|f| f.file_name() != Some(this)) {
+    // The Test Helper (`beta-helper` feature) is a separate debug window with its own look.
+    let helper = src.join("test_helper");
+    for file in files.iter().filter(|f| f.file_name() != Some(this) && !f.starts_with(&helper)) {
         let text = std::fs::read_to_string(file).unwrap();
         for (line, arg) in literal_radii(&text) {
             literal.push(format!("{}:{line}: {arg}", file.strip_prefix(&src).unwrap().display()));

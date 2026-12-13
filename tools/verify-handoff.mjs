@@ -12,7 +12,10 @@
 //   4b. cargo check --workspace --no-default-features --locked, and
 //       cargo check -p dawsu-native --no-default-features --locked (the editor without osu!'s
 //       CC BY-NC default sounds; the workspace check alone still gets them through ui-workbench)
-//      Steps 2-4b are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
+//   4d. cargo clippy and cargo test (cargo nextest run with --nextest) of dawsu-native and
+//       dawsu-test-helper with --features dawsu-native/test-helper (the GUI Test Helper, test
+//       builds only; the steps above never build it)
+//      Steps 2-4d are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
 //   4c. node --test tools/verify-handoff.test.mjs and node --test tools/mv-oracle/oracle.test.mjs
 //       (skipped with --ui-only only: the first file runs this script with --ui-only)
 //   5. --with-everyday: reports SKIP (headless UI smoke runs via egui_kittest inside cargo test;
@@ -79,6 +82,19 @@ export const FEATURE_OFF_CHECKS = [
   },
 ];
 
+// The GUI Test Helper checks (step 4d). The helper is built only with `--features test-helper`
+// (test builds), so the workspace Clippy and tests above never see its code. Plan
+// 2026-12-11-gui-test-helper, 3.9 item 6. checks.yml runs the `cargo test` form.
+export function featureOnChecks({ nextest = false } = {}) {
+  const scope = ["-p", "dawsu-native", "-p", "dawsu-test-helper", "--features", "dawsu-native/test-helper"];
+  const clippy = ["clippy", ...scope, "--all-targets", "--locked", "--", "-D", "warnings"];
+  const tests = [...(nextest ? ["nextest", "run"] : ["test"]), ...scope, "--locked", "--no-fail-fast"];
+  return [
+    { label: `GUI Test Helper lints (cargo ${clippy.join(" ")})`, args: clippy },
+    { label: `GUI Test Helper tests (cargo ${tests.join(" ")})`, args: tests },
+  ];
+}
+
 // The format check (step 1b). Cheap, so --auto runs it even when it skips the other Rust checks.
 export const FMT_CHECK = {
   label: "Format check (cargo fmt --all -- --check)",
@@ -139,8 +155,8 @@ function printHelp() {
   console.log(`Usage: node tools/verify-handoff.mjs [options]
 
 Options:
-  --auto           Run the format check, but skip Clippy, Rust tests, the editor build and the feature-off checks when no Rust/Cargo files changed
-  --ui-only        Unconditionally skip the format check, Clippy, Rust tests, the editor build, the feature-off checks and the node tests
+  --auto           Run the format check, but skip Clippy, Rust tests, the editor build, the feature-off checks and the GUI Test Helper checks when no Rust/Cargo files changed
+  --ui-only        Unconditionally skip the format check, Clippy, Rust tests, the editor build, the feature-off checks, the GUI Test Helper checks and the node tests
   --with-everyday  Report SKIP reminder for manual native checklist (egui_kittest runs in cargo test)
   --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests
   --help, -h       Show this help and exit`);
@@ -350,9 +366,10 @@ function main() {
     : "Rust tests (cargo test --workspace --locked --no-fail-fast)";
 
   const buildLabel = "Editor build (cargo build -p dawsu-native --locked)";
+  const helperChecks = featureOnChecks({ nextest: opts.nextest });
   if (skipRustChecks) {
     section("Rust Clippy, Workspace Tests & Editor Build");
-    for (const label of [clippyLabel, testLabel, buildLabel, ...FEATURE_OFF_CHECKS.map(check => check.label)]) {
+    for (const label of [clippyLabel, testLabel, buildLabel, ...[...FEATURE_OFF_CHECKS, ...helperChecks].map(check => check.label)]) {
       console.log(`SKIP: ${label} (${skipReason})`);
       results.push({ label, status: "SKIP", seconds: "0.0" });
     }
@@ -371,7 +388,7 @@ function main() {
       : ["test", "--workspace", "--locked", "--no-fail-fast"];
     results.push(runCommand(testLabel, "cargo", testArgs, { env: rustEnv }));
     results.push(runCommand(buildLabel, "cargo", ["build", "-p", "dawsu-native", "--locked"], { env: rustEnv }));
-    for (const check of FEATURE_OFF_CHECKS) {
+    for (const check of [...FEATURE_OFF_CHECKS, ...helperChecks]) {
       results.push(runCommand(check.label, "cargo", check.args, { env: rustEnv }));
     }
   }

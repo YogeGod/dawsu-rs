@@ -17,6 +17,9 @@ pub enum PreviewAction {
     EditSample,
     Select,
     Import,
+    /// "Start at hit": cut the silence before the hit when a sample goes into the map.
+    ToggleTrimToAttack,
+    ToggleFavorite,
 }
 
 pub struct PreviewFooterState<'a> {
@@ -29,6 +32,15 @@ pub struct PreviewFooterState<'a> {
     pub select_tooltip: &'a str,
     pub can_import: bool,
     pub import_tooltip: &'a str,
+    pub trim_to_attack: bool,
+    /// The selection's star: `None` while favorites cannot change (tags file not read yet).
+    pub favorite: Option<bool>,
+    /// Waveform height: 36 docked, taller in the window.
+    pub wave_h: f32,
+    /// The waveform's color (the sample's role).
+    pub wave_color: Color32,
+    /// The pack credit line and how sure the role is, under the name.
+    pub notes: Vec<(String, Color32)>,
 }
 
 /// Formats tabular preview metadata (`0.42s · 48k · 24b`, or `0.51s · 44.1k · OGG` for lossy).
@@ -64,12 +76,11 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
     let p = crate::theme::palette();
     let mut action = None;
 
-    egui::Frame::new()
-        .fill(p.chrome)
-        .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
-        .inner_margin(egui::Margin::same(8))
-        .show(ui, |ui| {
+    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL)).inner_margin(egui::Margin::same(8)).show(
+        ui,
+        // Top to bottom even inside the side panel's bottom-up layout: name, notes, waveform,
+        // switches, actions.
+        |ui| ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             let playing = snapshot.is_some_and(|s| s.playing);
             let loading = snapshot.is_some_and(|s| s.loading);
@@ -110,8 +121,16 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                 }
             });
 
-            // Waveform well (36 px) with 40-bar SampleOutline + moving playhead
-            let (wave_rect, wave_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 36.0), Sense::click());
+            for (note, color) in &footer.notes {
+                let mut job = egui::text::LayoutJob::simple_singleline(note.clone(), FontId::proportional(10.5), *color);
+                job.wrap = egui::text::TextWrapping::truncate_at_width(ui.available_width());
+                let g = ui.fonts_mut(|f| f.layout_job(job));
+                let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), g.size().y), Sense::hover());
+                ui.painter().galley(r.min, g, *color);
+            }
+
+            // Waveform well: the Cubase-style waveform (min/max + RMS per pixel) + moving playhead
+            let (wave_rect, wave_resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), footer.wave_h), Sense::click());
             ui.painter().rect(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
             let inner = wave_rect.shrink2(egui::vec2(6.0, 4.0));
             if let Some(err) = snapshot.and_then(|s| s.error.as_deref()) {
@@ -122,6 +141,18 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
             } else if loading {
                 let g = ui.painter().layout_no_wrap("Loading waveform…".into(), FontId::proportional(10.5), p.muted);
                 ui.painter().galley(egui::pos2(inner.center().x - g.size().x * 0.5, inner.center().y - g.size().y * 0.5), g, p.muted);
+            } else if let Some(wave) = snapshot.and_then(|s| s.wave.as_ref()) {
+                let snap = snapshot.expect("wave comes from the snapshot");
+                crate::browser::wave_paint::paint_wave(ui.painter(), inner, &wave.wave, footer.wave_color, 1.0);
+                crate::browser::wave_paint::paint_attack(ui.painter(), inner, wave.attack, snap.duration_ms as f32);
+                if snap.playing && snap.duration_ms > 0.0 {
+                    let px = inner.left() + inner.width() * (snap.position_ms / snap.duration_ms).clamp(0.0, 1.0) as f32;
+                    ui.painter().line_segment([egui::pos2(px, wave_rect.top() + 3.0), egui::pos2(px, wave_rect.bottom() - 3.0)], Stroke::new(1.5, Color32::WHITE));
+                    ui.ctx().request_repaint();
+                }
+                if wave_resp.on_hover_text("Click the waveform to play it again").clicked() {
+                    action = Some(PreviewAction::PlayOrRestart);
+                }
             } else if let Some(outline) = snapshot.and_then(|s| s.outline.as_ref()) {
                 let peaks: Vec<f64> = outline.peaks.iter().map(|v| f64::from(*v)).collect();
                 let bars = outline_bars(&peaks);
@@ -158,66 +189,7 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     .line_segment([egui::pos2(inner.left(), inner.center().y), egui::pos2(inner.right(), inner.center().y)], Stroke::new(1.0, p.border));
             }
 
-            // Edit, Select and Import, laid out right to left.
-            let right_group = |ui: &mut egui::Ui, action: &mut Option<PreviewAction>| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                let import_fill = if footer.can_import { p.accent } else { p.control };
-                let import_ink = if footer.can_import { p.accent_ink } else { p.disabled };
-                let import_label = if footer.selected_count > 1 { format!("+ Import ({})", footer.selected_count) } else { "+ Import".to_string() };
-                let mut import_btn = ui.add_enabled(
-                    footer.can_import,
-                    egui::Button::new(RichText::new(import_label).size(11.0).color(import_ink))
-                        .fill(import_fill)
-                        .stroke(Stroke::NONE)
-                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-                        .min_size(egui::vec2(58.0, 24.0)),
-                );
-                import_btn = if footer.selected_is_flac {
-                    import_btn.on_hover_text(FLAC_IMPORT_NOTICE)
-                } else {
-                    import_btn.on_hover_text(footer.import_tooltip).on_disabled_hover_text(footer.import_tooltip)
-                };
-                if import_btn.clicked() {
-                    *action = Some(PreviewAction::Import);
-                }
-
-                let select_ink = if footer.can_select { p.text } else { p.disabled };
-                let mut select_btn = ui.add_enabled(
-                    footer.can_select,
-                    egui::Button::new(RichText::new("Select").size(11.0).color(select_ink))
-                        .fill(p.control)
-                        .stroke(Stroke::new(1.0, p.border))
-                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-                        .min_size(egui::vec2(48.0, 24.0)),
-                );
-                select_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, footer.can_select, "Select sample"));
-                select_btn = if footer.selected_is_flac {
-                    select_btn.on_hover_text(FLAC_IMPORT_NOTICE)
-                } else {
-                    select_btn.on_hover_text(footer.select_tooltip).on_disabled_hover_text(footer.select_tooltip)
-                };
-                if select_btn.clicked() {
-                    *action = Some(PreviewAction::Select);
-                }
-
-                let edit_enabled = footer.has_selection;
-                let edit_ink = if edit_enabled { p.text } else { p.disabled };
-                let edit_btn = ui
-                    .add_enabled(
-                        edit_enabled,
-                        egui::Button::new(RichText::new("Edit…").size(11.0).color(edit_ink))
-                            .fill(p.control)
-                            .stroke(Stroke::new(1.0, p.border))
-                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-                            .min_size(egui::vec2(42.0, 24.0)),
-                    )
-                    .on_hover_text("Open selected sample in Sample Editor");
-                if edit_btn.clicked() {
-                    *action = Some(PreviewAction::EditSample);
-                }
-            };
-            let one_row = ui.available_width() >= 270.0;
-            // Footer row: Auto-play + Similar (left) | Select + Import (right)
+            // Footer row: Auto-play, Similar, Start at hit and the star
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let (auto_fill, auto_ink, auto_stroke) = if footer.auto_play {
@@ -248,18 +220,103 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                     action = Some(PreviewAction::ToggleSimilar);
                 }
 
-                if one_row {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| right_group(ui, &mut action));
+                let (t_fill, t_ink, t_stroke) = if footer.trim_to_attack {
+                    (p.selected, p.accent_text_on(p.selected), Stroke::new(1.0, p.accent))
+                } else {
+                    (p.control, p.secondary, Stroke::new(1.0, p.border))
+                };
+                let trim = ui.add(
+                    egui::Button::new(RichText::new("Start at hit").size(11.0).color(t_ink))
+                        .fill(t_fill)
+                        .stroke(t_stroke)
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                        .min_size(egui::vec2(0.0, 24.0)),
+                );
+                trim.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, footer.trim_to_attack, "Start at hit"));
+                if trim
+                    .on_hover_text("Cut the silence before the hit when a sample goes into the map, so it plays exactly on the beat. Turn off for effect sounds that need their lead-in.")
+                    .clicked()
+                {
+                    action = Some(PreviewAction::ToggleTrimToAttack);
                 }
+                if let Some(fav) = footer.favorite.filter(|_| footer.has_selection) {
+                    let star = ui.add(
+                        egui::Button::new(RichText::new(if fav { "★" } else { "☆" }).size(13.0).color(if fav { p.warning } else { p.secondary }))
+                            .fill(p.control)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                            .min_size(egui::vec2(24.0, 24.0)),
+                    );
+                    star.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, fav, "Favorite"));
+                    if star.on_hover_text("Favorite (F)").clicked() {
+                        action = Some(PreviewAction::ToggleFavorite);
+                    }
+                }
+
             });
-            // A narrow Side Panel puts Edit, Select and Import on their own row instead of
-            // letting them run over Auto-play (the row needs about 270 px).
-            if !one_row {
-                ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 24.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    right_group(ui, &mut action)
+            // Second row: Edit, Select and Import on the right (the first row is full in the
+            // side panel).
+            ui.horizontal(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let import_fill = if footer.can_import { p.accent } else { p.control };
+                    let import_ink = if footer.can_import { p.accent_ink } else { p.disabled };
+                    let import_label = if footer.selected_count > 1 { format!("+ Import ({})", footer.selected_count) } else { "+ Import".to_string() };
+                    let mut import_btn = ui.add_enabled(
+                        footer.can_import,
+                        egui::Button::new(RichText::new(import_label).size(11.0).color(import_ink))
+                            .fill(import_fill)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                            .min_size(egui::vec2(58.0, 24.0)),
+                    );
+                    import_btn = if footer.selected_is_flac {
+                        import_btn.on_hover_text(FLAC_IMPORT_NOTICE)
+                    } else {
+                        import_btn.on_hover_text(footer.import_tooltip).on_disabled_hover_text(footer.import_tooltip)
+                    };
+                    if import_btn.clicked() {
+                        action = Some(PreviewAction::Import);
+                    }
+
+                    let select_ink = if footer.can_select { p.text } else { p.disabled };
+                    let mut select_btn = ui.add_enabled(
+                        footer.can_select,
+                        egui::Button::new(RichText::new("Select").size(11.0).color(select_ink))
+                            .fill(p.control)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                            .min_size(egui::vec2(48.0, 24.0)),
+                    );
+                    select_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, footer.can_select, "Select sample"));
+                    select_btn = if footer.selected_is_flac {
+                        select_btn.on_hover_text(FLAC_IMPORT_NOTICE)
+                    } else {
+                        select_btn.on_hover_text(footer.select_tooltip).on_disabled_hover_text(footer.select_tooltip)
+                    };
+                    if select_btn.clicked() {
+                        action = Some(PreviewAction::Select);
+                    }
+
+                    let edit_enabled = footer.has_selection;
+                    let edit_ink = if edit_enabled { p.text } else { p.disabled };
+                    let edit_btn = ui
+                        .add_enabled(
+                            edit_enabled,
+                            egui::Button::new(RichText::new("Edit…").size(11.0).color(edit_ink))
+                                .fill(p.control)
+                                .stroke(Stroke::new(1.0, p.border))
+                                .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                                .min_size(egui::vec2(42.0, 24.0)),
+                        )
+                        .on_hover_text("Open selected sample in Sample Editor");
+                    if edit_btn.clicked() {
+                        action = Some(PreviewAction::EditSample);
+                    }
                 });
-            }
-        });
+            });
+        }).inner,
+    );
 
     action
 }

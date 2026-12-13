@@ -39,10 +39,12 @@ mod overview_listen_sections;
 mod overview_ruler_zoom;
 mod overview_screen;
 mod palette_menus_prefs_modes;
+mod perf_hit_edits;
 mod perf_timeline;
 mod redesign;
 mod redesign_fixes;
 mod ruler_zoom;
+mod sample_browser;
 mod sample_editor_d1;
 mod sample_editor_d2_d3;
 mod shared_base_sound_sets;
@@ -51,6 +53,24 @@ mod snap_objects_mode;
 mod song_object_wer;
 mod start_prefs;
 mod start_songs_height;
+#[cfg(feature = "beta-helper")]
+mod test_helper;
+#[cfg(feature = "beta-helper")]
+mod test_helper_checklist;
+#[cfg(feature = "beta-helper")]
+mod test_helper_ideas;
+#[cfg(feature = "beta-helper")]
+mod test_helper_pick;
+#[cfg(feature = "beta-helper")]
+mod test_helper_record;
+#[cfg(feature = "beta-helper")]
+mod test_helper_report;
+#[cfg(feature = "beta-helper")]
+mod test_helper_send;
+#[cfg(feature = "beta-helper")]
+mod test_helper_settings;
+#[cfg(feature = "beta-helper")]
+mod test_helper_shots;
 mod timeline_inspector_edit;
 mod toolbar_collapse;
 mod track_event_colors;
@@ -722,4 +742,10 @@ fn wave2_dropped_folder_resolves_hitsounds_first_and_tool_picker_switches_tool()
     harness.run_steps(2);
     assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Mute);
     assert!(harness.state().tool_picker.is_none());
+}
+
+/// Waits until "Start at hit" staged every queued browser import on its worker and the map took it.
+pub(crate) fn wait_imports(harness: &mut Harness<'_, Native>) {
+    step_until(harness, Duration::from_secs(10), |n| n.browser.pending_imports.is_empty());
+    harness.run_steps(2);
 }

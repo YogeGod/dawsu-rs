@@ -179,6 +179,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         &[
             Row::Item { id: "inspector", label: "Left Inspector", command: None },
             Row::Item { id: "browser", label: "Side Panel", command: None },
+            Row::Item { id: "sampleBrowser", label: "Sample browser", command: None },
             Row::Item { id: "volumePanel", label: "Volume and Mixer", command: None },
             Row::Item { id: "mapPreview", label: "Map preview", command: None },
             Row::Item { id: "laneNames", label: "Lane names", command: None },

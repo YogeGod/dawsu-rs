@@ -20,7 +20,8 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 35] = [
+pub const WINDOWS: [&str; 36] = [
+    "sampleBrowser",
     "separateDrumsAi",
     "attachDrumStem",
     "clearDrumStem",
@@ -93,7 +94,8 @@ const DOCUMENT_ROWS: [&str; 13] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 31] = [
+const KEYSOUNDS_SAFE: [&str; 32] = [
+    "sampleBrowser",
     "openFolder",
     "save",
     "startScreen",
@@ -397,8 +399,19 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, checks: Checks) -> Option<
         ui.menu_button(egui::RichText::new(title).size(13.0), |ui| {
             crate::theme::menu(ui);
             render_rows(ui, rows, app, checks, &keys, &hints, has_map, &mut ask);
+            #[cfg(feature = "beta-helper")]
+            if title == "Help" && crate::debug_drawer::test_helper::settings::help_menu(ui, app) {
+                ui.close();
+            }
             if title == "View" {
                 ui.separator();
+                // Note colors: fill Hitsounds and Drums notes by volume or by the lane's color.
+                ui.menu_button("Note colors", |ui| {
+                    crate::theme::menu(ui);
+                    if crate::event_color::note_colors_radios(ui, app.data_root()) {
+                        ui.close();
+                    }
+                });
                 // The palette runs editor commands, so it is off on the Overview.
                 let allow_palette = !checks.rules.overview;
                 let resp = ui
@@ -484,6 +497,8 @@ fn render_rows(
                 let mut button = egui::Button::new(label);
                 if id == "mapsetOverview" {
                     button = button.shortcut_text("F2");
+                } else if id == "sampleBrowser" {
+                    button = button.shortcut_text(crate::browser::entry_ui::SHORTCUT_TEXT);
                 }
                 if ux_hints::attach(ui.add_enabled(allow, button), id, allow, hints).clicked() {
                     *ask = Some(Ask::Window(id));
@@ -627,6 +642,37 @@ mod tests {
         for command in named {
             assert!(catalogue.iter().any(|id| id == command), "{command} is not in the catalogue");
         }
+    }
+
+    /// View › Note colors switches the fill between volume and lane colors and saves the choice.
+    #[test]
+    fn kittest_view_note_colors_switches_mode_and_persists() {
+        use crate::event_color::{NoteColors, note_colors, read_note_colors};
+        use crate::smoke_tests::{build_harness, click_submenu_item, copy_synthetic_multi_diff, open_copied_map};
+        let scratch = Scratch::new("kittest-note-colors");
+        let (source, _) = copy_synthetic_multi_diff(&scratch);
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, source);
+        let root = harness.state().app.data_root().to_path_buf();
+        assert_eq!(note_colors(), NoteColors::Volume, "Volume is the default");
+
+        click_submenu_item(&mut harness, "View", "Note colors", "Lane color");
+        assert_eq!(note_colors(), NoteColors::Lane);
+        assert_eq!(read_note_colors(&root), NoteColors::Lane, "the choice is saved");
+        let lane = crate::event_color::resolve_hitsound_fill(note_colors(), false, Some(40), Some("#10b981"), None).0;
+        assert_eq!(lane, egui::Color32::from_rgb(0x10, 0xb9, 0x81), "Lane color mode fills with the lane color");
+        // A frame reads the saved choice back from the app's data folder (the restart path).
+        let other = scratch.path("other-data");
+        std::fs::create_dir_all(&other).unwrap();
+        crate::event_color::set_note_colors(&other, NoteColors::Volume).unwrap();
+        harness.run_steps(2);
+        assert_eq!(note_colors(), NoteColors::Lane, "the app's saved choice is loaded again each session");
+
+        click_submenu_item(&mut harness, "View", "Note colors", "Volume");
+        assert_eq!(note_colors(), NoteColors::Volume);
+        assert_eq!(read_note_colors(&root), NoteColors::Volume);
+        let volume = crate::event_color::resolve_hitsound_fill(note_colors(), false, Some(40), Some("#10b981"), None).0;
+        assert_eq!(volume, crate::theme::volume_colour(40), "Volume mode fills with the volume color");
     }
 
     /// Each toggle row reads back what it sets, both ways (the map-only one needs a map).

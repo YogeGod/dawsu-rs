@@ -6,6 +6,7 @@ use crate::presentation::scene_lane_key;
 use crate::{Application, lane_name};
 use dawsu_hitsounding::{
     Lane,
+    colors::drum_kind_color,
     drums::{BUILTIN_DRUM_MAPS, DrumMap, DrumViewRow, INSTRUMENT_KIT_PRESETS, drum_rows, lane_for_key, lane_key},
 };
 use serde::Serialize;
@@ -42,6 +43,11 @@ pub struct DrumSetupRow {
     pub sample_label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub snap_divisor: Option<u32>,
+    /// The row's own color (`#rrggbb`); `None` shows its lanes' color or `standard_color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The standard color of the row's instrument kind.
+    pub standard_color: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -69,6 +75,12 @@ pub struct DrumRowSnapshot {
     pub row: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub rows: Vec<usize>,
+    /// The drum row's own color; `None` shows its lanes' color, else `standard_color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// The standard color of the drum row's instrument kind; `None` on a lane with no drum row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub standard_color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -197,6 +209,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                     name: row.name.clone(),
                     sample_label,
                     snap_divisor: row.snap_divisor,
+                    color: row.color.clone(),
+                    standard_color: drum_kind_color(row.kind).to_owned(),
                 }
             })
             .collect();
@@ -306,6 +320,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                     name: row.name.clone(),
                     sample_label,
                     snap_divisor: row.snap_divisor,
+                    color: row.color.clone(),
+                    standard_color: drum_kind_color(row.kind).to_owned(),
                 }
             }
             DrumViewRow::Instrument { row, .. } | DrumViewRow::Unassigned(row) => DrumSetupRow {
@@ -322,6 +338,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                 name: row.name.clone(),
                 sample_label: None,
                 snap_divisor: row.snap_divisor,
+                color: row.color.clone(),
+                standard_color: drum_kind_color(row.kind).to_owned(),
             },
             DrumViewRow::Other(_) => {
                 unreachable!("first preset.rows.len() entries are preset rows")
@@ -357,6 +375,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                     name: Some(names[&primary].join(" / ")),
                     row: Some(primary),
                     rows: members,
+                    color: drum_row.color.clone(),
+                    standard_color: Some(drum_kind_color(drum_row.kind).to_owned()),
                 });
             }
             DrumViewRow::Unassigned(row) => {
@@ -367,6 +387,8 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                         name: Some(row.name.clone()),
                         row: None,
                         rows: Vec::new(),
+                        color: row.color.clone(),
+                        standard_color: Some(drum_kind_color(row.kind).to_owned()),
                     });
                 }
             }
@@ -386,7 +408,15 @@ pub(crate) fn build_decorated_view(ctx: ViewBuildContext<'_>, app: &Application,
                 for &m in &members {
                     shown_rows.insert(m);
                 }
-                shown.push(DrumRowSnapshot { drum_row_index: None, midi_note: None, name: None, row: Some(primary), rows: members });
+                shown.push(DrumRowSnapshot {
+                    drum_row_index: None,
+                    midi_note: None,
+                    name: None,
+                    row: Some(primary),
+                    rows: members,
+                    color: None,
+                    standard_color: None,
+                });
             }
         }
     }

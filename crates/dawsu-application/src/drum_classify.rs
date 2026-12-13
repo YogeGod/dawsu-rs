@@ -97,6 +97,8 @@ pub(crate) fn auto_detect_drum_map_with_counts(
             if role != DrumRole::Perc {
                 rows.push(DrumRow {
                     id: row_guid(row_num),
+                    kind: dawsu_hitsounding::drums::DrumKind::from_name(role.label()),
+                    color: None,
                     name: role.label().into(),
                     lane: None,
                     slot: None,
@@ -116,6 +118,8 @@ pub(crate) fn auto_detect_drum_map_with_counts(
             let name = if i == 0 { role.label().to_owned() } else { format!("{} {}", role.label(), i + 1) };
             rows.push(DrumRow {
                 id: row_guid(row_num),
+                kind: dawsu_hitsounding::drums::DrumKind::from_name(&name),
+                color: None,
                 name,
                 lane: Some(lane_key(lane)),
                 slot: None,

@@ -3,6 +3,7 @@
 
 use crate::lanes::HeaderRow;
 use crate::timeline::Lanes;
+use dawsu_application::{drum_view::DrumView, view::SceneSnapshot};
 
 /// One row of the lane menu, in Tauri's order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -154,8 +155,13 @@ pub struct LaneMenu {
     pub open: Option<(Target, eframe::egui::Pos2)>,
     pub rename: Option<(Target, String, String, String)>,
     pub colour: Option<(std::path::PathBuf, Vec<String>, String)>,
+    /// Set with `colour` on a Drums view lane of a drum row: the dialog sets the instrument's
+    /// color, and this is its own color now (`None`: its standard color).
+    pub colour_instrument: Option<Option<String>>,
     pub delete: Option<(Target, String, usize)>,
     rename_focused: bool,
+    /// The Lane colour… dialog's pick (color keys, color), for [`LaneMenu::apply_colour`].
+    colour_pick: Option<(Vec<String>, Option<String>)>,
 }
 
 impl LaneMenu {
@@ -196,6 +202,14 @@ impl LaneMenu {
             self.open = None;
         }
         picked
+    }
+
+    /// Applies the Lane colour… dialog's pick: on a Drums view lane of a drum row the
+    /// instrument's color, else the lanes' color ([`crate::color_popover::set_lanes_color`]).
+    pub fn apply_colour(&mut self, app: &mut dawsu_application::Application, drums: &mut DrumView, scene: Option<&SceneSnapshot>) {
+        if let Some((keys, colour)) = self.colour_pick.take() {
+            crate::color_popover::set_lanes_color(app, drums, scene, &keys, colour.as_deref());
+        }
     }
 
     /// The Rename…, Lane colour… and Delete lane… dialogs. Returns a rename to apply (target, new
@@ -258,24 +272,23 @@ impl LaneMenu {
             }
         }
         if let Some((_, colour_keys, name)) = &self.colour {
-            let current = app.document().and_then(|d| d.lane_layout()).and_then(|l| colour_keys.iter().find_map(|k| l.lane_colours.get(k).cloned()));
-            let (keys, name) = (colour_keys.clone(), name.clone());
-            let title = format!("Lane color · {name}");
+            let (current, title, hint) = match &self.colour_instrument {
+                Some(own) => (own.clone(), format!("Instrument color · {name}"), crate::color_popover::INSTRUMENT_COLOR_HINT),
+                None => (
+                    app.document().and_then(|d| d.lane_layout()).and_then(|l| colour_keys.iter().find_map(|k| l.lane_colours.get(k).cloned())),
+                    format!("Lane color · {name}"),
+                    "Propagates to non-overridden notes",
+                ),
+            };
+            let keys = colour_keys.clone();
             let popup_open = egui::Popup::is_any_open(ctx);
-            let (mut done, mut open) = (false, true);
+            let (mut done, mut open, mut colour_pick) = (false, true, None);
             let mut spec = crate::chrome::ModalSpec::new("lane-colour", &title, 340.0);
             spec.close_on_escape = !popup_open;
             crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
                 m.body(|ui| {
-                    if let Some(picked) = crate::color_popover::inline_swatch_grid(
-                        ui,
-                        ("lane-menu-swatches", keys.first()),
-                        current.as_deref(),
-                        Some("Propagates to non-overridden notes"),
-                    ) {
-                        if let Err(err) = app.set_lanes_color(&keys, picked.as_deref()) {
-                            app.set_error(Some(err));
-                        }
+                    if let Some(picked) = crate::color_popover::inline_swatch_grid(ui, ("lane-menu-swatches", keys.first()), current.as_deref(), Some(hint)) {
+                        colour_pick = Some((keys.clone(), picked));
                         done = true;
                     }
                 });
@@ -292,7 +305,9 @@ impl LaneMenu {
             }
             if done || !open {
                 self.colour = None;
+                self.colour_instrument = None;
             }
+            self.colour_pick = colour_pick;
         }
         if let Some((target, name, hits)) = &self.delete {
             let (mut yes, mut cancel, mut open) = (false, false, true);

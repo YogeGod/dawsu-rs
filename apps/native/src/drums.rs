@@ -842,6 +842,31 @@ mod tests {
         assert!(shown_hits > 0, "the drum rows carry the map's hits");
     }
 
+    /// A Drums view lane shows its drum row's own color, else the standard color of the row's
+    /// instrument kind: the osu! lane color does not show there (owner decision R-DRUM-KIT-COLORS-r3).
+    #[test]
+    fn a_drum_lane_shows_its_rows_color_then_the_standard_color() {
+        let (_scratch, mut app) = open("native-drum-colors");
+        let mut drums = DrumView::for_editor();
+        load_kit(&mut app, &mut drums);
+        let (lanes, rows) = shown(&app, &drums);
+        let drum = rows.unwrap().into_iter().find(|r| r.row.is_some() && r.drum_row_index.is_some()).expect("a drum row with a lane");
+        let lane_of = |lanes: &Lanes| lanes.rows.iter().find(|l| Some(&l.name) == drum.name.as_ref()).cloned().expect("the drum row's lane");
+        let lane = lane_of(&lanes);
+        assert_eq!(lane.colour, drum.standard_color, "no color set: the kind's standard color");
+
+        app.set_lanes_color(&lane.member_colour_keys, Some("#010203")).unwrap();
+        assert_eq!(lane_of(&shown(&app, &drums).0).colour, drum.standard_color, "an osu! lane color does not show on the drum lane");
+
+        let map = app.document().unwrap().path.clone();
+        let row_index = drum.drum_row_index.unwrap();
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index, color: Some("#abcdef".into()) }).unwrap();
+        assert_eq!(lane_of(&shown(&app, &drums).0).colour.as_deref(), Some("#abcdef"), "the instrument's own color shows");
+
+        drums.apply_action_and_sync(&mut app, &map, DrumMapAction::SetRowColor { row_index, color: None }).unwrap();
+        assert_eq!(lane_of(&shown(&app, &drums).0).colour, drum.standard_color, "Reset: the kind's standard color, not the osu! lane color");
+    }
+
     #[test]
     fn drum_rows_expose_can_replace_for_non_slider_lanes_only() {
         let (_scratch, mut app) = open("native-drum-can-replace");
@@ -862,6 +887,8 @@ mod tests {
             name: Some("Kick".into()),
             row: Some(primary),
             rows: vec![primary, slider_idx],
+            color: None,
+            standard_color: None,
         }];
         let mixed_lanes = drum_lanes_of(&scene, &mixed);
         assert!(!mixed_lanes.rows[0].can_replace, "merged drum row with a slider-body lane must not be replaceable");

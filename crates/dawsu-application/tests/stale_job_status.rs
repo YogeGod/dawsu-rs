@@ -68,6 +68,8 @@ fn seed_preset(data_root: &Path) -> String {
         midi_channel: None,
         snap_divisor: None,
         muted: false,
+        kind: dawsu_hitsounding::drums::DrumKind::Kick,
+        color: None,
     };
     let audio = DrumAudio { lane: slot.clone(), slot, bytes: wav() };
     let preset = DrumMap { id: id.into(), name: "Stale kit".into(), rows: vec![row], audio: vec![audio] };

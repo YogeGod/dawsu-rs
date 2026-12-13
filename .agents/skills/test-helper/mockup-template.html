@@ -1,0 +1,129 @@
+<!doctype html>
+<!--
+  dawsu! mockup template (GUI Test Helper, plan 3.7). Copy it to <idea folder>\mockup.html,
+  fill the three {{...}} places, and draw the idea inside <main id="mockup"> with the dw- classes.
+  Rules: no network URL of any kind (no http, https or // links, no web fonts, no CDN);
+  pictures only as data: URIs or files in the same idea folder; colours only through the
+  --dawsu-* variables of dawsu-tokens.css (written beside this file by `dawsu-helper tokens-css`).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' file:; font-src data:; img-src data: file:; script-src 'unsafe-inline'">
+<title>{{TITLE}}</title>
+<link rel="stylesheet" href="dawsu-tokens.css">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--dawsu-canvas);
+    color: var(--dawsu-text);
+    font-family: var(--dawsu-font-ui);
+    font-size: var(--dawsu-text-body);
+    line-height: 1.35;
+  }
+  .dw-stage { position: relative; width: 100vw; min-height: 100vh; overflow: hidden; }
+  .dw-row { display: flex; align-items: center; gap: var(--dawsu-item-spacing-y) var(--dawsu-item-spacing-x); }
+  .dw-col { display: flex; flex-direction: column; gap: var(--dawsu-item-spacing-y); }
+  .dw-grow { flex: 1; }
+
+  /* Surfaces */
+  .dw-panel { background: var(--dawsu-panel); border: 1px solid var(--dawsu-border); padding: 8px; }
+  .dw-chrome { background: var(--dawsu-chrome); border-bottom: 1px solid var(--dawsu-border); }
+  .dw-window {
+    background: var(--dawsu-window-fill); border: 1px solid var(--dawsu-window-stroke);
+    border-radius: var(--dawsu-radius-window); padding: 8px;
+  }
+  .dw-backdrop { position: absolute; inset: 0; background: var(--dawsu-modal-backdrop); display: grid; place-items: center; }
+  .dw-modal {
+    background: var(--dawsu-panel); border: 1px solid var(--dawsu-border);
+    border-radius: var(--dawsu-radius-modal); min-width: 360px; overflow: hidden;
+  }
+  .dw-modal-header {
+    height: var(--dawsu-modal-header-height); padding: 0 16px; display: flex; align-items: center;
+    font-weight: 600; font-size: 16px; border-bottom: 1px solid var(--dawsu-border);
+  }
+  .dw-modal-body { padding: 14px 16px; }
+  .dw-modal-footer { padding: 10px 18px; border-top: 1px solid var(--dawsu-border); display: flex; justify-content: flex-end; gap: 8px; }
+
+  /* Text */
+  .dw-heading { font-size: var(--dawsu-text-heading); font-weight: 600; }
+  .dw-title { font-weight: 600; }
+  .dw-medium { font-weight: 500; }
+  .dw-label { color: var(--dawsu-secondary); }
+  .dw-muted { color: var(--dawsu-muted); }
+  .dw-disabled { color: var(--dawsu-disabled); }
+  .dw-small { font-size: var(--dawsu-text-small); }
+  .dw-mono { font-family: var(--dawsu-font-mono); font-size: var(--dawsu-text-monospace); }
+  .dw-accent-text { color: var(--dawsu-accent); }
+  .dw-error { color: var(--dawsu-error); }
+  .dw-warning { color: var(--dawsu-warning); }
+
+  /* Widgets: the egui states inactive, hovered (.is-hovered), active (.is-active), open (.is-open) */
+  .dw-button {
+    font: inherit; color: var(--dawsu-widget-inactive-fg);
+    background: var(--dawsu-widget-inactive-bg);
+    border: var(--dawsu-widget-inactive-stroke-width) solid var(--dawsu-widget-inactive-stroke);
+    border-radius: var(--dawsu-widget-inactive-radius);
+    padding: var(--dawsu-button-padding-y) var(--dawsu-button-padding-x);
+  }
+  .dw-button:hover, .dw-button.is-hovered {
+    background: var(--dawsu-widget-hovered-bg); border-color: var(--dawsu-widget-hovered-stroke);
+  }
+  .dw-button.is-active { background: var(--dawsu-widget-active-bg); }
+  .dw-button.is-open { background: var(--dawsu-widget-open-bg); }
+  .dw-button.is-accent { background: var(--dawsu-accent); color: var(--dawsu-accent-ink); border-color: var(--dawsu-accent); }
+  .dw-button[disabled] { color: var(--dawsu-disabled); }
+  .dw-input {
+    font: inherit; color: var(--dawsu-text); background: var(--dawsu-extreme-bg);
+    border: 1px solid var(--dawsu-border); border-radius: var(--dawsu-radius);
+    padding: var(--dawsu-button-padding-y) var(--dawsu-button-padding-x);
+  }
+  .dw-input:focus, .dw-input.is-focused { outline: 2px solid var(--dawsu-focus); outline-offset: 0; }
+  .dw-tab { padding: 4px 10px; border-radius: var(--dawsu-radius); color: var(--dawsu-secondary); }
+  .dw-tab.is-selected { background: var(--dawsu-selected); color: var(--dawsu-text); }
+  .dw-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 10px; background: var(--dawsu-control); }
+  .dw-divider { height: 1px; background: var(--dawsu-border); }
+  .dw-row-alt { background: var(--dawsu-alternate-row); }
+  .dw-row-active { background: var(--dawsu-active-row); }
+
+  /* Timeline pieces */
+  .dw-timeline { background: var(--dawsu-grid-bg); position: relative; }
+  .dw-ruler { background: var(--dawsu-ruler); height: 24px; }
+  .dw-playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--dawsu-playhead); }
+  .dw-hit-normal { color: var(--dawsu-kick); }
+  .dw-hit-whistle { color: var(--dawsu-hat); }
+  .dw-hit-finish { color: var(--dawsu-percussion); }
+  .dw-hit-clap { color: var(--dawsu-clap); }
+
+  /* The idea note under the mockup */
+  .dw-idea {
+    position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 12px;
+    background: var(--dawsu-chrome); border-top: 1px solid var(--dawsu-border);
+    color: var(--dawsu-muted); font-size: var(--dawsu-text-small);
+  }
+</style>
+</head>
+<body>
+<div class="dw-stage">
+<main id="mockup">
+{{MOCKUP}}
+</main>
+<div class="dw-idea">Mockup, not the real app. Idea {{IDEA_ID}}</div>
+</div>
+<script>
+  // Font probe: render-mockup.ps1 reads data-fonts from the page (ok = Inter and Roboto Mono
+  // loaded from the data: URIs in dawsu-tokens.css).
+  (async () => {
+    const root = document.documentElement;
+    try {
+      const ui = await document.fonts.load('600 13px "Inter"');
+      const mono = await document.fonts.load('12px "Roboto Mono"');
+      root.dataset.fonts = ui.length > 0 && mono.length > 0 ? 'ok' : 'missing';
+    } catch (e) {
+      root.dataset.fonts = 'error';
+    }
+  })();
+</script>
+</body>
+</html>

@@ -69,6 +69,7 @@ mod osu_link_ui;
 mod overview_screen;
 mod palette;
 mod panel_sizes;
+mod perf_probe;
 mod popovers;
 mod prefs;
 mod preview;
@@ -130,6 +131,9 @@ use std::path::PathBuf;
 pub(crate) use osu_link_ui::resolve_dropped_path;
 
 pub fn run_app() -> eframe::Result {
+    // Test builds: own data folder, emptied once per new build. Before anything reads it.
+    #[cfg(feature = "test-helper")]
+    debug_drawer::test_helper::profile::start();
     crash::install();
     let mut app = Application::new();
     if let Some(map) = std::env::args_os().nth(1) {
@@ -540,6 +544,7 @@ impl Native {
                 Ok(())
             }
             Item::Colour => {
+                self.lane_menu.colour_instrument = self.drums.instrument_color_of_colour_keys(&self.app, self.scene.as_ref(), &lane.member_colour_keys);
                 self.lane_menu.colour = Some((map, lane.member_colour_keys.clone(), lane.name.clone()));
                 Ok(())
             }
@@ -581,7 +586,10 @@ impl Native {
     pub fn draw_ui(&mut self, ui: &mut egui::Ui) {
         let prev_mode = self.mode_tuple();
         let ctx = ui.ctx().clone();
-        self.app.poll();
+        {
+            perf_probe::probe!("app.poll");
+            self.app.poll();
+        }
         self.prefs.poll_updates(&ctx);
         let linking = self.osu_link_rx.is_some();
         self.poll_osu_link(&ctx);
@@ -598,6 +606,7 @@ impl Native {
         let scene_token = self.app.view_state_token().without_transport();
         let scene_changed = self.token != Some(scene_token) || self.drum_rev != self.drums.revision();
         if scene_changed {
+            perf_probe::probe!("scene.rebuild");
             self.drum_rev = self.drums.revision();
             self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
             self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
@@ -1227,6 +1236,7 @@ impl Native {
                 Some(menus::Ask::Window("separateDrumsAi")) => self.stem_window.show(),
                 // View › Map preview: on or off for this window only, as Tauri keeps it.
                 Some(menus::Ask::Window("mapPreview")) => self.map_preview = !self.map_preview,
+                Some(menus::Ask::Window("sampleBrowser")) => self.browser.window_open = !self.browser.window_open,
                 Some(menus::Ask::Window("preferences")) => self.prefs.show(),
                 Some(menus::Ask::Window("folders")) => self.prefs.show_tab("folders"),
                 Some(menus::Ask::Window("viewSettings")) => self.prefs.show_tab("view"),
@@ -1390,6 +1400,7 @@ impl Native {
             self.show_overview(ui, overview_ask);
         } else {
             let picker_before = self.tool_picker.is_some();
+            perf_probe::probe!("show_editor");
             self.show_editor(ui, &ctx, &path, other_modal);
             picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
         }
@@ -1410,6 +1421,7 @@ impl Native {
             self.lane_item(item, row);
         }
         let (renamed, deleted) = self.lane_menu.dialogs(&ctx, &mut self.app);
+        self.lane_menu.apply_colour(&mut self.app, &mut self.drums, self.scene.as_ref());
         if let Some((_, colour_key, name)) = renamed.filter(|(t, ..)| path.as_ref() == Some(&t.map)) {
             self.edit_layout(|layout| match name {
                 Some(name) => _ = layout.lane_names.insert(colour_key, name),
@@ -1479,6 +1491,7 @@ impl Native {
                 self.preview_window = false;
             }
         }
+        browser::window::show_viewport(&ctx, &mut self.app, self.scene.as_ref(), &mut self.browser);
         if !self.shared_base.modal()
             && let Some(result) = self.app.take_shared_base_apply_all_result()
         {
@@ -1546,6 +1559,7 @@ impl Native {
             &ctx,
             &mut self.color_popover,
             &mut self.app,
+            (&mut self.drums, self.scene.as_ref()),
             &mut self.roll,
             showing_start || other_modal || self.palette.is_open(),
             self.keys_mode,

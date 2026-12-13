@@ -18,6 +18,7 @@ members = [
     "crates/dawsu-sample-editor",
     "crates/dawsu-export",
     "crates/dawsu-updater",
+    "crates/dawsu-test-helper",
     "crates/dawsu-application",
     "apps/native",
     "apps/ui-workbench",
@@ -56,3 +57,12 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
+
+# Owner test builds (tools/make-test-build.ps1): release speed at run time, but no LTO and
+# parallel, incremental codegen, so a rebuild after a small change takes minutes, not an hour.
+# Release packages keep [profile.release].
+[profile.testbuild]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true

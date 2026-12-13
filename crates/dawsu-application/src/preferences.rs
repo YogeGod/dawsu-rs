@@ -125,6 +125,14 @@ pub struct Preferences {
     /// Auto-play samples when clicking or arrow-navigating rows in the Media tab (default true).
     #[serde(default = "default_true")]
     pub media_auto_play: bool,
+    /// Start a sample at its attack when the browser puts it in the map: silence before the hit
+    /// is cut (owner direction 2026-12-12, default true; off keeps effect sounds' lead-in).
+    #[serde(default = "default_true")]
+    pub media_trim_to_attack: bool,
+    /// The sidebar's one-time "the sample browser has a folder tree" hint was closed (owner request
+    /// 2026-12-13); it never shows again.
+    #[serde(default)]
+    pub sample_browser_hint_seen: bool,
     /// Keep floating VST3 plugin editor windows always on top (`FIX-10`, default `false`).
     #[serde(default)]
     pub vst3_always_on_top: bool,
@@ -156,6 +164,23 @@ pub struct Preferences {
     /// Whether the collapsible `SliderSamples` drawer above `Song · objects` is expanded (default `false`).
     #[serde(default)]
     pub slider_samples_drawer_open: bool,
+    /// The bug & idea helper of beta builds (welcome answer, on/off, developer tools, intro).
+    #[serde(default)]
+    pub helper: HelperPreferences,
+}
+
+/// The bug & idea helper's settings. Builds without the helper keep them and never read them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HelperPreferences {
+    /// The first-start question "Use the bug & idea helper?" was answered; it is never asked again.
+    pub asked: bool,
+    /// The mascot and panel show. Off: nothing is drawn and no helper thread runs.
+    pub enabled: bool,
+    /// Developer tools: chat with Claude, the test checklist, mockups, Point at it, Record a bug.
+    pub developer: bool,
+    /// The intro cards were shown once.
+    pub intro_seen: bool,
 }
 
 /// A keysound VST3 instrument remembered across maps and restarts.
@@ -280,6 +305,8 @@ impl Default for Preferences {
             compact_toolbar: false,
             custom_media_folders: Vec::new(),
             media_auto_play: true,
+            media_trim_to_attack: true,
+            sample_browser_hint_seen: false,
             vst3_always_on_top: false,
             open_mapset_in_overview: true,
             last_vst3_instrument: None,
@@ -289,6 +316,7 @@ impl Default for Preferences {
             volume_lane_line_mode: false,
             default_hitsound_mode: false,
             slider_samples_drawer_open: false,
+            helper: HelperPreferences::default(),
         }
     }
 }
@@ -500,6 +528,18 @@ mod tests {
     use super::*;
     use dawsu_test_support::Scratch;
     use std::path::PathBuf;
+
+    #[test]
+    fn helper_settings_default_off_and_load_from_older_files() {
+        assert_eq!(Preferences::default().helper, HelperPreferences::default());
+        let old: Preferences = serde_json::from_str(r#"{"show_browser":true}"#).unwrap();
+        assert!(!old.helper.asked && !old.helper.enabled && !old.helper.developer && !old.helper.intro_seen, "a file from before the helper asks again");
+        let part: Preferences = serde_json::from_str(r#"{"helper":{"asked":true}}"#).unwrap();
+        assert_eq!(part.helper, HelperPreferences { asked: true, ..HelperPreferences::default() }, "missing helper fields take their defaults");
+        let on = Preferences { helper: HelperPreferences { asked: true, enabled: true, developer: true, intro_seen: true }, ..Preferences::default() };
+        let back: Preferences = serde_json::from_str(&serde_json::to_string(&on).unwrap()).unwrap();
+        assert_eq!(back.helper, on.helper, "the helper settings survive a restart");
+    }
 
     #[test]
     fn default_preferences_start_with_side_panel_closed() {

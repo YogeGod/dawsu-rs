@@ -70,6 +70,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-sample-analysis",
         "crates/dawsu-sample-editor",
         "crates/dawsu-updater",
+        "crates/dawsu-test-helper",
         "crates/dawsu-editor",
         "crates/dawsu-editor-composer",
         "crates/dawsu-application",
@@ -104,6 +105,8 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-sample-analysis", &["dawsu-foundation", "dawsu-audio"]),
         ("crates/dawsu-sample-editor", &["dawsu-foundation", "dawsu-audio"]),
         ("crates/dawsu-updater", &["dawsu-foundation"]),
+        // Dev tool, test builds only (GUI Test Helper; dawsu-native turns it on with `test-helper`)
+        ("crates/dawsu-test-helper", &["dawsu-foundation"]),
         // Layer 5 · Editing
         ("crates/dawsu-editor", &["dawsu-foundation"]),
         ("crates/dawsu-editor-composer", &["dawsu-foundation", "dawsu-editor", "dawsu-hitsounding", "dawsu-keysounding"]),
@@ -129,7 +132,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
             ],
         ),
         // Layer 7 · UI
-        ("apps/native", &["dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater"]),
+        ("apps/native", &["dawsu-foundation", "dawsu-editor", "dawsu-application", "dawsu-hitsounding", "dawsu-updater", "dawsu-test-helper"]),
         ("apps/ui-workbench", &["dawsu-foundation", "dawsu-application", "dawsu-native"]),
     ];
 
@@ -562,4 +565,244 @@ fn t(p: &str) -> &str { p.strip_prefix(r"\\?\").unwrap() }
     assert_eq!(ratchet_failures("hits", &hits, &[], 0, 0).len(), 1);
     assert!(ratchet_failures("hits", &hits, &[("x.rs", 2)], 0, 0).is_empty());
     assert_eq!(ratchet_failures("hits", &BTreeMap::new(), &[("x.rs", 2)], 0, 0).len(), 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 items 1-2): the helper lives behind the
+// `test-helper` feature of dawsu-native and never reaches a release build.
+// ---------------------------------------------------------------------------------------------
+
+const TEST_HELPER_FEATURE: &str = "test-helper";
+const TEST_HELPER_CRATE: &str = "dawsu-test-helper";
+
+/// The `[features]` table of a manifest: feature name to its entries (multi-line arrays allowed).
+fn manifest_features(text: &str) -> BTreeMap<String, Vec<String>> {
+    let mut features = BTreeMap::new();
+    let mut in_features = false;
+    let mut open: Option<(String, String)> = None;
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if let Some((name, mut acc)) = open.take() {
+            acc.push_str(line);
+            if line.contains(']') {
+                features.insert(name, array_items(&acc));
+            } else {
+                open = Some((name, acc));
+            }
+            continue;
+        }
+        if line.starts_with('[') {
+            in_features = line == "[features]";
+            continue;
+        }
+        if !in_features {
+            continue;
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            let name = key.trim().trim_matches('"').to_owned();
+            let value = value.trim().to_owned();
+            if value.contains(']') {
+                features.insert(name, array_items(&value));
+            } else {
+                open = Some((name, value));
+            }
+        }
+    }
+    features
+}
+
+/// The quoted items of a TOML string array such as `["a", "b"]`.
+fn array_items(array: &str) -> Vec<String> {
+    array.split('"').skip(1).step_by(2).map(str::to_owned).collect()
+}
+
+/// Every feature entry reachable from `start` (local features followed through their lists).
+fn reachable_feature_entries(features: &BTreeMap<String, Vec<String>>, start: &str) -> BTreeSet<String> {
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![start.to_owned()];
+    while let Some(feature) = stack.pop() {
+        for entry in features.get(&feature).into_iter().flatten() {
+            if seen.insert(entry.clone()) && features.contains_key(entry) {
+                stack.push(entry.clone());
+            }
+        }
+    }
+    seen
+}
+
+/// The text that declares `name` as a production dependency: the inline value of
+/// `name = ...` in a `[dependencies]` / `[target.*.dependencies]` table, or the body of a
+/// `[dependencies.name]` table.
+fn production_dependency_spec(text: &str, name: &str) -> Option<String> {
+    let mut in_deps = false;
+    let mut in_own_table = false;
+    let mut own_table = String::new();
+    let mut found = None;
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        if line.starts_with('[') {
+            let header = line.trim_matches(|c| c == '[' || c == ']').trim();
+            in_deps = header == "dependencies" || (header.starts_with("target.") && header.ends_with(".dependencies"));
+            in_own_table = header == format!("dependencies.{name}") || (header.starts_with("target.") && header.ends_with(&format!(".dependencies.{name}")));
+            if in_own_table {
+                found = Some(String::new());
+            }
+            continue;
+        }
+        if in_own_table {
+            own_table.push_str(line);
+            own_table.push('\n');
+            found = Some(own_table.clone());
+        } else if in_deps
+            && let Some((key, value)) = line.split_once('=')
+            && key.trim().trim_matches('"') == name
+        {
+            found = Some(value.trim().to_owned());
+        }
+    }
+    found
+}
+
+/// Problems that would let the GUI Test Helper into a default (release) build of dawsu-native.
+fn test_helper_manifest_problems(native_manifest: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    match production_dependency_spec(native_manifest, TEST_HELPER_CRATE) {
+        None => problems.push(format!("`{TEST_HELPER_CRATE}` is not a dependency of dawsu-native")),
+        Some(spec) => {
+            let compact: String = spec.chars().filter(|c| !c.is_whitespace()).collect();
+            if !compact.contains("optional=true") {
+                problems.push(format!("`{TEST_HELPER_CRATE}` must be `optional = true` in dawsu-native, found: {spec}"));
+            }
+        }
+    }
+    let features = manifest_features(native_manifest);
+    match features.get(TEST_HELPER_FEATURE) {
+        None => problems.push(format!("dawsu-native has no `{TEST_HELPER_FEATURE}` feature")),
+        Some(entries) if !entries.iter().any(|e| e == &format!("dep:{TEST_HELPER_CRATE}")) => {
+            problems.push(format!("feature `{TEST_HELPER_FEATURE}` must turn on `dep:{TEST_HELPER_CRATE}`, found: {entries:?}"))
+        }
+        Some(_) => {}
+    }
+    for entry in reachable_feature_entries(&features, "default") {
+        let crate_part = entry.trim_start_matches("dep:").split('/').next().unwrap_or("").trim_end_matches('?');
+        if entry == TEST_HELPER_FEATURE || crate_part == TEST_HELPER_CRATE {
+            problems.push(format!("`default` reaches `{entry}`: the GUI Test Helper would ship in release builds"));
+        }
+    }
+    problems
+}
+
+/// Release-path files (`path`, text) that name the helper feature or crate.
+fn release_path_hits(files: &[(String, String)]) -> Vec<String> {
+    let mut hits = Vec::new();
+    for (path, text) in files {
+        for (idx, line) in text.lines().enumerate() {
+            if line.contains(TEST_HELPER_FEATURE) {
+                hits.push(format!("{path}:{}: {}", idx + 1, line.trim()));
+            }
+        }
+    }
+    hits
+}
+
+/// `checks.yml` may use the helper only in clippy, test, nextest and check commands, never in a
+/// build or a `--release` step. Step names and comments may mention it.
+fn checks_yml_test_helper_problems(text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (idx, raw) in text.lines().enumerate() {
+        if !raw.contains(TEST_HELPER_FEATURE) {
+            continue;
+        }
+        let line = raw.trim().trim_start_matches("- ").trim();
+        if line.starts_with('#') || line.starts_with("name:") {
+            continue;
+        }
+        let allowed_command = ["cargo clippy", "cargo test", "cargo nextest", "cargo check"].iter().any(|c| line.contains(c));
+        if !allowed_command || line.contains("--release") || line.contains("cargo build") {
+            problems.push(format!(".github/workflows/checks.yml:{}: {}", idx + 1, raw.trim()));
+        }
+    }
+    problems
+}
+
+/// Text files of the release paths: `release.yml`, `tools/package-*.{ps1,sh}`, `installer/**`.
+fn release_path_files() -> Vec<(String, String)> {
+    let root = workspace_root();
+    let mut paths = vec![root.join(".github/workflows/release.yml")];
+    for entry in fs::read_dir(root.join("tools")).unwrap().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if entry.file_type().is_ok_and(|t| t.is_file()) && name.starts_with("package-") && (name.ends_with(".ps1") || name.ends_with(".sh")) {
+            paths.push(entry.path());
+        }
+    }
+    let mut stack = vec![root.join("installer")];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
+            match entry.file_type() {
+                Ok(t) if t.is_dir() => stack.push(entry.path()),
+                Ok(t) if t.is_file() => paths.push(entry.path()),
+                _ => {}
+            }
+        }
+    }
+    paths.sort();
+    paths.into_iter().map(|p| (rel_of(&p), String::from_utf8_lossy(&fs::read(&p).unwrap()).into_owned())).collect()
+}
+
+#[test]
+fn gui_test_helper_stays_out_of_release_builds() {
+    let native = fs::read_to_string(workspace_root().join("apps/native/Cargo.toml")).unwrap();
+    let problems = test_helper_manifest_problems(&native);
+    assert!(problems.is_empty(), "GUI Test Helper feature wiring (plan 3.9 item 1):\n{}", problems.join("\n"));
+
+    let files = release_path_files();
+    assert!(files.iter().any(|(p, _)| p == ".github/workflows/release.yml"), "release.yml not scanned: {:?}", files.iter().map(|f| &f.0).collect::<Vec<_>>());
+    assert!(files.iter().any(|(p, _)| p == "tools/package-release.ps1"), "package-release.ps1 not scanned");
+    let hits = release_path_hits(&files);
+    assert!(hits.is_empty(), "release paths must never name `{TEST_HELPER_FEATURE}` (use DAWSU_TEST_HELPER_MARKER for scans):\n{}", hits.join("\n"));
+
+    let checks = fs::read_to_string(workspace_root().join(".github/workflows/checks.yml")).unwrap();
+    let problems = checks_yml_test_helper_problems(&checks);
+    assert!(problems.is_empty(), "checks.yml may use `{TEST_HELPER_FEATURE}` only in clippy/test/check steps:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn gui_test_helper_release_scanners_go_red_on_planted_samples() {
+    let good = "[features]\ndefault = [\"a\"]\na = []\ntest-helper = [\"dep:dawsu-test-helper\"]\n\n[dependencies]\ndawsu-test-helper = { path = \"../x\", optional = true }\n";
+    assert!(test_helper_manifest_problems(good).is_empty(), "{:?}", test_helper_manifest_problems(good));
+    let table_form = "[features]\ntest-helper = [\n    \"dep:dawsu-test-helper\",\n]\n\n[dependencies.dawsu-test-helper]\npath = \"../x\"\noptional = true\n";
+    assert!(test_helper_manifest_problems(table_form).is_empty(), "{:?}", test_helper_manifest_problems(table_form));
+
+    let planted = [
+        // missing dependency and feature
+        "[features]\ndefault = []\n",
+        // not optional
+        "[features]\ntest-helper = [\"dep:dawsu-test-helper\"]\n[dependencies]\ndawsu-test-helper = { path = \"../x\" }\n",
+        // on by default
+        "[features]\ndefault = [\"test-helper\"]\ntest-helper = [\"dep:dawsu-test-helper\"]\n[dependencies]\ndawsu-test-helper = { path = \"../x\", optional = true }\n",
+        // on by default through another feature (multi-line list)
+        "[features]\ndefault = [\n  \"a\",\n]\na = [\"b\"]\nb = [\"test-helper\"]\ntest-helper = [\"dep:dawsu-test-helper\"]\n[dependencies]\ndawsu-test-helper = { path = \"../x\", optional = true }\n",
+        // the dependency turned on by default without the feature
+        "[features]\ndefault = [\"dawsu-test-helper/x\"]\ntest-helper = [\"dep:dawsu-test-helper\"]\n[dependencies]\ndawsu-test-helper = { path = \"../x\", optional = true }\n",
+        // the feature does not use the optional dependency
+        "[features]\ntest-helper = []\n[dependencies]\ndawsu-test-helper = { path = \"../x\", optional = true }\n",
+    ];
+    for manifest in planted {
+        assert!(!test_helper_manifest_problems(manifest).is_empty(), "planted manifest passed:\n{manifest}");
+    }
+
+    let files = vec![("tools/package-release.ps1".to_owned(), "cargo build --release -p dawsu-native --features test-helper\n".to_owned())];
+    assert_eq!(release_path_hits(&files).len(), 1);
+    let files = vec![("tools/package-release.ps1".to_owned(), "if (Select-String DAWSU_TEST_HELPER_MARKER) { throw }\n".to_owned())];
+    assert!(release_path_hits(&files).is_empty());
+
+    let ok = "      - name: Lint test-helper\n        run: cargo clippy -p dawsu-native --features test-helper --all-targets\n      # test-helper is never built for release\n      - run: cargo nextest run -p dawsu-native --features dawsu-native/test-helper\n";
+    assert!(checks_yml_test_helper_problems(ok).is_empty(), "{:?}", checks_yml_test_helper_problems(ok));
+    for bad in [
+        "      - run: cargo build -p dawsu-native --release --features test-helper\n",
+        "        run: cargo test --release -p dawsu-native --features test-helper\n",
+        "        run: >\n          cargo build -p dawsu-native\n          --features test-helper\n",
+    ] {
+        assert!(!checks_yml_test_helper_problems(bad).is_empty(), "planted checks.yml passed:\n{bad}");
+    }
 }

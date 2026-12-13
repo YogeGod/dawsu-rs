@@ -246,6 +246,8 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.run_steps(3);
+    // "Start at hit" stages a Library sample on a worker; the lane changes when it is done.
+    super::wait_imports(&mut harness);
 
     assert!(harness.state().app.error().is_none(), "Right-to-center Media drag must succeed, got {:?}", harness.state().app.error());
     let active_row = harness.state().app.active_lane();

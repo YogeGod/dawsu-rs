@@ -156,20 +156,23 @@ const COLUMNS: [(&str, f32, &str, bool); 12] = [
     ("Listen", 40.0, "Listen to this drum (Aud)", false),
     ("Sample", 118.0, "Sample, or the drum VST output (Sample / Output)", false),
     ("osu! lane", 128.0, "The osu! hitsound lane this drum writes to", false),
-    ("Color", 40.0, "This drum's lane color on the timeline", false),
+    ("Color", 40.0, "Instrument color (saved with the drum map)", false),
 ];
 
-/// A row's timeline lanes (`SceneLane::colour_key`: its osu! lane and the lanes merged into it)
-/// and the color they show.
+/// The color a row's Drums view lane shows: the row's own color, else its timeline lanes' color
+/// (`SceneLane::colour_key`: its osu! lane and the lanes merged into it), else its kind's
+/// standard color.
 pub(crate) struct RowColour {
-    keys: Vec<String>,
     current: Option<String>,
 }
 
 fn row_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> RowColour {
-    let Some(scene) = scene.filter(|_| row.assigned) else {
-        return RowColour { keys: Vec::new(), current: None };
-    };
+    let lanes = lane_colour(row, view, scene);
+    RowColour { current: row.color.clone().or(lanes).or_else(|| Some(row.standard_color.clone())) }
+}
+
+fn lane_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneSnapshot>) -> Option<String> {
+    let scene = scene.filter(|_| row.assigned)?;
     let lane_keys = row.lane_key.iter().chain(&row.merged_lane_keys);
     let mut keys: Vec<String> = Vec::new();
     for lane_key in lane_keys {
@@ -180,27 +183,23 @@ fn row_colour(row: &DrumSetupRow, view: &DrumViewSnapshot, scene: Option<&SceneS
             keys.push(lane.colour_key.clone());
         }
     }
-    let current = keys.first().and_then(|k| scene.lane_layout.as_ref()?.lane_colour(k)).map(str::to_string);
-    RowColour { keys, current }
+    keys.first().and_then(|k| scene.lane_layout.as_ref()?.lane_colour(k)).map(str::to_string)
 }
 
-/// The row's lane color swatch; a click opens the swatch grid, which sets the color of the
-/// row's timeline lanes (one undo step, as Ctrl+Alt+wheel on a lane does).
-fn colour_cell(ui: &mut egui::Ui, app: &mut Application, row: &DrumSetupRow, colour: &RowColour) {
+/// The row's color swatch; a click opens the swatch grid, which sets the instrument's own color.
+/// The drum map keeps it, so it is saved and follows the instrument to another drum map.
+fn colour_cell(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, row: &DrumSetupRow, colour: &RowColour) {
     let p = crate::theme::palette();
     fixed_cell(ui, 40.0, |ui| {
-        let enabled = !colour.keys.is_empty();
-        let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 20.0), if enabled { Sense::click() } else { Sense::hover() });
-        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, format!("Lane color {}", row.name)));
+        let (rect, resp) = ui.allocate_exact_size(egui::vec2(26.0, 20.0), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Instrument color {}", row.name)));
         let fill = colour.current.as_deref().map_or(p.control, |hex| crate::colour::colour32(hex, 255));
-        let stroke = Stroke::new(1.0, if resp.hovered() && enabled { p.accent } else { p.border });
+        let stroke = Stroke::new(1.0, if resp.hovered() { p.accent } else { p.border });
         ui.painter().rect(rect.shrink(2.0), CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
-        let resp = resp.on_hover_text(if enabled { "Lane color" } else { "Assign an osu! lane to color it" });
+        let resp = resp.on_hover_text("Instrument color (saved with the drum map)");
         egui::Popup::menu(&resp).show(|ui| {
-            if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, ("drum-lane-color", row.index), colour.current.as_deref(), None) {
-                if let Err(error) = app.set_lanes_color(&colour.keys, choice.as_deref()) {
-                    app.set_error(Some(error));
-                }
+            if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, ("drum-lane-color", row.index), row.color.as_deref(), None) {
+                act(app, drums, DrumMapAction::SetRowColor { row_index: row.index, color: choice });
                 ui.close();
             }
         });
@@ -363,8 +362,8 @@ fn sound_row(
                 // 11. osu! lane (color-coded set ComboBox).
                 lane_cell(ui, app, drums, row, choices);
 
-                // 12. Lane color (the same color the timeline lane shows).
-                colour_cell(ui, app, row, colour);
+                // 12. Instrument color (saved with the drum map; its Drums view lane shows it).
+                colour_cell(ui, app, drums, row, colour);
             });
         });
     (frame_resp.response.rect, grip_rect)

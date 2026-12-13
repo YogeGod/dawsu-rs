@@ -38,6 +38,7 @@ pub struct MediaPoolIndex {
     pub root: PathBuf,
     entries: Vec<MediaSampleEntry>,
     by_path: HashMap<String, usize>,
+    truncated: bool,
 }
 
 impl MediaPoolIndex {
@@ -47,7 +48,7 @@ impl MediaPoolIndex {
         for (idx, item) in entries.iter().enumerate() {
             by_path.insert(item.rel_path.clone(), idx);
         }
-        Self { root, entries, by_path }
+        Self { root, entries, by_path, truncated: false }
     }
 
     pub fn len(&self) -> usize {
@@ -56,6 +57,11 @@ impl MediaPoolIndex {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+
+    /// Whether the scan stopped at its file cap with more audio left in the folder.
+    pub fn truncated(&self) -> bool {
+        self.truncated
     }
 
     pub fn entries(&self) -> &[MediaSampleEntry] {
@@ -94,6 +100,7 @@ impl MediaPoolIndex {
         }
 
         let mut next_entries = Vec::new();
+        let mut truncated = false;
         let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
         while let Some((dir, rel_dir)) = stack.pop() {
             let Ok(read_dir) = std::fs::read_dir(&dir) else {
@@ -124,6 +131,7 @@ impl MediaPoolIndex {
 
             for (path, rel_path, file_name) in files {
                 if next_entries.len() >= max_files {
+                    truncated = true;
                     break;
                 }
                 let Ok(meta) = std::fs::metadata(&path) else {
@@ -157,11 +165,14 @@ impl MediaPoolIndex {
                 }
             }
             if next_entries.len() >= max_files {
+                truncated |= !stack.is_empty();
                 break;
             }
         }
 
-        Ok(Self::from_entries(root.to_path_buf(), next_entries))
+        let mut index = Self::from_entries(root.to_path_buf(), next_entries);
+        index.truncated = truncated;
+        Ok(index)
     }
 
     fn save_to_cache(&self, cache_dir: &Path) -> Result<(), String> {
@@ -430,6 +441,22 @@ mod tests {
         bytes.extend_from_slice(&data_len.to_le_bytes());
         bytes.resize(44 + data_len as usize, 0);
         std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn truncated_says_when_the_cap_left_audio_out() {
+        let scratch = dawsu_test_support::Scratch::new("media-pool-cap");
+        let lib = scratch.path("library");
+        std::fs::create_dir_all(lib.join("sub")).unwrap();
+        for name in ["a.wav", "b.wav", "sub/c.wav"] {
+            write_wav(&lib.join(name), 44_100, 1, 100);
+        }
+        let cache = scratch.path("cache");
+        assert!(!MediaPoolIndex::scan_with_cache(&lib, &cache, 3, None).unwrap().truncated(), "exactly the cap: nothing left out");
+        let cut = MediaPoolIndex::scan_with_cache(&lib, &cache, 2, None).unwrap();
+        assert_eq!(cut.len(), 2);
+        assert!(cut.truncated());
+        assert!(!MediaPoolIndex::from_entries(lib, Vec::new()).truncated());
     }
 
     #[test]

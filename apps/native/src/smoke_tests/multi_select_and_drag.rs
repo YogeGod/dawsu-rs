@@ -1,7 +1,7 @@
 //! Headless `egui_kittest` journeys for multi-lane drag-to-reorder and multi-file selection
 //! across Add Lane and the Media Browser.
 
-use super::{CTRL, DEFAULT_WITH_OVERVIEW, build_harness, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, step_until};
+use super::{CTRL, DEFAULT_WITH_OVERVIEW, build_harness, build_harness_with_size, copy_synthetic_multi_diff, open_copied_map, step_until, wait_imports};
 use crate::add_lane::ADD_LANE_FILES_FOR_TEST;
 use dawsu_application::media_pool::{MediaLocation, MediaPoolIndex};
 use dawsu_test_support::Scratch;
@@ -240,6 +240,7 @@ fn media_browser_ctrl_shift_multi_select_imports_and_drags_multiple_samples() {
     let lanes_before = harness.state().lanes.rows.len();
     harness.get_by_label("+ Import (2)").click();
     harness.run_steps(3);
+    wait_imports(&mut harness);
     assert_eq!(harness.state().lanes.rows.len(), lanes_before + 2, "+ Import (2) must add both samples as lanes");
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(3);
@@ -270,5 +271,6 @@ fn media_browser_ctrl_shift_multi_select_imports_and_drags_multiple_samples() {
         modifiers: egui::Modifiers::NONE,
     });
     harness.run_steps(3);
+    wait_imports(&mut harness);
     assert_eq!(harness.state().lanes.rows.len(), lanes_before + 3, "dragging 3 selected browser samples onto empty space must add all 3 lanes");
 }

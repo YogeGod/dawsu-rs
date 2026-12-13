@@ -5,8 +5,43 @@
 //! per-moment with invariant `hit_colors ⊆ hits`) without affecting `.osu` compile or
 //! `Moment::is_changed()`.
 
+use crate::drums::{DrumKind, DrumRow};
 use crate::model::{Hitsounds, Moment, MomentId};
 use dawsu_foundation::SampleIdentity;
+
+/// The standard drum row colors, one hue family per instrument (docs/DESIGN.md "Drum kit
+/// colors"). Each is at least 3:1 against every built-in scheme's lane background.
+pub const DRUM_KIND_COLORS: [(DrumKind, &str); 17] = [
+    (DrumKind::Kick, "#ff5a52"),
+    (DrumKind::Snare, "#ff9f43"),
+    (DrumKind::Clap, "#ffcc4d"),
+    (DrumKind::Rim, "#d9a92e"),
+    (DrumKind::HighTom, "#9be37a"),
+    (DrumKind::MidTom, "#5cc46a"),
+    (DrumKind::FloorTom, "#3d9a52"),
+    (DrumKind::ClosedHat, "#3cc4d8"),
+    (DrumKind::OpenHat, "#8fe8f2"),
+    (DrumKind::PedalHat, "#2a9fb3"),
+    (DrumKind::Ride, "#5b8cff"),
+    (DrumKind::Crash, "#a67cff"),
+    (DrumKind::China, "#e05fd0"),
+    (DrumKind::Splash, "#f08ae6"),
+    (DrumKind::Perc, "#7fa8a3"),
+    (DrumKind::Fx, "#ff7aa8"),
+    (DrumKind::Other, "#9e9e9e"),
+];
+
+/// The standard color of a drum row of `kind` ([`DRUM_KIND_COLORS`]).
+pub fn drum_kind_color(kind: DrumKind) -> &'static str {
+    DRUM_KIND_COLORS.iter().find(|(k, _)| *k == kind).map_or("#9e9e9e", |(_, hex)| hex)
+}
+
+impl DrumRow {
+    /// The color the row shows: its own color, else its kind's standard color.
+    pub fn shown_color(&self) -> &str {
+        self.color.as_deref().unwrap_or_else(|| drum_kind_color(self.kind))
+    }
+}
 
 /// Validates and normalizes a `#rrggbb` hex color string to lowercase `#rrggbb`.
 pub fn normalize_hex_color(raw: &str) -> Option<String> {

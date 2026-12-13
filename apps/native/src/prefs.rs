@@ -345,6 +345,8 @@ fn privacy_note(ui: &mut egui::Ui) -> bool {
 
 /// Draws Preferences while it is open. A shortcut being captured takes the next key press.
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, update_state: &std::sync::Arc<crate::updater::StagedUpdate>) {
+    // Runs every frame: reads the saved Note colors choice once per data folder.
+    crate::event_color::load_note_colors(app.data_root());
     if !state.open {
         return;
     }
@@ -721,6 +723,8 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
         });
     });
     caption(ui, "While a difficulty has unsaved edits, dawsu! keeps a recovery copy this often. After a crash, the start screen offers it.");
+    #[cfg(feature = "beta-helper")]
+    crate::debug_drawer::test_helper::settings::section(ui, app);
 }
 
 fn folders(ui: &mut egui::Ui, app: &mut Application) {
@@ -896,6 +900,10 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.reduced_motion = reduced_motion);
         app.save_preferences();
     }
+    ui.horizontal(|ui| {
+        ui.label("Note colors");
+        crate::event_color::note_colors_radios(ui, app.data_root());
+    });
     ui.separator();
     ui.label(RichText::new("Panels").strong());
     let mut show_browser = app.preferences().show_browser;

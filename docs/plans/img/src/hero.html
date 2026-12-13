@@ -1,0 +1,101 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="wf.css"><script src="common.js"></script></head><body>
+<div class="cap" style="left:14px">Sample browser: the pop-out window (left) and the docked Media tab (right). Same state, same filters.</div>
+
+<!-- POP-OUT WINDOW -->
+<div class="win" style="left:14px;top:44px;width:1236px;height:842px">
+  <div class="tb">Sample browser — dawsu!<span class="sp"></span><span class="btn">⇤ Dock in side panel</span><span style="color:var(--muted)">─ ☐ ✕</span></div>
+  <!-- top strip -->
+  <div style="display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--border)">
+    <span class="btn" style="min-width:190px">Hitsound Library ▾</span>
+    <span style="color:var(--muted);font-size:12px">E:\Hitsounds</span><span style="color:var(--muted)">›</span><span style="font-size:12px">midorijeon [PRESETS]</span>
+    <span class="sp" style="flex:1"></span>
+    <span class="well" style="width:300px">🔍  kick</span>
+    <span class="btn">Sort: Pack ▾</span><span class="btn on">Subfolders</span><span class="btn on">Auto-play</span>
+  </div>
+  <div style="display:flex;height:calc(100% - 28px - 45px)">
+    <!-- left column -->
+    <div style="width:236px;border-right:1px solid var(--border);padding:4px 10px;background:var(--panel)">
+      <div class="lbl">Places</div>
+      <div class="tree"><div>📁 Mapset folder</div><div class="on">📚 Hitsound Library</div><div>📁 Lasse starter pack</div><div style="color:var(--muted)">＋ Add folder…</div></div>
+      <div class="lbl">Folders</div>
+      <div class="tree">
+        <div>▾ Hitsounds</div>
+        <div style="padding-left:16px">▸ Drum-Hitnormal Practice 1</div>
+        <div style="padding-left:16px">▸ Lasse</div>
+        <div style="padding-left:16px" class="on">▾ midorijeon [PRESETS]</div>
+        <div style="padding-left:30px">[BASIC] Anime</div>
+        <div style="padding-left:30px">[BASIC] Electronic</div>
+        <div style="padding-left:30px">[N-HC KICKS] Anime</div>
+        <div style="padding-left:16px">▸ Net0</div>
+      </div>
+      <div class="lbl">Collections</div>
+      <div class="tree"><div><span class="star">★</span> Favorites <span class="mono">12</span></div><div><span class="dot" style="background:var(--kick)"></span>Punchy <span class="mono">8</span></div><div><span class="dot" style="background:var(--hat)"></span>Anime kit <span class="mono">21</span></div><div style="color:var(--muted)">＋ New tag…</div></div>
+    </div>
+    <!-- main -->
+    <div style="flex:1;display:flex;flex-direction:column;padding:8px 10px;gap:8px;min-width:0">
+      <!-- filter columns -->
+      <div style="display:grid;grid-template-columns:1.4fr .8fr 1.25fr .8fr;gap:8px;height:168px">
+        <div class="col"><div class="lbl" style="margin-top:0">Pack</div>
+          <div class="item on">midorijeon [BASIC] Anime<span class="n">8</span></div>
+          <div class="item">midorijeon [N-HC KICKS] Anime<span class="n">20</span></div>
+          <div class="item on">Drum-Hitnormal Practice 1<span class="n">15</span></div>
+          <div class="item">Lasse (folder)<span class="n">42</span></div>
+          <div class="item">Net0 (folder)<span class="n">210</span></div></div>
+        <div class="col"><div class="lbl" style="margin-top:0">Role</div>
+          <div class="item on">Kick<span class="n">34</span></div><div class="item">Snare<span class="n">41</span></div><div class="item">Hat<span class="n">22</span></div><div class="item">Clap<span class="n">18</span></div><div class="item">Cymbal<span class="n">25</span></div><div class="item">Tom · Other<span class="n">76</span></div></div>
+        <div class="col"><div class="lbl" style="margin-top:0">Slot (sampleset × sound)</div>
+          <div class="grid4"><div class="h0"></div><div class="h0">hitnormal</div><div class="h0">whistle</div><div class="h0">finish</div><div class="h0">clap</div>
+          <div class="h0">normal</div><div>6</div><div>2</div><div>3</div><div class="on">5</div>
+          <div class="h0">soft</div><div>4</div><div>5</div><div>6</div><div>7</div>
+          <div class="h0">drum</div><div class="on">9</div><div>8</div><div>5</div><div>6</div>
+          </div>
+          <div class="meta" style="margin-top:6px">Custom index: <span class="chip">any</span><span class="chip">default</span><span class="chip">2</span><span class="chip">3+</span></div></div>
+        <div class="col"><div class="lbl" style="margin-top:0">Tags</div>
+          <div class="item">★ Favorites<span class="n">12</span></div><div class="item">Punchy<span class="n">8</span></div><div class="item">Anime kit<span class="n">21</span></div><div class="item">Untagged<span class="n">380</span></div></div>
+      </div>
+      <!-- active filter summary -->
+      <div style="display:flex;align-items:center;gap:6px;font-size:12px">
+        <span class="chip on">Pack: 2 ×</span><span class="chip on">Role: Kick ×</span><span class="chip on">Slot: normal-hitclap, drum-hitnormal ×</span>
+        <span style="color:var(--muted)">6 of 412 samples · columns combine with AND, picks in one column with OR</span><span style="flex:1"></span><span class="btn">Clear all</span></div>
+      <!-- header -->
+      <div class="row" style="height:22px;color:var(--muted);font-size:11px;border-bottom:1px solid var(--border)"><span style="width:12px"></span><span style="width:8px"></span><span style="width:120px">Waveform</span><span style="flex:1">Name ▲ · Pack</span><span style="width:52px">Role</span><span style="width:120px">Slot</span><span style="width:40px;text-align:right">Length</span><span style="width:78px;text-align:right">Date</span></div>
+      <div id="list" style="flex:1;overflow:hidden"></div>
+      <!-- preview -->
+      <div style="background:var(--chrome);border:1px solid var(--border);border-radius:6px;padding:8px 10px;display:flex;gap:12px;align-items:center;height:96px">
+        <span class="btn on" style="font-size:16px;padding:6px 12px">▶</span>
+        <div style="width:520px"><div class="name">Kick.wav <span class="mono">0.42s · 44.1k · 16b</span></div>
+          <div class="meta">Pack: Drum-Hitnormal Practice 1 — by Drum-Hitnormal — source ↗ — no licence stated</div>
+          <div class="meta" style="color:var(--warn)">Role from the file name · slot chosen by dawsu! (listen to check)</div></div>
+        <div style="flex:1;background:var(--panel);border:1px solid var(--border);border-radius:4px;height:60px;display:flex;align-items:center;padding:0 6px" id="bigwave"></div>
+        <div style="display:flex;flex-direction:column;gap:4px"><span class="btn sel">Assign to lane ⏎</span><span class="btn on">＋ Import</span><span class="btn">☆ Favorite (F)</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MAIN WINDOW SLICE WITH DOCKED TAB -->
+<div class="win" style="left:1262px;top:44px;width:326px;height:842px">
+  <div class="tb">Side panel (docked)<span class="sp"></span></div>
+  <div style="display:flex;gap:2px;padding:6px 8px;border-bottom:1px solid var(--border)"><span class="btn on">Media</span><span class="btn">History</span><span class="btn">Bookmarks</span></div>
+  <div style="padding:8px;display:flex;flex-direction:column;gap:6px">
+    <div style="display:flex;gap:4px"><span class="btn" style="flex:1">Hitsound Library ▾</span><span class="btn" title="pop out">⧉</span><span class="btn">↻</span></div>
+    <div style="display:flex;gap:4px;align-items:center"><span class="btn" style="flex:1">📁 midorijeon [PRESETS] ▾</span></div>
+    <div class="well">🔍  kick</div>
+    <div style="display:flex;gap:4px;flex-wrap:wrap"><span class="btn sel">Pack · 2 ▾</span><span class="btn sel">Role · Kick ▾</span><span class="btn sel">Slot · 2 ▾</span><span class="btn">★</span><span class="btn">More ▾</span></div>
+    <div class="meta">6 of 412 · Sort: Pack ▾</div>
+    <div id="dock" style="height:470px;overflow:hidden"></div>
+    <div style="background:var(--chrome);border:1px solid var(--border);border-radius:6px;padding:8px">
+      <div class="name" style="font-size:12px">▶ Kick.wav <span class="mono">0.42s</span></div>
+      <div class="meta">Drum-Hitnormal Practice 1</div>
+      <div style="height:36px;display:flex;align-items:center" id="smallwave"></div>
+      <div style="display:flex;gap:4px;justify-content:flex-end"><span class="btn">Edit…</span><span class="btn sel">Select</span><span class="btn on">＋ Import</span></div>
+    </div>
+  </div>
+</div>
+<script>
+rows(document.getElementById("list"), { h: 40, wave: 30, count: 12, sel: 2 });
+rows(document.getElementById("dock"), { h: 34, wave: 12, count: 13, sel: 2, sub: true, slot: false, date: false, star: false });
+document.getElementById("bigwave").innerHTML = wave(150, 5, 3).replace(/height:(\d+)px/g, (m, h) => `height:${h * 2.3}px`);
+document.getElementById("smallwave").innerHTML = wave(60, 5, 3);
+</script>
+</body></html>

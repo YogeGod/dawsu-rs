@@ -8,6 +8,7 @@ impl Native {
     pub(crate) fn show_editor(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, path: &Option<PathBuf>, other_modal: bool) {
         // Edge-pinned compact/full workspace ribbon (Wave 2 W2-Q4).
         let mixer_active = self.mixer.open && self.app.preferences().show_controller;
+        crate::perf_probe::probe!(ribbon_probe = "editor.ribbon");
         let ribbon_ask = crate::ribbon::show(
             ui,
             crate::ribbon::RibbonCtx {
@@ -26,6 +27,8 @@ impl Native {
                 mixer_active,
             },
         );
+        crate::perf_probe::probe_end!(ribbon_probe);
+        crate::perf_probe::probe!(status_probe = "editor.status");
         if ribbon_ask.entered_keysounds {
             self.roll_for = None;
         }
@@ -56,6 +59,8 @@ impl Native {
         if let Some(status::Ask::Audio) = asked {
             self.prefs.show_tab("audio");
         }
+        crate::perf_probe::probe_end!(status_probe);
+        crate::perf_probe::probe!(zones_probe = "editor.zones");
         // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
         let zone_outcome = workspace_zones::show(
             ui,
@@ -78,6 +83,7 @@ impl Native {
             self.browser.row_focused = false;
         }
         self.zones = zone_outcome.rects;
+        crate::perf_probe::probe_end!(zones_probe);
         match zone_outcome.inspector_ask {
             Some(inspector::Ask::Generate) => self.generate.open(&self.app),
             Some(inspector::Ask::NewDifficulty) => self.app.command("newDiff"),
@@ -98,12 +104,16 @@ impl Native {
             Some(inspector_track_header::TrackHeaderAsk::PlaceSoundSet) => self.sound_sets.open_place(&self.app),
             Some(inspector_track_header::TrackHeaderAsk::SaveSoundSet) => self.sound_sets.open_save(),
             Some(inspector_track_header::TrackHeaderAsk::OpenDrumMap) => self.drum_ui.setup = true,
+            Some(inspector_track_header::TrackHeaderAsk::ResetLaneColor(keys)) => {
+                color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, None)
+            }
             None => {}
         }
         self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`), visible across Hitsounds, Drums, and Keysounds.
+            crate::perf_probe::probe!(strip_probe = "editor.strip");
             if let Some(scene) = self.scene.as_ref() {
                 match strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) {
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
@@ -133,6 +143,7 @@ impl Native {
                     None => {}
                 }
             }
+            crate::perf_probe::probe_end!(strip_probe);
             let playhead = self.app.visual_position_ms();
             let prev_follow = self.follow.mode;
             let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());
@@ -163,11 +174,14 @@ impl Native {
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             self.view.zoom_steps += self.app.take_zoom_steps();
+            crate::perf_probe::probe!(timeline_probe = "editor.timeline");
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, &mut self.preview.skin);
+            crate::perf_probe::probe_end!(timeline_probe);
             if (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
                 self.follow.suspend_if_playing(self.app.is_playing());
             }
             self.mixer_rect = self.view.mixer_rect;
+            crate::perf_probe::probe!(diag_probe = "editor.mixer+diagnostics");
             if let Some(mr) = self.mixer_rect {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(mr), |ui| {
                     ui.set_clip_rect(mr);
@@ -183,6 +197,8 @@ impl Native {
             // The problem strip's object ticks and view frame.
             self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
 
+            crate::perf_probe::probe_end!(diag_probe);
+            crate::perf_probe::probe!("editor.actions");
             for action in actions {
                 match action {
                     timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => {
@@ -361,9 +377,7 @@ impl Native {
                     }
                     timeline::Action::SelectLane { members, click, shown } => lane_select::apply(&mut self.app, &members, click, &shown),
                     timeline::Action::Colour { keys, colour } => {
-                        if let Err(e) = self.app.set_lanes_color(&keys, colour.as_deref()) {
-                            self.app.set_error(Some(e));
-                        }
+                        color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, colour.as_deref())
                     }
                     timeline::Action::OpenTrackColor { keys, label, current, at } => {
                         self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current })
@@ -423,7 +437,7 @@ impl Native {
                             self.app.set_active_lane(row);
                         }
                         let set = match (map, browser::drop_action(&drag, lane.as_ref().map(|(k, c)| (k.as_str(), *c)))) {
-                            (Some(map), Some(drop)) => browser::apply_drop(&mut self.app, &map, drop),
+                            (Some(map), Some(drop)) => browser::apply_drop(&mut self.app, &mut self.browser, &map, drop),
                             _ => Ok(()),
                         };
                         if let Err(error) = set {
@@ -431,12 +445,16 @@ impl Native {
                         }
                     }
                     timeline::Action::DropNewLaneSample { drag } => {
-                        if let (Some(map), Some(root)) = (self.app.document().map(|d| d.path.clone()), drag.root.filter(|_| drag.library))
-                            && let Err(error) = dawsu_application::library::Location::new(root.clone(), PathBuf::from(drag.path))
-                                .sample(Some(&root))
-                                .and_then(|s| self.app.add_lane_from_file(&map, &s))
+                        // Same checks and "Start at hit" cut as a drop on a lane.
+                        if let Some(map) = self.app.document().map(|d| d.path.clone())
+                            && drag.library
                         {
-                            self.app.set_error(Some(error));
+                            match browser::drag_source(&self.app, &drag) {
+                                Ok(source) => {
+                                    browser::imports::queue(&mut self.app, &mut self.browser, map, vec![source], browser::imports::ImportThen::AddLane)
+                                }
+                                Err(error) => self.app.set_error(Some(error)),
+                            }
                         }
                     }
                     timeline::Action::DropSamples { replace_row, drags } => {
@@ -450,24 +468,23 @@ impl Native {
                                     None
                                 }
                             });
-                            let mut paths = Vec::new();
+                            let mut sources = Vec::new();
                             let mut first_err: Option<String> = None;
                             for drag in &drags {
-                                match browser::resolve_drag_path(&self.app, drag) {
-                                    Ok(p) => paths.push(p),
+                                match browser::drag_source(&self.app, drag) {
+                                    Ok(source) => sources.push(source),
                                     Err(err) if first_err.is_none() => first_err = Some(err),
                                     Err(_) => {}
                                 }
                             }
-                            if paths.is_empty() {
+                            if sources.is_empty() {
                                 if let Some(err) = first_err {
                                     self.app.set_error(Some(err));
                                 }
-                            } else if let Err(error) = self.app.drop_samples(&map, replace, &paths) {
-                                self.app.set_error(Some(error));
                             } else {
-                                let failed_tail = self.app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
-                                timeline_dnd::warn_mp3_drops(&mut self.app, &paths, &failed_tail);
+                                // "Start at hit" cuts on a worker; the lanes change when it is done.
+                                let then = browser::imports::ImportThen::AddLanes { replace };
+                                browser::imports::queue(&mut self.app, &mut self.browser, map, sources, then);
                             }
                         }
                     }
