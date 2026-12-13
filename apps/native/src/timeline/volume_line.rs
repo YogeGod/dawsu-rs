@@ -49,7 +49,8 @@ pub(super) fn show_panel_header(
 ) {
     let p = &crate::theme::palette();
     let seg = Rect::from_min_size(Pos2::new(rect_left + 12.0, volume_lane.top() + 10.0), egui::vec2(header_w - 25.0, 28.0));
-    painter.rect(seg, crate::theme::RADIUS_SMALL, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    // Fills only, no frame lines (declutter, owner 2026-12-13).
+    painter.rect_filled(seg, crate::theme::RADIUS_SMALL, p.chrome);
     let half = (seg.width() - 6.0) / 2.0;
     let lane_tab = Rect::from_min_size(Pos2::new(seg.left() + 2.0, seg.top() + 2.0), egui::vec2(half, 24.0));
     let mixer_tab = Rect::from_min_size(Pos2::new(lane_tab.right() + 2.0, seg.top() + 2.0), egui::vec2(half, 24.0));
@@ -91,14 +92,20 @@ pub(super) fn show_panel_header(
     if !view.mixer && keys.is_none() {
         let mode_seg = Rect::from_min_size(Pos2::new(seg.left(), seg.bottom() + 6.0), egui::vec2(seg.width(), 24.0));
         if mode_seg.bottom() <= volume_lane.bottom() - 2.0 {
-            painter.rect(mode_seg, crate::theme::RADIUS_SMALL, p.chrome, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+            painter.rect_filled(mode_seg, crate::theme::RADIUS_SMALL, p.chrome);
             let mode_half = (mode_seg.width() - 6.0) / 2.0;
             let bars_tab = Rect::from_min_size(Pos2::new(mode_seg.left() + 2.0, mode_seg.top() + 2.0), egui::vec2(mode_half, 20.0));
             let line_tab = Rect::from_min_size(Pos2::new(bars_tab.right() + 2.0, mode_seg.top() + 2.0), egui::vec2(mode_half, 20.0));
 
             for (tab, label, target_line, active, tip) in [
                 (bars_tab, "Per-note", false, !line_mode, "Edit individual hit volume bars and per-sound levels"),
-                (line_tab, "Line", true, line_mode, "Edit a continuous volume line across the timeline (uniform volume per moment)"),
+                (
+                    line_tab,
+                    "Line",
+                    true,
+                    line_mode,
+                    "Edit a continuous volume line across the timeline (uniform volume per moment)\nClick: add · Drag: move · Right-click: delete · Double-click: Step / Ramp",
+                ),
             ] {
                 let resp = ui.interact(tab, ui.scope_id().with(("vol-lane-mode", label)), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label));
@@ -140,18 +147,8 @@ pub(super) fn show_panel_header(
                         .on_hover_text("Shape for the Ramp tool and Shift+drag");
                 });
             }
-        } else if below_top + 14.0 <= volume_lane.bottom() - 2.0 {
-            painter.text(Pos2::new(seg.left() + 2.0, below_top + 7.0), Align2::LEFT_CENTER, "Click: add · Drag: move", FontId::proportional(10.5), p.muted);
-            if below_top + 29.0 <= volume_lane.bottom() - 2.0 {
-                painter.text(
-                    Pos2::new(seg.left() + 2.0, below_top + 22.0),
-                    Align2::LEFT_CENTER,
-                    "R-click: del · Dbl: Step/Ramp",
-                    FontId::proportional(10.5),
-                    p.muted,
-                );
-            }
         }
+        // The Line mode's mouse help is the Line tab's tooltip (declutter, owner 2026-12-13).
     } else if !view.mixer && keys.is_some() {
         velocity_hints::paint(painter, seg, volume_lane.bottom(), p.muted);
     }

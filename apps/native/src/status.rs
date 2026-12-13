@@ -224,15 +224,20 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             .min_size(egui::vec2(0.0, 22.0))
                     };
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for s in PLAYBACK_SPEEDS {
-                        if ui
-                            .add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s))
-                            .on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" })
-                            .clicked()
-                        {
-                            app.set_speed(s);
-                        }
-                    }
+                    // One speed menu instead of six buttons (declutter, owner 2026-12-13).
+                    let speed_tip = if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" };
+                    ui.add_enabled_ui(!busy, |ui| {
+                        let label = egui::RichText::new(format!("Speed {}%", (speed * 100.0).round())).size(11.0).color(p.secondary);
+                        let (menu, _) = egui::containers::menu::MenuButton::new(label).ui(ui, |ui| {
+                            for s in PLAYBACK_SPEEDS {
+                                if ui.add(egui::Button::selectable(speed == s, format!("{}%", (s * 100.0).round()))).clicked() {
+                                    app.set_speed(s);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        menu.on_hover_text(speed_tip);
+                    });
                     let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
                     ui.add_space(2.0);
                     if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {

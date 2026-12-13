@@ -418,3 +418,20 @@ fn a_lost_grip_release_never_drags_with_the_button_up() {
     h.run_steps(4);
     assert_ne!(h.state().scene.as_ref().unwrap().divisor, 4, "the slider picks a divisor after a lost grip release");
 }
+
+/// Declutter: the six speed buttons in the status bar are one Speed menu; each speed is still one
+/// click away.
+#[test]
+fn the_status_bar_speed_menu_sets_the_playback_speed() {
+    let scratch = Scratch::new("redesign-speed-menu");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    assert!(h.query_by_label("50%").is_none(), "the speeds are not six buttons any more");
+    h.get_by_label("Speed 100%").click();
+    h.run_steps(3);
+    h.get_by_label("50%").click();
+    h.run_steps(3);
+    assert_eq!(h.state().app.playback_speed(), 0.5, "50% from the Speed menu");
+    assert!(h.query_by_label("Speed 50%").is_some(), "the menu button names the speed in use");
+}
