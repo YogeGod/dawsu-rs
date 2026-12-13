@@ -59,7 +59,7 @@ fn hint(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser) {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(HINT).size(11.0));
         ui.horizontal(|ui| {
-            if ui.button(RichText::new("Show me").size(11.0)).clicked() {
+            if ui.button(RichText::new("Open it").size(11.0)).clicked() {
                 let folder = state.query.folder.clone();
                 open_at(state, folder);
                 close_hint(app);
