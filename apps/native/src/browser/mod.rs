@@ -7,6 +7,7 @@
 //! a virtualized sortable list (`browser_table`) and the preview card (`browser_preview`).
 
 pub(crate) mod actions;
+pub(crate) mod entry_ui;
 pub(crate) mod facets_ui;
 pub(crate) mod imports;
 pub(crate) mod state;
@@ -250,15 +251,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let data_root = app.data_root().to_path_buf();
     let (pool, fingerprints) = (state.services.pool(&data_root), state.services.fingerprints(&data_root));
     crate::browser_filters::show_top_bar(ui, app, state, &pool, &fingerprints);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let pop = ui.add(egui::Button::new(RichText::new("Open in window").size(11.0)).min_size(egui::vec2(0.0, 22.0)));
-        if pop.on_hover_text("Open the sample browser in its own window (you can move it to a second screen)").clicked() {
-            state.window_open = true;
-            state.row_focused = false;
-        }
-        folder_menu(ui, state, place.root.as_deref());
-    });
+    entry_ui::show(ui, app, state, place.root.as_deref());
     crate::browser_filters::show_search_bar(ui, &mut state.query.search, false);
     if state.filters_open {
         crate::browser_filters::show(ui, &mut state.query);
@@ -278,26 +271,6 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
         ui.add_space(6.0);
         preview(ui, app, scene, state, 36.0);
-    });
-}
-
-/// The docked tab's folder button: the current folder, with the tree in its menu.
-fn folder_menu(ui: &mut egui::Ui, state: &mut Browser, root: Option<&Path>) {
-    let Some(tree) = state.source.as_ref().map(|s| std::sync::Arc::clone(&s.tree)) else { return };
-    let root_name = root.and_then(Path::file_name).and_then(|n| n.to_str()).unwrap_or("Place").to_string();
-    let current = state.query.folder.clone().filter(|f| !f.is_empty());
-    let label = current.as_deref().map_or(root_name.clone(), |f| f.rsplit('/').next().unwrap_or(f).to_string());
-    let button = egui::Button::new(RichText::new(format!("Folder: {label}")).size(11.0)).min_size(egui::vec2(ui.available_width(), 22.0));
-    egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
-        ui.set_min_width(240.0);
-        ui.set_max_height(380.0);
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
-                state.query.folder = picked;
-            }
-        });
-        ui.separator();
-        ui.checkbox(&mut state.query.folder_only, "This folder only (no subfolders)");
     });
 }
 

@@ -20,7 +20,8 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 35] = [
+pub const WINDOWS: [&str; 36] = [
+    "sampleBrowser",
     "separateDrumsAi",
     "attachDrumStem",
     "clearDrumStem",
@@ -93,7 +94,8 @@ const DOCUMENT_ROWS: [&str; 13] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 31] = [
+const KEYSOUNDS_SAFE: [&str; 32] = [
+    "sampleBrowser",
     "openFolder",
     "save",
     "startScreen",
@@ -497,6 +499,8 @@ fn render_rows(
                 let mut button = egui::Button::new(label);
                 if id == "mapsetOverview" {
                     button = button.shortcut_text("F2");
+                } else if id == "sampleBrowser" {
+                    button = button.shortcut_text(crate::browser::entry_ui::SHORTCUT_TEXT);
                 }
                 if ux_hints::attach(ui.add_enabled(allow, button), id, allow, hints).clicked() {
                     *ask = Some(Ask::Window(id));

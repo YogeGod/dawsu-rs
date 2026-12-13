@@ -251,7 +251,7 @@ fn the_docked_tab_pops_out_shows_the_picked_card_and_brings_it_back() {
     harness.run_steps(3);
     assert_eq!(harness.state().browser.selected_key(), Some("Lasse/kick_punchy_02.wav"));
 
-    harness.get_by_label("Open in window").click();
+    harness.get_by_label_contains(crate::browser::entry_ui::OPEN_LABEL).click();
     harness.run_steps(3);
     assert!(harness.state().browser.window_open);
     assert!(harness.query_by_label("The sample browser is in its own window.").is_some());
@@ -348,6 +348,57 @@ fn a_sample_dropped_on_the_empty_timeline_starts_at_its_hit() {
     assert_eq!(trimmed.len(), 1, "the late snare goes in cut to its hit: {trimmed:?}");
 }
 
+#[test]
+fn the_sidebar_shows_the_way_into_the_browser_a_breadcrumb_a_one_time_hint_f3_and_a_view_menu_entry() {
+    let scratch = Scratch::new("smoke-sample-browser-entry");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = pack_library(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = true;
+    });
+    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
+    harness.run_steps(3);
+
+    // One clear button, with its shortcut.
+    let open = crate::browser::entry_ui::OPEN_LABEL;
+    assert!(harness.query_by_label_contains(open).is_some(), "the sidebar has an {open:?} button");
+
+    // The first time: a hint. "Got it" closes it for good (saved in the preferences file).
+    let hint = "The sample browser has a folder tree";
+    assert!(harness.query_by_label_contains(hint).is_some(), "the one-time hint shows");
+    harness.get_by_label("Got it").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains(hint).is_none(), "the hint is gone");
+    assert!(harness.state().app.preferences().sample_browser_hint_seen);
+
+    // The breadcrumb: the place and the open folder; a part opens the window at that folder.
+    harness.state_mut().browser.query.folder = Some("Lasse".into());
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Open the browser at Lasse").is_some());
+    harness.get_by_label("Open the browser at library").click();
+    harness.run_steps(2);
+    assert!(harness.state().browser.window_open, "the crumb opens the window");
+    assert_eq!(harness.state().browser.query.folder, None, "at the place's root");
+
+    // F3 closes and opens it; so does View > Sample browser.
+    harness.key_press(crate::browser::entry_ui::SHORTCUT);
+    harness.run_steps(2);
+    assert!(!harness.state().browser.window_open, "F3 closes the window");
+    harness.key_press(crate::browser::entry_ui::SHORTCUT);
+    harness.run_steps(2);
+    assert!(harness.state().browser.window_open, "F3 opens it");
+    harness.state_mut().browser.window_open = false;
+    harness.run_steps(2);
+    click_menu_item(&mut harness, "View", "Sample browser");
+    harness.run_steps(2);
+    assert!(harness.state().browser.window_open, "View > Sample browser opens it");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
     read.flatten()
@@ -411,4 +462,44 @@ fn render_sample_browser_shots() {
     harness.event(egui::Event::PointerGone);
     harness.run_steps(10);
     harness.render().expect("wgpu render").save(dir.join("sample-browser-docked.png")).unwrap();
+}
+
+/// Before/after shots of the sidebar's way into the sample browser, on a copy of the Reptile
+/// showcase map. Off unless `DAWSU_ENTRY_SHOTS` names an output folder.
+#[test]
+fn render_sample_browser_entry_shots() {
+    let Ok(dir) = std::env::var("DAWSU_ENTRY_SHOTS") else { return };
+    let showcase = PathBuf::from(r"E:\dev-caches\showcase-maps\Periphery - Reptile");
+    if !showcase.is_dir() {
+        return;
+    }
+    let _guard = warp_snapshot_guard();
+    let dir = PathBuf::from(dir);
+    fs::create_dir_all(&dir).unwrap();
+    let scratch = Scratch::new("shots-sample-browser-entry");
+    let mapset = scratch.path("Periphery - Reptile");
+    fs::create_dir_all(&mapset).unwrap();
+    let mut osu = None;
+    for e in fs::read_dir(&showcase).unwrap().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_file()) {
+            let to = mapset.join(e.file_name());
+            fs::copy(e.path(), &to).unwrap();
+            if to.extension().is_some_and(|x| x == "osu") && osu.is_none() {
+                osu = Some(to);
+            }
+        }
+    }
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, osu.expect("the showcase has a .osu"));
+    harness.state_mut().app.update_preferences(|p| p.show_browser = true);
+    harness.run_steps(5);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while harness.state().browser.query_cache.is_none() {
+        assert!(Instant::now() < deadline, "the mapset list never filled");
+        harness.run_steps(1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    harness.event(egui::Event::PointerGone);
+    harness.run_steps(10);
+    harness.render().expect("wgpu render").save(dir.join("sample-browser-entry.png")).unwrap();
 }
