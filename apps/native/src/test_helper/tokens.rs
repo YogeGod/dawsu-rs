@@ -181,8 +181,8 @@ pub(crate) fn design_tokens(ctx: &egui::Context, live: &Palette) -> DesignTokens
         style.text_styles.iter().map(|(s, font)| (style_name(s), TextStyleToken { size: font.size, family: family_name(&font.family) })).collect();
     let spacing = Spacing { item_spacing: style.spacing.item_spacing.into(), button_padding: style.spacing.button_padding.into() };
     let modal = crate::chrome::ModalSpec::new("", "", 0.0);
-    // The backdrop colour of `chrome.rs` (`backdrop_color(Color32::from_rgba_unmultiplied(6, 8, 13, ..))`).
-    let backdrop = Color32::from_rgba_unmultiplied(6, 8, 13, modal.backdrop_alpha);
+    // The backdrop colour of `chrome.rs` (`modal_frame` uses `theme::scrim()`).
+    let backdrop = theme::scrim();
     DesignTokens {
         v: TOKENS_VERSION,
         made_ms: dawsu_test_helper::utc_now_ms(),
@@ -193,7 +193,7 @@ pub(crate) fn design_tokens(ctx: &egui::Context, live: &Palette) -> DesignTokens
         visuals,
         text_styles,
         spacing,
-        radii: Radii { widget: w.inactive.corner_radius.nw, window: v.window_corner_radius.nw, modal: modal.radius },
+        radii: Radii { widget: w.inactive.corner_radius.nw, window: v.window_corner_radius.nw, modal: theme::RADIUS_PANEL },
         modal: ModalTokens { backdrop: colour(backdrop), header_height: modal.header_h },
         // The files `theme::apply` embeds; Inter is variable (400, 500 and 600 in use).
         fonts: vec![
