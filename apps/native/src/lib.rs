@@ -594,23 +594,14 @@ impl Native {
         // Edits, undo and mutes change the view state: the lanes are read again when it does.
         // The scene (lanes, selection, snap, coverage) is built once per view state and shared.
         // A new map or an edit can change the drum rows (Tauri `sync_on_document_open` each tick).
-        {
-            perf_probe::probe!("drums.sync");
-            self.drums.sync_on_document_open(&mut self.app);
-        }
+        self.drums.sync_on_document_open(&mut self.app);
         let scene_token = self.app.view_state_token().without_transport();
         let scene_changed = self.token != Some(scene_token) || self.drum_rev != self.drums.revision();
         if scene_changed {
             perf_probe::probe!("scene.rebuild");
             self.drum_rev = self.drums.revision();
-            {
-                perf_probe::probe!("scene.snapshot");
-                self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
-            }
-            perf_probe::probe!(stamp_probe = "scene.selection_stamp");
+            self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
             self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
-            perf_probe::probe_end!(stamp_probe);
-            perf_probe::probe!(drum_probe = "scene.drums_decorate");
             // The drum rows decorate the scene as the Tauri `DrumView::decorate` does.
             let keys: Vec<(String, String)> =
                 self.scene.as_ref().map(|s| s.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect()).unwrap_or_default();
@@ -619,8 +610,6 @@ impl Native {
             if let (Some(scene), Some(rows)) = (self.scene.as_mut(), decorated.and_then(|d| d.drum_rows)) {
                 scene.drum_rows = Some(rows);
             }
-            perf_probe::probe_end!(drum_probe);
-            perf_probe::probe!("scene.lanes");
             let drum_rows = self.scene.as_ref().and_then(|s| s.drum_rows.as_ref()).filter(|_| self.drum_view.as_ref().is_some_and(|v| v.enabled));
             self.lanes = match (self.scene.as_ref(), drum_rows) {
                 (Some(scene), Some(rows)) => timeline::drum_lanes_with(scene, rows, &self.lane_options),
@@ -632,7 +621,6 @@ impl Native {
         // The difficulty tabs count matches at the Shared Base window's leniency, so both agree.
         let leniency = self.shared_base.leniency();
         if scene_changed || self.strip_leniency != leniency {
-            perf_probe::probe!("strip.matched");
             self.strip_leniency = leniency;
             self.strip_matched =
                 if self.app.shared_base_enabled() { strip::matched_counts(&self.app.shared_base_diff_projections(leniency)) } else { Default::default() };

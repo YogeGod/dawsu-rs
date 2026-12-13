@@ -142,15 +142,11 @@ impl Stats {
             v.last().unwrap().as_secs_f64() * 1e3,
         );
         let total_of = |n: &str| spans.iter().find(|s| s.0 == n).map_or(Duration::ZERO, |s| s.1);
-        let top: Duration = ["app.poll", "drums.sync", "scene.rebuild", "strip.matched", "show_editor"].iter().map(|n| total_of(n)).sum();
+        let top: Duration = ["app.poll", "scene.rebuild", "show_editor"].iter().map(|n| total_of(n)).sum();
         let unaccounted = total_of("draw_ui").saturating_sub(top);
         eprintln!("    {:<26} avg/frame={:>6.3}ms", "(draw_ui unaccounted)", unaccounted.as_secs_f64() * 1e3 / frames);
         for (name, total, max, count) in spans.iter().take(26) {
-            eprintln!(
-                "    {name:<26} avg/frame={:>6.3}ms max={:>6.2}ms calls={count}",
-                total.as_secs_f64() * 1e3 / frames,
-                max.as_secs_f64() * 1e3
-            );
+            eprintln!("    {name:<26} avg/frame={:>6.3}ms max={:>6.2}ms calls={count}", total.as_secs_f64() * 1e3 / frames, max.as_secs_f64() * 1e3);
         }
     }
 }
