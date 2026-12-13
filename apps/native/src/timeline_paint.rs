@@ -165,6 +165,57 @@ pub fn paint_waveform_lod_gain(
     }
 }
 
+/// The timeline's cached band mipmap: the bins' address, length and fingerprint, and the mipmap.
+pub type WaveMipmapSlot = Option<(usize, usize, u64, WaveMipmap)>;
+
+/// The Song row waveform of `app`'s active audio (the song, or the drum stem while it plays),
+/// when `show` is on: `x_span` is the time area's left edge and width, `view_span` the view
+/// start, ms per pixel and the song length. It rebuilds the band mipmap in `slot` only when the
+/// bins change, and drops it when there are none.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_song_row_wave(
+    painter: &Painter,
+    song_row: Rect,
+    x_span: (f32, f32),
+    view_span: (f64, f64, f64),
+    show: bool,
+    app: &dawsu_application::Application,
+    slot: &mut WaveMipmapSlot,
+    clip_red: Color32,
+) {
+    let bins = app.active_waveform();
+    let (start_ms, ms_per_px, duration_ms) = view_span;
+    if bins.is_empty() {
+        *slot = None;
+        return;
+    }
+    if !show || duration_ms <= 0.0 {
+        return;
+    }
+    let key = (bins.as_ptr() as usize, bins.len(), crate::wave::wave_fingerprint(bins));
+    if slot.as_ref().is_none_or(|(p, l, fp, _)| (*p, *l, *fp) != key) {
+        *slot = Some((key.0, key.1, key.2, WaveMipmap::build(bins)));
+    }
+    if let Some((_, _, _, mipmap)) = slot.as_ref() {
+        let levels = app.active_wave_levels();
+        paint_song_wave(
+            painter,
+            song_row,
+            x_span.0,
+            x_span.1,
+            start_ms,
+            ms_per_px,
+            duration_ms,
+            app.song_offset(),
+            bins,
+            mipmap,
+            levels,
+            clip_red,
+            app.wave_gain(),
+        );
+    }
+}
+
 /// Paints the Song row waveform in the sample browser's Cubase-style look (owner request
 /// 2026-12-12): the true min/max of each pixel column as a light peak band, a stronger RMS core,
 /// light outlines and a flat line where the song is silent. Each column takes its drum color

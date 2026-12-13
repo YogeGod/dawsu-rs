@@ -1575,35 +1575,10 @@ pub fn show(
         song_splitter_active,
         &mut actions,
     );
-    // The waveform (Tauri `waveform`): shifted by the audio offset, coloured by low/mid/high bands,
-    // with the white RMS core and red clip caps where peaks hit >= 0.99.
-    let bins = app.active_waveform();
-    let offset_ms = app.song_offset();
-    if view.show_waveform && song.duration_ms > 0.0 && !bins.is_empty() {
-        let wave_key = (bins.as_ptr() as usize, bins.len(), crate::wave::wave_fingerprint(bins));
-        if view.cache.wave_mipmap.as_ref().is_none_or(|(p, l, fp, _)| (*p, *l, *fp) != wave_key) {
-            view.cache.wave_mipmap = Some((wave_key.0, wave_key.1, wave_key.2, crate::wave::WaveMipmap::build(bins)));
-        }
-        if let Some((_, _, _, mipmap)) = view.cache.wave_mipmap.as_ref() {
-            crate::timeline_paint::paint_song_wave(
-                &painter,
-                song_row,
-                time_left,
-                width,
-                view.start_ms,
-                view.ms_per_px,
-                song.duration_ms,
-                offset_ms,
-                bins,
-                mipmap,
-                app.active_wave_levels(),
-                p.error,
-                app.wave_gain(),
-            );
-        }
-    } else if bins.is_empty() {
-        view.cache.wave_mipmap = None;
-    }
+    // The waveform: Cubase-style min/max/RMS in drum colors, shifted by the audio offset.
+    let (x_span, show) = ((time_left, width), view.show_waveform);
+    let view_span = (view.start_ms, view.ms_per_px, song.duration_ms);
+    crate::timeline_paint::paint_song_row_wave(&painter, song_row, x_span, view_span, show, app, &mut view.cache.wave_mipmap, p.error);
     // While the song decodes the row has no waveform yet: it says so (UX review M4).
     if app.is_song_loading() {
         let at = Rect::from_center_size(Pos2::new((time_left + song_row.right()) / 2.0, song_row.center().y), egui::vec2(200.0, 20.0));
