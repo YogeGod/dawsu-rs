@@ -279,11 +279,23 @@ fn the_snap_divisor_slider_picks_a_divisor_by_click_and_drag() {
         .into_iter()
         .flat_map(|p| [1024.0, 1152.0, 1280.0, 1366.0, 1440.0, 1536.0, 1600.0, 1920.0, 2560.0].map(move |w| (p, w)))
     {
-        snap_slider_case(preset, width);
+        snap_slider_case(preset, width, &[]);
     }
 }
 
-fn snap_slider_case(preset: dawsu_application::WorkspacePreset, width: f32) {
+/// The same with the owner's narrowed groups (their `toolbar-groups.json`: Snap, Vol and Audition
+/// dragged to icons only).
+#[test]
+fn the_snap_divisor_slider_works_with_narrowed_groups() {
+    use dawsu_application::WorkspacePreset;
+    for (preset, width) in
+        [WorkspacePreset::Focus, WorkspacePreset::Studio].into_iter().flat_map(|p| [1024.0, 1366.0, 1600.0, 1920.0, 2560.0].map(move |w| (p, w)))
+    {
+        snap_slider_case(preset, width, &["snap", "vol", "audition"]);
+    }
+}
+
+fn snap_slider_case(preset: dawsu_application::WorkspacePreset, width: f32, narrow: &[&str]) {
     use dawsu_editor::tempo::SnapMode;
     use egui_kittest::kittest::NodeT;
     let scratch = Scratch::new(&format!("redesign-snap-slider-{preset:?}-{width}"));
@@ -291,6 +303,9 @@ fn snap_slider_case(preset: dawsu_application::WorkspacePreset, width: f32) {
     let mut h = super::build_harness_with_size(&scratch, egui::vec2(width, 900.0));
     h.state_mut().app.set_workspace_preset(preset);
     open_copied_map(&mut h, source);
+    for key in narrow {
+        crate::toolbar_groups::set_narrow_for_tests(&h.ctx, key);
+    }
     h.run_steps(8);
     h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
     h.run_steps(4);
