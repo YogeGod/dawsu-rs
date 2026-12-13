@@ -156,12 +156,15 @@ mod sound_sets;
 pub mod spectrum;
 mod unwritten;
 use skin_only::sample_path;
+pub mod wave_gain;
 pub mod waveform;
 pub use dawsu_audio::{AudioTelemetryHandle, SpectrumTap};
 use dawsu_editor::commands::CommandCatalog;
 pub use dawsu_editor::commands::KeyMap;
 #[cfg(test)]
 use dawsu_editor::keys::KeyChord;
+/// The song's min/max/RMS columns per zoom level (Song row waveform, R-SONG-WAVE-CUBASE).
+pub use dawsu_media_pool::wave::WaveLevels;
 pub use default_copies::{DefaultCopy, reason_words, sound_words};
 pub use edit_workflows::{RangeOperation, TimelineEdit, VolumeScope};
 pub use editor_meter::{EditorBarSection, EditorTimeSignature};
@@ -300,6 +303,7 @@ enum JobResult {
         generation: u64,
         song: Option<Arc<AudioClip>>,
         waveform: Vec<WaveBin>,
+        levels: Option<Arc<WaveLevels>>,
         warning: Option<String>,
     },
     DrumStemReady {
@@ -307,6 +311,7 @@ enum JobResult {
         path: PathBuf,
         clip: Option<Arc<AudioClip>>,
         waveform: Vec<WaveBin>,
+        levels: Option<Arc<WaveLevels>>,
         warning: Option<String>,
     },
     DrumVstReady {
@@ -395,6 +400,8 @@ pub struct Application {
     sample_file: Option<(PathBuf, (u64, std::time::SystemTime), Arc<AudioClip>)>,
     pub(crate) playback_speed: f64,
     pub waveform: Vec<WaveBin>,
+    /// The song's min/max/RMS columns per zoom level, built with `waveform` off the UI thread.
+    song_wave_levels: Option<Arc<WaveLevels>>,
     pub(crate) preferences: Preferences,
     pub(crate) status: String,
     pub(crate) error: Option<String>,
@@ -415,6 +422,7 @@ pub struct Application {
     drum_stem_path: Option<PathBuf>,
     drum_stem: Option<Arc<AudioClip>>,
     drum_stem_waveform: Option<Arc<Vec<WaveBin>>>,
+    drum_stem_wave_levels: Option<Arc<WaveLevels>>,
     pub(crate) drum_stem_loading: bool,
     monitor_stem: bool,
     drum_stem_auto_monitor: bool,
@@ -468,6 +476,8 @@ pub struct Application {
     /// Zoom steps asked by Zoom in/out (+1 in, -1 out) for the native timeline to take.
     zoom_steps: i32,
     pub(crate) row_height: f32,
+    /// The Song row's vertical waveform zoom, saved per map (`wave_gain`).
+    pub(crate) wave_gain: f32,
     project_root: Option<PathBuf>,
     project: Option<project::Project>,
     pub(crate) base_layer: base_layer::SharedBaseRuntime,
@@ -648,6 +658,7 @@ impl Application {
             song: None,
             playback_speed: 1.0,
             waveform: Vec::new(),
+            song_wave_levels: None,
             preferences,
             status: "Open a difficulty to start".into(),
             error,
@@ -668,6 +679,7 @@ impl Application {
             drum_stem_path: None,
             drum_stem: None,
             drum_stem_waveform: None,
+            drum_stem_wave_levels: None,
             drum_stem_loading: false,
             monitor_stem: false,
             drum_stem_auto_monitor: false,
@@ -710,6 +722,7 @@ impl Application {
             zoom: 0.12,
             zoom_steps: 0,
             row_height: 30.0,
+            wave_gain: 1.0,
             locator_left: 0.0,
             locator_right: 10000.0,
             cycle: false,

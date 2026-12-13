@@ -838,6 +838,8 @@ pub enum Action {
     ToggleVst(usize),
     /// The wheel set the lanes' height.
     RowHeight(f32),
+    /// Ctrl+Alt+wheel or the Song row control set the waveform height (0.25x-8x).
+    WaveGain(f32),
     /// The Song bar splitter committed a new Song row height (`44..=220 px`).
     SongHeight(f32),
     /// Session-only Reference Guide difficulty choice.
@@ -1058,6 +1060,9 @@ pub fn show(
     let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom() + guide_h), main.max);
     let width = main.right() - time_left;
     let zoom_cap = View::zoom_out_cap(song.duration_ms, width);
+    if let Some(g) = crate::timeline_paint::take_wave_gain_wheel(ui, song_row, app.wave_gain()) {
+        actions.push(Action::WaveGain(g));
+    }
 
     // Ctrl+Alt+wheel over the lane headers cycles that lane's colour (down: the next swatch); Ctrl
     // alone no longer does, as Ctrl+wheel zooms over the timeline (UX review L9).
@@ -1184,11 +1189,15 @@ pub fn show(
     let over_slider_drawer = !view.ruler_scrubbing
         && slider_drawer_h > 0.5
         && ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| slider_drawer_rect.contains(p));
-    let allow_song_click = !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy();
+    // A press on the Song row's legend and zoom control is the control's, not a scrub start.
+    let over_wave_control =
+        !view.ruler_scrubbing && view.show_waveform && !app.active_waveform().is_empty() && crate::timeline_paint::over_wave_gain_control(ui, song_row);
+    let allow_song_click = !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy() && !over_wave_control;
     let song_obj_clicked =
         keys.is_none() && crate::song_objects_ui::hit_test_song_object_click(ui, song_row, time_left, main.right(), view, song, allow_song_click, &mut actions);
     let ruler_blocked = song_splitter_active
         || over_slider_drawer
+        || over_wave_control
         || song_obj_clicked
         || view.pressing
         || view.vol_handles.is_active()
@@ -1563,33 +1572,10 @@ pub fn show(
         song_splitter_active,
         &mut actions,
     );
-    // The waveform (Tauri `waveform`): shifted by the audio offset, coloured by low/mid/high bands,
-    // with the white RMS core and red clip caps where peaks hit >= 0.99.
-    let bins = app.active_waveform();
-    let offset_ms = app.song_offset();
-    if view.show_waveform && song.duration_ms > 0.0 && !bins.is_empty() {
-        let wave_key = (bins.as_ptr() as usize, bins.len(), crate::wave::wave_fingerprint(bins));
-        if view.cache.wave_mipmap.as_ref().is_none_or(|(p, l, fp, _)| (*p, *l, *fp) != wave_key) {
-            view.cache.wave_mipmap = Some((wave_key.0, wave_key.1, wave_key.2, crate::wave::WaveMipmap::build(bins)));
-        }
-        if let Some((_, _, _, mipmap)) = view.cache.wave_mipmap.as_ref() {
-            crate::timeline_paint::paint_waveform_lod(
-                &painter,
-                song_row,
-                time_left,
-                width,
-                view.start_ms,
-                view.ms_per_px,
-                song.duration_ms,
-                offset_ms,
-                bins,
-                mipmap,
-                p.error,
-            );
-        }
-    } else if bins.is_empty() {
-        view.cache.wave_mipmap = None;
-    }
+    // The waveform: Cubase-style min/max/RMS in drum colors, shifted by the audio offset.
+    let (x_span, show) = ((time_left, width), view.show_waveform);
+    let view_span = (view.start_ms, view.ms_per_px, song.duration_ms);
+    crate::timeline_paint::paint_song_row_wave(&painter, song_row, x_span, view_span, show, app, &mut view.cache.wave_mipmap, p.error);
     // While the song decodes the row has no waveform yet: it says so (UX review M4).
     if app.is_song_loading() {
         let at = Rect::from_center_size(Pos2::new((time_left + song_row.right()) / 2.0, song_row.center().y), egui::vec2(200.0, 20.0));
@@ -2305,6 +2291,12 @@ pub fn show(
         crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), hover, eff, alt && app.tool() != dawsu_editor::tools::ToolKind::Draw, p);
     }
 
+    if view.show_waveform
+        && !app.active_waveform().is_empty()
+        && let Some(g) = crate::timeline_paint::wave_gain_control(ui, song_row, app.wave_gain())
+    {
+        actions.push(Action::WaveGain(g));
+    }
     crate::timeline_ux::paint_song_bar_splitter(&painter, song_row.bottom(), rect.left(), rect.right(), song_splitter_active, p);
     crate::timeline_ux::paint_playheads(
         &painter,

@@ -57,21 +57,48 @@ pub fn column(bins: &[WaveBin], height: f32) -> Option<Column> {
     })
 }
 
-/// `lazerWaveColour`: the bands quantised to 1/16, then `blendWaveColour`: low red, mid cyan, high
-/// gold, weighted by each band to the 1.35th power; stronger columns are more opaque.
+/// The drum colors of the Song row waveform (R-SONG-WAVE-CUBASE): low band (20-100 Hz) is the
+/// kick, mid band (100-2000 Hz) the snare, high band (2-12 kHz) the hi-hats. They are the sample
+/// browser's role colors (`role_color`), so one drum has one color on every screen.
+pub fn drum_colors() -> [Color32; 3] {
+    use dawsu_application::media_facets::Role;
+    let role = crate::browser::wave_paint::role_color;
+    [role(Role::Kick), role(Role::Snare), role(Role::Hat)]
+}
+
+/// The Song row legend: each drum color, its name and its band.
+pub fn drum_legend() -> [(&'static str, &'static str, Color32); 3] {
+    let [kick, snare, hats] = drum_colors();
+    [("Kick", "low", kick), ("Snare", "mid", snare), ("Hats", "high", hats)]
+}
+
+/// A column's color from its band energies (each 0-1, track-normalised), quantised to 1/16. The
+/// strongest band wins clearly (each band to the 3rd power), so a column takes the color of its
+/// loudest drum (`drum_colors`), and a mix sits between them. Stronger columns are more
+/// opaque. Silence takes the quiet blue-grey.
 pub fn wave_colour(low: f32, mid: f32, high: f32) -> Color32 {
     let q = |v: f32| (v.clamp(0.0, 1.0) * 16.0).round() / 16.0;
     let (low, mid, high) = (q(low), q(mid), q(high));
     if low + mid + high <= 1e-4 {
         return Color32::from_rgba_unmultiplied(110, 160, 195, 71);
     }
-    let (wl, wm, wh) = (low.powf(1.35), mid.powf(1.35), high.powf(1.35));
+    let (wl, wm, wh) = (low.powi(3), mid.powi(3), high.powi(3));
     let sum = if wl + wm + wh > 0.0 { wl + wm + wh } else { 1.0 };
-    let r = (255.0 * wl + 32.0 * wm + 255.0 * wh) / sum;
-    let g = (62.0 * wl + 216.0 * wm + 244.0 * wh) / sum;
-    let b = (48.0 * wl + 206.0 * wm + 196.0 * wh) / sum;
+    let mix = |k: u8, s: u8, h: u8| ((f32::from(k) * wl + f32::from(s) * wm + f32::from(h) * wh) / sum).round() as u8;
     let a = 0.55 + 0.40 * low.max(mid).max(high).clamp(0.0, 1.0);
-    Color32::from_rgba_unmultiplied(r.round() as u8, g.round() as u8, b.round() as u8, (a * 255.0).round() as u8)
+    let [kick, snare, hats] = drum_colors();
+    Color32::from_rgba_unmultiplied(
+        mix(kick.r(), snare.r(), hats.r()),
+        mix(kick.g(), snare.g(), hats.g()),
+        mix(kick.b(), snare.b(), hats.b()),
+        (a * 255.0).round() as u8,
+    )
+}
+
+/// Whether a column starts a hit: its height jumps well over the column before it. The painter
+/// draws an onset column brighter, so attacks read sharp at every zoom.
+pub fn is_onset(prev_height: f32, height: f32) -> bool {
+    height >= 4.0 && height > prev_height * 1.6 + 2.0
 }
 
 /// `trackShade`: a slider track's fill, the combo colour 38 % of the way from #111111.
@@ -331,7 +358,7 @@ mod tests {
         WaveBin { peak: amp, low, mid, high, amp_l: amp, amp_r: amp, true_peak: amp }
     }
 
-    /// A pure mid column is cyan; its peak and RMS follow `waveform`'s scale.
+    /// A pure mid column takes the snare blue; its peak and RMS follow `waveform`'s scale.
     #[test]
     fn a_column_takes_its_bands_colour_and_scale() {
         let c = column(&[bin(0.5, 0.0, 1.0, 0.0), bin(0.5, 0.0, 1.0, 0.0)], 40.0).expect("bins");
@@ -339,10 +366,77 @@ mod tests {
         assert!(!c.clipped);
         assert!(column(&[bin(1.0, 0.5, 0.5, 0.0)], 40.0).unwrap().clipped);
         assert!((c.rms_l - 14.4).abs() < 1e-4);
-        assert_eq!(c.colour, Color32::from_rgba_unmultiplied(32, 216, 206, 242));
+        let snare = drum_colors()[1];
+        assert_eq!(c.colour, Color32::from_rgba_unmultiplied(snare.r(), snare.g(), snare.b(), 242));
         assert_eq!(column(&[], 40.0), None);
         // Silence takes the quiet blue.
         assert_eq!(wave_colour(0.0, 0.0, 0.0), Color32::from_rgba_unmultiplied(110, 160, 195, 71));
+    }
+
+    /// Synthetic kick, snare and hat columns (one band strong, the others weak, as `analyse` gives
+    /// for a 60 Hz thump, a 200 Hz-2 kHz crack and 8 kHz noise) each take their own drum color.
+    #[test]
+    fn kick_snare_and_hat_columns_take_distinct_drum_colors() {
+        let kick = column(&[bin(0.8, 1.0, 0.2, 0.05)], 40.0).unwrap().colour;
+        let snare = column(&[bin(0.7, 0.25, 0.9, 0.3)], 40.0).unwrap().colour;
+        let hat = column(&[bin(0.4, 0.05, 0.2, 0.85)], 40.0).unwrap().colour;
+        // The hue without its opacity (Color32 keeps premultiplied channels).
+        let near = |c: Color32, d: Color32| {
+            let [r, g, b, _] = c.to_srgba_unmultiplied();
+            (i32::from(r) - i32::from(d.r())).abs() + (i32::from(g) - i32::from(d.g())).abs() + (i32::from(b) - i32::from(d.b())).abs() < 40
+        };
+        let [k, s, h] = drum_colors();
+        assert!(near(kick, k), "kick {kick:?}");
+        assert!(near(snare, s), "snare {snare:?}");
+        assert!(near(hat, h), "hat {hat:?}");
+        // The Song row uses the sample browser's drum colors.
+        use dawsu_application::media_facets::Role;
+        let role = crate::browser::wave_paint::role_color;
+        assert_eq!([k, s, h], [role(Role::Kick), role(Role::Snare), role(Role::Hat)]);
+        // The three legend colors are far apart in hue (at least 60 degrees).
+        let hue = |c: Color32| {
+            let [r, g, b] = [c.r(), c.g(), c.b()].map(|v| f32::from(v) / 255.0);
+            let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+            let d = max - min;
+            let h = if max == r {
+                ((g - b) / d).rem_euclid(6.0)
+            } else if max == g {
+                (b - r) / d + 2.0
+            } else {
+                (r - g) / d + 4.0
+            };
+            h * 60.0
+        };
+        let legend = drum_legend();
+        for (i, a) in legend.iter().enumerate() {
+            for b in &legend[i + 1..] {
+                let gap = (hue(a.2) - hue(b.2)).abs();
+                let gap = gap.min(360.0 - gap);
+                assert!(gap >= 60.0, "{} vs {}: {gap:.0} degrees", a.0, b.0);
+            }
+        }
+    }
+
+    /// Each drum color, at the opacity of a half-strong column, reads at 3:1 or more on the canvas
+    /// of every built-in color scheme.
+    #[test]
+    fn drum_colors_read_on_every_color_scheme() {
+        for (scheme, name, _) in crate::schemes::SCHEMES {
+            let canvas = crate::schemes::parse_css_color(&crate::schemes::base_palette(scheme)["canvas"]).expect("canvas color");
+            for (drum, _, colour) in drum_legend() {
+                let over = |c: u8, bg: u8| (0.75 * f32::from(c) + 0.25 * f32::from(bg)).round() as u8;
+                let shown = Color32::from_rgb(over(colour.r(), canvas.r()), over(colour.g(), canvas.g()), over(colour.b(), canvas.b()));
+                let ratio = crate::schemes::contrast32(shown, canvas);
+                assert!(ratio >= 3.0, "{drum} on {name}: {ratio:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_onset_is_a_clear_jump_over_the_column_before() {
+        assert!(is_onset(2.0, 30.0));
+        assert!(!is_onset(28.0, 30.0), "a steady level is no onset");
+        assert!(!is_onset(0.0, 2.0), "a tiny column is no onset");
     }
 
     #[test]

@@ -209,6 +209,7 @@ impl Application {
                         self.pending_locators = None;
                         self.song = None;
                         self.waveform.clear();
+                        self.song_wave_levels = None;
                         self.drum_stem_generation = self.document_generation;
                         self.drum_stem_cancel.store(true, Ordering::Relaxed);
                         self.drum_stem_job = None;
@@ -217,6 +218,7 @@ impl Application {
                         self.drum_stem_path = None;
                         self.drum_stem = None;
                         self.drum_stem_waveform = None;
+                        self.drum_stem_wave_levels = None;
                         self.monitor_stem = false;
                     }
                     let keep_drum_vst = preserve.is_some() && self.drum_vst.is_some();
@@ -278,6 +280,7 @@ impl Application {
                         self.zoom = settings.zoom.unwrap_or(0.12).clamp(MIN_ZOOM, 3.0);
                         self.row_height = settings.row_height.unwrap_or(30.0).clamp(20.0, 65.0);
                         self.set_view_start(settings.view_start.clamp(0.0, duration));
+                        self.wave_gain = crate::wave_gain::clamp(settings.wave_gain.unwrap_or(1.0));
                         self.set_playback_position(0.0);
                     }
                     self.cycle_changed();

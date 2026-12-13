@@ -232,6 +232,7 @@ impl Native {
                     }
                     timeline::Action::Command(id) => self.app.command(id),
                     timeline::Action::RowHeight(height) => self.app.set_row_height(height),
+                    timeline::Action::WaveGain(gain) => self.app.set_wave_gain(gain),
                     timeline::Action::SongHeight(height) => {
                         let clamped = timeline_ux::clamp_song_height(height);
                         self.view.song_height = clamped;

@@ -126,6 +126,7 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
     assert_ne!(gen1, gen2);
     let second_wf_len = app.waveform.len();
     let second_rev = app.waveform_revision();
+    assert!(app.active_wave_levels().is_some_and(|l| (l.duration_ms - 2000.0).abs() < 1.0), "the worker built the min/max/RMS levels");
     assert!((app.duration_ms() - 2000.0).abs() < 1.0);
 
     // Inject a stale SongReady from the first generation and ensure it is dropped cleanly.
@@ -135,9 +136,11 @@ fn opening_a_second_map_cancels_first_decode_and_drops_late_song_ready() {
         generation: gen1,
         song: Some(stale_clip.clone()),
         waveform: vec![WaveBin { peak: 0.9, low: 0.1, mid: 0.2, high: 0.3, amp_l: 0.9, amp_r: 0.9, true_peak: 0.9 }; 3],
+        levels: None,
         warning: Some("stale warning".into()),
     });
     assert_eq!(app.waveform.len(), second_wf_len);
+    assert!(app.active_wave_levels().is_some(), "a stale result keeps the levels");
     assert_eq!(app.waveform_revision(), second_rev);
     assert!(!Arc::ptr_eq(app.song.as_ref().unwrap(), &stale_clip));
     assert!(app.warnings.is_empty());
