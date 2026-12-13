@@ -95,27 +95,8 @@ impl DiamondBatch {
     }
 }
 
-/// Paints the Song row waveform into a single batched `egui::Mesh` using `WaveMipmap` LOD.
-// Only the timeline.rs call before its WIRE lines uses this; remove it once timeline.rs calls paint_song_wave.
-#[allow(dead_code)]
-#[allow(clippy::too_many_arguments)]
-pub fn paint_waveform_lod(
-    painter: &Painter,
-    song_row: Rect,
-    time_left: f32,
-    width: f32,
-    start_ms: f64,
-    ms_per_px: f64,
-    duration_ms: f64,
-    offset_ms: f64,
-    bins: &[WaveBin],
-    mipmap: &WaveMipmap,
-    clip_red: Color32,
-) {
-    paint_waveform_lod_gain(painter, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins, mipmap, clip_red, 1.0);
-}
-
-/// `paint_waveform_lod` with the vertical zoom `gain` (0.25x-8x, `Application::wave_gain`): the
+/// The Song row waveform as band bars in one batched `egui::Mesh` (`WaveMipmap` LOD), the fallback
+/// of `paint_song_wave` while its levels build. `gain` is the vertical zoom (0.25x-8x): the
 /// amplitude scales, peaks past the row are cut at its edge. Onset columns (a clear jump over the
 /// column before) are drawn brighter, so attacks read sharp.
 #[allow(clippy::too_many_arguments)]
@@ -190,8 +171,6 @@ pub fn paint_waveform_lod_gain(
 /// (kick, snare, hats) from `bins`, onset columns are brighter and clipped columns get red caps.
 /// `gain` is the vertical zoom (0.25x-8x). Without `levels` (still building) it paints the
 /// band bars of `paint_waveform_lod_gain`.
-// Called from timeline.rs once its WIRE lines land (R-SONG-WAVE-CUBASE); drop the allow then.
-#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub fn paint_song_wave(
     painter: &Painter,
@@ -229,7 +208,8 @@ pub fn paint_song_wave(
         let a = ((t0 * bins_per_ms).floor().max(0.0) as usize).min(bins.len() - 1);
         let b = (((t0 + ms_per_px) * bins_per_ms).ceil() as usize).clamp(a + 1, bins.len());
         let band = mipmap.column_range(bins, a, b, half);
-        let height = (px.max - px.min) * half * gain;
+        // The onset follows the peak envelope (the bins), so a steady low tone does not stripe.
+        let height = band.map_or((px.max - px.min) * half, |c| c.peak_l + c.peak_r) * gain;
         let onset = crate::wave::is_onset(prev_height, height);
         prev_height = height;
         let colour = band.map_or(crate::wave::KICK, |c| c.colour);
@@ -261,7 +241,6 @@ fn onset_colour(colour: Color32) -> Color32 {
 /// Ctrl+Alt+wheel over the Song row: the new vertical waveform zoom (one notch is one step, up
 /// taller), or none. The wheel events it reads are taken out of this frame's input, so the
 /// timeline's own Ctrl and Alt wheel gestures (time zoom, snap step) do not also run.
-#[allow(dead_code)] // Until the timeline.rs WIRE line lands.
 pub fn take_wave_gain_wheel(ui: &egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
     if !ui.rect_contains_pointer(song_row) {
         return None;
@@ -280,18 +259,27 @@ pub fn take_wave_gain_wheel(ui: &egui::Ui, song_row: Rect, gain: f32) -> Option<
     Some(dawsu_application::wave_gain::stepped(gain, notches))
 }
 
+/// Where `wave_gain_control` sits in the Song row (its top right), or none in a row too small.
+fn wave_gain_strip(song_row: Rect) -> Option<Rect> {
+    let (w, h) = (236.0, 18.0);
+    (song_row.height() >= 2.0 * h && song_row.width() >= w + 12.0)
+        .then(|| Rect::from_min_size(Pos2::new(song_row.right() - w - 6.0, song_row.top() + 4.0), egui::vec2(w, h)))
+}
+
+/// Whether the pointer is on the Song row's legend and zoom control, so the row's own press
+/// (scrub the playhead, click an object) leaves it to the control.
+pub fn over_wave_gain_control(ui: &egui::Ui, song_row: Rect) -> bool {
+    wave_gain_strip(song_row).is_some_and(|strip| ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| strip.contains(p)))
+}
+
 /// The drum color legend and the vertical zoom control at the Song row's top right: three color
 /// keys (Kick, Snare, Hats), then `-`, the zoom (click: back to 1x) and `+`. Returns the new zoom
 /// when a button asks for one.
-#[allow(dead_code)] // Until the timeline.rs WIRE line lands.
 pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option<f32> {
     use dawsu_application::wave_gain::{MAX, MIN, label, stepped};
     let p = crate::theme::palette();
-    let (w, h) = (236.0, 18.0);
-    let strip = Rect::from_min_size(Pos2::new(song_row.right() - w - 6.0, song_row.top() + 4.0), egui::vec2(w, h));
-    if song_row.height() < 2.0 * h || song_row.width() < w + 12.0 {
-        return None;
-    }
+    let strip = wave_gain_strip(song_row)?;
+    let h = strip.height();
     ui.painter().rect_filled(strip, 4.0, p.canvas.gamma_multiply(0.85));
     let mut x = strip.left() + 6.0;
     for (name, band, colour) in crate::wave::DRUM_LEGEND {
@@ -392,6 +380,7 @@ mod tests {
 
     /// Rows of the rendered image whose pixels differ from the black background.
     fn painted_rows(gain: f32) -> usize {
+        let _guard = crate::smoke_tests::warp_snapshot_guard();
         let bins = loud_bins();
         let mip = WaveMipmap::build(&bins);
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 120.0)).build_ui(move |ui| {
@@ -419,6 +408,7 @@ mod tests {
 
     /// The painted rows (top, bottom) of each image column, or none for an empty column.
     fn column_extents(levels: dawsu_application::WaveLevels, gain: f32) -> Vec<Option<(u32, u32)>> {
+        let _guard = crate::smoke_tests::warp_snapshot_guard();
         let bins = loud_bins();
         let mip = WaveMipmap::build(&bins);
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 120.0)).build_ui(move |ui| {
@@ -542,6 +532,63 @@ mod tests {
         harness.get_by_label("2.0x").click();
         harness.run();
         assert_eq!(*harness.state(), 1.0);
+    }
+
+    /// A 2 s mono 16-bit WAV of a loud 1 kHz tone at 22.05 kHz.
+    fn tone_wav() -> Vec<u8> {
+        let (rate, frames) = (22_050u32, 44_100u32);
+        let mut bytes = Vec::new();
+        for part in [&b"RIFF"[..], &(36 + frames * 2).to_le_bytes(), b"WAVEfmt ", &16u32.to_le_bytes(), &1u16.to_le_bytes(), &1u16.to_le_bytes()] {
+            bytes.extend_from_slice(part);
+        }
+        for part in [&rate.to_le_bytes()[..], &(rate * 2).to_le_bytes(), &2u16.to_le_bytes(), &16u16.to_le_bytes(), b"data", &(frames * 2).to_le_bytes()] {
+            bytes.extend_from_slice(part);
+        }
+        for i in 0..frames {
+            let v = (i as f32 * std::f32::consts::TAU * 1_000.0 / rate as f32).sin() * 20_000.0;
+            bytes.extend_from_slice(&(v as i16).to_le_bytes());
+        }
+        bytes
+    }
+
+    /// In the whole editor: the song's levels arrive from the worker, the Song row shows the
+    /// legend, its + button and Ctrl+Alt+wheel set the waveform height, and neither seeks the
+    /// playhead nor zooms the time axis.
+    #[test]
+    fn kittest_editor_song_row_zoom_control_sets_the_height_only() {
+        let _guard = crate::smoke_tests::warp_snapshot_guard();
+        let scratch = dawsu_test_support::Scratch::new("song-wave-editor");
+        let dir = scratch.path("map");
+        std::fs::create_dir_all(&dir).expect("map folder");
+        std::fs::write(dir.join("song.wav"), tone_wav()).expect("song");
+        let osu = dir.join("map.osu");
+        std::fs::write(&osu, "osu file format v14\n\n[General]\nAudioFilename: song.wav\nMode: 0\n\n[Metadata]\nTitle:Wave\nArtist:dawsu!\nCreator:Tests\nVersion:Normal\n\n[TimingPoints]\n0,500,4,1,0,70,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n").expect("osu");
+        let mut harness = crate::smoke_tests::build_harness(&scratch);
+        crate::smoke_tests::open_copied_map(&mut harness, osu);
+        crate::smoke_tests::step_until(&mut harness, std::time::Duration::from_secs(20), |n| n.app.active_wave_levels().is_some());
+        harness.run_steps(2);
+        for name in ["Kick", "Snare", "Hats"] {
+            let _ = harness.get_by_label(name);
+        }
+        let (position, ms_per_px) = (harness.state().app.position_ms(), harness.state().view.ms_per_px);
+        let plus = harness.query_all_by_label("+").min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y)).expect("the Song row + button");
+        plus.click();
+        harness.run_steps(2);
+        assert!((harness.state().app.wave_gain() - dawsu_application::wave_gain::STEP).abs() < 1e-3, "+ makes the waveform taller");
+        assert_eq!(harness.state().app.position_ms(), position, "the + click does not seek");
+        let row = harness.get_by_label("Kick").rect();
+        harness.event(egui::Event::PointerMoved(Pos2::new(row.min.x - 200.0, row.center().y + 10.0)));
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -1.0),
+            modifiers: egui::Modifiers { ctrl: true, alt: true, command: true, ..Default::default() },
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        });
+        harness.run_steps(2);
+        assert_eq!(harness.state().app.wave_gain(), 1.0, "one notch down goes back to 1x");
+        assert_eq!(harness.state().app.position_ms(), position, "the control does not seek");
+        assert_eq!(harness.state().view.ms_per_px, ms_per_px, "Ctrl+Alt+wheel does not zoom the time axis");
     }
 
     /// Song-waveform shot for before/after reviews (R-SONG-WAVE-CUBASE). Off by default: set
