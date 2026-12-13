@@ -344,10 +344,10 @@ fn paint_drum_legend(painter: &Painter, song_row: Rect) {
     let Some(strip) = wave_gain_strip(song_row) else { return };
     let p = crate::theme::palette();
     let legend = Rect::from_min_max(strip.min, Pos2::new(strip.right() - GAIN_BUTTONS_W, strip.bottom()));
-    painter.rect_filled(legend, 4.0, p.canvas.gamma_multiply(0.6));
+    painter.rect_filled(legend, crate::theme::RADIUS_PANEL, p.canvas.gamma_multiply(0.6));
     for (name, _, colour, text) in legend_items(strip) {
         let key = Rect::from_center_size(Pos2::new(text.left() - 7.0, strip.center().y), egui::vec2(8.0, 8.0));
-        painter.rect_filled(key, 2.0, colour);
+        painter.rect_filled(key, crate::theme::RADIUS_MARK, colour);
         painter.text(text.left_center(), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(11.0), p.text);
     }
 }
@@ -372,7 +372,7 @@ pub fn wave_gain_control(ui: &mut egui::Ui, song_row: Rect, gain: f32) -> Option
         legend.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, name));
         legend.on_hover_text(format!("{name}: the {band} band is the loudest here"));
     }
-    ui.painter().rect_filled(buttons, 4.0, p.canvas.gamma_multiply(0.85));
+    ui.painter().rect_filled(buttons, crate::theme::RADIUS_PANEL, p.canvas.gamma_multiply(0.85));
     let h = strip.height();
     let mut next = None;
     let button = |ui: &mut egui::Ui, at: Rect, text: &str, enabled: bool, tip: &str| {
