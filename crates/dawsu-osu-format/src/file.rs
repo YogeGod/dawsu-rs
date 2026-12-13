@@ -1,7 +1,7 @@
 //! A `.osu` file held as its original lines (Responsibilities 1, 2, 4 to 7 and 14).
 //! A line that was not edited is written from its original bytes (invariant 2).
 
-use crate::records::{self, HitObject, KIND_CIRCLE, KIND_SLIDER, KIND_SPINNER, TimingPoint};
+use crate::records::{self, KIND_CIRCLE, KIND_SLIDER, KIND_SPINNER, TimingPoint};
 use crate::{Error, LineId};
 use dawsu_foundation::safe_write::{self, BackupPolicy, Warning as WriteWarning, WriteOutcome};
 use std::path::Path;
@@ -206,7 +206,7 @@ pub struct OsuFile {
     removed: Vec<(String, Vec<u8>)>,
     next_id: u64,
     /// The parsed `[HitObjects]`; every `&mut self` method clears it.
-    hit_objects: crate::memo::HitObjectMemo,
+    pub(crate) hit_objects: crate::memo::HitObjectMemo,
 }
 
 /// Sections in the order osu! writes them, for adding a missing one.
@@ -552,7 +552,7 @@ impl OsuFile {
         Ok(())
     }
 
-    fn records_in(&self, section_name: &str) -> Vec<(usize, LineId, String)> {
+    pub(crate) fn records_in(&self, section_name: &str) -> Vec<(usize, LineId, String)> {
         let mut out = Vec::new();
         for (i, line) in self.lines.iter().enumerate() {
             if line.section.as_deref() != Some(section_name) {
@@ -570,16 +570,6 @@ impl OsuFile {
     /// Every timing line lazer can read, in file order.
     pub fn timing_points(&self) -> Vec<TimingPoint> {
         self.records_in("TimingPoints").into_iter().filter_map(|(_, id, t)| records::parse_timing_point(id, &t).ok()).collect()
-    }
-
-    /// Every hit-object line lazer can read, in file order.
-    pub fn hit_objects(&self) -> Vec<HitObject> {
-        self.hit_objects_shared().to_vec()
-    }
-
-    /// [`Self::hit_objects`] without the copy: parsed once per edit and shared.
-    pub fn hit_objects_shared(&self) -> std::sync::Arc<[HitObject]> {
-        self.hit_objects.get_or_parse(|| self.records_in("HitObjects").into_iter().filter_map(|(_, id, t)| records::parse_hit_object(id, &t).ok()).collect()).clone()
     }
 
     // ---------------------------------------------------------------- editing (Responsibility 4)

@@ -5,8 +5,22 @@
 //! on a 4,000-object map (perf/hit-placement). Every `&mut` method of `OsuFile` clears the memo,
 //! so a read after an edit parses the edited lines.
 
-use crate::records::HitObject;
+use crate::OsuFile;
+use crate::records::{self, HitObject};
 use std::sync::{Arc, OnceLock};
+
+impl OsuFile {
+    /// Every hit-object line lazer can read, in file order.
+    pub fn hit_objects(&self) -> Vec<HitObject> {
+        self.hit_objects_shared().to_vec()
+    }
+
+    /// [`Self::hit_objects`] without the copy: parsed once per edit and shared.
+    pub fn hit_objects_shared(&self) -> Arc<[HitObject]> {
+        let parse = || self.records_in("HitObjects").into_iter().filter_map(|(_, id, t)| records::parse_hit_object(id, &t).ok()).collect();
+        self.hit_objects.get_or_parse(parse).clone()
+    }
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct HitObjectMemo(OnceLock<Arc<[HitObject]>>);
