@@ -149,7 +149,7 @@ pub(crate) fn paint_drag_chip(ctx: &egui::Context, id: egui::Id, pos: egui::Pos2
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, id.with("sample-drag-chip")));
     let galley = painter.layout_no_wrap(label, egui::FontId::proportional(11.5), p.text);
     let box_rect = egui::Rect::from_min_size(pos + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
-    painter.rect(box_rect, 4.0, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+    painter.rect(box_rect, crate::theme::RADIUS_SMALL, p.chrome, egui::Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
     painter.galley(box_rect.min + egui::vec2(7.0, 4.0), galley, p.text);
 }
 

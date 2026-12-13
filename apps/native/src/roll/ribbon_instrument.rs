@@ -163,7 +163,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 None => egui::Button::new(text).min_size(vec2(0.0, 26.0)),
             }
         };
-        let button = button.fill(fill).corner_radius(4);
+        let button = button.fill(fill).corner_radius(crate::theme::RADIUS_SMALL);
         let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let menu = egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, |ui| {
             if let Some(ref summary) = summary {
@@ -197,9 +197,15 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
         }
 
         let inst_btn = if compact {
-            egui::Button::new(RichText::new("▾").size(11.0).color(p.text)).fill(Color32::TRANSPARENT).corner_radius(4).min_size(vec2(18.0, 26.0))
+            egui::Button::new(RichText::new("▾").size(11.0).color(p.text))
+                .fill(Color32::TRANSPARENT)
+                .corner_radius(crate::theme::RADIUS_SMALL)
+                .min_size(vec2(18.0, 26.0))
         } else {
-            egui::Button::new(RichText::new("Instrument ▾").size(12.0).color(p.text)).fill(Color32::TRANSPARENT).corner_radius(4).min_size(vec2(0.0, 26.0))
+            egui::Button::new(RichText::new("Instrument ▾").size(12.0).color(p.text))
+                .fill(Color32::TRANSPARENT)
+                .corner_radius(crate::theme::RADIUS_SMALL)
+                .min_size(vec2(0.0, 26.0))
         };
         let any_notes = summary.as_ref().is_some_and(|s| s.tracks.iter().any(|t| t.note_count > 0));
         let dirty = summary.as_ref().is_some_and(|s| s.dirty);

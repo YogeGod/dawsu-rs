@@ -171,7 +171,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
     let mut start = None;
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("stem-separation", "Separate drums (AI)", 500.0);
-    spec.header_h = 50.0;
     spec.max_height = 540.0;
     spec.body_margin = egui::Margin::symmetric(20, 18);
     spec.close_on_escape = !state.confirm_remove;
@@ -188,9 +187,12 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
                 .size(12.5)
                 .color(p.secondary),
             );
-            egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(
-                ui,
-                |ui| {
+            egui::Frame::new()
+                .fill(p.canvas)
+                .stroke(egui::Stroke::new(1.0, p.border))
+                .corner_radius(crate::theme::RADIUS_PANEL)
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     egui::Grid::new("stem-summary").num_columns(2).spacing([14.0, 6.0]).show(ui, |ui| {
                         ui.label(RichText::new("Model").color(p.muted));
@@ -207,24 +209,25 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
                             ui.end_row();
                         }
                     });
-                },
-            );
+                });
             let line = format_job_status(Some(&status.job), status.job_matches_open_song);
             if is_running || !line.is_empty() {
-                egui::Frame::new().fill(p.canvas).stroke(egui::Stroke::new(1.0, p.border)).corner_radius(7).inner_margin(egui::Margin::symmetric(12, 10)).show(
-                    ui,
-                    |ui| {
+                egui::Frame::new()
+                    .fill(p.canvas)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(crate::theme::RADIUS_PANEL)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.label(RichText::new(&line).size(12.0));
                         if is_running {
                             let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
-                            ui.painter().rect_filled(bar, 3.0, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20));
+                            ui.painter().rect_filled(bar, crate::theme::RADIUS_SMALL, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20));
                             let frac = progress_percent(Some(&status.job)).map_or(0.35, |v| v as f32 / 100.0);
                             let fill_r = egui::Rect::from_min_size(bar.min, egui::vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height()));
-                            ui.painter().rect_filled(fill_r, 3.0, p.accent);
+                            ui.painter().rect_filled(fill_r, crate::theme::RADIUS_SMALL, p.accent);
                         }
-                    },
-                );
+                    });
             }
             ui.horizontal(|ui| {
                 let can = has_doc && status.song_loaded;
@@ -266,7 +269,7 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut StemWindow
             } else if !state.notice.is_empty() {
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgba_unmultiplied(79, 168, 255, 31))
-                    .corner_radius(6)
+                    .corner_radius(crate::theme::RADIUS_PANEL)
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());

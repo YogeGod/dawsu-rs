@@ -68,7 +68,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     let section_top = ui.cursor().top();
     let bar_w = ui.available_width().max(80.0);
     let sense = if spec.dock.is_some() { Sense::click_and_drag() } else { Sense::click() };
-    let (bar_rect, resp) = ui.allocate_exact_size(vec2(bar_w, 28.0), sense);
+    let (bar_rect, resp) = ui.allocate_exact_size(vec2(bar_w, theme::BUTTON_H), sense);
 
     let fill = if open {
         if resp.hovered() { p.hover } else { p.control }
@@ -77,8 +77,10 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     } else {
         p.chrome
     };
-    let border = if open { Stroke::new(1.0, p.accent.gamma_multiply(0.62)) } else { Stroke::new(1.0, p.border) };
-    ui.painter().rect(bar_rect, CornerRadius::same(5), fill, border, egui::StrokeKind::Inside);
+    ui.painter().rect_filled(bar_rect, theme::CONTROL, fill);
+    if open {
+        ui.painter().vline(bar_rect.left() + 1., bar_rect.top() + 6. ..=bar_rect.bottom() - 6., Stroke::new(2., p.accent));
+    }
 
     // Left chevron indicator.
     let chev_name = if open { "ChevronDown" } else { "ChevronRight" };
@@ -123,16 +125,12 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
 
     if open {
         ui.add_space(3.0);
-        egui::Frame::new()
-            .fill(p.canvas)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(CornerRadius::same(5))
-            .inner_margin(egui::Margin::symmetric(8, 6))
-            .show(ui, |ui| {
-                ui.set_width((bar_w - 16.0).max(80.0));
-                ui.spacing_mut().item_spacing.y = 4.0;
-                body(ui);
-            });
+        // No box inside the panel (declutter, owner 2026-12-13): the section header is the separator.
+        egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 4, bottom: 8 }).show(ui, |ui| {
+            ui.set_width((bar_w - 16.0).max(80.0));
+            ui.spacing_mut().item_spacing.y = 4.0;
+            body(ui);
+        });
     }
 
     let section_bottom = ui.cursor().top();
@@ -236,7 +234,7 @@ fn custom_slider(
     }
 
     // Track trough.
-    ui.painter().rect_filled(track_rect, CornerRadius::same(3), p.control);
+    ui.painter().rect_filled(track_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.control);
 
     // Active track fill.
     let thumb_x = track_left + next_frac * track_w;
@@ -253,11 +251,11 @@ fn custom_slider(
             let seg_r = Rect::from_min_max(Pos2::new(x0, track_rect.top()), Pos2::new(x1, track_rect.bottom()));
             ui.painter().rect_filled(seg_r, CornerRadius::ZERO, col);
         }
-        ui.painter().rect_stroke(track_rect, CornerRadius::same(3), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(track_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     } else if thumb_x > track_left {
         let fill_rect = Rect::from_min_max(track_rect.min, Pos2::new(thumb_x, track_rect.bottom()));
         let fill_col = if enabled { p.accent } else { p.muted };
-        ui.painter().rect_filled(fill_rect, CornerRadius::same(3), fill_col);
+        ui.painter().rect_filled(fill_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill_col);
     }
 
     // Thumb circle.
@@ -342,7 +340,7 @@ pub fn compact_toggle_chip(
     } else {
         p.secondary
     };
-    ui.painter().rect(rect, CornerRadius::same(4), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::semibold(11.0), ink);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, a11y_label));
     resp.on_hover_text(tooltip)

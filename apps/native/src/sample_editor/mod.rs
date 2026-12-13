@@ -211,9 +211,12 @@ fn show_tab_bar(ui: &mut egui::Ui, snap: &SampleEditorSnapshot, state: &mut Samp
 
 fn show_health_strip(ui: &mut egui::Ui, snap: &SampleEditorSnapshot) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(8, 5)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .inner_margin(egui::Margin::symmetric(8, 5))
+        .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if let Some(m) = snap.metrics {
                     let rate_khz = m.sample_rate as f32 / 1000.0;
@@ -249,12 +252,11 @@ fn show_health_strip(ui: &mut egui::Ui, snap: &SampleEditorSnapshot) {
                     }
                 }
             });
-        },
-    );
+        });
 }
 
 fn pill(ui: &mut egui::Ui, text: &str, fill: Color32) {
-    egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(10)).inner_margin(egui::Margin::symmetric(7, 2)).show(ui, |ui| {
+    egui::Frame::new().fill(fill).corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL)).inner_margin(egui::Margin::symmetric(7, 2)).show(ui, |ui| {
         ui.label(RichText::new(text).size(10.5).color(Color32::WHITE));
     });
 }
@@ -264,7 +266,7 @@ fn show_silent_confirm_banner(ui: &mut egui::Ui, app: &mut Application, state: &
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(160, 105, 30, 45))
         .stroke(Stroke::new(1.0, Color32::from_rgb(190, 130, 40)))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
             ui.horizontal(|ui| {

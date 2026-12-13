@@ -79,6 +79,16 @@ pub fn hit_test_song_object_click(
     false
 }
 
+/// Space between a selected object's circle and its selection outline.
+const SELECTION_GAP: f32 = 2.5;
+
+/// The outline of a selected slider: one stadium around the head circle, the body and the tail
+/// circle, never across them. Returns the rect and its corner radius (half its height).
+fn slider_selection_outline(left: f32, right: f32, y: f32, radius: f32) -> (Rect, f32) {
+    let r = radius + SELECTION_GAP;
+    (Rect::from_min_max(Pos2::new(left - r, y - r), Pos2::new(right + r, y + r)), r)
+}
+
 /// Paints crisp cyan selection rings and subtle vertical column accents for every currently
 /// selected Song Object visible in `song_row` / `lanes`.
 #[expect(clippy::too_many_arguments, reason = "Song-bar selection overlay from timeline::show")]
@@ -121,7 +131,9 @@ pub fn paint_selected_song_objects(
         }
     }
 
-    // Selected slider tracks & spinners.
+    // Selected slider tracks & spinners. A slider gets one outline around its head, body and
+    // tail; its own points then get no rings, so nothing is drawn across a circle.
+    let mut outlined = Vec::new();
     for &(kind, start, end, object) in &song.gameplay_spans[spans] {
         if !selected.contains(&object) {
             continue;
@@ -131,21 +143,23 @@ pub fn paint_selected_song_objects(
             continue;
         }
         if kind == "slider" {
-            let track = diameter * 0.66;
-            let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0)).expand(2.5);
-            objects_painter.rect_stroke(r, r.height().min(r.width()) / 2.0, Stroke::new(2.0, ring), egui::StrokeKind::Outside);
+            outlined.push(object);
+            let (r, corner) = slider_selection_outline(left, right, object_y, diameter * 0.5);
+            let halo_rect = r.expand(2.0);
+            objects_painter.rect_stroke(halo_rect, crate::theme::radius_round(halo_rect), Stroke::new(4.0, halo), egui::StrokeKind::Middle);
+            objects_painter.rect_stroke(r, corner, Stroke::new(2.0, ring), egui::StrokeKind::Middle);
         } else {
             let r = Rect::from_min_max(
                 Pos2::new(left.max(time_left), object_y - spin_half - 2.5),
                 Pos2::new(right.min(main_right).max(left.max(time_left) + 1.0), object_y + spin_half + 2.5),
             );
-            objects_painter.rect_stroke(r, 2.0, Stroke::new(2.0, ring), egui::StrokeKind::Outside);
+            objects_painter.rect_stroke(r, crate::theme::RADIUS_MARK, Stroke::new(2.0, ring), egui::StrokeKind::Outside);
         }
     }
 
     // Selected circles & slider heads/tails.
     for (at, &(_, time, object)) in song.points.iter().enumerate().take(shown.end).skip(shown.start) {
-        if !selected.contains(&object) {
+        if !selected.contains(&object) || outlined.contains(&object) {
             continue;
         }
         let x = time_left + view.x_of(time);
@@ -224,5 +238,24 @@ fn reveal_ms(view: &mut View, ms: f64, width_px: f32) {
         view.start_ms = (ms - margin).max(crate::timeline::MIN_START_MS);
     } else if ms > view.start_ms + span_ms - margin {
         view.start_ms = (ms - span_ms + margin).max(crate::timeline::MIN_START_MS);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The outline went straight across the head and tail circles: it must hold both whole
+    /// circles with a gap, and its round caps must follow the circles (corner radius = half height).
+    #[test]
+    fn the_slider_selection_outline_goes_around_the_head_and_tail_circles() {
+        let (left, right, y, radius) = (100.0, 300.0, 50.0, 20.0);
+        let (outline, corner) = slider_selection_outline(left, right, y, radius);
+        for x in [left, right] {
+            let circle = Rect::from_center_size(Pos2::new(x, y), egui::vec2(2.0 * radius, 2.0 * radius));
+            assert!(outline.shrink(SELECTION_GAP - 0.01).contains_rect(circle), "{outline:?} holds the circle at {x} with a gap");
+        }
+        assert!((corner - outline.height() / 2.0).abs() < 0.01, "round caps follow the circles");
+        assert!((outline.center().y - y).abs() < 0.01);
     }
 }

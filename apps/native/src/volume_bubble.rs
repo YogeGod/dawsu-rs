@@ -85,9 +85,12 @@ pub fn show(
         egui::Area::new(id.with("area")).order(egui::Order::Tooltip).pivot(pivot).fixed_pos(Pos2::new(x, y)).interactable(editing.bar.is_some()).show(
             ui.ctx(),
             |ui| {
-                egui::Frame::new().fill(p.chrome).stroke(egui::Stroke::new(1.0, p.accent)).corner_radius(5).inner_margin(egui::Margin::symmetric(8, 3)).show(
-                    ui,
-                    |ui| {
+                egui::Frame::new()
+                    .fill(p.chrome)
+                    .stroke(egui::Stroke::new(1.0, p.accent))
+                    .corner_radius(crate::theme::RADIUS_SMALL)
+                    .inner_margin(egui::Margin::symmetric(8, 3))
+                    .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             if editing.bar.is_some() {
                                 let edit = ui.add(egui::TextEdit::singleline(&mut editing.draft).desired_width(36.0)).on_hover_text("Hit volume percent");
@@ -110,8 +113,7 @@ pub fn show(
                                 ui.label(RichText::new(format_volume_time(ms)).monospace().color(p.secondary));
                             }
                         });
-                    },
-                );
+                    });
             },
         );
     }

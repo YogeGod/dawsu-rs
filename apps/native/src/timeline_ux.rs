@@ -174,7 +174,7 @@ pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appli
         let r = Rect::from_min_size(Pos2::new(song_head.left() + x, btn_y), egui::vec2(w, btn_h));
         let response = ui.interact(r, ui.scope_id().with(("song-tool", text)), if enabled { Sense::click() } else { Sense::hover() });
         let fill = if on { p.teal } else { Color32::from_black_alpha(89) };
-        head_painter.rect_filled(r, 4.0, fill);
+        head_painter.rect_filled(r, crate::theme::RADIUS_SMALL, fill);
         let ink = if on {
             Color32::BLACK
         } else if enabled {
@@ -233,7 +233,7 @@ fn paint_song_stem_control(
         let resp = ui.interact(pill, ui.scope_id().with("song-stem-progress"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Drum stem progress: {label}")));
         let fill = if resp.hovered() { p.hover } else { Color32::from_black_alpha(110) };
-        head_painter.rect(pill, 4.0, fill, Stroke::new(1.0, p.warning), egui::StrokeKind::Inside);
+        head_painter.rect(pill, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, p.warning), egui::StrokeKind::Inside);
         if let Some(f) = frac {
             let bar_w = (pill.width() - 2.0) * f.clamp(0.0, 1.0);
             if bar_w > 1.0 {
@@ -254,7 +254,7 @@ fn paint_song_stem_control(
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         let resp = ui.interact(pill, ui.scope_id().with("song-stem-loading"), Sense::hover());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, false, "Drums…"));
-        head_painter.rect(pill, 4.0, Color32::from_black_alpha(110), Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
+        head_painter.rect(pill, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(110), Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
         head_painter.text(pill.center(), Align2::CENTER_CENTER, "Drums…", font, p.teal);
         resp.on_hover_text("Loading drum stem audio…");
         return;
@@ -275,15 +275,15 @@ fn paint_song_stem_control(
             song_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, !monitoring_stem, "Monitor song"));
             drums_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, monitoring_stem, "Monitor drum stem"));
 
-            head_painter.rect_filled(pill, 4.0, Color32::from_black_alpha(89));
+            head_painter.rect_filled(pill, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(89));
             let active_rect = if monitoring_stem { drums_rect } else { song_rect };
-            head_painter.rect_filled(active_rect, 3.0, p.teal);
+            head_painter.rect_filled(active_rect, crate::theme::RADIUS_SMALL, p.teal);
             if !monitoring_stem && drums_resp.hovered() {
-                head_painter.rect_filled(drums_rect, 3.0, p.hover);
+                head_painter.rect_filled(drums_rect, crate::theme::RADIUS_SMALL, p.hover);
             } else if monitoring_stem && song_resp.hovered() {
-                head_painter.rect_filled(song_rect, 3.0, p.hover);
+                head_painter.rect_filled(song_rect, crate::theme::RADIUS_SMALL, p.hover);
             }
-            head_painter.rect_stroke(pill, 4.0, Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
+            head_painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
             head_painter.text(song_rect.center(), Align2::CENTER_CENTER, "Song", font.clone(), if !monitoring_stem { Color32::BLACK } else { p.secondary });
             head_painter.text(drums_rect.center(), Align2::CENTER_CENTER, "Drums", font, if monitoring_stem { Color32::BLACK } else { p.teal });
 
@@ -305,7 +305,7 @@ fn paint_song_stem_control(
             } else {
                 Color32::from_black_alpha(89)
             };
-            head_painter.rect(pill, 4.0, fill, Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
+            head_painter.rect(pill, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, p.teal), egui::StrokeKind::Inside);
             head_painter.text(pill.center(), Align2::CENTER_CENTER, label, font, if monitoring_stem { Color32::BLACK } else { p.teal });
             if resp.on_hover_text(stem_tip).clicked() {
                 actions.push(Action::Stem(StemAction::Toggle));
@@ -323,12 +323,12 @@ fn paint_song_stem_control(
         let drums_resp = ui.interact(drums_rect, ui.scope_id().with("song-stem-drums-setup"), Sense::click());
         drums_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
 
-        head_painter.rect_filled(pill, 4.0, Color32::from_black_alpha(89));
-        head_painter.rect_filled(song_rect, 3.0, p.selected);
+        head_painter.rect_filled(pill, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(89));
+        head_painter.rect_filled(song_rect, crate::theme::RADIUS_SMALL, p.selected);
         if drums_resp.hovered() {
-            head_painter.rect_filled(drums_rect, 3.0, p.hover);
+            head_painter.rect_filled(drums_rect, crate::theme::RADIUS_SMALL, p.hover);
         }
-        head_painter.rect_stroke(pill, 4.0, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        head_painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
         head_painter.text(song_rect.center(), Align2::CENTER_CENTER, "Song", font.clone(), p.text);
         head_painter.text(drums_rect.center(), Align2::CENTER_CENTER, "Drums", font, if drums_resp.hovered() { p.text } else { p.secondary });
         song_resp.on_hover_text("Playing full song — click Drums to separate or attach a drum stem");
@@ -337,12 +337,13 @@ fn paint_song_stem_control(
         let resp = ui.interact(pill, ui.scope_id().with("song-stem-setup"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
         let fill = if resp.hovered() { p.hover } else { Color32::from_black_alpha(89) };
-        head_painter.rect(pill, 4.0, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        head_painter.rect(pill, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
         head_painter.text(pill.center(), Align2::CENTER_CENTER, "+ Stem", font, if resp.hovered() { p.text } else { p.secondary });
         resp.on_hover_text("Separate or attach a drum stem")
     };
 
     egui::Popup::menu(&popup_anchor).show(|ui| {
+        crate::theme::menu(ui);
         let sep_supported = dawsu_application::stem_separation::STEM_SEPARATION_SUPPORTED;
         let sep_btn = ui
             .add_enabled(sep_supported, egui::Button::new("Separate drums with AI…"))
@@ -509,7 +510,7 @@ fn paint_cursor_badge_frame(ctx: &egui::Context, pointer: Pos2, icon_name: &str,
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dawsu-tool-cursor-badge")));
     let stroke = if highlight { Stroke::new(1.5, p.accent) } else { Stroke::new(1.0, p.border) };
     let fill = Color32::from_rgba_unmultiplied(p.chrome.r(), p.chrome.g(), p.chrome.b(), 238);
-    painter.rect(rect, 5.0, fill, stroke, egui::StrokeKind::Inside);
+    painter.rect(rect, crate::theme::RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
     if let Some(tex) = crate::chrome::icon(ctx, icon_name) {
         painter.image(tex.id(), Rect::from_center_size(rect.center(), egui::vec2(13.0, 13.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), ink);
     } else {
@@ -608,7 +609,7 @@ pub fn paint_overview_strip(
     }
     let strip_painter = painter.with_clip_rect(strip);
     if let Some(window) = overview_viewport_rect(strip, view.start_ms, view.ms_of(width), duration_ms) {
-        strip_painter.rect_stroke(window, 2.0, Stroke::new(1.0, p.secondary), egui::StrokeKind::Inside);
+        strip_painter.rect_stroke(window, crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.secondary), egui::StrokeKind::Inside);
     }
     if playhead_ms.is_finite() {
         let px = strip.left() + (playhead_ms / duration_ms).clamp(0.0, 1.0) as f32 * strip.width();

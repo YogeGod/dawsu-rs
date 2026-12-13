@@ -57,7 +57,7 @@ pub enum TimeAsk {
 fn button(ui: &mut Ui, r: Rect, label: &str, icon: Option<&str>, text: &str) -> bool {
     let p = &crate::theme::palette();
     let resp = ui.interact(r, ui.scope_id().with(("zoom-strip", label)), Sense::click());
-    ui.painter().rect_filled(r, 4.0, if resp.hovered() { p.hover } else { p.control });
+    ui.painter().rect_filled(r, crate::theme::RADIUS_SMALL, if resp.hovered() { p.hover } else { p.control });
     match icon.and_then(|name| crate::chrome::icon(ui.ctx(), name)) {
         Some(t) => {
             ui.painter().image(t.id(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.text);
@@ -93,8 +93,8 @@ pub fn time_strip(ui: &mut Ui, rect: Rect, ms_per_px: f64, cap: f64) -> Option<T
     let frac = time_fraction(ms_per_px, cap);
     let knob_x = track.left() + frac * track.width();
     let active = resp.hovered() || resp.dragged();
-    ui.painter().rect_filled(track, 2.0, p.chrome);
-    ui.painter().rect_filled(Rect::from_min_max(track.min, Pos2::new(knob_x, track.bottom())), 2.0, p.accent);
+    ui.painter().rect_filled(track, crate::theme::RADIUS_MARK, p.chrome);
+    ui.painter().rect_filled(Rect::from_min_max(track.min, Pos2::new(knob_x, track.bottom())), crate::theme::RADIUS_MARK, p.accent);
     ui.painter().circle_filled(Pos2::new(knob_x, y), if active { 6.5 } else { 5.5 }, if active { p.focus } else { p.accent });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Time zoom"));
     let resp = resp.on_hover_text("Time zoom");
@@ -115,9 +115,9 @@ pub fn lane_slider(ui: &mut Ui, rect: Rect, row_height: f32) -> Option<f32> {
     let frac = ((row_height - ROW_MIN) / (ROW_MAX - ROW_MIN)).clamp(0.0, 1.0);
     let knob_y = track.bottom() - frac * track.height();
     let active = resp.hovered() || resp.dragged();
-    ui.painter().rect_filled(rect, 3.0, p.ruler);
-    ui.painter().rect_filled(track, 2.0, p.chrome);
-    ui.painter().rect_filled(Rect::from_min_max(Pos2::new(track.left(), knob_y), track.max), 2.0, p.accent);
+    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, p.ruler);
+    ui.painter().rect_filled(track, crate::theme::RADIUS_MARK, p.chrome);
+    ui.painter().rect_filled(Rect::from_min_max(Pos2::new(track.left(), knob_y), track.max), crate::theme::RADIUS_MARK, p.accent);
     ui.painter().circle_filled(Pos2::new(track.center().x, knob_y), if active { 5.5 } else { 4.5 }, if active { p.focus } else { p.accent });
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Lane height"));
     let resp = resp.on_hover_text("Lane height");

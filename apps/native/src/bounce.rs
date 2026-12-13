@@ -309,8 +309,6 @@ pub fn kit_window(ctx: &egui::Context, app: &mut Application, drums: &mut DrumVi
     let stale = !state.samples.is_empty() && state.previewed != Some(state.settings());
     let mut open = true;
     let mut spec = crate::chrome::ModalSpec::new("bounce-kit", "Bounce VST3 Drum Kit", 620.0);
-    spec.radius = 12;
-    spec.backdrop_alpha = 166;
     spec.close_on_escape = !busy;
     spec.close_on_backdrop = !busy;
     spec.show_close = !busy;
@@ -577,8 +575,6 @@ pub fn keys_window(ctx: &egui::Context, app: &mut Application, roll: &mut crate:
     let is_hitsounds = state.destination == ExportDestination::Hitsounds;
     let modal_title = if is_hitsounds { "Export Keysounds to Hitsounds" } else { "Bounce & Deduplicate Keysounds" };
     let mut spec = crate::chrome::ModalSpec::new("bounce-keys", modal_title, 620.0);
-    spec.radius = 12;
-    spec.backdrop_alpha = 166;
     spec.close_on_escape = !busy;
     spec.close_on_backdrop = !busy;
     spec.show_close = !busy;

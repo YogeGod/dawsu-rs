@@ -4,10 +4,11 @@
 //!   `Tools` -> `Vol` (always full, immediately after `Tools` per `M2`) -> `Audition` + `Object lines`
 //!   -> `Playhead` -> `Snap` + Grid `▾` -> conditional Keysounds `Ghosts` + `Typing` well.
 //! - **Pinned Right** (outside horizontal scroll): `Compact toolbar` (`30×30`) + `4 px` gap +
-//!   3-zone switches well (`Left Inspector`, `Volume and Mixer`, `Right Zone`).
+//!   3-zone switches well (`Left Inspector`, `Volume and Mixer`, `Right Zone`). The `Focus | Studio`
+//!   switch is in the top bar, right of the transport (`header::right`).
 //! - **Narrow window** ([`RibbonFit`], R-TOOLBAR-COLLAPSE): labels become icons, then the snap
-//!   slider gets shorter, then the least-used groups move to a `…` menu at the end of Center
-//!   (last of all the `Focus | Studio` switch). `Vol` stays in the row at every width.
+//!   slider gets shorter, then the least-used groups move to a `…` menu at the end of Center.
+//!   `Vol` stays in the row at every width.
 
 use crate::{chrome, color_popover, drums, keysounds, popovers, roll, snap, theme, timeline, tools, workspace_preset};
 use dawsu_application::{
@@ -17,14 +18,17 @@ use dawsu_application::{
 };
 use eframe::egui::{self, Color32, CornerRadius, Rect, Sense, Stroke, Vec2, pos2, vec2};
 
+mod overflow;
+use overflow::overflow_menu;
+
 /// Fixed ribbon bar height matching `#editor-ribbon`.
 pub const RIBBON_HEIGHT: f32 = 43.0;
 const COMPACT_BTN_SIZE: Vec2 = vec2(30.0, 30.0);
 const ZONE_BTN_SIZE: Vec2 = vec2(28.0, 26.0);
 const RIGHT_INNER_GAP: f32 = 4.0;
-/// Exact width of the pinned right group: `30×30` Compact button + `4 px` gap + `32 px` Zone well
-/// (`3 px` margins + 3 × `28 px` toggles + 2 × `2 px` gaps = `94 px`) = `128 px`.
-pub const RIGHT_GROUP_WIDTH: f32 = COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP + (6.0 + 3.0 * ZONE_BTN_SIZE.x + 2.0 * 2.0);
+/// Exact width of the pinned right group: `30×30` Compact button + `4 px` gap + the Zone well
+/// (`3 px` margins + 3 × `28 px` toggles + 2 control gaps).
+pub const RIGHT_GROUP_WIDTH: f32 = COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP + (6.0 + 3.0 * ZONE_BTN_SIZE.x + 2.0 * theme::CONTROL_GAP);
 
 /// Actions the workspace ribbon asks `Native` to perform after rendering.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,24 +90,31 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
     let pref_compact = ctx.app.preferences().compact_toolbar;
     let preset = ctx.app.preferences().workspace_preset;
     let row_rect = ui.max_rect();
+    crate::toolbar_groups::load(ui.ctx(), ctx.app.data_root());
     // Narrow-window fit: the level comes from the widths measured for this content (`fit.rs`).
     let fit_id = egui::Id::unique("dawsu-ribbon-fit");
     let fit_key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::hash::DefaultHasher::new();
         let vis = ribbon_vis(&ctx, preset);
-        (preset == dawsu_application::WorkspacePreset::Studio, *ctx.keys_mode, pref_compact, vis, crate::fit::label_band(ui.ctx())).hash(&mut h);
+        (
+            preset == dawsu_application::WorkspacePreset::Studio,
+            *ctx.keys_mode,
+            pref_compact,
+            vis,
+            crate::fit::label_band(ui.ctx()),
+            crate::toolbar_groups::fit_hash(ui.ctx()),
+        )
+            .hash(&mut h);
         h.finish()
     };
     let level = crate::fit::level(ui.ctx(), fit_id, fit_key, FIT_LEVELS, row_rect.width());
     let fit = RibbonFit::at(level);
-    // The `Focus | Studio` switch stays pinned at every step; the last step makes it shorter. One
-    // step before, the Compact toolbar button moves into the `…` menu.
+    // The last step moves the Compact toolbar button into the `…` menu.
     let compact_pinned = fit.overflow < 5;
-    let right_w = workspace_preset::right_group_width(RIGHT_GROUP_WIDTH, RIGHT_INNER_GAP, fit.short_switch)
-        - if compact_pinned { 0.0 } else { COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP };
+    let right_w = RIGHT_GROUP_WIDTH - if compact_pinned { 0.0 } else { COMPACT_BTN_SIZE.x + RIGHT_INNER_GAP };
     let compact = pref_compact || fit.icons;
-    let gap = if compact { 1.5 } else { 6.0 };
+    let gap = if fit.overflow >= 5 { theme::SPACE_XS } else { theme::GROUP_GAP };
     let (_, _, right_rect) = partition_ribbon_rects(row_rect, 0.0, right_w, gap);
 
     let mut ask = RibbonAsk::default();
@@ -116,8 +127,10 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
             ui.set_clip_rect(left_cap);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                let entered = chrome::well(ui, 32.0, |ui| {
-                    crate::mode_tabs::mode_bar_compact(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, ctx.keys_mode, preset, compact)
+                let entered = crate::toolbar_groups::group(ui, "modes", "Modes", compact, gap, |ui, compact| {
+                    chrome::well(ui, 32.0, |ui| {
+                        crate::mode_tabs::mode_bar_compact(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, ctx.keys_mode, preset, compact)
+                    })
                 });
                 (entered, (ui.min_rect().right() - row_rect.left()).max(0.0))
             })
@@ -147,19 +160,23 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
                     let row = ui.horizontal_centered(|ui| {
                         ui.spacing_mut().item_spacing.x = 0.0;
                         if vis.keysound_instrument {
-                            roll::show_instrument_well(ui, ctx.app, ctx.roll, compact);
+                            let well = |ui: &mut egui::Ui, compact| roll::show_instrument_well(ui, ctx.app, ctx.roll, compact);
+                            crate::toolbar_groups::group(ui, "keysound-instrument", "Instrument", compact, gap, well);
                             ui.add_space(gap);
                         } else {
                             if vis.drum_instrument && drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode) {
                                 ui.add_space(gap);
                             }
                             if !more.default_mode {
-                                default_hitsound_mode_well(ui, ctx.app, compact);
+                                let well = |ui: &mut egui::Ui, compact| default_hitsound_mode_well(ui, ctx.app, compact);
+                                crate::toolbar_groups::group(ui, "default-mode", "Default hitsounding", compact, gap, well);
                                 ui.add_space(gap);
                             }
                         }
                         if vis.event_color {
-                            color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact);
+                            crate::toolbar_groups::group(ui, "event-color", "Event Color", compact, gap, |ui, compact| {
+                                color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, compact)
+                            });
                             ui.add_space(gap);
                         }
                         if tools::show_compact(
@@ -179,7 +196,8 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
                         }
                         if *ctx.keys_mode && !more.keysound_toggles {
                             ui.add_space(gap);
-                            keysounds_toggles_well(ui, ctx.app, ctx.roll, compact);
+                            let well = |ui: &mut egui::Ui, compact| keysounds_toggles_well(ui, ctx.app, ctx.roll, compact);
+                            crate::toolbar_groups::group(ui, "keysound-toggles", "Ghosts and Typing", compact, gap, well);
                         }
                         if more.any() {
                             ui.add_space(gap);
@@ -196,16 +214,12 @@ pub(crate) fn show_contents(ui: &mut egui::Ui, mut ctx: RibbonCtx<'_>) -> Ribbon
         ctx.drum_ui.force_open_picker = false;
     }
 
-    // 3. Pinned Right: Focus | Studio toggle + Compact toggle + 3-zone switches well.
+    // 3. Pinned Right: Compact toggle + 3-zone switches well.
     if right_rect.width() > 1.0 {
         ui.scope_builder(egui::UiBuilder::new().id_salt("ribbon-right").max_rect(right_rect), |ui| {
             ui.set_clip_rect(right_rect);
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 0.0;
-                if let Some(mode) = workspace_preset::workspace_toggle(ui, preset, fit.short_switch) {
-                    ctx.app.set_workspace_preset(mode);
-                }
-                ui.add_space(RIGHT_INNER_GAP);
                 // The toggle shows and flips the preference, not the narrow-window fit.
                 if compact_pinned {
                     if compact_toggle_button(ui, pref_compact).clicked() {
@@ -234,11 +248,10 @@ fn ribbon_vis(ctx: &RibbonCtx<'_>, preset: dawsu_application::WorkspacePreset) -
 }
 
 /// The ribbon's narrow-window steps, `0` (as the preferences say) to the most collapsed.
-pub(crate) const FIT_LEVELS: usize = 9;
+pub(crate) const FIT_LEVELS: usize = 8;
 
 /// What one narrow-window step does: labels become icons with tooltips first, then the snap
-/// slider gets shorter, then the least-used groups move to the `…` menu, and last the
-/// `Focus | Studio` switch gets shorter (one letter per half).
+/// slider gets shorter, then the least-used groups move to the `…` menu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RibbonFit {
     pub icons: bool,
@@ -246,11 +259,9 @@ pub(crate) struct RibbonFit {
     /// `1`: the Playhead controls go to `…`; `2`: also Event Color and Object lines (with Playhead,
     /// Studio's extras); `3`: also Default hitsounding, Audition and Keysounds Ghosts / Typing;
     /// `4`: also the Drum VST3 slot; `5`: also the Compact toolbar button from the pinned right (the
-    /// labels are icons already at that step). `Vol` and the `Focus | Studio` switch never move: they
-    /// stay in the row at every width (owner decision).
+    /// labels are icons already at that step). `Vol` never moves: it stays in the row at every
+    /// width (owner decision); the `Focus | Studio` switch is in the top bar.
     pub overflow: u8,
-    /// The last step: the `Focus | Studio` switch shows `F | S` (full names in its tooltips).
-    pub short_switch: bool,
 }
 
 /// The groups the `…` menu holds at the current step.
@@ -274,12 +285,12 @@ impl Overflow {
 
 impl RibbonFit {
     pub(crate) fn at(level: usize) -> Self {
-        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(5) as u8, short_switch: level >= 8 }
+        RibbonFit { icons: level >= 1, narrow_snap: level >= 2, overflow: level.saturating_sub(2).min(5) as u8 }
     }
 
     /// The toolbar's visibility at this step and the groups moved to the `…` menu.
     pub(crate) fn apply(self, vis: workspace_preset::RibbonVisibility) -> (workspace_preset::RibbonVisibility, Overflow) {
-        let mut shown = workspace_preset::RibbonVisibility { narrow_snap: self.narrow_snap, ..vis };
+        let mut shown = workspace_preset::RibbonVisibility { narrow_snap: self.narrow_snap, tight: self.overflow >= 5, ..vis };
         let mut more = Overflow::default();
         if self.overflow >= 1 {
             (more.playhead, shown.playhead) = (vis.playhead, false);
@@ -304,48 +315,7 @@ impl RibbonFit {
 /// The screen-reader name of the toolbar's `…` button.
 pub const MORE_TOOLBAR: &str = "More toolbar controls";
 
-/// The `…` button at the end of the toolbar: the groups the narrow window moved out, full size.
-fn overflow_menu(ui: &mut egui::Ui, ctx: &mut RibbonCtx<'_>, more: Overflow) {
-    let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-    let (button, shown) = egui::containers::menu::MenuButton::new("…").config(stay).ui(ui, |ui| {
-        ui.spacing_mut().item_spacing.y = 6.0;
-        let open = ctx.app.document().is_some();
-        if more.drum_instrument {
-            ui.horizontal(|ui| drums::drum_instrument_well(ui, ctx.app, ctx.drums, ctx.drum_view, ctx.drum_ui, *ctx.keys_mode));
-        }
-        if more.default_mode {
-            ui.horizontal(|ui| default_hitsound_mode_well(ui, ctx.app, false));
-        }
-        if more.event_color {
-            ui.horizontal(|ui| color_popover::toolbar_event_color_well(ui, ctx.app, ctx.scene, ctx.roll, *ctx.keys_mode, ctx.color_popover, false));
-        }
-        if more.audition || more.object_lines {
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| tools::audition_well(ui, ctx.app, more.audition, more.object_lines, false)));
-        }
-        if more.playhead {
-            ui.add_enabled_ui(open, |ui| ui.horizontal(|ui| crate::transport::playhead_group_compact(ui, ctx.app, ctx.follow, false)));
-        }
-        if more.keysound_toggles {
-            ui.horizontal(|ui| keysounds_toggles_well(ui, ctx.app, ctx.roll, false));
-        }
-        if more.compact_toggle {
-            let pref_compact = ctx.app.preferences().compact_toolbar;
-            if ui.add(egui::Button::selectable(pref_compact, "Compact toolbar")).on_hover_text("Show the toolbar as icons at every window width").clicked() {
-                ctx.app.set_compact_toolbar(!pref_compact);
-            }
-        }
-    });
-    // The drum instrument list asked to open (PR #174) opens inside this menu; it opens first.
-    if more.drum_instrument && ctx.drum_ui.force_open_picker {
-        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
-    } else if more.drum_instrument && shown.is_none() {
-        ctx.drum_ui.menu_closed();
-    }
-    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MORE_TOOLBAR));
-    button.on_hover_text("More toolbar controls (the window is too narrow to show them all)");
-}
-
-fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact: bool) {
+pub(super) fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact: bool) {
     let p = theme::palette();
     let on = app.default_hitsound_mode();
     let busy = app.is_busy() || app.is_stroke_open();
@@ -374,7 +344,7 @@ fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact:
             Color32::TRANSPARENT
         };
         if fill != Color32::TRANSPARENT {
-            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+            ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_SMALL), fill);
         }
         let stroke = if on {
             Stroke::new(1.0, p.accent)
@@ -384,7 +354,7 @@ fn default_hitsound_mode_well(ui: &mut egui::Ui, app: &mut Application, compact:
             Stroke::NONE
         };
         if stroke != Stroke::NONE {
-            ui.painter().rect_stroke(rect, CornerRadius::same(4), stroke, egui::StrokeKind::Inside);
+            ui.painter().rect_stroke(rect, CornerRadius::same(theme::RADIUS_SMALL), stroke, egui::StrokeKind::Inside);
         }
         let icon_center = if narrow { rect.center() } else { pos2(rect.left() + 13.0, rect.center().y) };
         if let Some(tex) = chrome::icon(ui.ctx(), "Layers") {
@@ -432,7 +402,7 @@ fn compact_toggle_button(ui: &mut egui::Ui, compact: bool) -> egui::Response {
     } else {
         p.secondary
     };
-    ui.painter().rect(rect, CornerRadius::same(6), fill, stroke, egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
     if let Some(tex) = chrome::icon(ui.ctx(), "ChevronsDownUp") {
         let icon_rect = Rect::from_center_size(rect.center(), Vec2::splat(15.0));
         ui.painter().image(tex.id(), icon_rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), ink);
@@ -478,7 +448,7 @@ fn zone_switches_well(ui: &mut egui::Ui, app: &mut Application, mixer_active: bo
     toggle_mixer
 }
 
-fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut roll::Roll, compact: bool) {
+pub(super) fn keysounds_toggles_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut roll::Roll, compact: bool) {
     chrome::well(ui, 32.0, |ui| {
         let ghosts = chrome::pill_compact(
             ui,

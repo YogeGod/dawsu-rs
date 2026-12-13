@@ -602,7 +602,11 @@ fn format_volume_readout(lo: i32, hi: i32, draft: Option<i32>) -> String {
 
 fn compact_text_btn(ui: &mut egui::Ui, enabled: bool, text: &str, tip: &str) -> egui::Response {
     let p = theme::palette();
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).size(11.5)).fill(p.control).corner_radius(4).min_size(vec2(26.0, 22.0))).on_hover_text(tip)
+    ui.add_enabled(
+        enabled,
+        egui::Button::new(RichText::new(text).size(11.5)).fill(p.control).corner_radius(crate::theme::RADIUS_SMALL).min_size(vec2(26.0, 22.0)),
+    )
+    .on_hover_text(tip)
 }
 
 fn compact_icon_btn(ui: &mut egui::Ui, enabled: bool, icon_name: &str, label: &str) -> egui::Response {
@@ -616,7 +620,7 @@ fn compact_icon_btn(ui: &mut egui::Ui, enabled: bool, icon_name: &str, label: &s
     } else {
         p.control
     };
-    ui.painter().rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     if let Some(tex) = crate::chrome::icon(ui.ctx(), icon_name) {
         let icon_r = Rect::from_center_size(rect.center(), vec2(12.0, 12.0));
         let tint = if !enabled {

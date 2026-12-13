@@ -75,7 +75,7 @@ pub fn readout(ui: &mut egui::Ui, rect: Rect, id: egui::Id, name: &str, gain: f6
     let resp = ui.interact(rect, id, egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
     let fill = if resp.hovered() { 140 } else { 115 };
-    ui.painter().rect_filled(rect, 3.0, Color32::from_black_alpha(fill));
+    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(fill));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, super::db_text(gain), FontId::proportional(font), p.text);
     let resp = resp.on_hover_text("Click to type a volume in dB\nShift+click: 0 dB");
     if !resp.clicked() {

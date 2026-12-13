@@ -303,11 +303,12 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
             assert!(harness.query_by_label(hidden).is_none(), "Focus Hitsounds (compact={compact}) must hide {hidden}");
         }
         // Essential controls + the Focus | Studio toggle stay visible inside 1024x720 with zero overlap.
+        // The toggle is in the top bar (owner, 2026-12-12); the toolbar row ends at Compact toolbar.
         let focus_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus").rect();
         let studio_rect = focus_rect.union(harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio").rect());
         assert_rect_in_viewport(studio_rect, viewport, &format!("Focus | Studio (compact={compact})"));
         let compact_rect = harness.get_by_label("Compact toolbar").rect();
-        assert!(studio_rect.right() <= compact_rect.left() + 0.5, "Focus | Studio must sit left of Compact toolbar");
+        assert!(studio_rect.bottom() <= compact_rect.top() + 0.5, "Focus | Studio sits in the top bar, above the toolbar row");
 
         let visible_without_scroll: &[&str] = if compact {
             &["Hitsounds", "Drums", "Keysounds", "Select", "Draw", "Erase", "Insert volume presets", "Audition"]
@@ -317,7 +318,7 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
         for required in visible_without_scroll {
             let r = harness.get_by_role_and_label(egui::accesskit::Role::Button, required).rect();
             assert_rect_in_viewport(r, viewport, &format!("{required} in Focus (compact={compact})"));
-            assert!(r.right() <= studio_rect.left() + 0.5, "{required} ({r:?}) must not collide with Studio ▸ ({studio_rect:?}) (compact={compact})");
+            assert!(r.right() <= compact_rect.left() + 0.5, "{required} ({r:?}) must not collide with Compact toolbar ({compact_rect:?}) (compact={compact})");
         }
         assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Audition").is_some(), "Audition present in Focus");
         if compact {
@@ -326,8 +327,8 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
                 .or_else(|| harness.query_by_role_and_label(egui::accesskit::Role::Button, "Objects"))
                 .expect("Snap Grid/Objects button in Focus compact");
             assert!(
-                snap_btn.rect().right() <= studio_rect.left() + 0.5,
-                "Focus compact at 1024px must fit Snap ({:?}) strictly left of Studio ▸ ({studio_rect:?}) with zero scroll",
+                snap_btn.rect().right() <= compact_rect.left() + 0.5,
+                "Focus compact at 1024px must fit Snap ({:?}) strictly left of Compact toolbar ({compact_rect:?}) with zero scroll",
                 snap_btn.rect()
             );
         }

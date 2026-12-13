@@ -65,7 +65,7 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 15))
         .stroke(Stroke::new(1.0, Color32::from_rgba_unmultiplied(90, 200, 250, 72)))
-        .corner_radius(8)
+        .corner_radius(crate::theme::RADIUS_PANEL)
         .inner_margin(12)
         .show(ui, |ui| {
             let inner = (col_w - 24.0).max(160.0);
@@ -159,9 +159,12 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
                     .id_salt("export-mute-details")
                     .default_open(false)
                     .show(ui, |ui| {
-                        egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(6).inner_margin(egui::Margin::symmetric(10, 8)).show(
-                            ui,
-                            |ui| {
+                        egui::Frame::new()
+                            .fill(p.panel)
+                            .stroke(Stroke::new(1.0, p.border))
+                            .corner_radius(crate::theme::RADIUS_PANEL)
+                            .inner_margin(egui::Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
                                 let sub_w = (inner - 24.0).max(140.0);
                                 ui.set_width(sub_w);
                                 ui.set_max_width(sub_w);
@@ -183,8 +186,7 @@ pub(super) fn draw_options_card(ui: &mut egui::Ui, c: &mut Choices, inputs: Opti
                                     ui.checkbox(&mut c.slider_end_mute.only_unhit, "Only unmatched ends");
                                     ui.label(RichText::new("5% volume · keeps hitsounded ends").small().color(p.muted));
                                 });
-                            },
-                        );
+                            });
                     });
             }
 

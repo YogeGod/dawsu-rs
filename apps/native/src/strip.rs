@@ -41,7 +41,13 @@ fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> boo
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, if active { p.accent } else { Color32::TRANSPARENT }), egui::StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(crate::theme::RADIUS_SMALL),
+        fill,
+        Stroke::new(1.0, if active { p.accent } else { Color32::TRANSPARENT }),
+        egui::StrokeKind::Inside,
+    );
     if dot {
         ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.0, p.secondary);
     }
@@ -89,7 +95,7 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                         egui::Button::new(egui::RichText::new(text).size(11.0).color(p.text))
                             .fill(p.panel)
                             .stroke(Stroke::new(1.0, p.border))
-                            .corner_radius(4)
+                            .corner_radius(crate::theme::RADIUS_SMALL)
                             .min_size(vec2(0.0, 28.0))
                     };
                     if ui.add(button("Base Studio…")).on_hover_text("Open Shared Base rules, overrides & volume curve").clicked() {

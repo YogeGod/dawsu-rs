@@ -172,7 +172,80 @@ pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("medium".into()))
 }
 
-/// Puts dawsu!'s fonts, sizes, spacing and colours on `ctx`.
+// One corner radius (owner, 2026-12-12: the rounding was "all over the place"). Every rounded
+// rect in the app takes one of these three; `smoke_tests::one_radius` fails on a literal radius.
+/// The corner radius of small controls: buttons, pills, toolbar groups, tiles, switches.
+pub const RADIUS_SMALL: u8 = 3;
+/// The corner radius of panels, cards, menus, popovers and dialogs.
+pub const RADIUS_PANEL: u8 = 4;
+/// The corner radius of thin data marks: meter bars, ticks, notes, slider tracks and accent bars.
+pub const RADIUS_MARK: u8 = 2;
+/// The spacing scale (owner, 2026-12-13: "way too crowded"): gaps are 4, 8, 12 or 16 px.
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_S: f32 = 8.0;
+pub const SPACE_M: f32 = 12.0;
+pub const SPACE_L: f32 = 16.0;
+/// The room between toolbar groups, at every toolbar width.
+pub const GROUP_GAP: f32 = SPACE_S;
+/// The room between controls inside one toolbar group (at least 6 px, owner).
+pub const CONTROL_GAP: f32 = 6.0;
+/// A panel's inner padding.
+pub const PANEL_PAD: i8 = 12;
+/// The radius that rounds `rect` fully (half its shorter side): stadium shapes that are round on
+/// purpose, such as slider bodies and their selection outline, and progress bars.
+pub fn radius_round(rect: egui::Rect) -> f32 {
+    rect.height().min(rect.width()) * 0.5
+}
+/// Shared geometry for native chrome, menus and floating surfaces (one place: `docs/DESIGN.md`
+/// "Shared style"). Controls are [`RADIUS_SMALL`] round; menus, popovers, dialogs and windows
+/// [`RADIUS_PANEL`].
+pub const CONTROL: CornerRadius = CornerRadius::same(RADIUS_SMALL);
+/// Menu and popover corner radius.
+pub const POPOVER: u8 = RADIUS_PANEL;
+/// Dialog and window corner radius.
+pub const DIALOG: u8 = RADIUS_PANEL;
+/// Height of a panel title row (Inspector, Side Panel tabs).
+pub const PANEL_HEADER: f32 = 36.;
+/// The spacing unit between controls.
+pub const GAP: f32 = 8.;
+/// Dialog side inset.
+pub const INSET: i8 = 16;
+/// Height of dialog buttons (primary, secondary, danger).
+pub const BUTTON_H: f32 = 30.;
+/// Height of one menu row.
+pub const MENU_ROW_H: f32 = 24.;
+
+fn shadow() -> egui::Shadow {
+    egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(145) }
+}
+/// The one raised surface: `panel` fill, 1 px `major` edge, 10 px radius, soft shadow. Dialogs,
+/// windows and popovers use it (popovers through [`popover`]).
+pub fn surface() -> egui::Frame {
+    let p = palette();
+    egui::Frame::new().fill(p.panel).stroke(Stroke::new(1., p.major)).corner_radius(DIALOG).shadow(shadow())
+}
+/// Floating menus and small popovers (lane menu, tool picker, folder menu, hit card, grid
+/// options): [`surface`] with the 8 px menu radius and a 6 px inset, as egui's own menus.
+pub fn popover() -> egui::Frame {
+    surface().corner_radius(POPOVER).inner_margin(6)
+}
+/// The dim layer behind a modal dialog.
+pub fn scrim() -> Color32 {
+    palette().canvas.gamma_multiply(0.72)
+}
+/// Menu rows: 24 px rows, 3 px apart, 8 px side padding, `hover` highlight. Call it first in
+/// every menu and popup list so all menus look the same.
+pub fn menu(ui: &mut egui::Ui) {
+    let p = palette();
+    let style = ui.style_mut();
+    style.spacing.item_spacing.y = 3.;
+    style.spacing.button_padding = egui::vec2(GAP, 4.);
+    style.spacing.interact_size.y = MENU_ROW_H;
+    style.visuals.widgets.inactive.fg_stroke.color = p.text;
+    style.visuals.widgets.hovered.bg_fill = p.hover;
+    style.visuals.widgets.hovered.weak_bg_fill = p.hover;
+    style.visuals.widgets.hovered.fg_stroke.color = p.text;
+}
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let fonts_dir = include_bytes!("../assets/fonts/Inter-Variable.ttf");
@@ -201,17 +274,21 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
     let mut visuals = Visuals::dark();
     visuals.override_text_color = Some(p.text);
     visuals.panel_fill = p.panel;
-    visuals.window_fill = p.chrome;
+    visuals.window_fill = p.panel;
+    visuals.window_corner_radius = CornerRadius::same(DIALOG);
+    visuals.menu_corner_radius = CornerRadius::same(POPOVER);
+    visuals.window_shadow = shadow();
+    visuals.popup_shadow = shadow();
     visuals.extreme_bg_color = p.canvas;
     visuals.faint_bg_color = p.grid;
     visuals.code_bg_color = p.control;
-    visuals.window_stroke = Stroke::new(1.0, p.border);
+    visuals.window_stroke = Stroke::new(1., p.major);
     visuals.hyperlink_color = p.accent_text();
     visuals.error_fg_color = p.error;
     visuals.warn_fg_color = p.warning;
     visuals.selection.bg_fill = p.selected;
     visuals.selection.stroke = Stroke::new(1.0, p.accent);
-    let radius = CornerRadius::same(6);
+    let radius = CONTROL;
     for (w, fill) in [
         (&mut visuals.widgets.noninteractive, p.panel),
         (&mut visuals.widgets.inactive, p.control),
@@ -224,6 +301,19 @@ pub(crate) fn visuals_for(p: &Palette) -> Visuals {
         w.corner_radius = radius;
         w.bg_stroke = Stroke::new(1.0, p.border);
         w.fg_stroke = Stroke::new(1.0, p.text);
+    }
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1., p.major);
+    visuals.widgets.open.bg_stroke = Stroke::new(1., p.accent);
+    visuals.widgets.active.bg_stroke = Stroke::new(1., p.focus);
+    // No widget grows in any state (owner, 2026-12-13): a lit or pressed control keeps its rect.
+    for w in [
+        &mut visuals.widgets.noninteractive,
+        &mut visuals.widgets.inactive,
+        &mut visuals.widgets.hovered,
+        &mut visuals.widgets.active,
+        &mut visuals.widgets.open,
+    ] {
+        w.expansion = 0.;
     }
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.secondary);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, p.focus_text());
@@ -240,12 +330,14 @@ fn apply_visuals(ctx: &egui::Context) {
         style.text_styles = [
             (TextStyle::Small, FontId::proportional(11.0)),
             (TextStyle::Body, FontId::proportional(13.0)),
-            (TextStyle::Button, FontId::proportional(13.0)),
-            (TextStyle::Heading, FontId::proportional(20.0)),
+            (TextStyle::Button, medium(13.0)),
+            (TextStyle::Heading, semibold(15.0)),
             (TextStyle::Monospace, FontId::monospace(12.0)),
         ]
         .into();
-        style.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        style.spacing.item_spacing = egui::vec2(GAP, 6.);
+        style.spacing.window_margin = egui::Margin::same(12);
+        style.spacing.menu_margin = egui::Margin::same(6);
         style.spacing.button_padding = egui::vec2(8.0, 4.0);
     });
 }

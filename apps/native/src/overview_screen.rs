@@ -294,6 +294,10 @@ impl Native {
     /// Draws the screen in the central panel and runs its asks.
     pub(crate) fn show_overview(&mut self, ui: &mut egui::Ui, keys: Option<Ask>) {
         let jumped_ms = self.transport.take_jumped_ms();
+        // No toolbar here to open Lane options: Filter lanes (Ctrl+F) is dropped, not kept for later.
+        if self.app.requested_edit() == Some("filter") {
+            self.app.cancel_timeline_edit();
+        }
         let (asked, actions) = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(crate::theme::palette().canvas))
             .show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow, jumped_ms))
@@ -388,11 +392,11 @@ pub(crate) fn show(
         ui.label(egui::RichText::new("Read-only: hits can't be placed here").size(11.0).color(p.muted));
         for (volume, text) in LEGEND {
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-            ui.painter().rect_filled(rect, 2.0, crate::timeline::overview_colour(volume));
+            ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, crate::timeline::overview_colour(volume));
             ui.label(egui::RichText::new(text).size(11.0).color(p.secondary));
         }
         let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-        ui.painter().rect_filled(rect, 2.0, rows::KIAI);
+        ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, rows::KIAI);
         ui.label(egui::RichText::new("Kiai").size(11.0).color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let can = selected.is_some_and(openable);
@@ -582,7 +586,7 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     // The `S` button sits left of the star badge (P3-04 S5).
     let solo = listen::s_button(ui, cx.app, rect, diff, cx.anchor == Some(&diff.path));
     let badge = Rect::from_min_size(pos2(rect.left() + 12.0 + listen::S_SIZE, rect.center().y - 10.0), vec2(46.0, 20.0));
-    painter.rect_filled(badge, 3.0, fill);
+    painter.rect_filled(badge, crate::theme::RADIUS_SMALL, fill);
     painter.text(
         badge.center(),
         egui::Align2::CENTER_CENTER,
@@ -595,7 +599,7 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     let tag = Rect::from_min_size(pos2(text_right - integrity::BADGE.x, rect.top() + 6.0), integrity::BADGE);
     let checked = cx.app.mapset_row_integrity(&diff.path);
     if is_master {
-        painter.rect_filled(tag, 3.0, p.warning);
+        painter.rect_filled(tag, crate::theme::RADIUS_SMALL, p.warning);
         painter.text(tag.center(), egui::Align2::CENTER_CENTER, MASTER, crate::theme::semibold(10.0), p.accent_ink);
         name_right = tag.left() - 4.0;
     } else if let Some(badge) = integrity::show_badge(ui, tag, diff, &checked, cx.stale) {
@@ -697,7 +701,7 @@ fn paint_region(painter: &egui::Painter, lane: Rect, m: &view::Mapping, fill: eg
         return inside;
     }
     let region = Rect::from_min_max(pos2(m.x_of(0.0), top), pos2(m.x_of(m.duration), bottom));
-    painter.rect(region, 4.0, fill, rim, egui::StrokeKind::Inside);
+    painter.rect(region, crate::theme::RADIUS_SMALL, fill, rim, egui::StrokeKind::Inside);
     inside
 }
 

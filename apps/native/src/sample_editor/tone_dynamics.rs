@@ -174,12 +174,12 @@ fn draw_gr_meter(ui: &mut egui::Ui, gr_db: f32) {
     let desired = vec2(ui.available_width().max(120.0), 16.0);
     let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect(rect, CornerRadius::same(3), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let frac = (gr_db / 24.0).clamp(0.0, 1.0);
     if frac > 0.005 {
         let fill_w = (rect.width() - 2.0) * frac;
         let fill = Rect::from_min_max(pos2(rect.right() - 1.0 - fill_w, rect.top() + 1.0), pos2(rect.right() - 1.0, rect.bottom() - 1.0));
-        painter.rect_filled(fill, CornerRadius::same(2), Color32::from_rgb(220, 130, 50));
+        painter.rect_filled(fill, CornerRadius::same(crate::theme::RADIUS_MARK), Color32::from_rgb(220, 130, 50));
     }
     let label = if gr_db > 0.05 { format!("Gain Reduction: -{gr_db:.1} dB") } else { "Gain Reduction: 0.0 dB".into() };
     painter.text(rect.center(), egui::Align2::CENTER_CENTER, label, FontId::monospace(10.0), p.text);

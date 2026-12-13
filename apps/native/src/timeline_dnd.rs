@@ -122,7 +122,7 @@ fn paint_drop_band(ui: &egui::Ui, band: Rect, label: &str, accent: Color32) {
         Pos2::new((band.right() - badge_w * 0.5 - 12.0).max(band.left() + badge_w * 0.5 + 8.0), band.center().y),
         egui::vec2(badge_w, 20.0),
     );
-    painter.rect(badge, 4.0, p.chrome, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+    painter.rect(badge, crate::theme::RADIUS_SMALL, p.chrome, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
     painter.text(badge.center(), Align2::CENTER_CENTER, label, FontId::proportional(11.0), p.text);
 }
 
@@ -468,7 +468,7 @@ pub fn handle_lane_reorder(
             let tip = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, ui.scope_id().with("lane-reorder-count")));
             let galley = tip.layout_no_wrap(format!("Moving {} lanes", drag.moving_lanes.len()), egui::FontId::proportional(11.5), pal.text);
             let chip = Rect::from_min_size(p + egui::vec2(14.0, 10.0), galley.size() + egui::vec2(14.0, 8.0));
-            tip.rect(chip, 4.0, pal.chrome, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+            tip.rect(chip, crate::theme::RADIUS_SMALL, pal.chrome, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             tip.galley(chip.min + egui::vec2(7.0, 4.0), galley, pal.text);
         }
         if let Some(target) = &drag.target {

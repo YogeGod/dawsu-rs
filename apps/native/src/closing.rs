@@ -3,7 +3,7 @@
 //! Tauri shell does, before the window goes.
 
 use dawsu_application::Application;
-use eframe::egui::{self, RichText};
+use eframe::egui;
 
 #[derive(Default)]
 pub struct Closing {
@@ -13,6 +13,8 @@ pub struct Closing {
     pub(crate) allowed: bool,
     /// User chose "Save" in the quit prompt; finish closing once the async save succeeds.
     pub(crate) pending_close_after_save: bool,
+    /// Where the question was drawn last frame (layout checks).
+    pub(crate) dialog_rect: Option<egui::Rect>,
 }
 
 /// Tauri's close: save the session, stop the background jobs, close the document, keep the
@@ -66,23 +68,34 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
     }
     let beatmap = app.has_dirty_beatmap();
     let mut answer = None;
-    egui::Modal::new(egui::Id::unique("closing")).show(ctx, |ui| {
-        ui.set_max_width(460.0);
-        ui.heading("Quit with unsaved changes?");
-        ui.label(if beatmap { "Save or discard the current difficulty before quitting." } else { "Save or discard unsaved Keysound changes before quitting." });
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if ui.button("Cancel").clicked() {
-                answer = Some("cancel");
-            }
-            if ui.button("Quit without saving").clicked() {
-                answer = Some("discard");
-            }
-            if beatmap && ui.button(RichText::new("Save").strong()).clicked() {
-                answer = Some("save");
-            }
+    let spec = crate::chrome::ModalSpec::new("closing", "Quit with unsaved changes?", 460.);
+    let mut open = true;
+    state.dialog_rect = Some(crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+        m.body(|ui| {
+            ui.label(if beatmap {
+                "Save or discard the current difficulty before quitting."
+            } else {
+                "Save or discard unsaved Keysound changes before quitting."
+            });
         });
-    });
+        m.footer(|ui| {
+            // Right to left, as the other dialogs: Cancel | Quit without saving | Save.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if beatmap && crate::chrome::primary_button(ui, "Save", true).clicked() {
+                    answer = Some("save");
+                }
+                if crate::chrome::danger_button(ui, "Quit without saving", false, true).clicked() {
+                    answer = Some("discard");
+                }
+                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                    answer = Some("cancel");
+                }
+            });
+        });
+    }));
+    if !open {
+        answer = Some("cancel");
+    }
     match answer {
         Some("discard") => {
             state.asking = false;

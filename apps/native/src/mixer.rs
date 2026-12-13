@@ -5,11 +5,14 @@
 //! `mixer_fx_*` calls. The helpers are ported from `lib/mixer.js` and `lib/mixerFx.js`.
 
 mod fx_menu;
+mod strip_icon;
 mod volume;
 
+use crate::theme::{RADIUS_MARK, RADIUS_SMALL};
 use crate::timeline::Lanes;
 use dawsu_application::{Application, MixerFxSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke};
+use strip_icon::{StripIcon, draw_strip_icon};
 
 /// The Song strip's teal and the Hitsounds strip's amber (`songColour`, `hitsoundColour`).
 const SONG_COLOUR: &str = "#4fd8d0";
@@ -242,7 +245,7 @@ fn fader_in_rect(
     let painter = ui.painter_at(rect.expand(2.0));
     let (top, bottom) = fader_reach(min, max);
     // Slot background (`rgba(0,0,0,0.4)`) + unreachable reach dimming + 2 px `#0a0a0a` center track.
-    painter.rect_filled(slot, 3.0, Color32::from_black_alpha(102));
+    painter.rect_filled(slot, RADIUS_SMALL, Color32::from_black_alpha(102));
     if top > 0.0 {
         let r = Rect::from_min_max(Pos2::new(slot.left() + 2.0, slot.top() + 6.0), Pos2::new(slot.right() - 2.0, slot.top() + 6.0 + top as f32 * travel));
         painter.rect_filled(r, 0.0, Color32::from_black_alpha(115));
@@ -254,12 +257,12 @@ fn fader_in_rect(
         painter.hline(r.left()..=r.right(), r.top(), Stroke::new(1.0, p.muted));
     }
     let track = Rect::from_min_max(Pos2::new(slot.center().x - 1.0, slot.top() + 6.0), Pos2::new(slot.center().x + 1.0, slot.bottom() - 6.0));
-    painter.rect_filled(track, 1.0, TRACK_BLACK);
+    painter.rect_filled(track, RADIUS_MARK, TRACK_BLACK);
     // 22×12 `#cdcdcd` cap with centered 1 px `#3c3c3c` line and subtle shadow.
     let cap_y = slot.top() + 6.0 + fader_position(gain) as f32 * travel;
     let cap = Rect::from_center_size(Pos2::new(slot.center().x, cap_y), egui::vec2(22.0, 12.0));
-    painter.rect_filled(cap.translate(egui::vec2(0.0, 1.0)), 2.0, Color32::from_black_alpha(128));
-    painter.rect_filled(cap, 2.0, FADER_CAP);
+    painter.rect_filled(cap.translate(egui::vec2(0.0, 1.0)), RADIUS_MARK, Color32::from_black_alpha(128));
+    painter.rect_filled(cap, RADIUS_MARK, FADER_CAP);
     painter.hline(cap.left()..=cap.right(), cap.center().y, Stroke::new(1.0, FADER_LINE));
     // Scale marks: right-aligned 9 px `#98989f` between slot and meter.
     for (mark, at) in SCALE_MARKS {
@@ -267,17 +270,17 @@ fn fader_in_rect(
         painter.text(Pos2::new(scale_right, y), Align2::RIGHT_CENTER, mark, FontId::proportional(9.0), p.muted);
     }
     // 11 px stereo L/R meter (`#0a0a0a`, 1 px pad, 1 px gap).
-    painter.rect_filled(meter, 2.0, TRACK_BLACK);
+    painter.rect_filled(meter, RADIUS_MARK, TRACK_BLACK);
     let ch_w = ((meter.width() - 3.0) / 2.0).max(2.0);
     for (i, peak) in [peak_l, peak_r].into_iter().enumerate() {
         let ch = Rect::from_min_max(
             Pos2::new(meter.left() + 1.0 + i as f32 * (ch_w + 1.0), meter.top() + 1.0),
             Pos2::new(meter.left() + 1.0 + i as f32 * (ch_w + 1.0) + ch_w, meter.bottom() - 1.0),
         );
-        painter.rect_filled(ch, 1.0, Color32::from_white_alpha(10));
+        painter.rect_filled(ch, RADIUS_MARK, Color32::from_white_alpha(10));
         let fill = meter_pct(peak) as f32 / 100.0;
         if fill > 0.0 {
-            painter.rect_filled(Rect::from_min_max(Pos2::new(ch.left(), ch.bottom() - fill * ch.height()), ch.max), 1.0, meter_colour(peak));
+            painter.rect_filled(Rect::from_min_max(Pos2::new(ch.left(), ch.bottom() - fill * ch.height()), ch.max), RADIUS_MARK, meter_colour(peak));
         }
     }
     let mut next = None;
@@ -304,31 +307,6 @@ fn fader_in_rect(
     let next = next.filter(|g| (g - gain).abs() >= 0.0005).map(|g| g.clamp(min, max));
     let committed = response.drag_stopped() || (next.is_some() && !response.dragged());
     (next, committed)
-}
-
-#[derive(Clone, Copy)]
-enum StripIcon {
-    Song,
-    Hitsounds,
-    Lane(crate::lanes::LaneIcon),
-}
-
-fn draw_strip_icon(painter: &egui::Painter, rect: Rect, kind: StripIcon, colour: Color32) {
-    let ink = Stroke::new(1.3, colour);
-    let s = rect.width() / 16.0;
-    let p = |x: f32, y: f32| Pos2::new(rect.left() + x * s, rect.top() + y * s);
-    match kind {
-        StripIcon::Song => {
-            for (x, y0, y1) in [(2.0, 7.0, 9.0), (4.5, 5.5, 10.5), (7.0, 3.0, 13.0), (9.5, 5.0, 11.0), (12.0, 6.5, 9.5), (14.0, 7.5, 8.5)] {
-                painter.line_segment([p(x, y0), p(x, y1)], ink);
-            }
-        }
-        StripIcon::Hitsounds => {
-            painter.circle_stroke(rect.center(), 4.5 * s, ink);
-            painter.circle_stroke(rect.center(), 1.8 * s, ink);
-        }
-        StripIcon::Lane(kind) => crate::timeline::draw_lane_icon(painter, rect, kind, colour),
-    }
 }
 
 /// What a strip asked for.
@@ -374,7 +352,7 @@ fn strip(
 
     let (rect, _) = ui.allocate_exact_size(egui::vec2(84.0, height), egui::Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 4.0, bg_col);
+    painter.rect_filled(rect, RADIUS_SMALL, bg_col);
 
     let x0 = rect.left() + 5.0;
     let inner_w = rect.width() - 10.0;
@@ -399,7 +377,7 @@ fn strip(
             ms_idle
         };
         let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, ms_edge) };
-        painter.rect(r, 3.0, fill, stroke, egui::StrokeKind::Inside);
+        painter.rect(r, RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
         painter.text(
             r.center(),
             Align2::CENTER_CENTER,
@@ -437,7 +415,7 @@ fn strip(
         } else {
             p.secondary
         };
-        painter.rect(r, 3.0, fill, stroke, egui::StrokeKind::Inside);
+        painter.rect(r, RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
         let label = if count > 0 { format!("FX {count}") } else { "FX".into() };
         painter.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.0), ink);
         asks.push(StripAsk::Fx(resp));
@@ -447,7 +425,7 @@ fn strip(
     // Dimmed 16 px pan placeholder when height allows (matches `MixerStrip.svelte` `.box.pan.off`).
     if height >= 245.0 {
         let pan_r = Rect::from_min_size(Pos2::new(x0, y), egui::vec2(inner_w, 16.0));
-        painter.rect_filled(pan_r, 3.0, Color32::from_black_alpha(52));
+        painter.rect_filled(pan_r, RADIUS_SMALL, Color32::from_black_alpha(52));
         y += 20.0;
     }
 
@@ -455,7 +433,7 @@ fn strip(
     // filename subtitle when space allows, and 16 px dB boxes.
     let plate = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 22.0), rect.max);
     let plate_fill = if quiet { p.disabled } else { strip_col };
-    painter.rect_filled(plate, egui::CornerRadius { nw: 0, ne: 0, sw: 4, se: 4 }, plate_fill);
+    painter.rect_filled(plate, egui::CornerRadius { nw: 0, ne: 0, sw: RADIUS_SMALL, se: RADIUS_SMALL }, plate_fill);
     let mut name_job = egui::text::LayoutJob::simple_singleline(name.to_string(), crate::theme::semibold(11.0), Color32::BLACK);
     name_job.wrap = egui::text::TextWrapping::truncate_at_width((plate.width() - 12.0).max(10.0));
     let name_g = ui.fonts_mut(|f| f.layout_job(name_job));
@@ -516,7 +494,7 @@ fn strip(
         asks.push(StripAsk::CommitGain);
     }
     let has_peak = peak.is_finite() && peak > 0.001;
-    painter.rect_filled(peak_r, 3.0, Color32::from_black_alpha(if has_peak { 115 } else { 52 }));
+    painter.rect_filled(peak_r, RADIUS_SMALL, Color32::from_black_alpha(if has_peak { 115 } else { 52 }));
     painter.text(peak_r.center(), Align2::CENTER_CENTER, peak_text(peak), FontId::proportional(10.0), if has_peak { p.text } else { p.muted });
 
     // Fader fills the remaining vertical space cleanly between top bars and dB boxes (40 px at
@@ -532,7 +510,7 @@ fn strip(
     }
 
     // 1 px inset border drawn last so it crisply frames the strip and plate.
-    painter.rect_stroke(rect, 4.0, Stroke::new(1.0, border_col), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, RADIUS_SMALL, Stroke::new(1.0, border_col), egui::StrokeKind::Inside);
     asks
 }
 
@@ -723,7 +701,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             }
 
             if show_spectrum {
-                egui::Frame::new().fill(p.panel).corner_radius(4).stroke(Stroke::new(1.0, p.border)).inner_margin(8).show(ui, |ui| {
+                egui::Frame::new().fill(p.panel).corner_radius(RADIUS_SMALL).stroke(Stroke::new(1.0, p.border)).inner_margin(8).show(ui, |ui| {
                     ui.vertical(|ui| {
                         ui.set_width(spectrum_w);
                         ui.set_min_height((inner_h - 16.0).max(160.0));
@@ -736,7 +714,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             // Pinned 180 px Master output card (`Mixer.svelte` `.master`).
             let master_fx_count = fx_count(mixer, "master");
             let mut want_spectrum = false;
-            egui::Frame::new().fill(p.panel).corner_radius(4).stroke(Stroke::new(1.0, p.border)).inner_margin(12).show(ui, |ui| {
+            egui::Frame::new().fill(p.panel).corner_radius(RADIUS_SMALL).stroke(Stroke::new(1.0, p.border)).inner_margin(12).show(ui, |ui| {
                 ui.vertical(|ui| {
                     ui.set_width(156.0);
                     ui.set_height((inner_h - 24.0).max(160.0));
@@ -770,7 +748,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             ui.spacing_mut().item_spacing.y = 4.0;
                             let draw_box = |ui: &mut egui::Ui, text: String, dimmed: bool| {
                                 let (r, _) = ui.allocate_exact_size(egui::vec2(81.0, 18.0), egui::Sense::hover());
-                                ui.painter().rect_filled(r, 3.0, Color32::from_black_alpha(if dimmed { 52 } else { 115 }));
+                                ui.painter().rect_filled(r, RADIUS_SMALL, Color32::from_black_alpha(if dimmed { 52 } else { 115 }));
                                 if !text.is_empty() {
                                     ui.painter().text(
                                         r.center(),
@@ -797,17 +775,21 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             ui.add_space(2.0);
                             for pk in [master_l, master_r] {
                                 let (r, _) = ui.allocate_exact_size(egui::vec2(81.0, 4.0), egui::Sense::hover());
-                                ui.painter().rect_filled(r, 2.0, Color32::from_black_alpha(115));
+                                ui.painter().rect_filled(r, RADIUS_MARK, Color32::from_black_alpha(115));
                                 let frac = meter_pct(pk) as f32 / 100.0;
                                 if frac > 0.0 {
-                                    ui.painter().rect_filled(Rect::from_min_size(r.min, egui::vec2(r.width() * frac, r.height())), 2.0, meter_colour(pk));
+                                    ui.painter().rect_filled(
+                                        Rect::from_min_size(r.min, egui::vec2(r.width() * frac, r.height())),
+                                        RADIUS_MARK,
+                                        meter_colour(pk),
+                                    );
                                 }
                             }
                             // Phase correlation bar (4 px, center tick + 4×6 indicator).
                             ui.add_space(2.0);
                             let (pr, _) = ui.allocate_exact_size(egui::vec2(81.0, 6.0), egui::Sense::hover());
                             let bar = Rect::from_min_size(Pos2::new(pr.left(), pr.top() + 1.0), egui::vec2(pr.width(), 4.0));
-                            ui.painter().rect_filled(bar, 2.0, Color32::from_black_alpha(if phase_corr.is_some() { 115 } else { 52 }));
+                            ui.painter().rect_filled(bar, RADIUS_MARK, Color32::from_black_alpha(if phase_corr.is_some() { 115 } else { 52 }));
                             ui.painter().vline(bar.center().x, bar.top()..=bar.bottom(), Stroke::new(1.0, Color32::from_white_alpha(41)));
                             let frac = phase_corr.map_or(0.5, |c| ((c.clamp(-1.0, 1.0) + 1.0) * 0.5) as f32);
                             let dot_x = bar.left() + frac * bar.width();
@@ -818,7 +800,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             } else {
                                 METER_GREEN.gamma_multiply(0.45)
                             };
-                            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(dot_x, bar.center().y), egui::vec2(4.0, 6.0)), 1.0, dot_col);
+                            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(dot_x, bar.center().y), egui::vec2(4.0, 6.0)), RADIUS_MARK, dot_col);
 
                             // Bottom 20 px FX / Spectrum tool buttons (sized so "Spectrum" never clips).
                             ui.add_space(4.0);
@@ -847,7 +829,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                     } else {
                                         p.secondary
                                     };
-                                    ui.painter().rect_filled(r, 3.0, fill);
+                                    ui.painter().rect_filled(r, RADIUS_SMALL, fill);
                                     ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(9.5), ink);
                                     if active { resp } else { resp.on_hover_text(tip) }
                                 };

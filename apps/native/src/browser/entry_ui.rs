@@ -55,7 +55,7 @@ pub(crate) fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
 
 fn hint(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.selected).corner_radius(6).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+    egui::Frame::new().fill(p.selected).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(RichText::new(HINT).size(11.0));
         ui.horizontal(|ui| {

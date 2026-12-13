@@ -8,21 +8,7 @@
 use super::Roll;
 use crate::keysounds as ks;
 use dawsu_application::Application;
-use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, pos2, vec2};
-
-const BG: Color32 = Color32::from_rgb(0x15, 0x18, 0x1e);
-const BORDER: Color32 = Color32::from_rgb(0x2d, 0x34, 0x42);
-const PILL_OFF: Color32 = Color32::from_rgb(0x25, 0x2a, 0x34);
-const PILL_HOVER: Color32 = Color32::from_rgb(0x2f, 0x36, 0x43);
-const CYAN: Color32 = Color32::from_rgb(0x27, 0xae, 0xe0);
-const CYAN_HOVER: Color32 = Color32::from_rgb(0x45, 0xc3, 0xf0);
-const WHITE_KEY: Color32 = Color32::from_rgb(0x2b, 0x30, 0x3a);
-const WHITE_KEY_HOVER: Color32 = Color32::from_rgb(0x35, 0x3c, 0x48);
-const BLACK_KEY: Color32 = Color32::from_rgb(0x1e, 0x23, 0x2b);
-const BLACK_KEY_HOVER: Color32 = Color32::from_rgb(0x29, 0x30, 0x3b);
-const INK_DARK: Color32 = Color32::from_rgb(0x0d, 0x11, 0x17);
-const INK_MUTED: Color32 = Color32::from_rgb(0x8f, 0x98, 0xa6);
-const INK_BLACK_KEY: Color32 = Color32::from_rgb(0x7a, 0x83, 0x91);
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, pos2, vec2};
 
 const WHITE_PCS: [u8; 7] = [0, 2, 4, 5, 7, 9, 11];
 const BLACK_SPEC: [(u8, f32); 5] = [(1, 0.68), (3, 1.72), (6, 3.68), (8, 4.70), (10, 5.72)];
@@ -80,32 +66,35 @@ pub(crate) fn hit_key(canvas: Rect, pos: Pos2) -> Option<u8> {
 }
 
 fn mode_pill(ui: &mut egui::Ui, label: &str, access_label: &str, active: bool) -> egui::Response {
+    let palette = crate::theme::palette();
     let (rect, resp) = ui.allocate_exact_size(vec2(52.0, 24.0), Sense::click());
     let fill = if active {
-        if resp.hovered() { CYAN_HOVER } else { CYAN }
+        if resp.hovered() { palette.focus } else { palette.accent }
     } else if resp.hovered() {
-        PILL_HOVER
+        palette.hover
     } else {
-        PILL_OFF
+        palette.control
     };
-    let ink = if active { INK_DARK } else { INK_MUTED };
-    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    let ink = if active { palette.accent_ink } else { palette.secondary };
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), ink);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, access_label));
     resp
 }
 
 fn mini_btn(ui: &mut egui::Ui, label: &str, access_label: &str, w: f32) -> egui::Response {
+    let palette = crate::theme::palette();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, 22.0), Sense::click());
-    let fill = if resp.hovered() { PILL_HOVER } else { PILL_OFF };
-    ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), Color32::from_rgb(0xd4, 0xdc, 0xe8));
+    let fill = if resp.hovered() { palette.hover } else { palette.control };
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.5), palette.secondary);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, access_label));
     resp
 }
 
 /// Renders the compact floating `Alt+K` 1-octave piano window when Musical Typing is active.
 pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
+    let palette = crate::theme::palette();
     if !roll.typing.enabled {
         if let Some(pitch) = roll.piano_mouse_pitch.take() {
             roll.release_live_source(app, super::HoldSource::PianoWindow(pitch));
@@ -115,12 +104,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
 
     let content = ctx.content_rect();
     let default_pos = pos2((content.center().x - 163.0).max(content.left() + 12.0), (content.bottom() - 210.0).max(content.top() + 80.0));
-    let frame = egui::Frame::new().fill(BG).stroke(Stroke::new(1.0, BORDER)).corner_radius(10).inner_margin(10).shadow(egui::Shadow {
-        offset: [0, 8],
-        blur: 24,
-        spread: 0,
-        color: Color32::from_black_alpha(150),
-    });
+    let frame = crate::theme::surface().inner_margin(10);
 
     let mut close_now = false;
     egui::Window::new("Musical Typing Piano")
@@ -156,7 +140,7 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                     roll.typing.base_pitch = ks::clamp_base_pitch(f64::from(roll.typing.base_pitch) - 12.0);
                 }
                 let oct = ks::octave_label(f64::from(roll.typing.base_pitch));
-                ui.label(RichText::new(oct).size(11.5).family(crate::theme::semi_family()).color(Color32::from_rgb(0xd4, 0xdc, 0xe8)));
+                ui.label(RichText::new(oct).size(11.5).family(crate::theme::semi_family()).color(palette.secondary));
                 if mini_btn(ui, "+", "Octave up", 20.0).on_hover_text("Octave up (X)").clicked() {
                     roll.release_typing_holds(app);
                     roll.typing.base_pitch = ks::clamp_base_pitch(f64::from(roll.typing.base_pitch) + 12.0);
@@ -255,23 +239,32 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
                 let active = is_pc_active(pc);
                 let hovered = hover_pc == Some(pc);
                 let fill = match (active, hovered) {
-                    (true, true) => CYAN_HOVER,
-                    (true, false) => CYAN,
-                    (false, true) => WHITE_KEY_HOVER,
-                    (false, false) => WHITE_KEY,
+                    (true, true) => palette.focus,
+                    (true, false) => palette.accent,
+                    (false, true) => palette.selected,
+                    (false, false) => palette.major,
                 };
-                painter.rect_filled(rect, CornerRadius { nw: 3, ne: 3, sw: 6, se: 6 }, fill);
+                painter.rect_filled(
+                    rect,
+                    CornerRadius {
+                        nw: crate::theme::RADIUS_SMALL,
+                        ne: crate::theme::RADIUS_SMALL,
+                        sw: crate::theme::RADIUS_SMALL,
+                        se: crate::theme::RADIUS_SMALL,
+                    },
+                    fill,
+                );
 
                 let in_scale = (scale_mask >> pc) & 1 == 1;
                 if roll.piano_tab == PianoTab::Play && non_chromatic && in_scale && !active {
                     let bar = Rect::from_min_max(pos2(rect.left() + 4.0, rect.bottom() - 3.5), pos2(rect.right() - 4.0, rect.bottom() - 1.0));
-                    painter.rect_filled(bar, CornerRadius::same(1), CYAN.gamma_multiply(0.65));
+                    painter.rect_filled(bar, CornerRadius::same(crate::theme::RADIUS_MARK), palette.accent.gamma_multiply(0.65));
                 }
 
-                let ink = if active { INK_DARK } else { INK_MUTED };
+                let ink = if active { palette.accent_ink } else { palette.secondary };
                 painter.text(pos2(rect.center().x, rect.bottom() - 13.0), Align2::CENTER_CENTER, ks::NAMES[usize::from(pc)], crate::theme::semibold(11.0), ink);
                 if roll.piano_tab == PianoTab::Play {
-                    let cap_ink = if active { INK_DARK.gamma_multiply(0.75) } else { INK_MUTED.gamma_multiply(0.65) };
+                    let cap_ink = if active { palette.accent_ink.gamma_multiply(0.75) } else { palette.secondary.gamma_multiply(0.65) };
                     painter.text(
                         pos2(rect.center().x, rect.bottom() - 28.0),
                         Align2::CENTER_CENTER,
@@ -290,28 +283,37 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
             for (pc, _) in BLACK_SPEC {
                 let (_, rect, _) = rects[usize::from(pc)];
                 let cutout = Rect::from_min_max(pos2(rect.left() - 2.5, rect.top()), pos2(rect.right() + 2.5, rect.bottom() + 2.5));
-                painter.rect_filled(cutout, CornerRadius { nw: 0, ne: 0, sw: 6, se: 6 }, BG);
+                painter.rect_filled(cutout, CornerRadius { nw: 0, ne: 0, sw: crate::theme::RADIUS_SMALL, se: crate::theme::RADIUS_SMALL }, palette.panel);
 
                 let active = is_pc_active(pc);
                 let hovered = hover_pc == Some(pc);
                 let fill = match (active, hovered) {
-                    (true, true) => CYAN_HOVER,
-                    (true, false) => CYAN,
-                    (false, true) => BLACK_KEY_HOVER,
-                    (false, false) => BLACK_KEY,
+                    (true, true) => palette.focus,
+                    (true, false) => palette.accent,
+                    (false, true) => palette.control,
+                    (false, false) => palette.canvas,
                 };
-                painter.rect_filled(rect, CornerRadius { nw: 2, ne: 2, sw: 5, se: 5 }, fill);
+                painter.rect_filled(
+                    rect,
+                    CornerRadius {
+                        nw: crate::theme::RADIUS_MARK,
+                        ne: crate::theme::RADIUS_MARK,
+                        sw: crate::theme::RADIUS_SMALL,
+                        se: crate::theme::RADIUS_SMALL,
+                    },
+                    fill,
+                );
 
                 let in_scale = (scale_mask >> pc) & 1 == 1;
                 if roll.piano_tab == PianoTab::Play && non_chromatic && in_scale && !active {
                     let bar = Rect::from_min_max(pos2(rect.left() + 3.0, rect.bottom() - 3.0), pos2(rect.right() - 3.0, rect.bottom() - 1.0));
-                    painter.rect_filled(bar, CornerRadius::same(1), CYAN.gamma_multiply(0.65));
+                    painter.rect_filled(bar, CornerRadius::same(crate::theme::RADIUS_MARK), palette.accent.gamma_multiply(0.65));
                 }
 
-                let ink = if active { INK_DARK } else { INK_BLACK_KEY };
+                let ink = if active { palette.accent_ink } else { palette.muted };
                 painter.text(pos2(rect.center().x, rect.bottom() - 11.0), Align2::CENTER_CENTER, ks::NAMES[usize::from(pc)], crate::theme::semibold(9.5), ink);
                 if roll.piano_tab == PianoTab::Play {
-                    let cap_ink = if active { INK_DARK.gamma_multiply(0.75) } else { INK_BLACK_KEY.gamma_multiply(0.7) };
+                    let cap_ink = if active { palette.accent_ink.gamma_multiply(0.75) } else { palette.muted.gamma_multiply(0.7) };
                     painter.text(pos2(rect.center().x, rect.top() + 12.0), Align2::CENTER_CENTER, KEYCAPS[usize::from(pc)], FontId::proportional(8.5), cap_ink);
                 }
                 if pc == roll.scale_root && (roll.piano_tab == PianoTab::Scale || non_chromatic) {
@@ -334,32 +336,32 @@ pub fn show(ctx: &egui::Context, app: &mut Application, roll: &mut Roll) {
             // 3. Compact footer hint + Fold toggle in Scale mode.
             ui.horizontal(|ui| match roll.piano_tab {
                 PianoTab::Play => {
-                    ui.label(RichText::new("A–' play · Z/X oct · C/V vel · Esc close").size(10.5).color(INK_MUTED));
+                    ui.label(RichText::new("A–' play · Z/X oct · C/V vel · Esc close").size(10.5).color(palette.secondary));
                 }
                 PianoTab::Scale => {
                     let root = ks::NAMES[usize::from(roll.scale_root % 12)];
                     let scale_name = roll.scale_display_name();
-                    ui.label(RichText::new(format!("{root} {scale_name} · Right-click root")).size(10.5).color(INK_MUTED));
+                    ui.label(RichText::new(format!("{root} {scale_name} · Right-click root")).size(10.5).color(palette.secondary));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let can_fold = !roll.is_chromatic_scale();
                         let active = roll.fold && can_fold;
                         ui.add_enabled_ui(can_fold, |ui| {
                             let (rect, fold_resp) = ui.allocate_exact_size(vec2(42.0, 20.0), Sense::click());
                             let fill = if active {
-                                CYAN
+                                palette.accent
                             } else if fold_resp.hovered() && can_fold {
-                                PILL_HOVER
+                                palette.hover
                             } else {
-                                PILL_OFF
+                                palette.control
                             };
                             let ink = if active {
-                                INK_DARK
+                                palette.accent_ink
                             } else if can_fold {
-                                INK_MUTED
+                                palette.secondary
                             } else {
-                                INK_BLACK_KEY.gamma_multiply(0.55)
+                                palette.muted.gamma_multiply(0.55)
                             };
-                            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+                            ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
                             ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Fold", crate::theme::semibold(10.5), ink);
                             fold_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, can_fold, active, "Fold rows"));
                             if fold_resp.on_hover_text("Fold piano roll rows to active scale").clicked() {

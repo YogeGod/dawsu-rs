@@ -37,7 +37,7 @@ fn write_scale_in(file: &std::path::Path, zoom: f32) -> Result<(), String> {
 }
 
 /// Toasts a save error once, until a later save of the same thing works again.
-fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Result<(), String>) {
+pub(crate) fn save_result(failing: &std::sync::atomic::AtomicBool, what: &str, result: Result<(), String>) {
     let failed = result.is_err();
     if failing.swap(failed, std::sync::atomic::Ordering::Relaxed) != failed
         && let Err(error) = result
@@ -362,7 +362,6 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
     let mut open = true;
     let has_doc = app.document().is_some();
     let mut spec = crate::chrome::ModalSpec::new("preferences", "Preferences", 880.0);
-    spec.header_h = 56.0;
     spec.max_height = 540.0;
     spec.body_margin = egui::Margin::same(0);
     spec.close_on_escape = !was_capturing && state.capturing.is_none();
@@ -380,23 +379,20 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Prefs, upd
             } else {
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
-                    // Left navigation rail (184 px, rgba(11,14,20,0.45), 1 px right border).
-                    let nav_resp = egui::Frame::new()
-                        .fill(egui::Color32::from_rgba_unmultiplied(11, 14, 20, 115))
-                        .inner_margin(egui::Margin::symmetric(10, 14))
-                        .show(ui, |ui| {
-                            ui.vertical(|ui| {
-                                ui.set_width(164.0);
-                                ui.set_min_height(body_h - 28.0);
-                                ui.spacing_mut().item_spacing.y = 4.0;
-                                for (id, label) in TABS {
-                                    if crate::chrome::nav_item(ui, 164.0, state.tab == id, label).clicked() {
-                                        state.tab = id;
-                                        state.capturing = None;
-                                    }
+                    // Left navigation rail (184 px).
+                    let nav_resp = egui::Frame::new().fill(p.canvas).inner_margin(egui::Margin::symmetric(10, 14)).show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(164.0);
+                            ui.set_min_height(body_h - 28.0);
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            for (id, label) in TABS {
+                                if crate::chrome::nav_item(ui, 164.0, state.tab == id, label).clicked() {
+                                    state.tab = id;
+                                    state.capturing = None;
                                 }
-                            });
+                            }
                         });
+                    });
                     let nr = nav_resp.response.rect;
                     ui.painter()
                         .line_segment([egui::pos2(nr.right() - 0.5, nr.top()), egui::pos2(nr.right() - 0.5, nr.bottom())], egui::Stroke::new(1.0, p.border));
@@ -533,7 +529,7 @@ fn updates(ui: &mut egui::Ui, app: &mut Application, state: &mut Prefs, update_s
             Ok(info) => {
                 ui.label(RichText::new(format!("Update available: v{}", info.latest_version)).strong().color(crate::schemes::text_on(p.accent, p.panel)));
                 if !info.notes.trim().is_empty() {
-                    egui::Frame::new().fill(p.chrome).corner_radius(4).inner_margin(8).show(ui, |ui| {
+                    egui::Frame::new().fill(p.chrome).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(8).show(ui, |ui| {
                         let preview: String = info.notes.chars().take(400).collect();
                         ui.label(RichText::new(preview).small().color(p.secondary));
                     });

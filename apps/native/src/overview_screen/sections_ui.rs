@@ -127,7 +127,7 @@ pub(crate) fn lane(
         let r = Rect::from_min_max(pos2(left + 1.0, rect.top() + 1.0), pos2(right, rect.bottom() - 1.0));
         let wide = right - left >= MIN_FILL_PX;
         if wide {
-            painter.rect_filled(r, 2.0, fill(s.kind, i, &p));
+            painter.rect_filled(r, crate::theme::RADIUS_MARK, fill(s.kind, i, &p));
             painter.line_segment([pos2(left, rect.top()), pos2(left, rect.bottom())], egui::Stroke::new(1.0, p.secondary));
             let galley = painter.layout_no_wrap(name(s.kind, i), egui::FontId::proportional(10.0), p.secondary);
             if galley.size().x + 2.0 * NAME_PAD <= right - left {
@@ -137,11 +137,11 @@ pub(crate) fn lane(
         if hovered == Some(i) {
             band = Some((left, right));
             if wide {
-                painter.rect_filled(r, 2.0, p.text.gamma_multiply(0.18));
+                painter.rect_filled(r, crate::theme::RADIUS_MARK, p.text.gamma_multiply(0.18));
             }
         }
         if cycle.is_some_and(|(a, b)| (a - s.start).abs() < 0.5 && (b - s.end).abs() < 0.5) {
-            painter.rect_stroke(r, 2.0, egui::Stroke::new(1.5, p.cycle), egui::StrokeKind::Inside);
+            painter.rect_stroke(r, crate::theme::RADIUS_MARK, egui::Stroke::new(1.5, p.cycle), egui::StrokeKind::Inside);
         }
     }
     if hovered.is_some() {

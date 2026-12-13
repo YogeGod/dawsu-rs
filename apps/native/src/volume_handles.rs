@@ -373,8 +373,8 @@ pub fn show_overlay(
         }
         if let Some(rail) = g.rail_rect {
             painter.line_segment([Pos2::new(g.leader_x, rail.bottom()), Pos2::new(g.leader_x, g.box_rect.top())], Stroke::new(1.0, paint::CYAN));
-            painter.rect_filled(rail, CornerRadius::same(4), paint::RAIL_FILL);
-            painter.rect_stroke(rail, CornerRadius::same(4), Stroke::new(1.0, paint::CYAN), egui::StrokeKind::Inside);
+            painter.rect_filled(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), paint::RAIL_FILL);
+            painter.rect_stroke(rail, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, paint::CYAN), egui::StrokeKind::Inside);
         }
 
         let mut any_hovered = false;
@@ -436,8 +436,8 @@ pub fn show_overlay(
             } else {
                 paint::ICON_IDLE
             };
-            painter.rect_filled(vis_rect, CornerRadius::same(4), fill);
-            painter.rect_stroke(vis_rect, CornerRadius::same(4), border, egui::StrokeKind::Inside);
+            painter.rect_filled(vis_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+            painter.rect_stroke(vis_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), border, egui::StrokeKind::Inside);
             paint::paint_mode_glyph(painter, vis_rect, mode, col);
         }
 

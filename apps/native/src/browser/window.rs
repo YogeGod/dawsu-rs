@@ -67,9 +67,12 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
     let left = egui::Rect::from_min_size(body.min, egui::vec2(LEFT_W, body.height()));
     let right = egui::Rect::from_min_max(egui::pos2(left.right() + 8.0, body.top()), body.max);
     ui.scope_builder(egui::UiBuilder::new().max_rect(left).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
-        egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(
-            ui,
-            |ui| {
+        egui::Frame::new()
+            .fill(p.chrome)
+            .stroke(Stroke::new(1.0, p.border))
+            .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
                 ui.set_min_size(egui::vec2(LEFT_W - 14.0, body.height() - 14.0));
                 ui.set_max_width(LEFT_W - 14.0);
                 ui.label(RichText::new("FOLDERS").font(crate::theme::semibold(10.5)).color(p.muted));
@@ -83,8 +86,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                     });
                 }
                 ui.checkbox(&mut state.query.folder_only, "This folder only");
-            },
-        );
+            });
     });
     ui.scope_builder(egui::UiBuilder::new().max_rect(right).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
         ui.set_max_width(right.width());
@@ -122,7 +124,7 @@ pub(crate) fn picked_card(ui: &mut egui::Ui, app: &mut Application, scene: Optio
             let card = egui::Frame::new()
                 .fill(p.chrome)
                 .stroke(Stroke::new(1.0, p.accent))
-                .corner_radius(CornerRadius::same(6))
+                .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
                 .inner_margin(egui::Margin::same(8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -130,7 +132,7 @@ pub(crate) fn picked_card(ui: &mut egui::Ui, app: &mut Application, scene: Optio
                     ui.label(RichText::new(name).font(crate::theme::semibold(12.0)).color(p.text));
                     ui.label(RichText::new(&d.pack_line).size(10.5).color(p.muted));
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 40.0), Sense::hover());
-                    ui.painter().rect_filled(rect, CornerRadius::same(4), p.panel);
+                    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel);
                     if let Some(wave) = snapshot.as_ref().and_then(|s| s.wave.as_ref()) {
                         super::wave_paint::paint_wave(ui.painter(), rect.shrink2(egui::vec2(4.0, 3.0)), &wave.wave, super::wave_paint::role_color(d.role), 1.0);
                     }

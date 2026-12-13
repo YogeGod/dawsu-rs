@@ -128,7 +128,7 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
             egui::Button::new(RichText::new(filter_label).size(11.0).color(f_ink))
                 .fill(f_fill)
                 .stroke(f_stroke)
-                .corner_radius(CornerRadius::same(4))
+                .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                 .min_size(egui::vec2(filter_w, 24.0)),
         );
         if filters_btn.on_hover_text("Show or hide the file filters").clicked() {
@@ -142,9 +142,9 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
 pub fn show_search_bar(ui: &mut egui::Ui, search: &mut String, focus: bool) {
     let p = crate::theme::palette();
     egui::Frame::new()
-        .fill(crate::chrome::WELL)
+        .fill(crate::chrome::well_fill())
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(6))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
         .inner_margin(egui::Margin { left: 8, right: 4, top: 0, bottom: 0 })
         .show(ui, |ui| {
             ui.set_width((ui.available_width()).max(120.0));
@@ -216,9 +216,12 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
     let p = crate::theme::palette();
     let mut changed = false;
 
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(8)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(8))
+        .show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             let avail = ui.available_width();
             let half = ((avail - 6.0) * 0.5).max(80.0);
@@ -264,7 +267,7 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
                         egui::Button::new(RichText::new("Reset").size(11.0).color(p.secondary))
                             .fill(egui::Color32::TRANSPARENT)
                             .stroke(Stroke::new(1.0, p.border))
-                            .corner_radius(CornerRadius::same(4))
+                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                             .min_size(egui::vec2(50.0, 22.0)),
                     );
                     if reset.on_hover_text("Clear all active media filters").clicked() {
@@ -285,8 +288,7 @@ pub fn show(ui: &mut egui::Ui, query: &mut MediaQuery) -> bool {
                     }
                 }
             });
-        },
-    );
+        });
 
     changed
 }
@@ -329,7 +331,7 @@ fn tag_chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
         egui::Button::new(RichText::new(text).size(10.5).color(ink))
             .fill(fill)
             .stroke(stroke)
-            .corner_radius(CornerRadius::same(4))
+            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
             .min_size(egui::vec2(0.0, 20.0)),
     )
 }

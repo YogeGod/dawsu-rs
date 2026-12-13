@@ -358,7 +358,7 @@ fn header_cell(ui: &mut egui::Ui, title: &str, width: f32, align: egui::Align, c
     let color = if active { p.accent_text_on(p.hover) } else { p.muted };
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(width.max(20.0), 20.0), if col.is_some() { Sense::click() } else { Sense::hover() });
     if resp.hovered() && col.is_some() {
-        ui.painter().rect_filled(rect, CornerRadius::same(3), p.hover);
+        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
     let galley = ui.painter().layout_no_wrap(text, FontId::proportional(11.0), color);
     let x = match align {
@@ -411,9 +411,9 @@ fn sample_table_row(
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
     if selected {
         let tint = egui::Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 36);
-        ui.painter().rect(row_rect, CornerRadius::same(4), tint, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+        ui.painter().rect(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), tint, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
     } else if resp.hovered() {
-        ui.painter().rect_filled(row_rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
 
     let facets = data.facets.samples.get(row.entry_index);
@@ -441,7 +441,7 @@ fn sample_table_row(
 
     // Waveform thumbnail.
     let wave_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 4.0), egui::vec2(l.wave_w, row_h - 8.0));
-    ui.painter().rect_filled(wave_rect, CornerRadius::same(3), p.panel);
+    ui.painter().rect_filled(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel);
     let thumb = data.thumbs.and_then(|(cache, root)| {
         let got = cache.get(root, entry);
         if got.is_none() && entry.size_bytes > 0 {
@@ -479,9 +479,9 @@ fn sample_table_row(
     if l.wide {
         let badge = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 8.0), egui::vec2(ROLE_COL_W - 4.0, 16.0));
         if sure {
-            ui.painter().rect_filled(badge, CornerRadius::same(8), tint.gamma_multiply(0.25));
+            ui.painter().rect_filled(badge, crate::theme::radius_round(badge), tint.gamma_multiply(0.25));
         }
-        ui.painter().rect_stroke(badge, CornerRadius::same(8), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(badge, crate::theme::radius_round(badge), Stroke::new(1.0, tint), egui::StrokeKind::Inside);
         text_at(ui, role.label().into(), FontId::proportional(10.5), tint, badge.left() + 6.0, badge.center().y, badge.width() - 8.0, false);
         x += ROLE_COL_W + 4.0;
     }

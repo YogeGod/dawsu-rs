@@ -238,15 +238,17 @@ pub struct EditorContext<'a> {
 /// Paints the empty/skipped placeholder on the right pane when no active output file is selected.
 pub fn show_empty_pane(ui: &mut egui::Ui, message: &str) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(12)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.label(RichText::new("Sample Editor").size(13.0).strong());
             ui.add_space(6.0);
             ui.add(egui::Label::new(RichText::new(message).size(11.5).color(p.muted)).wrap());
-        },
-    );
+        });
 }
 
 /// Paints the right-pane Sample Editor for the selected instrument row and its target output file.
@@ -261,9 +263,12 @@ pub fn show_editor(ui: &mut egui::Ui, ctx: EditorContext<'_>) -> Option<EditorAc
     let cached_kit_count = cache.fresh_count_in_plan(live_plan);
     let total_kit_count = live_plan.len();
 
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(10)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(10))
+        .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 6.0;
 
@@ -388,8 +393,7 @@ pub fn show_editor(ui: &mut egui::Ui, ctx: EditorContext<'_>) -> Option<EditorAc
                     *settings = PackSampleSettings::default();
                 }
             });
-        },
-    );
+        });
 
     action
 }
@@ -403,7 +407,7 @@ fn paint_waveform_well(ui: &mut egui::Ui, clip: Option<&PackPreviewClip>, settin
     let width = ui.available_width().max(120.0);
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 72.0), Sense::hover());
     let painter = ui.painter_at(rect);
-    painter.rect(rect, CornerRadius::same(4), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let inner = rect.shrink2(egui::vec2(6.0, 6.0));
     painter.line_segment([egui::pos2(inner.left(), inner.center().y), egui::pos2(inner.right(), inner.center().y)], Stroke::new(1.0, p.border));
 
@@ -446,7 +450,7 @@ fn paint_waveform_well(ui: &mut egui::Ui, clip: Option<&PackPreviewClip>, settin
             let x = inner.left() + i as f32 * step + (step - bar_w) * 0.5;
             let bar_rect = egui::Rect::from_min_max(egui::pos2(x, mid_y - h), egui::pos2(x + bar_w, mid_y + h));
             let color = if amp >= 0.995 { hot_col } else { normal_col };
-            painter.rect_filled(bar_rect, CornerRadius::same(1), color);
+            painter.rect_filled(bar_rect, CornerRadius::same(crate::theme::RADIUS_MARK), color);
         }
     }
 

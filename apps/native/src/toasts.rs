@@ -146,33 +146,28 @@ impl Stack {
                         "error" => p.error,
                         _ => p.accent,
                     };
-                    egui::Frame::new()
-                        .fill(p.chrome)
-                        .stroke(egui::Stroke::new(1.0, p.border))
-                        .corner_radius(8)
-                        .inner_margin(egui::Margin::symmetric(14, 12))
-                        .shadow(egui::Shadow { offset: [0, 14], blur: 36, spread: 0, color: egui::Color32::from_black_alpha(133) })
-                        .show(ui, |ui| {
-                            ui.set_width(width - 28.0);
-                            ui.horizontal_top(|ui| {
-                                let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
-                                ui.painter().rect_filled(rect, 2.0, bar);
-                                ui.add_space(8.0);
-                                ui.vertical(|ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(&t.title).strong());
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Dismiss").clicked() {
-                                                dismiss = Some(t.id);
-                                            }
-                                        });
+                    // Toasts: the shared popover surface on the chrome fill, so they read as status.
+                    crate::theme::popover().fill(p.chrome).inner_margin(egui::Margin::symmetric(14, 12)).show(ui, |ui| {
+                        ui.set_width(width - 28.0);
+                        ui.horizontal_top(|ui| {
+                            let (rect, _) = ui.allocate_exact_size(egui::vec2(3.0, 18.0), egui::Sense::hover());
+                            ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, bar);
+                            ui.add_space(8.0);
+                            ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(&t.title).strong());
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.add(egui::Button::new("×").frame(false)).on_hover_text("Dismiss").clicked() {
+                                            dismiss = Some(t.id);
+                                        }
                                     });
-                                    if !t.body.is_empty() {
-                                        ui.label(RichText::new(&t.body).small().color(p.secondary));
-                                    }
                                 });
+                                if !t.body.is_empty() {
+                                    ui.label(RichText::new(&t.body).small().color(p.secondary));
+                                }
                             });
                         });
+                    });
                     ui.add_space(10.0);
                 }
             },

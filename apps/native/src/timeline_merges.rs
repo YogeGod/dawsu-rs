@@ -180,7 +180,7 @@ pub fn paint_header_badge(
     let resp = ui.interact(pill, ui.scope_id().with(("merge-pill", row.scene_row)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{count} sample-set merges on {}", row.name)));
     let fill = if resp.hovered() { Color32::from_rgb(0xFF, 0xB8, 0x4D) } else { MERGE_AMBER };
-    painter.rect_filled(pill, 8.5, fill);
+    painter.rect_filled(pill, crate::theme::RADIUS_SMALL, fill);
     painter.text(pill.center(), Align2::CENTER_CENTER, count.to_string(), crate::theme::semibold(10.5), Color32::BLACK);
     if resp.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -195,7 +195,7 @@ pub fn paint_header_badge(
 
 pub fn paint_hit_underlines(painter: &egui::Painter, underlines: &[(f32, f32, f32, f32)]) {
     for &(x, half_w, y0, y1) in underlines {
-        painter.rect_filled(Rect::from_min_max(Pos2::new(x - half_w, y0), Pos2::new(x + half_w, y1)), 1.0, MERGE_AMBER);
+        painter.rect_filled(Rect::from_min_max(Pos2::new(x - half_w, y0), Pos2::new(x + half_w, y1)), crate::theme::RADIUS_MARK, MERGE_AMBER);
     }
 }
 

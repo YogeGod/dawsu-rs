@@ -7,6 +7,7 @@ pub use crate::lanes::{LaneIcon, draw_lane_icon};
 use dawsu_application::{Application, drum_view::DrumRowSnapshot, view::SceneSnapshot};
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
+pub(crate) mod corner;
 pub(crate) mod header_layout;
 #[cfg(test)]
 mod ux_smoke;
@@ -81,6 +82,9 @@ pub struct View {
     pub(crate) slider_lanes: crate::slider_lanes::SliderLanesState,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
+    /// Placement pops and the drag follow of hit diamonds (`hit_motion`), and the resizable panel sizes.
+    pub(crate) motion: crate::hit_motion::HitMotion,
+    pub(crate) sizes: crate::panel_sizes::PanelSizes,
 }
 
 type NodeRadius = (f32, bool);
@@ -133,6 +137,8 @@ impl Default for View {
             zoom_steps: 0,
             slider_lanes: Default::default(),
             cache: RenderCache::default(),
+            motion: Default::default(),
+            sizes: Default::default(),
         }
     }
 }
@@ -876,10 +882,6 @@ pub enum Action {
     },
 }
 
-/// Minimum row height (logical px) at which lane headers show a two-line sample subtitle
-/// (matches Tauri `editor/lanes.js` `rowHeight >= 40`).
-const CAPTION_MIN_ROW_H: f32 = 40.0;
-
 /// The volume at `y` in the volume panel, on the scale its bars are drawn at (Tauri's pointer
 /// `value`: `(height - y) / (height - 3) * 100`), from 5 to 100.
 pub fn volume_at(y: f32, top: f32, height: f32) -> i32 {
@@ -998,7 +1000,6 @@ pub fn header_width(window_width: f32) -> f32 {
 }
 pub(crate) const RULER_H: f32 = 40.0;
 const OVERVIEW_H: f32 = 45.0;
-const VOLUME_H: f32 = 160.0;
 /// How much of the view one wheel notch pans (FIX-05: 15-20%).
 const PAN_PER_NOTCH: f32 = 0.175;
 /// How far left of the song start the view may scroll.
@@ -1049,14 +1050,9 @@ pub fn show(
     let overview =
         Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
     let max_lower = (rect.height() - RULER_H - slider_drawer_h - song_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
-    let lower_h = if !app.preferences().show_controller {
-        0.0
-    } else if view.mixer {
-        (rect.height() * 0.60).clamp(210.0, 300.0).min(max_lower)
-    } else {
-        VOLUME_H.min(max_lower)
-    };
+    let lower_h = if !app.preferences().show_controller { 0.0 } else { view.sizes.lower_height(view.mixer, rect.height()).min(max_lower) };
     let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
+    let lower_grip = crate::panel_sizes::lower_grip(ui, app, view, rect, volume_lane.top(), lower_h);
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, song_top), Pos2::new(main.right(), song_top + song_h));
     let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom() + guide_h), main.max);
@@ -1392,6 +1388,7 @@ pub fn show(
                     10.0,
                 );
             let on_lanes = !song_splitter_active
+                && !lower_grip
                 && !view.ruler_scrubbing
                 && !view.volume_line.is_dragging()
                 && !vol_owned
@@ -1405,7 +1402,7 @@ pub fn show(
                     && !egui::Popup::is_any_open(ui.ctx())
                     && ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background)
                     && view.vol_handles.contains_handle(pos));
-            let on_volume = !view.mixer && !line_mode && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
+            let on_volume = !view.mixer && !line_mode && !lower_grip && !view.ruler_scrubbing && !vol_owned && volume_lane.contains(pos) && vol_hover;
             let value = volume_at(pos.y, volume_lane.top(), volume_lane.height());
             let pressed_at = if on_volume_press(pressed_left || pressed_right, ui.input(|i| i.modifiers.alt)) {
                 nearest_hit_ms(lanes_data, ms, &volume_scope, crate::timeline_paint::hit_reach_ms(view.ms_per_px)).unwrap_or(ms)
@@ -1549,10 +1546,10 @@ pub fn show(
     crate::bookmark_pins::hover_pin(ui, ruler_band, shown_marks, |ms| time_left + view.x_of(ms));
 
     // The song row: the waveform, slider bodies and spinners as bands, circles and slider heads.
-    // The ruler's corner in the lane column, on the active ruler colour. Its zoom and lane-height
-    // buttons moved to the corner sliders (P2-02 S3).
+    // The ruler's corner in the lane column, on the active ruler colour: the column's name and the
+    // lane buttons. Its zoom and lane-height buttons moved to the corner sliders (P2-02 S3).
     let tools = Rect::from_min_max(Pos2::new(rect.left(), main.top()), Pos2::new(time_left, main.top() + RULER_H));
-    painter.rect_filled(tools, 0.0, p.ruler);
+    corner::show(ui, &painter, tools, keys.is_none(), &mut actions);
     // The song row's header (Tauri `.song-row`), adapting cleanly from 44..=220 px.
     let song_head = Rect::from_min_max(Pos2::new(rect.left(), song_row.top()), Pos2::new(time_left, song_row.bottom() - 1.0));
     crate::timeline_ux::paint_song_header(ui, &painter, app, view, song_head, &mut actions);
@@ -1633,11 +1630,11 @@ pub fn show(
             if kind == "slider" {
                 let track = diameter * 0.66;
                 let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0));
-                objects_painter.rect_filled(r, track.min(r.width()) / 2.0, crate::wave::track_shade(colour_of(object)));
+                objects_painter.rect_filled(r, crate::theme::radius_round(r), crate::wave::track_shade(colour_of(object)));
                 let inner = r.shrink(ring_w * 0.5);
                 objects_painter.rect_stroke(
                     inner,
-                    inner.height().min(inner.width()) / 2.0,
+                    crate::theme::radius_round(inner),
                     Stroke::new(ring_w, egui::Color32::from_white_alpha(217)),
                     egui::StrokeKind::Middle,
                 );
@@ -1887,12 +1884,19 @@ pub fn show(
         // (a numbered layer aside) the tile with the lane's kind: a target for a skin sound, a file.
         let strip = crate::colour::colour32(&shades.strip, 255);
         if row.group.is_some() {
-            painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(6.0, header_rect.height())), 0.0, p.disabled);
+            painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(4.0, header_rect.height())), 0.0, if active { p.accent } else { strip });
         }
         let number = lanes_data.header[..i].iter().filter(|h| matches!(h, HeaderRow::Lane(_))).count() + 1;
+        // Declutter (owner, 2026-12-13): the number shows on hover or when the lane is active or picked.
         let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
-        painter.rect_filled(num, 0.0, strip);
-        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), crate::theme::semibold(11.0), egui::Color32::BLACK);
+        let reveal = hovered || active || row_picked;
+        painter.text(
+            num.center(),
+            Align2::CENTER_CENTER,
+            number.to_string(),
+            crate::theme::semibold(11.),
+            if reveal { p.secondary } else { egui::Color32::TRANSPARENT },
+        );
         let num_resp = ui.interact(num, ui.scope_id().with(("lane-strip", row.scene_row)), Sense::click());
         num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
         let num_resp = num_resp.on_hover_text("Alt-click to choose lane color, Ctrl+Alt+wheel to cycle it\nDouble-click to hear the sample");
@@ -1915,14 +1919,12 @@ pub fn show(
                 });
             }
         }
-        if !row.layer {
-            let tile_h = (ROW_H - 6.0).clamp(14.0, 24.0);
-            let tile = Rect::from_center_size(Pos2::new(rect.left() + 46.0, mid), egui::vec2(24.0, tile_h));
-            painter.rect_filled(tile, 6.0, crate::colour::colour32(&shades.tile, 255));
-            let icon_side = (tile_h - 6.0).clamp(10.0, 14.0);
-            draw_lane_icon(&painter, Rect::from_center_size(tile.center(), egui::vec2(icon_side, icon_side)), row.icon, strip);
-        } else {
-            painter.vline(rect.left() + 42.0, (top + 4.0)..=(top + ROW_H - 4.0), Stroke::new(1.0, p.disabled));
+        // Every lane and sample layer shows its kind; additions get a "+" badge (owner, 2026-12-12).
+        let tile = crate::lanes::lane_tile_rect(rect.left(), mid, ROW_H, row.layer);
+        let tile_ink = if row.layer { strip.gamma_multiply(0.8) } else { strip };
+        crate::lanes::paint_lane_tile(&painter, tile, row.icon, crate::colour::colour32(&shades.tile, 255), tile_ink);
+        if let Some(tip) = crate::lanes::lane_tile_tip(row.icon) {
+            ui.interact(tile, ui.scope_id().with(("lane-tile", row.scene_row)), Sense::hover()).on_hover_text(tip);
         }
         // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
         if let Some(colour) = &row.colour {
@@ -1960,7 +1962,7 @@ pub fn show(
             });
         }
         let collapsed = row.family.as_ref().is_some_and(|family| !lanes_data.rows.iter().any(|r| r.layer && r.family.as_ref() == Some(family)));
-        let end = header_layout::EndControls { row, slots, mid, bulk: row_picked && picked_rows.len() > 1, collapsed };
+        let end = header_layout::EndControls { row, slots, mid, bulk: row_picked && picked_rows.len() > 1, collapsed, reveal };
         header_layout::paint_end_controls(ui, &painter, app, &end, &mut actions);
         let name_left = slots.name_left;
         let name_rect = Rect::from_min_max(Pos2::new(name_left, top), Pos2::new(slots.name_right, top + ROW_H));
@@ -1991,31 +1993,13 @@ pub fn show(
             }
         }
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
-        // When row height has room (>= 40 px, matching Tauri) and a distinct sample filename exists,
-        // draw a crisp two-line stack: title above, muted truncated sample subtitle below.
+        // One line (declutter, owner 2026-12-13): the sample file name is in the name's tooltip.
         if app.preferences().lane_names {
-            let name_painter = ui.painter_at(name_rect);
-            let max_w = (name_rect.width() - 6.0).max(8.0);
             let ink = if row.muted { p.muted } else { p.text };
-            if ROW_H >= CAPTION_MIN_ROW_H
-                && let Some(caption) = &row.caption
-            {
-                let mut main_job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(12.5), ink);
-                main_job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
-                let main_g = ui.fonts_mut(|f| f.layout_job(main_job));
-                let mut cap_job = egui::text::LayoutJob::simple_singleline(caption.clone(), FontId::proportional(10.0), p.muted);
-                cap_job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
-                let cap_g = ui.fonts_mut(|f| f.layout_job(cap_job));
-                let total_h = main_g.size().y + 1.0 + cap_g.size().y;
-                let y0 = mid - total_h / 2.0;
-                name_painter.galley(Pos2::new(name_left + 4.0, y0), main_g, ink);
-                name_painter.galley(Pos2::new(name_left + 4.0, y0 + total_h - cap_g.size().y), cap_g, p.muted);
-            } else {
-                let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), ink);
-                job.wrap = egui::text::TextWrapping::truncate_at_width(max_w);
-                let galley = ui.fonts_mut(|f| f.layout_job(job));
-                name_painter.galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
-            }
+            let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), ink);
+            job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
+            let galley = ui.fonts_mut(|f| f.layout_job(job));
+            ui.painter_at(name_rect).galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
         }
         crate::hit_paint::paint_row_hits(
             &mut diamond_batch,
@@ -2049,7 +2033,7 @@ pub fn show(
         let r = Rect::from_min_size(Pos2::new(rect.left() + 4.0, top + 2.0), egui::vec2(HEADER_W - 8.0, ROW_H - 4.0));
         let response = ui.interact(r, ui.scope_id().with(("lane-text-row", label)), if busy { Sense::hover() } else { Sense::click() });
         if response.hovered() && !busy {
-            ui.painter().rect_filled(r, 4.0, p.hover);
+            ui.painter().rect_filled(r, crate::theme::RADIUS_SMALL, p.hover);
         }
         let ink = if busy { p.disabled } else { p.secondary };
         if let Some(t) = crate::chrome::icon(ui.ctx(), "Plus") {
@@ -2088,7 +2072,7 @@ pub fn show(
     }
     ui.set_clip_rect(outer_clip);
     if let Some((rect, colour)) = thumb {
-        painter.rect_filled(rect, 3.0, colour);
+        painter.rect_filled(rect, crate::theme::RADIUS_SMALL, colour);
     }
 
     // The hit card: the hit nearest the pointer on its lane, within the diamond's reach (Tauri `hitCardAt`), while
@@ -2131,7 +2115,7 @@ pub fn show(
         } else if keys.is_none() {
             painter.rect_filled(volume_lane, 0.0, p.canvas);
         }
-        painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, Stroke::new(1.0, p.border));
+        painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, crate::panel_sizes::edge_stroke(lower_grip, p));
         painter.vline(time_left - 0.5, volume_lane.top()..=volume_lane.bottom(), Stroke::new(1.0, p.border));
         volume_line::show_panel_header(ui, &painter, app, view, keys.as_ref(), rect.left(), HEADER_W, volume_lane, line_mode, &mut actions);
         if !view.mixer && keys.is_none() {

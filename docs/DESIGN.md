@@ -58,21 +58,52 @@ Each drum row has an instrument kind (from its name, e.g. `Floor Tom`, `HH Pedal
 ## Typography and spacing
 
 - **Typefaces:** Embedded variable `Inter` (`Regular`, `Medium` 500, `SemiBold` 600) for UI chrome and `Roboto Mono` for timestamps, BPM, and numeric readouts.
-- **Text styles:** `Small` 11 px, `Monospace` 12 px, `Body` / `Button` 13 px, `Heading` 20 px.
-- **Geometry:** 1 px structural borders, `6 px` widget corner radius (`10 px` on modals), `item_spacing (8, 6)`, `button_padding (8, 4)`.
+- **Text styles:** `Small` 11 px, `Monospace` 12 px, `Body` 13 px, `Button` 13 px Medium, `Heading` 15 px SemiBold (window titles).
+- **Geometry:** 1 px structural borders, `item_spacing (8, 6)`, `button_padding (8, 4)`, `window_margin 12`, `menu_margin 6`.
+
+### Shared style (one look for every window, menu and button)
+
+All tokens live in `apps/native/src/theme.rs`; never hand-build a frame, radius or shadow elsewhere. One corner radius (owner, 2026-12-12): every rounded rect uses `RADIUS_SMALL`, `RADIUS_PANEL` or `RADIUS_MARK`, never a number (`smoke_tests/one_radius.rs` checks the source).
+
+| Token | Value | Used for |
+|---|---|---|
+| `RADIUS_SMALL` / `CONTROL` | 3 px radius | buttons, fields, pills, tiles, switches, toolbar groups |
+| `RADIUS_PANEL` / `POPOVER` / `DIALOG` | 4 px radius | panels, cards, menus, popovers, toasts, dialogs, floating windows |
+| `RADIUS_MARK` | 2 px radius | thin data marks: meter bars, ticks, notes, slider tracks, accent bars |
+| `GAP` | 8 px | spacing unit between controls |
+| `INSET` | 16 px | dialog side inset |
+| `BUTTON_H` | 30 px | dialog buttons |
+| `MENU_ROW_H` | 24 px | one menu row |
+| `PANEL_HEADER` | 36 px | panel title rows |
+
+- **Surfaces:** `theme::surface()` is the one raised surface (`panel` fill, 1 px `major` edge, 4 px radius, soft shadow). Dialogs use `chrome::modal_frame` / `ModalSpec` (title row, body, footer with `primary_button` / `secondary_button` / `danger_button`) on that surface over `theme::scrim()`. Menus, popovers and toasts use `theme::popover()` (the surface at 4 px radius with a 6 px inset); egui's own menus get the same look from the visuals.
+- **Menus:** call `theme::menu(ui)` first in every menu and popup list: 24 px rows, 3 px apart, 8 px side padding, `hover` highlight.
+- **Guard:** `apps/native/tests/architecture.rs` (`floating_surfaces_use_the_shared_frames`) fails on a raw `Modal::new`, `Frame::popup`, `Frame::menu` or `Shadow {` outside `theme.rs`, `chrome.rs` and `palette.rs`.
+- **Status bar** uses the `chrome` fill, the same as the top bar.
+
+### Motion
+
+- **Hit placement pop:** a hit placed with the pointer grows from 70 % to full size with a slight overshoot and fades in over **120 ms**.
+- **Drag glide:** while a drag moves the selection, the selected diamonds glide the last snap step over **90 ms**.
+- Both run only while a pointer stroke edits (never on open, undo or paste), and only for up to 24 new hits at once. State changes only when the scene changes; painting allocates nothing per frame, and the window asks for frames only while an animation runs (`repaint.rs`, `animating`).
+- **Reduce motion** (Preferences) or an `animation_time` of 0 turns both off: hits appear at once.
 
 ## Layout zones
 
-Default launch window is **`1600×900`**; minimum readable editing layout is **`1024×640`** (both side panels total 532 px, leaving 492 px for the timeline). Detached Map Preview opens at **`560×440`**. Both side zones and the bottom Volume/Mixer panel collapse cleanly and return their space to the timeline.
+Default launch window is **`1600×900`**; minimum readable editing layout is **`1024×640`** (both side panels total 532 px by default, leaving 492 px for the timeline).
 
-1. **Top bar (`52 px`):** Clickable musical-note Home logo (returns to Start screen without dropping unsaved edits), application menus (folding into a single `Menus` button when narrow), map chip + `Ctrl+K` Search pill, **window-centered Transport** (jump, cycle, stop, play, tap-record, clickable/`Ctrl+G` time readout, modding timestamp copy, BPM/meter/speed), and right-side actions (`Default` hitsounding toggle, `Export…`, `Save`, Overview `F2`).
+**Resizable panels:** drag the inner edge of the Left Inspector (220–440 px, default 264), the Side Panel (236–480 px, default 268) or the top edge of the bottom Volume (96–360 px, default 160) / Mixer (160–560 px) panel. The edge shows an accent line and a resize cursor; a double-click gives the default size back. The side panels always leave the timeline at least 420 px (both shrink in proportion on a small window). Sizes are UI settings, not map data: they are saved on release to `panel-sizes.json` in the data folder (`apps/native/src/panel_sizes.rs`). Detached Map Preview opens at **`560×440`**. Both side zones and the bottom Volume/Mixer panel collapse cleanly and return their space to the timeline.
+
+**Resizable toolbar groups:** each workspace toolbar group (Modes, Tools, Vol, Audition, Snap, Event Color, Playhead, Default hitsounding, the Keysounds groups) has a dotted grip on its right edge. Drag it to the left and the group drops its labels (icons with tooltips only); drag it back and the labels return; a double-click gives the labels back. Narrow groups are UI settings, saved on release to `toolbar-groups.json` in the data folder (`apps/native/src/toolbar_groups.rs`). `Vol` stays in the row at every width.
+
+1. **Top bar (`52 px`):** Clickable musical-note Home logo (returns to Start screen without dropping unsaved edits), application menus (folding into a single `Menus` button when narrow), map chip + `Ctrl+K` Search pill, **window-centered Transport** (jump, cycle, stop, play, tap-record, clickable/`Ctrl+G` time readout, modding timestamp copy, BPM/meter/speed), the `Focus | Studio` switch right of the Transport (the mode in use lit with the accent; `F | S` in a narrow window, never in a `…` menu), and right-side actions (`Export…`, `Save`, Overview `F2`).
 2. **Workspace ribbon (`43 px`, 3 regions, `Focus` / `Studio` presets):**
    - *Pinned Left:* Palette C `Modes` (`Hitsounds | Drums | Keysounds` with Coral/Amber/Teal highlights and compact inline `Kit` trigger inside `Drums`).
-   - *Scrollable Center:* `Studio` shows the full DAW controls (Drum VST3 slot when active, Event Color swatch, 7 editing Tools, Insert Volume, Audition & Object lines, Playhead controls, Snap & Grid, and Keysounds 1024 px instrument well, `2` Scissor / `3` Pencil, `Ghosts`, and `Alt+K` 1-octave scale piano). `Focus` trims the `Hitsounds` tab to `Select / Draw / Erase`, Insert Volume, Audition, and Snap & Grid, with a 1-click `Studio ▸` switch on the right.
-   - *Pinned Right:* `Studio ▸` switch (added on the left in `Focus` mode), `Compact toolbar` toggle, and 3-zone visibility toggles (`Left Inspector`, `Volume and Mixer`, `Side Panel`).
-3. **Left Inspector (`264 px`, collapsible):** Selection card (including direct **Slider body sounds** controls), **What plays here?** playback summary, Lane & Sample settings (with **Edit sample…** launching the built-in Sample Editor), docked/detachable Map Preview, and Keysounds track/instrument controls.
+   - *Scrollable Center:* `Studio` shows the full DAW controls (Drum VST3 slot when active, Event Color swatch, 7 editing Tools, Insert Volume, Audition & Object lines, Playhead controls, Snap & Grid, and Keysounds 1024 px instrument well, `2` Scissor / `3` Pencil, `Ghosts`, and `Alt+K` 1-octave scale piano). `Focus` trims the `Hitsounds` tab to `Select / Draw / Erase`, Insert Volume, Audition, and Snap & Grid; the `Focus | Studio` switch is in the top bar.
+   - *Pinned Right:* `Compact toolbar` toggle and 3-zone visibility toggles (`Left Inspector`, `Volume and Mixer`, `Side Panel`).
+3. **Left Inspector (`264 px` default, resizable, collapsible):** Selection card (including direct **Slider body sounds** controls), **What plays here?** playback summary, Lane & Sample settings (with **Edit sample…** launching the built-in Sample Editor), docked/detachable Map Preview, and Keysounds track/instrument controls.
 4. **Center workspace:** Shared Base & difficulty strip; timeline ruler, frequency-coloured waveform, hit objects (with zoomed slider tick dots and right-click slider-span popover), colourable & smoothly drag-reorderable sample-set folders and multi-drag sample lanes (with playhead hit lighting honouring **Reduce motion**, or Drums view, Keysounds piano roll, or read-only Mapset Overview); collapsible bottom **Volume / Mixer** panel (`Per-note | Line` volume toggle, per-strip faders, meters, M/S, VST3 insert FX slots); overview strip with bottom-right time-zoom and right-edge lane-height sliders.
-5. **Side Panel / Right Zone (`268 px`, collapsible, closed by default on first run):** Tabbed `Media | History | Bookmarks | Difficulty` (output diagnostics and 1-click Mute empty slider ends).
+5. **Side Panel / Right Zone (`268 px` default, resizable, collapsible, closed by default on first run):** Tabbed `Media | History | Bookmarks | Difficulty` (output diagnostics and 1-click Mute empty slider ends).
 6. **Status bar (`32 px`):** Playback speed (`25%`–`150%`) and `Pitch` toggle, Playing/Stopped state, selection count, disk-change/problem prompts, hover-zone shortcut hints (or status/error text), hit/lane counts, tap-record pill, Musical Typing (`Alt+K`) badge, and audio output trigger. (The non-blocking Bancho `.osz` upload-size budget bar lives in Export Review, Export `.osz`, and Keysounds bounce dialogs.)
 
 ## Interaction, empty states, errors, and accessibility
@@ -88,7 +119,7 @@ Default launch window is **`1600×900`**; minimum readable editing layout is **`
 - Default window & Map Preview viewports: `apps/native/src/lib.rs:119-137`, `apps/native/src/lib.rs:1348-1362`
 - Palette tokens, volume gradient, typography & visuals: `apps/native/src/theme.rs:13-160`, `apps/native/src/theme.rs:176-251`
 - Built-in colour schemes & contrast enforcement: `apps/native/src/schemes.rs:322-385`, `apps/native/src/theme.rs:114-130`
-- Modal chrome (`10 px` radius): `apps/native/src/chrome.rs:242-259`, `apps/native/src/chrome.rs:372-375`
+- Modal chrome (`4 px` radius): `apps/native/src/chrome.rs:242-259`, `apps/native/src/chrome.rs:372-375`
 - Top bar & centered transport: `apps/native/src/lib.rs:1009-1037`, `apps/native/src/top_bar.rs:1-90`
 - Edge-pinned 3-region ribbon & `Focus`/`Studio` presets: `apps/native/src/ribbon.rs:1-25`, `apps/native/src/ribbon.rs:151-225`, `apps/native/src/workspace_preset.rs:1-51`
 - Cubase 3-Zone layout & status bar: `apps/native/src/editor_screen.rs:50-104`, `apps/native/src/workspace_zones.rs:1-25`, `apps/native/src/status.rs:151-299`

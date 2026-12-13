@@ -35,7 +35,7 @@ fn item(ui: &mut egui::Ui, label: &str, count: usize, on: bool, color: Option<eg
     } else {
         (egui::Color32::TRANSPARENT, p.secondary)
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     let mut x = rect.left() + 6.0;
     if let Some(c) = color {
         ui.painter().circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.5, c);
@@ -54,9 +54,12 @@ fn item(ui: &mut egui::Ui, label: &str, count: usize, on: bool, color: Option<eg
 
 fn column(ui: &mut egui::Ui, title: &str, height: f32, body: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::same(6)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+        .inner_margin(egui::Margin::same(6))
+        .show(ui, |ui| {
             ui.set_height(height - 12.0);
             ui.set_width(ui.available_width());
             ui.label(RichText::new(title.to_uppercase()).font(crate::theme::semibold(10.5)).color(p.muted));
@@ -64,8 +67,7 @@ fn column(ui: &mut egui::Ui, title: &str, height: f32, body: impl FnOnce(&mut eg
                 ui.spacing_mut().item_spacing.y = 1.0;
                 body(ui);
             });
-        },
-    );
+        });
 }
 
 fn role_items(ui: &mut egui::Ui, filters: &mut BrowserFilters, view: &FacetView<'_>) {
@@ -162,7 +164,7 @@ pub(crate) fn chip(ui: &mut egui::Ui, text: &str, on: bool) -> egui::Response {
         egui::Button::new(RichText::new(text).size(10.5).color(ink))
             .fill(fill)
             .stroke(stroke)
-            .corner_radius(CornerRadius::same(9))
+            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
             .min_size(egui::vec2(0.0, 18.0)),
     )
 }
@@ -200,7 +202,13 @@ pub(crate) fn cell(ui: &mut egui::Ui, text: &str, width: f32, on: bool, dim: boo
     } else {
         (p.control, if dim { p.disabled } else { p.secondary })
     };
-    ui.painter().rect(rect, CornerRadius::same(4), fill, Stroke::new(1.0, if on { p.accent } else { p.border }), egui::StrokeKind::Inside);
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(crate::theme::RADIUS_SMALL),
+        fill,
+        Stroke::new(1.0, if on { p.accent } else { p.border }),
+        egui::StrokeKind::Inside,
+    );
     let mut x = rect.left() + 6.0;
     if let Some(c) = dot {
         ui.painter().circle_filled(egui::pos2(x + 3.0, rect.center().y), 3.5, c);

@@ -4,7 +4,7 @@
 use dawsu_application::{Application, WorkspacePreset};
 use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, vec2};
 
-/// Fixed logical width of the `Focus | Studio` toggle on the pinned right of the ribbon (both modes).
+/// Fixed logical width of the `Focus | Studio` toggle in the top bar, right of the transport (both modes).
 pub const WORKSPACE_TOGGLE_WIDTH: f32 = 96.0;
 
 /// The toggle's width at the ribbon's narrowest step: one letter per half (`F | S`), the full names
@@ -28,6 +28,8 @@ pub struct RibbonVisibility {
     pub audition: bool,
     /// The snap slider at its short width with its stops closer together (narrow-window fit).
     pub narrow_snap: bool,
+    /// The last narrow-window step: groups sit 4 px apart instead of 8.
+    pub tight: bool,
 }
 
 /// Computes which ribbon wells appear for `preset` and the active editor tab.
@@ -38,7 +40,7 @@ pub struct RibbonVisibility {
 ///   and `Snap + Grid` (hiding `Event Color`, `Object lines`, `Playhead`, and the `Drum VST3`
 ///   slot on the Hitsounds tab), while `Drums` keeps its `drum_instrument_well` and `Keysounds`
 ///   keeps its `keysound_instrument` well and `keysounds_toggles_well`. The `Focus | Studio`
-///   toggle sits on the pinned right in both modes.
+///   toggle sits in the top bar, right of the transport, in both modes.
 pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: bool, has_drum_vst: bool, force_open_picker: bool) -> RibbonVisibility {
     match preset {
         WorkspacePreset::Studio => RibbonVisibility {
@@ -48,6 +50,7 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             object_lines: true,
             playhead: true,
             audition: true,
+            tight: false,
             narrow_snap: false,
         },
         WorkspacePreset::Focus => RibbonVisibility {
@@ -57,29 +60,23 @@ pub fn ribbon_visibility(preset: WorkspacePreset, drums_view: bool, keys_mode: b
             object_lines: false,
             playhead: false,
             audition: true,
+            tight: false,
             narrow_snap: false,
         },
     }
 }
 
-/// Width of the pinned right ribbon group so the `Focus | Studio` toggle never collides with the
-/// scrollable center strip (including at `1024 px` with `compact_toolbar` on or off). `short`: the
-/// toggle at its narrowest-step width.
-pub fn right_group_width(base_right_width: f32, gap: f32, short: bool) -> f32 {
-    workspace_toggle_width(short) + gap + base_right_width
-}
-
 /// What Studio adds, said on both halves of the toggle.
 const STUDIO_ADDS: &str = "Studio adds Event Color, Object lines, the Playhead controls and the Drum VST3 slot to the toolbar.";
 
-/// Renders the `Focus | Studio` toggle on the pinned right of the ribbon, the current mode
-/// highlighted. `short` (the ribbon's narrowest step) shows one letter per half; the tooltips and
+/// Renders the `Focus | Studio` toggle in the top bar (`header::right`), the current mode
+/// highlighted. `short` (the top bar from its step 2) shows one letter per half; the tooltips and
 /// screen readers keep the full names. Returns the mode the user clicked when it differs from `preset`.
 pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset, short: bool) -> Option<WorkspacePreset> {
     let p = crate::theme::palette();
     let width = workspace_toggle_width(short);
     let (outer, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
-    ui.painter().rect(outer, CornerRadius::same(6), p.control, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    ui.painter().rect(outer, CornerRadius::same(crate::theme::RADIUS_SMALL), p.control, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
     let half = (width - 4.0) * 0.5;
     let mut picked = None;
     for (i, (mode, label, letter, tip)) in [
@@ -92,15 +89,17 @@ pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset, short: bool)
         let rect = egui::Rect::from_min_size(egui::pos2(outer.left() + 2.0 + half * i as f32, outer.top() + 2.0), vec2(half, outer.height() - 4.0));
         let resp = ui.interact(rect, ui.make_persistent_id(("workspace-toggle", label)), Sense::click());
         let active = preset == mode;
+        // The mode in use is the lit half: the accent fill with its own ink. The other half stays
+        // dim (owner, 2026-12-12: the inactive half read brighter than the active one).
         let fill = if active {
-            p.selected
+            p.accent
         } else if resp.hovered() {
             p.hover
         } else {
             egui::Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(5), fill);
-        let ink = if active { p.accent_text_on(fill) } else { p.secondary };
+        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+        let ink = if active { p.accent_ink } else { p.muted };
         let font = if active { crate::theme::semibold(11.5) } else { crate::theme::medium(11.5) };
         let galley = ui.painter().layout_no_wrap(if short { letter } else { label }.into(), font, ink);
         ui.painter().galley(egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5), galley, ink);
@@ -197,19 +196,24 @@ fn choice_card(ui: &mut egui::Ui, selected: bool, title: &str, body: &str, on_pi
     let fill = if selected { p.selected } else { p.chrome };
     let stroke = Stroke::new(if selected { 1.5 } else { 1.0 }, if selected { p.accent } else { p.border });
     let title_ink = if selected { p.accent_text_on(fill) } else { p.text };
-    let frame = egui::Frame::new().fill(fill).stroke(stroke).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(12, 8)).show(ui, |ui| {
-        ui.set_width((ui.available_width()).max(200.0));
-        ui.horizontal(|ui| {
-            let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
-            let center = dot_rect.center();
-            ui.painter().circle_stroke(center, 6.0, Stroke::new(1.5, if selected { p.accent } else { p.muted }));
-            if selected {
-                ui.painter().circle_filled(center, 3.0, p.accent);
-            }
-            ui.label(RichText::new(title).strong().color(title_ink));
+    let frame = egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.set_width((ui.available_width()).max(200.0));
+            ui.horizontal(|ui| {
+                let (dot_rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                let center = dot_rect.center();
+                ui.painter().circle_stroke(center, 6.0, Stroke::new(1.5, if selected { p.accent } else { p.muted }));
+                if selected {
+                    ui.painter().circle_filled(center, 3.0, p.accent);
+                }
+                ui.label(RichText::new(title).strong().color(title_ink));
+            });
+            ui.label(RichText::new(body).small().color(p.secondary));
         });
-        ui.label(RichText::new(body).small().color(p.secondary));
-    });
     let resp = ui.interact(frame.response.rect, ui.make_persistent_id(("first-launch-choice", title)), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, title));
     if resp.clicked() {
@@ -277,9 +281,9 @@ mod tests {
     }
 
     #[test]
-    fn right_group_width_holds_the_toggle_in_both_modes() {
-        let base = crate::ribbon::RIGHT_GROUP_WIDTH;
-        assert_eq!(right_group_width(base, 4.0, false), base + WORKSPACE_TOGGLE_WIDTH + 4.0);
-        assert_eq!(right_group_width(base, 4.0, true), base + WORKSPACE_TOGGLE_SHORT_WIDTH + 4.0);
+    fn the_toggle_is_shorter_at_the_top_bars_narrow_steps() {
+        assert_eq!(workspace_toggle_width(false), WORKSPACE_TOGGLE_WIDTH);
+        assert_eq!(workspace_toggle_width(true), WORKSPACE_TOGGLE_SHORT_WIDTH);
+        const { assert!(WORKSPACE_TOGGLE_SHORT_WIDTH < WORKSPACE_TOGGLE_WIDTH) };
     }
 }

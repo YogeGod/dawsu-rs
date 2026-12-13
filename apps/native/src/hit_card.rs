@@ -108,7 +108,7 @@ pub fn show(ctx: &egui::Context, timing: &mut Timing, hit: Option<(usize, f64)>,
         .fixed_pos(card.at - egui::vec2(0.0, 14.0))
         .constrain(true)
         .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
+            crate::theme::popover().show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&card.title).strong());
                     ui.add_space(10.0);

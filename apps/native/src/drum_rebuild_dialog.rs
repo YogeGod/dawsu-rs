@@ -63,8 +63,6 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
     let scroll_h = (max_height - 255.0).clamp(180.0, 440.0);
 
     let mut spec = crate::chrome::ModalSpec::new("drum-rebuild-dialog", "Rebuild from Instrument", width);
-    spec.radius = 10;
-    spec.backdrop_alpha = 174;
     spec.max_height = max_height;
 
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
@@ -134,86 +132,92 @@ pub fn show(ctx: &egui::Context, app: &mut Application, drums: &mut DrumView, st
             );
 
             // Scrollable checklist of kit-piece groups.
-            egui::Frame::new().fill(p.canvas).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(6)).inner_margin(6).show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("drum-rebuild-checklist").max_height(scroll_h).auto_shrink([false, false]).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 3.0;
-                    for (g_idx, group) in dialog.preview.groups.iter_mut().enumerate() {
-                        let total = group.items.len();
-                        let selected = group.items.iter().filter(|i| i.included).count();
-                        let partial = selected > 0 && selected < total;
-                        let mut group_checked = selected > 0;
-                        let expanded = dialog.expanded_groups.contains(&g_idx);
+            egui::Frame::new()
+                .fill(p.canvas)
+                .stroke(Stroke::new(1.0, p.border))
+                .corner_radius(CornerRadius::same(crate::theme::RADIUS_PANEL))
+                .inner_margin(6)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("drum-rebuild-checklist").max_height(scroll_h).auto_shrink([false, false]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        for (g_idx, group) in dialog.preview.groups.iter_mut().enumerate() {
+                            let total = group.items.len();
+                            let selected = group.items.iter().filter(|i| i.included).count();
+                            let partial = selected > 0 && selected < total;
+                            let mut group_checked = selected > 0;
+                            let expanded = dialog.expanded_groups.contains(&g_idx);
 
-                        ui.horizontal(|ui| {
-                            if total > 1 {
-                                let arrow = if expanded { "▾" } else { "▸" };
-                                let toggle_label = format!("{} {}", if expanded { "Collapse" } else { "Expand" }, group.name);
-                                let resp =
-                                    ui.add(egui::Button::new(RichText::new(arrow).size(12.0).color(p.secondary)).frame(false).min_size(egui::vec2(20.0, 20.0)));
-                                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &toggle_label));
-                                if resp.on_hover_text(toggle_label).clicked() {
-                                    if expanded {
-                                        dialog.expanded_groups.remove(&g_idx);
+                            ui.horizontal(|ui| {
+                                if total > 1 {
+                                    let arrow = if expanded { "▾" } else { "▸" };
+                                    let toggle_label = format!("{} {}", if expanded { "Collapse" } else { "Expand" }, group.name);
+                                    let resp = ui.add(
+                                        egui::Button::new(RichText::new(arrow).size(12.0).color(p.secondary)).frame(false).min_size(egui::vec2(20.0, 20.0)),
+                                    );
+                                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &toggle_label));
+                                    if resp.on_hover_text(toggle_label).clicked() {
+                                        if expanded {
+                                            dialog.expanded_groups.remove(&g_idx);
+                                        } else {
+                                            dialog.expanded_groups.insert(g_idx);
+                                        }
+                                    }
+                                } else {
+                                    ui.add_space(20.0 + ui.spacing().item_spacing.x);
+                                }
+
+                                let cb = ui.add(egui::Checkbox::new(&mut group_checked, RichText::new(&group.name).strong().size(12.0)).indeterminate(partial));
+                                if cb.changed() {
+                                    if selected > 0 {
+                                        for item in &mut group.items {
+                                            item.included = false;
+                                        }
                                     } else {
-                                        dialog.expanded_groups.insert(g_idx);
+                                        let has_default = group.items.iter().any(|i| i.default_included);
+                                        for item in &mut group.items {
+                                            item.included = !has_default || item.default_included;
+                                        }
                                     }
                                 }
-                            } else {
-                                ui.add_space(20.0 + ui.spacing().item_spacing.x);
-                            }
 
-                            let cb = ui.add(egui::Checkbox::new(&mut group_checked, RichText::new(&group.name).strong().size(12.0)).indeterminate(partial));
-                            if cb.changed() {
-                                if selected > 0 {
-                                    for item in &mut group.items {
-                                        item.included = false;
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if total == 1 {
+                                        ui.label(RichText::new(format_midi_note_label(Some(group.items[0].midi_note))).size(11.5).color(p.muted));
+                                    } else {
+                                        let badge_color = if selected > 0 { p.accent } else { p.muted };
+                                        egui::Frame::new()
+                                            .fill(p.control)
+                                            .stroke(Stroke::new(1.0, p.border))
+                                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                                            .inner_margin(egui::Margin::symmetric(6, 1))
+                                            .show(ui, |ui| {
+                                                ui.label(RichText::new(format!("{selected}/{total}")).size(11.0).color(badge_color));
+                                            });
                                     }
-                                } else {
-                                    let has_default = group.items.iter().any(|i| i.default_included);
-                                    for item in &mut group.items {
-                                        item.included = !has_default || item.default_included;
-                                    }
-                                }
-                            }
-
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if total == 1 {
-                                    ui.label(RichText::new(format_midi_note_label(Some(group.items[0].midi_note))).size(11.5).color(p.muted));
-                                } else {
-                                    let badge_color = if selected > 0 { p.accent } else { p.muted };
-                                    egui::Frame::new()
-                                        .fill(p.control)
-                                        .stroke(Stroke::new(1.0, p.border))
-                                        .corner_radius(CornerRadius::same(4))
-                                        .inner_margin(egui::Margin::symmetric(6, 1))
-                                        .show(ui, |ui| {
-                                            ui.label(RichText::new(format!("{selected}/{total}")).size(11.0).color(badge_color));
-                                        });
-                                }
-                            });
-                        });
-
-                        if total > 1 && expanded {
-                            for item in &mut group.items {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(36.0);
-                                    ui.checkbox(&mut item.included, &item.display_name);
-                                    if item.is_choke {
-                                        ui.label(RichText::new("choke").size(10.5).color(p.muted));
-                                    } else if item.is_misc_snare {
-                                        ui.label(RichText::new("misc").size(10.5).color(p.muted));
-                                    } else if item.is_flex {
-                                        ui.label(RichText::new("flex").size(10.5).color(p.muted));
-                                    }
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(RichText::new(format_midi_note_label(Some(item.midi_note))).size(11.5).color(p.muted));
-                                    });
                                 });
+                            });
+
+                            if total > 1 && expanded {
+                                for item in &mut group.items {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(36.0);
+                                        ui.checkbox(&mut item.included, &item.display_name);
+                                        if item.is_choke {
+                                            ui.label(RichText::new("choke").size(10.5).color(p.muted));
+                                        } else if item.is_misc_snare {
+                                            ui.label(RichText::new("misc").size(10.5).color(p.muted));
+                                        } else if item.is_flex {
+                                            ui.label(RichText::new("flex").size(10.5).color(p.muted));
+                                        }
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.label(RichText::new(format_midi_note_label(Some(item.midi_note))).size(11.5).color(p.muted));
+                                        });
+                                    });
+                                }
                             }
                         }
-                    }
+                    });
                 });
-            });
         });
 
         let selected_count = dialog.preview.selected_count();

@@ -181,7 +181,8 @@ impl LaneMenu {
         };
         let mut picked = None;
         let area = egui::Area::new(egui::Id::unique("lane-menu")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
-            egui::Frame::menu(ui.style()).show(ui, |ui| {
+            crate::theme::popover().show(ui, |ui| {
+                crate::theme::menu(ui);
                 ui.set_min_width(220.0);
                 for (item, on) in items(lanes, row, rules) {
                     if matches!(item, Item::ReplaceSample | Item::AddLayer | Item::AddLane) {

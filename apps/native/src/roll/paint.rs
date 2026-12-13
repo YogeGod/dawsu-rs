@@ -273,8 +273,8 @@ pub(super) fn paint_roll(
         let mrect = Rect::from_two_pos(*start, *current).intersect(area);
         if mrect.width() >= 2.0 || mrect.height() >= 2.0 {
             let fill = Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 52);
-            area_painter.rect_filled(mrect, 1.0, fill);
-            area_painter.rect_stroke(mrect, 1.0, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+            area_painter.rect_filled(mrect, crate::theme::RADIUS_MARK, fill);
+            area_painter.rect_stroke(mrect, crate::theme::RADIUS_MARK, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
         }
     }
 

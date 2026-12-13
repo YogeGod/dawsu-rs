@@ -168,7 +168,7 @@ pub fn paint_folder_label(painter: &egui::Painter, left: f32, time_left: f32, mi
     let slots = folder_slots(left, time_left, mid, count);
     let galley = folder_name_galley(painter, &slots, name, p.text);
     painter.galley(Pos2::new(slots.name_left, mid - galley.size().y / 2.0), galley, p.text);
-    painter.rect_filled(slots.count, 9.0, egui::Color32::from_black_alpha(77));
+    painter.rect_filled(slots.count, crate::theme::RADIUS_SMALL, egui::Color32::from_black_alpha(77));
     painter.text(slots.count.center(), Align2::CENTER_CENTER, count.to_string(), crate::theme::semibold(11.0), p.secondary);
 }
 
@@ -195,7 +195,7 @@ pub fn mute_solo(
     let response = ui.interact(r, ui.scope_id().with(("ms", label, id)), Sense::click());
     ui.painter().rect(
         r,
-        4.0,
+        crate::theme::RADIUS_SMALL,
         if on { on_fill } else { egui::Color32::from_black_alpha(128) },
         if on { Stroke::NONE } else { Stroke::new(1.0, egui::Color32::from_white_alpha(36)) },
         egui::StrokeKind::Inside,
@@ -232,6 +232,16 @@ pub struct EndControls<'a> {
     pub bulk: bool,
     /// Whether a family's layers are folded away.
     pub collapsed: bool,
+    /// The header is hovered, active or picked: − and + show (they stay clickable either way).
+    pub reveal: bool,
+}
+
+/// A hidden − or + shows while it has keyboard focus (Tab reaches it).
+fn show_when_focused(ui: &egui::Ui, resp: &egui::Response, glyph: &str, reveal: bool) {
+    if !reveal && resp.has_focus() {
+        let font = egui::FontId::new(ui.style().text_styles[&egui::TextStyle::Button].size, crate::theme::semi_family());
+        ui.painter().text(resp.rect.center(), egui::Align2::CENTER_CENTER, glyph, font, crate::theme::palette().muted);
+    }
 }
 
 /// Draws the − and + buttons, the fold arrow and the VST tag where
@@ -240,31 +250,28 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     let p = crate::theme::palette();
     let (row, mid) = (c.row, c.mid);
     let busy = app.is_busy();
+    // Declutter (owner, 2026-12-13): − and + show on hover or for the active or picked lane.
+    let ink = if c.reveal { p.muted } else { egui::Color32::TRANSPARENT };
     if let (Some(can_delete), Some(x)) = (row.remove, c.slots.minus) {
         let minus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         let tip = format!("Remove {}", row.name);
-        if ui
+        let resp = ui
             .add_enabled_ui(can_delete && !busy, |ui| {
-                ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(p.muted)).frame(false))
+                ui.put(minus, egui::Button::new(egui::RichText::new("−").family(crate::theme::semi_family()).color(ink)).frame(false))
             })
-            .inner
-            .on_hover_text(&tip)
-            .on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane"))
-            .clicked()
-        {
+            .inner;
+        show_when_focused(ui, &resp, "−", c.reveal);
+        if resp.on_hover_text(&tip).on_disabled_hover_text(format!("{tip}: not while busy or for a protected lane")).clicked() {
             actions.push(if c.bulk { Action::RemoveSelectedLanes } else { Action::RemoveLane(row.source_key.clone()) });
         }
     }
     if let Some(x) = c.slots.plus {
         let plus = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
-        if ui
-            .add_enabled_ui(!busy, |ui| {
-                ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(p.muted)).frame(false))
-            })
-            .inner
-            .on_hover_text(format!("Add numbered {} layer", row.name))
-            .clicked()
-        {
+        let resp = ui
+            .add_enabled_ui(!busy, |ui| ui.put(plus, egui::Button::new(egui::RichText::new("+").family(crate::theme::semi_family()).color(ink)).frame(false)))
+            .inner;
+        show_when_focused(ui, &resp, "+", c.reveal);
+        if resp.on_hover_text(format!("Add numbered {} layer", row.name)).clicked() {
             actions.push(Action::AddLayer(row.scene_row));
         }
     }
@@ -272,7 +279,8 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
     if let (Some(x), Some(family)) = (c.slots.arrow, &row.family) {
         let arrow = Rect::from_min_size(Pos2::new(x, mid - 9.0), egui::vec2(14.0, 18.0));
         let label = format!("{} {} layers", if c.collapsed { "Expand" } else { "Collapse" }, row.name);
-        if ui.put(arrow, egui::Button::new(if c.collapsed { "▸" } else { "▾" }).small().frame(false)).on_hover_text(label).clicked() {
+        crate::chrome::chevron(painter, arrow.center(), !c.collapsed, crate::theme::palette().secondary);
+        if ui.put(arrow, egui::Button::new("").small().frame(false)).on_hover_text(label).clicked() {
             actions.push(Action::ToggleFamily(family.clone()));
         }
     }
@@ -283,7 +291,7 @@ pub fn paint_end_controls(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appl
         let response = ui.interact(tag, ui.scope_id().with(("vst", row.scene_row)), Sense::click());
         painter.rect(
             tag,
-            3.5,
+            crate::theme::RADIUS_SMALL,
             if routed { p.selected } else { egui::Color32::TRANSPARENT },
             Stroke::new(1.0, if routed { p.accent } else { p.border }),
             egui::StrokeKind::Inside,

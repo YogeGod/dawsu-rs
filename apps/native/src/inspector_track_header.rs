@@ -8,7 +8,7 @@ use crate::roll::{self, Roll};
 use crate::theme;
 use crate::timeline::Lanes;
 use dawsu_application::{Application, view::SceneSnapshot, vst3::Vst3PickFor};
-use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, vec2};
+use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, vec2};
 use serde_json::json;
 
 /// Requests that the Track Header strip forwards up to `main.rs` so it stays decoupled from modals.
@@ -81,22 +81,19 @@ pub fn show(
     let p = theme::palette();
     let mut ask = None;
 
-    egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(5)).inner_margin(egui::Margin::symmetric(8, 6)).show(
-        ui,
-        |ui| {
-            ui.set_width((ui.available_width()).max(120.0));
-            ui.spacing_mut().item_spacing.y = 5.0;
-            match mode {
-                InspectorMode::Keysounds => show_keysounds_header(ui, app, roll),
-                InspectorMode::Hitsounds => {
-                    ask = show_hitsounds_header(ui, app, scene, lanes, false);
-                }
-                InspectorMode::Drums => {
-                    ask = show_hitsounds_header(ui, app, scene, lanes, true);
-                }
+    egui::Frame::new().fill(p.chrome).corner_radius(crate::theme::CONTROL).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+        ui.set_width((ui.available_width()).max(120.0));
+        ui.spacing_mut().item_spacing.y = 5.0;
+        match mode {
+            InspectorMode::Keysounds => show_keysounds_header(ui, app, roll),
+            InspectorMode::Hitsounds => {
+                ask = show_hitsounds_header(ui, app, scene, lanes, false);
             }
-        },
-    );
+            InspectorMode::Drums => {
+                ask = show_hitsounds_header(ui, app, scene, lanes, true);
+            }
+        }
+    });
     ui.add_space(6.0);
     ask
 }
@@ -114,6 +111,7 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
     let title = info.as_ref().map_or("No active lane", |i| i.title.as_str());
     let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
     egui::Popup::menu(&presets_btn).show(|ui| {
+        crate::theme::menu(ui);
         ui.set_min_width(188.0);
         ui.label(RichText::new("Gain presets").small().strong());
         for (label, gain) in [("Unity (100%)", 1.0f32), ("Boost (+3 dB)", 1.41f32), ("Soft (70%)", 0.70f32), ("Subtle (40%)", 0.40f32)] {
@@ -235,6 +233,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
         }
     }
     egui::Popup::menu(&presets_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        crate::theme::menu(ui);
         ui.set_min_width(188.0);
         if let Some(ref t) = track
             && t.is_soundfont
@@ -400,7 +399,7 @@ fn header_title_row(ui: &mut egui::Ui, dot_col: Color32, title: &str, presets_ti
     let btn_rect = Rect::from_center_size(Pos2::new(row_rect.right() - btn_w * 0.5, row_rect.center().y), vec2(btn_w, 20.0));
     let btn_resp = ui.interact(btn_rect, ui.scope_id().with("track-presets-btn"), Sense::click());
     if btn_resp.hovered() {
-        ui.painter().rect_filled(btn_rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(btn_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
     if let Some(tex) = crate::chrome::icon(ui.ctx(), "Settings") {
         let icon_r = Rect::from_center_size(btn_rect.center(), vec2(12.0, 12.0));

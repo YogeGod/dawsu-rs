@@ -61,8 +61,11 @@ pub fn bar(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, p
     let p = crate::theme::palette();
 
     let mut clear_clicked = false;
-    let frame =
-        egui::Frame::new().fill(p.chrome).stroke(Stroke::new(1.0, p.border)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 3));
+    let frame = egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .inner_margin(egui::Margin::symmetric(6, 3));
     let mut edit_resp = None;
     frame.show(ui, |ui| {
         ui.set_min_width(188.0);
@@ -129,9 +132,12 @@ pub fn chip(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, 
     let active = !state.query.is_empty();
     let fill = if active { Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 28) } else { p.chrome };
     let stroke_col = if active { Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 110) } else { p.border };
-    egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, stroke_col)).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 3)).show(
-        ui,
-        |ui| {
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(1.0, stroke_col))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .inner_margin(egui::Margin::symmetric(6, 3))
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 if let Some(tex) = crate::chrome::icon(ui.ctx(), "Search") {
@@ -145,8 +151,7 @@ pub fn chip(ui: &mut egui::Ui, id_salt: impl std::hash::Hash + std::fmt::Debug, 
                     ui.label(RichText::new(placeholder).size(11.0).color(p.muted));
                 }
             });
-        },
-    );
+        });
 
     let trimmed = state.query.trim().to_string();
     save_state(&ctx, state_id, state);

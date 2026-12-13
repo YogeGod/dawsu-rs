@@ -40,6 +40,7 @@ mod gpu_memory;
 mod grid;
 mod header;
 mod hit_card;
+mod hit_motion;
 mod hit_paint;
 mod hs_labels;
 mod icon_data;
@@ -56,6 +57,7 @@ mod lane_menu;
 mod lane_select;
 mod lanes;
 mod list_filter;
+mod menu_requests;
 mod menus;
 mod menus_data;
 mod midi_import;
@@ -66,6 +68,7 @@ mod mode_tabs;
 mod osu_link_ui;
 mod overview_screen;
 mod palette;
+mod panel_sizes;
 mod perf_probe;
 mod popovers;
 mod prefs;
@@ -106,6 +109,7 @@ mod timeline_merges;
 mod timeline_paint;
 mod timeline_ux;
 mod toasts;
+mod toolbar_groups;
 mod tools;
 mod top_bar;
 mod transport;
@@ -307,9 +311,10 @@ impl Native {
             app.set_preview_skin_audio(skin::read_pick());
         }
         let song_height = timeline_ux::clamp_song_height(app.preferences().song_bar_height);
+        let sizes = panel_sizes::PanelSizes::read(app.data_root());
         Self {
             app,
-            view: timeline::View { song_height, ..timeline::View::default() },
+            view: timeline::View { song_height, sizes, ..timeline::View::default() },
             lanes: timeline::Lanes::default(),
             song: timeline::Song::default(),
             rows_for: None,
@@ -454,8 +459,8 @@ impl Native {
         let width = f64::from(
             total
                 - timeline::header_width(total)
-                - if prefs.show_inspector { workspace_zones::LEFT_INSPECTOR_W } else { 0.0 }
-                - if prefs.show_browser { workspace_zones::RIGHT_ZONE_W } else { 0.0 },
+                - if prefs.show_inspector { self.view.sizes.side_widths(total).0 } else { 0.0 }
+                - if prefs.show_browser { self.view.sizes.side_widths(total).1 } else { 0.0 },
         )
         .max(200.0);
         self.view.start_ms = 0.0;
@@ -621,6 +626,7 @@ impl Native {
             };
             self.view.clear_cache();
         }
+        hit_motion::update(&mut self.view, scene_changed.then_some(&self.lanes), &self.app, &ctx);
         // The difficulty tabs count matches at the Shared Base window's leniency, so both agree.
         let leniency = self.shared_base.leniency();
         if scene_changed || self.strip_leniency != leniency {
@@ -666,6 +672,7 @@ impl Native {
             self.view = timeline::View {
                 start_ms: if first.is_finite() { first - 1000.0 } else { 0.0 },
                 song_height: timeline_ux::clamp_song_height(self.app.preferences().song_bar_height),
+                sizes: self.view.sizes,
                 ..timeline::View::default()
             };
             self.follow.reset_for_map(self.app.playhead_seek_revision());
@@ -1172,6 +1179,7 @@ impl Native {
                                 }
                                 // After the transport is drawn, so its width is this pass's at this step.
                                 top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width());
+                                header::workspace_switch(ui, &mut self.app, header_right.switch_slot);
                             });
                         }
                         asked
@@ -1450,56 +1458,7 @@ impl Native {
         if self.app.take_shortcut_help() {
             self.prefs.show_tab("shortcuts");
         }
-        match self.app.requested_edit() {
-            Some("newDiff") => {
-                self.app.take_requested_edit();
-                self.inspector.open_new_difficulty(&self.app);
-            }
-            Some("openFolder") => {
-                self.app.take_requested_edit();
-                prefs::open_folder(&mut self.app, dawsu_application::folders::Folder::Map);
-            }
-            Some("openHitsoundFolder") => {
-                self.app.take_requested_edit();
-                prefs::open_folder(&mut self.app, dawsu_application::folders::Folder::Library);
-            }
-            Some("importOsz") => {
-                self.app.take_requested_edit();
-                self.pick_and_import_osz();
-            }
-            Some("exportOsz") => {
-                self.app.take_requested_edit();
-                self.export_osz.open(&mut self.app);
-            }
-            Some("jumpToTime") => {
-                self.app.take_requested_edit();
-                self.transport.open_jump(self.app.visual_position_ms());
-                ctx.request_repaint();
-            }
-            Some("copyOsuTimestamp") => {
-                self.app.take_requested_edit();
-                let stamp = (editing && !self.keys_mode)
-                    .then(|| dawsu_application::presentation::selection_timestamp(&self.app))
-                    .flatten()
-                    .unwrap_or_else(|| dawsu_application::presentation::modding_timestamp(self.app.visual_position_ms(), &[]));
-                ctx.copy_text(stamp.clone());
-                self.app.set_status(format!("Copied {stamp}"));
-                toasts::show(toasts::Input { tone: "info", title: "Copied osu! timestamp".into(), body: stamp, ..Default::default() });
-            }
-            Some("reviewOutput") => {
-                self.app.take_requested_edit();
-                self.export.open = true;
-            }
-            Some("makeHitsoundPack") => {
-                self.app.take_requested_edit();
-                self.open_vst3_kit_modal(editing, true);
-            }
-            Some("rebuildFromInstrument") => {
-                self.app.take_requested_edit();
-                self.open_vst3_kit_modal(editing, false);
-            }
-            _ => {}
-        }
+        self.run_requested_command(&ctx, editing);
         if editing {
             self.inspector.dialogs(&ctx, &mut self.app);
             self.edit_dialog.show(&ctx, &mut self.app, self.scene.as_ref());
@@ -1558,8 +1517,8 @@ impl Native {
             let mut close = other_modal || showing_start || !self.overview.is_editor() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
             let keys_mode = self.keys_mode;
             let resp = egui::Area::new(egui::Id::unique("tool-picker")).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(&ctx, |ui| {
-                let p = theme::palette();
-                egui::Frame::popup(ui.style()).fill(p.panel).stroke(egui::Stroke::new(1.0, p.border)).show(ui, |ui| {
+                theme::popover().show(ui, |ui| {
+                    theme::menu(ui);
                     ui.set_min_width(120.0);
                     if keys_mode {
                         for tool in tools::KeysoundTool::ALL {

@@ -8,7 +8,7 @@ use crate::theme;
 use crate::timeline::{Action, Song, View};
 use dawsu_application::{Application, SliderBodyInfo, SliderBodyPreview};
 use dawsu_foundation::SampleSet;
-use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, vec2};
+use eframe::egui::{self, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, vec2};
 
 /// Persistent UI state for the floating Song-bar slider body popover.
 #[derive(Default)]
@@ -124,27 +124,21 @@ pub fn show_popover(ctx: &egui::Context, app: &mut Application, state: &mut Slid
     let mut close_clicked = false;
 
     let area = egui::Area::new(egui::Id::unique("slider-body-popover")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
-        egui::Frame::new()
-            .fill(p.panel)
-            .stroke(Stroke::new(1.0, p.border))
-            .corner_radius(8)
-            .inner_margin(12)
-            .shadow(egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) })
-            .show(ui, |ui| {
-                ui.set_width(pop_w - 24.0);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Slider body sounds").size(12.5).family(theme::semi_family()).color(p.text));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false));
-                        if close.on_hover_text("Close (Esc)").clicked() {
-                            close_clicked = true;
-                        }
-                        ui.label(RichText::new(format!("{:.0}–{:.0} ms", info.start_ms, info.end_ms)).size(10.5).color(p.muted));
-                    });
+        crate::theme::surface().inner_margin(12).show(ui, |ui| {
+            ui.set_width(pop_w - 24.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Slider body sounds").size(12.5).family(theme::semi_family()).color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let close = ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false));
+                    if close.on_hover_text("Close (Esc)").clicked() {
+                        close_clicked = true;
+                    }
+                    ui.label(RichText::new(format!("{:.0}–{:.0} ms", info.start_ms, info.end_ms)).size(10.5).color(p.muted));
                 });
-                ui.add_space(6.0);
-                show_controls(ui, app, &info, &mut state.vol_draft, busy);
             });
+            ui.add_space(6.0);
+            show_controls(ui, app, &info, &mut state.vol_draft, busy);
+        });
     });
 
     if close_clicked {
@@ -296,8 +290,11 @@ fn seg_button(ui: &mut egui::Ui, enabled: bool, active: bool, label: &str, a11y_
     };
     let fill = if active { p.selected } else { p.control };
     let stroke = if active { Stroke::new(1.0, p.accent) } else { Stroke::new(1.0, p.border) };
-    let btn =
-        egui::Button::new(RichText::new(label).font(font).color(ink)).fill(fill).stroke(stroke).corner_radius(CornerRadius::same(4)).min_size(vec2(48.0, 22.0));
+    let btn = egui::Button::new(RichText::new(label).font(font).color(ink))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .min_size(vec2(48.0, 22.0));
     let resp = ui.add_enabled(enabled, btn);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, a11y_label));
     resp
@@ -309,7 +306,7 @@ fn preview_button(ui: &mut egui::Ui, enabled: bool, label: &str, tip: &str) -> e
     let btn = egui::Button::new(RichText::new(label).size(11.0).color(ink))
         .fill(p.control)
         .stroke(Stroke::new(1.0, p.border))
-        .corner_radius(CornerRadius::same(4))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .min_size(vec2(64.0, 22.0));
     ui.add_enabled(enabled, btn).on_hover_text(tip)
 }

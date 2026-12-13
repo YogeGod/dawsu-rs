@@ -54,7 +54,7 @@ fn row(ui: &mut egui::Ui, name: &str, count: usize, depth: usize, arrow: Option<
     } else {
         egui::Color32::TRANSPARENT
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(3), fill);
+    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
     let indent = rect.left() + 4.0 + depth as f32 * 12.0;
     let arrow_rect = egui::Rect::from_min_size(egui::pos2(indent, rect.top()), egui::vec2(12.0, rect.height()));
     let mut arrow_clicked = false;

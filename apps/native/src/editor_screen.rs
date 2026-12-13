@@ -50,10 +50,10 @@ impl Native {
         let pointer = ctx.input(|i| i.pointer.hover_pos());
         let right_tab = workspace_zones::RightZoneTab::from_pref(&self.app.preferences().right_zone_tab);
         let zone = workspace_zones::hover_zone(pointer, self.mixer_rect, self.zones, right_tab);
-        // The status bar follows the active colour scheme (`#303036` in Obsidian).
+        // Match the top bar.
         let asked = egui::Panel::bottom("status")
             .exact_size(32.0)
-            .frame(egui::Frame::new().fill(theme::palette().hover).inner_margin(egui::Margin::symmetric(12, 0)))
+            .frame(egui::Frame::new().fill(theme::palette().chrome).inner_margin(egui::Margin::symmetric(12, 0)))
             .show(ui, |ui| status::show(ui, &mut self.app, self.scene.as_ref(), zone, &mut self.musical_typing))
             .inner;
         if let Some(status::Ask::Audio) = asked {
@@ -75,6 +75,7 @@ impl Native {
                 map_preview: self.map_preview,
                 preview_window: &mut self.preview_window,
                 mode: inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled)),
+                sizes: &mut self.view.sizes,
             },
         );
         if self.zones.right_zone.is_some() && zone_outcome.rects.right_zone.is_none() {
@@ -544,8 +545,8 @@ impl Native {
             let prefs = this.app.preferences();
             let width_px = (total
                 - timeline::header_width(total)
-                - if prefs.show_inspector { workspace_zones::LEFT_INSPECTOR_W } else { 0.0 }
-                - if prefs.show_browser { workspace_zones::RIGHT_ZONE_W } else { 0.0 })
+                - if prefs.show_inspector { this.view.sizes.side_widths(total).0 } else { 0.0 }
+                - if prefs.show_browser { this.view.sizes.side_widths(total).1 } else { 0.0 })
             .max(200.0);
             this.view.start_ms = ms - f64::from(width_px) * this.view.ms_per_px / 2.0;
             this.view.clamp_start(this.song.duration_ms, width_px);

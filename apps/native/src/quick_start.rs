@@ -130,10 +130,9 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
         return None;
     }
     let p = crate::theme::palette();
-    let gold = egui::Color32::from_rgb(0xef, 0xc1, 0x6a);
-    let card_bg = egui::Color32::from_rgb(0x29, 0x29, 0x29);
-    let pill_off = egui::Color32::from_rgb(0x45, 0x45, 0x45);
-    let back_bg = egui::Color32::from_rgb(0x3c, 0x3c, 0x3c);
+    let accent = p.accent_text();
+    let pill_off = p.major;
+    let back_bg = p.control;
     let step = clamp_step(tour.step as f64);
     let steps = steps_for(draw_key);
     let (title, body) = &steps[step - 1];
@@ -143,19 +142,19 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
         .id(egui::Id::unique("quick-start"))
         .title_bar(false)
         .resizable(false)
-        .frame(egui::Frame::new().fill(card_bg).stroke(egui::Stroke::new(1.0, gold)).corner_radius(8).inner_margin(egui::Margin::same(16)))
+        .frame(crate::theme::surface().inner_margin(crate::theme::INSET))
         .fixed_size([380.0, 0.0])
         .anchor(egui::Align2::CENTER_TOP, [0.0, 112.0])
         .show(ctx, |ui| {
             ui.set_width(348.0);
             ui.spacing_mut().item_spacing.y = 10.0;
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("QUICK START · {step} OF {STEP_COUNT}")).size(11.0).family(crate::theme::semi_family()).color(gold));
+                ui.label(RichText::new(format!("QUICK START · {step} OF {STEP_COUNT}")).size(11.0).family(crate::theme::semi_family()).color(accent));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     for i in (0..STEP_COUNT).rev() {
                         let (rect, _) = ui.allocate_exact_size(egui::vec2(16.0, 4.0), egui::Sense::hover());
-                        ui.painter().rect_filled(rect, 2.0, if i < step { gold } else { pill_off });
+                        ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, if i < step { accent } else { pill_off });
                     }
                 });
             });
@@ -172,25 +171,25 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                     ui.allocate_exact_size(egui::vec2(bg_g.size().x + 24.0, 30.0), if back_enabled { egui::Sense::click() } else { egui::Sense::hover() });
                 back.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, back_enabled, "Back"));
                 let bfill = if !back_enabled {
-                    egui::Color32::from_rgb(0x32, 0x32, 0x32)
+                    p.chrome
                 } else if back.hovered() {
-                    egui::Color32::from_rgb(0x4a, 0x4a, 0x4a)
+                    p.hover
                 } else {
                     back_bg
                 };
-                ui.painter().rect_filled(br, egui::CornerRadius::same(6), bfill);
+                ui.painter().rect_filled(br, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), bfill);
                 ui.painter().galley(egui::pos2(br.center().x - bg_g.size().x * 0.5, br.center().y - bg_g.size().y * 0.5), bg_g, bg_ink);
                 if back_enabled && back.clicked() {
                     back.surrender_focus();
                     tour.step = clamp_step(step as f64 - 1.0);
                 }
-                let next_ink = egui::Color32::from_rgb(0x11, 0x11, 0x11);
+                let next_ink = p.accent_ink;
                 let next_label = if last { "Done" } else { "Next" };
                 let ng = ui.painter().layout_no_wrap(next_label.into(), crate::theme::semibold(12.0), next_ink);
                 let (nr, next) = ui.allocate_exact_size(egui::vec2(ng.size().x + 28.0, 30.0), egui::Sense::click());
                 next.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, next_label));
-                let nfill = if next.hovered() { egui::Color32::from_rgb(0xf6, 0xd0, 0x82) } else { gold };
-                ui.painter().rect_filled(nr, egui::CornerRadius::same(6), nfill);
+                let nfill = if next.hovered() { p.focus } else { accent };
+                ui.painter().rect_filled(nr, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), nfill);
                 ui.painter().galley(egui::pos2(nr.center().x - ng.size().x * 0.5, nr.center().y - ng.size().y * 0.5), ng, next_ink);
                 if next.clicked() {
                     next.surrender_focus();
@@ -201,23 +200,23 @@ pub fn show(ctx: &egui::Context, app: &dawsu_application::Application, home: boo
                     }
                 }
                 let sm_enabled = app.document().is_some();
-                let sm_ink = if sm_enabled { gold } else { p.disabled };
+                let sm_ink = if sm_enabled { accent } else { p.disabled };
                 let smg = ui.painter().layout_no_wrap("Show me".into(), crate::theme::medium(12.0), sm_ink);
                 let (smr, show_me) =
                     ui.allocate_exact_size(egui::vec2(smg.size().x + 20.0, 30.0), if sm_enabled { egui::Sense::click() } else { egui::Sense::hover() });
                 show_me.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, sm_enabled, "Show me"));
                 let sm_fill = if !sm_enabled {
-                    egui::Color32::from_rgb(0x32, 0x32, 0x32)
+                    p.chrome
                 } else if show_me.hovered() {
-                    egui::Color32::from_rgb(0x4a, 0x4a, 0x4a)
+                    p.hover
                 } else {
                     back_bg
                 };
                 ui.painter().rect(
                     smr,
-                    egui::CornerRadius::same(6),
+                    egui::CornerRadius::same(crate::theme::RADIUS_SMALL),
                     sm_fill,
-                    egui::Stroke::new(1.0, if sm_enabled { gold } else { pill_off }),
+                    egui::Stroke::new(1.0, if sm_enabled { accent } else { pill_off }),
                     egui::StrokeKind::Inside,
                 );
                 ui.painter().galley(egui::pos2(smr.center().x - smg.size().x * 0.5, smr.center().y - smg.size().y * 0.5), smg, sm_ink);

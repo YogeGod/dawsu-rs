@@ -9,10 +9,6 @@ use crate::{browser, chrome, inspector, inspector_chrome, inspector_track_header
 use dawsu_application::{Application, normalize_right_zone_tab, view::SceneSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, vec2};
 
-/// Fixed widths for the two side zones (532 px total -> 492 px timeline at 1024x640).
-pub const LEFT_INSPECTOR_W: f32 = 264.0;
-pub const RIGHT_ZONE_W: f32 = 268.0;
-
 /// Active tab inside the Right Zone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RightZoneTab {
@@ -73,6 +69,8 @@ pub struct ZoneContext<'a> {
     pub map_preview: bool,
     pub preview_window: &'a mut bool,
     pub mode: inspector::InspectorMode,
+    /// Resizable panel widths (`panel_sizes`), saved when a drag ends.
+    pub sizes: &'a mut crate::panel_sizes::PanelSizes,
 }
 
 /// Result returned by [`show`] back to `main.rs`.
@@ -101,7 +99,8 @@ pub fn hover_zone(pointer: Option<Pos2>, mixer_rect: Option<Rect>, rects: ZoneRe
 /// Renders the Left Inspector and tabbed Right Zone panels, committing any panel-fold clicks once
 /// after both `show_collapsible` closures return so local booleans never overwrite preference updates.
 pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
-    let ZoneContext { app, scene, lanes, inspector, browser, roll, preview, map_preview, preview_window, mode } = ctx;
+    let ZoneContext { app, scene, lanes, inspector, browser, roll, preview, map_preview, preview_window, mode, sizes } = ctx;
+    let (left_w, right_w) = sizes.side_widths(ui.ctx().content_rect().width());
 
     inspector.mode = mode;
     let keys_mode = mode.is_keysounds();
@@ -121,7 +120,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     let mut inspector_ask = None;
     let mut track_ask = None;
 
-    let left_panel = egui::Panel::left("inspector").exact_size(LEFT_INSPECTOR_W).frame(side(8, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
+    let left_panel = egui::Panel::left("inspector").exact_size(left_w).frame(side(theme::PANEL_PAD, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.right() + 6.0, r.top()), Pos2::new(r.right() + 12.0, r.bottom())), 0.0, grip_colour);
         fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
@@ -184,7 +183,7 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         );
     });
 
-    let right_panel = egui::Panel::right("right-zone").exact_size(RIGHT_ZONE_W).frame(side(12, 6)).show_collapsible(ui, &mut show_browser, |ui| {
+    let right_panel = egui::Panel::right("right-zone").exact_size(right_w).frame(side(12, theme::PANEL_PAD)).show_collapsible(ui, &mut show_browser, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.left() - 12.0, r.top()), Pos2::new(r.left() - 6.0, r.bottom())), 0.0, grip_colour);
         let (next_tab, fold) = right_zone_tab_bar(ui, active_tab);
@@ -212,6 +211,14 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
             }
         }
     });
+
+    // Drag handles on both panels' inner edges (after the panels, so they win the press there).
+    if let Some(r) = &left_panel {
+        crate::panel_sizes::side_grip(ui, app, sizes, crate::panel_sizes::Edge::Inspector, r.response.rect);
+    }
+    if let Some(r) = &right_panel {
+        crate::panel_sizes::side_grip(ui, app, sizes, crate::panel_sizes::Edge::Side, r.response.rect);
+    }
 
     // Commit fold button clicks & collapsible edge flips in one single preference update.
     if fold_left {
@@ -242,9 +249,9 @@ fn left_header(ui: &mut egui::Ui, title: &str, icon_name: &str, fold_label: &str
     let p = theme::palette();
     let mut fold = false;
     ui.horizontal(|ui| {
-        ui.set_height(36.0);
+        ui.set_height(theme::PANEL_HEADER);
         ui.add_space(4.0);
-        ui.label(RichText::new(title).size(13.0).family(theme::semi_family()).color(p.text));
+        ui.label(RichText::new(title).size(14.0).family(theme::semi_family()).color(p.text));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let btn = chrome::icon_button(ui, icon_name, vec2(26.0, 26.0), 15.0, Color32::TRANSPARENT, p.selected, false, p.secondary);
             btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, fold_label));
@@ -266,7 +273,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     let mut picked = None;
     let mut fold = false;
     let avail = ui.available_width().max(120.0);
-    let (bar_rect, _) = ui.allocate_exact_size(vec2(avail, 32.0), Sense::hover());
+    let (bar_rect, _) = ui.allocate_exact_size(vec2(avail, theme::PANEL_HEADER), Sense::hover());
 
     // Bottom 1 px border separating tab strip from tab body.
     ui.painter().hline(bar_rect.left()..=bar_rect.right(), bar_rect.bottom() - 0.5, Stroke::new(1.0, p.border));
@@ -276,7 +283,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     let fold_rect = Rect::from_center_size(Pos2::new(bar_rect.right() - fold_w * 0.5, bar_rect.center().y), vec2(fold_w, 24.0));
     let fold_resp = ui.interact(fold_rect, ui.scope_id().with("right-zone-fold"), Sense::click());
     if fold_resp.hovered() {
-        ui.painter().rect_filled(fold_rect, CornerRadius::same(4), p.hover);
+        ui.painter().rect_filled(fold_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
     if let Some(tex) = chrome::icon(ui.ctx(), "PanelRight") {
         let icon_r = Rect::from_center_size(fold_rect.center(), vec2(14.0, 14.0));
@@ -307,7 +314,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
         let tab_rect = Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom()));
         let resp = ui.interact(tab_rect, ui.scope_id().with(("right-zone-tab", tab.id())), Sense::click());
         if resp.hovered() && !is_active {
-            ui.painter().rect_filled(tab_rect.shrink2(vec2(1.0, 3.0)), CornerRadius::same(4), p.hover);
+            ui.painter().rect_filled(tab_rect.shrink2(vec2(1.0, 3.0)), CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
         }
         let text_color = if is_active || resp.hovered() { p.text } else { p.secondary };
         let gx = tab_rect.center().x - g.size().x * 0.5;
@@ -315,7 +322,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
         ui.painter().galley(Pos2::new(gx, gy), g, text_color);
         if is_active {
             let line = Rect::from_min_max(Pos2::new(tab_rect.left() + 3.0, bar_rect.bottom() - 2.0), Pos2::new(tab_rect.right() - 3.0, bar_rect.bottom()));
-            ui.painter().rect_filled(line, CornerRadius::same(1), p.accent);
+            ui.painter().rect_filled(line, CornerRadius::same(crate::theme::RADIUS_MARK), p.accent);
         }
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, is_active, tab.label()));
         if resp.on_hover_text(tab.label()).clicked() {

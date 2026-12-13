@@ -128,10 +128,10 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
     let (_scratch, mut harness) = opened("kittest-snap-objects-controls");
     set_mode(&mut harness, SnapMode::Objects);
     assert!(disabled(&harness, "Snap divisor"), "Objects mode: the snap divisor slider is grayed out");
-    // Grid options, the first "▾" right of the snap divisor slider.
+    // Grid options (a painted chevron named "Grid options"), right of the snap divisor slider.
     let slider = harness.get_by_label("Snap divisor").rect();
     let grid_options = harness
-        .query_all_by_label("▾")
+        .query_all_by_label("Grid options")
         .filter(|n| n.rect().left() > slider.right() && (n.rect().center().y - slider.center().y).abs() < 20.0)
         .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
         .expect("Grid options button beside the snap");
@@ -148,11 +148,11 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
     }
 }
 
-/// Opens Grid options, the first "▾" right of the snap divisor slider.
+/// Opens Grid options (a painted chevron named "Grid options"), right of the snap divisor slider.
 fn open_grid_options(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
     let slider = harness.get_by_label("Snap divisor").rect();
     harness
-        .query_all_by_label("▾")
+        .query_all_by_label("Grid options")
         .filter(|n| n.rect().left() > slider.right() && (n.rect().center().y - slider.center().y).abs() < 20.0)
         .min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
         .expect("Grid options button beside the snap")

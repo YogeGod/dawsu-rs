@@ -175,7 +175,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     egui::Button::new(RichText::new(text).size(12.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary }))
                         .fill(if on { p.selected } else { p.control })
                         .stroke(egui::Stroke::NONE)
-                        .corner_radius(4)
+                        .corner_radius(crate::theme::RADIUS_SMALL)
                         .min_size(egui::vec2(0.0, 22.0))
                 };
                 if *musical_typing
@@ -196,7 +196,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     let rec_btn = egui::Button::new(RichText::new(&pill_text).size(11.5).family(crate::theme::semi_family()).color(p.warning))
                         .fill(egui::Color32::from_rgba_unmultiplied(p.warning.r(), p.warning.g(), p.warning.b(), 28))
                         .stroke(egui::Stroke::new(1.0, p.warning))
-                        .corner_radius(4)
+                        .corner_radius(crate::theme::RADIUS_SMALL)
                         .min_size(egui::vec2(0.0, 22.0));
                     let resp = ui.add_enabled(!busy, rec_btn);
                     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, &pill_text));
@@ -220,19 +220,29 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         egui::Button::new(RichText::new(text).size(11.0).color(if on { p.accent_text_on(p.selected) } else { p.secondary }))
                             .fill(if on { p.selected } else { egui::Color32::TRANSPARENT })
                             .stroke(egui::Stroke::NONE)
-                            .corner_radius(4)
+                            .corner_radius(crate::theme::RADIUS_SMALL)
                             .min_size(egui::vec2(0.0, 22.0))
                     };
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    for s in PLAYBACK_SPEEDS {
-                        if ui
-                            .add_enabled(!busy, small(format!("{}%", (s * 100.0).round()), speed == s))
-                            .on_hover_text(if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" })
-                            .clicked()
-                        {
-                            app.set_speed(s);
-                        }
-                    }
+                    // One speed menu instead of six buttons (declutter, owner 2026-12-13).
+                    let speed_tip = if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" };
+                    ui.add_enabled_ui(!busy, |ui| {
+                        let label = egui::RichText::new(format!("Speed {}%", (speed * 100.0).round())).size(11.0).color(p.secondary);
+                        // Room for the dropdown arrow, painted below (the font has no ▾); not part of the name.
+                        let arrow = egui::Atom::custom(egui::IdSalt::new("speed-arrow"), egui::vec2(8.0, 8.0));
+                        let button = egui::Button::new(label).right_text(arrow);
+                        let (menu, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                            for s in PLAYBACK_SPEEDS {
+                                if ui.add(egui::Button::selectable(speed == s, format!("{}%", (s * 100.0).round()))).clicked() {
+                                    app.set_speed(s);
+                                    ui.close();
+                                }
+                            }
+                        });
+                        let at = egui::pos2(menu.rect.right() - ui.spacing().button_padding.x - 4.0, menu.rect.center().y);
+                        crate::chrome::chevron(ui.painter(), at, true, p.secondary);
+                        menu.on_hover_text(speed_tip);
+                    });
                     let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
                     ui.add_space(2.0);
                     if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
@@ -250,7 +260,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
                 let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
                 if selected > 0 {
-                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.hover)));
+                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.chrome)));
                 }
                 if app.external_osu_changed() {
                     ui.label(RichText::new(".osu changed on disk").color(p.warning));
@@ -293,7 +303,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 if !warnings.is_empty() {
                     let text = RichText::new("Audio warnings").size(12.0).color(p.secondary);
                     egui::containers::menu::MenuButton::from_button(
-                        egui::Button::new(text).fill(p.control).stroke(egui::Stroke::NONE).corner_radius(4).min_size(egui::vec2(0.0, 22.0)),
+                        egui::Button::new(text)
+                            .fill(p.control)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(crate::theme::RADIUS_SMALL)
+                            .min_size(egui::vec2(0.0, 22.0)),
                     )
                     .ui(ui, |ui| {
                         for w in &warnings {

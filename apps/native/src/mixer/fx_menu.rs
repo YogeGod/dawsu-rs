@@ -23,6 +23,7 @@ pub fn is_open(ctx: &egui::Context, button_id: egui::Id) -> bool {
 /// Shows (and toggles on a click) the FX menu of strip `key` under the FX `button`.
 pub fn show(button: &egui::Response, app: &mut Application, mixer: &mut Mixer, key: &str, label: &str) {
     egui::Popup::menu(button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        crate::theme::menu(ui);
         ui.set_min_width(300.0);
         body(ui, app, mixer, key, label);
     });

@@ -103,18 +103,20 @@ pub fn show_compact(
     vis: crate::workspace_preset::RibbonVisibility,
 ) -> bool {
     let mut lanes_changed = false;
-    let gap = if compact { 1.5 } else { 6.0 };
+    let gap = if vis.tight { crate::theme::SPACE_XS } else { crate::theme::GROUP_GAP };
     ui.add_enabled_ui(app.document().is_some(), |ui| {
         if keys {
-            crate::chrome::well(ui, 32.0, |ui| {
-                for kind in KeysoundTool::ALL {
-                    if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(kind.icon()), kind.label(), *keys_tool == kind), compact)
-                        .on_hover_text(kind.hint())
-                        .clicked()
-                    {
-                        *keys_tool = kind;
+            crate::toolbar_groups::group(ui, "keysound-tools", "Tools", compact, gap, |ui, compact| {
+                crate::chrome::well(ui, 32.0, |ui| {
+                    for kind in KeysoundTool::ALL {
+                        if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(kind.icon()), kind.label(), *keys_tool == kind), compact)
+                            .on_hover_text(kind.hint())
+                            .clicked()
+                        {
+                            *keys_tool = kind;
+                        }
                     }
-                }
+                })
             });
         } else {
             let tool = app.tool();
@@ -139,43 +141,52 @@ pub fn show_compact(
                 ToolKind::Ramp => "TrendingUp",
             };
             let main = [ToolKind::Select, ToolKind::Draw, ToolKind::Erase];
-            crate::chrome::well(ui, 32.0, |ui| {
-                for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
-                    if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind), compact)
-                        .on_hover_text(hint(kind).unwrap_or_default())
-                        .clicked()
-                    {
-                        app.set_tool(kind);
-                    }
-                }
-                let other = !main.contains(&tool);
-                let tip = more_tools_tip(other.then(|| name(tool)));
-                let more_pill =
-                    crate::chrome::Pill { font: if compact { 11.0 } else { 13.0 }, ..crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other) };
-                // Keep the overflow arrow visible (`pill_compact` never hides text when `icon.is_none()`,
-                // and when an overflow tool is active we also keep `"▾"` beside its icon).
-                let more = crate::chrome::pill_compact(ui, more_pill, compact && !other).on_hover_text(tip);
-                egui::Popup::menu(&more).show(|ui| {
-                    for (kind, label) in pills().into_iter().filter(|(k, _)| !main.contains(k)) {
-                        if ui.add(egui::Button::selectable(tool == kind, label)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
+            crate::toolbar_groups::group(ui, "tools", "Tools", compact, gap, |ui, compact| {
+                crate::chrome::well(ui, 32.0, |ui| {
+                    for (kind, label) in pills().into_iter().filter(|(k, _)| main.contains(k)) {
+                        if crate::chrome::pill_compact(ui, crate::chrome::Pill::new(Some(icon_of(kind)), label, tool == kind), compact)
+                            .on_hover_text(hint(kind).unwrap_or_default())
+                            .clicked()
+                        {
                             app.set_tool(kind);
-                            ui.close();
                         }
                     }
-                });
+                    let other = !main.contains(&tool);
+                    let tip = more_tools_tip(other.then(|| name(tool)));
+                    let more_pill =
+                        crate::chrome::Pill { font: if compact { 11.0 } else { 13.0 }, ..crate::chrome::Pill::new(other.then(|| icon_of(tool)), "▾", other) };
+                    // Keep the overflow arrow visible (`pill_compact` never hides text when `icon.is_none()`,
+                    // and when an overflow tool is active we also keep `"▾"` beside its icon).
+                    let more = crate::chrome::pill_compact(ui, more_pill, compact && !other).on_hover_text(tip);
+                    egui::Popup::menu(&more).show(|ui| {
+                        crate::theme::menu(ui);
+                        for (kind, label) in pills().into_iter().filter(|(k, _)| !main.contains(k)) {
+                            if ui.add(egui::Button::selectable(tool == kind, label)).on_hover_text(hint(kind).unwrap_or_default()).clicked() {
+                                app.set_tool(kind);
+                                ui.close();
+                            }
+                        }
+                    });
+                })
             });
         }
         if !keys && let Some(s) = scene {
-            ui.add_space(if compact { 4.0 } else { 6.0 });
-            insert_volume_well(ui, app, s.insert_volume, s.insert_volume_match, compact);
+            ui.add_space(gap);
+            crate::toolbar_groups::group(ui, "vol", "Vol", compact, gap, |ui, compact| {
+                insert_volume_well(ui, app, s.insert_volume, s.insert_volume_match, compact)
+            });
         }
         ui.add_space(gap);
         if vis.audition || vis.object_lines {
-            audition_well(ui, app, vis.audition, vis.object_lines, compact);
+            crate::toolbar_groups::group(ui, "audition", "Audition", compact, gap, |ui, compact| {
+                audition_well(ui, app, vis.audition, vis.object_lines, compact)
+            });
             ui.add_space(gap);
         }
         if vis.playhead {
-            crate::transport::playhead_group_compact(ui, app, follow, compact);
+            crate::toolbar_groups::group(ui, "playhead", "Playhead", compact, gap, |ui, compact| {
+                crate::transport::playhead_group_compact(ui, app, follow, compact)
+            });
             ui.add_space(gap);
         }
         let Some(scene) = scene else { return };
@@ -188,39 +199,50 @@ pub fn show_compact(
         let beats = scene.beats.max(1);
         // Tauri `followGroup`: the wheel's group while it has the snap, else the snap's own.
         let group = crate::snap::next_group(group, beats, scene.divisor);
-        let picked = crate::chrome::well(ui, 32.0, |ui| {
-            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
-            let p = crate::theme::palette();
-            if ui
-                .add(egui::Label::new(egui::RichText::new("Snap").color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click()))
-                .on_hover_text("Snap on or off")
-                .clicked()
-            {
-                on = !on;
-            }
-            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 5.0 });
-            let slider_w = if vis.narrow_snap { crate::snap::NARROW_SLIDER_WIDTH } else { crate::snap::SLIDER_WIDTH };
-            // Snap mode Objects snaps only to hit objects: the divisor slider shows, grayed out.
-            let picked = ui.add_enabled_ui(!objects, |ui| crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w)).inner;
-            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
-            let title = if objects {
-                "Snapping to beatmap objects — click to switch to beat grid"
-            } else {
-                "Snapping to beat grid — click to snap to beatmap objects"
-            };
-            let pill = if objects { "Objects" } else { "Grid" };
-            // Tauri's mode pill: fully rounded, the accent outline and a faint accent fill when on.
-            let text = egui::RichText::new(pill).size(11.0).family(crate::theme::semi_family()).color(p.text);
-            let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
-            let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
-            let mode_w = if compact { if keys { 40.0 } else { 46.0 } } else { 59.0 };
-            if ui.add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(99).min_size(egui::vec2(mode_w, 28.0))).on_hover_text(title).clicked() {
-                objects = !objects;
-            }
-            ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
-            ui.add_enabled_ui(!objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
-            ui.add_space(if compact { if keys { 0.0 } else { 1.0 } } else { 3.0 });
-            picked
+        let picked = crate::toolbar_groups::group(ui, "snap", "Snap", compact, gap, |ui, compact| {
+            crate::chrome::well(ui, 32.0, |ui| {
+                ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
+                let p = crate::theme::palette();
+                // Narrow: the divisor (1/5, 1/7 …) reads without hover, in the word's place.
+                let word = if vis.narrow_snap { format!("{beats}/{}", scene.divisor) } else { "Snap".to_owned() };
+                if ui
+                    .add(egui::Label::new(egui::RichText::new(word).color(if on { p.secondary } else { p.muted })).sense(egui::Sense::click()))
+                    .on_hover_text("Snap on or off")
+                    .clicked()
+                {
+                    on = !on;
+                }
+                ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 5.0 });
+                let slider_w = if vis.narrow_snap { crate::snap::NARROW_SLIDER_WIDTH } else { crate::snap::SLIDER_WIDTH };
+                // Snap mode Objects snaps only to hit objects: the divisor slider shows, grayed out.
+                let picked = ui.add_enabled_ui(!objects, |ui| crate::snap::slider(ui, beats, scene.divisor, scene.snap, group, slider_w)).inner;
+                ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
+                let title = if objects {
+                    "Snapping to beatmap objects — click to switch to beat grid"
+                } else {
+                    "Snapping to beat grid — click to snap to beatmap objects"
+                };
+                let pill = if objects { "Objects" } else { "Grid" };
+                // Tauri's mode pill: the accent outline and a faint accent fill when on (small radius, one radius rule).
+                let text = egui::RichText::new(pill).size(11.0).family(crate::theme::semi_family()).color(p.text);
+                let fill = if objects { egui::Color32::from_rgba_unmultiplied(56, 189, 248, 41) } else { egui::Color32::TRANSPARENT };
+                let stroke = egui::Stroke::new(1.0, if objects { p.accent } else { p.border });
+                let mode_w = if compact { if keys { 40.0 } else { 46.0 } } else { 59.0 };
+                if ui
+                    .add(egui::Button::new(text).fill(fill).stroke(stroke).corner_radius(crate::theme::RADIUS_SMALL).min_size(egui::vec2(mode_w, 28.0)))
+                    .on_hover_text(title)
+                    .clicked()
+                {
+                    objects = !objects;
+                }
+                // The 1/4 chip needs room: a narrow toolbar shows the divisor in place of the word Snap.
+                if !vis.narrow_snap {
+                    ui.add_space(if compact { if keys { 1.0 } else { 2.0 } } else { 6.0 });
+                    ui.add_enabled_ui(!objects, |ui| crate::snap::chip(ui, beats, scene.divisor));
+                }
+                ui.add_space(if compact { if keys { 0.0 } else { 1.0 } } else { 3.0 });
+                picked
+            })
         });
         let new_mode = if objects {
             SnapMode::Objects
@@ -237,25 +259,36 @@ pub fn show_compact(
         // Grid options and Lane options (Tauri's popovers beside the snap).
         // They stay open while their controls are used, as Tauri's popovers do; a click outside closes them.
         let stay = || egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
-        let (grid, _) = egui::containers::menu::MenuButton::new("▾").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
+        // Room for the Snap group's grip, which the Grid options button would cover.
+        ui.add_space(gap);
+        let (grid, _) = egui::containers::menu::MenuButton::new("  ").config(stay()).ui(ui, |ui| crate::popovers::grid_options(ui, app, scene, group));
+        grid.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Grid options"));
+        crate::chrome::chevron(ui.painter(), grid.rect.center(), true, crate::theme::palette().secondary);
         // Tauri's Lanes popover has no button: Filter lanes… (Ctrl+F) opens it with the filter
         // focused (ipc.js `shortcutAction` "filter"); a click outside closes it.
         let open_id = ui.scope_id().with("lane-options-open");
-        if !keys && app.requested_edit() == Some("filter") {
+        // The press that opened it (the timeline corner's button) is not a click outside.
+        // Keysounds has no sample lanes: the request is dropped there, never kept for later.
+        let asked = app.requested_edit() == Some("filter");
+        if asked {
             app.cancel_timeline_edit();
+        }
+        let opening = asked && !keys;
+        if opening {
             ui.data_mut(|d| d.insert_temp(open_id, true));
             crate::popovers::request_focus_filter();
         }
         if !keys && ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
-            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(grid.rect.left_bottom() + egui::vec2(0.0, 4.0)).show(
-                ui.ctx(),
-                |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
-                },
-            );
-            let outside = ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
+            // Under the timeline corner's Lane options button when that opened it, else under the grid.
+            let corner = crate::timeline::corner::lane_options_anchor_id();
+            let at = ui.data(|d| d.get_temp::<egui::Pos2>(corner)).unwrap_or(grid.rect.left_bottom() + egui::vec2(0.0, 4.0));
+            let area = egui::Area::new(open_id.with("area")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+                crate::theme::popover().show(ui, |ui| lanes_changed = crate::popovers::lane_options(ui, app, scene, lanes, lane_options));
+            });
+            let outside = !opening && ui.input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer();
             if outside || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 ui.data_mut(|d| d.remove::<bool>(open_id));
+                ui.data_mut(|d| d.remove::<egui::Pos2>(corner));
             }
         }
     });
@@ -321,6 +354,7 @@ fn insert_volume_well(ui: &mut egui::Ui, app: &mut Application, current: i32, ma
         more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), "Insert volume presets"));
         let more = more.on_hover_text("Insert volume presets");
         egui::Popup::menu(&more).show(|ui| {
+            crate::theme::menu(ui);
             if ui
                 .add(egui::Button::selectable(match_hit, "Match hit (auto)"))
                 .on_hover_text("Match each existing hit's volume when adding hitsounds (prevents extra WAV mixes)")
