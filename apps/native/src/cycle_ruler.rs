@@ -109,10 +109,10 @@ pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lane
     let (pointer_x, bypass) = ui.input(|i| (i.pointer.interact_pos().map(|pos| pos.x - time_left), i.modifiers.ctrl || i.modifiers.command));
     let (left, right, on) = shown_locators(app, view, pointer_x, bypass);
     let strip = Rect::from_min_max(ruler_band.min, Pos2::new(ruler_band.right(), ruler_band.top() + CYCLE_BAND_H));
-    let x = |ms: f64| time_left + view.x_of(ms);
+    let x = |ms: f64| locator_column(time_left + view.x_of(ms));
     let (xa, xb) = (x(left.min(right)), x(left.max(right)));
-    let vis_a = xa.clamp(strip.left() - 2.0, strip.right() + 2.0);
-    let vis_b = xb.clamp(strip.left() - 2.0, strip.right() + 2.0);
+    let vis_a = xa.clamp(strip.left().floor() - 2.0, strip.right().ceil() + 2.0);
+    let vis_b = (xb + 1.0).clamp(strip.left().floor() - 2.0, strip.right().ceil() + 2.0);
     let span = Rect::from_x_y_ranges(vis_a..=vis_b, strip.y_range());
     let strip_painter = painter.with_clip_rect(strip);
     let colour = if !on {
@@ -132,7 +132,7 @@ pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lane
     }
     // Flags: L points right into the range, R points left, in the locator colour.
     for (ms, dir) in [(left, 1.0), (right, -1.0)] {
-        let fx = x(ms);
+        let fx = x(ms) + 0.5;
         if fx < strip.left() - 8.0 || fx > strip.right() + 8.0 {
             continue;
         }
@@ -141,6 +141,12 @@ pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lane
         strip_painter.add(Shape::convex_polygon(vec![Pos2::new(fx, strip.top()), tip, Pos2::new(fx, strip.top() + 7.0)], p.locator, Stroke::NONE));
     }
     strip_painter.hline(strip.x_range(), strip.bottom() - 0.5, Stroke::new(1.0, Color32::from_black_alpha(90)));
+}
+
+/// The pixel column a locator sits on. The range edges and the flags share it, so while the view
+/// scrolls by fractions of a pixel during playback they move together instead of flickering apart.
+fn locator_column(x: f32) -> f32 {
+    x.floor()
 }
 
 fn pointer_on_background(ctx: &egui::Context, pos: Pos2) -> bool {
