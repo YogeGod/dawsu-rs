@@ -16,11 +16,11 @@ pub const RATE_SNAP_TOLERANCE: f64 = 0.015;
 /// Stationary duration before inferring that `osu!stable` paused (`60 ms`).
 pub const PAUSE_HYSTERESIS_NS: i64 = 60_000_000;
 
-/// Maximum silence duration with no new `tosu` frames while `Playing` before inferring that
-/// `osu!stable` paused (`420 ms`), tightened dynamically to `2 * tick + 60 ms` (`>= 140 ms`) when
-/// `tosu` runs at faster poll rates.
+/// Maximum silence duration with no new telemetry frames while `Playing` before inferring that
+/// `osu!stable` paused (`420 ms`), tightened dynamically to `2 * tick + 60 ms` (`>= 90 ms`) when
+/// receiving fast 120 Hz direct-reader or low-latency `tosu` ticks.
 pub const STALE_PAUSE_NS: i64 = 420_000_000;
-const MIN_STALE_PAUSE_NS: i64 = 140_000_000;
+const MIN_STALE_PAUSE_NS: i64 = 90_000_000;
 
 /// Inbound leader prediction error above which a seek/jump is declared (`60 ms`).
 pub const JUMP_THRESHOLD_MS: f64 = 60.0;
@@ -271,21 +271,27 @@ impl ClockLock {
         match self.transport {
             TransportState::Paused => {
                 let implied_rate = if dt_wall_ms >= 5.0 { dt_song_ms / dt_wall_ms } else { 0.0 };
-                let advancing = prev_live_ms >= 0.0
-                    && dt_song_ms > 0.5
-                    && (0.0..=600.0).contains(&dt_wall_ms)
-                    && dt_song_ms <= 650.0
-                    && (dt_wall_ms < 25.0 || (0.18..=1.35).contains(&implied_rate));
+                let within_rate = if dt_wall_ms < 25.0 { dt_song_ms <= dt_wall_ms * 1.5 + 35.0 } else { (0.18..=1.35).contains(&implied_rate) };
+                let advancing = prev_live_ms >= 0.0 && dt_song_ms > 0.5 && (0.0..=600.0).contains(&dt_wall_ms) && dt_song_ms <= 650.0 && within_rate;
                 if advancing {
                     if self.rate_window.is_empty() {
                         self.rate_window.push_back((prev_ns, prev_live_ms));
                     }
                     self.rate_window.push_back((arrival_ns, live_ms));
                     self.advance_streak = self.advance_streak.saturating_add(1);
+                    let span_ok = self.rate_window.front().zip(self.rate_window.back()).is_some_and(|(&(t0, m0), &(t1, m1))| {
+                        let span_wall_ms = (t1 - t0) as f64 * 1e-6;
+                        if span_wall_ms < 5.0 {
+                            return false;
+                        }
+                        let span_rate = (m1 - m0) / span_wall_ms;
+                        (0.18..=1.5).contains(&span_rate)
+                    });
                     // On slower poll rates (e.g. `tosu` default `POLL_RATE = 150 ms`), a single
                     // clean advancing tick (>= 80 ms wall time within ±6% of a standard osu! rate)
                     // starts playback immediately without false-triggering on paused beat scrolls.
-                    let ready_to_start = self.advance_streak >= 2 || (dt_song_ms >= 25.0 && dt_wall_ms >= 80.0 && is_near_standard_rate(implied_rate));
+                    let ready_to_start = (self.advance_streak >= 2 && span_ok)
+                        || (dt_song_ms >= 25.0 && dt_wall_ms >= 80.0 && is_near_standard_rate(implied_rate));
                     if ready_to_start {
                         let initial_rate = self.estimate_startup_rate();
                         self.rate = initial_rate;
@@ -325,7 +331,7 @@ impl ClockLock {
                 } else {
                     self.stationary_since_ns = None;
                     let dt_ns = arrival_ns.saturating_sub(prev_ns);
-                    if (10_000_000..=250_000_000).contains(&dt_ns) {
+                    if (4_000_000..=250_000_000).contains(&dt_ns) {
                         self.observed_tick_ns = Some(match self.observed_tick_ns {
                             Some(prev_ewma) => (prev_ewma * 3 + dt_ns) / 4,
                             None => dt_ns,
@@ -335,7 +341,13 @@ impl ClockLock {
                     let err_ms = live_ms - predicted_ms;
                     let backward_jump = live_ms < prev_live_ms - 5.0;
 
-                    if !self.pll_initialized || (arrival_s - self.anchor_wall_s) > 0.80 || err_ms.abs() > JUMP_THRESHOLD_MS || backward_jump {
+                    if !self.pll_initialized {
+                        // Re-anchoring right after an outbound suppression window (e.g. Cycle wrap):
+                        // initialize the PLL quietly so `evaluate_drift` trims smoothly without a click.
+                        self.init_pll(arrival_s, live_ms, self.rate);
+                        self.rate_window.clear();
+                        self.rate_window.push_back((arrival_ns, live_ms));
+                    } else if (arrival_s - self.anchor_wall_s) > 0.80 || err_ms.abs() > JUMP_THRESHOLD_MS || backward_jump {
                         self.init_pll(arrival_s, live_ms, self.rate);
                         self.rate_window.clear();
                         self.rate_window.push_back((arrival_ns, live_ms));
@@ -477,11 +489,21 @@ impl ClockLock {
     }
 
     fn estimate_startup_rate(&self) -> f64 {
-        let (Some(&(t0, m0)), Some(&(t1, m1))) = (self.rate_window.front(), self.rate_window.back()) else {
+        let Some(&(t1, m1)) = self.rate_window.back() else {
+            return 1.0;
+        };
+        // When >= 3 samples exist, `rate_window[0]` was the last paused timestamp before the user
+        // pressed Play at an unknown moment between `t0` and `t1`. Prefer `rate_window[1]..back`
+        // when its span is >= 4 ms so pre-play latency never skews startup rate to 0.5x.
+        let &(t0, m0) = if self.rate_window.len() >= 3 && t1.saturating_sub(self.rate_window[1].0) >= 4_000_000 {
+            &self.rate_window[1]
+        } else if let Some(first) = self.rate_window.front() {
+            first
+        } else {
             return 1.0;
         };
         let dt_ms = (t1 - t0) as f64 * 1e-6;
-        if dt_ms < 5.0 {
+        if dt_ms < 4.0 {
             return 1.0;
         }
         let raw = (m1 - m0) / dt_ms;
@@ -657,5 +679,29 @@ mod tests {
             let drift = lock.evaluate_drift(ns, live, 0.0, true);
             assert_eq!(drift, SyncAction::SetRateRatio(1.0));
         }
+    }
+
+    #[test]
+    fn fast_120hz_direct_ticks_track_smoothly_and_do_not_false_play_on_rapid_scroll() {
+        let mut lock = ClockLock::new();
+        // Rapid paused wheel scroll (+125 ms jumps 12 ms apart) MUST NOT false-trigger Playing.
+        lock.ingest_sample(0, 1_000.0);
+        let s1 = lock.ingest_sample(12_000_000, 1_125.0);
+        let s2 = lock.ingest_sample(24_000_000, 1_250.0);
+        assert_eq!(s1.transport, TransportState::Paused);
+        assert_eq!(s2.transport, TransportState::Paused);
+
+        // Steady 120 Hz (~8 ms) BASS-like ticks lock cleanly and learn ~8 ms tick cadence.
+        lock.reset();
+        for k in 0..20i64 {
+            lock.ingest_sample(k * 8_000_000, 5_000.0 + (k as f64) * 8.0);
+        }
+        assert_eq!(lock.transport(), TransportState::Playing);
+        let tick = lock.observed_tick_ms().expect("8 ms ticks must update observed_tick_ms");
+        assert!((tick - 8.0).abs() < 1.0, "expected ~8 ms tick, got {tick}");
+        // Dynamic stale-pause triggers right past 90 ms (not 420 ms!).
+        let last_ns = 19 * 8_000_000;
+        assert_eq!(lock.check_stale_pause(last_ns + 50_000_000), None);
+        assert!(lock.check_stale_pause(last_ns + 95_000_000).is_some());
     }
 }

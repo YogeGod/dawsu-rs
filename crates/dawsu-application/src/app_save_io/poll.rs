@@ -482,6 +482,10 @@ impl Application {
                                 self.drop_autosave();
                             }
                             if let Some(d) = self.document.as_mut().filter(|d| d.path == path) {
+                                let saved_div = report.file.value("Editor", "BeatDivisor").as_deref().and_then(crate::live_sync_ops::parse_osu_beat_divisor);
+                                if self.live_sync.pending_beat_divisor.is_some() && self.live_sync.pending_beat_divisor == saved_div {
+                                    self.live_sync.pending_beat_divisor = None;
+                                }
                                 d.file = report.file;
                                 d.last_synced_sha256 = dawsu_foundation::digest::sha256_hex(d.file.original_bytes());
                                 self.osu_watch.reset_for(&d.path);

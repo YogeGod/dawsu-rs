@@ -3,7 +3,7 @@
 //! Strictly non-blocking (`<16 ms` UI thread), reads coarse state via `Application::live_sync_view()`
 //! and live drift via `Application::live_sync_drift_ms()`, and uses `crate::theme::RADIUS_*` only.
 
-use dawsu_application::{Application, LiveSyncStatus, LiveSyncView, SyncAudioRouting, SyncDirection};
+use dawsu_application::{Application, LiveSyncStatus, LiveSyncView, SyncAudioRouting, SyncDirection, TelemetrySource};
 use eframe::egui::{self, Color32, CornerRadius, RichText, Sense, Stroke, vec2};
 
 /// Compact top-bar Live Sync pill + popover.
@@ -72,7 +72,13 @@ pub fn top_bar_pill(ui: &mut egui::Ui, app: &mut Application, icon_only: bool) -
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Live Sync"));
     let tip = match &view.status {
         LiveSyncStatus::Off => "osu!stable Live Sync (Off) — click to configure".to_owned(),
+        LiveSyncStatus::WaitingForTosu if view.direct_reader_available => {
+            "Live Sync: waiting for osu!stable — open a beatmap in osu!stable's editor".to_owned()
+        }
         LiveSyncStatus::WaitingForTosu => format!("Live Sync: waiting for tosu on 127.0.0.1:{}", view.port),
+        LiveSyncStatus::NotInEditor if view.active_source == TelemetrySource::Direct => {
+            "Live Sync: connected directly to osu!stable — open a beatmap in the editor".to_owned()
+        }
         LiveSyncStatus::NotInEditor => "Live Sync: connected to tosu — open a beatmap in osu!stable editor".to_owned(),
         LiveSyncStatus::LazerUnsupported => "Live Sync: osu!lazer is not supported (osu!stable only)".to_owned(),
         LiveSyncStatus::MapMismatch { .. } => "Live Sync: osu!stable has a different difficulty open".to_owned(),
@@ -243,21 +249,35 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
             ui.label(RichText::new("Off — enable to follow osu!stable editor transport and merge .osu saves.").small().color(p.muted));
         }
         LiveSyncStatus::WaitingForTosu => {
-            ui.label(RichText::new("Waiting for tosu…").small().strong().color(p.secondary));
-            let msg = if view.tosu_not_found {
-                format!("Could not find tosu.exe automatically. Locate it below or start tosu on 127.0.0.1:{}.", view.port)
+            if view.direct_reader_available {
+                ui.label(RichText::new("Waiting for osu!stable…").small().strong().color(p.secondary));
+                ui.label(
+                    RichText::new("Reading osu!stable directly at 120 Hz (no tosu required). Open your beatmap in osu!stable's editor.")
+                        .small()
+                        .color(p.muted),
+                );
             } else {
-                format!("Launching or waiting for tosu on 127.0.0.1:{}…", view.port)
-            };
-            ui.label(RichText::new(msg).small().color(p.muted));
-            if ui.small_button("Locate tosu.exe…").clicked()
-                && let Some(path) = rfd::FileDialog::new().set_title("Locate tosu.exe").add_filter("tosu executable", &["exe"]).pick_file()
-            {
-                app.set_live_sync_tosu_path(path);
+                ui.label(RichText::new("Waiting for tosu fallback…").small().strong().color(p.secondary));
+                let msg = if view.tosu_not_found {
+                    format!("Could not find tosu.exe automatically. Locate it below or start tosu on 127.0.0.1:{}.", view.port)
+                } else {
+                    format!("Launching or waiting for tosu on 127.0.0.1:{}…", view.port)
+                };
+                ui.label(RichText::new(msg).small().color(p.muted));
+                if ui.small_button("Locate tosu.exe…").clicked()
+                    && let Some(path) = rfd::FileDialog::new().set_title("Locate tosu.exe").add_filter("tosu executable", &["exe"]).pick_file()
+                {
+                    app.set_live_sync_tosu_path(path);
+                }
             }
         }
         LiveSyncStatus::NotInEditor => {
-            ui.label(RichText::new("Connected to tosu — open your beatmap in osu!stable's editor.").small().color(p.warning));
+            let msg = if view.active_source == TelemetrySource::Direct {
+                "Connected directly to osu!stable — open your beatmap in the editor."
+            } else {
+                "Connected to tosu — open your beatmap in osu!stable's editor."
+            };
+            ui.label(RichText::new(msg).small().color(p.warning));
         }
         LiveSyncStatus::LazerUnsupported => {
             ui.label(RichText::new("osu!lazer detected — Live Sync supports osu!stable only.").small().color(p.error));
@@ -273,13 +293,18 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
         LiveSyncStatus::Synced => {
             let drift = app.live_sync_drift_ms();
             let drift_text = if drift.abs() < 0.05 { "0.0 ms".to_owned() } else { format!("{drift:+.1} ms") };
+            let source_label = match view.active_source {
+                TelemetrySource::Direct => "Synced · Direct 120 Hz",
+                TelemetrySource::Tosu => "Synced · tosu fallback",
+            };
             ui.horizontal(|ui| {
-                ui.label(RichText::new("Synced · osu!stable").small().strong().color(p.play));
+                ui.label(RichText::new(source_label).small().strong().color(p.play));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(format!("Drift {drift_text}")).small().monospace().color(p.secondary));
                 });
             });
-            if let Some(tick_ms) = app.live_sync_tick_ms()
+            if view.active_source == TelemetrySource::Tosu
+                && let Some(tick_ms) = app.live_sync_tick_ms()
                 && tick_ms > 80.0
             {
                 ui.label(

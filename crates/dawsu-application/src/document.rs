@@ -291,6 +291,7 @@ pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_r
             project: None,
             review: false,
             clean_redundant_greenlines,
+            beat_divisor_override: None,
         },
         &|| false,
         &mut Vec::new(),
@@ -404,6 +405,7 @@ pub(crate) struct PrepareSaveInput<'a> {
     pub(crate) project: Option<&'a project::Project>,
     pub(crate) review: bool,
     pub(crate) clean_redundant_greenlines: bool,
+    pub(crate) beat_divisor_override: Option<u32>,
 }
 
 fn gain_recovery_without_project(hits: &Hitsounds, pending: &pending::Pending) -> String {
@@ -420,7 +422,7 @@ pub(crate) fn prepare_save(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PreparedSave, String> {
-    let PrepareSaveInput { file, hits, written, expected, path, backups, hs, owned, defaults, pending, project, review, clean_redundant_greenlines } = input;
+    let PrepareSaveInput { file, hits, written, expected, path, backups, hs, owned, defaults, pending, project, review, clean_redundant_greenlines, beat_divisor_override } = input;
     let root = path.parent().ok_or("Missing mapset folder")?;
     let inputs = if review {
         let defaults_list = crate::pending::sample_folder(defaults);
@@ -583,6 +585,9 @@ pub(crate) fn prepare_save(
         let replaces = project.settings.sound_sets.as_ref().is_some_and(|old| !old.is_empty());
         (!record.is_empty() || replaces).then_some(record)
     });
+    if let Some(div) = beat_divisor_override {
+        let _ = out.set_value("Editor", "BeatDivisor", &div.to_string());
+    }
     let bytes = out.to_bytes();
     let verify_expected = build_verify_expected(&file, &effective, hs, &circles, &removed_circles, final_mix_target.as_ref(), &editor)?;
     dawsu_hitsounding::verify_compiled_osu(&bytes, &verify_expected, &editor).map_err(|mismatch| mismatch.to_string())?;

@@ -88,7 +88,17 @@ impl LiveSyncConfig {
     }
 }
 
-/// Which osu! client `tosu` reports. Only `Stable` is supported by Live Sync.
+/// Active telemetry transport feeding Live Sync.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TelemetrySource {
+    /// Built-in 120 Hz read-only `osu!stable` reader (zero external `tosu.exe` required).
+    Direct,
+    /// Loopback `tosu` WebSocket (`127.0.0.1:24050`) fallback.
+    #[default]
+    Tosu,
+}
+
+/// Which osu! client `tosu` or direct reader reports. Only `Stable` is supported by Live Sync.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TosuClientKind {
     Stable,
@@ -116,6 +126,8 @@ pub struct TosuSnapshot {
     pub resolved_path: Option<PathBuf>,
     /// Pre-resolved `osu!.exe` path derived from `folders.game` on the background worker thread.
     pub resolved_osu_exe: Option<PathBuf>,
+    /// Optional live Beat Snap Divisor reported by a direct reader (Stage 2B hook).
+    pub live_beat_divisor: Option<u32>,
 }
 
 impl TosuSnapshot {
@@ -224,6 +236,7 @@ pub fn parse_v2_json(text: &str) -> Result<TosuSnapshot, ProtocolError> {
         version,
         resolved_path: None,
         resolved_osu_exe: None,
+        live_beat_divisor: None,
     })
 }
 

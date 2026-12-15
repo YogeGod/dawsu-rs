@@ -9,18 +9,19 @@ use std::path::Path;
 #[cfg_attr(not(windows), allow(dead_code))]
 const VK_SPACE: u16 = 0x20;
 
-/// Launches `osu://edit/MM:SS:mmm` to seek an open `osu!stable` editor on Windows.
+/// Launches `osu://edit/MM:SS:mmm` (or `osu://edit/MM:SS:mmm%20(c1,c2,...)` when `combos` is
+/// non-empty) to seek and optionally highlight objects in an open `osu!stable` editor on Windows.
 ///
-/// Prefers invoking `osu!.exe` directly (resolved from `tosu`'s `folders.game`, verified as
+/// Prefers invoking `osu!.exe` directly (resolved from `DirectOsuReader` or `tosu`, verified as
 /// `osu!.exe` and non-lazer) so outbound seeks work even when Windows registers `osustable.Uri.osu`
 /// instead of `HKCR\osu\shell\open\command` or when `osu!lazer` owns `osu://`. Falls back to
 /// checking `HKCR\osustable.Uri.osu\shell\open\command` and `HKCR\osu\shell\open\command`.
-pub(crate) fn send_osu_edit_seek(ms: f64, osu_exe: Option<&Path>) -> Result<(), String> {
-    send_osu_edit_seek_inner(ms, osu_exe, true)
+pub(crate) fn send_osu_edit_seek(ms: f64, combos: &[u32], osu_exe: Option<&Path>) -> Result<(), String> {
+    send_osu_edit_seek_inner(ms, combos, osu_exe, true)
 }
 
-fn send_osu_edit_seek_inner(ms: f64, osu_exe: Option<&Path>, restore_focus: bool) -> Result<(), String> {
-    let uri = dawsu_live_sync::format_osu_edit_uri(ms);
+fn send_osu_edit_seek_inner(ms: f64, combos: &[u32], osu_exe: Option<&Path>, restore_focus: bool) -> Result<(), String> {
+    let uri = dawsu_live_sync::format_osu_edit_selection_uri(ms, combos);
     #[cfg(windows)]
     {
         if let Some(exe) = osu_exe
@@ -57,7 +58,7 @@ pub(crate) fn send_osu_play_pause_at(expected_map_title: &str, seek_ms: Option<f
     #[cfg(windows)]
     {
         if let Some(ms) = seek_ms {
-            let _ = send_osu_edit_seek_inner(ms, osu_exe, false);
+            let _ = send_osu_edit_seek_inner(ms, &[], osu_exe, false);
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
         play_pause_stable_with(&mut super::Win32Windows, expected_map_title)
@@ -83,8 +84,9 @@ fn is_verified_osu_stable_exe(path: &Path) -> bool {
 fn spawn_osu_edit_uri(exe: &Path, uri: &str, restore_focus: bool) -> Result<(), String> {
     let mut win = super::Win32Windows;
     let prev_fg = if restore_focus { win.foreground() } else { 0 };
+    let prev_is_osu = prev_fg != 0 && win.title(prev_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some());
     std::process::Command::new(exe).arg(uri).spawn().map_err(|err| format!("Sending seek to osu!stable failed ({err})."))?;
-    if restore_focus && prev_fg != 0 {
+    if restore_focus && prev_fg != 0 && !prev_is_osu {
         for _ in 0..12 {
             std::thread::sleep(std::time::Duration::from_millis(10));
             let cur_fg = win.foreground();

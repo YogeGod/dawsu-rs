@@ -12,6 +12,7 @@ pub struct FollowState {
     pub centre: bool,
     last_seek_revision: u64,
     pending_centre_snap: bool,
+    last_live_sync_center_bits: Option<u64>,
 }
 
 impl FollowState {
@@ -23,6 +24,28 @@ impl FollowState {
     pub fn reset_for_map(&mut self, seek_revision: u64) {
         self.last_seek_revision = seek_revision;
         self.pending_centre_snap = false;
+        self.last_live_sync_center_bits = None;
+    }
+
+    /// Centers the timeline on `playhead_ms` while Live Sync actively locks transport with
+    /// `osu!stable`, without touching saved `mode`/`centre` preferences or fighting ruler/cycle drags.
+    pub fn sync_center_for_live_sync(&mut self, active: bool, interacting: bool, seek_revision: u64, playhead_ms: f64, width_ms: f64, zoomed: bool) -> Option<f64> {
+        if !active {
+            self.last_live_sync_center_bits = None;
+            return None;
+        }
+        // Keep seek revision current so turning Live Sync off never triggers a stale explicit jump.
+        self.last_seek_revision = seek_revision;
+        if interacting || width_ms <= 0.0 || !playhead_ms.is_finite() {
+            return None;
+        }
+        let prev = self.last_live_sync_center_bits.map(f64::from_bits);
+        let moved = prev.is_none_or(|p| (playhead_ms - p).abs() > 1e-4);
+        if moved || zoomed {
+            self.last_live_sync_center_bits = Some(playhead_ms.to_bits());
+            return Some(playhead_ms - width_ms * 0.5);
+        }
+        None
     }
 
     /// Reconciles `FollowMode` with preferences & playback state, then returns any new

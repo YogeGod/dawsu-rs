@@ -7,6 +7,10 @@
 /// Maximum timestamp accepted by [`format_osu_edit_uri`] (24 hours in milliseconds).
 pub const MAX_OSU_EDIT_MS: u64 = 86_400_000;
 
+/// Maximum combo numbers attached to a single `osu://edit/MM:SS:mmm%20(c1,c2,...)` URI.
+/// Larger selections fall back to a plain timestamp seek to keep command-line length bounded.
+pub const MAX_OSU_EDIT_SELECTION_COMBOS: usize = 64;
+
 /// Default inbound echo-suppression window after an outbound seek command (250 ms).
 pub const OUTBOUND_ECHO_SUPPRESS_NS: i64 = 250_000_000;
 
@@ -31,6 +35,34 @@ pub fn format_osu_edit_uri(ms: f64) -> String {
     let seconds = (clamped_ms / 1_000) % 60;
     let millis = clamped_ms % 1_000;
     format!("osu://edit/{minutes:02}:{seconds:02}:{millis:03}")
+}
+
+/// Formats an `osu://edit/MM:SS:mmm%20(c1,c2,...)` selection URI when `combos` is non-empty,
+/// within [`MAX_OSU_EDIT_SELECTION_COMBOS`], and contains only positive (`>= 1`) combo numbers.
+///
+/// Preserves the caller's exact combo order (object time order, e.g. `(4,1)` across a New Combo)
+/// and percent-encodes the space as `%20` so unquoted Windows registry `%1` handlers never split
+/// the argument. Falls back to [`format_osu_edit_uri`] whenever `combos` is empty, oversized, or
+/// contains `0`.
+pub fn format_osu_edit_selection_uri(ms: f64, combos: &[u32]) -> String {
+    use std::fmt::Write as _;
+
+    let base = format_osu_edit_uri(ms);
+    if combos.is_empty() || combos.len() > MAX_OSU_EDIT_SELECTION_COMBOS || combos.contains(&0) {
+        return base;
+    }
+
+    let mut out = String::with_capacity(base.len() + 5 + combos.len() * 4);
+    out.push_str(&base);
+    out.push_str("%20(");
+    for (idx, combo) in combos.iter().enumerate() {
+        if idx > 0 {
+            out.push(',');
+        }
+        let _ = write!(&mut out, "{combo}");
+    }
+    out.push(')');
+    out
 }
 
 /// Checks whether a Windows `HKCR\osu\shell\open\command` registry value points directly to
@@ -89,6 +121,16 @@ mod tests {
         assert_eq!(format_osu_edit_uri(62_345.6), "osu://edit/01:02:346");
         assert_eq!(format_osu_edit_uri(86_400_000.0), "osu://edit/1440:00:000");
         assert_eq!(format_osu_edit_uri(999_999_999.0), "osu://edit/1440:00:000");
+    }
+
+    #[test]
+    fn format_osu_edit_selection_uri_preserves_time_order_and_percent_encodes_space() {
+        assert_eq!(format_osu_edit_selection_uri(79_982.0, &[1]), "osu://edit/01:19:982%20(1)");
+        assert_eq!(format_osu_edit_selection_uri(79_982.0, &[4, 1, 2]), "osu://edit/01:19:982%20(4,1,2)");
+        assert_eq!(format_osu_edit_selection_uri(79_982.0, &[]), "osu://edit/01:19:982");
+        assert_eq!(format_osu_edit_selection_uri(79_982.0, &[1, 0, 2]), "osu://edit/01:19:982");
+        let too_many: Vec<u32> = (1..=(MAX_OSU_EDIT_SELECTION_COMBOS as u32 + 1)).collect();
+        assert_eq!(format_osu_edit_selection_uri(79_982.0, &too_many), "osu://edit/01:19:982");
     }
 
     #[test]

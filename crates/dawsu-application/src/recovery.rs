@@ -158,6 +158,9 @@ struct LastSave {
     // Tick sounds changed since `original` was opened, which that Save wrote. Earlier copies have none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ticks: Vec<TickChange>,
+    // `[Editor] BeatDivisor` updated during Live Sync save when different from `original`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    beat_divisor: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -331,6 +334,7 @@ impl Checkpoint {
             mixed,
             cleaned_greenlines,
             ticks: tick_changes(document),
+            beat_divisor: crate::live_sync_ops::changed_osu_file_beat_divisor(&document.compile_base, &document.file),
         }));
         checkpoint
     }
@@ -619,6 +623,9 @@ impl RecoveryCopy {
             if last_save.cleaned_greenlines {
                 file = dawsu_hitsounding::cleanup::clean_up_green_lines(&file).file;
             }
+            if let Some(div) = last_save.beat_divisor {
+                let _ = file.set_value("Editor", "BeatDivisor", &div.to_string());
+            }
             if file.to_bytes() != document.file.original_bytes() {
                 reproduce_err()?;
             }
@@ -884,6 +891,7 @@ mod tests {
                         .collect(),
                     cleaned_greenlines: save.cleaned_greenlines,
                     ticks: save.ticks.clone(),
+                    beat_divisor: save.beat_divisor,
                 }),
                 working: Working {
                     hits: WorkingHits::capture(document.composer.hitsounds()),

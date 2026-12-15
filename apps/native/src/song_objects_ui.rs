@@ -237,6 +237,10 @@ pub fn handle_song_object_keys(app: &mut Application, view: &mut View, timeline_
                 if let Some(ms) = app.step_song_object_selection(-1, false) {
                     view.selected_song_points.clear();
                     reveal_ms(view, ms, timeline_width_px);
+                    if app.live_sync_osu_scroll_active() {
+                        app.seek_timeline(ms);
+                        app.queue_outbound_selection();
+                    }
                 }
                 true
             }
@@ -244,6 +248,10 @@ pub fn handle_song_object_keys(app: &mut Application, view: &mut View, timeline_
                 if let Some(ms) = app.step_song_object_selection(1, false) {
                     view.selected_song_points.clear();
                     reveal_ms(view, ms, timeline_width_px);
+                    if app.live_sync_osu_scroll_active() {
+                        app.seek_timeline(ms);
+                        app.queue_outbound_selection();
+                    }
                 }
                 true
             }
@@ -252,6 +260,10 @@ pub fn handle_song_object_keys(app: &mut Application, view: &mut View, timeline_
                 if let Some(ms) = app.step_song_object_selection(-1, true) {
                     view.selected_song_points.retain(|&(o, _)| app.selected_song_objects().contains(&o) && prev.contains(&o));
                     reveal_ms(view, ms, timeline_width_px);
+                    if app.live_sync_osu_scroll_active() {
+                        app.seek_timeline(ms);
+                        app.queue_outbound_selection();
+                    }
                 }
                 true
             }
@@ -260,6 +272,10 @@ pub fn handle_song_object_keys(app: &mut Application, view: &mut View, timeline_
                 if let Some(ms) = app.step_song_object_selection(1, true) {
                     view.selected_song_points.retain(|&(o, _)| app.selected_song_objects().contains(&o) && prev.contains(&o));
                     reveal_ms(view, ms, timeline_width_px);
+                    if app.live_sync_osu_scroll_active() {
+                        app.seek_timeline(ms);
+                        app.queue_outbound_selection();
+                    }
                 }
                 true
             }

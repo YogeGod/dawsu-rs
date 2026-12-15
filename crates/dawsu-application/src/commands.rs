@@ -674,6 +674,11 @@ pub fn catalogue() -> CommandCatalog<Application> {
                 app.cycle = true;
                 app.cycle_changed();
                 app.play_from(app.locator_left);
+                if app.live_sync_is_playing() || !app.preferences().live_sync_control_osu_play {
+                    app.notify_outbound_seek(app.locator_left);
+                } else {
+                    app.notify_outbound_play_toggle(app.is_playing());
+                }
             }
             Ok(())
         },

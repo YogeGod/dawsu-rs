@@ -413,8 +413,14 @@ impl Application {
     }
     pub fn set_snap(&mut self, enabled: bool, division: u32) {
         if let Some(d) = self.document.as_mut() {
+            let prev = d.composer.spacing;
+            let next = SnapSpacing::fraction(division.max(1)).unwrap();
+            let mode = d.composer.snap_mode;
             d.composer.snap_enabled = enabled;
-            d.composer.spacing = SnapSpacing::fraction(division.max(1)).unwrap();
+            d.composer.spacing = next;
+            if enabled && next != prev && mode != dawsu_editor::tempo::SnapMode::Objects {
+                self.on_live_sync_snap_changed(1, division.max(1));
+            }
             self.bump_view_revision();
         }
     }
@@ -427,13 +433,19 @@ impl Application {
     }
     pub fn set_snap_options(&mut self, enabled: bool, beats: u32, divisions: u32, mode: dawsu_editor::tempo::SnapMode) {
         if let Some(d) = self.document.as_mut() {
+            let prev = d.composer.spacing;
+            let mut spacing_changed = false;
             match SnapSpacing::new(beats, divisions) {
                 Ok(spacing) => {
                     d.composer.snap_enabled = enabled;
                     d.composer.spacing = spacing;
                     d.composer.snap_mode = mode;
+                    spacing_changed = spacing != prev;
                 }
                 Err(error) => self.error = Some(refusals::snap(beats, divisions, error)),
+            }
+            if enabled && spacing_changed && mode != dawsu_editor::tempo::SnapMode::Objects {
+                self.on_live_sync_snap_changed(beats, divisions);
             }
             self.bump_view_revision();
         }

@@ -90,8 +90,9 @@ impl Application {
         if parsed.generation != self.document_generation || !self.document.as_ref().is_some_and(|d| d.path == parsed.path) {
             return;
         }
-        let (plan, path) = {
+        let (plan, path, changed_beat_divisor) = {
             let doc = self.document.as_mut().expect("verified open document");
+            let changed_beat_divisor = crate::live_sync_ops::changed_osu_file_beat_divisor(&doc.file, &parsed.file);
             let plan = compute_three_way_merge(&doc.sync_base, doc.composer.hitsounds(), &parsed.hits);
             let was_clean = !doc.composer.history.is_dirty();
 
@@ -142,7 +143,7 @@ impl Application {
             doc.owned_hs_circles.clear();
             doc.left_out.clear();
 
-            (plan, doc.path.clone())
+            (plan, doc.path.clone(), changed_beat_divisor)
         };
 
         self.document_generation += 1;
@@ -151,6 +152,11 @@ impl Application {
         self.external_osu_changed = false;
         self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
         self.live_sync.auto_push_due = None;
+        self.live_sync.pending_beat_divisor = None;
+        self.live_sync.beat_divisor_push_due = None;
+        if let Some(div) = changed_beat_divisor {
+            self.apply_live_beat_divisor(div);
+        }
         self.live_sync.pending_conflicts = plan.conflicts;
         self.live_sync.last_orphaned_count = plan.orphaned_count;
         self.live_sync.bump_coarse_revision();
@@ -179,6 +185,7 @@ impl Application {
         let Some(doc) = self.document.as_ref() else {
             self.live_sync.last_observed_edit_version = None;
             self.live_sync.auto_push_due = None;
+            self.live_sync.beat_divisor_push_due = None;
             return;
         };
         let version = doc.composer.history.version();
@@ -194,7 +201,13 @@ impl Application {
             }
         }
 
-        if !can_auto_push || !dirty || is_practice {
+        if !can_auto_push || is_practice {
+            self.live_sync.auto_push_due = None;
+            self.live_sync.beat_divisor_push_due = None;
+            return;
+        }
+        let has_pending_divisor = self.live_sync.beat_divisor_push_due.is_some() && self.live_sync.pending_beat_divisor.is_some();
+        if !dirty && !has_pending_divisor {
             self.live_sync.auto_push_due = None;
             return;
         }
@@ -207,16 +220,20 @@ impl Application {
         {
             return;
         }
-        let Some((due_version, since)) = self.live_sync.auto_push_due else {
-            return;
-        };
-        if due_version != version || self.live_sync.auto_push_last_failed_version == Some(version) {
-            return;
-        }
-        if since.elapsed() < AUTO_PUSH_DEBOUNCE {
+        let hits_due = dirty
+            && self
+                .live_sync
+                .auto_push_due
+                .is_some_and(|(due_version, since)| due_version == version && self.live_sync.auto_push_last_failed_version != Some(version) && since.elapsed() >= AUTO_PUSH_DEBOUNCE);
+        let divisor_due = self
+            .live_sync
+            .beat_divisor_push_due
+            .is_some_and(|(div, since)| self.live_sync.pending_beat_divisor == Some(div) && since.elapsed() >= AUTO_PUSH_DEBOUNCE);
+        if !hits_due && !divisor_due {
             return;
         }
         self.live_sync.auto_push_due = None;
+        self.live_sync.beat_divisor_push_due = None;
         self.save();
     }
 
@@ -227,6 +244,7 @@ impl Application {
         if !ok {
             self.live_sync.auto_push_last_failed_version = Some(version);
             self.live_sync.auto_push_due = None;
+            self.live_sync.beat_divisor_push_due = None;
             return;
         }
         self.live_sync.auto_push_last_failed_version = None;
@@ -234,6 +252,7 @@ impl Application {
             self.live_sync.last_observed_edit_version = Some(doc.composer.history.version());
         }
         self.live_sync.auto_push_due = None;
+        self.live_sync.beat_divisor_push_due = None;
 
         if !self.preferences.live_sync_enabled
             || self.live_sync.status != LiveSyncStatus::Synced
@@ -265,9 +284,7 @@ impl Application {
     }
 
     pub(crate) fn is_isolated_live_sync_root(&self) -> bool {
-        let key = dawsu_media_pool::normalize_root_key(&self.data_root);
-        cfg!(test)
-            || (key != dawsu_media_pool::normalize_root_key(&crate::data_folder()) && key != dawsu_media_pool::normalize_root_key(&crate::base_data_folder()))
+        is_isolated_data_root(&self.data_root)
     }
 
     pub(crate) fn poll_live_sync_outbound(&mut self) {
@@ -314,6 +331,12 @@ impl Application {
         self.live_sync.last_auto_switch_path = Some(target.clone());
         self.request_open(target);
     }
+}
+
+pub(crate) fn is_isolated_data_root(data_root: &Path) -> bool {
+    let key = dawsu_media_pool::normalize_root_key(data_root);
+    cfg!(test)
+        || (key != dawsu_media_pool::normalize_root_key(&crate::data_folder()) && key != dawsu_media_pool::normalize_root_key(&crate::base_data_folder()))
 }
 
 pub(crate) fn compute_status(

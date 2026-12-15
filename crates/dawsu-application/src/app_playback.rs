@@ -509,7 +509,7 @@ impl Application {
     }
     pub fn cycle_changed(&mut self) {
         if let Some(a) = &self.audio {
-            a.cycle(self.cycle.then_some((self.locator_left, self.locator_right)));
+            a.cycle(self.effective_audio_cycle());
             a.offset(self.song_offset);
         }
         self.bump_view_revision();

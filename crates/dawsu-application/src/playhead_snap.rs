@@ -74,7 +74,7 @@ impl Application {
 
     pub(crate) fn grid_seek_steps(&mut self, direction: i32, count: u8) {
         let time = SongTime::from_ms(self.position_ms());
-        let playing = self.is_playing();
+        let playing = self.is_playing() || self.live_sync_is_playing();
         if let Some(d) = self.document.as_ref() {
             let composer = &d.composer;
             let target_ms = if playing {

@@ -159,6 +159,7 @@ fn prepare(
             project,
             review: false,
             clean_redundant_greenlines: false,
+            beat_divisor_override: None,
         },
         &|| false,
         diagnostics,

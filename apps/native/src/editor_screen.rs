@@ -153,21 +153,39 @@ impl Native {
             let prev_follow = self.follow.mode;
             let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());
             let osu_preset = self.app.preferences().key_preset == "osu!";
-            if let Some(scroll) = self.follow.sync_and_scroll(
-                self.app.preferences().follow,
-                self.app.is_playing(),
-                self.app.playhead_seek_revision(),
-                self.view.start_ms,
-                f64::from(width_px) * self.view.ms_per_px,
-                playhead,
-                osu_preset,
-            ) {
-                // Clamp as `timeline::show` does, so its clamp never reads as a user pan that suspends Follow.
-                self.view.start_ms = scroll;
-                self.view.clamp_start(self.song.duration_ms, width_px);
+            let live_sync_scroll = self.app.live_sync_osu_scroll_active();
+            let live_sync_interacting = self.view.ruler_scrubbing || self.view.cycle_drag.is_some();
+            let seek_rev = self.app.playhead_seek_revision();
+            if live_sync_scroll {
+                if let Some(scroll) = self.follow.sync_center_for_live_sync(
+                    true,
+                    live_sync_interacting,
+                    seek_rev,
+                    playhead,
+                    f64::from(width_px) * self.view.ms_per_px,
+                    false,
+                ) {
+                    self.view.start_ms = scroll;
+                    self.view.clamp_start(self.song.duration_ms, width_px);
+                }
+            } else {
+                let _ = self.follow.sync_center_for_live_sync(false, false, seek_rev, playhead, 0.0, false);
+                if let Some(scroll) = self.follow.sync_and_scroll(
+                    self.app.preferences().follow,
+                    self.app.is_playing(),
+                    seek_rev,
+                    self.view.start_ms,
+                    f64::from(width_px) * self.view.ms_per_px,
+                    playhead,
+                    osu_preset,
+                ) {
+                    // Clamp as `timeline::show` does, so its clamp never reads as a user pan that suspends Follow.
+                    self.view.start_ms = scroll;
+                    self.view.clamp_start(self.song.duration_ms, width_px);
+                }
             }
-            let center_active = self.follow.mode == dawsu_editor::FollowMode::Active(dawsu_editor::FollowStyle::StationaryCursor);
-            let osu_center_lock = center_active && osu_preset;
+            let center_active = live_sync_scroll || self.follow.mode == dawsu_editor::FollowMode::Active(dawsu_editor::FollowStyle::StationaryCursor);
+            let osu_center_lock = live_sync_scroll || (center_active && osu_preset);
             self.view.center_on_playhead = center_active;
             // A row opened from the Overview, or a `Ctrl+G` jump from the transport clock: centre the playhead.
             let jumped_ms = self.transport.take_jumped_ms();
@@ -200,6 +218,9 @@ impl Native {
             if zoomed && center_active {
                 self.view.start_ms = playhead - f64::from(width_px) * self.view.ms_per_px * 0.5;
                 self.view.clamp_start(self.song.duration_ms, width_px);
+                if live_sync_scroll {
+                    let _ = self.follow.sync_center_for_live_sync(true, false, seek_rev, playhead, f64::from(width_px) * self.view.ms_per_px, true);
+                }
             } else if (self.view.start_ms - prev_start_ms).abs() > 1e-6 && !osu_center_lock {
                 self.follow.suspend_if_playing(self.app.is_playing());
             }
@@ -223,6 +244,7 @@ impl Native {
             crate::perf_probe::probe_end!(diag_probe);
             crate::perf_probe::probe!("editor.actions");
             let mut outbound_seek_sent = false;
+            let mut song_object_selected = false;
             for action in actions {
                 match action {
                     timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => {
@@ -253,7 +275,11 @@ impl Native {
                     timeline::Action::Seek(ms) => {
                         self.app.seek_timeline(ms);
                         if !self.view.ruler_scrubbing {
-                            self.app.notify_outbound_seek(ms);
+                            if song_object_selected {
+                                self.app.notify_outbound_selection_or_point(ms);
+                            } else {
+                                self.app.notify_outbound_seek(ms);
+                            }
                             outbound_seek_sent = true;
                         }
                     }
@@ -347,6 +373,7 @@ impl Native {
                     }
                     timeline::Action::SelectSongObject { object, shift } => {
                         self.app.select_song_object(object, shift);
+                        song_object_selected = true;
                     }
                     timeline::Action::ToggleSliderSamplesDrawer => {
                         let next = !self.app.preferences().slider_samples_drawer_open;
@@ -461,7 +488,9 @@ impl Native {
                         }
                     }
                     timeline::Action::Fit => {
-                        self.follow.suspend_if_playing(self.app.is_playing());
+                        if !live_sync_scroll {
+                            self.follow.suspend_if_playing(self.app.is_playing());
+                        }
                         self.fit_timeline(ctx);
                     }
                     timeline::Action::Toggle(id) => {
@@ -558,6 +587,10 @@ impl Native {
                         }
                     }
                 }
+            }
+            if song_object_selected && !outbound_seek_sent {
+                self.app.notify_outbound_selection();
+                outbound_seek_sent = true;
             }
             if !outbound_seek_sent
                 && was_ruler_scrubbing

@@ -56,6 +56,7 @@ mod layers;
 pub mod library;
 mod live_sync;
 mod live_sync_merge;
+mod live_sync_ops;
 pub mod mapset_overview;
 pub mod media_facets;
 pub mod media_pool;
@@ -110,7 +111,7 @@ pub use dawsu_audio_instruments::{SampleInstrument, SamplerNote, SamplerSummary}
 pub use dawsu_hitsounding::index_packing::{AdditionOnlyNormal, CustomIndexBucket, CustomIndexPool, STANDARD_SILENT_WAV, SlotContent, SlotKey};
 pub use dawsu_hitsounding::tick_render::{SliderEditHistory, TickPolicy, TickWrite};
 pub use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
-pub use dawsu_live_sync::{LiveSyncStatus, SyncAudioRouting, SyncDirection};
+pub use dawsu_live_sync::{LiveSyncStatus, SyncAudioRouting, SyncDirection, TelemetrySource};
 pub use document::{CoverageSummary, Document, SaveReport, save_document, save_document_with_cleanup};
 use document::{Pass, PreparedSave, compile_snapshot, last_written};
 #[cfg(test)]
@@ -654,7 +655,7 @@ impl Application {
         let catalogue = Arc::new(commands::catalogue());
         let keymap = shortcuts::keymap(catalogue.definitions(), &preferences);
         let vst3_always_on_top = preferences.vst3_always_on_top;
-        let live_sync = live_sync::LiveSyncHandle::from_preferences(&preferences);
+        let live_sync = live_sync::LiveSyncHandle::from_preferences(&preferences, !live_sync_merge::is_isolated_data_root(&data_root));
         Self {
             document: None,
             sample_watch: sample_watch::Watch::default(),

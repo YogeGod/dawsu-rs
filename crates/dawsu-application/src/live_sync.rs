@@ -1,22 +1,23 @@
 //! Layer 6 orchestration for `osu!stable` Editor Live Sync.
 //!
-//! Owns [`LiveSyncHandle`] (`pub(crate)` on [`Application`]), drains non-blocking `tosu` WebSocket
-//! events in [`Application::poll`], drives [`ClockLock`] + [`AudioEngine::set_sync_rate_ratio`],
-//! gates non-destructive song-bus muting in `SongInOsu` mode, and dispatches Phase 2 outbound
-//! `osu://edit/` seeks and opt-in `Space` Play/Pause commands off the UI thread.
+//! Owns [`LiveSyncHandle`] (`pub(crate)` on [`Application`]), drains non-blocking [`LiveSyncSource`]
+//! events (120 Hz read-only direct reader on Windows + automatic `tosu` fallback) in
+//! [`Application::poll`], drives [`ClockLock`] + [`AudioEngine::set_sync_rate_ratio`], and gates
+//! non-destructive song-bus muting in `SongInOsu` mode.
 
-use crate::live_sync_merge::{DiskParseOutcome, compute_status, expected_window_title_for_doc};
+use crate::live_sync_merge::compute_status;
+use crate::live_sync_ops::PendingOutboundUri;
 use crate::osu_link::tosu_launch::TosuLaunchOutcome;
 use crate::{Application, Document, Preferences};
 use dawsu_live_sync::{
-    ClockLock, Endpoint, LiveSyncClient, LiveSyncStatus, OUTBOUND_ECHO_SUPPRESS_NS, OUTBOUND_PLAY_SUPPRESS_NS, SyncAction, SyncAudioRouting, SyncConflict,
-    SyncDirection, TosuSnapshot, TransportState, WakeCallback, WsEvent, apply_conflict_resolution,
+    ClockLock, Endpoint, LiveSyncEvent, LiveSyncSource, LiveSyncStatus, SyncAction, SyncAudioRouting, SyncConflict, SyncDirection, TelemetrySource,
+    TosuSnapshot, TransportState, WakeCallback,
 };
 use std::path::PathBuf;
 use std::process::Child;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Read-only snapshot of coarse Live Sync state exposed to `apps/native` via `ViewStateToken`.
 ///
@@ -33,6 +34,8 @@ pub struct LiveSyncView {
     pub auto_switch_diff: bool,
     pub connected_v2: bool,
     pub connected_precise: bool,
+    pub active_source: TelemetrySource,
+    pub direct_reader_available: bool,
     pub pending_conflict_count: usize,
     pub conflict_times_ms: Vec<f64>,
     pub last_orphaned_count: usize,
@@ -46,16 +49,18 @@ pub struct LiveSyncView {
 
 /// Internal Live Sync runtime state owned `pub(crate)` by [`Application`].
 pub(crate) struct LiveSyncHandle {
-    client: Option<LiveSyncClient>,
+    source: Option<LiveSyncSource>,
     wake: Option<WakeCallback>,
     pub(crate) clock_lock: ClockLock,
-    latest_snapshot: Option<TosuSnapshot>,
+    pub(crate) latest_snapshot: Option<TosuSnapshot>,
     pub(crate) status: LiveSyncStatus,
-    connected_v2: bool,
-    connected_precise: bool,
+    pub(crate) connected_v2: bool,
+    pub(crate) connected_precise: bool,
+    pub(crate) active_source: TelemetrySource,
+    pub(crate) direct_signatures_missing: bool,
     pub(crate) pending_conflicts: Vec<SyncConflict>,
     pub(crate) last_orphaned_count: usize,
-    pub(crate) parse_job: Option<mpsc::Receiver<DiskParseOutcome>>,
+    pub(crate) parse_job: Option<mpsc::Receiver<crate::live_sync_merge::DiskParseOutcome>>,
     pub(crate) outbound_job: Option<mpsc::Receiver<Result<(), String>>>,
     pub(crate) tosu_launch_job: Option<mpsc::Receiver<TosuLaunchOutcome>>,
     pub(crate) tosu_launch_cancel: Option<Arc<AtomicBool>>,
@@ -63,8 +68,12 @@ pub(crate) struct LiveSyncHandle {
     pub(crate) tosu_launch_attempted: bool,
     pub(crate) tosu_not_found: bool,
     last_precise_tick_ns: Option<i64>,
-    last_observed_seek_rev: u64,
-    pending_outbound_seek: Option<(f64, Instant)>,
+    pub(crate) last_observed_seek_rev: u64,
+    pub(crate) pending_outbound_uri: Option<PendingOutboundUri>,
+    pub(crate) last_cycle_wrap_ns: Option<i64>,
+    pub(crate) pending_beat_divisor: Option<u32>,
+    pub(crate) beat_divisor_push_due: Option<(u32, Instant)>,
+    pub(crate) last_snapshot_beat_divisor: Option<u32>,
     pub(crate) last_observed_edit_version: Option<u64>,
     pub(crate) auto_push_due: Option<(u64, Instant)>,
     pub(crate) auto_push_last_failed_version: Option<u64>,
@@ -80,13 +89,15 @@ pub(crate) struct LiveSyncHandle {
 impl Default for LiveSyncHandle {
     fn default() -> Self {
         Self {
-            client: None,
+            source: None,
             wake: None,
             clock_lock: ClockLock::new(),
             latest_snapshot: None,
             status: LiveSyncStatus::Off,
             connected_v2: false,
             connected_precise: false,
+            active_source: if cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu },
+            direct_signatures_missing: false,
             pending_conflicts: Vec::new(),
             last_orphaned_count: 0,
             parse_job: None,
@@ -98,7 +109,11 @@ impl Default for LiveSyncHandle {
             tosu_not_found: false,
             last_precise_tick_ns: None,
             last_observed_seek_rev: 0,
-            pending_outbound_seek: None,
+            pending_outbound_uri: None,
+            last_cycle_wrap_ns: None,
+            pending_beat_divisor: None,
+            beat_divisor_push_due: None,
+            last_snapshot_beat_divisor: None,
             last_observed_edit_version: None,
             auto_push_due: None,
             auto_push_last_failed_version: None,
@@ -142,11 +157,12 @@ impl LiveSyncHandle {
         }
     }
 
-    pub(crate) fn from_preferences(prefs: &Preferences) -> Self {
+    pub(crate) fn from_preferences(prefs: &Preferences, enable_direct: bool) -> Self {
         let mut handle = Self::default();
         handle.active_port = prefs.live_sync_port;
+        handle.active_source = if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu };
         if prefs.live_sync_enabled {
-            handle.client = Some(LiveSyncClient::start(prefs.live_sync_port));
+            handle.source = Some(LiveSyncSource::start(prefs.live_sync_port, None, enable_direct));
             handle.status = LiveSyncStatus::WaitingForTosu;
         }
         handle
@@ -171,6 +187,11 @@ impl LiveSyncHandle {
         self.parse_job = None;
         self.last_drift_ms = 0.0;
         self.last_auto_switch_path = None;
+        self.pending_outbound_uri = None;
+        self.last_cycle_wrap_ns = None;
+        self.pending_beat_divisor = None;
+        self.beat_divisor_push_due = None;
+        self.last_snapshot_beat_divisor = None;
         self.last_observed_edit_version = doc.map(|d| d.composer.history.version());
         self.auto_push_due = None;
         self.auto_push_last_failed_version = None;
@@ -186,6 +207,7 @@ impl LiveSyncHandle {
             if left_synced {
                 self.clock_lock.reset();
                 self.last_drift_ms = 0.0;
+                self.pending_outbound_uri = None;
             }
             self.bump_coarse_revision();
             true
@@ -194,8 +216,7 @@ impl LiveSyncHandle {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_test_synced(&mut self, playing: bool) {
+    pub(crate) fn set_test_synced_inner(&mut self, playing: bool) {
         self.connected_v2 = true;
         self.connected_precise = true;
         self.status = LiveSyncStatus::Synced;
@@ -207,6 +228,11 @@ impl LiveSyncHandle {
             self.clock_lock.reset();
         }
         self.bump_coarse_revision();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_synced(&mut self, playing: bool) {
+        self.set_test_synced_inner(playing);
     }
 }
 
@@ -230,6 +256,8 @@ impl Application {
             auto_switch_diff: self.preferences.live_sync_auto_switch_diff,
             connected_v2: self.live_sync.connected_v2,
             connected_precise: self.live_sync.connected_precise,
+            active_source: self.live_sync.active_source,
+            direct_reader_available: cfg!(windows) && !self.is_isolated_live_sync_root() && !self.live_sync.direct_signatures_missing,
             pending_conflict_count: self.live_sync.pending_conflicts.len(),
             conflict_times_ms: self.live_sync.pending_conflicts.iter().map(|c| c.time_ms).collect(),
             last_orphaned_count: self.live_sync.last_orphaned_count,
@@ -259,41 +287,49 @@ impl Application {
         self.live_sync.is_transport_synced(&self.preferences) && self.live_sync.clock_lock.transport() == TransportState::Playing
     }
 
-    /// Observed `tosu` inter-packet interval while playing, in milliseconds (if measured).
+    /// Observed leader inter-packet interval while playing, in milliseconds (if measured).
     pub fn live_sync_tick_ms(&self) -> Option<f64> {
         self.live_sync.clock_lock.observed_tick_ms()
     }
 
     /// Registers an immediate UI wake callback (e.g. `egui::Context::request_repaint`) invoked by
-    /// the Live Sync WebSocket worker threads on every incoming `tosu` frame.
+    /// the Live Sync telemetry worker threads on every incoming frame.
     pub fn set_live_sync_wake(&mut self, wake: WakeCallback) {
         self.live_sync.wake = Some(wake);
-        if self.preferences.live_sync_enabled && self.live_sync.client.is_some() {
+        if self.preferences.live_sync_enabled && self.live_sync.source.is_some() {
             let port = if self.live_sync.active_port != 0 { self.live_sync.active_port } else { dawsu_live_sync::DEFAULT_TOSU_PORT };
-            if let Some(old) = self.live_sync.client.take() {
+            let enable_direct = !self.is_isolated_live_sync_root();
+            if let Some(old) = self.live_sync.source.take() {
                 old.shutdown_async();
             }
-            self.live_sync.client = Some(LiveSyncClient::start_with_wake(port, self.live_sync.wake.clone()));
+            self.live_sync.source = Some(LiveSyncSource::start(port, self.live_sync.wake.clone(), enable_direct));
         }
     }
 
     pub fn set_live_sync_enabled(&mut self, enabled: bool) {
-        if self.preferences.live_sync_enabled == enabled && self.live_sync.client.is_some() == enabled {
+        if self.preferences.live_sync_enabled == enabled && self.live_sync.source.is_some() == enabled {
             return;
         }
         self.preferences.live_sync_enabled = enabled;
         self.live_sync.last_error = None;
         if enabled {
             let port = if self.preferences.live_sync_port == 0 { dawsu_live_sync::DEFAULT_TOSU_PORT } else { self.preferences.live_sync_port };
+            let enable_direct = !self.is_isolated_live_sync_root();
             self.live_sync.active_port = port;
-            self.live_sync.client = Some(LiveSyncClient::start_with_wake(port, self.live_sync.wake.clone()));
+            self.live_sync.source = Some(LiveSyncSource::start(port, self.live_sync.wake.clone(), enable_direct));
             self.live_sync.connected_v2 = false;
             self.live_sync.connected_precise = false;
+            self.live_sync.active_source = if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu };
+            self.live_sync.direct_signatures_missing = false;
             self.live_sync.last_precise_tick_ns = None;
             self.live_sync.tosu_not_found = false;
             self.live_sync.tosu_launch_attempted = false;
             self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            self.live_sync.pending_outbound_seek = None;
+            self.live_sync.pending_outbound_uri = None;
+            self.live_sync.last_cycle_wrap_ns = None;
+            self.live_sync.pending_beat_divisor = None;
+            self.live_sync.beat_divisor_push_due = None;
+            self.live_sync.last_snapshot_beat_divisor = None;
             self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
@@ -301,19 +337,26 @@ impl Application {
             self.live_sync.clock_lock.reset();
             self.live_sync.last_drift_ms = 0.0;
             self.live_sync.status = LiveSyncStatus::WaitingForTosu;
-            self.spawn_tosu_auto_launch();
+            if !cfg!(windows) {
+                self.spawn_tosu_auto_launch();
+            }
         } else {
-            if let Some(client) = self.live_sync.client.take() {
-                client.shutdown_async();
+            if let Some(source) = self.live_sync.source.take() {
+                source.shutdown_async();
             }
             self.live_sync.tosu_launch_job = None;
             self.live_sync.tosu_launch_attempted = false;
             self.live_sync.tosu_not_found = false;
+            self.live_sync.direct_signatures_missing = false;
             self.live_sync.stop_spawned_tosu_async();
             self.live_sync.connected_v2 = false;
             self.live_sync.connected_precise = false;
             self.live_sync.last_precise_tick_ns = None;
-            self.live_sync.pending_outbound_seek = None;
+            self.live_sync.pending_outbound_uri = None;
+            self.live_sync.last_cycle_wrap_ns = None;
+            self.live_sync.pending_beat_divisor = None;
+            self.live_sync.beat_divisor_push_due = None;
+            self.live_sync.last_snapshot_beat_divisor = None;
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
             self.live_sync.latest_snapshot = None;
@@ -324,195 +367,10 @@ impl Application {
             self.live_sync.status = LiveSyncStatus::Off;
             self.reset_live_sync_rate_ratio();
             self.refresh_live_sync_audio_gains(true);
+            self.sync_live_sync_audio_cycle();
         }
         self.live_sync.bump_coarse_revision();
         self.save_preferences();
-    }
-
-    pub fn set_live_sync_direction(&mut self, dir: SyncDirection) {
-        if self.preferences.live_sync_direction == dir {
-            return;
-        }
-        self.preferences.live_sync_direction = dir;
-        if dir == SyncDirection::EditsOnly {
-            self.live_sync.clock_lock.reset();
-            self.live_sync.last_drift_ms = 0.0;
-            self.reset_live_sync_rate_ratio();
-            self.refresh_live_sync_audio_gains(true);
-        }
-        self.live_sync.bump_coarse_revision();
-        self.save_preferences();
-    }
-
-    pub fn set_live_sync_audio_routing(&mut self, routing: SyncAudioRouting) {
-        if self.preferences.live_sync_audio_routing == routing {
-            return;
-        }
-        self.preferences.live_sync_audio_routing = routing;
-        if routing == SyncAudioRouting::VisualOnly && self.live_sync.is_transport_synced(&self.preferences) && self.is_playing() {
-            let pos = self.position_ms();
-            self.pause_for_live_sync(pos);
-        }
-        self.refresh_live_sync_audio_gains(true);
-        self.live_sync.bump_coarse_revision();
-        self.save_preferences();
-    }
-
-    pub fn set_live_sync_offset_ms(&mut self, offset_ms: f32) {
-        let clamped = if offset_ms.is_finite() { offset_ms.clamp(-150.0, 150.0) } else { 0.0 };
-        if (self.preferences.live_sync_offset_ms - clamped).abs() < 1e-4 {
-            return;
-        }
-        self.preferences.live_sync_offset_ms = clamped;
-        self.live_sync.bump_coarse_revision();
-        self.save_preferences();
-    }
-
-    pub fn set_live_sync_control_osu_play(&mut self, enabled: bool) {
-        if self.preferences.live_sync_control_osu_play == enabled {
-            return;
-        }
-        self.preferences.live_sync_control_osu_play = enabled;
-        self.live_sync.bump_coarse_revision();
-        self.save_preferences();
-    }
-
-    pub fn set_live_sync_auto_push_edits(&mut self, enabled: bool) {
-        if self.preferences.live_sync_auto_push_edits == enabled {
-            return;
-        }
-        self.preferences.live_sync_auto_push_edits = enabled;
-        if !enabled {
-            self.live_sync.auto_push_due = None;
-        }
-        self.live_sync.bump_coarse_revision();
-        self.save_preferences();
-    }
-
-    pub fn set_live_sync_auto_switch_diff(&mut self, enabled: bool) {
-        if self.preferences.live_sync_auto_switch_diff == enabled {
-            return;
-        }
-        self.preferences.live_sync_auto_switch_diff = enabled;
-        self.live_sync.last_auto_switch_path = None;
-        self.live_sync.bump_coarse_revision();
-        self.save_preferences();
-    }
-
-    /// Resolves pending 3-way hitsound merge conflicts (`take_osu == false` keeps dawsu!'s hits;
-    /// `take_osu == true` adopts osu!'s hits in one undoable `"Resolve osu! sync conflicts"` step).
-    pub fn resolve_live_sync_conflicts(&mut self, take_osu: bool) {
-        if self.live_sync.pending_conflicts.is_empty() {
-            return;
-        }
-        let conflicts = std::mem::take(&mut self.live_sync.pending_conflicts);
-        let count = conflicts.len();
-        if let Some(doc) = self.document.as_mut() {
-            let _ = doc.composer.history.apply("Resolve osu! sync conflicts", take_osu, |h| {
-                apply_conflict_resolution(h, &conflicts, take_osu);
-                Ok::<_, std::convert::Infallible>(())
-            });
-        }
-        if take_osu {
-            self.sync_audio();
-            self.status = format!("Applied osu!'s hitsounds on {count} conflicted moment(s).");
-        } else {
-            self.status = format!("Kept dawsu!'s hitsounds on {count} conflicted moment(s).");
-        }
-        self.live_sync.bump_coarse_revision();
-        self.bump_view_revision();
-    }
-
-    /// Opens the mismatched `osu!stable` difficulty when clean, or explains why it cannot switch yet.
-    pub fn switch_to_live_sync_map(&mut self) {
-        let LiveSyncStatus::MapMismatch { active_osu_path, .. } = &self.live_sync.status else {
-            return;
-        };
-        if active_osu_path.as_os_str().is_empty() {
-            self.status = "osu!'s active beatmap path could not be resolved inside your Songs folder.".into();
-            self.bump_view_revision();
-            return;
-        }
-        if self.is_dirty() {
-            self.status = "Save or discard your edits before switching to osu!'s active difficulty.".into();
-            self.bump_view_revision();
-            return;
-        }
-        let target = active_osu_path.clone();
-        self.live_sync.last_auto_switch_path = Some(target.clone());
-        self.request_open(target);
-    }
-
-    /// Forwards a committed dawsu! seek to `osu!stable` via `osu://edit/MM:SS:mmm` when Live Sync
-    /// is enabled, `Synced`, and in `Bidirectional` mode.
-    pub fn notify_outbound_seek(&mut self, ms: f64) {
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-        self.live_sync.pending_outbound_seek = None;
-        if !self.preferences.live_sync_enabled
-            || self.live_sync.status != LiveSyncStatus::Synced
-            || self.preferences.live_sync_direction != SyncDirection::Bidirectional
-            || self.document.is_none()
-            || self.is_isolated_live_sync_root()
-        {
-            return;
-        }
-        let now_ns = dawsu_audio::monotonic_now_ns();
-        self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_ECHO_SUPPRESS_NS);
-        if self.live_sync.outbound_job.is_some() {
-            self.live_sync.pending_outbound_seek = Some((ms, Instant::now()));
-            return;
-        }
-        let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
-        let (tx, rx) = mpsc::channel();
-        self.live_sync.outbound_job = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(crate::osu_link::send_osu_edit_seek(ms, osu_exe.as_deref()));
-        });
-    }
-
-    /// Forwards a dawsu! Play/Pause toggle (`Space`) to `osu!stable` when `tosu`'s reported
-    /// transport state differs from `now_playing`.
-    pub fn notify_outbound_play_toggle(&mut self, now_playing: bool) {
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-        self.live_sync.pending_outbound_seek = None;
-        if !self.preferences.live_sync_enabled
-            || self.live_sync.status != LiveSyncStatus::Synced
-            || self.preferences.live_sync_direction != SyncDirection::Bidirectional
-            || !self.preferences.live_sync_control_osu_play
-            || self.is_isolated_live_sync_root()
-        {
-            return;
-        }
-        let tosu_playing = self.live_sync.clock_lock.transport() == TransportState::Playing;
-        if tosu_playing == now_playing {
-            return;
-        }
-        let Some(doc) = self.document.as_ref() else {
-            return;
-        };
-        let expected_title = expected_window_title_for_doc(doc);
-        if expected_title.is_empty() {
-            return;
-        }
-        let now_ns = dawsu_audio::monotonic_now_ns();
-        self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_PLAY_SUPPRESS_NS);
-        self.live_sync.pending_outbound_seek = None;
-        if self.live_sync.outbound_job.is_some() {
-            return;
-        }
-        let seek_ms = if now_playing {
-            let dawsu_pos = self.position_ms();
-            let tosu_pos = self.live_sync.clock_lock.leader_song_ms(now_ns).or_else(|| self.live_sync.latest_snapshot.as_ref().and_then(|s| s.live_time_ms));
-            tosu_pos.is_none_or(|t| (dawsu_pos - t).abs() > 40.0).then_some(dawsu_pos)
-        } else {
-            None
-        };
-        let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
-        let (tx, rx) = mpsc::channel();
-        self.live_sync.outbound_job = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(crate::osu_link::send_osu_play_pause_at(&expected_title, seek_ms, osu_exe.as_deref()));
-        });
     }
 
     /// Non-destructive song-bus mute flag used by [`Application::playback_song_gain`].
@@ -606,67 +464,120 @@ impl Application {
 
         if !self.preferences.live_sync_enabled {
             self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            self.live_sync.pending_outbound_seek = None;
+            self.live_sync.pending_outbound_uri = None;
             return;
         }
-        if !self.live_sync.connected_v2 && !self.live_sync.tosu_launch_attempted {
+        let allow_auto_tosu = !cfg!(windows) || self.live_sync.direct_signatures_missing;
+        if allow_auto_tosu && !self.live_sync.connected_v2 && !self.live_sync.tosu_launch_attempted {
             self.spawn_tosu_auto_launch();
         }
         let desired_port = if self.preferences.live_sync_port == 0 { dawsu_live_sync::DEFAULT_TOSU_PORT } else { self.preferences.live_sync_port };
-        if self.live_sync.client.is_none() || self.live_sync.active_port != desired_port {
-            if let Some(old) = self.live_sync.client.take() {
+        if self.live_sync.source.is_none() || self.live_sync.active_port != desired_port {
+            let enable_direct = !self.is_isolated_live_sync_root();
+            if let Some(old) = self.live_sync.source.take() {
                 old.shutdown_async();
             }
             self.live_sync.active_port = desired_port;
-            self.live_sync.client = Some(LiveSyncClient::start_with_wake(desired_port, self.live_sync.wake.clone()));
+            self.live_sync.source = Some(LiveSyncSource::start(desired_port, self.live_sync.wake.clone(), enable_direct));
         }
 
         let mut events = Vec::new();
-        if let Some(client) = &self.live_sync.client {
-            while let Some(ev) = client.try_recv() {
+        if let Some(source) = self.live_sync.source.as_mut() {
+            while let Some(ev) = source.try_recv() {
                 events.push(ev);
             }
         }
 
         let mut status_dirty = false;
         let mut samples: Vec<(i64, f64)> = Vec::new();
+        let mut live_divisor_update: Option<u32> = None;
         for ev in events {
             match ev {
-                WsEvent::Connected { endpoint } => {
+                LiveSyncEvent::Connected { endpoint, source } => {
+                    if self.live_sync.active_source != source {
+                        self.live_sync.active_source = source;
+                        self.live_sync.clock_lock.reset();
+                        self.live_sync.last_precise_tick_ns = None;
+                        samples.clear();
+                        self.live_sync.bump_coarse_revision();
+                    }
+                    if source == TelemetrySource::Direct && self.live_sync.direct_signatures_missing {
+                        self.live_sync.direct_signatures_missing = false;
+                        self.live_sync.bump_coarse_revision();
+                    }
                     match endpoint {
                         Endpoint::V2 => self.live_sync.connected_v2 = true,
                         Endpoint::Precise => self.live_sync.connected_precise = true,
                     }
                     status_dirty = true;
                 }
-                WsEvent::Disconnected { endpoint } => {
-                    match endpoint {
-                        Endpoint::V2 => {
+                LiveSyncEvent::Disconnected { endpoint, source } => {
+                    if source == self.live_sync.active_source {
+                        if source == TelemetrySource::Direct {
                             self.live_sync.connected_v2 = false;
+                            self.live_sync.connected_precise = false;
+                            self.live_sync.last_precise_tick_ns = None;
                             self.live_sync.latest_snapshot = None;
+                        } else {
+                            match endpoint {
+                                Endpoint::V2 => {
+                                    self.live_sync.connected_v2 = false;
+                                    self.live_sync.latest_snapshot = None;
+                                }
+                                Endpoint::Precise => self.live_sync.connected_precise = false,
+                            }
                         }
-                        Endpoint::Precise => self.live_sync.connected_precise = false,
+                        status_dirty = true;
                     }
-                    status_dirty = true;
                 }
-                WsEvent::V2Snapshot { snapshot, received_at } => {
+                LiveSyncEvent::V2Snapshot { snapshot, received_at, source } => {
+                    if self.live_sync.active_source != source {
+                        self.live_sync.active_source = source;
+                        self.live_sync.clock_lock.reset();
+                        self.live_sync.last_precise_tick_ns = None;
+                        samples.clear();
+                        self.live_sync.bump_coarse_revision();
+                    }
+                    if source == TelemetrySource::Direct && self.live_sync.direct_signatures_missing {
+                        self.live_sync.direct_signatures_missing = false;
+                        self.live_sync.bump_coarse_revision();
+                    }
+                    self.live_sync.connected_v2 = true;
                     let snapshot = *snapshot;
                     let arrival_ns = dawsu_audio::dll::monotonic_rel_ns(received_at);
                     let precise_fresh = self.live_sync.last_precise_tick_ns.is_some_and(|t| arrival_ns.saturating_sub(t) < 250_000_000);
                     if !precise_fresh && let Some(live_ms) = snapshot.live_time_ms {
                         samples.push((arrival_ns, live_ms));
                     }
+                    if let Some(div) = snapshot.live_beat_divisor
+                        && self.live_sync.last_snapshot_beat_divisor != Some(div)
+                    {
+                        self.live_sync.last_snapshot_beat_divisor = Some(div);
+                        live_divisor_update = Some(div);
+                    }
                     self.live_sync.latest_snapshot = Some(snapshot);
                     self.live_sync.tosu_not_found = false;
                     status_dirty = true;
                 }
-                WsEvent::PreciseTick { current_time_ms, received_at } => {
+                LiveSyncEvent::PreciseTick { current_time_ms, received_at, source } => {
+                    if self.live_sync.active_source != source {
+                        self.live_sync.active_source = source;
+                        self.live_sync.clock_lock.reset();
+                        samples.clear();
+                        self.live_sync.bump_coarse_revision();
+                    }
+                    self.live_sync.connected_precise = true;
                     let arrival_ns = dawsu_audio::dll::monotonic_rel_ns(received_at);
                     self.live_sync.last_precise_tick_ns = Some(arrival_ns);
                     samples.push((arrival_ns, current_time_ms));
                 }
-                WsEvent::ExternalDelta { .. } => {
-                    // Reserved Phase 3 extension hook for read-only loopback hit deltas.
+                LiveSyncEvent::DirectSignaturesMissing => {
+                    if !self.live_sync.direct_signatures_missing {
+                        self.live_sync.direct_signatures_missing = true;
+                        self.live_sync.bump_coarse_revision();
+                        self.bump_view_revision();
+                        self.spawn_tosu_auto_launch();
+                    }
                 }
             }
         }
@@ -677,9 +588,16 @@ impl Application {
                 if self.live_sync.status != LiveSyncStatus::Synced {
                     self.reset_live_sync_rate_ratio();
                 }
+                self.sync_live_sync_audio_cycle();
                 self.bump_view_revision();
             }
             self.maybe_auto_switch_live_sync_diff();
+        }
+
+        if let Some(div) = live_divisor_update
+            && self.live_sync.status == LiveSyncStatus::Synced
+        {
+            self.apply_live_beat_divisor(div);
         }
 
         if self.live_sync.is_transport_synced(&self.preferences) {
@@ -717,23 +635,8 @@ impl Application {
                 self.apply_live_sync_action(action, 0.0);
             }
 
-            // Forward any user-driven playhead move (song-object click like `01:19:982 (1)`,
-            // wheel scroll, arrow keys, bookmarks) to `osu!stable` after an 80 ms coalesce window.
-            if self.playhead_seek_revision != self.live_sync.last_observed_seek_rev {
-                self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-                if self.preferences.live_sync_direction == SyncDirection::Bidirectional
-                    && !self.is_stroke_open()
-                    && !self.live_sync.clock_lock.is_suppressed(now_ns)
-                {
-                    self.live_sync.pending_outbound_seek = Some((self.position_ms(), Instant::now()));
-                }
-            }
-            if let Some((ms, since)) = self.live_sync.pending_outbound_seek
-                && since.elapsed() >= Duration::from_millis(25)
-                && self.live_sync.outbound_job.is_none()
-            {
-                self.notify_outbound_seek(ms);
-            }
+            self.poll_live_sync_cycle(now_ns);
+            self.flush_pending_outbound_uri(now_ns);
         } else if (self.live_sync.last_applied_rate_ratio - 1.0).abs() > 1e-4 {
             self.reset_live_sync_rate_ratio();
         }
@@ -774,14 +677,14 @@ impl Application {
         }
     }
 
-    fn reset_live_sync_rate_ratio(&mut self) {
+    pub(crate) fn reset_live_sync_rate_ratio(&mut self) {
         self.live_sync.last_applied_rate_ratio = 1.0;
         if let Some(a) = &self.audio {
             a.set_sync_rate_ratio(1.0);
         }
     }
 
-    fn refresh_live_sync_audio_gains(&mut self, force: bool) {
+    pub(crate) fn refresh_live_sync_audio_gains(&mut self, force: bool) {
         let muted = self.live_sync_mutes_song();
         if force || muted != self.live_sync.was_song_muted_by_sync {
             self.live_sync.was_song_muted_by_sync = muted;

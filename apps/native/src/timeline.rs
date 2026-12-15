@@ -1160,7 +1160,7 @@ pub fn show(
             // Over the keysound roll the plain wheel and Ctrl+Shift+wheel are the roll's.
             let roll_owns = keys.is_some() && ((!ctrl && !mods.shift && !mods.alt) || (ctrl && mods.shift));
             if (dx != 0.0 || dy != 0.0) && !roll_owns {
-                let osu = app.preferences().key_preset == "osu!";
+                let osu = app.preferences().key_preset == "osu!" || app.live_sync_osu_scroll_active();
                 // A trackpad swipe is never purely horizontal: its dominant axis decides.
                 let horizontal = dx.abs() > dy.abs();
                 let [rows, snap, zoom_time, pan, seek] = crate::status::wheel_intent(osu, ctrl, mods.shift, mods.alt, horizontal, true);

@@ -372,6 +372,7 @@ fn the_project_lists_kept_pending_files_before_the_osu_is_written() {
             project: Some(&project),
             review: false,
             clean_redundant_greenlines: false,
+            beat_divisor_override: None,
         },
         &|| false,
         &mut Vec::new(),

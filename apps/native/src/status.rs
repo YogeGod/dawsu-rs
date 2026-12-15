@@ -286,7 +286,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     .map(str::to_string)
                     .unwrap_or_else(|| if app.status().is_empty() && busy { "Working…".into() } else { app.status().to_string() });
                 let priority = app.error().is_some() || busy;
-                let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), &app.preferences().key_preset) } else { Vec::new() };
+                let effective_preset = if app.live_sync_osu_scroll_active() { "osu!" } else { app.preferences().key_preset.as_str() };
+                let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), effective_preset) } else { Vec::new() };
                 if hints.is_empty() {
                     ui.label(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).on_hover_text(&status);
                 } else {

@@ -106,6 +106,7 @@ mod drum_vst_routing_tests {
                 project: None,
                 review: false,
                 clean_redundant_greenlines: false,
+                beat_divisor_override: None,
             },
             &|| false,
             &mut diagnostics,

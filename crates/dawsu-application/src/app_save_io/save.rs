@@ -174,6 +174,8 @@ impl Application {
         });
         let defaults = self.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
+        let beat_divisor_override =
+            self.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
         let pending = d.pending.clone();
         let (send, receive) = mpsc::channel();
         self.jobs = Some(receive);
@@ -205,6 +207,7 @@ impl Application {
                     project: project.as_ref(),
                     review,
                     clean_redundant_greenlines,
+                    beat_divisor_override,
                 },
                 &cancelled,
                 &mut diagnostics,
