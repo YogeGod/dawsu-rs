@@ -16,10 +16,11 @@ pub const RATE_SNAP_TOLERANCE: f64 = 0.015;
 /// Stationary duration before inferring that `osu!stable` paused (`60 ms`).
 pub const PAUSE_HYSTERESIS_NS: i64 = 60_000_000;
 
-/// Silence duration with no new `tosu` frames while `Playing` before inferring that `osu!stable`
-/// paused (`550 ms`), safely above `tosu`'s default `150 ms` `POLL_RATE` while still handling
-/// deduplicated unchanged paused payloads promptly.
-pub const STALE_PAUSE_NS: i64 = 550_000_000;
+/// Maximum silence duration with no new `tosu` frames while `Playing` before inferring that
+/// `osu!stable` paused (`420 ms`), tightened dynamically to `2 * tick + 60 ms` (`>= 140 ms`) when
+/// `tosu` runs at faster poll rates.
+pub const STALE_PAUSE_NS: i64 = 420_000_000;
+const MIN_STALE_PAUSE_NS: i64 = 140_000_000;
 
 /// Inbound leader prediction error above which a seek/jump is declared (`60 ms`).
 pub const JUMP_THRESHOLD_MS: f64 = 60.0;
@@ -36,8 +37,8 @@ pub const RATE_RATIO_MIN: f64 = 0.98;
 /// Maximum follower micro-rate trim ratio (`+2%`).
 pub const RATE_RATIO_MAX: f64 = 1.02;
 
-/// Proportional drift gain (`0.002 / ms` -> pulls a `10 ms` drift to zero over ~`500 ms`).
-const PROPORTIONAL_GAIN_PER_MS: f64 = 0.002;
+/// Proportional drift gain (`0.004 / ms` -> pulls a `10 ms` drift to zero over ~`250 ms`).
+const PROPORTIONAL_GAIN_PER_MS: f64 = 0.004;
 
 /// Default critically damped leader PLL loop bandwidth (Hz).
 const DEFAULT_PLL_BW_HZ: f64 = 0.25;
@@ -116,6 +117,7 @@ pub struct ClockLock {
     rate_window: VecDeque<(i64, f64)>,
     suppress_until_ns: Option<i64>,
     last_hard_seek_ns: Option<i64>,
+    observed_tick_ns: Option<i64>,
     last_drift_ms: f64,
 }
 
@@ -142,6 +144,7 @@ impl ClockLock {
             rate_window: VecDeque::with_capacity(64),
             suppress_until_ns: None,
             last_hard_seek_ns: None,
+            observed_tick_ns: None,
             last_drift_ms: 0.0,
         }
     }
@@ -161,6 +164,7 @@ impl ClockLock {
         self.rate_window.clear();
         self.suppress_until_ns = None;
         self.last_hard_seek_ns = None;
+        self.observed_tick_ns = None;
         self.last_drift_ms = 0.0;
     }
 
@@ -189,6 +193,18 @@ impl ClockLock {
 
     pub fn last_drift_ms(&self) -> f64 {
         self.last_drift_ms
+    }
+
+    /// Smoothed observed `tosu` inter-packet interval while playing, in milliseconds.
+    pub fn observed_tick_ms(&self) -> Option<f64> {
+        self.observed_tick_ns.map(|ns| ns as f64 * 1e-6)
+    }
+
+    fn effective_stale_pause_ns(&self) -> i64 {
+        match self.observed_tick_ns {
+            Some(tick) => tick.saturating_mul(2).saturating_add(60_000_000).clamp(MIN_STALE_PAUSE_NS, STALE_PAUSE_NS),
+            None => STALE_PAUSE_NS,
+        }
     }
 
     /// Returns the continuous smoothed leader song time (ms) evaluated at `now_ns`.
@@ -308,6 +324,13 @@ impl ClockLock {
                     }
                 } else {
                     self.stationary_since_ns = None;
+                    let dt_ns = arrival_ns.saturating_sub(prev_ns);
+                    if (10_000_000..=250_000_000).contains(&dt_ns) {
+                        self.observed_tick_ns = Some(match self.observed_tick_ns {
+                            Some(prev_ewma) => (prev_ewma * 3 + dt_ns) / 4,
+                            None => dt_ns,
+                        });
+                    }
                     let predicted_ms = self.predict_ms(arrival_s);
                     let err_ms = live_ms - predicted_ms;
                     let backward_jump = live_ms < prev_live_ms - 5.0;
@@ -344,7 +367,7 @@ impl ClockLock {
             return None;
         }
         let last_ns = self.last_raw_ns?;
-        if now_ns.saturating_sub(last_ns) <= STALE_PAUSE_NS {
+        if now_ns.saturating_sub(last_ns) <= self.effective_stale_pause_ns() {
             return None;
         }
         let anchor_ms = self.last_raw_live_ms.unwrap_or(self.anchor_song_ms).max(0.0);

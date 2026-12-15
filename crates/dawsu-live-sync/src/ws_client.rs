@@ -60,6 +60,8 @@ pub enum WsEvent {
     ExternalDelta { delta: ExternalHitDelta, received_at: Instant },
 }
 
+pub type WakeCallback = Arc<dyn Fn() + Send + Sync>;
+
 /// Dual-endpoint background WebSocket client connecting exclusively to `127.0.0.1:<port>`.
 pub struct LiveSyncClient {
     port: u16,
@@ -72,6 +74,12 @@ pub struct LiveSyncClient {
 impl LiveSyncClient {
     /// Starts background reader threads for `/websocket/v2` and `/websocket/v2/precise` on `127.0.0.1:<port>`.
     pub fn start(port: u16) -> Self {
+        Self::start_with_wake(port, None)
+    }
+
+    /// Like [`Self::start`], invoking `wake` whenever a WebSocket event arrives so the UI thread
+    /// can repaint immediately instead of waiting for an idle poll timer.
+    pub fn start_with_wake(port: u16, wake: Option<WakeCallback>) -> Self {
         let (tx, rx) = mpsc::sync_channel(CHANNEL_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
         let mut active_streams = Vec::with_capacity(2);
@@ -82,8 +90,9 @@ impl LiveSyncClient {
             active_streams.push(Arc::clone(&slot));
             let worker_tx = tx.clone();
             let worker_stop = Arc::clone(&stop);
+            let worker_wake = wake.clone();
             let builder = thread::Builder::new().name(endpoint.thread_name().to_owned());
-            if let Ok(handle) = builder.spawn(move || run_endpoint_loop(port, endpoint, worker_stop, slot, worker_tx)) {
+            if let Ok(handle) = builder.spawn(move || run_endpoint_loop(port, endpoint, worker_stop, slot, worker_tx, worker_wake)) {
                 workers.push(handle);
             }
         }
@@ -146,7 +155,22 @@ enum WsError {
 
 type V2PathCache = (Option<String>, Option<String>, Option<String>, Option<std::path::PathBuf>, Option<std::path::PathBuf>);
 
-fn run_endpoint_loop(port: u16, endpoint: Endpoint, stop: Arc<AtomicBool>, active_slot: Arc<Mutex<Option<TcpStream>>>, tx: mpsc::SyncSender<WsEvent>) {
+fn send_and_wake(tx: &mpsc::SyncSender<WsEvent>, wake: Option<&WakeCallback>, ev: WsEvent) {
+    if tx.try_send(ev).is_ok()
+        && let Some(cb) = wake
+    {
+        cb();
+    }
+}
+
+fn run_endpoint_loop(
+    port: u16,
+    endpoint: Endpoint,
+    stop: Arc<AtomicBool>,
+    active_slot: Arc<Mutex<Option<TcpStream>>>,
+    tx: mpsc::SyncSender<WsEvent>,
+    wake: Option<WakeCallback>,
+) {
     let mut backoff = INITIAL_BACKOFF;
     let mut path_cache: Option<V2PathCache> = None;
     while !stop.load(Ordering::Acquire) {
@@ -158,13 +182,13 @@ fn run_endpoint_loop(port: u16, endpoint: Endpoint, stop: Arc<AtomicBool>, activ
                 {
                     *guard = Some(clone);
                 }
-                let _ = tx.try_send(WsEvent::Connected { endpoint });
+                send_and_wake(&tx, wake.as_ref(), WsEvent::Connected { endpoint });
 
                 while !stop.load(Ordering::Acquire) {
                     match read_next_text_message(&mut reader, &mut writer, &stop) {
                         Ok(text) => {
                             let received_at = Instant::now();
-                            dispatch_payload(endpoint, &text, received_at, &tx, &mut path_cache);
+                            dispatch_payload(endpoint, &text, received_at, &tx, wake.as_ref(), &mut path_cache);
                         }
                         Err(_) => break,
                     }
@@ -175,7 +199,7 @@ fn run_endpoint_loop(port: u16, endpoint: Endpoint, stop: Arc<AtomicBool>, activ
                 {
                     let _ = stream.shutdown(Shutdown::Both);
                 }
-                let _ = tx.try_send(WsEvent::Disconnected { endpoint });
+                send_and_wake(&tx, wake.as_ref(), WsEvent::Disconnected { endpoint });
             }
             Err(WsError::Stopped) => break,
             Err(_) => {}
@@ -189,7 +213,14 @@ fn run_endpoint_loop(port: u16, endpoint: Endpoint, stop: Arc<AtomicBool>, activ
     }
 }
 
-fn dispatch_payload(endpoint: Endpoint, text: &str, received_at: Instant, tx: &mpsc::SyncSender<WsEvent>, path_cache: &mut Option<V2PathCache>) {
+fn dispatch_payload(
+    endpoint: Endpoint,
+    text: &str,
+    received_at: Instant,
+    tx: &mpsc::SyncSender<WsEvent>,
+    wake: Option<&WakeCallback>,
+    path_cache: &mut Option<V2PathCache>,
+) {
     match endpoint {
         Endpoint::V2 => {
             if let Ok(mut snapshot) = parse_v2_json(text) {
@@ -207,14 +238,14 @@ fn dispatch_payload(endpoint: Endpoint, text: &str, received_at: Instant, tx: &m
                 };
                 snapshot.resolved_path = resolved_path;
                 snapshot.resolved_osu_exe = resolved_exe;
-                let _ = tx.try_send(WsEvent::V2Snapshot { snapshot: Box::new(snapshot), received_at });
+                send_and_wake(tx, wake, WsEvent::V2Snapshot { snapshot: Box::new(snapshot), received_at });
             } else if let Ok(delta) = serde_json::from_str::<ExternalHitDelta>(text) {
-                let _ = tx.try_send(WsEvent::ExternalDelta { delta, received_at });
+                send_and_wake(tx, wake, WsEvent::ExternalDelta { delta, received_at });
             }
         }
         Endpoint::Precise => {
             if let Ok(current_time_ms) = parse_precise_json(text) {
-                let _ = tx.try_send(WsEvent::PreciseTick { current_time_ms, received_at });
+                send_and_wake(tx, wake, WsEvent::PreciseTick { current_time_ms, received_at });
             }
         }
     }

@@ -49,6 +49,9 @@ impl Application {
         let Some(document) = &self.document else {
             return;
         };
+        if !cfg!(test) {
+            self.osu_watch.set_live_sync_fast(self.preferences.live_sync_enabled);
+        }
         if !self.osu_watch.poll(&document.path, document.file.original_bytes()) {
             return;
         }

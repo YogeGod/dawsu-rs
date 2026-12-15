@@ -160,6 +160,8 @@ pub fn run_app() -> eframe::Result {
             // has no quit key.
             cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
             debug_drawer::bind_main_window_hwnd(cc, &mut app);
+            let wake_ctx = cc.egui_ctx.clone();
+            app.set_live_sync_wake(std::sync::Arc::new(move || wake_ctx.request_repaint()));
             gpu_memory::bind(cc);
             Ok(Box::new(Native::new(app, update_state, initial_zoom)))
         }),
@@ -1193,7 +1195,7 @@ impl Native {
                                 }
                                 // After the transport is drawn, so its width is this pass's at this step.
                                 let right_w = (bar_rect.right() - transport_slot.right()).max(0.0);
-                            top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width(), right_w);
+                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width(), right_w);
                                 header::workspace_switch(ui, &mut self.app, header_right.switch_slot);
                             });
                         }

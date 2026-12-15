@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const AUTO_PUSH_DEBOUNCE: Duration = Duration::from_millis(700);
+const AUTO_PUSH_DEBOUNCE: Duration = Duration::from_millis(350);
 
 pub(crate) struct ParsedDiskOsu {
     pub(crate) generation: u64,

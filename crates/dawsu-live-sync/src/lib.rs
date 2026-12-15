@@ -21,4 +21,4 @@ pub use protocol::{
     DEFAULT_TOSU_PORT, ExternalHitDelta, LiveSyncConfig, LiveSyncStatus, ProtocolError, SyncAudioRouting, SyncDirection, TosuClientKind, TosuSnapshot,
     parse_precise_json, parse_v2_json, validate_songs_beatmap_path,
 };
-pub use ws_client::{Endpoint, LiveSyncClient, WsEvent};
+pub use ws_client::{Endpoint, LiveSyncClient, WakeCallback, WsEvent};

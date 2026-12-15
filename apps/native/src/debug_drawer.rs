@@ -94,7 +94,7 @@ impl crate::Native {
             m > 0.001 || s > 0.001 || h > 0.001
         };
         let state = crate::repaint::RepaintState {
-            playing: self.app.is_playing(),
+            playing: self.app.is_playing() || self.app.live_sync_is_playing(),
             recording: self.app.midi_recorder.armed,
             meters_live: peaks,
             stroke: self.stroke,

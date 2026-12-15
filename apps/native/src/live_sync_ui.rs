@@ -185,7 +185,7 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
     let mut auto_push = view.auto_push_edits;
     if ui
         .checkbox(&mut auto_push, "Auto-push edits to osu! (save + Ctrl+L)")
-        .on_hover_text("Automatically saves .osu and reloads osu!stable ~700 ms after an edit settles while paused. Turn off to reload osu! only when you press Ctrl+S. Note: Ctrl+L discards unsaved edits in osu!.")
+        .on_hover_text("Automatically saves .osu and reloads osu!stable ~350 ms after an edit settles while paused. Turn off to reload osu! only when you press Ctrl+S. Note: Ctrl+L discards unsaved edits in osu!.")
         .changed()
     {
         app.set_live_sync_auto_push_edits(auto_push);
@@ -279,6 +279,15 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
                     ui.label(RichText::new(format!("Drift {drift_text}")).small().monospace().color(p.secondary));
                 });
             });
+            if let Some(tick_ms) = app.live_sync_tick_ms()
+                && tick_ms > 80.0
+            {
+                ui.label(
+                    RichText::new(format!("Tip: tosu is polling every ~{:.0} ms — set POLL_RATE=25 in tosu.env for snappier sync.", tick_ms))
+                        .small()
+                        .color(p.muted),
+                );
+            }
             if view.last_orphaned_count > 0 {
                 ui.label(
                     RichText::new(format!("{} deleted-object hit moment(s) preserved as orphaned hits.", view.last_orphaned_count)).small().color(p.warning),

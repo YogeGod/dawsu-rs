@@ -5,6 +5,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 const DEFAULT_CHECK_INTERVAL: Duration = Duration::from_millis(250);
 const DEFAULT_DEBOUNCE: Duration = Duration::from_millis(300);
+const LIVE_SYNC_CHECK_INTERVAL: Duration = Duration::from_millis(100);
+const LIVE_SYNC_DEBOUNCE: Duration = Duration::from_millis(100);
 
 /// Lightweight, cross-platform debounced watcher for the currently open `.osu` file and its
 /// sibling `.osu` difficulties inside the same mapset folder.
@@ -52,6 +54,20 @@ impl OsuWatch {
         self.check_interval = check_interval;
         self.debounce = debounce;
         self.next_check = Instant::now();
+    }
+
+    /// Tightens disk polling & debounce while Live Sync is enabled (`100 ms / 100 ms`) so
+    /// `Ctrl+S` in `osu!stable` merges quickly, reverting to `250 ms / 300 ms` when off.
+    pub(crate) fn set_live_sync_fast(&mut self, fast: bool) {
+        let (check, debounce) = if fast { (LIVE_SYNC_CHECK_INTERVAL, LIVE_SYNC_DEBOUNCE) } else { (DEFAULT_CHECK_INTERVAL, DEFAULT_DEBOUNCE) };
+        if self.check_interval != check || self.debounce != debounce {
+            self.check_interval = check;
+            self.debounce = debounce;
+            let cap = Instant::now() + check;
+            if self.next_check > cap {
+                self.next_check = cap;
+            }
+        }
     }
 
     pub(crate) fn clear(&mut self) {

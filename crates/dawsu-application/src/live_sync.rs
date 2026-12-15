@@ -10,7 +10,7 @@ use crate::osu_link::tosu_launch::TosuLaunchOutcome;
 use crate::{Application, Document, Preferences};
 use dawsu_live_sync::{
     ClockLock, Endpoint, LiveSyncClient, LiveSyncStatus, OUTBOUND_ECHO_SUPPRESS_NS, OUTBOUND_PLAY_SUPPRESS_NS, SyncAction, SyncAudioRouting, SyncConflict,
-    SyncDirection, TosuSnapshot, TransportState, WsEvent, apply_conflict_resolution,
+    SyncDirection, TosuSnapshot, TransportState, WakeCallback, WsEvent, apply_conflict_resolution,
 };
 use std::path::PathBuf;
 use std::process::Child;
@@ -47,6 +47,7 @@ pub struct LiveSyncView {
 /// Internal Live Sync runtime state owned `pub(crate)` by [`Application`].
 pub(crate) struct LiveSyncHandle {
     client: Option<LiveSyncClient>,
+    wake: Option<WakeCallback>,
     pub(crate) clock_lock: ClockLock,
     latest_snapshot: Option<TosuSnapshot>,
     pub(crate) status: LiveSyncStatus,
@@ -80,6 +81,7 @@ impl Default for LiveSyncHandle {
     fn default() -> Self {
         Self {
             client: None,
+            wake: None,
             clock_lock: ClockLock::new(),
             latest_snapshot: None,
             status: LiveSyncStatus::Off,
@@ -251,6 +253,30 @@ impl Application {
         self.live_sync.last_drift_ms
     }
 
+    /// True while Live Sync's `osu!stable` leader is actively playing (used to keep `VisualOnly`
+    /// playhead tracking at 60 Hz even when `dawsu!` audio is paused).
+    pub fn live_sync_is_playing(&self) -> bool {
+        self.live_sync.is_transport_synced(&self.preferences) && self.live_sync.clock_lock.transport() == TransportState::Playing
+    }
+
+    /// Observed `tosu` inter-packet interval while playing, in milliseconds (if measured).
+    pub fn live_sync_tick_ms(&self) -> Option<f64> {
+        self.live_sync.clock_lock.observed_tick_ms()
+    }
+
+    /// Registers an immediate UI wake callback (e.g. `egui::Context::request_repaint`) invoked by
+    /// the Live Sync WebSocket worker threads on every incoming `tosu` frame.
+    pub fn set_live_sync_wake(&mut self, wake: WakeCallback) {
+        self.live_sync.wake = Some(wake);
+        if self.preferences.live_sync_enabled && self.live_sync.client.is_some() {
+            let port = if self.live_sync.active_port != 0 { self.live_sync.active_port } else { dawsu_live_sync::DEFAULT_TOSU_PORT };
+            if let Some(old) = self.live_sync.client.take() {
+                old.shutdown_async();
+            }
+            self.live_sync.client = Some(LiveSyncClient::start_with_wake(port, self.live_sync.wake.clone()));
+        }
+    }
+
     pub fn set_live_sync_enabled(&mut self, enabled: bool) {
         if self.preferences.live_sync_enabled == enabled && self.live_sync.client.is_some() == enabled {
             return;
@@ -260,7 +286,7 @@ impl Application {
         if enabled {
             let port = if self.preferences.live_sync_port == 0 { dawsu_live_sync::DEFAULT_TOSU_PORT } else { self.preferences.live_sync_port };
             self.live_sync.active_port = port;
-            self.live_sync.client = Some(LiveSyncClient::start(port));
+            self.live_sync.client = Some(LiveSyncClient::start_with_wake(port, self.live_sync.wake.clone()));
             self.live_sync.connected_v2 = false;
             self.live_sync.connected_precise = false;
             self.live_sync.last_precise_tick_ns = None;
@@ -592,7 +618,7 @@ impl Application {
                 old.shutdown_async();
             }
             self.live_sync.active_port = desired_port;
-            self.live_sync.client = Some(LiveSyncClient::start(desired_port));
+            self.live_sync.client = Some(LiveSyncClient::start_with_wake(desired_port, self.live_sync.wake.clone()));
         }
 
         let mut events = Vec::new();
@@ -703,7 +729,7 @@ impl Application {
                 }
             }
             if let Some((ms, since)) = self.live_sync.pending_outbound_seek
-                && since.elapsed() >= Duration::from_millis(80)
+                && since.elapsed() >= Duration::from_millis(25)
                 && self.live_sync.outbound_job.is_none()
             {
                 self.notify_outbound_seek(ms);

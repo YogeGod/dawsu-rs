@@ -58,7 +58,7 @@ pub(crate) fn send_osu_play_pause_at(expected_map_title: &str, seek_ms: Option<f
     {
         if let Some(ms) = seek_ms {
             let _ = send_osu_edit_seek_inner(ms, osu_exe, false);
-            std::thread::sleep(std::time::Duration::from_millis(80));
+            std::thread::sleep(std::time::Duration::from_millis(50));
         }
         play_pause_stable_with(&mut super::Win32Windows, expected_map_title)
     }
@@ -85,10 +85,13 @@ fn spawn_osu_edit_uri(exe: &Path, uri: &str, restore_focus: bool) -> Result<(), 
     let prev_fg = if restore_focus { win.foreground() } else { 0 };
     std::process::Command::new(exe).arg(uri).spawn().map_err(|err| format!("Sending seek to osu!stable failed ({err})."))?;
     if restore_focus && prev_fg != 0 {
-        std::thread::sleep(std::time::Duration::from_millis(140));
-        let cur_fg = win.foreground();
-        if cur_fg != prev_fg && win.title(cur_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some()) {
-            let _ = win.bring_forward(prev_fg);
+        for _ in 0..12 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let cur_fg = win.foreground();
+            if cur_fg != prev_fg && win.title(cur_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some()) {
+                let _ = win.bring_forward(prev_fg);
+                break;
+            }
         }
     }
     Ok(())
@@ -158,7 +161,12 @@ fn play_pause_stable_with<S: OsuWindowSystem>(sys: &mut S, expected_map_title: &
         if !sys.bring_forward(hwnd) {
             return Err("Could not bring osu!stable forward to toggle Play/Pause.".into());
         }
-        sys.sleep_ms(100);
+        for _ in 0..10 {
+            if sys.foreground() == hwnd {
+                break;
+            }
+            sys.sleep_ms(10);
+        }
     }
     if sys.foreground() != hwnd {
         return Err("osu!stable did not stay in the foreground. Play/Pause was not sent.".into());
@@ -170,7 +178,7 @@ fn play_pause_stable_with<S: OsuWindowSystem>(sys: &mut S, expected_map_title: &
     sys.key(VK_SPACE, false);
     sys.key(VK_SPACE, true);
     if prev_fg != 0 && prev_fg != hwnd {
-        sys.sleep_ms(40);
+        sys.sleep_ms(20);
         let _ = sys.bring_forward(prev_fg);
     }
     Ok(())

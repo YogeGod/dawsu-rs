@@ -546,7 +546,17 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
     if prev_fg != hwnd && !sys.bring_forward(hwnd) {
         return reload_result("focus_blocked", "Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. Nothing was sent.");
     }
-    sys.sleep_ms(if restore_focus { 140 } else { 300 });
+    if restore_focus {
+        for _ in 0..12 {
+            if sys.foreground() == hwnd {
+                break;
+            }
+            sys.sleep_ms(10);
+        }
+        sys.sleep_ms(20);
+    } else {
+        sys.sleep_ms(300);
+    }
     if let Some(refused) = recheck_osu_window(sys, hwnd, id, "Nothing was sent.") {
         return refused;
     }
@@ -566,7 +576,17 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
             ctrl.0.key(VK_L, true);
         }
     }
-    sys.sleep_ms(if restore_focus { 80 } else { 100 });
+    if restore_focus {
+        for _ in 0..7 {
+            let fg = sys.foreground();
+            if fg != hwnd && sys.is_dialog_of(fg, hwnd) {
+                break;
+            }
+            sys.sleep_ms(10);
+        }
+    } else {
+        sys.sleep_ms(100);
+    }
     let foreground = sys.foreground();
     let revert_prompt = foreground != hwnd && sys.is_dialog_of(foreground, hwnd);
     if !revert_prompt && let Some(refused) = recheck_osu_window(sys, hwnd, id, "Ctrl+L was sent, Enter was not.") {
@@ -575,7 +595,7 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
     sys.key(VK_RETURN, false);
     sys.key(VK_RETURN, true);
     if restore_focus && prev_fg != 0 && prev_fg != hwnd {
-        sys.sleep_ms(60);
+        sys.sleep_ms(35);
         let _ = sys.bring_forward(prev_fg);
     }
     reload_result("reloaded_stable", "Sent Ctrl+L to osu! to reload the saved difficulty.")
