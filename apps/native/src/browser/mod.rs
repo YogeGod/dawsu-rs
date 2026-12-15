@@ -191,6 +191,9 @@ pub struct Browser {
     pub(crate) window_row_focused: bool,
     /// The full sample browser is also open in its own OS window.
     pub window_open: bool,
+    /// Optional whole-pack/multi-select mode: match samples by osu! hitsound slot to replace
+    /// existing map lanes in place; unmatched samples are added as new lanes. Off by default.
+    pub auto_fit_pack: bool,
     pub(crate) tree_expanded: BTreeSet<String>,
     /// The docked tab's open filter grid.
     pub(crate) docked_filter: facets_ui::DockedFilter,
@@ -198,6 +201,8 @@ pub struct Browser {
     pub(crate) pending_imports: Vec<imports::PendingImport>,
     /// Facets, folder tree and query being rebuilt on workers.
     pub(crate) jobs: state::Jobs,
+    /// Mapset-only pending delete confirmation (relative sample paths inside the open mapset).
+    pub confirm_delete_mapset: Option<Vec<String>>,
 }
 
 impl Browser {
@@ -206,6 +211,7 @@ impl Browser {
         self.selected_key = None;
         self.selected_keys.clear();
         self.selection_anchor = None;
+        self.confirm_delete_mapset = None;
         self.query.similar_to = None;
         self.query.folder = None;
         self.filters.packs.clear();
@@ -243,7 +249,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     ui.push_id("browser-docked", |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
         ui.add_space(6.0);
+        let prev_stamp = state.last_mapset_stamp.clone();
         let place = state::refresh(ui.ctx(), app, scene, state);
+        if prev_stamp != state.last_mapset_stamp || !matches!(state.location, MediaLocation::Mapset) {
+            state.confirm_delete_mapset = None;
+        }
         state.root_key = place.root_key.clone();
         let data_root = app.data_root().to_path_buf();
         let (pool, fingerprints) = (state.services.pool(&data_root), state.services.fingerprints(&data_root));
@@ -256,6 +266,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if state.filters_open {
             crate::browser_filters::show(ui, &mut state.query);
         }
+        let mut import_pack = false;
         if let (Some(source), Some(cache)) = (state.source.as_ref(), state.query_cache.as_ref()) {
             let tag_names = state.services.tags.as_ref().map(|t| t.tag_names()).unwrap_or_default();
             let view = facets_ui::FacetView { facets: &source.facets, counts: &cache.result.counts, tag_names: &tag_names };
@@ -263,14 +274,30 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
             if state.filters.active_count() > 0 {
                 facets_ui::active_row(ui, &mut state.filters, &source.facets, cache.result.rows.len(), cache.result.total_indexed);
             }
+            import_pack = facets_ui::pack_import_strip(
+                ui,
+                facets_ui::PackImportState {
+                    pack_active: !state.filters.packs.is_empty(),
+                    folder_active: state.query.folder.is_some(),
+                    shown: cache.result.rows.len(),
+                    has_map: app.document().is_some(),
+                    busy: app.is_busy(),
+                },
+                &mut state.auto_fit_pack,
+            );
         }
-        let budget = (ui.available_height() - PREVIEW_CARD_RESERVE_H).max(92.0);
+        if import_pack {
+            actions::import_visible_pack(app, state);
+        }
+        let confirm_reserve = if state.confirm_delete_mapset.is_some() { 68.0 } else { 0.0 };
+        let budget = (ui.available_height() - PREVIEW_CARD_RESERVE_H - confirm_reserve).max(92.0);
         if let Some(ev) = list(ui, app, state, &place, budget, false) {
             actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
             ui.add_space(6.0);
             preview(ui, app, scene, state, 36.0);
+            show_delete_confirm_bar(ui, app, state);
         });
     });
 }
@@ -328,6 +355,7 @@ pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
             selected_key: state.selected_key.as_deref(),
             selected_keys: &state.selected_keys,
             drag_ctx: DragContext { is_external: !matches!(state.location, MediaLocation::Mapset), root: Some(root) },
+            is_mapset: matches!(state.location, MediaLocation::Mapset),
             focus_next: &mut view.focus_next,
             scroll_to_row: &mut view.scroll_to_row,
             scroll_offset_y: &mut view.scroll_offset_y,
@@ -369,7 +397,9 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     });
     let select_tooltip = target_title.as_ref().map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
     let selected_count = actions::selected_visible(state).len();
-    let import_tooltip = if selected_count > 1 {
+    let import_tooltip = if selected_count > 1 && state.auto_fit_pack {
+        format!("Auto-fit {selected_count} selected samples into matching osu! slots in one Undo step (unmatched samples are added as new lanes)")
+    } else if selected_count > 1 {
         format!("Import {selected_count} selected samples as new timeline lanes")
     } else {
         "Import as a new timeline lane".to_string()
@@ -398,6 +428,8 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
         select_tooltip: &select_tooltip,
         can_import: !busy && has_map && selected_count > 0,
         import_tooltip: &import_tooltip,
+        can_delete_mapset: !busy && has_map && matches!(state.location, MediaLocation::Mapset) && selected_count > 0,
+        auto_fit_pack: state.auto_fit_pack,
         trim_to_attack: app.preferences().media_trim_to_attack,
         favorite,
         wave_h,
@@ -406,6 +438,69 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     };
     if let Some(action) = crate::browser_preview::show(ui, preview_snap.as_ref(), footer) {
         actions::handle_preview_action(app, scene, state, action);
+    }
+}
+
+/// Compact inline confirmation bar for deleting selected sample(s) from the open mapset folder.
+/// Shared by both the docked Media tab and the wide Sample Browser window.
+pub(crate) fn show_delete_confirm_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser) {
+    if !matches!(state.location, MediaLocation::Mapset) || app.document().is_none() {
+        state.confirm_delete_mapset = None;
+        return;
+    }
+    let Some(keys) = state.confirm_delete_mapset.clone() else {
+        return;
+    };
+    if keys.is_empty() {
+        state.confirm_delete_mapset = None;
+        return;
+    }
+    let p = crate::theme::palette();
+    let esc = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+    let mut do_delete = false;
+    let mut do_cancel = esc;
+    let fill = egui::Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 20);
+    let border = egui::Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 120);
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(egui::Stroke::new(1.0, border))
+        .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
+                ui.label(RichText::new(format!("Delete {} sample(s) from mapset folder? (Backed up to removed-samples)", keys.len())).size(11.0).color(p.text));
+                ui.horizontal(|ui| {
+                    let danger_fill = egui::Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 36);
+                    let yes_btn = ui.add_enabled(
+                        !app.is_busy(),
+                        egui::Button::new(RichText::new("Yes, delete").size(11.0).color(p.error))
+                            .fill(danger_fill)
+                            .stroke(egui::Stroke::new(1.0, border))
+                            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SMALL))
+                            .min_size(egui::vec2(76.0, 22.0)),
+                    );
+                    if yes_btn.clicked() {
+                        do_delete = true;
+                    }
+                    let cancel_btn = ui.add(
+                        egui::Button::new(RichText::new("Cancel").size(11.0).color(p.text))
+                            .fill(p.control)
+                            .stroke(egui::Stroke::new(1.0, p.border))
+                            .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SMALL))
+                            .min_size(egui::vec2(54.0, 22.0)),
+                    );
+                    if cancel_btn.clicked() {
+                        do_cancel = true;
+                    }
+                });
+            });
+        });
+    if do_delete {
+        actions::confirm_delete_mapset(app, state, &keys);
+    } else if do_cancel {
+        state.confirm_delete_mapset = None;
     }
 }
 

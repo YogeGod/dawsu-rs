@@ -375,3 +375,61 @@ pub(crate) fn active_row(ui: &mut egui::Ui, filters: &mut BrowserFilters, facets
         }
     });
 }
+
+pub(crate) const AUTO_FIT_TOOLTIP: &str = "Optional: match samples by osu! hitsound slot (e.g. drum-hitnormal, soft-hitclap2) to replace existing map lanes in place in one Undo step; unmatched samples are added as new lanes.";
+
+pub(crate) struct PackImportState {
+    pub pack_active: bool,
+    pub folder_active: bool,
+    pub shown: usize,
+    pub has_map: bool,
+    pub busy: bool,
+}
+
+/// Compact whole-pack or folder import strip shown below the active filter row when a pack or
+/// folder filter is active and 1..=128 rows are visible with an open map. Returns `true` when the
+/// primary import button is clicked.
+pub(crate) fn pack_import_strip(ui: &mut egui::Ui, info: PackImportState, auto_fit_pack: &mut bool) -> bool {
+    if !info.has_map || !(info.pack_active || info.folder_active) || !(1..=128).contains(&info.shown) {
+        return false;
+    }
+    let p = crate::theme::palette();
+    let mut clicked = false;
+    let scope = if info.pack_active { "pack" } else { "folder" };
+    let shown = info.shown;
+    let label = format!("+ Import {scope} ({shown})");
+    let tip = if *auto_fit_pack {
+        format!("Auto-fit all {shown} shown {scope} samples into matching osu! slots in one Undo step (unmatched samples are added as new lanes)")
+    } else {
+        format!("Import all {shown} shown {scope} samples as new timeline lanes in one Undo step")
+    };
+    egui::Frame::new()
+        .fill(p.chrome)
+        .stroke(Stroke::new(1.0, p.border))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .inner_margin(egui::Margin::symmetric(6, 4))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 4.0);
+                let enabled = !info.busy;
+                let fill = if enabled { p.accent } else { p.control };
+                let ink = if enabled { p.accent_ink } else { p.disabled };
+                let btn = ui
+                    .add_enabled(
+                        enabled,
+                        egui::Button::new(RichText::new(label).size(11.0).color(ink))
+                            .fill(fill)
+                            .stroke(Stroke::NONE)
+                            .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                            .min_size(egui::vec2(0.0, 22.0)),
+                    )
+                    .on_hover_text(&tip)
+                    .on_disabled_hover_text("Wait for the current task to finish");
+                if btn.clicked() {
+                    clicked = true;
+                }
+                ui.checkbox(auto_fit_pack, RichText::new("Auto-fit to current map").size(11.0).color(p.text)).on_hover_text(AUTO_FIT_TOOLTIP);
+            });
+        });
+    clicked
+}

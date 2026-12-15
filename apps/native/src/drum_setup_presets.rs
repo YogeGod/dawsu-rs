@@ -34,9 +34,11 @@ pub struct PresetsUi {
     confirm_delete: Option<String>,
     /// The last job's outcome, shown under the list.
     pub status: Option<Result<String, String>>,
-    /// The preset whose samples Drum Map Setup's Save puts in the file ("Include samples from
-    /// preset"); `None` saves the drum map without samples.
+    /// The preset or Hitsound Pack whose samples Drum Map Setup's Save puts in the file ("Include
+    /// samples from preset / pack") and that Load applies directly to the active drum map.
     pub export_samples: Option<String>,
+    /// Last active drum map name for which a matching Hitsound Pack was auto-selected.
+    last_auto_map: Option<String>,
     fitting: Option<((u64, ViewStateToken), Vec<SamplePresetItem>)>,
 }
 
@@ -48,6 +50,7 @@ impl PresetsUi {
         self.focus_name = false;
         self.name_had_focus = false;
         self.confirm_delete = None;
+        self.last_auto_map = None;
         self.fitting = None;
         self.status = None;
     }
@@ -94,25 +97,74 @@ fn fitting(app: &Application, drums: &DrumView, state: &mut PresetsUi) -> Vec<Sa
             *chosen = None;
         }
     }
+    // Auto-select the matching Hitsound Pack when switching to a drum map with the same name
+    // (e.g. `midorijeon [BASIC] Metal Expanded`).
+    let active_map = drums.active_map_name(app);
+    if active_map != state.last_auto_map {
+        state.last_auto_map = active_map.clone();
+        if let Some(map_name) = active_map.as_deref()
+            && let Some(matched) = fitting.iter().find(|item| dawsu_application::hitsound_pack_presets::pack_matches_drum_map_name(&item.name, map_name))
+        {
+            state.export_samples = Some(matched.id.clone());
+            state.selected = Some(matched.id.clone());
+        }
+    }
     fitting
 }
 
-/// "Include samples from preset": the preset whose samples Drum Map Setup's Save puts in the file.
-pub fn export_samples_picker(ui: &mut egui::Ui, app: &Application, drums: &DrumView, state: &mut PresetsUi) {
+fn preset_display_label(item: &SamplePresetItem) -> String {
+    if dawsu_application::hitsound_pack_presets::is_pack_preset_id(&item.id) { format!("[Pack] {}", item.name) } else { item.name.clone() }
+}
+
+/// "Include samples from preset / pack": choose a saved sample preset or matching Hitsound Pack
+/// for Save/Export AND load its samples directly onto the active drum map with one click.
+pub fn export_samples_picker(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut PresetsUi) {
     let p = crate::theme::palette();
+    let running = app.sample_preset_job_running();
     let fitting = fitting(app, drums, state);
-    ui.label(RichText::new("Include samples from preset").size(11.0).color(p.muted));
-    let chosen = state.export_samples.as_ref().and_then(|id| fitting.iter().find(|item| &item.id == id));
-    egui::ComboBox::from_id_salt("drum-setup-export-samples")
-        .selected_text(chosen.map_or("No samples", |item| item.name.as_str()))
-        .width(170.0)
-        .truncate()
-        .show_ui(ui, |ui| {
+    ui.label(RichText::new("Include samples from preset").size(11.0).color(p.muted))
+        .on_hover_text("Choose a hitsound pack or saved sample preset to bundle when saving or load onto this drum map");
+    let chosen = state.export_samples.as_ref().and_then(|id| fitting.iter().find(|item| &item.id == id)).cloned();
+    let selected_text = chosen.as_ref().map_or_else(|| "No samples".to_string(), preset_display_label);
+    let mut load_now: Option<String> = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        egui::ComboBox::from_id_salt("drum-setup-export-samples").selected_text(selected_text).width(164.0).truncate().show_ui(ui, |ui| {
             ui.selectable_value(&mut state.export_samples, None, "No samples");
-            for item in &fitting {
-                ui.selectable_value(&mut state.export_samples, Some(item.id.clone()), &item.name);
+            let packs: Vec<&SamplePresetItem> = fitting.iter().filter(|i| dawsu_application::hitsound_pack_presets::is_pack_preset_id(&i.id)).collect();
+            let saved: Vec<&SamplePresetItem> = fitting.iter().filter(|i| !dawsu_application::hitsound_pack_presets::is_pack_preset_id(&i.id)).collect();
+            if !packs.is_empty() {
+                ui.label(RichText::new("Hitsound packs").size(10.0).color(p.muted));
+                for item in &packs {
+                    if ui.selectable_value(&mut state.export_samples, Some(item.id.clone()), preset_display_label(item)).clicked() {
+                        state.selected = Some(item.id.clone());
+                    }
+                }
+            }
+            if !saved.is_empty() {
+                if !packs.is_empty() {
+                    ui.label(RichText::new("Saved presets").size(10.0).color(p.muted));
+                }
+                for item in saved {
+                    if ui.selectable_value(&mut state.export_samples, Some(item.id.clone()), &item.name).clicked() {
+                        state.selected = Some(item.id.clone());
+                    }
+                }
             }
         });
+        let can_load = chosen.is_some() && !running;
+        let load_btn = crate::drum_setup::sidebar_btn(ui, "Load", 56.0, can_load, false)
+            .on_hover_text("Load this pack or preset's samples onto the active drum map's osu! lanes (one Undo step)")
+            .on_disabled_hover_text(if running { WAIT_FOR_JOB } else { "Pick a hitsound pack or sample preset first" });
+        if load_btn.clicked()
+            && let Some(item) = chosen
+        {
+            load_now = Some(item.id);
+        }
+    });
+    if let Some(id) = load_now {
+        send(app, drums, state, PresetAction::Apply { id });
+    }
 }
 
 pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, state: &mut PresetsUi, pack: &mut Option<vst3_pack_dialog::PackDialog>) {
@@ -127,36 +179,40 @@ pub fn presets_section(ui: &mut egui::Ui, app: &mut Application, drums: &mut Dru
     }
     let fitting = fitting(app, drums, state);
 
-    ui.label(RichText::new("Sample presets").size(12.5).color(p.secondary).strong());
+    ui.label(RichText::new("Sample presets").size(12.5).color(p.secondary).strong())
+        .on_hover_text("Saved sample presets and matching Hitsound Packs for this drum map");
     ui.add_space(4.0);
     egui::ScrollArea::vertical().id_salt("drum-setup-sample-presets").max_height(92.0).auto_shrink([false, true]).show(ui, |ui| {
         if fitting.is_empty() {
-            ui.label(RichText::new("No sample presets for this drum map.").size(11.0).color(p.muted));
+            ui.label(RichText::new("No sample presets or hitsound packs fit this drum map.").size(11.0).color(p.muted));
         }
         for item in &fitting {
             let on = state.selected.as_deref() == Some(item.id.as_str());
-            let label = format!("{} ({})", item.name, size_label(item.size_bytes));
+            let label = format!("{} ({})", preset_display_label(item), size_label(item.size_bytes));
             if ui.selectable_label(on, RichText::new(label).size(11.5)).clicked() {
                 state.selected = Some(item.id.clone());
+                state.export_samples = Some(item.id.clone());
                 state.confirm_delete = None;
             }
         }
     });
 
     let chosen = state.selected.clone().filter(|_| !running);
+    let chosen_is_pack = chosen.as_deref().is_some_and(dawsu_application::hitsound_pack_presets::is_pack_preset_id);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
-        let pick_first = if running { WAIT_FOR_JOB } else { "Pick a sample preset first" };
+        let pick_first = if running { WAIT_FOR_JOB } else { "Pick a sample preset or hitsound pack first" };
         let apply = crate::drum_setup::sidebar_btn(ui, "Apply", 68.0, chosen.is_some(), false)
-            .on_hover_text("Use the preset's samples on this map's drum rows (one Undo step)")
+            .on_hover_text("Load the selected preset or hitsound pack's samples onto this map's drum rows (one Undo step)")
             .on_disabled_hover_text(pick_first);
         if apply.clicked()
             && let Some(id) = chosen.clone()
         {
             send(app, drums, state, PresetAction::Apply { id });
         }
-        let delete = crate::drum_setup::sidebar_btn(ui, "Delete", 68.0, chosen.is_some(), true);
-        if delete.on_hover_text("Delete the selected sample preset").on_disabled_hover_text(pick_first).clicked() {
+        let delete = crate::drum_setup::sidebar_btn(ui, "Delete", 68.0, chosen.is_some() && !chosen_is_pack, true);
+        let delete_disabled_tip = if chosen_is_pack { "Hitsound packs live in your Sample Library and cannot be deleted here" } else { pick_first };
+        if delete.on_hover_text("Delete the selected sample preset").on_disabled_hover_text(delete_disabled_tip).clicked() {
             state.confirm_delete = chosen.clone();
         }
     });

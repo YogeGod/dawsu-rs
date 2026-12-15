@@ -1007,6 +1007,15 @@ impl Native {
                 {
                     self.app.set_error(Some(error));
                 }
+                // When editing inside Slider sounds, Ctrl+A selects only slider sounds (not hitsounds).
+                if !over_graph
+                    && !browser_keys
+                    && !self.app.is_stroke_open()
+                    && self.view.slider_lanes.is_editing_sliders(&self.app, &ctx)
+                    && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
+                {
+                    self.view.slider_lanes.select_all(&self.app);
+                }
                 // Set again by their parts this frame when they still have the keyboard.
                 let mark_keys = problems::take_mark_focused();
                 let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));

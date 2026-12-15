@@ -316,3 +316,152 @@ fn clicking_slider_tick_dot_opens_popover_and_changes_tick_sample() {
     assert_eq!(fs::read(scratch.path("drum-slidertick2.wav")).unwrap(), wav_a_bytes, "second import must never overwrite existing drum-slidertick2.wav");
     assert_eq!(fs::read(scratch.path("drum-slidertick3.wav")).unwrap(), wav_b_bytes);
 }
+
+const MULTI_SLIDER_TEST_MAP: &str = concat!(
+    "osu file format v14\r\n",
+    "[General]\r\nMode:0\r\n",
+    "[Metadata]\r\nTitle:SliderMulti\r\nArtist:Test\r\nVersion:Hard\r\n",
+    "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+    "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n",
+    "[HitObjects]\r\n",
+    "100,100,1000,2,0,L|240:100,1,140,0|0,0:0|0:0,0:0:0:0:\r\n",
+    "100,100,1800,2,0,L|240:100,1,140,0|0,0:0|0:0,0:0:0:0:\r\n",
+    "100,100,2600,2,0,L|240:100,1,140,0|0,0:0|0:0,0:0:0:0:\r\n",
+);
+
+#[test]
+fn slider_samples_multi_select_group_edit_inspector_and_cycle_tint() {
+    let _palette = super::palette_lock();
+    let scratch = Scratch::new("kittest-slider-multi-select");
+    let map = scratch.path("SliderMulti.osu");
+    fs::write(&map, MULTI_SLIDER_TEST_MAP).unwrap();
+    let mut h = build_harness_with_size(&scratch, DEFAULT_WITH_OVERVIEW);
+    open_copied_map(&mut h, map);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.update_preferences(|p| p.show_inspector = true);
+    h.state_mut().app.set_tool(ToolKind::Select);
+    h.run_steps(2);
+    expand_drawer(&mut h);
+
+    let bar_center = |h: &egui_kittest::Harness<'_, crate::Native>, body_idx: usize| {
+        let s = h.state();
+        let tl = s.view.drop_geom.timeline;
+        let time_left = s.view.drop_geom.time_left;
+        let info = s.app.slider_body_info(body_idx).unwrap();
+        let mid_ms = (info.start_ms + info.end_ms) * 0.5;
+        let song_bottom = tl.top() + crate::timeline::RULER_H + s.view.song_height;
+        let y = song_bottom + crate::slider_lanes::HEADER_H + crate::slider_lanes::lane_h(&s.app) * 0.5;
+        egui::pos2(time_left + s.view.x_of(mid_ms), y)
+    };
+
+    // 1. Click slider 0, then Ctrl+Click slider 1 to multi-select both.
+    let p0 = bar_center(&h, 0);
+    h.input_mut().events.push(Event::PointerMoved(p0));
+    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    assert_eq!(h.state().view.slider_lanes.selected_bodies_vec(&h.state().app), vec![0]);
+
+    let p1 = bar_center(&h, 1);
+    h.input_mut().time = Some(h.ctx.input(|i| i.time) + 1.0);
+    h.input_mut().events.push(Event::PointerMoved(p1));
+    h.input_mut().events.push(Event::PointerButton { pos: p1, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::CTRL });
+    h.input_mut().events.push(Event::PointerButton { pos: p1, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::CTRL });
+    h.run_steps(3);
+    assert_eq!(h.state().view.slider_lanes.selected_bodies_vec(&h.state().app), vec![0, 1]);
+
+    // 2. Left Inspector shows multi-slider controls and edits slide set to Normal in ONE Undo step.
+    assert!(h.query_by_label("Slider body sounds (2 sliders)").is_some(), "Left Inspector must show multi-slider body controls when 2+ sliders are selected");
+    let hist_before = h.state().app.document().unwrap().composer.history.position();
+    h.get_by_label("Slide & tick Normal").click();
+    h.run_steps(2);
+    assert_eq!(h.state().app.slider_body_info(0).unwrap().set, Some(SampleSet::Normal));
+    assert_eq!(h.state().app.slider_body_info(1).unwrap().set, Some(SampleSet::Normal));
+    assert_eq!(h.state().app.slider_body_info(2).unwrap().set, Some(SampleSet::Soft), "unselected slider must stay untouched");
+    assert_eq!(h.state().app.document().unwrap().composer.history.position(), hist_before + 1, "group slide-set edit must record a single Undo step");
+
+    // 3. Drawer whistle switch enables slide whistle on ALL selected sliders in ONE Undo step.
+    let hist_w = h.state().app.document().unwrap().composer.history.position();
+    h.get_by_label(crate::slider_lanes::WHISTLE_SWITCH_LABEL).click();
+    h.run_steps(2);
+    assert!(h.state().app.slider_body_info(0).unwrap().whistle);
+    assert!(h.state().app.slider_body_info(1).unwrap().whistle);
+    assert!(!h.state().app.slider_body_info(2).unwrap().whistle, "unselected slider must keep whistle off");
+    assert_eq!(h.state().app.document().unwrap().composer.history.position(), hist_w + 1, "group whistle toggle must record a single Undo step");
+
+    // Single Undo reverts whistle on both sliders; next Undo reverts slide set on both sliders.
+    h.state_mut().app.command("undo");
+    h.run_steps(2);
+    assert!(!h.state().app.slider_body_info(0).unwrap().whistle && !h.state().app.slider_body_info(1).unwrap().whistle);
+    h.state_mut().app.command("undo");
+    h.run_steps(2);
+    assert_eq!(h.state().app.slider_body_info(0).unwrap().set, Some(SampleSet::Soft));
+    assert_eq!(h.state().app.slider_body_info(1).unwrap().set, Some(SampleSet::Soft));
+
+    // 4. Esc clears selection; marquee drag selects all 3 sliders.
+    h.input_mut().events.push(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.input_mut().events.push(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    assert!(h.state().view.slider_lanes.selected_bodies.is_empty(), "Esc must clear slider drawer selection");
+
+    let (m_start, m_end) = {
+        let s = h.state();
+        let tl = s.view.drop_geom.timeline;
+        let time_left = s.view.drop_geom.time_left;
+        let song_bottom = tl.top() + crate::timeline::RULER_H + s.view.song_height;
+        let y0 = song_bottom + crate::slider_lanes::HEADER_H;
+        let lh = crate::slider_lanes::lane_h(&s.app);
+        let x_start = time_left + s.view.x_of(700.0);
+        let x_end = time_left + s.view.x_of(3300.0);
+        assert!(x_start > time_left && x_end < tl.right(), "marquee bounds must lie inside timeline");
+        (egui::pos2(x_start, y0 + 4.0), egui::pos2(x_end, y0 + lh + 10.0))
+    };
+    h.input_mut().events.push(Event::PointerMoved(m_start));
+    h.input_mut().events.push(Event::PointerButton { pos: m_start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.step();
+    h.input_mut().events.push(Event::PointerMoved(m_end));
+    h.step();
+    h.input_mut().events.push(Event::PointerButton { pos: m_end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    assert_eq!(h.state().view.slider_lanes.selected_bodies_vec(&h.state().app), vec![0, 1, 2]);
+
+    // 5. Active cycle region paints the same cycle tint over the Slider sounds rows.
+    h.state_mut().app.set_locators(1000.0, 2600.0, true);
+    h.run_steps(2);
+    let p = crate::theme::palette();
+    let drawer_grid = {
+        let s = h.state();
+        let tl = s.view.drop_geom.timeline;
+        let time_left = s.view.drop_geom.time_left;
+        let y0 = tl.top() + crate::timeline::RULER_H + s.view.song_height + crate::slider_lanes::HEADER_H;
+        egui::Rect::from_min_max(egui::pos2(time_left, y0), egui::pos2(tl.right(), y0 + 3.0 * crate::slider_lanes::lane_h(&s.app)))
+    };
+    let has_cycle_tint = flatten_shapes(&h).iter().any(|shape| match shape {
+        egui::Shape::Rect(r) => {
+            r.fill == p.cycle_tint && (r.rect.top() - drawer_grid.top()).abs() < 1.0 && (r.rect.bottom() - drawer_grid.bottom()).abs() < 1.0
+        }
+        _ => false,
+    });
+    assert!(has_cycle_tint, "active cycle region must light up the Slider sounds drawer rows with cycle_tint");
+
+    // 6. When editing Slider sounds, Ctrl+A selects ONLY slider sounds (not hitsounds).
+    h.input_mut().events.push(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
+    h.input_mut().events.push(Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    assert!(h.state().view.slider_lanes.selected_bodies.is_empty());
+    // Click slider 0 to focus Slider sounds editing, then press Ctrl+A.
+    let p0 = bar_center(&h, 0);
+    h.input_mut().events.push(Event::PointerMoved(p0));
+    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    h.input_mut().events.push(Event::PointerButton { pos: p0, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    h.run_steps(2);
+    h.input_mut().events.push(Event::Key { key: egui::Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND });
+    h.input_mut().events.push(Event::Key { key: egui::Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::COMMAND });
+    h.run_steps(2);
+    assert_eq!(
+        h.state().view.slider_lanes.selected_bodies_vec(&h.state().app),
+        vec![0, 1, 2],
+        "Ctrl+A while editing Slider sounds must select all slider sounds"
+    );
+    assert!(h.state().app.document().unwrap().composer.selected.is_empty(), "Ctrl+A while editing Slider sounds must NOT select main-timeline hitsounds");
+}

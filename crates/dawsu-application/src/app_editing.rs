@@ -390,7 +390,9 @@ impl Application {
         let Some(document) = &self.document else { return };
         let composer = &document.composer;
         let hits = composer.hitsounds();
-        let visible = |lane: &SampleIdentity| !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, logical)| logical == lane);
+        let visible = |lane: &SampleIdentity| {
+            !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, logical)| logical == lane) && !crate::sound_groups::is_slider_identity(lane)
+        };
         let wanted = slot.as_ref().map(|slot| hits.lane_slots().find_map(|(source, logical)| (logical == slot).then_some(source)).unwrap_or(slot));
         self.active_lane = wanted
             .and_then(|wanted| composer.lanes.iter().position(|lane| lane == wanted && visible(lane)))

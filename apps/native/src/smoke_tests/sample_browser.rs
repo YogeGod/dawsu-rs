@@ -406,6 +406,155 @@ fn the_sidebar_shows_the_way_into_the_browser_a_breadcrumb_a_one_time_hint_f3_an
     assert!(harness.state().browser.window_open, "View > Sample browser opens it");
 }
 
+#[test]
+fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_one_undo() {
+    let scratch = Scratch::new("smoke-sample-browser-pack-autofit");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = scratch.path("library");
+    let pack = lib.join("Custom Kit");
+    // Two files match existing single-index osu! slots in the synthetic map (`soft-hitwhistle`
+    // and `drum-hitfinish`), plus one non-slot file that must be added as a new lane.
+    write_hit(&pack.join("soft-hitwhistle.wav"), 44_100, 0, 6_000);
+    write_hit(&pack.join("drum-hitfinish.wav"), 44_100, 0, 6_000);
+    write_hit(&pack.join("extra_perc.wav"), 44_100, 0, 6_000);
+    // A second folder so Pack filtering narrows the list.
+    write_hit(&lib.join("Other/spare_kick.wav"), 44_100, 0, 6_000);
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = true;
+    });
+    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
+    harness.run_steps(3);
+
+    assert!(!harness.state().browser.auto_fit_pack, "auto_fit_pack must be off by default");
+    assert!(harness.query_by_label("+ Import pack (3)").is_none(), "pack import strip stays hidden before picking a pack");
+    assert!(harness.query_by_label("Auto-fit to current map").is_none());
+
+    // Filter to Custom Kit in the docked tab: the whole-pack strip appears with the optional checkbox.
+    harness.get_by_label("Pack filter").click();
+    harness.run_steps(2);
+    harness.get_by_label("Custom Kit (3)").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("+ Import pack (3)").is_some(), "pack import button shows for filtered pack");
+    assert!(harness.query_by_label("Auto-fit to current map").is_some(), "auto-fit checkbox shows beside it");
+    assert!(!harness.state().browser.auto_fit_pack, "auto_fit_pack stays off until opted in");
+
+    // Opt in to Auto-fit to current map and click + Import pack (3).
+    harness.get_by_label("Auto-fit to current map").click();
+    harness.run_steps(2);
+    assert!(harness.state().browser.auto_fit_pack);
+
+    let visible_lanes_before = harness.state().scene.as_ref().unwrap().lane_order.len();
+    let custom_samples_before = harness.state().scene.as_ref().unwrap().lanes.iter().filter(|l| l.sample.is_some()).count();
+    let hits_before = total_hits(harness.state());
+    let hist_before = harness.state().app.document().unwrap().composer.history.position();
+
+    harness.get_by_label("+ Import pack (3)").click();
+    harness.run_steps(3);
+    wait_imports(&mut harness);
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+
+    let scene = harness.state().scene.as_ref().unwrap();
+    assert_eq!(scene.lane_order.len(), visible_lanes_before + 1, "2 matched slots replaced in place, 1 unmatched file added as new visible lane");
+    assert_eq!(
+        scene.lanes.iter().filter(|l| l.sample.is_some()).count(),
+        custom_samples_before + 3,
+        "2 replaced lanes + 1 new lane all carry imported samples"
+    );
+    assert_eq!(total_hits(harness.state()), hits_before, "existing hits on replaced lanes are preserved");
+    assert_eq!(harness.state().app.document().unwrap().composer.history.position(), hist_before + 1, "whole-pack auto-fit records a single Undo step");
+
+    // One Undo reverses both the in-place slot replacements and the newly added lane.
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(3);
+    let scene_after_undo = harness.state().scene.as_ref().unwrap();
+    assert_eq!(harness.state().app.document().unwrap().composer.history.position(), hist_before, "one Undo returns to pre-import history position");
+    assert!(
+        !scene_after_undo.lane_order.iter().filter_map(|&idx| scene_after_undo.lanes.get(idx)).any(|l| l.sample.as_deref() == Some("sparkle.wav")),
+        "one Undo hides the newly added unmatched lane"
+    );
+    assert!(
+        scene_after_undo.lanes.iter().filter(|l| l.sample.is_some()).all(|l| l.hit_count == 0),
+        "one Undo moves hits back off the replaced custom sample lanes onto their original skin slots"
+    );
+    assert_eq!(total_hits(harness.state()), hits_before);
+}
+
+#[test]
+fn delete_button_only_appears_in_mapset_and_archives_deleted_sample_before_refreshing() {
+    let scratch = Scratch::new("smoke-sample-browser-delete-mapset");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mapset = source.parent().unwrap().to_path_buf();
+    let sample_a = mapset.join("custom_snare.wav");
+    let sample_b = mapset.join("custom_hat.wav");
+    write_hit(&sample_a, 44_100, 0, 6_000);
+    write_hit(&sample_b, 44_100, 0, 4_000);
+    let orig_bytes = fs::read(&sample_a).unwrap();
+
+    let lib = pack_library(&scratch);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = true;
+    });
+
+    // 1. Hitsound Library: selecting a sample must NEVER show a Delete button.
+    harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    let lib_cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
+    step_until(&mut harness, Duration::from_secs(5), |n| lib_cache.is_file() && n.browser.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 11));
+    harness.run_steps(3);
+    harness.get_by_label("kick_punchy_02.wav").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().browser.selected_key(), Some("Lasse/kick_punchy_02.wav"));
+    let right_zone = harness.state().zones.right_zone.expect("Right Zone visible");
+    assert!(
+        !harness.query_all_by_label("Delete").any(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && right_zone.contains(n.rect().center())),
+        "Hitsound Library must never show a Delete button in the Sample Browser"
+    );
+
+    // 2. Mapset: selecting a mapset .wav shows Delete -> confirmation bar -> deletes, archives, refreshes.
+    harness.state_mut().browser.switch_location(MediaLocation::Mapset);
+    step_until(&mut harness, Duration::from_secs(5), |n| n.browser.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 2));
+    harness.run_steps(3);
+    harness.get_by_label("custom_snare.wav").click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().browser.selected_key(), Some("custom_snare.wav"));
+
+    let delete_btn = harness
+        .query_all_by_label("Delete")
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && right_zone.contains(n.rect().center()))
+        .expect("Mapset location must show a Delete button when a sample is selected");
+    delete_btn.click();
+    harness.run_steps(3);
+    assert_eq!(harness.state().browser.confirm_delete_mapset.as_deref(), Some(&["custom_snare.wav".to_string()][..]));
+    assert!(
+        harness.query_by_label_contains("Delete 1 sample(s) from mapset folder? (Backed up to removed-samples)").is_some(),
+        "inline confirmation bar must appear"
+    );
+
+    harness.get_by_label("Yes, delete").click();
+    harness.run_steps(3);
+
+    assert!(!sample_a.exists(), "custom_snare.wav must be removed from the mapset folder");
+    assert!(sample_b.exists(), "unselected custom_hat.wav must remain in the mapset folder");
+    assert!(harness.state().browser.confirm_delete_mapset.is_none());
+    assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
+    let archived = walk(&scratch.path("data/removed-samples"));
+    assert_eq!(archived.len(), 1, "deleted sample must be archived in data/removed-samples: {archived:?}");
+    assert_eq!(fs::read(&archived[0]).unwrap(), orig_bytes, "archived copy bytes must match deleted sample");
+
+    step_until(&mut harness, Duration::from_secs(5), |n| n.browser.query_cache.as_ref().is_some_and(|c| c.result.rows.len() == 1));
+    harness.run_steps(3);
+    assert!(harness.query_by_label("custom_snare.wav").is_none(), "deleted sample must disappear from the browser list");
+    assert!(harness.query_by_label("custom_hat.wav").is_some(), "remaining mapset sample must stay visible");
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let Ok(read) = fs::read_dir(dir) else { return Vec::new() };
     read.flatten()

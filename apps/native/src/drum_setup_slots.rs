@@ -1,0 +1,275 @@
+//! Sample-Browser-style osu! hitsound slot grid (`sample set × sound` + quick index strip) and
+//! multi-row group-editing toolbar for Drum Map Setup (`apps/native/src/drum_setup_table.rs`).
+
+use crate::drums::{DrumUi, act};
+use dawsu_application::{
+    Application,
+    drum_view::{DrumMapAction, DrumSetupRow, DrumView, DrumViewSnapshot},
+};
+use dawsu_foundation::{Hitsound, SampleSet};
+use dawsu_hitsounding::drums::VALID_SNAP_DIVISORS;
+use eframe::egui::{self, Color32, CornerRadius, RichText, Stroke};
+
+const SETS: [(SampleSet, &str); 3] = [(SampleSet::Normal, "normal"), (SampleSet::Soft, "soft"), (SampleSet::Drum, "drum")];
+const SOUNDS: [(Hitsound, &str); 4] = [(Hitsound::Normal, "normal"), (Hitsound::Whistle, "whistle"), (Hitsound::Finish, "finish"), (Hitsound::Clap, "clap")];
+const QUICK_INDICES: [(u32, &str); 8] = [(0, "skin"), (2, "2"), (3, "3"), (4, "4"), (5, "5"), (6, "6"), (7, "7"), (8, "8")];
+
+/// Parses the normalized `set-hit<sound>[index]` stem from a drum lane key (`Skin|drum-hitnormal`
+/// or `BeatmapFile|drum-hitnormal2.wav`).
+pub(crate) fn lane_slot_stem(key: &str) -> Option<String> {
+    let (_, tail) = key.split_once('|')?;
+    Some(tail.rsplit_once('.').map_or(tail, |(stem, _)| stem).to_ascii_lowercase())
+}
+
+/// Renders the Sample Browser's `Slot (sample set × sound)` grid + quick custom-index row.
+/// Returns `Some((set, sound, index))` when the user clicks a slot cell.
+pub(crate) fn osu_slot_grid(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash + std::fmt::Debug,
+    active_stem: Option<&str>,
+) -> Option<(SampleSet, Hitsound, u32)> {
+    let p = crate::theme::palette();
+    let index_id = ui.make_persistent_id(("drum-osu-slot-index", id_salt));
+    let mut index: u32 = ui.data(|d| d.get_temp(index_id)).unwrap_or_else(|| active_stem.and_then(stem_index).unwrap_or(0));
+
+    let label_w = 46.0;
+    let cell_w = 54.0;
+    let mut picked = None;
+
+    ui.label(RichText::new("Slot (sample set × sound)").size(10.5).color(p.muted));
+    ui.add_space(2.0);
+    // Column headers: normal | whistle | finish | clap (mirroring browser/facets_ui.rs).
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_sized([label_w, 14.0], egui::Label::new(""));
+        for (_, name) in SOUNDS {
+            ui.add_sized([cell_w, 14.0], egui::Label::new(RichText::new(name).size(10.0).color(p.muted)));
+        }
+    });
+
+    let suffix = if index == 0 { String::new() } else { index.to_string() };
+    for (set, set_name) in SETS {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.add_sized([label_w, 20.0], egui::Label::new(RichText::new(set_name).size(10.5).color(p.muted)));
+            for (sound, short) in SOUNDS {
+                let full_sound = match sound {
+                    Hitsound::Normal => "hitnormal",
+                    Hitsound::Whistle => "hitwhistle",
+                    Hitsound::Finish => "hitfinish",
+                    Hitsound::Clap => "hitclap",
+                };
+                let full_name = format!("{set_name}-{full_sound}{suffix}");
+                let on = active_stem.is_some_and(|s| s == full_name);
+                let cell_label = if index == 0 { short.to_string() } else { format!("{short}{index}") };
+                let (fill, ink, stroke) =
+                    if on { (p.accent, p.accent_ink, Stroke::new(1.0, p.accent)) } else { (p.control, p.text, Stroke::new(1.0, p.border)) };
+                let resp = ui.add_sized(
+                    [cell_w, 20.0],
+                    egui::Button::new(RichText::new(cell_label).size(10.5).color(ink))
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL)),
+                );
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &full_name));
+                if resp.on_hover_text(&full_name).clicked() {
+                    picked = Some((set, sound, index));
+                }
+            }
+        });
+    }
+
+    ui.add_space(3.0);
+    // Index row: 1-click chips (`skin`, `2..=8`) + DragValue for higher custom indices.
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        ui.add_sized([label_w, 18.0], egui::Label::new(RichText::new("index").size(10.5).color(p.muted)));
+        for (idx_val, label) in QUICK_INDICES {
+            let on = index == idx_val;
+            let (fill, ink, stroke) =
+                if on { (p.accent, p.accent_ink, Stroke::new(1.0, p.accent)) } else { (p.control, p.secondary, Stroke::new(1.0, p.border)) };
+            let w = if idx_val == 0 { 32.0 } else { 20.0 };
+            if ui
+                .add_sized(
+                    [w, 18.0],
+                    egui::Button::new(RichText::new(label).size(10.0).color(ink))
+                        .fill(fill)
+                        .stroke(stroke)
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL)),
+                )
+                .on_hover_text(if idx_val == 0 { "Index 0 (skin / base sound)".to_string() } else { format!("Custom index {idx_val}") })
+                .clicked()
+            {
+                index = idx_val;
+            }
+        }
+        ui.add(egui::DragValue::new(&mut index).range(0..=99).speed(0.2)).on_hover_text("Custom sample index (0–99)");
+    });
+    ui.data_mut(|d| d.insert_temp(index_id, index));
+    picked
+}
+
+fn stem_index(stem: &str) -> Option<u32> {
+    let digits: String = stem.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return Some(0);
+    }
+    let rev: String = digits.chars().rev().collect();
+    rev.parse::<u32>().ok().filter(|n| *n <= 99)
+}
+
+/// Returns the target row indices for an edit triggered on `row_index`: all selected rows when
+/// multi-selecting and `row_index` is part of the selection, else just `[row_index]`.
+pub(crate) fn edit_targets(selected: &std::collections::BTreeSet<usize>, row_index: usize) -> Vec<usize> {
+    if selected.len() > 1 && selected.contains(&row_index) { selected.iter().copied().collect() } else { vec![row_index] }
+}
+
+/// Renders a compact group-editing strip above the table whenever 2+ drum rows are selected.
+pub(crate) fn group_edit_bar(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    drums: &mut DrumView,
+    view: &DrumViewSnapshot,
+    choices: &[(String, String, Option<String>)],
+    state: &mut DrumUi,
+) {
+    let count = state.setup_ui.selected_rows.len();
+    if count < 2 {
+        return;
+    }
+    let p = crate::theme::palette();
+    let targets: Vec<usize> = state.setup_ui.selected_rows.iter().copied().filter(|&i| i < view.rows.len()).collect();
+    if targets.len() < 2 {
+        return;
+    }
+    let any_unmuted = targets.iter().any(|&i| view.rows.get(i).is_some_and(|r| !r.muted));
+    let first_color = targets.first().and_then(|&i| view.rows.get(i)).and_then(|r| r.color.as_deref());
+
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(90, 200, 250, 18))
+        .stroke(Stroke::new(1.0, p.accent.gamma_multiply(0.55)))
+        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(RichText::new(format!("{} rows selected", targets.len())).size(11.5).family(crate::theme::semi_family()).color(p.accent));
+
+                let mute_label = if any_unmuted { "Mute all" } else { "Unmute all" };
+                if ui.small_button(mute_label).clicked() {
+                    for &idx in &targets {
+                        if let Some(row) = view.rows.get(idx)
+                            && row.muted != any_unmuted
+                        {
+                            act(app, drums, DrumMapAction::ToggleRowMute { row_index: idx });
+                        }
+                    }
+                }
+
+                egui::ComboBox::from_id_salt("drum-group-snap").selected_text("Snap ▾").width(64.0).show_ui(ui, |ui| {
+                    if ui.selectable_label(false, "Map").clicked() {
+                        for &idx in &targets {
+                            act(app, drums, DrumMapAction::SetSnapDivisor { row_index: idx, divisor: None });
+                        }
+                    }
+                    for &div in VALID_SNAP_DIVISORS {
+                        if ui.selectable_label(false, format!("1/{div}")).clicked() {
+                            for &idx in &targets {
+                                act(app, drums, DrumMapAction::SetSnapDivisor { row_index: idx, divisor: Some(div) });
+                            }
+                        }
+                    }
+                });
+
+                let lane_btn = ui.small_button("osu! lane ▾");
+                egui::Popup::menu(&lane_btn).show(|ui| {
+                    if ui.selectable_label(false, "Unassigned (clear all)").clicked() {
+                        for &idx in &targets {
+                            act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: None });
+                        }
+                        ui.close();
+                    }
+                    ui.separator();
+                    if let Some((set, sound, index)) = osu_slot_grid(ui, "group-lane", None) {
+                        let target = dawsu_application::drum_library::drum_osu_target(set, sound, index);
+                        if let Some(key) = app.ensure_drum_target_lane(&target) {
+                            for &idx in &targets {
+                                act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: Some(key.clone()) });
+                            }
+                        }
+                        ui.close();
+                    }
+                    if !choices.is_empty() {
+                        ui.separator();
+                        egui::ScrollArea::vertical().id_salt("drum-group-lane-list").max_height(160.0).show(ui, |ui| {
+                            for (key, label, _) in choices {
+                                if ui.selectable_label(false, label).clicked() {
+                                    for &idx in &targets {
+                                        act(app, drums, DrumMapAction::AssignRow { row_index: idx, lane_key: Some(key.clone()) });
+                                    }
+                                    ui.close();
+                                }
+                            }
+                        });
+                    }
+                });
+
+                let color_btn = ui.small_button("Color ▾").on_hover_text("Set color for all selected rows (or Ctrl+Alt+Scroll on any selected row)");
+                egui::Popup::menu(&color_btn).show(|ui| {
+                    if let Some(choice) = crate::color_popover::inline_swatch_grid(ui, "drum-group-color", first_color, None) {
+                        for &idx in &targets {
+                            act(app, drums, DrumMapAction::SetRowColor { row_index: idx, color: choice.clone() });
+                        }
+                        ui.close();
+                    }
+                });
+
+                if ui.small_button("Clear selection").clicked() {
+                    state.setup_ui.selected_rows.clear();
+                    state.setup_ui.selection_anchor = None;
+                }
+            });
+        });
+    ui.add_space(4.0);
+}
+
+/// Applies a single click with optional Ctrl / Shift modifiers to the Drum Map Setup row selection.
+pub(crate) fn update_row_selection(
+    selected: &mut std::collections::BTreeSet<usize>,
+    anchor: &mut Option<usize>,
+    row_index: usize,
+    row_count: usize,
+    ctrl: bool,
+    shift: bool,
+) {
+    if shift {
+        let start = anchor.unwrap_or(row_index).min(row_count.saturating_sub(1));
+        let (lo, hi) = if start <= row_index { (start, row_index) } else { (row_index, start) };
+        selected.clear();
+        for i in lo..=hi.min(row_count.saturating_sub(1)) {
+            selected.insert(i);
+        }
+    } else if ctrl {
+        if !selected.remove(&row_index) {
+            selected.insert(row_index);
+        }
+        *anchor = Some(row_index);
+    } else {
+        selected.clear();
+        selected.insert(row_index);
+        *anchor = Some(row_index);
+    }
+}
+
+/// Convenience helper for setting a row's color (or all selected rows when multi-selecting).
+pub(crate) fn apply_color_to_targets(
+    app: &mut Application,
+    drums: &mut DrumView,
+    row: &DrumSetupRow,
+    selected: &std::collections::BTreeSet<usize>,
+    color: Option<String>,
+) {
+    for idx in edit_targets(selected, row.index) {
+        act(app, drums, DrumMapAction::SetRowColor { row_index: idx, color: color.clone() });
+    }
+}

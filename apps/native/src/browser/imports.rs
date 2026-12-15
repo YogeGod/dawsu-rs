@@ -19,6 +19,9 @@ pub(crate) enum ImportThen {
     AddLane,
     /// New lanes, or the `replace` lane's sample plus new lanes (a multi-sample drop or Import).
     AddLanes { replace: Option<SampleIdentity> },
+    /// Matches samples by osu! hitsound slot to replace existing lanes in place, adding unmatched
+    /// samples as new lanes, all in one undo step.
+    AutoFitPack,
 }
 
 pub(crate) struct PendingImport {
@@ -84,6 +87,10 @@ fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Resul
         ImportThen::Assign { lane } => dawsu_application::presentation::assign_sample(app, map, &lane, paths.swap_remove(0), false),
         ImportThen::AddLane => app.add_lane_from_file(map, &paths[0]).map(|_| ()),
         ImportThen::AddLanes { replace } => app.drop_samples(map, replace, &paths).map(|()| {
+            let failed_tail = app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
+            crate::timeline_dnd::warn_mp3_drops(app, &paths, &failed_tail);
+        }),
+        ImportThen::AutoFitPack => app.auto_fit_samples(map, &paths).map(|()| {
             let failed_tail = app.status().split_once("Not added:").map(|(_, rest)| rest.to_string()).unwrap_or_default();
             crate::timeline_dnd::warn_mp3_drops(app, &paths, &failed_tail);
         }),

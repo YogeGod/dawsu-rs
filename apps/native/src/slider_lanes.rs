@@ -13,6 +13,7 @@ use dawsu_application::{Application, SliderDrawerSnapshot, ViewStateToken};
 use dawsu_editor::tools::ToolKind;
 use dawsu_foundation::SampleSet;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, vec2};
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 pub const HEADER_H: f32 = 26.0;
@@ -41,35 +42,91 @@ pub fn row_controls(hrect: Rect) -> (Rect, Rect) {
     (pill, switch)
 }
 
-/// The one selected slider: by its Song object, or by its hits in a lane.
-fn selected_body(app: &Application) -> Option<usize> {
-    let objects = app.selected_song_objects();
-    if objects.len() == 1 {
-        return objects.first().and_then(|&o| app.slider_body_for_object(o));
-    }
-    app.document().and_then(|doc| doc.selected_slider_body_index())
-}
-
-/// Per-window UI state for the `SliderSamples` drawer (active placement sets + tick popover).
+/// Per-window UI state for the `SliderSamples` drawer (active placement sets, selection, tick popover).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SliderLanesState {
     pub slide_set: SampleSet,
     pub whistle_set: SampleSet,
     /// Open tick editor popover: `(body_index, tick_ms, anchor_pos, opened_frame, doc_gen)`.
     pub tick_popover: Option<(usize, f64, Pos2, u64, u64)>,
+    /// Multi-selected slider body indices in the `Slider sounds` drawer.
+    pub selected_bodies: BTreeSet<usize>,
+    selection_anchor: Option<usize>,
+    marquee_start: Option<Pos2>,
+    selected_doc_gen: u64,
+    /// Saved multi-selection from the first click of a double-click on a selected bar.
+    pre_click_selection: Option<(f64, BTreeSet<usize>)>,
+    /// True when the user last clicked inside the Slider sounds drawer; cleared on outside click.
+    pub focused: bool,
+    /// Last-drawn expanded drawer rect (used to scope `Ctrl+A` to slider sounds while hovering/editing).
+    last_drawer_rect: Rect,
     /// Per-revision cached slider bodies + custom `+5 ms` tick overrides (zero per-frame `.osu` reparsing).
     cache: Option<(ViewStateToken, SliderDrawerSnapshot)>,
 }
 
 impl Default for SliderLanesState {
     fn default() -> Self {
-        Self { slide_set: SampleSet::Soft, whistle_set: SampleSet::Soft, tick_popover: None, cache: None }
+        Self {
+            slide_set: SampleSet::Soft,
+            whistle_set: SampleSet::Soft,
+            tick_popover: None,
+            selected_bodies: BTreeSet::new(),
+            selection_anchor: None,
+            marquee_start: None,
+            selected_doc_gen: 0,
+            pre_click_selection: None,
+            focused: false,
+            last_drawer_rect: Rect::NOTHING,
+            cache: None,
+        }
     }
 }
 
 impl SliderLanesState {
     pub fn close_popover(&mut self) {
         self.tick_popover = None;
+    }
+
+    fn clear_selection(&mut self) {
+        self.selected_bodies.clear();
+        self.selection_anchor = None;
+        self.marquee_start = None;
+        self.pre_click_selection = None;
+    }
+
+    /// Sorted selected slider body indices (drawer selection, else Song-bar / hit-selected sliders).
+    pub fn selected_bodies_vec(&self, app: &Application) -> Vec<usize> {
+        let body_count = app.document().map_or(0, |d| d.composer.hitsounds().bodies().len());
+        if self.selected_doc_gen == app.document_generation() && !self.selected_bodies.is_empty() {
+            return self.selected_bodies.iter().copied().filter(|&i| i < body_count).collect();
+        }
+        let mut out: BTreeSet<usize> = app.selected_song_objects().iter().filter_map(|&o| app.slider_body_for_object(o)).collect();
+        if out.is_empty()
+            && let Some(idx) = app.document().and_then(|doc| doc.selected_slider_body_index())
+        {
+            out.insert(idx);
+        }
+        out.into_iter().filter(|&i| i < body_count).collect()
+    }
+
+    /// True when `Ctrl+A` should select only slider sounds (drawer open and focused, hovered, or
+    /// already holding a slider-sound selection).
+    pub fn is_editing_sliders(&self, app: &Application, ctx: &egui::Context) -> bool {
+        if !app.preferences().slider_samples_drawer_open || app.document().is_none() {
+            return false;
+        }
+        let has_sel = self.selected_doc_gen == app.document_generation() && !self.selected_bodies.is_empty();
+        let hovered = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| self.last_drawer_rect.contains(p));
+        self.focused || has_sel || hovered
+    }
+
+    /// Selects every slider body in the open difficulty inside the `Slider sounds` drawer.
+    pub fn select_all(&mut self, app: &Application) {
+        let count = app.document().map_or(0, |d| d.composer.hitsounds().bodies().len());
+        self.selected_doc_gen = app.document_generation();
+        self.selected_bodies = (0..count).collect();
+        self.selection_anchor = count.checked_sub(1);
+        self.focused = true;
     }
 }
 
@@ -97,22 +154,51 @@ pub fn show(
     }
     let (start_ms, ms_per_px) = (view.start_ms, view.ms_per_px);
     let x_of = |ms: f64| ((ms - start_ms) / ms_per_px) as f32;
-    let state = &mut view.slider_lanes;
     let p = theme::palette();
     let open = app.preferences().slider_samples_drawer_open;
+    let header_rect = Rect::from_min_max(drawer_rect.min, Pos2::new(drawer_rect.right(), drawer_rect.top() + HEADER_H));
+    let header_left = Rect::from_min_max(header_rect.min, Pos2::new(time_left, header_rect.bottom()));
+    let lane_h = lane_h(app);
+    let y0 = header_rect.bottom();
+    let row = |i: f32| Rect::from_min_max(Pos2::new(time_left, y0 + lane_h * i), Pos2::new(drawer_rect.right(), y0 + lane_h * (i + 1.0)));
+    let (slide_rect, whistle_rect, tick_rect) = (row(0.0), row(1.0), row(2.0));
+
+    // Paint row fills, active cycle tint (matching the lanes below), and aligned timeline grid lines before borrowing `view.slider_lanes`.
+    if open {
+        for (idx, lrect) in [slide_rect, whistle_rect, tick_rect].into_iter().enumerate() {
+            let hrect = Rect::from_min_max(Pos2::new(drawer_rect.left(), lrect.top()), Pos2::new(time_left, lrect.bottom()));
+            painter.rect_filled(hrect, 0.0, p.panel);
+            painter.rect_filled(lrect, 0.0, if idx % 2 == 0 { p.canvas } else { crate::timeline_ux::blend(p.canvas, p.panel, 0.55) });
+            painter.hline(drawer_rect.x_range(), lrect.bottom() - 0.5, Stroke::new(1.0, p.border));
+        }
+        let grid_rect = Rect::from_min_max(Pos2::new(time_left, y0), drawer_rect.max);
+        crate::cycle_ruler::paint_cycle_tint(ui, painter, grid_rect, app, view, time_left, &p);
+        let width = (drawer_rect.right() - time_left).max(0.0);
+        if width > 0.0
+            && let Some(spec) = app.document().map(crate::grid::Spec::of)
+        {
+            let marks = crate::grid::lane_marks(&spec, start_ms, start_ms + f64::from(width) * ms_per_px, 1.0 / ms_per_px);
+            crate::grid::paint_lines(painter, grid_rect, &marks, time_left, &p);
+        }
+    }
+
+    let state = &mut view.slider_lanes;
+    let doc_gen = app.document_generation();
+    if state.selected_doc_gen != doc_gen {
+        state.clear_selection();
+        state.selected_doc_gen = doc_gen;
+    }
     let tok = app.view_state_token().without_transport();
     if !state.cache.as_ref().is_some_and(|(t, _)| *t == tok) {
         state.cache = Some((tok, app.slider_drawer_snapshot()));
     }
+    let body_count = state.cache.as_ref().expect("populated above").1.bodies.len();
+    state.selected_bodies.retain(|&i| i < body_count);
+    let mut selected_indices = state.selected_bodies_vec(app);
     let snapshot = &state.cache.as_ref().expect("populated above").1;
-    let bodies = &snapshot.bodies;
-    let tick_overrides = &snapshot.tick_overrides;
+    let (bodies, tick_overrides) = (&snapshot.bodies, &snapshot.tick_overrides);
 
-    // 1. Header: "Slider sounds", a fold arrow and how many sliders the difficulty has. The
-    // timeline side stays empty: how to edit is in the tooltips, not floating in the timeline.
-    let header_rect = Rect::from_min_max(drawer_rect.min, Pos2::new(drawer_rect.right(), drawer_rect.top() + HEADER_H));
-    let header_left = Rect::from_min_max(header_rect.min, Pos2::new(time_left, header_rect.bottom()));
-
+    // 1. Header: "Slider sounds", fold arrow, and slider/selection count.
     painter.rect_filled(header_rect, 0.0, p.chrome);
     painter.hline(header_rect.x_range(), header_rect.bottom() - 0.5, Stroke::new(1.0, p.border));
     painter.vline(time_left - 0.5, drawer_rect.y_range(), Stroke::new(1.0, p.border));
@@ -125,9 +211,12 @@ pub fn show(
     crate::chrome::chevron(painter, Pos2::new(header_left.left() + 14., header_left.center().y), open, p.secondary);
     painter.text(Pos2::new(header_left.left() + 28.0, header_left.center().y), Align2::LEFT_CENTER, HEADER_LABEL, theme::semibold(12.5), p.text);
     let whistle_count = bodies.iter().filter(|b| b.whistle).count();
-    let count = match bodies.len() {
-        1 => "1 slider".to_owned(),
-        n => format!("{n} sliders"),
+    let count = if selected_indices.len() > 1 {
+        format!("{} selected", selected_indices.len())
+    } else if bodies.len() == 1 {
+        "1 slider".to_owned()
+    } else {
+        format!("{} sliders", bodies.len())
     };
     painter.text(Pos2::new(header_left.right() - 10.0, header_left.center().y), Align2::RIGHT_CENTER, count, FontId::proportional(11.0), p.muted);
     let toggle_resp = toggle_resp.on_hover_text(format!(
@@ -140,69 +229,78 @@ pub fn show(
 
     let pointer_in_drawer = ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|pos| drawer_rect.contains(pos));
     if !open {
+        state.last_drawer_rect = Rect::NOTHING;
+        state.focused = false;
         return pointer_in_drawer && ui.input(|i| i.pointer.primary_pressed());
     }
+    state.last_drawer_rect = drawer_rect;
+    if ui.input(|i| i.pointer.primary_pressed() || i.pointer.secondary_pressed()) {
+        state.focused = pointer_in_drawer;
+    }
 
-    // 2. Three rows styled as the lanes below: icon tile, name, sample set, and for the whistle
-    // an on/off switch. With one slider selected they show and change that slider; with none,
-    // the set is the one the next slider you turn on gets.
-    let lane_h = lane_h(app);
-    let y0 = header_rect.bottom();
-    let row = |i: f32| Rect::from_min_max(Pos2::new(time_left, y0 + lane_h * i), Pos2::new(drawer_rect.right(), y0 + lane_h * (i + 1.0)));
-    let (slide_rect, whistle_rect, tick_rect) = (row(0.0), row(1.0), row(2.0));
-    let selected = selected_body(app).and_then(|i| bodies.iter().find(|b| b.index == i));
+    // 2. Three row headers: icon tile, name, sample set pill, and whistle switch.
+    let selected_list: Vec<&dawsu_application::SliderBodyInfo> = selected_indices.iter().filter_map(|&i| bodies.get(i)).collect();
     let tool_tip = match app.tool() {
-        ToolKind::Draw => "In the row: Alt+click a slider's bar to change it.",
-        ToolKind::Select => "In the row: double-click a slider's bar to change it.",
-        _ => "Use the Select tool (double-click) or the Draw tool (Alt+click) to change a slider's bar.",
+        ToolKind::Draw => "Click to select (Ctrl/Shift multi-select). Alt+click a bar to change it; right-click for menu.",
+        ToolKind::Select => "Click or drag-select (Ctrl/Shift multi-select). Double-click a bar to change it; right-click for menu.",
+        _ => "Click to select sliders; use Select (double-click) or Draw (Alt+click) or right-click to edit.",
     };
 
     for (idx, lrect) in [slide_rect, whistle_rect, tick_rect].into_iter().enumerate() {
         let hrect = Rect::from_min_max(Pos2::new(drawer_rect.left(), lrect.top()), Pos2::new(time_left, lrect.bottom()));
-        painter.rect_filled(hrect, 0.0, p.panel);
-        painter.rect_filled(lrect, 0.0, if idx % 2 == 0 { p.canvas } else { crate::timeline_ux::blend(p.canvas, p.panel, 0.55) });
-        painter.hline(drawer_rect.x_range(), lrect.bottom() - 0.5, Stroke::new(1.0, p.border));
         let mid = hrect.center().y;
         let (name, icon) = ROWS[idx];
         let tile = crate::lanes::lane_tile_rect(hrect.left(), mid, lane_h, false);
         crate::lanes::paint_lane_tile(painter, tile, icon, p.control, p.secondary);
         painter.text(Pos2::new(tile.right() + 10.0, mid), Align2::LEFT_CENTER, name, theme::semibold(12.5), p.text);
         let (pill, switch) = row_controls(hrect);
-        let name_resp = ui.interact(
+        ui.interact(
             Rect::from_min_max(tile.min, Pos2::new(pill.left() - 2.0, tile.bottom())),
             ui.scope_id().with(("slider-row-name", idx)),
             egui::Sense::hover(),
-        );
-        name_resp.on_hover_text(format!("{}\n{tool_tip}", ROW_TIPS[idx]));
+        )
+        .on_hover_text(format!("{}\n{tool_tip}", ROW_TIPS[idx]));
 
         if idx == 2 {
-            // osu!: a tick plays in its slider's sample set; one tick can get its own sound.
-            let set = selected.and_then(|b| b.set).map_or("Slide's set", set_word);
-            painter.text(Pos2::new(pill.right(), mid), Align2::RIGHT_CENTER, set, FontId::proportional(11.5), p.muted);
+            let set_lbl = match selected_list.as_slice() {
+                [] => "Slide's set",
+                [first, rest @ ..] if rest.iter().all(|b| b.set == first.set) => first.set.map_or("Slide's set", set_word),
+                _ => "Mixed",
+            };
+            painter.text(Pos2::new(pill.right(), mid), Align2::RIGHT_CENTER, set_lbl, FontId::proportional(11.5), p.muted);
             continue;
         }
         let whistle = idx == 1;
-        let shown_set = match (selected, whistle) {
-            (Some(b), false) => b.set.unwrap_or(state.slide_set),
-            (Some(b), true) if b.whistle => b.whistle_set.or(b.set).unwrap_or(state.whistle_set),
-            (_, false) => state.slide_set,
-            (_, true) => state.whistle_set,
+        let whistle_on_list: Vec<&dawsu_application::SliderBodyInfo> = selected_list.iter().copied().filter(|b| b.whistle).collect();
+        let active_list = if whistle { &whistle_on_list } else { &selected_list };
+        let fallback_set = if whistle { state.whistle_set } else { state.slide_set };
+        let set_of = |b: &dawsu_application::SliderBodyInfo| if whistle { b.whistle_set.or(b.set) } else { b.set }.unwrap_or(fallback_set);
+        let (shown_set, mixed_pill) = match active_list.as_slice() {
+            [] => (fallback_set, false),
+            [first, rest @ ..] => {
+                let s0 = set_of(first);
+                (s0, rest.iter().any(|b| set_of(b) != s0))
+            }
         };
         let resp = ui.interact(pill, ui.scope_id().with(("slider-set-pill", idx)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} sample set")));
         let ink = set_color(shown_set);
         painter.rect_filled(pill, crate::theme::RADIUS_SMALL, if resp.hovered() { p.control } else { crate::timeline_ux::blend(p.panel, ink, 0.16) });
         painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, ink.gamma_multiply(0.55)), egui::StrokeKind::Inside);
-        painter.text(pill.center(), Align2::CENTER_CENTER, set_word(shown_set), theme::semibold(11.0), ink);
-        // A click sets the selected slider's set only where it has that sound (its whistle off: the next one).
-        let target = if selected.is_some_and(|b| !whistle || b.whistle) { "the selected slider" } else { "the next slider you turn on" };
+        painter.text(pill.center(), Align2::CENTER_CENTER, if mixed_pill { "Mixed" } else { set_word(shown_set) }, theme::semibold(11.0), ink);
+        let target = match (whistle, active_list.len()) {
+            (_, 0) => "the next slider you turn on",
+            (_, 1) => "the selected slider",
+            (true, _) => "all selected sliders with whistle",
+            (false, _) => "all selected sliders",
+        };
         let resp = resp.on_hover_text(format!("{name} sample set of {target}. Click: Normal, Soft, Drum."));
         if resp.clicked() || resp.secondary_clicked() {
             let next = cycle_set(shown_set);
-            match (selected, whistle) {
-                (Some(b), false) => actions.push(Action::ToggleSliderSlideLane { body_index: b.index, set: next }),
-                (Some(b), true) if b.whistle => actions.push(Action::ToggleSliderWhistleLane { body_index: b.index, set: next }),
-                _ => {}
+            if !whistle && !selected_indices.is_empty() {
+                actions.push(Action::SetSliderSlideBatch { bodies: selected_indices.clone(), set: next });
+            } else if whistle && !whistle_on_list.is_empty() {
+                actions.push(Action::SetSliderWhistleBatch { bodies: whistle_on_list.iter().map(|b| b.index).collect(), whistle: true, set: Some(next) });
             }
             if whistle {
                 state.whistle_set = next;
@@ -211,74 +309,178 @@ pub fn show(
             }
         }
         if whistle {
-            let on = selected.is_some_and(|b| b.whistle);
-            let resp =
-                ui.interact(switch, ui.scope_id().with("slider-whistle-switch"), if selected.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
-            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, selected.is_some(), on, WHISTLE_SWITCH_LABEL));
-            crate::chrome::paint_switch(painter, switch, on, selected.is_some());
-            let resp = resp.on_hover_text(if selected.is_some() {
-                "Turn the slide whistle of the selected slider on or off."
-            } else {
-                "Select one slider to turn its slide whistle on or off."
-            });
-            if let Some(b) = selected
-                && resp.clicked()
-            {
-                let set = if on { b.whistle_set.or(b.set).unwrap_or(state.whistle_set) } else { state.whistle_set };
-                actions.push(Action::ToggleSliderWhistleLane { body_index: b.index, set });
+            let any_selected = !selected_list.is_empty();
+            let all_on = any_selected && selected_list.iter().all(|b| b.whistle);
+            let resp = ui.interact(switch, ui.scope_id().with("slider-whistle-switch"), if any_selected { egui::Sense::click() } else { egui::Sense::hover() });
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, any_selected, all_on, WHISTLE_SWITCH_LABEL));
+            crate::chrome::paint_switch(painter, switch, all_on, any_selected);
+            let tip = match selected_list.len() {
+                0 => "Select one or more sliders to turn their slide whistle on or off.",
+                1 => "Turn the slide whistle of the selected slider on or off.",
+                _ => "Turn slide whistle on or off for all selected sliders.",
+            };
+            if any_selected && resp.on_hover_text(tip).clicked() {
+                let (on_next, set) = if all_on { (false, None) } else { (true, Some(state.whistle_set)) };
+                actions.push(Action::SetSliderWhistleBatch { bodies: selected_indices.clone(), whistle: on_next, set });
             }
         }
     }
 
-    // 2b. Timeline grid lines across the three rows, aligned pixel-for-pixel with Song objects and Lanes.
-    if let Some(spec) = app.document().map(crate::grid::Spec::of) {
-        let grid_rect = Rect::from_min_max(Pos2::new(time_left, y0), drawer_rect.max);
-        let width = (drawer_rect.right() - time_left).max(0.0);
-        if width > 0.0 {
-            let marks = crate::grid::lane_marks(&spec, start_ms, start_ms + f64::from(width) * ms_per_px, 1.0 / ms_per_px);
-            crate::grid::paint_lines(painter, grid_rect, &marks, time_left, &p);
+    // 3. Multi-select (Click / Ctrl / Shift / Marquee / Esc), paint bars & tick dots, and handle edits.
+    let (
+        hover_pos,
+        drag_pos,
+        primary_pressed,
+        primary_down,
+        primary_released,
+        alt_down,
+        ctrl_down,
+        shift_down,
+        double_clicked,
+        secondary_clicked,
+        esc_pressed,
+        now_sec,
+    ) = ui.input(|i| {
+        let mut press_pos = None;
+        let (mut alt_e, mut ctrl_e, mut shift_e) = (false, false, false);
+        for e in &i.events {
+            if let egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers } = e {
+                press_pos = Some(*pos);
+                alt_e |= modifiers.alt;
+                ctrl_e |= modifiers.ctrl || modifiers.command;
+                shift_e |= modifiers.shift;
+            }
         }
-    }
-
-    // 3. Paint osu!-style slider body bars & clickable tick dots + handle Alt+Click (Draw) / Double-click (Select).
-    let (hover_pos, primary_pressed, alt_down, double_clicked, secondary_clicked) = ui.input(|i| {
-        let alt_event = i.events.iter().any(|e| {
-            matches!(
-                e,
-                egui::Event::PointerButton { button: egui::PointerButton::Primary, pressed: true, modifiers, .. } if modifiers.alt
-            )
-        });
         (
-            i.pointer.interact_pos().or(i.pointer.hover_pos()),
+            press_pos.or(i.pointer.interact_pos()).or(i.pointer.hover_pos()),
+            i.pointer.interact_pos().or(i.pointer.latest_pos()).or(i.pointer.hover_pos()),
             i.pointer.primary_pressed(),
-            i.modifiers.alt || alt_event,
+            i.pointer.primary_down(),
+            i.pointer.primary_released(),
+            i.modifiers.alt || alt_e,
+            i.modifiers.ctrl || i.modifiers.command || ctrl_e,
+            i.modifiers.shift || shift_e,
             i.pointer.button_double_clicked(egui::PointerButton::Primary),
             i.pointer.secondary_clicked(),
+            i.key_pressed(egui::Key::Escape),
+            i.time,
         )
     });
     let pointer_on_bg = hover_pos.is_none_or(|pos| ui.ctx().layer_id_at(pos).is_none_or(|l| l.order == egui::Order::Background));
     let allow_edit = !app.is_busy() && !app.is_stroke_open() && !egui::Popup::is_any_open(ui.ctx()) && state.tick_popover.is_none() && pointer_on_bg;
 
-    let clip_slide = painter.with_clip_rect(slide_rect);
-    let clip_whistle = painter.with_clip_rect(whistle_rect);
-    let clip_tick = painter.with_clip_rect(tick_rect);
+    let (clip_slide, clip_whistle, clip_tick) = (painter.with_clip_rect(slide_rect), painter.with_clip_rect(whistle_rect), painter.with_clip_rect(tick_rect));
     let pad_y = 4.0f32.min((lane_h - 6.0).max(0.0) * 0.5);
-    let bar_h = (lane_h - 2.0 * pad_y).max(6.0);
-    let end_r = bar_h * 0.5;
+    let end_r = (lane_h - 2.0 * pad_y).max(6.0) * 0.5;
+    let bars_rect = Rect::from_min_max(slide_rect.min, whistle_rect.max);
+
+    let hit_span = |body: &dawsu_application::SliderBodyInfo| -> Option<(f32, f32)> {
+        let (x1, x2) = (time_left + x_of(body.start_ms), time_left + x_of(body.end_ms));
+        if x2 < time_left - end_r - 8.0 || x1 > drawer_rect.right() + end_r + 8.0 {
+            return None;
+        }
+        let hx1 = (x1 - end_r).max(time_left);
+        Some((hx1, (x2 + end_r).min(drawer_rect.right()).max(hx1 + 6.0)))
+    };
+    let bar_at = |pos: Pos2| -> Option<usize> {
+        let in_y = (pos.y >= slide_rect.top() + pad_y && pos.y <= slide_rect.bottom() - pad_y)
+            || (pos.y >= whistle_rect.top() + pad_y && pos.y <= whistle_rect.bottom() - pad_y);
+        in_y.then(|| bodies.iter().find_map(|b| hit_span(b).filter(|&(a, c)| pos.x >= a && pos.x <= c).map(|_| b.index))).flatten()
+    };
+
+    if allow_edit && esc_pressed && !state.selected_bodies.is_empty() {
+        state.selected_bodies.clear();
+        state.selection_anchor = None;
+        state.marquee_start = None;
+        state.pre_click_selection = None;
+        selected_indices.clear();
+    }
+    if allow_edit
+        && primary_pressed
+        && !alt_down
+        && !double_clicked
+        && let Some(pos) = hover_pos
+        && bars_rect.contains(pos)
+    {
+        if let Some(idx) = bar_at(pos) {
+            if ctrl_down {
+                if state.selected_bodies.is_empty() {
+                    state.selected_bodies.extend(selected_indices.iter().copied());
+                }
+                if !state.selected_bodies.remove(&idx) {
+                    state.selected_bodies.insert(idx);
+                }
+                state.selection_anchor = Some(idx);
+                state.pre_click_selection = None;
+            } else if shift_down {
+                let anchor = state.selection_anchor.or_else(|| selected_indices.first().copied()).unwrap_or(idx);
+                state.selected_bodies = (anchor.min(idx)..=anchor.max(idx)).filter(|&i| i < bodies.len()).collect();
+                state.selection_anchor = Some(anchor);
+                state.pre_click_selection = None;
+            } else {
+                let prev: BTreeSet<usize> =
+                    if state.selected_bodies.is_empty() { selected_indices.iter().copied().collect() } else { state.selected_bodies.clone() };
+                state.pre_click_selection = (prev.len() > 1 && prev.contains(&idx)).then_some((now_sec, prev));
+                state.selected_bodies = std::iter::once(idx).collect();
+                state.selection_anchor = Some(idx);
+            }
+            if app.tool() == ToolKind::Select {
+                state.marquee_start = Some(pos);
+            }
+            selected_indices = state.selected_bodies.iter().copied().collect();
+        } else if app.tool() == ToolKind::Select {
+            state.marquee_start = Some(pos);
+        } else if !ctrl_down && !shift_down {
+            state.selected_bodies.clear();
+            state.selection_anchor = None;
+            state.pre_click_selection = None;
+            selected_indices.clear();
+        }
+    }
+    if !allow_edit {
+        state.marquee_start = None;
+    }
+    let mut active_marquee: Option<Rect> = None;
+    if let Some(start) = state.marquee_start {
+        let cur = drag_pos.unwrap_or(start);
+        let dragged = (cur - start).length() > 4.0;
+        if primary_released || !primary_down {
+            state.marquee_start = None;
+            if dragged {
+                let mrect = Rect::from_two_pos(start, cur).intersect(bars_rect);
+                if !(ctrl_down || shift_down) {
+                    state.selected_bodies.clear();
+                }
+                for b in bodies {
+                    if let Some((hx1, hx2)) = hit_span(b)
+                        && hx2 >= mrect.left()
+                        && hx1 <= mrect.right()
+                    {
+                        state.selected_bodies.insert(b.index);
+                    }
+                }
+                state.selection_anchor = state.selected_bodies.iter().next().copied();
+                state.pre_click_selection = None;
+                selected_indices = state.selected_bodies.iter().copied().collect();
+            } else if bar_at(start).is_none() && !ctrl_down && !shift_down {
+                state.selected_bodies.clear();
+                state.selection_anchor = None;
+                state.pre_click_selection = None;
+                selected_indices.clear();
+            }
+        } else if dragged {
+            active_marquee = Some(Rect::from_two_pos(start, cur).intersect(bars_rect));
+        }
+    }
 
     let mut open_tick_popover = None;
     for body in bodies {
-        let x1 = time_left + x_of(body.start_ms);
-        let x2 = time_left + x_of(body.end_ms);
-        if x2 < time_left - end_r - 8.0 || x1 > drawer_rect.right() + end_r + 8.0 {
-            continue;
-        }
-        let hit_x1 = (x1 - end_r).max(time_left);
-        let hit_x2 = (x2 + end_r).min(drawer_rect.right()).max(hit_x1 + 6.0);
+        let Some((hit_x1, hit_x2)) = hit_span(body) else { continue };
+        let (x1, x2) = (time_left + x_of(body.start_ms), time_left + x_of(body.end_ms));
         let cx1 = x1.max(time_left - 24.0);
         let cx2 = x2.min(drawer_rect.right() + 24.0).max(cx1);
-        let track_x1 = cx1 - end_r;
-        let track_x2 = cx2 + end_r;
+        let (track_x1, track_x2) = (cx1 - end_r, cx2 + end_r);
+        let is_selected = selected_indices.contains(&body.index);
 
         // `sliderslide` osu!-style stadium bar
         let s_bar = Rect::from_min_max(Pos2::new(hit_x1, slide_rect.top() + pad_y), Pos2::new(hit_x2, slide_rect.bottom() - pad_y));
@@ -286,40 +488,73 @@ pub fn show(
         let s_resp = ui
             .interact(s_bar, ui.scope_id().with(("slider-slide-bar", body.index)), egui::Sense::click())
             .on_hover_text(format!("{} (slide)\n{tool_tip}", body.slide_label));
+        crate::slider_popover::bar_context_menu(&s_resp, body.index, &selected_indices, actions);
         let s_col = set_color(body.set.unwrap_or(SampleSet::Normal));
         let s_hovered = s_resp.hovered() || hover_pos.is_some_and(|hp| s_bar.contains(hp));
-        paint_osu_slider_bar(&clip_slide, s_track, x1, x2, s_col, s_hovered);
+        paint_osu_slider_bar(&clip_slide, s_track, x1, x2, s_col, s_hovered, is_selected);
+        let s_dbl = s_resp.double_clicked() || (double_clicked && s_hovered);
         let s_triggered = allow_edit
             && match app.tool() {
                 ToolKind::Draw => primary_pressed && alt_down && s_hovered,
-                ToolKind::Select => s_resp.double_clicked() || (double_clicked && s_hovered),
+                ToolKind::Select => s_dbl,
                 _ => false,
             };
         if s_triggered {
-            actions.push(Action::ToggleSliderSlideLane { body_index: body.index, set: state.slide_set });
+            if s_dbl
+                && let Some((t, old)) = state.pre_click_selection.take()
+                && (now_sec - t) < 0.65
+                && old.contains(&body.index)
+            {
+                state.selected_bodies = old;
+                selected_indices = state.selected_bodies.iter().copied().collect();
+            }
+            if selected_indices.len() > 1 && selected_indices.contains(&body.index) {
+                let next = if body.set == Some(state.slide_set) { cycle_set(state.slide_set) } else { state.slide_set };
+                actions.push(Action::SetSliderSlideBatch { bodies: selected_indices.clone(), set: next });
+            } else {
+                actions.push(Action::ToggleSliderSlideLane { body_index: body.index, set: state.slide_set });
+            }
         }
 
-        // `sliderwhistle` osu!-style stadium bar (or subtle ghost stadium preview when off and hovered)
+        // `sliderwhistle` osu!-style stadium bar (or subtle ghost stadium preview when off and hovered/selected)
         let w_bar = Rect::from_min_max(Pos2::new(hit_x1, whistle_rect.top() + pad_y), Pos2::new(hit_x2, whistle_rect.bottom() - pad_y));
         let w_track = Rect::from_min_max(Pos2::new(track_x1, whistle_rect.top() + pad_y), Pos2::new(track_x2, whistle_rect.bottom() - pad_y));
         let w_tip = if body.whistle { format!("{} (slide whistle)\n{tool_tip}", body.whistle_label) } else { format!("Slide whistle off\n{tool_tip}") };
         let w_resp = ui.interact(w_bar, ui.scope_id().with(("slider-whistle-bar", body.index)), egui::Sense::click()).on_hover_text(w_tip);
+        crate::slider_popover::bar_context_menu(&w_resp, body.index, &selected_indices, actions);
         let w_hovered = w_resp.hovered() || hover_pos.is_some_and(|hp| w_bar.contains(hp));
         if body.whistle {
             let w_col = set_color(body.whistle_set.or(body.set).unwrap_or(SampleSet::Soft));
-            paint_osu_slider_bar(&clip_whistle, w_track, x1, x2, w_col, w_hovered);
-        } else if w_hovered {
-            clip_whistle.rect_filled(w_track, theme::radius_round(w_track), p.accent.gamma_multiply(0.10));
-            clip_whistle.rect_stroke(w_track, theme::radius_round(w_track), Stroke::new(1.0, Color32::from_white_alpha(140)), egui::StrokeKind::Inside);
+            paint_osu_slider_bar(&clip_whistle, w_track, x1, x2, w_col, w_hovered, is_selected);
+        } else if w_hovered || is_selected {
+            let fill = if is_selected { p.warning.gamma_multiply(0.10) } else { p.accent.gamma_multiply(0.10) };
+            let stroke = if is_selected { Stroke::new(1.5, p.warning.gamma_multiply(0.75)) } else { Stroke::new(1.0, Color32::from_white_alpha(140)) };
+            clip_whistle.rect_filled(w_track, theme::radius_round(w_track), fill);
+            clip_whistle.rect_stroke(w_track, theme::radius_round(w_track), stroke, egui::StrokeKind::Inside);
         }
+        let w_dbl = w_resp.double_clicked() || (double_clicked && w_hovered);
         let w_triggered = allow_edit
             && match app.tool() {
                 ToolKind::Draw => primary_pressed && alt_down && w_hovered,
-                ToolKind::Select => w_resp.double_clicked() || (double_clicked && w_hovered),
+                ToolKind::Select => w_dbl,
                 _ => false,
             };
         if w_triggered {
-            actions.push(Action::ToggleSliderWhistleLane { body_index: body.index, set: state.whistle_set });
+            if w_dbl
+                && let Some((t, old)) = state.pre_click_selection.take()
+                && (now_sec - t) < 0.65
+                && old.contains(&body.index)
+            {
+                state.selected_bodies = old;
+                selected_indices = state.selected_bodies.iter().copied().collect();
+            }
+            if selected_indices.len() > 1 && selected_indices.contains(&body.index) {
+                let all_match = selected_indices.iter().filter_map(|&i| bodies.get(i)).all(|b| b.whistle && b.whistle_set.or(b.set) == Some(state.whistle_set));
+                let (whistle, set) = if all_match { (false, None) } else { (true, Some(state.whistle_set)) };
+                actions.push(Action::SetSliderWhistleBatch { bodies: selected_indices.clone(), whistle, set });
+            } else {
+                actions.push(Action::ToggleSliderWhistleLane { body_index: body.index, set: state.whistle_set });
+            }
         }
 
         // `slidertick` osu!-style clickable tick dots along `body.tick_times_ms`
@@ -350,11 +585,16 @@ pub fn show(
             }
         }
     }
+    if let Some(mrect) = active_marquee {
+        let clip = painter.with_clip_rect(bars_rect);
+        clip.rect_filled(mrect, crate::theme::RADIUS_MARK, p.accent.gamma_multiply(0.16));
+        clip.rect_stroke(mrect, crate::theme::RADIUS_MARK, Stroke::new(1.2, p.accent), egui::StrokeKind::Inside);
+    }
     if let Some(pop) = open_tick_popover {
         state.tick_popover = Some(pop);
     }
 
-    pointer_in_drawer && (primary_pressed || double_clicked)
+    pointer_in_drawer && (primary_pressed || double_clicked || state.marquee_start.is_some())
 }
 
 /// Picks an audio file for a custom slider tick via the native dialog, or the test hook in `#[cfg(test)]`.
@@ -545,13 +785,19 @@ fn tick_choice_button(ui: &mut egui::Ui, active: bool, highlight_border: bool, l
     resp
 }
 
-/// Paints an osu!-style stadium slider bar (darkened track shade + crisp white/silver rim +
-/// circular head & tail endcaps), keeping labels in hover tooltips rather than noisy text pills.
-fn paint_osu_slider_bar(painter: &egui::Painter, track_rect: Rect, x1: f32, x2: f32, accent: Color32, hovered: bool) {
+/// Paints an osu!-style stadium slider bar (darkened track shade + crisp white/silver or gold
+/// selection rim + circular head & tail endcaps), keeping labels in hover tooltips.
+fn paint_osu_slider_bar(painter: &egui::Painter, track_rect: Rect, x1: f32, x2: f32, accent: Color32, hovered: bool, selected: bool) {
     let base_fill = crate::wave::track_shade(accent);
-    let track_fill = if hovered { crate::timeline_ux::blend(base_fill, accent, 0.22) } else { base_fill };
-    let rim_col = Color32::from_white_alpha(if hovered { 235 } else { 175 });
-    let rim_w = 1.5;
+    let track_fill = if hovered {
+        crate::timeline_ux::blend(base_fill, accent, 0.22)
+    } else if selected {
+        crate::timeline_ux::blend(base_fill, accent, 0.14)
+    } else {
+        base_fill
+    };
+    let rim_col = if selected { theme::palette().warning } else { Color32::from_white_alpha(if hovered { 235 } else { 175 }) };
+    let rim_w = if selected { 2.0 } else { 1.5 };
 
     painter.rect_filled(track_rect, theme::radius_round(track_rect), track_fill);
     let inner = track_rect.shrink(rim_w * 0.5);

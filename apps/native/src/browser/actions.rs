@@ -5,7 +5,7 @@ use super::Browser;
 use super::imports::{self, ImportThen};
 use crate::browser_preview::PreviewAction;
 use crate::browser_table::TableEvent;
-use dawsu_application::media_pool::{AudioFileMetadata, MediaLocation, MediaSampleEntry, resolve_importable_sample, resolve_media_path};
+use dawsu_application::media_pool::{AudioFileMetadata, MediaLocation, MediaSampleEntry, resolve_importable_sample, resolve_location_root, resolve_media_path};
 use dawsu_application::sample_trim::ImportSource;
 use dawsu_application::{Application, view::SceneSnapshot};
 use std::path::Path;
@@ -49,6 +49,7 @@ pub(crate) fn handle_table_event(
     let auto_play = app.preferences().media_auto_play;
     match ev {
         TableEvent::Pick { idx, ctrl, shift } => {
+            state.confirm_delete_mapset = None;
             let Some(entry) = entry_at(state, idx) else { return };
             let key = entry.rel_path.clone();
             if shift {
@@ -82,6 +83,7 @@ pub(crate) fn handle_table_event(
             }
         }
         TableEvent::MoveFocus(idx) => {
+            state.confirm_delete_mapset = None;
             if let Some(entry) = entry_at(state, idx) {
                 select_one(state, entry.rel_path.clone());
                 trigger_preview(app, state, root, &entry, auto_play);
@@ -106,6 +108,21 @@ pub(crate) fn handle_table_event(
             let keys = if state.selected_keys.contains(&entry.rel_path) { selected_visible(state) } else { vec![entry.rel_path.clone()] };
             if let Some(tags) = state.services.tags.as_ref() {
                 tags.set_tag(root_key, &keys, &tag, on);
+            }
+        }
+        TableEvent::DeleteMapset(idx) => {
+            if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || app.document().is_none() {
+                return;
+            }
+            let Some(entry) = entry_at(state, idx) else { return };
+            let keys = if state.selected_keys.contains(&entry.rel_path) {
+                selected_visible(state)
+            } else {
+                select_one(state, entry.rel_path.clone());
+                vec![entry.rel_path]
+            };
+            if !keys.is_empty() {
+                state.confirm_delete_mapset = Some(keys);
             }
         }
     }
@@ -154,8 +171,7 @@ pub(crate) fn assign_to_active_lane(app: &mut Application, scene: Option<&SceneS
     }
 }
 
-/// Adds `keys` as new lanes (Import).
-pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: &[String]) {
+fn queue_keys(app: &mut Application, state: &mut Browser, keys: &[String], then: ImportThen) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     let location = state.location.clone();
     let mut sources = Vec::new();
@@ -174,8 +190,33 @@ pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: 
         }
         return;
     }
-    let then = if keys.len() == 1 { ImportThen::AddLane } else { ImportThen::AddLanes { replace: None } };
     imports::queue(app, state, map, sources, then);
+}
+
+/// Adds `keys` as new lanes (or auto-fits multi-selected keys when `state.auto_fit_pack` is on).
+pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: &[String]) {
+    let then = if keys.len() == 1 {
+        ImportThen::AddLane
+    } else if state.auto_fit_pack {
+        ImportThen::AutoFitPack
+    } else {
+        ImportThen::AddLanes { replace: None }
+    };
+    queue_keys(app, state, keys, then);
+}
+
+/// Imports every currently shown row (a filtered pack or folder) as lanes, or auto-fits matching
+/// osu! slots in place when `state.auto_fit_pack` is on.
+pub(crate) fn import_visible_pack(app: &mut Application, state: &mut Browser) {
+    if app.is_busy() {
+        return;
+    }
+    let keys = visible_keys(state);
+    if keys.is_empty() {
+        return;
+    }
+    let then = if state.auto_fit_pack { ImportThen::AutoFitPack } else { ImportThen::AddLanes { replace: None } };
+    queue_keys(app, state, &keys, then);
 }
 
 /// Applies a preview-card action from either view.
@@ -190,6 +231,9 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
         PreviewAction::ToggleTrimToAttack => {
             app.update_preferences(|pr| pr.media_trim_to_attack = !pr.media_trim_to_attack);
             app.save_preferences();
+        }
+        PreviewAction::ToggleAutoFitPack => {
+            state.auto_fit_pack = !state.auto_fit_pack;
         }
         PreviewAction::ToggleSimilar => {
             if let Some(key) = state.selected_key.clone() {
@@ -226,5 +270,47 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
                 tags.toggle_favorite(&root_key, &keys);
             }
         }
+        PreviewAction::DeleteMapset => {
+            if matches!(state.location, MediaLocation::Mapset) && !app.is_busy() && app.document().is_some() {
+                let selected = selected_visible(state);
+                if !selected.is_empty() {
+                    state.confirm_delete_mapset = Some(selected);
+                }
+            }
+        }
+    }
+}
+
+/// Deletes confirmed `keys` from the open mapset folder (Mapset location only), then clears
+/// selection and forces an immediate Mapset list refresh.
+pub(crate) fn confirm_delete_mapset(app: &mut Application, state: &mut Browser, keys: &[String]) {
+    state.confirm_delete_mapset = None;
+    if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || keys.is_empty() {
+        return;
+    }
+    let Some(map) = app.document().map(|d| d.path.clone()) else { return };
+    match app.delete_mapset_samples(&map, keys) {
+        Ok(_) => {
+            state.selected_key = None;
+            state.selected_keys.clear();
+            state.selection_anchor = None;
+            if let Some(sim) = state.query.similar_to.as_deref()
+                && keys.iter().any(|k| k.eq_ignore_ascii_case(sim))
+            {
+                state.query.similar_to = None;
+            }
+            state.source = None;
+            state.query_cache = None;
+            state.jobs.drop_all();
+            app.cancel_media_preview();
+            let data_root = app.data_root().to_path_buf();
+            if let Ok(root) = resolve_location_root(app, &MediaLocation::Mapset) {
+                let pool = state.services.pool(&data_root);
+                pool.invalidate(&root);
+                pool.ensure_scan(root.clone());
+                state.services.fingerprints(&data_root).invalidate(&root);
+            }
+        }
+        Err(err) => app.set_error(Some(err)),
     }
 }

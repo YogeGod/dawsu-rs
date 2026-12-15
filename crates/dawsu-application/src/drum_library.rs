@@ -1252,4 +1252,45 @@ mod osu_target_tests {
         assert_eq!(view.name, "midorijeon [BASIC] Metal");
         assert!(view.maps.iter().any(|m| m.id == community_id && m.active && m.pack && m.builtin));
     }
+
+    #[test]
+    fn sample_packs_pointer_discovers_custom_drum_maps_folder() {
+        use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow, write_dawsudrum};
+        let scratch = Scratch::new("drum-library-pointer-maps");
+        let data_root = scratch.path("data");
+        let custom_packs = scratch.path("custom-packs");
+        let maps_dir = custom_packs.join("Drum Maps");
+        std::fs::create_dir_all(&data_root).unwrap();
+        std::fs::create_dir_all(&maps_dir).unwrap();
+
+        let id = "f3000000-0000-4000-8000-000000000001";
+        let map = DrumMap {
+            id: id.into(),
+            name: "Pointer Pack Kit".into(),
+            rows: vec![DrumRow {
+                id: "f3000000-0000-4000-8000-000000000002".into(),
+                name: "Kick".into(),
+                lane: Some("BeatmapFile|drum-hitnormal.wav".into()),
+                slot: Some("BeatmapFile|drum-hitnormal.wav".into()),
+                midi_note: Some(36),
+                choke_group: None,
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
+                kind: DrumKind::Kick,
+                color: None,
+            }],
+            audio: Vec::new(),
+        };
+        std::fs::write(maps_dir.join("Pointer Pack Kit.dawsudrum"), write_dawsudrum(&map).unwrap()).unwrap();
+        std::fs::write(data_root.join(crate::media_pool::SAMPLE_PACKS_POINTER_FILE), format!("{}\r\n", custom_packs.display())).unwrap();
+
+        assert_eq!(super::default_pack_drum_maps_dir(&data_root), Some(maps_dir));
+        let mut lib = super::DrumMapLibrary::default();
+        lib.ensure_loaded(&data_root);
+        let loaded = lib.get(id).expect("drum map from sample-packs-dir.txt target must load");
+        assert_eq!(loaded.name, "Pointer Pack Kit");
+        assert!(lib.is_installed_pack(id));
+    }
 }

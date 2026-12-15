@@ -14,7 +14,12 @@ impl Application {
         };
         let composer = &document.composer;
         let model = composer.hitsounds();
-        composer.lanes.iter().filter(|lane| model.is_lane_hidden(lane) && !model.lane_slots().any(|(_, slot)| slot == *lane)).cloned().collect()
+        composer
+            .lanes
+            .iter()
+            .filter(|lane| !crate::sound_groups::is_slider_identity(lane) && model.is_lane_hidden(lane) && !model.lane_slots().any(|(_, slot)| slot == *lane))
+            .cloned()
+            .collect()
     }
 
     pub fn scan_lane_add_candidates(&self, expected_map: &Path) -> Result<Vec<SampleIdentity>, String> {
@@ -576,7 +581,7 @@ fn fresh_lane_files(document: &Document) -> Result<BTreeMap<SampleIdentity, (usi
             continue;
         };
         let lane = read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
-        if document.composer.hitsounds().lane(&lane).is_some() || safe_child(root, &name).is_err() {
+        if crate::sound_groups::is_slider_identity(&lane) || document.composer.hitsounds().lane(&lane).is_some() || safe_child(root, &name).is_err() {
             continue;
         }
         let choice = candidates.entry(lane).or_insert((rank, name.clone()));

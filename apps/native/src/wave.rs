@@ -123,7 +123,112 @@ pub fn transient_colors() -> [Color32; 3] {
     ]
 }
 
+/// One song-time-locked drum transient precomputed directly on raw `WaveBin`s so scrolling
+/// never shifts, blinks, or changes a transient line's position or color.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SongTransient {
+    /// Index into the song's `WaveBin` array (fixed in song time).
+    pub bin: usize,
+    /// Dominant drum band (`0` = Kick, `1` = Snare, `2` = Hats).
+    pub drum: usize,
+    /// Vivid, full-alpha instrument color (`transient_colors()[drum]`).
+    pub color: Color32,
+}
+
+/// Precomputes discrete song-time drum transients once from raw `WaveBin`s.
+/// Uses per-band positive onset flux over a rolling local baseline plus an amplitude jump check,
+/// walking up to 2 bins forward to place one crisp line at the attack peak.
+pub fn detect_bin_transients(bins: &[WaveBin]) -> Vec<SongTransient> {
+    const MIN_AMP: f32 = 0.12;
+    const BASELINE_WIN: usize = 4;
+    const AMP_RATIO: f32 = 1.40;
+    const AMP_DELTA: f32 = 0.08;
+    const BAND_FLUX_RATIO: f32 = 1.32;
+    const BAND_FLUX_DELTA: f32 = 0.14;
+    const MAX_PEAK_LOOKAHEAD: usize = 2;
+
+    if bins.len() < 2 {
+        return Vec::new();
+    }
+    let palette = transient_colors();
+    let amp_of = |b: &WaveBin| b.amp_l.max(b.amp_r).clamp(0.0, 1.0);
+    let bands_of = |b: &WaveBin| [b.low.clamp(0.0, 1.0), b.mid.clamp(0.0, 1.0), b.high.clamp(0.0, 1.0)];
+    let mut out = Vec::new();
+    let mut i = 1;
+    while i < bins.len() {
+        let cur_amp = amp_of(&bins[i]);
+        if cur_amp < MIN_AMP {
+            i += 1;
+            continue;
+        }
+        let prev_amp = amp_of(&bins[i - 1]);
+        let cur_bands = bands_of(&bins[i]);
+        let prev_bands = bands_of(&bins[i - 1]);
+        let win_start = i.saturating_sub(BASELINE_WIN);
+        let win = &bins[win_start..i];
+        let inv_n = 1.0 / win.len() as f32;
+        let amp_base = win.iter().map(amp_of).sum::<f32>() * inv_n;
+        let amp_jump = cur_amp > prev_amp && cur_amp > amp_base * AMP_RATIO + AMP_DELTA;
+
+        let mut band_flux = [0.0f32; 3];
+        let mut best_band: Option<(usize, f32)> = None;
+        for b in 0..3 {
+            let cur_e = cur_amp * cur_bands[b];
+            let prev_e = prev_amp * prev_bands[b];
+            let base_e = win.iter().map(|wb| amp_of(wb) * bands_of(wb)[b]).sum::<f32>() * inv_n;
+            let flux = cur_e - base_e;
+            band_flux[b] = flux.max(0.0);
+            if cur_e > prev_e && flux >= BAND_FLUX_DELTA && cur_e > base_e * BAND_FLUX_RATIO + 0.03 && best_band.is_none_or(|(_, best)| flux > best) {
+                best_band = Some((b, flux));
+            }
+        }
+
+        if amp_jump || best_band.is_some() {
+            let mut peak = i;
+            let limit = (i + MAX_PEAK_LOOKAHEAD).min(bins.len() - 1);
+            let track_band = best_band.map(|(b, _)| b);
+            while peak < limit {
+                let a0 = amp_of(&bins[peak]);
+                let a1 = amp_of(&bins[peak + 1]);
+                let climbing = match track_band {
+                    Some(b) => a1 * bands_of(&bins[peak + 1])[b] > a0 * bands_of(&bins[peak])[b],
+                    None => a1 > a0,
+                };
+                if climbing {
+                    peak += 1;
+                } else {
+                    break;
+                }
+            }
+            let peak_bands = bands_of(&bins[peak]);
+            let raw_drum = track_band.unwrap_or_else(|| dominant_drum(peak_bands));
+            let drum = refine_transient_drum(raw_drum, band_flux, peak_bands);
+            out.push(SongTransient { bin: peak, drum, color: palette[drum] });
+            i = peak + TRANSIENT_COOLDOWN_COLS;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Refines Kick (`0`) vs Snare (`1`) for waveform transient markers: a snare hit in a dense mix
+/// snaps simultaneously in `mid` (shell/crack) and `high` (snare wires), so even when a bass note
+/// or low-end thump nudges `low` flux slightly higher than `mid` alone, combined `mid + high`
+/// transient snap identifies it as a Snare instead of a Kick.
+fn refine_transient_drum(raw_drum: usize, flux: [f32; 3], peak_bands: [f32; 3]) -> usize {
+    if raw_drum == 0 {
+        let snare_snap = flux[1] >= 0.08 && flux[2] >= 0.08 && (flux[1] + flux[2]) > flux[0] * 1.15;
+        let mid_wire_body = flux[1] >= flux[0] * 0.72 && (peak_bands[1] + peak_bands[2] * 0.55) > peak_bands[0] * 1.15;
+        if snare_snap || mid_wire_body {
+            return 1;
+        }
+    }
+    raw_drum
+}
+
 /// One rendered waveform column fed to [`detect_transients`].
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransientColumn {
     /// Screen X center of the column.
@@ -139,6 +244,7 @@ pub struct TransientColumn {
 }
 
 /// One discrete transient marker to draw on the waveform.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransientLine {
     /// Column index into the input slice.
@@ -169,6 +275,7 @@ pub fn dominant_drum(bands: [f32; 3]) -> usize {
 /// onset flux over a short local rolling baseline (catching kicks, snares, and hats even inside
 /// loud compressed mixes) plus an overall amplitude jump check for silence-to-attack hits.
 /// Returns at most one line per attack, colored by the triggering drum band (`transient_colors()`).
+#[cfg(test)]
 pub fn detect_transients(columns: &[TransientColumn]) -> Vec<TransientLine> {
     const MIN_AMP: f32 = 0.12;
     const BASELINE_WIN: usize = 4;
@@ -356,19 +463,23 @@ impl MipBin {
     }
 }
 
-/// Power-of-2 LOD mipmap pyramid over `WaveBin`s for O(1) zoomed-out waveform queries.
+/// Power-of-2 LOD mipmap pyramid over `WaveBin`s for O(1) zoomed-out waveform queries, plus
+/// song-time-locked precomputed drum transients (`transients`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WaveMipmap {
     len: usize,
     /// `levels[k]` holds buckets of `2^(k+1)` raw bins (`levels[0]` = 2-bin buckets, etc.).
     levels: Vec<Vec<MipBin>>,
+    /// Song-time-locked discrete drum transients sorted by `bin`.
+    pub transients: Vec<SongTransient>,
 }
 
 impl WaveMipmap {
     pub fn build(bins: &[WaveBin]) -> Self {
         let len = bins.len();
+        let transients = detect_bin_transients(bins);
         if len < 4 {
-            return Self { len, levels: Vec::new() };
+            return Self { len, levels: Vec::new(), transients };
         }
         let mut levels: Vec<Vec<MipBin>> = Vec::new();
         // Level 0: pairs of raw bins (stride = 2).
@@ -399,7 +510,7 @@ impl WaveMipmap {
         if !prev.is_empty() {
             levels.push(prev);
         }
-        Self { len, levels }
+        Self { len, levels, transients }
     }
 
     /// Computes the exact waveform column for raw bin range `a..b` using the highest
@@ -709,5 +820,22 @@ mod tests {
         assert_ne!(points_fingerprint(&a), points_fingerprint(&b));
         assert_ne!(points_fingerprint(&a), points_fingerprint(&c));
         assert_ne!(points_fingerprint(&a), points_fingerprint(&a[..1]));
+    }
+
+    #[test]
+    fn detect_bin_transients_classifies_snare_over_bass_as_snare_not_kick() {
+        let mut bins = vec![bin(0.35, 0.30, 0.35, 0.15); 80];
+        // Pure kick at bin 20: strong low jump, quiet mid/high.
+        bins[20] = bin(0.92, 0.96, 0.25, 0.12);
+        // Snare over bass at bin 45: low jumps slightly more than mid alone, while mid + high snap together.
+        bins[45] = bin(0.90, 0.72, 0.68, 0.65);
+        // Pure hat at bin 68: sharp high jump.
+        bins[68] = bin(0.85, 0.18, 0.22, 0.98);
+        let hits = detect_bin_transients(&bins);
+        let [kick, snare, hats] = transient_colors();
+        assert_eq!(hits.len(), 3, "expected 3 discrete drum transients: {hits:?}");
+        assert_eq!((hits[0].bin, hits[0].drum, hits[0].color), (20, 0, kick));
+        assert_eq!((hits[1].bin, hits[1].drum, hits[1].color), (45, 1, snare));
+        assert_eq!((hits[2].bin, hits[2].drum, hits[2].color), (68, 2, hats));
     }
 }

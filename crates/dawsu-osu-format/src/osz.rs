@@ -66,12 +66,33 @@ fn safe_part(part: &str) -> bool {
 }
 
 /// An entry name as a relative path with `/`, or `None` when it is unsafe. Both slashes separate.
+///
+/// Legacy `.osz` packagers on non-Unicode Windows locales often replaced unmappable characters in
+/// video/background filenames with literal `?`. Replace `?` with `_` inside otherwise-safe path
+/// parts while still rejecting traversal (`..`, leading slashes), drive/stream colons, device
+/// names, trailing dots/spaces, control characters, and all other forbidden characters (`<>:"|*`).
 fn entry_path(name: &str) -> Option<String> {
     if name.starts_with(['/', '\\']) {
         return None;
     }
-    let parts: Vec<&str> = name.split(['/', '\\']).collect();
-    parts.iter().all(|p| safe_part(p)).then(|| parts.join("/"))
+    let mut parts = Vec::new();
+    for raw in name.split(['/', '\\']) {
+        let cleaned = if raw.contains('?') { std::borrow::Cow::Owned(raw.replace('?', "_")) } else { std::borrow::Cow::Borrowed(raw) };
+        if !safe_part(&cleaned) {
+            return None;
+        }
+        parts.push(cleaned);
+    }
+    Some(parts.join("/"))
+}
+
+/// Decodes a ZIP entry's filename, preferring valid UTF-8 raw bytes even when a legacy `.osz`
+/// packager omitted ZIP general-purpose bit 11 (UTF-8 flag).
+fn decode_entry_name(entry: &zip::read::ZipFile<'_, fs::File>) -> Result<String, String> {
+    if let Ok(utf8) = std::str::from_utf8(entry.name_raw()) {
+        return Ok(utf8.to_owned());
+    }
+    entry.name().map(std::borrow::Cow::into_owned).map_err(|_| String::from_utf8_lossy(entry.name_raw()).into_owned())
 }
 
 /// The new folder's name: the archive's name with forbidden characters made `_` and trailing dots
@@ -123,10 +144,11 @@ pub fn import_osz(
             Ok(e) => e,
             Err(e) => return Ok(OszImport::NotAnArchive(e.to_string())),
         };
-        // A name the zip crate cannot decode is not one dawsu! can match to the maps' references.
-        let name = match entry.name() {
-            Ok(n) => n.to_string(),
-            Err(_) => return Ok(OszImport::UnsafeName(String::from_utf8_lossy(entry.name_raw()).into_owned())),
+        // Prefer valid UTF-8 even when legacy `.osz` tools omitted ZIP bit 11; fall back to ZIP's
+        // codepage decoding before refusing unreadable names.
+        let name = match decode_entry_name(&entry) {
+            Ok(n) => n,
+            Err(bad) => return Ok(OszImport::UnsafeName(bad)),
         };
         if name.ends_with(['/', '\\']) || entry.is_dir() {
             continue;

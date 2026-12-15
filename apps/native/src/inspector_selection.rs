@@ -137,6 +137,7 @@ pub struct SelectionState {
     pub(crate) vol_key: Option<SliderKey>,
     pub(crate) change_volume: ChangeVolumeState,
     pub(crate) slider_body_vol_draft: Option<(usize, i32)>,
+    pub(crate) slider_multi_vol_draft: Option<i32>,
 }
 
 /// Tauri `parseClock`: reads an osu! editor timestamp (`01:45.263` or `01:45:263`) or plain milliseconds.
@@ -307,6 +308,7 @@ pub fn show(
     scene: &SceneSnapshot,
     lanes: &Lanes,
     state: &mut SelectionState,
+    selected_slider_bodies: &[usize],
     drums: bool,
     path: &Option<PathBuf>,
     mut dock: Option<&mut Dock>,
@@ -316,10 +318,12 @@ pub fn show(
     let selection = scene.selection.as_ref().filter(|s| s.count > 0);
     let scope_mode = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
 
-    let core_title = match selection {
-        Some(sel) if sel.count == 1 => "Selection · 1 hit".to_string(),
-        Some(sel) => format!("Selection · {} hits", sel.count),
-        None => "Selection".to_string(),
+    let core_title = match (selection, selected_slider_bodies.len()) {
+        (Some(sel), _) if sel.count == 1 => "Selection · 1 hit".to_string(),
+        (Some(sel), _) => format!("Selection · {} hits", sel.count),
+        (None, 0) => "Selection".to_string(),
+        (None, 1) => "Selection · 1 slider".to_string(),
+        (None, n) => format!("Selection · {n} sliders"),
     };
 
     // 1. Core Selection section (open by default, dockable as Section::Selection).
@@ -340,8 +344,13 @@ pub fn show(
                 state.start_key = None;
                 state.slider_draft = None;
                 state.slider_key = None;
-                state.slider_body_vol_draft = None;
-                ui.label(RichText::new("Nothing selected").size(12.0).color(p.secondary));
+                if selected_slider_bodies.is_empty() {
+                    state.slider_body_vol_draft = None;
+                    state.slider_multi_vol_draft = None;
+                    ui.label(RichText::new("Nothing selected").size(12.0).color(p.secondary));
+                } else {
+                    show_slider_body_section(ui, app, None, selected_slider_bodies, state, busy);
+                }
                 return;
             };
 
@@ -488,16 +497,8 @@ pub fn show(
                 }
             });
 
-            // Conditional Slider body sounds editor (shared instant controls with Song-bar popover).
-            if let Some(body) = selection.slider_body.as_ref()
-                && let Some(info) = app.slider_body_info(body.index)
-            {
-                ui.add_space(2.0);
-                summary(ui, RichText::new("Slider body sounds").size(12.0).family(theme::semi_family()).color(p.secondary));
-                crate::slider_popover::show_controls(ui, app, &info, &mut state.slider_body_vol_draft, busy);
-            } else {
-                state.slider_body_vol_draft = None;
-            }
+            // Conditional Slider body sounds editor (single or multi-slider group controls).
+            show_slider_body_section(ui, app, selection.slider_body.as_ref().map(|b| b.index), selected_slider_bodies, state, busy);
         },
     );
 
@@ -582,6 +583,37 @@ pub fn show(
     }
     if let Some(dock_ref) = dock {
         dock_ref.extend_section_span(Section::Selection, ui.cursor().top());
+    }
+}
+
+/// Renders single- or multi-slider body sound controls inside the Selection section.
+fn show_slider_body_section(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    selection_body: Option<usize>,
+    selected_slider_bodies: &[usize],
+    state: &mut SelectionState,
+    busy: bool,
+) {
+    let p = theme::palette();
+    if selected_slider_bodies.len() > 1 {
+        state.slider_body_vol_draft = None;
+        ui.add_space(2.0);
+        summary(
+            ui,
+            RichText::new(format!("Slider body sounds ({} sliders)", selected_slider_bodies.len())).size(12.0).family(theme::semi_family()).color(p.secondary),
+        );
+        crate::slider_popover::show_multi_controls(ui, app, selected_slider_bodies, &mut state.slider_multi_vol_draft, busy);
+    } else if let Some(idx) = selected_slider_bodies.first().copied().or(selection_body)
+        && let Some(info) = app.slider_body_info(idx)
+    {
+        state.slider_multi_vol_draft = None;
+        ui.add_space(2.0);
+        summary(ui, RichText::new("Slider body sounds").size(12.0).family(theme::semi_family()).color(p.secondary));
+        crate::slider_popover::show_controls(ui, app, &info, &mut state.slider_body_vol_draft, busy);
+    } else {
+        state.slider_body_vol_draft = None;
+        state.slider_multi_vol_draft = None;
     }
 }
 

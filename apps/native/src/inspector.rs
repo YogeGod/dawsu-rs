@@ -111,6 +111,8 @@ pub struct Inspector {
     /// Strict per-mode state (`Hitsounds | Drums | Keysounds`) so cards never leak across modes.
     pub mode: InspectorMode,
     pub view: (f64, f64),
+    /// Currently selected slider bodies (from `Slider sounds` drawer, Song bar, or timeline hits).
+    pub selected_slider_bodies: Vec<usize>,
 }
 
 impl Inspector {
@@ -450,7 +452,8 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
     let mut asked = None;
     state.dock.begin_frame();
     for which in state.dock.docked_left() {
-        asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, drums, &path, which, Some(&mut state.dock)));
+        asked =
+            asked.take().or(section(ui, app, scene, lanes, &mut state.selection, &state.selected_slider_bodies, drums, &path, which, Some(&mut state.dock)));
     }
     state.dock.follow(ui);
     for (which, at) in state.dock.floating_left() {
@@ -465,7 +468,7 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                 if ui.small_button("Dock").on_hover_text("Put this section back in the Inspector").clicked() {
                     state.dock.dock_back(which);
                 }
-                asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, drums, &path, which, None));
+                asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, &state.selected_slider_bodies, drums, &path, which, None));
             });
     }
     asked
@@ -525,6 +528,7 @@ fn section(
     scene: &SceneSnapshot,
     lanes: &Lanes,
     selection: &mut SelectionState,
+    selected_slider_bodies: &[usize],
     drums: bool,
     path: &Option<PathBuf>,
     which: Section,
@@ -533,7 +537,7 @@ fn section(
     let mut asked = None;
     match which {
         Section::Selection => {
-            crate::inspector_selection::show(ui, app, scene, lanes, selection, drums, path, dock);
+            crate::inspector_selection::show(ui, app, scene, lanes, selection, selected_slider_bodies, drums, path, dock);
         }
         Section::Lane => {
             cubase_section(

@@ -60,12 +60,15 @@ pub enum TableEvent {
         tag: String,
         on: bool,
     },
+    /// Right-click menu (Mapset location only): ask to delete the row / selection from the mapset.
+    DeleteMapset(usize),
 }
 
 pub struct TableState<'a> {
     pub selected_key: Option<&'a str>,
     pub selected_keys: &'a [String],
     pub drag_ctx: DragContext<'a>,
+    pub is_mapset: bool,
     pub focus_next: &'a mut Option<String>,
     pub scroll_to_row: &'a mut Option<usize>,
     pub scroll_offset_y: &'a mut f32,
@@ -211,10 +214,12 @@ pub fn show(
                         });
                         focused = Some(idx);
                     }
-                    let mut tag_change = None;
-                    resp.context_menu(|ui| tag_change = tag_menu(ui, table_id, entry, &state.data));
-                    if let Some((tag, on)) = tag_change {
+                    let mut menu_action = None;
+                    resp.context_menu(|ui| menu_action = tag_menu(ui, table_id, entry, &state.data, state.is_mapset));
+                    if let Some(RowMenuAction::SetTag(tag, on)) = menu_action {
                         event = Some(TableEvent::SetTag { idx, tag, on });
+                    } else if matches!(menu_action, Some(RowMenuAction::DeleteMapset)) {
+                        event = Some(TableEvent::DeleteMapset(idx));
                     } else if star_clicked {
                         event = Some(TableEvent::ToggleFavorite(idx));
                     } else if resp.double_clicked() {
@@ -272,9 +277,14 @@ pub fn show(
     event
 }
 
+enum RowMenuAction {
+    SetTag(String, bool),
+    DeleteMapset,
+}
+
 /// A row's right-click menu: a field to add a new tag, one-click buttons for this place's other
-/// tags, and a Remove button for each tag the row has. Returns the tag and whether to add it.
-fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, data: &RowData<'_>) -> Option<(String, bool)> {
+/// tags, a Remove button for each tag the row has, and (in Mapset only) "Delete from mapset…".
+fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, data: &RowData<'_>, is_mapset: bool) -> Option<RowMenuAction> {
     let draft_id = table_id.with("tag-draft");
     let mut draft: String = ui.data_mut(|d| d.get_temp(draft_id)).unwrap_or_default();
     let mut out = None;
@@ -284,7 +294,7 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let has_name = !draft.trim().is_empty();
         if (ui.add_enabled(has_name, egui::Button::new("Add")).clicked() || enter) && has_name {
-            out = Some((draft.trim().to_string(), true));
+            out = Some(RowMenuAction::SetTag(draft.trim().to_string(), true));
         }
     });
     let own = data.tags.get(&entry.rel_path).map(|t| &t.tags);
@@ -292,15 +302,22 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
     others.retain(|t| !own.is_some_and(|o| o.contains(*t)));
     for tag in others.into_iter().take(8) {
         if ui.button(format!("Tag \"{tag}\"")).clicked() {
-            out = Some((tag.clone(), true));
+            out = Some(RowMenuAction::SetTag(tag.clone(), true));
         }
     }
     if let Some(own) = own.filter(|o| !o.is_empty()) {
         ui.separator();
         for tag in own {
             if ui.button(format!("Remove tag \"{tag}\"")).clicked() {
-                out = Some((tag.clone(), false));
+                out = Some(RowMenuAction::SetTag(tag.clone(), false));
             }
+        }
+    }
+    if is_mapset {
+        ui.separator();
+        let p = crate::theme::palette();
+        if ui.button(RichText::new("Delete from mapset…").color(p.error)).clicked() {
+            out = Some(RowMenuAction::DeleteMapset);
         }
     }
     if out.is_some() {

@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 pub(crate) mod drum_defaults;
 #[path = "drum_setup_presets.rs"]
 pub(crate) mod drum_setup_presets;
+#[path = "drum_setup_slots.rs"]
+pub(crate) mod drum_setup_slots;
 
 const PITCH_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -109,6 +111,12 @@ pub struct SetupState {
     pub row_rects: Vec<Rect>,
     /// Last-painted leading grip handle rects (in screen coordinates) for `egui_kittest`.
     pub grip_rects: Vec<Rect>,
+    /// Last-painted color swatch rects (in screen coordinates) for hover/Ctrl+Alt+Scroll color cycling.
+    pub color_rects: Vec<Rect>,
+    /// Multi-selected row indices for group editing (`Click`, `Ctrl+Click`, `Shift+Click`).
+    pub selected_rows: std::collections::BTreeSet<usize>,
+    /// Anchor row index for `Shift+Click` range selection.
+    pub selection_anchor: Option<usize>,
     /// "Show MIDI columns" (P2-02 S5): In note, Out note and Channel. Off by default, session only.
     pub show_midi_columns: bool,
     /// The "Sample presets" section (issue #129).
@@ -125,7 +133,7 @@ pub struct SetupState {
 }
 
 impl SetupState {
-    pub fn sync_revision(&mut self, rev: u64) {
+    pub fn sync_revision(&mut self, rev: u64, row_count: usize) {
         if self.rev != rev {
             self.drag_from = None;
             self.inote_edits.clear();
@@ -135,6 +143,10 @@ impl SetupState {
             self.confirm_remove = None;
             self.confirm_auto_detect = None;
             self.rev = rev;
+        }
+        self.selected_rows.retain(|&i| i < row_count);
+        if self.selection_anchor.is_some_and(|a| a >= row_count) {
+            self.selection_anchor = None;
         }
     }
 }
@@ -148,12 +160,13 @@ pub(crate) fn setup_modal_dimensions(screen: egui::Vec2) -> (f32, f32, f32) {
 }
 
 /// Computes the vertical scroll height for the left-pane `Drum maps` list (`body_h` = modal body height).
-/// Gives the maps list generous room (~58% of body height: ~429 px at 900p, ~462 px at 1080p) while
-/// keeping `+ New Map` / `Load` / `Save` visible in-viewport on shorter windows.
+/// Gives the maps list generous room (~420 px at 900p, ~462 px at 1080p) while keeping
+/// `+ New Map` / `Load` / `Save`, `Include samples from preset`, and `Sample presets` (`Apply`/`Delete`)
+/// visible in-viewport on 720p windows without clipping.
 pub(crate) fn maps_list_height(body_h: f32) -> f32 {
     let generous = (body_h * 0.58).round();
-    let max_keeping_buttons = (body_h - 160.0).max(160.0);
-    generous.min(max_keeping_buttons).max(180.0)
+    let max_keeping_presets = (body_h - 320.0).max(180.0);
+    generous.min(max_keeping_presets).max(180.0)
 }
 
 /// Renders the Cubase 2-pane Drum Map Setup modal when `state.setup` is true.
@@ -194,7 +207,7 @@ pub fn show_setup_window(
         state.setup = false;
         return;
     };
-    state.setup_ui.sync_revision(drums.revision());
+    state.setup_ui.sync_revision(drums.revision(), view.rows.len());
 
     let screen = ctx.content_rect();
     let (width, max_height, body_h) = setup_modal_dimensions(screen.size());

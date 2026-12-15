@@ -7,6 +7,9 @@ use dawsu_osu_format::LineId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 
+#[path = "slider_body_batch.rs"]
+mod slider_body_batch;
+
 /// Read-only cached snapshot of all slider bodies and custom `+5 ms` tick overrides for the
 /// collapsible `SliderSamples` drawer (built in one O(M) pass and cached per `ViewStateToken`).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -193,21 +196,7 @@ impl Application {
                 hits.set_body_whistle(index, whistle);
             }
             if changed_volume {
-                hits.set_body_volume(index, volume);
-                // The head's hits move with the body and stop at 5% too.
-                let object = hits.bodies()[index].object();
-                let head = hits.moments().iter().position(|m| m.place() == Place::SliderNode { object, node: 0 });
-                if let Some(head) = head {
-                    let id = dawsu_hitsounding::MomentId(head);
-                    if default_mode {
-                        hits.set_volume(id, volume);
-                    } else {
-                        let quiet: Vec<_> = hits.moment(id).hits().filter(|lane| hits.moment(id).hit_volume(lane) < floor).cloned().collect();
-                        for lane in quiet {
-                            hits.set_hit_volume(id, &lane, floor);
-                        }
-                    }
-                }
+                sync_slider_body_volume(hits, index, volume, default_mode);
             }
         });
 
@@ -713,6 +702,24 @@ impl Application {
     pub(crate) fn apply_tick_override_redo(&mut self, after_key: u64) {
         self.put_tick_step(after_key, |step| step.after);
         self.put_added_lanes(after_key, true);
+    }
+}
+
+/// Updates slider body `index`'s volume and syncs its slider head (stopping quiet hits at `SAVED_VOLUME_FLOOR`).
+fn sync_slider_body_volume(hits: &mut dawsu_hitsounding::Hitsounds, index: usize, volume: i32, default_mode: bool) {
+    let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
+    hits.set_body_volume(index, volume);
+    let object = hits.bodies()[index].object();
+    if let Some(head) = hits.moments().iter().position(|m| m.place() == Place::SliderNode { object, node: 0 }) {
+        let id = dawsu_hitsounding::MomentId(head);
+        if default_mode {
+            hits.set_volume(id, volume);
+        } else {
+            let quiet: Vec<_> = hits.moment(id).hits().filter(|l| hits.moment(id).hit_volume(l) < floor).cloned().collect();
+            for lane in quiet {
+                hits.set_hit_volume(id, &lane, floor);
+            }
+        }
     }
 }
 

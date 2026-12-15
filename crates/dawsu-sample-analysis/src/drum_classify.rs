@@ -89,6 +89,11 @@ pub struct AcousticFeatures {
     pub zcr: f32,
     pub clap_peaks: usize,
     pub crest_factor: f32,
+    /// Fraction of spectral power above 1.2 kHz in the late/tail windows (>= 23 ms after onset).
+    /// High for snares (sustained wire rattle), near zero for kicks (even clicky metal kicks).
+    pub tail_wire: f32,
+    /// Zero-crossing rate in the tail window (18..80 ms after onset); low for kicks, high for snares.
+    pub tail_zcr: f32,
 }
 
 pub fn filename_hint(identity: &SampleIdentity) -> Option<ClassifiedRole> {
@@ -286,7 +291,8 @@ pub fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
         }
     }
 
-    // Zero-crossing rate over the first 50 ms from onset.
+    // Zero-crossing rate over the first 50 ms from onset, plus tail ZCR (18..80 ms) to distinguish
+    // sustained snare-wire rattle from short kick beater clicks.
     let zcr_end = mono.len().min(onset + (sample_rate * 0.050) as usize);
     let zcr = if zcr_end > onset + 1 {
         let crossings = mono[onset..zcr_end].windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count();
@@ -294,14 +300,25 @@ pub fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
     } else {
         0.0
     };
+    let tail_start = (onset + (sample_rate * 0.018) as usize).min(mono.len());
+    let tail_end = (onset + (sample_rate * 0.080) as usize).min(mono.len());
+    let tail_zcr = if tail_end > tail_start + 16 {
+        let crossings = mono[tail_start..tail_end].windows(2).filter(|w| (w[0] >= 0.0) != (w[1] >= 0.0)).count();
+        crossings as f32 / (tail_end - tail_start) as f32
+    } else {
+        zcr
+    };
 
-    // Average power spectrum across up to 4 overlapping 2048-point Hann windows.
+    // Average power spectrum across up to 4 overlapping 2048-point Hann windows, while also
+    // accumulating tail windows (w >= 2, >= 23 ms post-onset) separately for snare-wire sustain.
     const N: usize = 2048;
     const HOP: usize = 512;
     let bins = N / 2;
     let mut power = vec![0.0_f32; bins];
+    let mut tail_power = vec![0.0_f32; bins];
     let mut fft_buf = vec![(0.0_f32, 0.0_f32); N];
     let mut windows = 0usize;
+    let mut tail_windows = 0usize;
 
     for w in 0..4 {
         let start = onset + w * HOP;
@@ -316,7 +333,14 @@ pub fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
         }
         crate::fft32::fft_radix2_inplace(&mut fft_buf);
         for (bin, &(re, im)) in fft_buf[..bins].iter().enumerate() {
-            power[bin] += re * re + im * im;
+            let p = re * re + im * im;
+            power[bin] += p;
+            if w >= 2 {
+                tail_power[bin] += p;
+            }
+        }
+        if w >= 2 {
+            tail_windows += 1;
         }
     }
     if windows > 1 {
@@ -331,6 +355,7 @@ pub fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
     let (mut total_e, mut weighted_freq) = (0.0_f32, 0.0_f32);
     let (mut peak_bin_e, mut peak_hz) = (0.0_f32, 120.0_f32);
     let (mut flat_sum_log, mut flat_sum, mut flat_count) = (0.0_f64, 0.0_f64, 0usize);
+    let (mut tail_total_e, mut tail_wire_e) = (0.0_f32, 0.0_f32);
 
     for (bin, &p) in power.iter().enumerate() {
         let hz = bin as f32 * hz_per_bin;
@@ -339,6 +364,13 @@ pub fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
         }
         total_e += p;
         weighted_freq += hz * p;
+        if tail_windows > 0 {
+            let tp = tail_power[bin];
+            tail_total_e += tp;
+            if hz >= 1200.0 {
+                tail_wire_e += tp;
+            }
+        }
         if (20.0..92.0).contains(&hz) {
             sub_e += p;
         } else if (92.0..400.0).contains(&hz) {
@@ -373,6 +405,7 @@ pub fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
     } else {
         0.0
     };
+    let tail_wire = if tail_total_e > 1.0e-12 { tail_wire_e / tail_total_e } else { (high_mid_e + high_e) / total_e };
 
     Some(AcousticFeatures {
         decay_ms,
@@ -387,6 +420,8 @@ pub fn extract_features(clip: &AudioClip) -> Option<AcousticFeatures> {
         zcr,
         clap_peaks,
         crest_factor,
+        tail_wire,
+        tail_zcr,
     })
 }
 
@@ -394,11 +429,19 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
     let snare_wire = f.high_mid + f.high;
     let body = f.sub_low + f.low_mid;
 
-    if f.sub_low >= 0.42 || (body >= 0.65 && f.centroid_hz < 500.0 && f.peak_hz < 95.0 && snare_wire < 0.18) {
+    // Sustained broadband snare-wire noise persisting into the tail (>= 23 ms) separates fat,
+    // low-tuned, or sub-layered snares from punchy/clicky kicks (whose beater click ends < 12 ms)
+    // and from tonal percussion like woodblocks/cowbells (whose spectral flatness is near zero).
+    let sustained_wire = f.flatness >= 0.04
+        && (f.tail_wire >= 0.12 || (snare_wire >= 0.14 && f.tail_wire >= 0.08) || (f.mid + snare_wire >= 0.30 && f.tail_wire >= 0.06 && f.tail_zcr >= 0.032));
+
+    let strong_sub_kick = f.sub_low >= 0.42 && !sustained_wire && !(f.sub_low < 0.60 && f.centroid_hz >= 900.0 && snare_wire >= 0.10);
+    let low_body_kick = body >= 0.65 && f.centroid_hz < 500.0 && f.peak_hz < 95.0 && snare_wire < 0.14 && !sustained_wire && f.tail_zcr < 0.032;
+    if strong_sub_kick || low_body_kick {
         return ClassifiedRole::Fixed(DrumRole::Kick);
     }
 
-    if (f.low_mid >= 0.30 || (body >= 0.50 && (75.0..=420.0).contains(&f.peak_hz))) && f.flatness < 0.05 && snare_wire < 0.05 {
+    if (f.low_mid >= 0.30 || (body >= 0.50 && (75.0..=420.0).contains(&f.peak_hz))) && f.flatness < 0.05 && snare_wire < 0.05 && f.tail_wire < 0.06 {
         return ClassifiedRole::GenericTom { pitch_hz: f.peak_hz };
     }
 
@@ -419,12 +462,19 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
         return ClassifiedRole::Fixed(DrumRole::Crash);
     }
 
-    if f.sub_low < 0.36 && (f.mid + f.high_mid >= 0.30 || (f.low_mid >= 0.08 && (snare_wire >= 0.04 || (f.flatness >= 0.05 && f.mid + snare_wire >= 0.12)))) {
+    if sustained_wire
+        || (f.sub_low < 0.52
+            && (f.mid + f.high_mid >= 0.28
+                || (f.low_mid >= 0.08
+                    && (snare_wire >= 0.04 || (f.flatness >= 0.04 && f.tail_wire >= 0.07) || (f.flatness >= 0.05 && f.mid + snare_wire >= 0.12)))))
+    {
         if body < 0.14 && f.clap_peaks >= 2 && f.centroid_hz > 1100.0 && f.decay_ms < 320.0 {
             return ClassifiedRole::Fixed(DrumRole::Clap);
         }
-        if f.flatness >= 0.05
+        if sustained_wire
+            || f.flatness >= 0.05
             || f.zcr >= 0.045
+            || (body >= 0.12 && f.tail_zcr >= 0.032)
             || (f.low_mid >= 0.08 && snare_wire >= 0.04)
             || (f.mid + f.high_mid >= 0.45 && (snare_wire >= 0.15 || f.flatness >= 0.06) && (40.0..=550.0).contains(&f.decay_ms))
         {
@@ -433,10 +483,12 @@ pub fn classify_audio(f: AcousticFeatures) -> ClassifiedRole {
         return ClassifiedRole::Fixed(DrumRole::Perc);
     }
 
-    if f.peak_hz < 140.0 && f.centroid_hz < 600.0 {
+    if f.peak_hz < 105.0 && f.centroid_hz < 450.0 && f.tail_zcr < 0.03 && snare_wire < 0.08 {
         ClassifiedRole::Fixed(DrumRole::Kick)
     } else if f.centroid_hz >= 3500.0 {
         ClassifiedRole::Fixed(DrumRole::ClosedHat)
+    } else if f.low_mid + f.mid >= 0.30 && (f.flatness >= 0.045 || (f.low_mid >= 0.15 && f.tail_wire >= 0.08 && f.tail_zcr >= 0.032)) {
+        ClassifiedRole::Fixed(DrumRole::Snare)
     } else {
         ClassifiedRole::Fixed(DrumRole::Perc)
     }

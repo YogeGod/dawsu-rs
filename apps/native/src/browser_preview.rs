@@ -19,7 +19,11 @@ pub enum PreviewAction {
     Import,
     /// "Start at hit": cut the silence before the hit when a sample goes into the map.
     ToggleTrimToAttack,
+    /// Optional multi-select / pack mode: match samples by osu! slot to replace existing lanes.
+    ToggleAutoFitPack,
     ToggleFavorite,
+    /// Mapset-only: ask to delete selected sample file(s) from the open mapset folder.
+    DeleteMapset,
 }
 
 pub struct PreviewFooterState<'a> {
@@ -32,6 +36,9 @@ pub struct PreviewFooterState<'a> {
     pub select_tooltip: &'a str,
     pub can_import: bool,
     pub import_tooltip: &'a str,
+    /// True ONLY when browsing the open mapset folder with at least one sample selected.
+    pub can_delete_mapset: bool,
+    pub auto_fit_pack: bool,
     pub trim_to_attack: bool,
     /// The selection's star: `None` while favorites cannot change (tags file not read yet).
     pub favorite: Option<bool>,
@@ -254,9 +261,18 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                 }
 
             });
-            // Second row: Edit, Select and Import on the right (the first row is full in the
-            // side panel).
+            // Second row: optional Auto-fit toggle on multi-select, plus Edit, Select and Import on
+            // the right (the first row is full in the side panel).
             ui.horizontal(|ui| {
+                if footer.selected_count > 1 {
+                    let mut auto_fit = footer.auto_fit_pack;
+                    let cb = ui
+                        .checkbox(&mut auto_fit, RichText::new("Auto-fit").size(11.0).color(p.secondary))
+                        .on_hover_text(crate::browser::facets_ui::AUTO_FIT_TOOLTIP);
+                    if cb.changed() {
+                        action = Some(PreviewAction::ToggleAutoFitPack);
+                    }
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let import_fill = if footer.can_import { p.accent } else { p.control };
@@ -312,6 +328,23 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
                         .on_hover_text("Open selected sample in Sample Editor");
                     if edit_btn.clicked() {
                         action = Some(PreviewAction::EditSample);
+                    }
+
+                    if footer.can_delete_mapset {
+                        let del_fill = Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 28);
+                        let del_stroke = Stroke::new(1.0, Color32::from_rgba_unmultiplied(p.error.r(), p.error.g(), p.error.b(), 120));
+                        let del_btn = ui
+                            .add(
+                                egui::Button::new(RichText::new("Delete").size(11.0).color(p.error))
+                                    .fill(del_fill)
+                                    .stroke(del_stroke)
+                                    .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                                    .min_size(egui::vec2(46.0, 24.0)),
+                            )
+                            .on_hover_text("Delete selected sample(s) from mapset folder (backed up to removed-samples)");
+                        if del_btn.clicked() {
+                            action = Some(PreviewAction::DeleteMapset);
+                        }
                     }
                 });
             });

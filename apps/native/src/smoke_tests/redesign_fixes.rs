@@ -656,3 +656,48 @@ fn a_lost_grip_release_never_blocks_the_snap_slider() {
     }
     assert!(fails.is_empty(), "the slider after a lost grip release: {fails:?}");
 }
+
+/// Slider-body lanes (`sliderslide`, `sliderwhistle`, `slidertick`) belong to the dedicated
+/// `Slider sounds` drawer below `Song · objects`, never the main Hitsounds editing lane list.
+#[test]
+fn slider_body_lanes_are_excluded_from_hitsounds_lane_list() {
+    let scratch = Scratch::new("redesign-no-slider-lanes-in-hitsounds");
+    let map = scratch.path("SliderFilter.osu");
+    let raw = concat!(
+        "osu file format v14\r\n",
+        "[General]\r\nMode:0\r\n",
+        "[Metadata]\r\nTitle:SliderFilter\r\nArtist:Test\r\nVersion:Hard\r\n",
+        "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+        "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n",
+        "[HitObjects]\r\n",
+        "256,192,500,1,0,0:0:0:0:\r\n",
+        "100,100,1000,2,2,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\r\n",
+    );
+    std::fs::write(&map, raw).unwrap();
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
+    for name in ["soft-sliderslide.wav", "soft-sliderwhistle.wav", "soft-slidertick.wav", "drum-slidertick2.wav", "soft-hitclap.wav"] {
+        std::fs::write(scratch.path(name), wav).unwrap();
+    }
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, map);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+
+    let s = h.state();
+    assert!(!s.lanes.rows.is_empty(), "regular hitsound lanes must remain visible");
+    for row in &s.lanes.rows {
+        assert!(!row.source_key.contains("sound: Slider("), "slider-body lane {:?} must not appear in Hitsounds rows", row.default_name);
+        assert!(
+            !matches!(row.icon, crate::lanes::LaneIcon::Slide | crate::lanes::LaneIcon::Tick),
+            "slider-body icon {:?} must not appear in Hitsounds rows ({:?})",
+            row.icon,
+            row.default_name
+        );
+        assert!(!row.default_name.contains("slider"), "slider lane {:?} must not appear in Hitsounds rows", row.default_name);
+    }
+    for sound in ["hitnormal", "hitwhistle", "hitfinish", "hitclap"] {
+        assert!(s.lanes.rows.iter().any(|r| r.default_name.contains(sound)), "regular {sound} lane must stay visible in Hitsounds");
+    }
+    assert_eq!(s.lanes.hidden_skin, 0, "excluded slider-body lanes must not trigger a phantom Show default lanes button");
+    assert_eq!(s.app.slider_bodies_summary().len(), 1, "slider body must remain intact for the Slider sounds drawer and playback");
+}

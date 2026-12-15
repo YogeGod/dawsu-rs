@@ -17,6 +17,10 @@ pub use dawsu_media_pool::{
 pub const MAX_CUSTOM_MEDIA_FOLDERS: usize = 16;
 /// Maximum installed/community pack drum maps loaded alongside built-in presets.
 const MAX_PACK_DRUM_MAPS: usize = 128;
+/// Pointer file written beside `dawsu.exe` by the Windows installer when Sample Packs are installed.
+pub const SAMPLE_PACKS_POINTER_FILE: &str = "sample-packs-dir.txt";
+/// Maximum byte length accepted for [`SAMPLE_PACKS_POINTER_FILE`].
+const MAX_SAMPLE_PACKS_POINTER_BYTES: usize = 4096;
 /// What importing a FLAC does (P2-04 S6): osu! does not play FLAC, so it becomes a WAV file.
 pub const FLAC_IMPORT_NOTICE: &str = "FLAC is converted to a WAV file on import (osu! does not play FLAC).";
 
@@ -79,11 +83,18 @@ fn installed_app_dir_candidates_from(
 }
 
 /// Returns prioritized candidate app directories for installed `Sample Packs`.
-/// Unit tests (`cfg!(test)`) skip host system install folders so tests stay isolated
-/// (call [`discover_installed_sample_packs_in`] or [`apply_installed_sample_packs_in`] directly).
+/// Unit tests (`cfg!(test)`) and isolated `Application::with_data_root(...)` instances (whose
+/// `extra_data_root` differs from the process's default `data_folder()` / `base_data_folder()`)
+/// skip host system install folders so tests stay isolated from whatever is installed on the PC.
 pub(crate) fn installed_app_dir_candidates_for(extra_data_root: Option<&Path>) -> Vec<PathBuf> {
     let exe_dir = current_app_dir();
-    if cfg!(test) {
+    let default_data = crate::data_folder();
+    let base_data = crate::base_data_folder();
+    let isolated_root = extra_data_root.is_some_and(|root| {
+        let key = normalize_root_key(root);
+        key != normalize_root_key(&default_data) && key != normalize_root_key(&base_data)
+    });
+    if cfg!(test) || isolated_root {
         let data_roots: Vec<PathBuf> = extra_data_root.map(Path::to_path_buf).into_iter().collect();
         return installed_app_dir_candidates_from(exe_dir, None, None, &data_roots);
     }
@@ -93,8 +104,8 @@ pub(crate) fn installed_app_dir_candidates_for(extra_data_root: Option<&Path>) -
     if let Some(root) = extra_data_root {
         data_roots.push(root.to_path_buf());
     }
-    data_roots.push(crate::data_folder());
-    data_roots.push(crate::base_data_folder());
+    data_roots.push(default_data);
+    data_roots.push(base_data);
     installed_app_dir_candidates_from(exe_dir, local_app_data, program_files, &data_roots)
 }
 
@@ -103,10 +114,62 @@ pub(crate) fn installed_app_dir_candidates() -> Vec<PathBuf> {
     installed_app_dir_candidates_for(None)
 }
 
-/// Returns `Sample Packs/Drum Maps` when installed with `.dawsudrum` files across known app/data
-/// candidate directories.
+fn read_sample_packs_pointer(app_dir: &Path) -> Option<PathBuf> {
+    let path = app_dir.join(SAMPLE_PACKS_POINTER_FILE);
+    let meta = fs::metadata(&path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_SAMPLE_PACKS_POINTER_BYTES as u64 {
+        return None;
+    }
+    let file = File::open(&path).ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_SAMPLE_PACKS_POINTER_BYTES as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > MAX_SAMPLE_PACKS_POINTER_BYTES {
+        return None;
+    }
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let trimmed = text.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let dir = PathBuf::from(trimmed);
+    (dir.is_absolute() && dir.is_dir()).then_some(dir)
+}
+
+/// Resolves existing Sample Packs root directories from prioritized `app_dirs`:
+/// for each `app_dir`, checks `sample-packs-dir.txt` first, then `<app_dir>/Sample Packs`,
+/// deduplicated case-insensitively.
+pub(crate) fn sample_packs_dirs_from_app_dirs(app_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut push_ci = |dir: PathBuf| {
+        if dir.as_os_str().is_empty() {
+            return;
+        }
+        if seen.insert(normalize_root_key(&dir).to_ascii_lowercase()) {
+            out.push(dir);
+        }
+    };
+    for app_dir in app_dirs {
+        if let Some(pointed) = read_sample_packs_pointer(app_dir) {
+            push_ci(pointed);
+        }
+        let default_dir = app_dir.join("Sample Packs");
+        if default_dir.is_dir() {
+            push_ci(default_dir);
+        }
+    }
+    out
+}
+
+/// Returns prioritized existing Sample Packs directories across known app/data candidates.
+pub(crate) fn installed_sample_packs_dirs_for(extra_data_root: Option<&Path>) -> Vec<PathBuf> {
+    sample_packs_dirs_from_app_dirs(&installed_app_dir_candidates_for(extra_data_root))
+}
+
+/// Returns `<pack_dir>/Drum Maps` when installed with `.dawsudrum` files across known app/data
+/// candidate directories (including custom `sample-packs-dir.txt` targets).
 pub(crate) fn installed_drum_maps_dir_for(data_root: &Path) -> Option<PathBuf> {
-    discover_installed_sample_packs_in(&installed_app_dir_candidates_for(Some(data_root))).drum_maps_dir
+    discover_sample_packs_in_roots(&installed_sample_packs_dirs_for(Some(data_root))).drum_maps_dir
 }
 
 fn dir_is_non_empty(path: &Path) -> bool {
@@ -125,9 +188,7 @@ fn dir_has_dawsudrum(path: &Path) -> bool {
     })
 }
 
-/// Discovers optional sample packs installed under `<app_dir>/Sample Packs` by the desktop setup.
-pub fn discover_installed_sample_packs(app_dir: &Path) -> InstalledSamplePacks {
-    let packs_root = app_dir.join("Sample Packs");
+fn discover_sample_packs_at_root(packs_root: &Path) -> InstalledSamplePacks {
     if !packs_root.is_dir() {
         return InstalledSamplePacks::default();
     }
@@ -135,19 +196,16 @@ pub fn discover_installed_sample_packs(app_dir: &Path) -> InstalledSamplePacks {
     let hitsounds_dir = dir_is_non_empty(&hitsounds).then_some(hitsounds);
     let drums = packs_root.join("Drums");
     let drums_dir = dir_is_non_empty(&drums).then_some(drums);
-    let audio_root = (hitsounds_dir.is_some() || drums_dir.is_some()).then_some(packs_root.clone());
+    let audio_root = (hitsounds_dir.is_some() || drums_dir.is_some()).then_some(packs_root.to_path_buf());
     let drum_maps = packs_root.join("Drum Maps");
     let drum_maps_dir = dir_has_dawsudrum(&drum_maps).then_some(drum_maps);
     InstalledSamplePacks { audio_root, hitsounds_dir, drums_dir, drum_maps_dir }
 }
 
-/// Discovers installed sample packs across `candidates` in priority order, stopping once both
-/// audio packs (`Hitsounds`/`Drums`) and `Drum Maps` are found (merging `Drum Maps` if it lives
-/// in a separate candidate directory from the audio packs).
-pub fn discover_installed_sample_packs_in(candidates: &[PathBuf]) -> InstalledSamplePacks {
+fn discover_sample_packs_in_roots(pack_roots: &[PathBuf]) -> InstalledSamplePacks {
     let mut found = InstalledSamplePacks::default();
-    for dir in candidates {
-        let packs = discover_installed_sample_packs(dir);
+    for packs_root in pack_roots {
+        let packs = discover_sample_packs_at_root(packs_root);
         if found.audio_root.is_none() && packs.audio_root.is_some() {
             found.audio_root = packs.audio_root;
             found.hitsounds_dir = packs.hitsounds_dir;
@@ -161,6 +219,19 @@ pub fn discover_installed_sample_packs_in(candidates: &[PathBuf]) -> InstalledSa
         }
     }
     found
+}
+
+/// Discovers optional sample packs installed for `app_dir` (checking `sample-packs-dir.txt`
+/// first, then `<app_dir>/Sample Packs`).
+pub fn discover_installed_sample_packs(app_dir: &Path) -> InstalledSamplePacks {
+    discover_sample_packs_in_roots(&sample_packs_dirs_from_app_dirs(&[app_dir.to_path_buf()]))
+}
+
+/// Discovers installed sample packs across `candidates` in priority order (checking each
+/// candidate's `sample-packs-dir.txt` before `<candidate>/Sample Packs`), stopping once both
+/// audio packs (`Hitsounds`/`Drums`) and `Drum Maps` are found.
+pub fn discover_installed_sample_packs_in(candidates: &[PathBuf]) -> InstalledSamplePacks {
+    discover_sample_packs_in_roots(&sample_packs_dirs_from_app_dirs(candidates))
 }
 
 /// Wires installed sample packs from the first matching candidate directory into `preferences`
@@ -521,5 +592,50 @@ mod tests {
                 PathBuf::from(r"C:\Users\me\AppData\Local\dawsu-rs"),
             ]
         );
+    }
+
+    #[test]
+    fn sample_packs_pointer_file_redirects_discovery_and_ignores_invalid_pointers() {
+        let scratch = dawsu_test_support::Scratch::new("media-pool-pointer-redirect");
+        let app_dir = scratch.path("app");
+        let custom_packs = scratch.path("custom-packs");
+        let hitsounds = custom_packs.join("Hitsounds");
+        let drums = custom_packs.join("Drums");
+        let drum_maps = custom_packs.join("Drum Maps");
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::create_dir_all(&hitsounds).unwrap();
+        std::fs::create_dir_all(&drums).unwrap();
+        std::fs::create_dir_all(&drum_maps).unwrap();
+        write_wav(&hitsounds.join("kick.wav"), 44_100, 1, 441);
+        write_wav(&drums.join("snare.wav"), 44_100, 1, 441);
+        std::fs::write(drum_maps.join("kit.dawsudrum"), "{}").unwrap();
+
+        // Pointer file with UTF-8 BOM and CRLF redirects discovery to the custom folder.
+        let pointer = app_dir.join(SAMPLE_PACKS_POINTER_FILE);
+        std::fs::write(&pointer, format!("\u{feff}  {}  \r\n", custom_packs.display())).unwrap();
+
+        assert_eq!(sample_packs_dirs_from_app_dirs(std::slice::from_ref(&app_dir)), vec![custom_packs.clone()]);
+        let discovered = discover_installed_sample_packs(&app_dir);
+        assert_eq!(discovered.audio_root, Some(custom_packs.clone()));
+        assert_eq!(discovered.hitsounds_dir, Some(hitsounds));
+        assert_eq!(discovered.drums_dir, Some(drums));
+        assert_eq!(discovered.drum_maps_dir, Some(drum_maps));
+
+        let mut prefs = crate::Preferences::default();
+        apply_installed_sample_packs(&mut prefs, Some(&app_dir));
+        assert_eq!(prefs.hitsound_library, Some(custom_packs));
+        assert!(prefs.custom_media_folders.is_empty());
+
+        // Relative, missing, and oversized pointer files are ignored cleanly and fall back to <app_dir>/Sample Packs.
+        let default_packs = app_dir.join("Sample Packs");
+        std::fs::create_dir_all(&default_packs).unwrap();
+        for bad in ["relative/packs".to_string(), scratch.path("does-not-exist").display().to_string(), "a".repeat(MAX_SAMPLE_PACKS_POINTER_BYTES + 1)] {
+            std::fs::write(&pointer, bad).unwrap();
+            assert_eq!(sample_packs_dirs_from_app_dirs(std::slice::from_ref(&app_dir)), vec![default_packs.clone()]);
+        }
+
+        // Pointer equal to <app_dir>/Sample Packs is deduplicated.
+        std::fs::write(&pointer, format!("{}\r\n", default_packs.display())).unwrap();
+        assert_eq!(sample_packs_dirs_from_app_dirs(std::slice::from_ref(&app_dir)), vec![default_packs]);
     }
 }

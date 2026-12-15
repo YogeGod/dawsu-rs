@@ -775,6 +775,15 @@ pub enum Action {
         body_index: usize,
         set: dawsu_foundation::SampleSet,
     },
+    SetSliderSlideBatch {
+        bodies: Vec<usize>,
+        set: dawsu_foundation::SampleSet,
+    },
+    SetSliderWhistleBatch {
+        bodies: Vec<usize>,
+        whistle: bool,
+        set: Option<dawsu_foundation::SampleSet>,
+    },
     /// A Browser sample let go on a lane row (its scene row).
     DropSample {
         row: usize,

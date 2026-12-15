@@ -584,11 +584,11 @@ fn build_scene(app: &Application, include_sections: bool, include_overlays: bool
             .map(|(row, lane)| {
                 let slot = backing_slots.get(&row).copied().unwrap_or(lane);
                 let (family, index, group) = match slot {
-                    SampleIdentity::Standard { set, sound, index } => {
+                    SampleIdentity::Standard { set, sound: sound @ Sound::Hit(_), index } => {
                         let family = lane_name(&SampleIdentity::Standard { set: *set, sound: *sound, index: CustomIndex::new(0) });
                         (Some(family), Some(index.get()), Some(sample_set_name(*set)))
                     }
-                    SampleIdentity::File(_) => (None, None, None),
+                    SampleIdentity::Standard { sound: Sound::Slider(_), .. } | SampleIdentity::File(_) => (None, None, None),
                 };
                 let sample = model.lane(lane).and_then(|lane| match &lane.source {
                     LaneSource::File(name) => Some(name.clone()),

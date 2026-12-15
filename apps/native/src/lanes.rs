@@ -2,7 +2,7 @@
 //! from `ui/src/editor/lanes.js` (`laneSound`, `groupedLaneRows`) and `editor/helpers.js`
 //! (`mixSampleName`, `laneSounds`, `sampleFolderNames`).
 
-use dawsu_application::view::SceneSnapshot;
+use dawsu_application::view::{SceneLane, SceneSnapshot};
 
 /// A lane's sound icon (Tauri `lib/lanes.js` `laneIcons`): one of the seven 16 px line glyphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -167,9 +167,17 @@ pub enum HeaderRow {
     Divider,
 }
 
+/// Slider-body lanes (`sliderslide`, `sliderwhistle`, `slidertick`) belong to the dedicated
+/// `Slider sounds` drawer below `Song · objects`, not the main Hitsounds editing lane list.
+pub fn is_slider_body_lane(lane: &SceneLane) -> bool {
+    let is_slider_key = |key: &str| key.starts_with("Standard {") && key.contains("sound: Slider(");
+    is_slider_key(&lane.source_key) || is_slider_key(&lane.key)
+}
+
 /// Tauri `savedLaneRows`: `rows` stably sorted by each lane's place in the saved lane order (by
 /// colour key); lanes the order does not name go after the named ones, in their scene order.
 pub fn saved_order(scene: &SceneSnapshot, mut rows: Vec<usize>) -> Vec<usize> {
+    rows.retain(|&row| scene.lanes.get(row).is_none_or(|l| !is_slider_body_lane(l)));
     let saved = scene.lane_layout.as_ref().map_or(&[][..], |l| l.lane_order());
     if saved.is_empty() {
         return rows;

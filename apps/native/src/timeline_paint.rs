@@ -121,15 +121,19 @@ pub fn paint_waveform_lod_gain(
     let mid = song_row.center().y;
     let half = song_row.height() / 2.0;
     let height = half * dawsu_application::wave_gain::clamp(gain);
-    let cols = width.ceil() as usize;
+    // Lock waveform sampling columns to integer multiples of `ms_per_px` in song time so scrolling
+    // glides sub-pixel smoothly instead of re-binning and shimmering every frame.
+    let view_audio_start = start_ms - offset_ms;
+    let aligned_start = (view_audio_start / ms_per_px).floor() * ms_per_px;
+    let sub_px = ((aligned_start - view_audio_start) / ms_per_px) as f32;
+    let cols = width.ceil() as usize + 2;
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(cols.saturating_mul(8));
     mesh.indices.reserve(cols.saturating_mul(12));
-    let mut transient_cols = Vec::with_capacity(cols);
     let rms_color = Color32::from_white_alpha(51);
 
     for column in 0..cols {
-        let t0 = start_ms + f64::from(column as f32) * ms_per_px - offset_ms;
+        let t0 = aligned_start + column as f64 * ms_per_px;
         if t0 + ms_per_px < 0.0 {
             continue;
         }
@@ -141,7 +145,7 @@ pub fn paint_waveform_lod_gain(
         let Some(mut c) = mipmap.column_range(bins, a, b, height) else {
             continue;
         };
-        let x = time_left + column as f32;
+        let x = time_left + sub_px + column as f32;
         // Peaks past the row are cut at its edge (the clip rect), so the clip caps sit there too.
         c.peak_l = c.peak_l.min(half);
         c.peak_r = c.peak_r.min(half);
@@ -149,7 +153,6 @@ pub fn paint_waveform_lod_gain(
         c.rms_r = c.rms_r.min(half);
         let top = (mid - c.peak_l).max(song_row.top());
         let bottom = (mid + c.peak_r).min(song_row.bottom());
-        transient_cols.push(crate::wave::TransientColumn { x: x + 0.5, top, bottom, amp: c.peak, bands: c.bands });
         push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), c.colour);
         if c.rms_l + c.rms_r >= 1.5 {
             push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)), rms_color);
@@ -163,7 +166,7 @@ pub fn paint_waveform_lod_gain(
     if !mesh.vertices.is_empty() {
         clipped.add(Shape::mesh(mesh));
     }
-    paint_transient_lines(&clipped, song_row, &transient_cols, gain);
+    paint_song_transients(&clipped, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
 }
 
 /// The timeline's cached band mipmap: the bins' address, length and fingerprint, and the mipmap.
@@ -250,24 +253,26 @@ pub fn paint_song_wave(
     let mid = song_row.center().y;
     let half = (song_row.height() / 2.0 - 1.0).max(1.0);
     let bins_per_ms = bins.len() as f64 / duration_ms;
-    let pixels = levels.pixels(start_ms - offset_ms, ms_per_px, width.ceil() as usize);
+    // Anchor sample columns to world-time multiples of `ms_per_px` so scrolling translates the
+    // exact same peaks sub-pixel smoothly without boiling or frame-to-frame choppiness.
+    let view_audio_start = start_ms - offset_ms;
+    let aligned_start = (view_audio_start / ms_per_px).floor() * ms_per_px;
+    let sub_px = ((aligned_start - view_audio_start) / ms_per_px) as f32;
+    let cols = width.ceil() as usize + 2;
+    let pixels = levels.pixels(aligned_start, ms_per_px, cols);
     let (mut xs, mut shown, mut colors) = (Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()));
-    let mut transient_cols = Vec::with_capacity(pixels.len());
     let mut caps = Mesh::default();
     let fallback = crate::wave::drum_colors()[0];
     for (column, px) in pixels.iter().enumerate() {
         let Some(px) = *px else { continue };
-        let t0 = start_ms + column as f64 * ms_per_px - offset_ms;
+        let t0 = aligned_start + column as f64 * ms_per_px;
         let a = ((t0 * bins_per_ms).floor().max(0.0) as usize).min(bins.len() - 1);
         let b = (((t0 + ms_per_px) * bins_per_ms).ceil() as usize).clamp(a + 1, bins.len());
         let band = mipmap.column_range(bins, a, b, half);
         let colour = band.map_or(fallback, |c| c.colour);
-        let bands = band.map_or([1.0, 0.0, 0.0], |c| c.bands);
-        let x = time_left + column as f32 + 0.5;
+        let x = time_left + sub_px + column as f32 + 0.5;
         let top = (mid - (px.max * gain).clamp(-1.0, 1.0) * half).clamp(song_row.top(), song_row.bottom());
         let bottom = (mid - (px.min * gain).clamp(-1.0, 1.0) * half).clamp(song_row.top(), song_row.bottom());
-        let amp = px.max.abs().max(px.min.abs()).clamp(0.0, 1.0);
-        transient_cols.push(crate::wave::TransientColumn { x, top: top.min(bottom), bottom: top.max(bottom), amp, bands });
         if band.is_some_and(|c| c.clipped) {
             push_quad(&mut caps, Rect::from_min_size(Pos2::new(x - 0.5, top), egui::vec2(1.0, 2.0)), clip_red);
             push_quad(&mut caps, Rect::from_min_size(Pos2::new(x - 0.5, (bottom - 2.0).max(song_row.top())), egui::vec2(1.0, 2.0)), clip_red);
@@ -279,26 +284,32 @@ pub fn paint_song_wave(
     let painter = painter.with_clip_rect(song_row);
     let edge = crate::theme::palette().text.gamma_multiply(0.55);
     crate::browser::wave_paint::paint_pixels(&painter, mid, half, &xs, &shown, gain, |i| colors[i], edge);
-    paint_transient_lines(&painter, song_row, &transient_cols, gain);
+    paint_song_transients(&painter, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
     if !caps.vertices.is_empty() {
         painter.add(Shape::mesh(caps));
     }
 }
 
-/// Paints one crisp 2.0 px vertical line per detected transient, flanked by 1.0 px dark contrast
-/// edges so vivid instrument colors (`transient_colors()` — bright orange for kick) pop cleanly
-/// over both the waveform fill and around hit circles. Spans the full `song_row` height at
-/// normal/zoomed-in vertical gain (`>= 1.0x`), scales proportionally below `1.0x`, and stays
-/// strictly clipped to `song_row`.
-fn paint_transient_lines(painter: &Painter, song_row: Rect, columns: &[crate::wave::TransientColumn], gain: f32) {
-    let transients = crate::wave::detect_transients(columns);
-    if transients.is_empty() {
+/// Paints world-time-locked precomputed drum transient lines (`mipmap.transients`) across `song_row`.
+/// Because transients are pinned to fixed song-time `WaveBin` indices, lines glide smoothly at
+/// sub-pixel screen positions during scrolling and never blink, jump, or swap colors.
+#[allow(clippy::too_many_arguments)]
+fn paint_song_transients(
+    painter: &Painter,
+    song_row: Rect,
+    time_left: f32,
+    width: f32,
+    start_ms: f64,
+    ms_per_px: f64,
+    duration_ms: f64,
+    offset_ms: f64,
+    bin_count: usize,
+    transients: &[crate::wave::SongTransient],
+    gain: f32,
+) {
+    if transients.is_empty() || bin_count == 0 || duration_ms <= 0.0 || ms_per_px <= 0.0 || width <= 0.0 {
         return;
     }
-    let mut mesh = Mesh::default();
-    mesh.vertices.reserve(transients.len().saturating_mul(12));
-    mesh.indices.reserve(transients.len().saturating_mul(18));
-    let shadow = Color32::from_black_alpha(150);
     let min_y = song_row.top() + 1.0;
     let max_y = song_row.bottom() - 1.0;
     if max_y - min_y < 1.0 {
@@ -312,10 +323,40 @@ fn paint_transient_lines(painter: &Painter, song_row: Rect, columns: &[crate::wa
     if bottom - top < 1.0 {
         return;
     }
-    for t in transients {
-        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(t.x - 2.0, top), Pos2::new(t.x - 1.0, bottom)), shadow);
-        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(t.x - 1.0, top), Pos2::new(t.x + 1.0, bottom)), t.color);
-        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(t.x + 1.0, top), Pos2::new(t.x + 2.0, bottom)), shadow);
+    let bins_per_ms = bin_count as f64 / duration_ms;
+    let ms_per_bin = duration_ms / bin_count as f64;
+    // Start 48 px left of the viewport so the 5 px declutter spacing settles before `time_left`.
+    let scan_start_ms = (start_ms - offset_ms) - 48.0 * ms_per_px;
+    let scan_end_ms = (start_ms - offset_ms) + (f64::from(width) + 4.0) * ms_per_px;
+    let first_bin = (scan_start_ms * bins_per_ms).floor().max(0.0) as usize;
+    let last_bin = ((scan_end_ms * bins_per_ms).ceil().max(0.0) as usize).min(bin_count);
+    let start_idx = transients.partition_point(|t| t.bin < first_bin);
+    let end_idx = transients.partition_point(|t| t.bin <= last_bin);
+    if start_idx >= end_idx {
+        return;
+    }
+
+    let visible = &transients[start_idx..end_idx];
+    let mut mesh = Mesh::default();
+    mesh.vertices.reserve(visible.len().saturating_mul(12));
+    mesh.indices.reserve(visible.len().saturating_mul(18));
+    let shadow = Color32::from_black_alpha(150);
+    let min_gap_px = crate::wave::TRANSIENT_COOLDOWN_COLS as f32;
+    let mut last_x = f32::NEG_INFINITY;
+    let right_limit = time_left + width + 3.0;
+    for t in visible {
+        let t_ms = (t.bin as f64 + 0.5) * ms_per_bin;
+        let x = time_left + ((t_ms + offset_ms - start_ms) / ms_per_px) as f32;
+        if x - last_x < min_gap_px {
+            continue;
+        }
+        last_x = x;
+        if x < time_left - 3.0 || x > right_limit {
+            continue;
+        }
+        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - 2.0, top), Pos2::new(x - 1.0, bottom)), shadow);
+        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - 1.0, top), Pos2::new(x + 1.0, bottom)), t.color);
+        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x + 1.0, top), Pos2::new(x + 2.0, bottom)), shadow);
     }
     if !mesh.vertices.is_empty() {
         painter.with_clip_rect(song_row).add(Shape::mesh(mesh));

@@ -58,11 +58,15 @@ lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
 
-# Owner test builds (tools/make-test-build.ps1): release speed at run time, but no LTO and
-# parallel, incremental codegen, so a rebuild after a small change takes minutes, not an hour.
+# Owner test builds (tools/make-test-build.ps1): fast incremental workspace builds (opt-level = 1,
+# parallel codegen, no LTO) while keeping all third-party crates at full O3 for 60 FPS GPU/audio.
 # Release packages keep [profile.release].
 [profile.testbuild]
 inherits = "release"
+opt-level = 1
 lto = false
-codegen-units = 16
+codegen-units = 256
 incremental = true
+
+[profile.testbuild.package."*"]
+opt-level = 3

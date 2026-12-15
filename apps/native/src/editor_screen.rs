@@ -59,6 +59,7 @@ impl Native {
         crate::perf_probe::probe_end!(status_probe);
         crate::perf_probe::probe!(zones_probe = "editor.zones");
         // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
+        self.inspector.selected_slider_bodies = self.view.slider_lanes.selected_bodies_vec(&self.app);
         let zone_outcome = workspace_zones::show(
             ui,
             workspace_zones::ZoneContext {
@@ -186,6 +187,9 @@ impl Native {
             crate::perf_probe::probe!(timeline_probe = "editor.timeline");
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, &mut self.preview.skin);
             crate::perf_probe::probe_end!(timeline_probe);
+            if self.inspector.selected_slider_bodies != self.view.slider_lanes.selected_bodies_vec(&self.app) {
+                ctx.request_repaint();
+            }
             let zoomed = (self.view.ms_per_px - prev_ms_per_px).abs() > 1e-9;
             if zoomed && center_active {
                 self.view.start_ms = playhead - f64::from(width_px) * self.view.ms_per_px * 0.5;
@@ -342,6 +346,16 @@ impl Native {
                     }
                     timeline::Action::ToggleSliderWhistleLane { body_index, set } => {
                         if let Err(error) = self.app.toggle_slider_whistle_lane(body_index, set) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
+                    timeline::Action::SetSliderSlideBatch { bodies, set } => {
+                        if let Err(error) = self.app.set_slider_bodies_slide_batch(&bodies, set) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
+                    timeline::Action::SetSliderWhistleBatch { bodies, whistle, set } => {
+                        if let Err(error) = self.app.set_slider_bodies_whistle_batch(&bodies, whistle, set) {
                             self.app.set_error(Some(error));
                         }
                     }

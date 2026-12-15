@@ -42,7 +42,11 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
     ui.push_id("browser-wide", |ui| {
         let p = crate::theme::palette();
         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+        let prev_stamp = state.last_mapset_stamp.clone();
         let place = state::refresh(ui.ctx(), app, scene, state);
+        if prev_stamp != state.last_mapset_stamp || !matches!(state.location, dawsu_application::media_pool::MediaLocation::Mapset) {
+            state.confirm_delete_mapset = None;
+        }
         state.root_key = place.root_key.clone();
         let data_root = app.data_root().to_path_buf();
         let (pool, fingerprints) = (state.services.pool(&data_root), state.services.fingerprints(&data_root));
@@ -94,17 +98,36 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
             if state.filters_open {
                 crate::browser_filters::show(ui, &mut state.query);
             }
+            let mut import_pack = false;
             if let (Some(source), Some(cache)) = (state.source.as_ref(), state.query_cache.as_ref()) {
                 let tag_names = state.services.tags.as_ref().map(|t| t.tag_names()).unwrap_or_default();
                 let view = facets_ui::FacetView { facets: &source.facets, counts: &cache.result.counts, tag_names: &tag_names };
                 facets_ui::filter_columns(ui, &mut state.filters, &view, FILTER_H);
                 facets_ui::active_row(ui, &mut state.filters, &source.facets, cache.result.rows.len(), cache.result.total_indexed);
+                import_pack = facets_ui::pack_import_strip(
+                    ui,
+                    facets_ui::PackImportState {
+                        pack_active: !state.filters.packs.is_empty(),
+                        folder_active: state.query.folder.is_some(),
+                        shown: cache.result.rows.len(),
+                        has_map: app.document().is_some(),
+                        busy: app.is_busy(),
+                    },
+                    &mut state.auto_fit_pack,
+                );
             }
-            let budget = (ui.available_height() - 214.0).max(120.0);
+            if import_pack {
+                actions::import_visible_pack(app, state);
+            }
+            let confirm_reserve = if state.confirm_delete_mapset.is_some() { 56.0 } else { 0.0 };
+            let budget = (ui.available_height() - 214.0 - confirm_reserve).max(120.0);
             if let Some(ev) = super::list(ui, app, state, &place, budget, true) {
                 actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
             }
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| super::preview(ui, app, scene, state, 72.0));
+            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                super::preview(ui, app, scene, state, 72.0);
+                super::show_delete_confirm_bar(ui, app, state);
+            });
         });
         ui.allocate_rect(body, Sense::hover());
     });

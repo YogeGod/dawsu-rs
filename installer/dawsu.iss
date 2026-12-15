@@ -77,25 +77,25 @@ Source: "{#SourceDir}\dawsu_vst3_host.exe"; DestDir: "{app}"; Flags: ignoreversi
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\crates\dawsu-sound-sets\hitsound-packs\drum-maps\*.dawsudrum"; Excludes: "*GGD*,*GetGood*,*Garstka*,*Gartska*"; DestDir: "{app}\Sample Packs\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
-Source: "..\crates\dawsu-sound-sets\hitsound-packs\CREDITS.md"; DestDir: "{app}\Sample Packs\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
+Source: "..\crates\dawsu-sound-sets\hitsound-packs\drum-maps\*.dawsudrum"; Excludes: "*GGD*,*GetGood*,*Garstka*,*Gartska*"; DestDir: "{code:GetSamplePacksDir}\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
+Source: "..\crates\dawsu-sound-sets\hitsound-packs\CREDITS.md"; DestDir: "{code:GetSamplePacksDir}\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
 #ifdef HitsoundsDir
-Source: "{#HitsoundsDir}\*"; DestDir: "{app}\Sample Packs\Hitsounds"; Tasks: hitsoundpacks; Flags: recursesubdirs onlyifdoesntexist
+Source: "{#HitsoundsDir}\*"; DestDir: "{code:GetSamplePacksDir}\Hitsounds"; Tasks: hitsoundpacks; Flags: recursesubdirs onlyifdoesntexist
 #endif
 #ifdef DrumsDir
-Source: "{#DrumsDir}\*"; DestDir: "{app}\Sample Packs\Drums"; Tasks: drumpacks; Flags: recursesubdirs onlyifdoesntexist
+Source: "{#DrumsDir}\*"; DestDir: "{code:GetSamplePacksDir}\Drums"; Tasks: drumpacks; Flags: recursesubdirs onlyifdoesntexist
 #endif
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autoprograms}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
-Name: "{autoprograms}\{#MyAppName} Drum Maps"; Filename: "{app}\Sample Packs\Drum Maps"; Tasks: drummaps
+Name: "{autoprograms}\{#MyAppName} Drum Maps"; Filename: "{code:GetSamplePacksDir}\Drum Maps"; Tasks: drummaps
 #ifdef HitsoundsDir
-Name: "{autoprograms}\{#MyAppName} Hitsounds"; Filename: "{app}\Sample Packs\Hitsounds"; Tasks: hitsoundpacks
+Name: "{autoprograms}\{#MyAppName} Hitsounds"; Filename: "{code:GetSamplePacksDir}\Hitsounds"; Tasks: hitsoundpacks
 #endif
 #ifdef DrumsDir
-Name: "{autoprograms}\{#MyAppName} Drums"; Filename: "{app}\Sample Packs\Drums"; Tasks: drumpacks
+Name: "{autoprograms}\{#MyAppName} Drums"; Filename: "{code:GetSamplePacksDir}\Drums"; Tasks: drumpacks
 #endif
 
 [Registry]
@@ -111,6 +111,9 @@ Root: HKA; Subkey: "Software\Classes\dawsu.Mapset"; ValueType: string; ValueName
 Root: HKA; Subkey: "Software\Classes\dawsu.Mapset\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"",0"; Tasks: assoc_osz
 Root: HKA; Subkey: "Software\Classes\dawsu.Mapset\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Tasks: assoc_osz
 
+; Chosen Sample Packs folder (mirrors {app}\sample-packs-dir.txt)
+Root: HKA; Subkey: "Software\dawsu!"; ValueType: string; ValueName: "SamplePacksDir"; ValueData: "{code:GetSamplePacksDir}"; Flags: uninsdeletevalue; Check: AnySamplePackTaskSelected
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 ; Silent auto-update relaunch triggered by dawsu-updater when /relaunch=1 is passed.
@@ -122,9 +125,130 @@ Type: files; Name: "{app}\dawsu-tauri.exe"
 
 [UninstallDelete]
 Type: files; Name: "{app}\*.old"
+Type: files; Name: "{app}\sample-packs-dir.txt"
 
 [Code]
+var
+  SamplePacksPage: TInputDirWizardPage;
+  LastDefaultPacksDir: String;
+
 function Relaunch: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:relaunch|0}') = '1');
+end;
+
+function AnySamplePackTaskSelected: Boolean;
+begin
+  Result := WizardIsTaskSelected('drummaps');
+#ifdef HitsoundsDir
+  Result := Result or WizardIsTaskSelected('hitsoundpacks');
+#endif
+#ifdef DrumsDir
+  Result := Result or WizardIsTaskSelected('drumpacks');
+#endif
+end;
+
+function DefaultSamplePacksDir: String;
+begin
+  Result := RemoveBackslashUnlessRoot(AddBackslash(WizardDirValue) + 'Sample Packs');
+end;
+
+function GetSamplePacksDir(Param: String): String;
+var
+  CliDir, ChosenDir: String;
+begin
+  if Assigned(SamplePacksPage) then
+  begin
+    ChosenDir := Trim(SamplePacksPage.Values[0]);
+    if ChosenDir <> '' then
+    begin
+      Result := RemoveBackslashUnlessRoot(ChosenDir);
+      Exit;
+    end;
+  end;
+  CliDir := Trim(ExpandConstant('{param:samplepacksdir|}'));
+  if CliDir <> '' then
+  begin
+    Result := RemoveBackslashUnlessRoot(CliDir);
+    Exit;
+  end;
+  Result := DefaultSamplePacksDir;
+end;
+
+procedure SyncDefaultSamplePacksDir;
+var
+  DefaultDir, CurrentVal: String;
+begin
+  if not Assigned(SamplePacksPage) then
+    Exit;
+  DefaultDir := DefaultSamplePacksDir;
+  CurrentVal := Trim(SamplePacksPage.Values[0]);
+  if (CurrentVal = '') or ((LastDefaultPacksDir <> '') and (CompareText(CurrentVal, LastDefaultPacksDir) = 0)) then
+    SamplePacksPage.Values[0] := DefaultDir;
+  LastDefaultPacksDir := DefaultDir;
+end;
+
+procedure InitializeWizard;
+var
+  CliDir, PrevDir: String;
+begin
+  SamplePacksPage := CreateInputDirPage(
+    wpSelectTasks,
+    'Sample Packs Location',
+    'Where should hitsound packs and drum maps be saved?',
+    'Choose the folder where dawsu! will install community drum maps, default hitsound packs, and drum sample packs. To use the default folder inside the dawsu! install directory, click Next.',
+    False,
+    SetupMessage(msgNewFolderName)
+  );
+  SamplePacksPage.Add('Sample packs folder:');
+  LastDefaultPacksDir := '';
+
+  CliDir := Trim(ExpandConstant('{param:samplepacksdir|}'));
+  if CliDir <> '' then
+    SamplePacksPage.Values[0] := RemoveBackslashUnlessRoot(CliDir)
+  else
+  begin
+    PrevDir := Trim(GetPreviousData('SamplePacksDir', ''));
+    if PrevDir <> '' then
+      SamplePacksPage.Values[0] := RemoveBackslashUnlessRoot(PrevDir);
+  end;
+end;
+
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  if AnySamplePackTaskSelected then
+    SetPreviousData(PreviousDataKey, 'SamplePacksDir', GetSamplePacksDir(''));
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := Assigned(SamplePacksPage) and (PageID = SamplePacksPage.ID) and (not AnySamplePackTaskSelected);
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+    SyncDefaultSamplePacksDir
+  else if Assigned(SamplePacksPage) and (CurPageID = SamplePacksPage.ID) then
+  begin
+    if Trim(SamplePacksPage.Values[0]) = '' then
+      SamplePacksPage.Values[0] := DefaultSamplePacksDir;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if Assigned(SamplePacksPage) and (CurPageID = SamplePacksPage.ID) then
+    SyncDefaultSamplePacksDir;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if (CurStep = ssPostInstall) and AnySamplePackTaskSelected then
+    SaveStringToFile(
+      ExpandConstant('{app}\sample-packs-dir.txt'),
+      UTF8Encode(GetSamplePacksDir('') + #13#10),
+      False
+    );
 end;

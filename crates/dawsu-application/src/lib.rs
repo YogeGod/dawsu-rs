@@ -40,6 +40,7 @@ pub mod folders;
 mod gain_recovery;
 mod generate_receipt;
 pub mod guide;
+pub mod hitsound_pack_presets;
 mod keysound_color;
 mod keysound_edit;
 mod keysound_export;
