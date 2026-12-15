@@ -168,16 +168,23 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     }
     if level >= 3 {
         more_menu(ui, app, &mut asked, overview, level - 3, selection);
-    } else if overview {
-        ui.add_space(8.0);
-        let back = chrome::pill(
-            ui,
-            chrome::Pill { height: 32.0, icon_size: 15.0, icon_only: icons, ..chrome::Pill::new(icons.then_some("Layers"), "Overview", false) },
-        );
-        crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, back.rect);
-        if back.on_hover_text("Every difficulty of this mapset (F2)").clicked() {
-            asked.overview = true;
+    } else {
+        if overview {
+            ui.add_space(8.0);
+            let back = chrome::pill(
+                ui,
+                chrome::Pill { height: 32.0, icon_size: 15.0, icon_only: icons, ..chrome::Pill::new(icons.then_some("Layers"), "Overview", false) },
+            );
+            crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, back.rect);
+            if back.on_hover_text("Every difficulty of this mapset (F2)").clicked() {
+                asked.overview = true;
+            }
         }
+        ui.add_space(8.0);
+        // Stay a compact 30x32 icon+dot when Live Sync is Off (or on narrow windows) so the
+        // centered transport and full-width `Focus | Studio` switch keep their breathing room.
+        let sync_compact = icons || !app.live_sync_view().enabled;
+        crate::live_sync_ui::top_bar_pill(ui, app, sync_compact);
     }
     // `Focus | Studio` (owner, 2026-12-12): room for its short form is kept here, so it stays in the
     // bar at every width and never goes to the `…` menu; [`workspace_switch`] draws it.
@@ -211,14 +218,13 @@ pub fn workspace_switch(ui: &mut egui::Ui, app: &mut Application, slot: Option<e
 /// `trim` (`transport::show`) leaves out, so nothing is gone, only one click away. Not drawn when
 /// it would be empty.
 fn more_menu(ui: &mut egui::Ui, app: &mut Application, asked: &mut Right, overview: bool, trim: usize, selection: Option<&str>) {
-    if !overview && trim == 0 {
-        return;
-    }
     ui.add_space(8.0);
     let (button, _) = egui::containers::menu::MenuButton::new("…").ui(ui, |ui| {
         if overview && ui.button("Overview").on_hover_text("Every difficulty of this mapset (F2)").clicked() {
             asked.overview = true;
         }
+        let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        egui::containers::menu::SubMenuButton::new("Live Sync").config(stay).ui(ui, |ui| crate::live_sync_ui::popover_contents(ui, app));
         if trim >= 1 {
             let text = dawsu_application::presentation::musical_position_text(app, app.visual_position_ms()).unwrap_or_default();
             ui.label(egui::RichText::new(text).weak()).on_hover_text("Bar.beat, BPM and TIME at the playhead");

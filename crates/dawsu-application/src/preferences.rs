@@ -167,6 +167,34 @@ pub struct Preferences {
     /// The bug & idea helper of beta builds (welcome answer, on/off, developer tools, intro).
     #[serde(default)]
     pub helper: HelperPreferences,
+    /// Enable osu!stable Editor Live Sync via local `tosu` WebSocket and 3-way `.osu` merge.
+    #[serde(default)]
+    pub live_sync_enabled: bool,
+    /// Live Sync transport/edit flow direction (default: `Bidirectional`).
+    #[serde(default = "default_live_sync_direction")]
+    pub live_sync_direction: dawsu_live_sync::SyncDirection,
+    /// Live Sync audio routing policy (default: `SongInOsu`).
+    #[serde(default)]
+    pub live_sync_audio_routing: dawsu_live_sync::SyncAudioRouting,
+    /// Manual static latency calibration offset for Live Sync (`-150.0..=150.0` ms, default `0.0`).
+    #[serde(default)]
+    pub live_sync_offset_ms: f32,
+    /// Forward Play/Pause (`Space`) to osu!stable in Bidirectional Live Sync (default: `true`).
+    #[serde(default = "default_true")]
+    pub live_sync_control_osu_play: bool,
+    /// Automatically save `.osu` and reload `osu!stable` (`Ctrl+L`) ~700 ms after edits settle
+    /// while Live Sync is enabled and Bidirectional (default: `true`).
+    #[serde(default = "default_true")]
+    pub live_sync_auto_push_edits: bool,
+    /// Opt-in: automatically switch to osu!stable's active difficulty when dawsu! has no unsaved edits.
+    #[serde(default)]
+    pub live_sync_auto_switch_diff: bool,
+    /// Loopback TCP port for `tosu` WebSocket telemetry (default `24050`).
+    #[serde(default = "default_live_sync_port")]
+    pub live_sync_port: u16,
+    /// Optional remembered path to `tosu.exe` for automatic launch when Live Sync turns on.
+    #[serde(default)]
+    pub live_sync_tosu_path: Option<PathBuf>,
 }
 
 /// The bug & idea helper's settings. Builds without the helper keep them and never read them.
@@ -237,6 +265,12 @@ fn default_right_zone_tab() -> String {
 fn system_audio_backend(backend: &OutputBackend) -> bool {
     *backend == OutputBackend::System
 }
+fn default_live_sync_direction() -> dawsu_live_sync::SyncDirection {
+    dawsu_live_sync::SyncDirection::Bidirectional
+}
+fn default_live_sync_port() -> u16 {
+    dawsu_live_sync::DEFAULT_TOSU_PORT
+}
 
 impl Preferences {
     pub(crate) fn effective_song_gain(&self) -> f32 {
@@ -253,6 +287,10 @@ impl Preferences {
         self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
         self.custom_media_folders = crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
         self.drum_sound_defaults.retain(|id, value| dawsu_hitsounding::drums::DrumFamily::is_valid_sound_choice(id, value));
+        self.live_sync_offset_ms = if self.live_sync_offset_ms.is_finite() { self.live_sync_offset_ms.clamp(-150.0, 150.0) } else { 0.0 };
+        if self.live_sync_port == 0 {
+            self.live_sync_port = dawsu_live_sync::DEFAULT_TOSU_PORT;
+        }
     }
 }
 
@@ -317,6 +355,15 @@ impl Default for Preferences {
             default_hitsound_mode: false,
             slider_samples_drawer_open: false,
             helper: HelperPreferences::default(),
+            live_sync_enabled: false,
+            live_sync_direction: default_live_sync_direction(),
+            live_sync_audio_routing: dawsu_live_sync::SyncAudioRouting::SongInOsu,
+            live_sync_offset_ms: 0.0,
+            live_sync_control_osu_play: true,
+            live_sync_auto_push_edits: true,
+            live_sync_auto_switch_diff: false,
+            live_sync_port: default_live_sync_port(),
+            live_sync_tosu_path: None,
         }
     }
 }

@@ -1147,6 +1147,7 @@ dependencies = [
  "dawsu-foundation",
  "dawsu-hitsounding",
  "dawsu-keysounding",
+ "dawsu-live-sync",
  "dawsu-media-pool",
  "dawsu-osu-format",
  "dawsu-sample-analysis",
@@ -1233,6 +1234,17 @@ dependencies = [
 
 [[package]]
 name = "dawsu-keysounding"
+version = "2.0.0-beta.4"
+dependencies = [
+ "dawsu-foundation",
+ "dawsu-hitsounding",
+ "dawsu-osu-format",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "dawsu-live-sync"
 version = "2.0.0-beta.4"
 dependencies = [
  "dawsu-foundation",

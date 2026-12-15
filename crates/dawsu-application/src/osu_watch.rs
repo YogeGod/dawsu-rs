@@ -19,6 +19,7 @@ pub(crate) struct OsuWatch {
     next_check: Instant,
     last_stamp: Option<(u64, SystemTime)>,
     pending_since: Option<(Instant, (u64, SystemTime))>,
+    retry_pending: bool,
     dismissed_bytes: Option<Vec<u8>>,
     sibling_stamps: BTreeMap<PathBuf, (u64, SystemTime)>,
     /// `sibling_stamps` holds a real snapshot (it may be empty for a one-difficulty set).
@@ -35,6 +36,7 @@ impl Default for OsuWatch {
             next_check: Instant::now() + DEFAULT_CHECK_INTERVAL,
             last_stamp: None,
             pending_since: None,
+            retry_pending: false,
             dismissed_bytes: None,
             sibling_stamps: BTreeMap::new(),
             siblings_initialised: false,
@@ -55,6 +57,7 @@ impl OsuWatch {
     pub(crate) fn clear(&mut self) {
         self.last_stamp = None;
         self.pending_since = None;
+        self.retry_pending = false;
         self.dismissed_bytes = None;
         self.sibling_stamps.clear();
         self.siblings_initialised = false;
@@ -66,6 +69,7 @@ impl OsuWatch {
     pub(crate) fn reset_for(&mut self, path: &Path) {
         self.last_stamp = file_stamp(path);
         self.pending_since = None;
+        self.retry_pending = false;
         self.dismissed_bytes = None;
         self.sibling_stamps = snapshot_sibling_stamps(path);
         self.siblings_initialised = true;
@@ -86,11 +90,21 @@ impl OsuWatch {
         changed
     }
 
+    /// Clears cached stamp and pending debounce state so a transient external file lock or
+    /// partial-write parse failure retries cleanly on the next poll tick.
+    pub(crate) fn invalidate_stamp(&mut self) {
+        self.last_stamp = None;
+        self.pending_since = None;
+        self.retry_pending = true;
+        self.next_check = Instant::now() + self.check_interval;
+    }
+
     /// Remember the on-disk bytes the mapper chose to ignore ("Keep my edits") so we don't
     /// keep alerting for the same write, while still alerting if osu! writes a newer change.
     pub(crate) fn dismiss(&mut self, path: &Path) {
         self.last_stamp = file_stamp(path);
         self.pending_since = None;
+        self.retry_pending = false;
         self.dismissed_bytes = std::fs::read(path).ok();
         self.next_check = Instant::now() + self.check_interval;
     }
@@ -119,6 +133,12 @@ impl OsuWatch {
             // File may be mid-rename (e.g. osu! temp-file swap); wait for next tick.
             return false;
         };
+
+        if self.retry_pending {
+            self.retry_pending = false;
+            self.last_stamp = Some(current_stamp);
+            return self.bytes_changed(path, expected_bytes);
+        }
 
         if let Some((since, pending_stamp)) = self.pending_since {
             if current_stamp != pending_stamp {

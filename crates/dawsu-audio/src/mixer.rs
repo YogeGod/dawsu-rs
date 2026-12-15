@@ -2,7 +2,7 @@
 
 use crate::AudioClip;
 use crate::fx_graph::MixerFxGraph;
-use crate::stretcher::{SongStretcher, clamp_speed};
+use crate::stretcher::{SongStretcher, clamp_speed, clamp_sync_rate_ratio};
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -163,6 +163,9 @@ pub struct Mixer {
     pub song_offset: f64,
     pub cycle: Option<(f64, f64)>,
     pub speed: f64,
+    /// Live Sync micro-rate trim multiplier (`0.98..=1.02`, default `1.0`), kept separate from
+    /// nominal `speed` so `CueIndex` and ringing hitsound voices never jump on PLL updates.
+    pub sync_rate_ratio: f64,
     /// When true (default), slowed or sped-up song playback keeps its original pitch via the
     /// real-time stretcher. When false, the song reads directly at `speed` (classic pitch shift).
     pub keep_pitch: bool,
@@ -207,6 +210,7 @@ impl Mixer {
             song_offset: 0.0,
             cycle: None,
             speed: 1.0,
+            sync_rate_ratio: 1.0,
             keep_pitch: true,
             limiter_enabled: true,
             sample_rate,
@@ -251,6 +255,18 @@ impl Mixer {
 
     pub fn pdc_latency_samples(&self) -> u32 {
         self.fx_graph.as_ref().map_or(0, |graph| graph.total_latency_samples())
+    }
+
+    /// Sets the Live Sync micro-rate trim ratio, sanitizing non-finite values to `1.0` and
+    /// clamping to [`crate::SYNC_RATE_MIN`]..=[`crate::SYNC_RATE_MAX`].
+    pub fn set_sync_rate_ratio(&mut self, ratio: f64) {
+        self.sync_rate_ratio = clamp_sync_rate_ratio(ratio);
+    }
+
+    /// Effective timeline playback speed combining clamped nominal `speed` and `sync_rate_ratio`.
+    #[inline]
+    pub fn effective_speed(&self) -> f64 {
+        clamp_speed(self.speed) * clamp_sync_rate_ratio(self.sync_rate_ratio)
     }
 
     pub fn seek(&mut self, ms: f64) {
@@ -313,8 +329,9 @@ impl Mixer {
         let total_frames = out.len() / out_channels;
         let mut offset_frames = 0usize;
         while offset_frames < total_frames {
-            let block_speed = clamp_speed(self.speed);
-            let ms_per_frame = block_speed * 1000.0 / self.sample_rate.max(1) as f64;
+            let nominal_speed = clamp_speed(self.speed);
+            let effective_speed = self.effective_speed();
+            let ms_per_frame = effective_speed * 1000.0 / self.sample_rate.max(1) as f64;
             let sub_frames = self.apply_cycle((total_frames - offset_frames).min(Self::LIVE_BLOCK_FRAMES), ms_per_frame);
             let block = &mut out[offset_frames * out_channels..(offset_frames + sub_frames) * out_channels];
             let block_frames = sub_frames;
@@ -324,7 +341,7 @@ impl Mixer {
                     let right = &mut self.live_right[..block_frames];
                     left.fill(0.0);
                     right.fill(0.0);
-                    source.process_timeline_block(left, right, self.sample_rate, self.playing, self.position_ms, block_speed);
+                    source.process_timeline_block(left, right, self.sample_rate, self.playing, self.position_ms, effective_speed);
                     true
                 } else {
                     false
@@ -338,7 +355,7 @@ impl Mixer {
                     let ks_right = &mut self.keysound_live_right[..block_frames];
                     ks_left.fill(0.0);
                     ks_right.fill(0.0);
-                    source.process_timeline_block(ks_left, ks_right, self.sample_rate, self.playing, self.position_ms, block_speed);
+                    source.process_timeline_block(ks_left, ks_right, self.sample_rate, self.playing, self.position_ms, effective_speed);
                     if !has_drum_live {
                         self.live_left[..block_frames].fill(0.0);
                         self.live_right[..block_frames].fill(0.0);
@@ -367,9 +384,9 @@ impl Mixer {
                             self.active_cues.clear();
                             self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
                             if self.cue_index.leaves == 0 {
-                                self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], block_speed)));
+                                self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], nominal_speed)));
                             } else {
-                                self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, block_speed, &mut self.active_cues);
+                                self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
                             }
                             self.indexed = true;
                         }
@@ -379,12 +396,11 @@ impl Mixer {
                         }
                         let position = self.position_ms;
                         let cues = &self.cues;
-                        let speed = clamp_speed(self.speed);
-                        self.active_cues.retain(|i| position < cue_end(&cues[*i], speed));
+                        self.active_cues.retain(|i| position < cue_end(&cues[*i], nominal_speed));
                     }
-                    let speed = clamp_speed(self.speed);
-                    let stretched_song_frame = if self.playing && self.keep_pitch && (speed - 1.0).abs() > 1e-6 {
-                        self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, speed))
+                    let render_song = self.playing && self.song_gain > 0.0;
+                    let stretched_song_frame = if render_song && self.keep_pitch && (nominal_speed - 1.0).abs() >= 1e-6 {
+                        self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, effective_speed))
                     } else {
                         None
                     };
@@ -401,13 +417,15 @@ impl Mixer {
 
                     if let Some(graph) = self.fx_graph.as_mut() {
                         if self.playing {
-                            if let Some([sl, sr]) = stretched_song_frame {
-                                let g = self.song_gain * song_fade;
-                                graph.add_song_frame(frame_idx, sl * g, sr * g);
-                            } else if let Some(song) = &self.song {
-                                let src = (self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0;
-                                let g = self.song_gain * song_fade;
-                                graph.add_song_frame(frame_idx, song.sample(src, 0) * g, song.sample(src, 1) * g);
+                            if render_song {
+                                if let Some([sl, sr]) = stretched_song_frame {
+                                    let g = self.song_gain * song_fade;
+                                    graph.add_song_frame(frame_idx, sl * g, sr * g);
+                                } else if let Some(song) = &self.song {
+                                    let src = (self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0;
+                                    let g = self.song_gain * song_fade;
+                                    graph.add_song_frame(frame_idx, song.sample(src, 0) * g, song.sample(src, 1) * g);
+                                }
                             }
                             for index in &self.active_cues {
                                 let cue = &self.cues[*index];
@@ -415,7 +433,7 @@ impl Mixer {
                                 if elapsed < 0.0 {
                                     continue;
                                 }
-                                let mut source = elapsed / speed * cue.clip.sample_rate as f64 / 1000.0;
+                                let mut source = elapsed / nominal_speed * cue.clip.sample_rate as f64 / 1000.0;
                                 if let Some(end) = cue.end_ms {
                                     if self.position_ms >= end {
                                         continue;
@@ -453,7 +471,7 @@ impl Mixer {
                         }
                     }
                     if self.playing {
-                        self.position_ms += block_speed * 1000.0 / self.sample_rate.max(1) as f64;
+                        self.position_ms += ms_per_frame;
                     }
                 }
 
@@ -462,7 +480,7 @@ impl Mixer {
                         block_frames,
                         self.playing,
                         block_pos_ms,
-                        block_speed,
+                        effective_speed,
                         self.hitsound_gain,
                         &mut self.song_peak,
                         &mut self.hitsound_peak,
@@ -501,9 +519,9 @@ impl Mixer {
                         self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
                         if self.cue_index.leaves == 0 {
                             // Direct mixer users may supply their own cue vector.
-                            self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], block_speed)));
+                            self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], nominal_speed)));
                         } else {
-                            self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, block_speed, &mut self.active_cues);
+                            self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
                         }
                         self.indexed = true;
                     }
@@ -513,12 +531,11 @@ impl Mixer {
                     }
                     let position = self.position_ms;
                     let cues = &self.cues;
-                    let speed = clamp_speed(self.speed);
-                    self.active_cues.retain(|i| position < cue_end(&cues[*i], speed));
+                    self.active_cues.retain(|i| position < cue_end(&cues[*i], nominal_speed));
                 }
-                let speed = clamp_speed(self.speed);
-                let stretched_song_frame = if self.playing && self.keep_pitch && (speed - 1.0).abs() > 1e-6 {
-                    self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, speed))
+                let render_song = self.playing && self.song_gain > 0.0;
+                let stretched_song_frame = if render_song && self.keep_pitch && (nominal_speed - 1.0).abs() >= 1e-6 {
+                    self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, effective_speed))
                 } else {
                     None
                 };
@@ -540,18 +557,20 @@ impl Mixer {
                     let mut song_mix = 0.0;
                     let mut hs_mix = 0.0;
                     if self.playing {
-                        if let Some([l, r]) = stretched_song_frame {
-                            let sample = if out_channels == 1 {
-                                (l + r) * 0.5
-                            } else if channel == 0 {
-                                l
-                            } else {
-                                r
-                            };
-                            song_mix += sample * self.song_gain * song_fade;
-                        } else if let Some(song) = &self.song {
-                            song_mix +=
-                                song.sample((self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0, channel) * self.song_gain * song_fade;
+                        if render_song {
+                            if let Some([l, r]) = stretched_song_frame {
+                                let sample = if out_channels == 1 {
+                                    (l + r) * 0.5
+                                } else if channel == 0 {
+                                    l
+                                } else {
+                                    r
+                                };
+                                song_mix += sample * self.song_gain * song_fade;
+                            } else if let Some(song) = &self.song {
+                                song_mix +=
+                                    song.sample((self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0, channel) * self.song_gain * song_fade;
+                            }
                         }
                         // Cues read by source position, so seek and cycle cannot double-trigger or skip a cue.
                         for index in &self.active_cues {
@@ -560,7 +579,7 @@ impl Mixer {
                             if elapsed < 0.0 {
                                 continue;
                             }
-                            let mut source = elapsed / speed * cue.clip.sample_rate as f64 / 1000.0;
+                            let mut source = elapsed / nominal_speed * cue.clip.sample_rate as f64 / 1000.0;
                             if let Some(end) = cue.end_ms {
                                 if self.position_ms >= end {
                                     continue;
@@ -617,7 +636,7 @@ impl Mixer {
                     }
                 }
                 if self.playing {
-                    self.position_ms += block_speed * 1000.0 / self.sample_rate.max(1) as f64;
+                    self.position_ms += ms_per_frame;
                 }
             }
             offset_frames += sub_frames;
@@ -1122,5 +1141,79 @@ mod tests {
             assert!((got - exp).abs() < 1e-5, "fx frame {i}: got {got}, expected {exp}");
         }
         assert!(fx_mixer.listen.is_some(), "fx looping listen voice should remain active");
+    }
+
+    #[test]
+    fn sync_rate_ratio_preserves_nominal_cue_playback_and_forwards_effective_speed_to_live_sources() {
+        use std::sync::atomic::AtomicU64;
+
+        struct SpeedCapture {
+            last_speed_bits: Arc<AtomicU64>,
+        }
+        impl LiveAudioSource for SpeedCapture {
+            fn process_block(&mut self, left: &mut [f32], right: &mut [f32], _rate: u32, _playing: bool) {
+                left.fill(0.0);
+                right.fill(0.0);
+            }
+            fn process_timeline_block(&mut self, left: &mut [f32], right: &mut [f32], _rate: u32, _playing: bool, _pos_ms: f64, speed: f64) {
+                self.last_speed_bits.store(speed.to_bits(), Ordering::Relaxed);
+                left.fill(0.0);
+                right.fill(0.0);
+            }
+        }
+
+        let rate = 1000u32; // 1 frame == 1 ms at 1.0x
+        let ramp: Vec<f32> = (0..100).map(|i| i as f32 * 0.005).collect();
+        let cue_clip = Arc::new(AudioClip { samples: ramp, channels: 1, sample_rate: rate });
+
+        let drum_speed = Arc::new(AtomicU64::new(0));
+        let ks_speed = Arc::new(AtomicU64::new(0));
+        let mut mixer = Mixer::new(rate);
+        mixer.limiter_enabled = false;
+        mixer.playing = true;
+        mixer.song_gain = 0.0;
+        mixer.set_live_source(Some(Box::new(SpeedCapture { last_speed_bits: Arc::clone(&drum_speed) })));
+        mixer.set_keysounds_live_source(Some(Box::new(SpeedCapture { last_speed_bits: Arc::clone(&ks_speed) })));
+        Schedule::prepare(None, vec![ScheduledSound { at_ms: 0.0, end_ms: None, clip: cue_clip, gain: 1.0, strip_id: 0 }], 1.5).swap_into(&mut mixer);
+
+        // Render 10 frames at nominal 1.5x (position advances 15.0 ms -> cue source frame = 15.0 / 1.5 = 10.0).
+        let mut first = vec![0.0_f32; 10 * 2];
+        mixer.render(&mut first, 2);
+        assert!((mixer.position_ms - 15.0).abs() < 1e-6);
+        assert!((f64::from_bits(drum_speed.load(Ordering::Relaxed)) - 1.5).abs() < 1e-9);
+        assert!((f64::from_bits(ks_speed.load(Ordering::Relaxed)) - 1.5).abs() < 1e-9);
+
+        // Apply +2% sync trim: live sources receive 1.53x, while the ringing cue still reads
+        // elapsed / nominal_speed (15.0 / 1.5 = frame 10 -> 0.05) with zero backward/forward jump.
+        mixer.set_sync_rate_ratio(1.02);
+        let mut next = vec![0.0_f32; 10 * 2];
+        mixer.render(&mut next, 2);
+        assert!((f64::from_bits(drum_speed.load(Ordering::Relaxed)) - 1.53).abs() < 1e-9);
+        assert!((f64::from_bits(ks_speed.load(Ordering::Relaxed)) - 1.53).abs() < 1e-9);
+        assert!((next[0] - 0.05).abs() < 1e-5, "ringing cue must not jump when sync_rate_ratio changes, got {}", next[0]);
+        assert!((mixer.position_ms - 30.3).abs() < 1e-6, "position must advance by 10 * 1.53 = 15.3 ms, got {}", mixer.position_ms);
+
+        // FX graph path also skips stretcher when song_gain == 0.0.
+        let graph = MixerFxGraph::new(
+            48_000,
+            vec![
+                FxStripSpec { id: STRIP_DRY, inserts: vec![], outputs: vec![(STRIP_HITSOUNDS, 1.0)] },
+                FxStripSpec { id: STRIP_SONG, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_HITSOUNDS, inserts: vec![], outputs: vec![(STRIP_MASTER, 1.0)] },
+                FxStripSpec { id: STRIP_MASTER, inserts: vec![], outputs: vec![] },
+            ],
+        )
+        .unwrap();
+        let mut fx_muted = Mixer::new(48_000);
+        fx_muted.set_fx_graph(Some(Box::new(graph)));
+        fx_muted.song = Some(clip(0.5, 4800));
+        fx_muted.speed = 1.5;
+        fx_muted.keep_pitch = true;
+        fx_muted.song_gain = 0.0;
+        fx_muted.playing = true;
+        fx_muted.set_sync_rate_ratio(1.02);
+        let mut fx_out = vec![0.0_f32; 512 * 2];
+        fx_muted.render(&mut fx_out, 2);
+        assert_eq!(fx_muted.stretcher.prime_count(), 0, "FX graph path must skip stretcher when song_gain == 0.0");
     }
 }

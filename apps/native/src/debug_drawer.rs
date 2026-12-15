@@ -103,6 +103,7 @@ impl crate::Native {
             midi_connected: self.app.midi_recorder.listener.is_connected(),
             background_jobs: self.app.has_active_background_jobs(),
             osu_link: self.osu_link_rx.is_some(),
+            live_sync_enabled: self.app.preferences().live_sync_enabled,
             spectrum_open: self.view.mixer && self.mixer.spectrum.open,
             document_open: self.app.document().is_some(),
         };

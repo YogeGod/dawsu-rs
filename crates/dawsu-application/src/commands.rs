@@ -298,6 +298,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
                 app.seek(start);
                 if !app.is_playing() {
                     app.play_pause();
+                    app.notify_outbound_play_toggle(app.is_playing());
                 }
             }
             Ok(())
@@ -566,6 +567,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         areas::HS_PLAYBACK,
         |app| {
             app.play_pause();
+            app.notify_outbound_play_toggle(app.is_playing());
             Ok(())
         },
         Some(|app| app.document.is_some()),
@@ -576,9 +578,11 @@ pub fn catalogue() -> CommandCatalog<Application> {
         |app| {
             if app.is_playing() {
                 app.stop();
+                app.notify_outbound_play_toggle(false);
                 app.commit_tap_take();
             } else {
                 app.seek(0.0);
+                app.notify_outbound_seek(0.0);
             }
             Ok(())
         },

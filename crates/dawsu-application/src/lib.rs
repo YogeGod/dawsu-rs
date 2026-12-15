@@ -21,6 +21,7 @@ mod default_hitsound_mode;
 mod default_sounds;
 pub mod desktop_services;
 mod document;
+mod document_verify;
 pub mod drum_classify;
 mod drum_editing;
 pub mod drum_library;
@@ -53,6 +54,8 @@ mod lane_edit;
 pub mod lane_selection;
 mod layers;
 pub mod library;
+mod live_sync;
+mod live_sync_merge;
 pub mod mapset_overview;
 pub mod media_facets;
 pub mod media_pool;
@@ -107,11 +110,13 @@ pub use dawsu_audio_instruments::{SampleInstrument, SamplerNote, SamplerSummary}
 pub use dawsu_hitsounding::index_packing::{AdditionOnlyNormal, CustomIndexBucket, CustomIndexPool, STANDARD_SILENT_WAV, SlotContent, SlotKey};
 pub use dawsu_hitsounding::tick_render::{SliderEditHistory, TickPolicy, TickWrite};
 pub use dawsu_hitsounding::volume_envelope::{CurveKind, VolumeEnvelope, VolumePoint};
+pub use dawsu_live_sync::{LiveSyncStatus, SyncAudioRouting, SyncDirection};
 pub use document::{CoverageSummary, Document, SaveReport, save_document, save_document_with_cleanup};
 use document::{Pass, PreparedSave, compile_snapshot, last_written};
 #[cfg(test)]
 use document::{PrepareSaveInput, compile_for_save, prepare_save, unfinished_record};
 pub use export_manifest::{ExportOwnershipManifest, ExportWriteMode, HitsoundOnlyExportResult, SingleSampleFormat, StaleCleanupReport};
+pub use live_sync::LiveSyncView;
 pub use midi_import::{MidiImportOptions, MidiImportOutcome, MidiInspectResult, MidiTrackSummary, apply_midi_import, export_midi_file, inspect_midi_file};
 pub use project::lane_key as lane_layout_key;
 pub use slider_body::{SliderBodyInfo, SliderBodyPreview, SliderDrawerSnapshot};
@@ -550,6 +555,7 @@ pub struct Application {
     pub(crate) listen_owner: media_preview::ListenOwner,
     pub(crate) media_preview: media_preview::MediaPreviewState,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
+    pub(crate) live_sync: live_sync::LiveSyncHandle,
     editor_volume_line: Option<(u64, u64, VolumeEnvelope)>,
     prev_volume_line_mode: Option<bool>,
     #[cfg(test)]
@@ -648,6 +654,7 @@ impl Application {
         let catalogue = Arc::new(commands::catalogue());
         let keymap = shortcuts::keymap(catalogue.definitions(), &preferences);
         let vst3_always_on_top = preferences.vst3_always_on_top;
+        let live_sync = live_sync::LiveSyncHandle::from_preferences(&preferences);
         Self {
             document: None,
             sample_watch: sample_watch::Watch::default(),
@@ -790,6 +797,7 @@ impl Application {
             listen_owner: media_preview::ListenOwner::None,
             media_preview: Default::default(),
             sample_editor: Default::default(),
+            live_sync,
             editor_volume_line: None,
             prev_volume_line_mode: None,
             #[cfg(test)]

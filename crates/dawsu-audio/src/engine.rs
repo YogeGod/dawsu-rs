@@ -15,6 +15,7 @@ use crate::output::registered_asio_devices;
 use crate::output::{OutputBackend, OutputDevice, OutputStream, UNSUPPORTED_SAMPLE_FORMAT, buffer_request, stream, validate_buffer_ms};
 use crate::ring::{SpscConsumer, SpscProducer};
 use crate::stream_render::{CMD_RING_CAPACITY, Command, RETIRE_FX_CAPACITY, RETIRE_LIVE_CAPACITY, Retired, SpectrumTap, build_render_parts};
+use crate::stretcher::clamp_sync_rate_ratio;
 use crate::telemetry::{AudioTelemetry, AudioTelemetryHandle, LISTEN_PROGRESS_IDLE, pack_listen_progress, unpack_f32_pair, unpack_listen_progress};
 #[cfg(windows)]
 use crate::wasapi_low_latency;
@@ -468,6 +469,13 @@ impl AudioEngine {
         self.send_command(Command::KeepPitch(enabled), true);
     }
 
+    /// Sets the Live Sync micro-rate trim ratio (`SYNC_RATE_MIN..=SYNC_RATE_MAX`, default `1.0`).
+    /// Non-finite inputs sanitize to `1.0`. Adjusts playback clock smoothly without resetting
+    /// the audio DLL or jumping ringing hitsound voices.
+    pub fn set_sync_rate_ratio(&self, ratio: f64) {
+        self.send_command(Command::SyncRateRatio(clamp_sync_rate_ratio(ratio)), false);
+    }
+
     pub fn peaks(&self) -> (f32, f32, f32) {
         let master = f32::from_bits(self.telemetry.peak.load(Ordering::Relaxed));
         let packed = self.telemetry.bus_peaks.load(Ordering::Relaxed);
@@ -532,6 +540,15 @@ impl AudioEngine {
 
     pub fn clock_snapshot(&self) -> Option<ClockSnapshot> {
         self.clock_slot.load()
+    }
+
+    /// Returns the estimated currently audible song position (ms) at `now_ns` (from
+    /// [`crate::monotonic_now_ns`]) by interpolating [`Self::clock_snapshot`] and subtracting
+    /// [`Self::output_latency_ms`] scaled by the snapshot's effective playback speed while
+    /// playing (matching [`Self::visual_position_ms`]).
+    pub fn audible_song_ms(&self, now_ns: i64) -> Option<f64> {
+        let snap = self.clock_snapshot()?;
+        Some(snap.audible_song_ms(now_ns, self.output_latency_ms()))
     }
 }
 
