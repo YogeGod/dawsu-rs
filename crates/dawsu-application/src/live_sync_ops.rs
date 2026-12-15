@@ -144,6 +144,7 @@ impl Application {
         let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
+        self.live_sync.outbound_job_is_reload = false;
         std::thread::spawn(move || {
             let _ = tx.send(crate::osu_link::send_osu_edit_seek(target_ms, &[], osu_exe.as_deref()));
         });
@@ -289,6 +290,7 @@ impl Application {
         let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
+        self.live_sync.outbound_job_is_reload = false;
         std::thread::spawn(move || {
             let _ = tx.send(crate::osu_link::send_osu_edit_seek(ms, &combos, osu_exe.as_deref()));
         });
@@ -362,6 +364,7 @@ impl Application {
         let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
+        self.live_sync.outbound_job_is_reload = false;
         std::thread::spawn(move || {
             let _ = tx.send(crate::osu_link::send_osu_play_pause_at(&expected_title, seek_ms, osu_exe.as_deref()));
         });
@@ -401,7 +404,8 @@ impl Application {
             return;
         };
         let file_div = doc.file.value("Editor", "BeatDivisor").as_deref().and_then(parse_osu_beat_divisor);
-        if file_div == Some(divisions) {
+        let live_matches = self.live_sync.last_snapshot_beat_divisor.is_none_or(|d| d == divisions);
+        if file_div == Some(divisions) && live_matches {
             self.live_sync.pending_beat_divisor = None;
             self.live_sync.beat_divisor_push_due = None;
             return;

@@ -55,6 +55,7 @@ pub mod lane_selection;
 mod layers;
 pub mod library;
 mod live_sync;
+mod live_sync_live_edits;
 mod live_sync_merge;
 mod live_sync_ops;
 pub mod mapset_overview;

@@ -6,6 +6,7 @@
 //! `statusPtr`, optional `settingsClassAddr`) to stream exact `i32` audio time at 120 Hz (`8 ms`)
 //! without requiring an external `tosu.exe` daemon.
 
+use crate::editor_mem::LiveEditorDiff;
 use crate::protocol::TosuSnapshot;
 use crate::ws_client::WakeCallback;
 use std::sync::Arc;
@@ -32,11 +33,18 @@ pub enum DirectEvent {
         current_time_ms: f64,
         received_at: Instant,
     },
+    /// Stage 2B live unsaved hitsound edits and/or object selection changes read directly from
+    /// `osu!stable`'s editor memory without requiring `Ctrl+S`.
+    LiveEditorDiff {
+        diff: Box<LiveEditorDiff>,
+        received_at: Instant,
+    },
 }
 
 /// Background 120 Hz read-only `osu!stable` reader handle.
 pub struct DirectOsuReader {
     stop: Arc<AtomicBool>,
+    reprime_live_editor: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -44,16 +52,24 @@ impl DirectOsuReader {
     /// Starts the background read-only reader thread pushing into `tx` and invoking `wake`.
     pub fn start(tx: mpsc::SyncSender<DirectEvent>, wake: Option<WakeCallback>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
+        let reprime_live_editor = Arc::new(AtomicBool::new(false));
         let worker_stop = Arc::clone(&stop);
+        let worker_reprime = Arc::clone(&reprime_live_editor);
         let worker = thread::Builder::new().name("dawsu-osu-direct".into()).spawn(move || {
             #[cfg(windows)]
-            win::run_loop(worker_stop, tx, wake);
+            win::run_loop(worker_stop, worker_reprime, tx, wake);
             #[cfg(not(windows))]
             {
-                let _ = (worker_stop, tx, wake);
+                let _ = (worker_stop, worker_reprime, tx, wake);
             }
         });
-        Self { stop, worker: worker.ok() }
+        Self { stop, reprime_live_editor, worker: worker.ok() }
+    }
+
+    /// Requests that the Stage 2B live editor tracker silently re-prime on its next poll
+    /// (called right after `Ctrl+L` reloads `osu!stable` so the reloaded state becomes the new baseline).
+    pub fn request_reprime(&self) {
+        self.reprime_live_editor.store(true, Ordering::Release);
     }
 
     pub fn request_stop(&self) {
@@ -79,6 +95,8 @@ mod win {
     use super::DirectEvent;
     use crate::aob::{AobPattern, MAX_CSHARP_STRING_CHARS, decode_csharp_string, resolve_songs_folder, scan_chunked_region};
     use crate::clock_lock::PAUSE_HYSTERESIS_NS;
+    use crate::editor_mem::LiveEditorTracker;
+    use crate::editor_mem::win as editor_win;
     use crate::protocol::{TosuClientKind, TosuSnapshot};
     use crate::ws_client::WakeCallback;
     use std::ffi::OsString;
@@ -114,6 +132,9 @@ mod win {
 
     const POLL_PERIOD: Duration = Duration::from_millis(8);
     const SNAPSHOT_REFRESH: Duration = Duration::from_millis(250);
+    const LIVE_OBJECTS_REFRESH: Duration = Duration::from_millis(80);
+    const EDITOR_SLOT_RETRY_INTERVAL: Duration = Duration::from_millis(1500);
+    const MAX_EDITOR_SLOT_RETRIES: u32 = 3;
     const DISCOVER_INTERVAL: Duration = Duration::from_millis(750);
     const JIT_RETRY_INTERVAL: Duration = Duration::from_millis(1500);
     const MAX_JIT_RETRIES_BEFORE_FALLBACK: u32 = 3;
@@ -466,9 +487,14 @@ mod win {
 
     type ResolvedPathCache = Option<(Option<String>, Option<String>, Option<PathBuf>)>;
 
+    fn read_beatmap_ptr(handle: isize, addrs: &ResolvedAddrs) -> usize {
+        read_u32(handle, addrs.base_addr - 0xc).and_then(|p| read_u32(handle, p as usize)).unwrap_or(0) as usize
+    }
+
     fn read_snapshot(
         handle: isize,
         addrs: &ResolvedAddrs,
+        editor_slots: &editor_win::EditorMemSlots,
         exe_path: &Path,
         cached_songs: &mut Option<PathBuf>,
         cached_path: &mut ResolvedPathCache,
@@ -481,7 +507,12 @@ mod win {
             *cached_songs = resolve_songs_folder(game_dir, mem_songs.as_deref());
         }
 
-        let beatmap_ptr = read_u32(handle, addrs.base_addr - 0xc).and_then(|p| read_u32(handle, p as usize)).unwrap_or(0) as usize;
+        let beatmap_ptr = read_beatmap_ptr(handle, addrs);
+        let live_beat_divisor = if status == OSU_STATE_EDIT {
+            editor_win::read_live_beat_divisor(handle, editor_slots, beatmap_ptr)
+        } else {
+            None
+        };
         let (artist, title, version, beatmap_file) = if beatmap_ptr >= 0x10000 {
             let artist = read_u32(handle, beatmap_ptr + 0x18).and_then(|p| read_csharp_string(handle, p));
             let title = read_u32(handle, beatmap_ptr + 0x24).and_then(|p| read_csharp_string(handle, p));
@@ -513,7 +544,7 @@ mod win {
             version,
             resolved_path: None,
             resolved_osu_exe: Some(exe_path.to_path_buf()),
-            live_beat_divisor: None,
+            live_beat_divisor,
         };
         if let Some((cs, cb, cp)) = cached_path.as_ref()
             && *cs == songs_str
@@ -528,7 +559,7 @@ mod win {
         Some(snap)
     }
 
-    pub(super) fn run_loop(stop: Arc<AtomicBool>, tx: mpsc::SyncSender<DirectEvent>, wake: Option<WakeCallback>) {
+    pub(super) fn run_loop(stop: Arc<AtomicBool>, reprime_live_editor: Arc<AtomicBool>, tx: mpsc::SyncSender<DirectEvent>, wake: Option<WakeCallback>) {
         const MAX_TOTAL_SCAN_ATTEMPTS: u32 = 6;
         let mut reported_lazer = false;
         while !stop.load(Ordering::Acquire) {
@@ -581,11 +612,19 @@ mod win {
                     let mut cached_songs = None;
                     let mut cached_path: ResolvedPathCache = None;
                     let mut last_snap_at: Option<Instant> = None;
-                    let mut last_snap_key: Option<(Option<i32>, Option<String>)> = None;
+                    let mut last_snap_key: Option<(Option<i32>, Option<String>, Option<u32>)> = None;
                     let mut last_time_ms: Option<i32> = None;
                     let mut last_change_at: Option<Instant> = None;
                     let mut sent_stationary_pause_tick = false;
                     let mut consecutive_errors = 0u32;
+                    let mut editor_slots = editor_win::EditorMemSlots::default();
+                    let mut editor_slot_attempts = 0u32;
+                    let mut last_editor_slot_scan: Option<Instant> = None;
+                    let mut last_live_objects_at: Option<Instant> = None;
+                    let mut adaptive_live_objects_interval = LIVE_OBJECTS_REFRESH;
+                    let mut last_beatmap_ptr: usize = 0;
+                    let mut last_beatmap_key: Option<String> = None;
+                    let mut live_tracker = LiveEditorTracker::new();
                     let pause_hold = Duration::from_nanos((PAUSE_HYSTERESIS_NS as u64) + 15_000_000);
 
                     while !stop.load(Ordering::Acquire) && is_process_alive(handle.0) {
@@ -626,12 +665,64 @@ mod win {
                             }
                         }
 
+                        let is_actively_playing = status == OSU_STATE_EDIT
+                            && !sent_stationary_pause_tick
+                            && last_change_at.is_some_and(|t| now.duration_since(t) < pause_hold);
+                        let bm_ptr_now = if status == OSU_STATE_EDIT { read_beatmap_ptr(handle.0, &addrs) } else { 0 };
+                        let bm_ptr_changed = bm_ptr_now >= 0x10000 && bm_ptr_now != last_beatmap_ptr;
+                        if bm_ptr_changed {
+                            live_tracker.reset();
+                            last_live_objects_at = None;
+                        }
+                        if reprime_live_editor.swap(false, Ordering::AcqRel) {
+                            live_tracker.reset();
+                            last_live_objects_at = None;
+                        }
+
                         let snap_due = last_snap_at.is_none_or(|t| t.elapsed() >= SNAPSHOT_REFRESH);
-                        let status_changed = last_snap_key.as_ref().is_none_or(|(s, _)| *s != Some(status));
-                        if snap_due || status_changed {
+                        let status_changed = last_snap_key.as_ref().is_none_or(|(s, _, _)| *s != Some(status));
+                        if status != OSU_STATE_EDIT {
+                            live_tracker.reset();
+                            last_live_objects_at = None;
+                            last_beatmap_ptr = 0;
+                        } else if !editor_slots.is_complete()
+                            && !is_actively_playing
+                            && bm_ptr_now >= 0x10000
+                            && editor_slot_attempts < MAX_EDITOR_SLOT_RETRIES
+                            && last_editor_slot_scan.is_none_or(|t| t.elapsed() >= EDITOR_SLOT_RETRY_INTERVAL)
+                        {
+                            editor_slots = editor_win::scan_editor_slots(handle.0, bm_ptr_now, editor_slots, &stop);
+                            editor_slot_attempts = editor_slot_attempts.saturating_add(1);
+                            last_editor_slot_scan = Some(now);
+                        }
+
+                        let effective_objects_interval = if is_actively_playing {
+                            adaptive_live_objects_interval.max(Duration::from_millis(250))
+                        } else {
+                            adaptive_live_objects_interval
+                        };
+                        let live_objects_due = status == OSU_STATE_EDIT
+                            && bm_ptr_now >= 0x10000
+                            && editor_slots.hom_static_slot.is_some()
+                            && last_live_objects_at.is_none_or(|t| t.elapsed() >= effective_objects_interval);
+                        let divisor_changed = live_objects_due
+                            && editor_slots.editor_static_slot.is_some()
+                            && {
+                                let div = editor_win::read_live_beat_divisor(handle.0, &editor_slots, bm_ptr_now);
+                                div.is_some() && last_snap_key.as_ref().is_none_or(|(_, _, d)| *d != div)
+                            };
+
+                        if snap_due || status_changed || bm_ptr_changed || divisor_changed {
                             last_snap_at = Some(now);
-                            if let Some(snap) = read_snapshot(handle.0, &addrs, &exe_path, &mut cached_songs, &mut cached_path) {
-                                let key = (snap.state_number, snap.beatmap_file.clone());
+                            if let Some(snap) = read_snapshot(handle.0, &addrs, &editor_slots, &exe_path, &mut cached_songs, &mut cached_path) {
+                                if bm_ptr_now >= 0x10000 && read_beatmap_ptr(handle.0, &addrs) == bm_ptr_now {
+                                    last_beatmap_ptr = bm_ptr_now;
+                                    last_beatmap_key = snap.beatmap_file.clone();
+                                } else if status != OSU_STATE_EDIT {
+                                    last_beatmap_ptr = 0;
+                                    last_beatmap_key = snap.beatmap_file.clone();
+                                }
+                                let key = (snap.state_number, snap.beatmap_file.clone(), snap.live_beat_divisor);
                                 let key_changed = last_snap_key.as_ref() != Some(&key);
                                 if key_changed || status == OSU_STATE_EDIT {
                                     last_snap_key = Some(key);
@@ -641,6 +732,35 @@ mod win {
                                     } else {
                                         send_tick(&tx, wake.as_ref(), ev);
                                     }
+                                }
+                            }
+                        }
+
+                        if live_objects_due
+                            && bm_ptr_now == last_beatmap_ptr
+                            && let Some(bm_key) = last_beatmap_key.as_deref()
+                        {
+                            last_live_objects_at = Some(now);
+                            let scan_started = Instant::now();
+                            let objects = editor_win::read_live_hit_objects(handle.0, &editor_slots, bm_ptr_now);
+                            let scan_elapsed = scan_started.elapsed();
+                            adaptive_live_objects_interval = if scan_elapsed > Duration::from_millis(15) {
+                                scan_elapsed.saturating_mul(6).clamp(LIVE_OBJECTS_REFRESH, Duration::from_millis(400))
+                            } else {
+                                LIVE_OBJECTS_REFRESH
+                            };
+                            if let Some(objects) = objects
+                                && read_beatmap_ptr(handle.0, &addrs) == bm_ptr_now
+                                && !reprime_live_editor.load(Ordering::Acquire)
+                            {
+                                let diff = live_tracker.ingest(bm_key, objects);
+                                if !diff.is_empty() {
+                                    send_control(
+                                        &tx,
+                                        wake.as_ref(),
+                                        &stop,
+                                        DirectEvent::LiveEditorDiff { diff: Box::new(diff), received_at: now },
+                                    );
                                 }
                             }
                         }

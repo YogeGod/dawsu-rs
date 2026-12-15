@@ -5,6 +5,7 @@
 //! Guarantees that `Direct` and `Tosu` never double-feed `ClockLock` or clobber each other's
 //! connection/snapshot state.
 
+use crate::editor_mem::LiveEditorDiff;
 use crate::protocol::{TelemetrySource, TosuClientKind, TosuSnapshot};
 use crate::stable_reader::{DirectEvent, DirectOsuReader};
 use crate::ws_client::{Endpoint, LiveSyncClient, WakeCallback, WsEvent};
@@ -32,6 +33,11 @@ pub enum LiveSyncEvent {
     },
     PreciseTick {
         current_time_ms: f64,
+        received_at: Instant,
+        source: TelemetrySource,
+    },
+    LiveEditorDiff {
+        diff: Box<LiveEditorDiff>,
         received_at: Instant,
         source: TelemetrySource,
     },
@@ -73,6 +79,14 @@ impl LiveSyncSource {
         self.direct.is_some()
     }
 
+    /// Requests the direct `osu!stable` reader to re-prime its Stage 2B live editor baseline
+    /// silently (used right after a `Ctrl+L` reload from `dawsu!`).
+    pub fn request_live_reprime(&self) {
+        if let Some(direct) = &self.direct {
+            direct.request_reprime();
+        }
+    }
+
     /// Non-blocking drain returning the next arbitrated telemetry event (`<0.1 ms`).
     pub fn try_recv(&mut self) -> Option<LiveSyncEvent> {
         if let Some(rx) = &self.direct_rx
@@ -112,6 +126,11 @@ impl LiveSyncSource {
                     self.direct_attached = true;
                     self.active_source = TelemetrySource::Direct;
                     return Some(LiveSyncEvent::PreciseTick { current_time_ms, received_at, source: TelemetrySource::Direct });
+                }
+                DirectEvent::LiveEditorDiff { diff, received_at } => {
+                    self.direct_attached = true;
+                    self.active_source = TelemetrySource::Direct;
+                    return Some(LiveSyncEvent::LiveEditorDiff { diff, received_at, source: TelemetrySource::Direct });
                 }
             }
         }
@@ -204,6 +223,9 @@ mod tests {
 
         tx.send(DirectEvent::PreciseTick { current_time_ms: 1234.0, received_at: now }).unwrap();
         assert!(matches!(src.try_recv(), Some(LiveSyncEvent::PreciseTick { current_time_ms, source: TelemetrySource::Direct, .. }) if (current_time_ms - 1234.0).abs() < 1e-6));
+
+        tx.send(DirectEvent::LiveEditorDiff { diff: Box::default(), received_at: now }).unwrap();
+        assert!(matches!(src.try_recv(), Some(LiveSyncEvent::LiveEditorDiff { source: TelemetrySource::Direct, .. })));
 
         tx.send(DirectEvent::SignaturesMissing).unwrap();
         assert!(matches!(src.try_recv(), Some(LiveSyncEvent::DirectSignaturesMissing)));

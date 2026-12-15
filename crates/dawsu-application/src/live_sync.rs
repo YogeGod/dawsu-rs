@@ -10,8 +10,8 @@ use crate::live_sync_ops::PendingOutboundUri;
 use crate::osu_link::tosu_launch::TosuLaunchOutcome;
 use crate::{Application, Document, Preferences};
 use dawsu_live_sync::{
-    ClockLock, Endpoint, LiveSyncEvent, LiveSyncSource, LiveSyncStatus, SyncAction, SyncAudioRouting, SyncConflict, SyncDirection, TelemetrySource,
-    TosuSnapshot, TransportState, WakeCallback,
+    ClockLock, Endpoint, LiveObjectHitsoundDelta, LiveSelectionSnapshot, LiveSyncEvent, LiveSyncSource, LiveSyncStatus, SyncAction, SyncAudioRouting,
+    SyncConflict, SyncDirection, TelemetrySource, TosuSnapshot, TransportState, WakeCallback,
 };
 use std::path::PathBuf;
 use std::process::Child;
@@ -62,6 +62,8 @@ pub(crate) struct LiveSyncHandle {
     pub(crate) last_orphaned_count: usize,
     pub(crate) parse_job: Option<mpsc::Receiver<crate::live_sync_merge::DiskParseOutcome>>,
     pub(crate) outbound_job: Option<mpsc::Receiver<Result<(), String>>>,
+    pub(crate) outbound_job_is_reload: bool,
+    pub(crate) reload_suppress_until_ns: Option<i64>,
     pub(crate) tosu_launch_job: Option<mpsc::Receiver<TosuLaunchOutcome>>,
     pub(crate) tosu_launch_cancel: Option<Arc<AtomicBool>>,
     pub(crate) spawned_tosu: Option<Child>,
@@ -74,6 +76,8 @@ pub(crate) struct LiveSyncHandle {
     pub(crate) pending_beat_divisor: Option<u32>,
     pub(crate) beat_divisor_push_due: Option<(u32, Instant)>,
     pub(crate) last_snapshot_beat_divisor: Option<u32>,
+    pub(crate) pending_live_hitsound_deltas: Vec<LiveObjectHitsoundDelta>,
+    pub(crate) pending_live_selection: Option<LiveSelectionSnapshot>,
     pub(crate) last_observed_edit_version: Option<u64>,
     pub(crate) auto_push_due: Option<(u64, Instant)>,
     pub(crate) auto_push_last_failed_version: Option<u64>,
@@ -102,6 +106,8 @@ impl Default for LiveSyncHandle {
             last_orphaned_count: 0,
             parse_job: None,
             outbound_job: None,
+            outbound_job_is_reload: false,
+            reload_suppress_until_ns: None,
             tosu_launch_job: None,
             tosu_launch_cancel: None,
             spawned_tosu: None,
@@ -114,6 +120,8 @@ impl Default for LiveSyncHandle {
             pending_beat_divisor: None,
             beat_divisor_push_due: None,
             last_snapshot_beat_divisor: None,
+            pending_live_hitsound_deltas: Vec::new(),
+            pending_live_selection: None,
             last_observed_edit_version: None,
             auto_push_due: None,
             auto_push_last_failed_version: None,
@@ -180,6 +188,12 @@ impl LiveSyncHandle {
         prefs.live_sync_enabled && self.status == LiveSyncStatus::Synced && prefs.live_sync_direction != SyncDirection::EditsOnly
     }
 
+    pub(crate) fn request_live_reprime(&self) {
+        if let Some(source) = &self.source {
+            source.request_live_reprime();
+        }
+    }
+
     pub(crate) fn on_document_changed(&mut self, prefs: &Preferences, doc: Option<&Document>) {
         self.clock_lock.reset();
         self.pending_conflicts.clear();
@@ -192,6 +206,9 @@ impl LiveSyncHandle {
         self.pending_beat_divisor = None;
         self.beat_divisor_push_due = None;
         self.last_snapshot_beat_divisor = None;
+        self.pending_live_hitsound_deltas.clear();
+        self.pending_live_selection = None;
+        self.reload_suppress_until_ns = None;
         self.last_observed_edit_version = doc.map(|d| d.composer.history.version());
         self.auto_push_due = None;
         self.auto_push_last_failed_version = None;
@@ -204,6 +221,10 @@ impl LiveSyncHandle {
         if next != self.status {
             let left_synced = self.status == LiveSyncStatus::Synced && next != LiveSyncStatus::Synced;
             self.status = next;
+            // Clear pending Stage 2B diffs on ANY status transition (including MapMismatch -> Synced)
+            // so stale deltas from a previous difficulty can never apply to the newly synced map.
+            self.pending_live_hitsound_deltas.clear();
+            self.pending_live_selection = None;
             if left_synced {
                 self.clock_lock.reset();
                 self.last_drift_ms = 0.0;
@@ -330,6 +351,9 @@ impl Application {
             self.live_sync.pending_beat_divisor = None;
             self.live_sync.beat_divisor_push_due = None;
             self.live_sync.last_snapshot_beat_divisor = None;
+            self.live_sync.pending_live_hitsound_deltas.clear();
+            self.live_sync.pending_live_selection = None;
+            self.live_sync.reload_suppress_until_ns = None;
             self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
@@ -357,6 +381,9 @@ impl Application {
             self.live_sync.pending_beat_divisor = None;
             self.live_sync.beat_divisor_push_due = None;
             self.live_sync.last_snapshot_beat_divisor = None;
+            self.live_sync.pending_live_hitsound_deltas.clear();
+            self.live_sync.pending_live_selection = None;
+            self.live_sync.reload_suppress_until_ns = None;
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
             self.live_sync.latest_snapshot = None;
@@ -518,6 +545,10 @@ impl Application {
                             self.live_sync.connected_precise = false;
                             self.live_sync.last_precise_tick_ns = None;
                             self.live_sync.latest_snapshot = None;
+                            self.live_sync.last_snapshot_beat_divisor = None;
+                            self.live_sync.pending_live_hitsound_deltas.clear();
+                            self.live_sync.pending_live_selection = None;
+                            self.live_sync.reload_suppress_until_ns = None;
                         } else {
                             match endpoint {
                                 Endpoint::V2 => {
@@ -555,6 +586,11 @@ impl Application {
                         self.live_sync.last_snapshot_beat_divisor = Some(div);
                         live_divisor_update = Some(div);
                     }
+                    let beatmap_changed = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref()) != snapshot.beatmap_file.as_deref();
+                    if beatmap_changed {
+                        self.live_sync.pending_live_hitsound_deltas.clear();
+                        self.live_sync.pending_live_selection = None;
+                    }
                     self.live_sync.latest_snapshot = Some(snapshot);
                     self.live_sync.tosu_not_found = false;
                     status_dirty = true;
@@ -570,6 +606,19 @@ impl Application {
                     let arrival_ns = dawsu_audio::dll::monotonic_rel_ns(received_at);
                     self.live_sync.last_precise_tick_ns = Some(arrival_ns);
                     samples.push((arrival_ns, current_time_ms));
+                }
+                LiveSyncEvent::LiveEditorDiff { diff, source, .. } => {
+                    let active_bm = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref());
+                    let bm_matches = active_bm.is_some_and(|bm| {
+                        if cfg!(windows) { bm.eq_ignore_ascii_case(&diff.beatmap_file) } else { bm == diff.beatmap_file }
+                    });
+                    if source == self.live_sync.active_source && bm_matches {
+                        let diff = *diff;
+                        self.live_sync.pending_live_hitsound_deltas.extend(diff.hitsound_deltas);
+                        if let Some(sel) = diff.selection_changed {
+                            self.live_sync.pending_live_selection = Some(sel);
+                        }
+                    }
                 }
                 LiveSyncEvent::DirectSignaturesMissing => {
                     if !self.live_sync.direct_signatures_missing {
@@ -599,6 +648,8 @@ impl Application {
         {
             self.apply_live_beat_divisor(div);
         }
+        let now_ns = dawsu_audio::monotonic_now_ns();
+        self.flush_live_sync_editor_diffs(now_ns);
 
         if self.live_sync.is_transport_synced(&self.preferences) {
             samples.sort_by_key(|(ns, _)| *ns);

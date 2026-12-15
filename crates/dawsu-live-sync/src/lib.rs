@@ -8,6 +8,7 @@
 pub mod aob;
 pub mod clock_lock;
 pub mod diff_merge;
+pub mod editor_mem;
 pub mod outbound;
 pub mod protocol;
 pub mod source;
@@ -17,6 +18,10 @@ pub mod ws_client;
 pub use clock_lock::{ClockLock, LeaderStep, SyncAction, TransportState, snap_osu_rate};
 pub use diff_merge::{
     ExternalMomentEdit, MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult, apply_conflict_resolution, apply_merge_to_hitsounds, compute_three_way_merge,
+};
+pub use editor_mem::{
+    LiveEdgeSound, LiveEditorDiff, LiveEditorTracker, LiveHitObject, LiveObjectHitsoundDelta, LiveObjectKind, LiveSelectionSnapshot, OSU_BEAT_DIVISORS,
+    valid_osu_beat_divisor, validate_osu_sample_set,
 };
 pub use outbound::{
     MAX_OSU_EDIT_MS, MAX_OSU_EDIT_SELECTION_COMBOS, OUTBOUND_ECHO_SUPPRESS_NS, OUTBOUND_PLAY_SUPPRESS_NS, command_targets_osu_stable,

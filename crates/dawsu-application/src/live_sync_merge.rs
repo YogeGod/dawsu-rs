@@ -106,7 +106,11 @@ impl Application {
                     apply_merge_to_hitsounds(h, &parsed.hits, &plan);
                     Ok::<_, std::convert::Infallible>(())
                 });
-                if was_clean && !plan.has_conflicts() {
+            }
+            if !plan.has_conflicts() {
+                let matches_disk = doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed())
+                    && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
+                if was_clean || matches_disk {
                     doc.composer.history.mark_clean();
                 }
             }
@@ -154,6 +158,8 @@ impl Application {
         self.live_sync.auto_push_due = None;
         self.live_sync.pending_beat_divisor = None;
         self.live_sync.beat_divisor_push_due = None;
+        self.live_sync.pending_live_hitsound_deltas.clear();
+        self.live_sync.pending_live_selection = None;
         if let Some(div) = changed_beat_divisor {
             self.apply_live_beat_divisor(div);
         }
@@ -274,8 +280,14 @@ impl Application {
         let path = saved_path.to_path_buf();
         let now_ns = dawsu_audio::monotonic_now_ns();
         self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_PLAY_SUPPRESS_NS);
+        // Suppress Stage 2B live diffs during `Ctrl+L` reload and re-prime the direct reader so
+        // reloaded/mixed `.osu` state becomes the fresh baseline instead of echoing back.
+        self.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(1_800_000_000));
+        self.live_sync.pending_live_hitsound_deltas.clear();
+        self.live_sync.request_live_reprime();
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
+        self.live_sync.outbound_job_is_reload = true;
         std::thread::spawn(move || {
             let res = crate::osu_link::reload_osu_editor_returning_focus(&path, &identity);
             let outcome = if res.status == "reloaded_stable" { Ok(()) } else { Err(res.message) };
@@ -288,18 +300,27 @@ impl Application {
     }
 
     pub(crate) fn poll_live_sync_outbound(&mut self) {
+        let was_reload = self.live_sync.outbound_job_is_reload;
         let result = match self.live_sync.outbound_job.as_ref().map(mpsc::Receiver::try_recv) {
             Some(Ok(res)) => {
                 self.live_sync.outbound_job = None;
+                self.live_sync.outbound_job_is_reload = false;
                 Some(res)
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.live_sync.outbound_job = None;
+                self.live_sync.outbound_job_is_reload = false;
                 None
             }
             _ => None,
         };
         if let Some(res) = result {
+            if was_reload {
+                let now_ns = dawsu_audio::monotonic_now_ns();
+                self.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(900_000_000));
+                self.live_sync.pending_live_hitsound_deltas.clear();
+                self.live_sync.request_live_reprime();
+            }
             match res {
                 Ok(()) => {
                     if self.live_sync.last_error.take().is_some() {
