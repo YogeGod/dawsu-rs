@@ -52,6 +52,10 @@ impl Application {
         if !self.osu_watch.poll(&document.path, document.file.original_bytes()) {
             return;
         }
+        if self.preferences.live_sync_enabled {
+            self.spawn_live_sync_disk_parse();
+            return;
+        }
         if !document.composer.dirty() {
             self.start_reload_from_disk("Reloaded changes from disk", false);
         } else {

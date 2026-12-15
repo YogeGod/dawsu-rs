@@ -7,7 +7,6 @@ use crate::fx_graph::MixerFxGraph;
 use crate::mixer::{LiveAudioSource, Mixer, Schedule, ScheduledSound};
 use crate::ring::{SpscConsumer, SpscProducer, spsc_ring};
 use crate::rt_thread;
-use crate::stretcher::clamp_speed;
 use crate::telemetry::{AudioTelemetry, LISTEN_PROGRESS_IDLE, pack_f32_pair, pack_listen_progress, unpack_f32_pair, unpack_listen_progress};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -42,6 +41,7 @@ pub(crate) enum Command {
     Cycle(Option<(f64, f64)>),
     Offset(f64),
     KeepPitch(bool),
+    SyncRateRatio(f64),
 }
 
 /// Lock-free mono sample tap fed by the real-time audio callback only when `enabled` is true.
@@ -243,6 +243,9 @@ impl StreamRender {
                     self.applied_seq = self.applied_seq.max(seq);
                     let was_playing = self.mixer.playing;
                     self.mixer.playing = on;
+                    if !on {
+                        self.mixer.sync_rate_ratio = 1.0;
+                    }
                     if on != was_playing {
                         reset_dll = true;
                     }
@@ -290,12 +293,15 @@ impl StreamRender {
                         self.mixer.stretcher.reset();
                     }
                 }
+                Command::SyncRateRatio(ratio) => {
+                    self.mixer.set_sync_rate_ratio(ratio);
+                }
             }
         }
 
         let wraps_before = self.mixer.cycle_wraps;
         let song_pos_before = self.mixer.position_ms;
-        let speed_for_dll = clamp_speed(self.mixer.speed);
+        let speed_for_dll = self.mixer.effective_speed();
 
         let mut peak_l = 0.0_f32;
         let mut peak_r = 0.0_f32;
@@ -425,6 +431,23 @@ impl RtBenchHarness {
 
     pub fn keep_pitch(&mut self, on: bool) {
         let _ = self.handles.cmd_tx.try_push(Command::KeepPitch(on));
+    }
+
+    pub fn set_sync_rate_ratio(&mut self, ratio: f64) {
+        let _ = self.handles.cmd_tx.try_push(Command::SyncRateRatio(ratio));
+    }
+
+    pub fn gains(&mut self, song: f32, master: f32) {
+        let _ = self.handles.cmd_tx.try_push(Command::Gains(song.clamp(0.0, 1.0), master.clamp(0.2, 1.0)));
+    }
+
+    pub fn position_ms(&self) -> f64 {
+        f64::from_bits(self.handles.telemetry.position.load(Ordering::Relaxed))
+    }
+
+    pub fn audible_song_ms(&self, now_ns: i64) -> Option<f64> {
+        let snap = self.clock_snapshot()?;
+        Some(snap.audible_song_ms(now_ns, self.handles.telemetry.output_latency_ms()))
     }
 
     pub fn audition(&mut self, clip: Arc<AudioClip>, gain: f32) {
@@ -684,5 +707,58 @@ mod tests {
         engine.fill(&mut buf);
         assert!((handle.position_ms() - 520.0).abs() < 1e-3);
         assert!((handle.visual_position_ms() - 500.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn sync_rate_ratio_command_trims_advance_clamps_preserves_dll_generation_and_resets_on_stop() {
+        let rate = 48_000u32;
+        let frames = 480usize; // 10.0 ms at 48 kHz
+        let mut buf = vec![0.0_f32; frames * 2];
+
+        let mut engine = RtBenchHarness::new(rate, 2);
+        engine.seek(1000.0);
+        engine.play(true);
+        engine.fill(&mut buf);
+        let pos_after_nominal = engine.position_ms();
+        assert!((pos_after_nominal - 1010.0).abs() < 1e-6, "got {pos_after_nominal}");
+        let snap_initial = engine.clock_snapshot().expect("snapshot published");
+        let gen_before = snap_initial.generation;
+        assert!((snap_initial.speed - 1.0).abs() < 1e-9);
+
+        // +2% sync rate ratio advances 2% faster (10.2 ms) WITHOUT bumping DLL generation.
+        engine.set_sync_rate_ratio(1.02);
+        engine.fill(&mut buf);
+        let delta_fast = engine.position_ms() - pos_after_nominal;
+        assert!((delta_fast - 10.2).abs() < 1e-6, "expected 10.2 ms advance at 1.02x, got {delta_fast}");
+        let snap_fast = engine.clock_snapshot().expect("snapshot published");
+        assert_eq!(snap_fast.generation, gen_before, "SyncRateRatio must not reset DLL generation");
+        assert!((snap_fast.speed - 1.02).abs() < 1e-9, "DLL snapshot must publish effective speed");
+
+        // Audible song time subtracts output latency scaled by effective speed.
+        let audible = engine.audible_song_ms(snap_fast.anchor_instant_ns).expect("audible_song_ms available");
+        let expected_audible = (snap_fast.anchor_song_ms - 10.0 * 1.02).max(0.0);
+        assert!((audible - expected_audible).abs() < 1e-4, "expected {expected_audible}, got {audible}");
+
+        // Clamping: NaN -> 1.0, 5.0 -> 1.02, 0.1 -> 0.98, +Inf -> 1.0.
+        for (input, expected_delta) in [(f64::NAN, 10.0), (5.0, 10.2), (0.1, 9.8), (f64::INFINITY, 10.0)] {
+            let before = engine.position_ms();
+            engine.set_sync_rate_ratio(input);
+            engine.fill(&mut buf);
+            let delta = engine.position_ms() - before;
+            assert!((delta - expected_delta).abs() < 1e-6, "input {input:?}: expected delta {expected_delta}, got {delta}");
+            assert_eq!(engine.clock_snapshot().unwrap().generation, gen_before, "clamped SyncRateRatio({input:?}) must not reset DLL generation");
+        }
+
+        // Stopping playback (Play(false)) resets sync_rate_ratio back to 1.0.
+        engine.set_sync_rate_ratio(1.02);
+        engine.fill(&mut buf);
+        engine.play(false);
+        engine.fill(&mut buf);
+        let stopped_pos = engine.position_ms();
+        engine.play(true);
+        engine.fill(&mut buf);
+        let resumed_delta = engine.position_ms() - stopped_pos;
+        assert!((resumed_delta - 10.0).abs() < 1e-6, "stop must reset sync_rate_ratio to 1.0, got delta {resumed_delta}");
+        assert!((engine.clock_snapshot().unwrap().speed - 1.0).abs() < 1e-9);
     }
 }

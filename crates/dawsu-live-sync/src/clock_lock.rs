@@ -1,0 +1,638 @@
+//! Pure-Rust 2nd-order critically damped leader PLL and follower drift controller.
+//!
+//! Operates strictly on caller-supplied monotonic timestamps (`now_ns: i64`, sharing
+//! `dawsu_audio::dll::monotonic_rel_ns` in `dawsu-application`) so `dawsu-live-sync` has
+//! zero dependency on `dawsu-audio` and remains 100% deterministic under unit tests.
+
+use std::collections::VecDeque;
+use std::f64::consts::{PI, SQRT_2};
+
+/// Standard `osu!stable` editor playback rates.
+pub const STANDARD_OSU_RATES: [f64; 4] = [0.25, 0.50, 0.75, 1.00];
+
+/// Relative tolerance (`±1.5%`) for snapping an inferred rate to a standard `osu!stable` rate.
+pub const RATE_SNAP_TOLERANCE: f64 = 0.015;
+
+/// Stationary duration before inferring that `osu!stable` paused (`60 ms`).
+pub const PAUSE_HYSTERESIS_NS: i64 = 60_000_000;
+
+/// Silence duration with no new `tosu` frames while `Playing` before inferring that `osu!stable`
+/// paused (`550 ms`), safely above `tosu`'s default `150 ms` `POLL_RATE` while still handling
+/// deduplicated unchanged paused payloads promptly.
+pub const STALE_PAUSE_NS: i64 = 550_000_000;
+
+/// Inbound leader prediction error above which a seek/jump is declared (`60 ms`).
+pub const JUMP_THRESHOLD_MS: f64 = 60.0;
+
+/// Follower drift deadband (`< 2.0 ms` holds `SyncRateRatio = 1.0` to avoid hunting).
+pub const DEADBAND_MS: f64 = 2.0;
+
+/// Follower drift threshold above which a hard seek replaces micro-rate trim (`40 ms`).
+pub const HARD_SEEK_MS: f64 = 40.0;
+
+/// Minimum follower micro-rate trim ratio (`-2%`).
+pub const RATE_RATIO_MIN: f64 = 0.98;
+
+/// Maximum follower micro-rate trim ratio (`+2%`).
+pub const RATE_RATIO_MAX: f64 = 1.02;
+
+/// Proportional drift gain (`0.002 / ms` -> pulls a `10 ms` drift to zero over ~`500 ms`).
+const PROPORTIONAL_GAIN_PER_MS: f64 = 0.002;
+
+/// Default critically damped leader PLL loop bandwidth (Hz).
+const DEFAULT_PLL_BW_HZ: f64 = 0.25;
+
+/// Maximum window retained for smoothed rate estimation (`800 ms`).
+const RATE_WINDOW_NS: i64 = 800_000_000;
+
+/// Inferred transport state of the `osu!stable` editor.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TransportState {
+    #[default]
+    Paused,
+    Playing,
+}
+
+/// Control action emitted by [`ClockLock`] for `dawsu-application` to apply to `AudioEngine`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SyncAction {
+    None,
+    StartPlayback { target_ms: f64, rate: f64 },
+    PausePlayback { target_ms: f64 },
+    SetRate(f64),
+    SetRateRatio(f64),
+    HardSeek { target_ms: f64 },
+}
+
+/// Result of feeding one timestamped `tosu` sample into [`ClockLock::ingest_sample`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct LeaderStep {
+    pub transport: TransportState,
+    pub rate: f64,
+    pub leader_ms: f64,
+    pub actions: Vec<SyncAction>,
+}
+
+/// Snaps `raw_rate` to `{0.25, 0.50, 0.75, 1.00}` when within `±1.5%`, otherwise clamps to `0.1..=2.0`.
+pub fn snap_osu_rate(raw_rate: f64) -> f64 {
+    if !raw_rate.is_finite() || raw_rate <= 0.0 {
+        return 1.0;
+    }
+    for std_rate in STANDARD_OSU_RATES {
+        if (raw_rate - std_rate).abs() / std_rate <= RATE_SNAP_TOLERANCE {
+            return std_rate;
+        }
+    }
+    raw_rate.clamp(0.1, 2.0)
+}
+
+fn closest_standard_rate(raw_rate: f64) -> f64 {
+    if !raw_rate.is_finite() || raw_rate <= 0.0 {
+        return 1.0;
+    }
+    STANDARD_OSU_RATES.into_iter().min_by(|a, b| (raw_rate - a).abs().total_cmp(&(raw_rate - b).abs())).unwrap_or(1.0)
+}
+
+fn is_near_standard_rate(raw_rate: f64) -> bool {
+    raw_rate.is_finite() && STANDARD_OSU_RATES.iter().any(|&r| (raw_rate - r).abs() / r <= 0.06)
+}
+
+const HARD_SEEK_COOLDOWN_NS: i64 = 80_000_000;
+
+/// 2nd-order critically damped leader PLL + Play/Pause/Rate detector + follower drift controller.
+#[derive(Debug, Clone)]
+pub struct ClockLock {
+    bw_hz: f64,
+    transport: TransportState,
+    rate: f64,
+    pll_initialized: bool,
+    anchor_wall_s: f64,
+    anchor_song_ms: f64,
+    filtered_rate_ms_per_s: f64,
+    last_raw_ns: Option<i64>,
+    last_raw_live_ms: Option<f64>,
+    advance_streak: u8,
+    stationary_since_ns: Option<i64>,
+    rate_window: VecDeque<(i64, f64)>,
+    suppress_until_ns: Option<i64>,
+    last_hard_seek_ns: Option<i64>,
+    last_drift_ms: f64,
+}
+
+impl Default for ClockLock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ClockLock {
+    pub fn new() -> Self {
+        Self {
+            bw_hz: DEFAULT_PLL_BW_HZ,
+            transport: TransportState::Paused,
+            rate: 1.0,
+            pll_initialized: false,
+            anchor_wall_s: 0.0,
+            anchor_song_ms: 0.0,
+            filtered_rate_ms_per_s: 1000.0,
+            last_raw_ns: None,
+            last_raw_live_ms: None,
+            advance_streak: 0,
+            stationary_since_ns: None,
+            rate_window: VecDeque::with_capacity(64),
+            suppress_until_ns: None,
+            last_hard_seek_ns: None,
+            last_drift_ms: 0.0,
+        }
+    }
+
+    /// Resets PLL and transport state (for example on disconnect, map switch, or Live Sync toggle).
+    pub fn reset(&mut self) {
+        self.transport = TransportState::Paused;
+        self.rate = 1.0;
+        self.pll_initialized = false;
+        self.anchor_wall_s = 0.0;
+        self.anchor_song_ms = 0.0;
+        self.filtered_rate_ms_per_s = 1000.0;
+        self.last_raw_ns = None;
+        self.last_raw_live_ms = None;
+        self.advance_streak = 0;
+        self.stationary_since_ns = None;
+        self.rate_window.clear();
+        self.suppress_until_ns = None;
+        self.last_hard_seek_ns = None;
+        self.last_drift_ms = 0.0;
+    }
+
+    /// Suppresses inbound transport actions until `now_ns + duration_ns` (prevents outbound seek echo).
+    pub fn suppress_inbound(&mut self, now_ns: i64, duration_ns: i64) {
+        let until = now_ns.saturating_add(duration_ns.max(0));
+        self.suppress_until_ns = Some(self.suppress_until_ns.map_or(until, |prev| prev.max(until)));
+        self.pll_initialized = false;
+        self.advance_streak = 0;
+        self.stationary_since_ns = None;
+        self.rate_window.clear();
+    }
+
+    /// True while inbound transport events are suppressed following an outbound command.
+    pub fn is_suppressed(&self, now_ns: i64) -> bool {
+        self.suppress_until_ns.is_some_and(|until| now_ns < until)
+    }
+
+    pub fn transport(&self) -> TransportState {
+        self.transport
+    }
+
+    pub fn rate(&self) -> f64 {
+        self.rate
+    }
+
+    pub fn last_drift_ms(&self) -> f64 {
+        self.last_drift_ms
+    }
+
+    /// Returns the continuous smoothed leader song time (ms) evaluated at `now_ns`.
+    pub fn leader_song_ms(&self, now_ns: i64) -> Option<f64> {
+        self.last_raw_ns?;
+        if self.transport == TransportState::Paused || !self.pll_initialized {
+            return Some(self.anchor_song_ms.max(0.0));
+        }
+        let dt_s = (now_ns as f64 * 1e-9 - self.anchor_wall_s).clamp(-0.5, 2.0);
+        let song_ms = self.anchor_song_ms + dt_s * self.filtered_rate_ms_per_s;
+        Some(if song_ms.is_finite() { song_ms.max(0.0) } else { self.anchor_song_ms.max(0.0) })
+    }
+
+    /// Feeds one `tosu` playhead sample `(arrival_ns, live_ms)` into the leader detector and PLL.
+    pub fn ingest_sample(&mut self, arrival_ns: i64, live_ms: f64) -> LeaderStep {
+        let mut actions = Vec::new();
+        if !live_ms.is_finite() {
+            return LeaderStep { transport: self.transport, rate: self.rate, leader_ms: self.anchor_song_ms.max(0.0), actions };
+        }
+
+        if self.is_suppressed(arrival_ns) {
+            self.last_raw_ns = Some(arrival_ns);
+            self.last_raw_live_ms = Some(live_ms);
+            self.anchor_song_ms = live_ms.max(0.0);
+            return LeaderStep { transport: self.transport, rate: self.rate, leader_ms: self.anchor_song_ms, actions };
+        }
+        if self.suppress_until_ns.is_some() {
+            // Suppression window just ended; discard pre-suppression raw anchor so first frame re-seeds cleanly.
+            self.suppress_until_ns = None;
+            self.last_raw_ns = None;
+            self.last_raw_live_ms = None;
+        }
+
+        // Negative lead-in (`live_ms < 0.0`): park cleanly at 0.0 ms and never start playback.
+        if live_ms < 0.0 {
+            let was_playing = self.transport == TransportState::Playing;
+            self.transport = TransportState::Paused;
+            self.pll_initialized = false;
+            self.anchor_song_ms = 0.0;
+            self.advance_streak = 0;
+            self.stationary_since_ns = None;
+            self.rate_window.clear();
+            self.last_raw_ns = Some(arrival_ns);
+            self.last_raw_live_ms = Some(live_ms);
+            if was_playing {
+                actions.push(SyncAction::PausePlayback { target_ms: 0.0 });
+            }
+            return LeaderStep { transport: self.transport, rate: self.rate, leader_ms: 0.0, actions };
+        }
+
+        let arrival_s = arrival_ns as f64 * 1e-9;
+        let (Some(prev_ns), Some(prev_live_ms)) = (self.last_raw_ns, self.last_raw_live_ms) else {
+            self.last_raw_ns = Some(arrival_ns);
+            self.last_raw_live_ms = Some(live_ms);
+            self.anchor_wall_s = arrival_s;
+            self.anchor_song_ms = live_ms;
+            self.rate_window.push_back((arrival_ns, live_ms));
+            return LeaderStep { transport: self.transport, rate: self.rate, leader_ms: live_ms, actions };
+        };
+
+        let dt_wall_ms = (arrival_ns - prev_ns) as f64 * 1e-6;
+        let dt_song_ms = live_ms - prev_live_ms;
+
+        match self.transport {
+            TransportState::Paused => {
+                let implied_rate = if dt_wall_ms >= 5.0 { dt_song_ms / dt_wall_ms } else { 0.0 };
+                let advancing = prev_live_ms >= 0.0
+                    && dt_song_ms > 0.5
+                    && (0.0..=600.0).contains(&dt_wall_ms)
+                    && dt_song_ms <= 650.0
+                    && (dt_wall_ms < 25.0 || (0.18..=1.35).contains(&implied_rate));
+                if advancing {
+                    if self.rate_window.is_empty() {
+                        self.rate_window.push_back((prev_ns, prev_live_ms));
+                    }
+                    self.rate_window.push_back((arrival_ns, live_ms));
+                    self.advance_streak = self.advance_streak.saturating_add(1);
+                    // On slower poll rates (e.g. `tosu` default `POLL_RATE = 150 ms`), a single
+                    // clean advancing tick (>= 80 ms wall time within ±6% of a standard osu! rate)
+                    // starts playback immediately without false-triggering on paused beat scrolls.
+                    let ready_to_start = self.advance_streak >= 2 || (dt_song_ms >= 25.0 && dt_wall_ms >= 80.0 && is_near_standard_rate(implied_rate));
+                    if ready_to_start {
+                        let initial_rate = self.estimate_startup_rate();
+                        self.rate = initial_rate;
+                        self.transport = TransportState::Playing;
+                        self.stationary_since_ns = None;
+                        self.last_hard_seek_ns = Some(arrival_ns);
+                        self.init_pll(arrival_s, live_ms, initial_rate);
+                        actions.push(SyncAction::StartPlayback { target_ms: live_ms, rate: initial_rate });
+                    } else {
+                        self.anchor_wall_s = arrival_s;
+                        self.anchor_song_ms = live_ms;
+                    }
+                } else {
+                    self.advance_streak = 0;
+                    self.rate_window.clear();
+                    self.rate_window.push_back((arrival_ns, live_ms));
+                    self.anchor_wall_s = arrival_s;
+                    self.anchor_song_ms = live_ms;
+                    if dt_song_ms.abs() > 0.5 {
+                        actions.push(SyncAction::HardSeek { target_ms: live_ms });
+                    }
+                }
+            }
+            TransportState::Playing => {
+                if dt_song_ms.abs() <= 0.25 {
+                    let since = *self.stationary_since_ns.get_or_insert(prev_ns);
+                    if arrival_ns.saturating_sub(since) > PAUSE_HYSTERESIS_NS {
+                        self.transport = TransportState::Paused;
+                        self.pll_initialized = false;
+                        self.advance_streak = 0;
+                        self.stationary_since_ns = None;
+                        self.rate_window.clear();
+                        self.anchor_wall_s = arrival_s;
+                        self.anchor_song_ms = live_ms;
+                        actions.push(SyncAction::PausePlayback { target_ms: live_ms });
+                    }
+                } else {
+                    self.stationary_since_ns = None;
+                    let predicted_ms = self.predict_ms(arrival_s);
+                    let err_ms = live_ms - predicted_ms;
+                    let backward_jump = live_ms < prev_live_ms - 5.0;
+
+                    if !self.pll_initialized || (arrival_s - self.anchor_wall_s) > 0.80 || err_ms.abs() > JUMP_THRESHOLD_MS || backward_jump {
+                        self.init_pll(arrival_s, live_ms, self.rate);
+                        self.rate_window.clear();
+                        self.rate_window.push_back((arrival_ns, live_ms));
+                        actions.push(SyncAction::HardSeek { target_ms: live_ms });
+                    } else {
+                        self.step_pll(arrival_s, live_ms, dt_song_ms);
+                        self.push_rate_sample(arrival_ns, live_ms);
+                        if let Some(new_rate) = self.maybe_update_rate() {
+                            self.rate = new_rate;
+                            self.filtered_rate_ms_per_s = 1000.0 * new_rate;
+                            actions.push(SyncAction::SetRate(new_rate));
+                        }
+                    }
+                }
+            }
+        }
+
+        self.last_raw_ns = Some(arrival_ns);
+        self.last_raw_live_ms = Some(live_ms);
+        let leader_ms = self.leader_song_ms(arrival_ns).unwrap_or(live_ms);
+        LeaderStep { transport: self.transport, rate: self.rate, leader_ms, actions }
+    }
+
+    /// Detects a paused `osu!stable` session when `tosu` stops emitting frames (deduplicated
+    /// unchanged payloads) for longer than [`STALE_PAUSE_NS`]. Returns the anchored pause time
+    /// when transitioning from `Playing` to `Paused`.
+    pub fn check_stale_pause(&mut self, now_ns: i64) -> Option<f64> {
+        if self.transport != TransportState::Playing {
+            return None;
+        }
+        let last_ns = self.last_raw_ns?;
+        if now_ns.saturating_sub(last_ns) <= STALE_PAUSE_NS {
+            return None;
+        }
+        let anchor_ms = self.last_raw_live_ms.unwrap_or(self.anchor_song_ms).max(0.0);
+        self.transport = TransportState::Paused;
+        self.pll_initialized = false;
+        self.advance_streak = 0;
+        self.stationary_since_ns = None;
+        self.rate_window.clear();
+        self.anchor_wall_s = now_ns as f64 * 1e-9;
+        self.anchor_song_ms = anchor_ms;
+        self.last_drift_ms = 0.0;
+        Some(anchor_ms)
+    }
+
+    /// Evaluates follower drift against `audible_dawsu_ms` and returns the next control action:
+    /// deadband (`< 2 ms` -> `1.0`), smooth micro-rate trim (`2..=40 ms` -> `0.98..=1.02`), or
+    /// hard seek (`> 40 ms`).
+    pub fn evaluate_drift(&mut self, now_ns: i64, audible_dawsu_ms: f64, offset_ms: f64, dawsu_playing: bool) -> SyncAction {
+        if self.is_suppressed(now_ns) {
+            return SyncAction::None;
+        }
+        let offset = if offset_ms.is_finite() { offset_ms } else { 0.0 };
+        if let Some(pause_ms) = self.check_stale_pause(now_ns) {
+            let target_ms = (pause_ms + offset).max(0.0);
+            return if dawsu_playing { SyncAction::PausePlayback { target_ms } } else { SyncAction::None };
+        }
+        let Some(leader_ms) = self.leader_song_ms(now_ns) else {
+            return SyncAction::None;
+        };
+        let target_ms = (leader_ms + offset).max(0.0);
+
+        match self.transport {
+            TransportState::Paused => {
+                self.last_drift_ms = 0.0;
+                if dawsu_playing { SyncAction::PausePlayback { target_ms } } else { SyncAction::None }
+            }
+            TransportState::Playing => {
+                if !dawsu_playing {
+                    self.last_drift_ms = 0.0;
+                    return SyncAction::StartPlayback { target_ms, rate: self.rate };
+                }
+                if !audible_dawsu_ms.is_finite() {
+                    return SyncAction::None;
+                }
+                let err_ms = target_ms - audible_dawsu_ms;
+                self.last_drift_ms = err_ms;
+
+                if err_ms.abs() > HARD_SEEK_MS {
+                    if self.last_hard_seek_ns.is_some_and(|t| now_ns.saturating_sub(t) < HARD_SEEK_COOLDOWN_NS) {
+                        return SyncAction::None;
+                    }
+                    self.last_hard_seek_ns = Some(now_ns);
+                    let now_s = now_ns as f64 * 1e-9;
+                    self.init_pll(now_s, leader_ms, self.rate);
+                    SyncAction::HardSeek { target_ms }
+                } else if err_ms.abs() < DEADBAND_MS {
+                    SyncAction::SetRateRatio(1.0)
+                } else {
+                    let ratio = (1.0 + err_ms * PROPORTIONAL_GAIN_PER_MS).clamp(RATE_RATIO_MIN, RATE_RATIO_MAX);
+                    SyncAction::SetRateRatio(ratio)
+                }
+            }
+        }
+    }
+
+    fn init_pll(&mut self, arrival_s: f64, live_ms: f64, rate: f64) {
+        self.pll_initialized = true;
+        self.anchor_wall_s = arrival_s;
+        self.anchor_song_ms = live_ms.max(0.0);
+        self.filtered_rate_ms_per_s = 1000.0 * rate;
+    }
+
+    fn predict_ms(&self, arrival_s: f64) -> f64 {
+        let dt_s = (arrival_s - self.anchor_wall_s).clamp(-0.05, 0.80);
+        self.anchor_song_ms + dt_s * self.filtered_rate_ms_per_s
+    }
+
+    /// 2nd-order critically damped PLL step (ζ = √2/2).
+    /// Loop gains use the clean song-time delta (`dt_song_ms / nom_rate`) rather than noisy
+    /// packet-arrival delta so zero-mean scheduling jitter never creates a DC phase bias.
+    fn step_pll(&mut self, arrival_s: f64, live_ms: f64, dt_song_ms: f64) {
+        let dt_s = (arrival_s - self.anchor_wall_s).clamp(-0.05, 0.80);
+        let predicted_ms = self.anchor_song_ms + dt_s * self.filtered_rate_ms_per_s;
+        let err_ms = live_ms - predicted_ms;
+
+        let nom_rate = (1000.0 * self.rate).max(1.0);
+        let dt_gain_s = (dt_song_ms.abs() / nom_rate).clamp(0.005, 0.25);
+        let omega_n = 2.0 * PI * self.bw_hz;
+        let b = (SQRT_2 * omega_n * dt_gain_s).min(0.5);
+        let k_freq = (omega_n * omega_n * dt_gain_s).min(0.25 / dt_gain_s);
+
+        self.anchor_wall_s = arrival_s;
+        self.anchor_song_ms = (predicted_ms + b * err_ms).max(0.0);
+        self.filtered_rate_ms_per_s = (self.filtered_rate_ms_per_s + k_freq * err_ms).clamp(nom_rate * 0.95, nom_rate * 1.05);
+    }
+
+    fn push_rate_sample(&mut self, arrival_ns: i64, live_ms: f64) {
+        self.rate_window.push_back((arrival_ns, live_ms));
+        while self.rate_window.len() > 2 {
+            let oldest_ns = self.rate_window.front().map_or(arrival_ns, |(t, _)| *t);
+            if arrival_ns.saturating_sub(oldest_ns) > RATE_WINDOW_NS {
+                self.rate_window.pop_front();
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn estimate_startup_rate(&self) -> f64 {
+        let (Some(&(t0, m0)), Some(&(t1, m1))) = (self.rate_window.front(), self.rate_window.back()) else {
+            return 1.0;
+        };
+        let dt_ms = (t1 - t0) as f64 * 1e-6;
+        if dt_ms < 5.0 {
+            return 1.0;
+        }
+        let raw = (m1 - m0) / dt_ms;
+        // If raw hits a standard rate within ±1.5%, use it; for very short jittery windows, snap to closest standard rate.
+        let snapped = snap_osu_rate(raw);
+        if STANDARD_OSU_RATES.iter().any(|&r| (snapped - r).abs() < 1e-6) {
+            snapped
+        } else if dt_ms < 80.0 {
+            closest_standard_rate(raw)
+        } else {
+            snapped
+        }
+    }
+
+    fn maybe_update_rate(&self) -> Option<f64> {
+        let (Some(&(t0, m0)), Some(&(t1, m1))) = (self.rate_window.front(), self.rate_window.back()) else {
+            return None;
+        };
+        let dt_ms = (t1 - t0) as f64 * 1e-6;
+        if dt_ms < 200.0 {
+            return None;
+        }
+        let raw = (m1 - m0) / dt_ms;
+        let snapped = snap_osu_rate(raw);
+        let is_standard = STANDARD_OSU_RATES.iter().any(|&r| (snapped - r).abs() < 1e-6);
+        if is_standard && (snapped - self.rate).abs() > 0.01 { Some(snapped) } else { None }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pll_locks_within_2ms_under_10ms_jitter() {
+        let mut lock = ClockLock::new();
+        // Zero-mean +-10 ms scheduling jitter pattern at 50 Hz (20 ms nominal step).
+        let jitter_ms: [f64; 8] = [0.0, 9.5, -9.8, 6.2, -10.0, 4.1, -5.5, 5.5];
+        let mut max_settled_err_ms = 0.0_f64;
+
+        for k in 0..320usize {
+            let true_wall_ns = (k as i64) * 20_000_000;
+            let true_song_ms = 10_000.0 + (k as f64) * 20.0;
+            let jitter_ns = if k == 0 { 0 } else { (jitter_ms[k % jitter_ms.len()] * 1e6).round() as i64 };
+            let arrival_ns = true_wall_ns + jitter_ns;
+            let step = lock.ingest_sample(arrival_ns, true_song_ms);
+            if k >= 200 {
+                assert_eq!(step.transport, TransportState::Playing);
+                assert_eq!(step.rate, 1.0);
+                let est = lock.leader_song_ms(true_wall_ns).unwrap();
+                max_settled_err_ms = max_settled_err_ms.max((est - true_song_ms).abs());
+            }
+        }
+        assert!(max_settled_err_ms < 2.0, "expected leader PLL settled error < 2.0 ms under +-10 ms jitter, got {max_settled_err_ms:.3} ms");
+    }
+
+    #[test]
+    fn rate_snaps_to_standard_osu_rates_within_1_5_percent() {
+        assert_eq!(snap_osu_rate(0.253), 0.25);
+        assert_eq!(snap_osu_rate(0.506), 0.50);
+        assert_eq!(snap_osu_rate(0.742), 0.75);
+        assert_eq!(snap_osu_rate(1.012), 1.00);
+        assert!((snap_osu_rate(1.05) - 1.05).abs() < 1e-9);
+
+        for target_rate in STANDARD_OSU_RATES {
+            let mut lock = ClockLock::new();
+            let mut started_rate = None;
+            for k in 0..10usize {
+                let ns = (k as i64) * 20_000_000;
+                let live_ms = 5_000.0 + (k as f64) * 20.0 * target_rate;
+                let step = lock.ingest_sample(ns, live_ms);
+                for action in step.actions {
+                    if let SyncAction::StartPlayback { rate, .. } = action {
+                        started_rate = Some(rate);
+                    }
+                }
+            }
+            assert_eq!(started_rate, Some(target_rate), "failed to lock standard rate {target_rate}");
+        }
+    }
+
+    #[test]
+    fn detects_hard_seek_pause_hysteresis_and_drift_bands() {
+        let mut lock = ClockLock::new();
+        // Start playing at 1.0x.
+        for k in 0..6usize {
+            lock.ingest_sample((k as i64) * 20_000_000, 1_000.0 + (k as f64) * 20.0);
+        }
+        assert_eq!(lock.transport(), TransportState::Playing);
+
+        // Follower drift bands: deadband (<2 ms), soft trim (2..=40 ms), hard seek (>40 ms after cooldown).
+        let now_ns = 140_000_000;
+        let leader = lock.leader_song_ms(now_ns).unwrap();
+        assert_eq!(lock.evaluate_drift(now_ns, leader - 1.5, 0.0, true), SyncAction::SetRateRatio(1.0));
+        match lock.evaluate_drift(now_ns, leader - 10.0, 0.0, true) {
+            SyncAction::SetRateRatio(r) => assert!((r - 1.02).abs() < 1e-6, "expected 1.02 trim, got {r}"),
+            other => panic!("expected SetRateRatio, got {other:?}"),
+        }
+        match lock.evaluate_drift(now_ns, leader - 55.0, 0.0, true) {
+            SyncAction::HardSeek { target_ms } => assert!((target_ms - leader).abs() < 0.1),
+            other => panic!("expected HardSeek, got {other:?}"),
+        }
+        // Immediate back-to-back HardSeek inside the 80 ms cooldown is suppressed.
+        assert_eq!(lock.evaluate_drift(now_ns + 16_000_000, leader - 55.0, 0.0, true), SyncAction::None);
+
+        // Inbound jump (>60 ms) triggers HardSeek.
+        let jump_step = lock.ingest_sample(160_000_000, 5_000.0);
+        assert!(jump_step.actions.iter().any(|a| matches!(a, SyncAction::HardSeek { target_ms } if (*target_ms - 5_000.0).abs() < 0.1)));
+
+        // Stationary <= 60 ms stays Playing; > 60 ms transitions to Paused.
+        let hold_short = lock.ingest_sample(200_000_000, 5_000.0);
+        assert_eq!(hold_short.transport, TransportState::Playing);
+        let hold_long = lock.ingest_sample(225_000_000, 5_000.0);
+        assert_eq!(hold_long.transport, TransportState::Paused);
+        assert!(hold_long.actions.iter().any(|a| matches!(a, SyncAction::PausePlayback { target_ms } if (*target_ms - 5_000.0).abs() < 0.1)));
+    }
+
+    #[test]
+    fn negative_lead_in_parks_at_zero_and_echo_suppression_blocks_bounce() {
+        let mut lock = ClockLock::new();
+        // Advancing negative lead-in MUST stay Paused and parked at 0.0 ms.
+        for k in 0..8usize {
+            let step = lock.ingest_sample((k as i64) * 20_000_000, -1_000.0 + (k as f64) * 20.0);
+            assert_eq!(step.transport, TransportState::Paused);
+            assert_eq!(step.leader_ms, 0.0);
+            assert!(step.actions.is_empty());
+        }
+
+        // Echo suppression blocks inbound seeks for 250 ms after an outbound command.
+        lock.suppress_inbound(1_000_000_000, 250_000_000);
+        assert!(lock.is_suppressed(1_100_000_000));
+        let suppressed = lock.ingest_sample(1_100_000_000, 25_000.0);
+        assert!(suppressed.actions.is_empty());
+        assert_eq!(lock.evaluate_drift(1_100_000_000, 10_000.0, 0.0, true), SyncAction::None);
+
+        // After suppression expires, inbound events resume normally.
+        assert!(!lock.is_suppressed(1_250_000_000));
+        let resumed = lock.ingest_sample(1_260_000_000, 25_000.0);
+        assert_eq!(resumed.leader_ms, 25_000.0);
+    }
+
+    #[test]
+    fn stale_stream_without_stationary_frames_auto_pauses() {
+        let mut lock = ClockLock::new();
+        for k in 0..4i64 {
+            lock.ingest_sample(k * 20_000_000, 2_000.0 + (k as f64) * 20.0);
+        }
+        assert_eq!(lock.transport(), TransportState::Playing);
+        // No new frames arrive after t = 60 ms (2060 ms song time); 100 ms later stays Playing.
+        assert_ne!(lock.evaluate_drift(160_000_000, 2_160.0, 0.0, true), SyncAction::PausePlayback { target_ms: 2_060.0 });
+        assert_eq!(lock.transport(), TransportState::Playing);
+        // Past STALE_PAUSE_NS (550 ms) after last frame -> transitions to Paused at last raw time + offset.
+        let action = lock.evaluate_drift(650_000_000, 2_200.0, 15.0, true);
+        assert_eq!(lock.transport(), TransportState::Paused);
+        assert_eq!(action, SyncAction::PausePlayback { target_ms: 2_075.0 });
+    }
+
+    #[test]
+    fn default_tosu_150ms_poll_rate_starts_and_tracks_smoothly() {
+        let mut lock = ClockLock::new();
+        // Seed paused at 8388 ms, then press Play in osu!stable with 150 ms POLL_RATE.
+        lock.ingest_sample(0, 8_388.0);
+        let step1 = lock.ingest_sample(150_000_000, 8_538.0);
+        assert_eq!(step1.transport, TransportState::Playing, "150 ms poll should start playback on first advancing frame");
+        assert!(step1.actions.iter().any(|a| matches!(a, SyncAction::StartPlayback { rate, .. } if (*rate - 1.0).abs() < 1e-6)));
+        // Subsequent 150 ms frames stay locked without false stale-pause or hard-seek.
+        for k in 2..10i64 {
+            let ns = k * 150_000_000;
+            let live = 8_388.0 + (k as f64) * 150.0;
+            let step = lock.ingest_sample(ns, live);
+            assert_eq!(step.transport, TransportState::Playing);
+            assert!(step.actions.is_empty(), "steady 150 ms ticks must not hard-seek: {:?}", step.actions);
+            let drift = lock.evaluate_drift(ns, live, 0.0, true);
+            assert_eq!(drift, SyncAction::SetRateRatio(1.0));
+        }
+    }
+}

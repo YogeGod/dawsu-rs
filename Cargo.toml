@@ -14,6 +14,7 @@ members = [
     "crates/dawsu-songs",
     "crates/dawsu-media-pool",
     "crates/dawsu-sound-sets",
+    "crates/dawsu-live-sync",
     "crates/dawsu-sample-analysis",
     "crates/dawsu-sample-editor",
     "crates/dawsu-export",
@@ -33,6 +34,7 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+dawsu-live-sync = { path = "crates/dawsu-live-sync" }
 cpal = "=0.18.2"
 midir = "0.11"
 ort = { version = "2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std"] }

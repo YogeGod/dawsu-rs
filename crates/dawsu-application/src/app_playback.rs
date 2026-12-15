@@ -491,11 +491,11 @@ impl Application {
         self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
     }
     pub(crate) fn playback_song_gain(&self) -> f32 {
-        if crate::keysound_ops::song_muted_by_solo(self) { 0.0 } else { self.preferences.effective_song_gain() }
+        if crate::keysound_ops::song_muted_by_solo(self) || self.live_sync_mutes_song() { 0.0 } else { self.preferences.effective_song_gain() }
     }
 
     pub fn playback_hitsound_gain(&self) -> f32 {
-        if crate::keysound_ops::hitsound_bus_muted_by_solo(self) { 0.0 } else { self.preferences.effective_hitsound_gain() }
+        if crate::keysound_ops::hitsound_bus_muted_by_solo(self) || self.live_sync_mutes_hitsounds() { 0.0 } else { self.preferences.effective_hitsound_gain() }
     }
 
     pub fn gains_changed(&mut self) {

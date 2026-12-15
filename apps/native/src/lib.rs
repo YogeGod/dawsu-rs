@@ -57,6 +57,7 @@ mod lane_menu;
 mod lane_select;
 mod lanes;
 mod list_filter;
+mod live_sync_ui;
 mod menu_requests;
 mod menus;
 mod menus_data;
@@ -1182,7 +1183,8 @@ impl Native {
                                     });
                                 }
                                 // After the transport is drawn, so its width is this pass's at this step.
-                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width());
+                                let right_w = (bar_rect.right() - transport_slot.right()).max(0.0);
+                            top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width(), right_w);
                                 header::workspace_switch(ui, &mut self.app, header_right.switch_slot);
                             });
                         }

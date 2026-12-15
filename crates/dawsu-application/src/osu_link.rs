@@ -5,7 +5,11 @@ use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+mod live_outbound;
 mod running_osu;
+pub(crate) mod tosu_launch;
+
+pub(crate) use live_outbound::{send_osu_edit_seek, send_osu_play_pause_at};
 
 /// Finds the beatmap currently open in an osu! client:
 /// 1. un!stable / Mapping Tools IPC (`\\.\pipe\mtipc`, Windows)
@@ -431,18 +435,28 @@ pub fn window_title_matches_identity(window_title: &str, id: &SavedMapIdentity) 
 ///   foreground window and its title again before any key and before Enter.
 /// - On macOS/Linux, returns a clear cross-platform message without failing.
 pub fn reload_osu_editor(saved_path: &Path, identity: &SavedMapIdentity) -> OsuReloadResult {
+    reload_osu_editor_with_focus(saved_path, identity, false)
+}
+
+/// Like [`reload_osu_editor`], but restores focus to the previous foreground window (dawsu!)
+/// after confirming `osu!stable`'s `Ctrl+L` revert prompt so Live Sync edits feel seamless.
+pub(crate) fn reload_osu_editor_returning_focus(saved_path: &Path, identity: &SavedMapIdentity) -> OsuReloadResult {
+    reload_osu_editor_with_focus(saved_path, identity, true)
+}
+
+fn reload_osu_editor_with_focus(saved_path: &Path, identity: &SavedMapIdentity, restore_focus: bool) -> OsuReloadResult {
     if is_lazer_external_edit_path(saved_path) {
         return reload_result("lazer_external_edit", "Saved into osu!lazer's external edit folder. Click Finish in osu!lazer to apply.");
     }
 
     #[cfg(windows)]
     {
-        reload_stable_with(&mut Win32Windows, identity)
+        reload_stable_with_options(&mut Win32Windows, identity, restore_focus)
     }
 
     #[cfg(not(windows))]
     {
-        let _ = identity;
+        let _ = (identity, restore_focus);
         reload_result(
             "unsupported_platform",
             "Automatic editor reload is only available for osu!stable on Windows. In osu!lazer, use File → Edit externally and click Finish.",
@@ -510,8 +524,13 @@ fn recheck_osu_window<S: OsuWindowSystem>(sys: &mut S, hwnd: isize, id: &SavedMa
 
 /// Faithful port of v3.1.4 `OsuKeys.cs`: brings osu!stable forward, presses Ctrl+L repeatedly
 /// (osu! reads hardware scan codes and may drop the first keystroke), then confirms with Enter.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(test)]
 fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) -> OsuReloadResult {
+    reload_stable_with_options(sys, id, false)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity, restore_focus: bool) -> OsuReloadResult {
     let matching: Vec<isize> =
         sys.windows().into_iter().filter(|(hwnd, title)| *hwnd != 0 && window_title_matches_identity(title, id)).map(|(hwnd, _)| hwnd).collect();
     let hwnd = match matching.as_slice() {
@@ -523,10 +542,11 @@ fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) ->
             return reload_result("ambiguous", "More than one osu! window shows this difficulty. Switch to the right one and press Ctrl+L. Nothing was sent.");
         }
     };
-    if sys.foreground() != hwnd && !sys.bring_forward(hwnd) {
+    let prev_fg = sys.foreground();
+    if prev_fg != hwnd && !sys.bring_forward(hwnd) {
         return reload_result("focus_blocked", "Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. Nothing was sent.");
     }
-    sys.sleep_ms(300);
+    sys.sleep_ms(if restore_focus { 140 } else { 300 });
     if let Some(refused) = recheck_osu_window(sys, hwnd, id, "Nothing was sent.") {
         return refused;
     }
@@ -546,7 +566,7 @@ fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) ->
             ctrl.0.key(VK_L, true);
         }
     }
-    sys.sleep_ms(100);
+    sys.sleep_ms(if restore_focus { 80 } else { 100 });
     let foreground = sys.foreground();
     let revert_prompt = foreground != hwnd && sys.is_dialog_of(foreground, hwnd);
     if !revert_prompt && let Some(refused) = recheck_osu_window(sys, hwnd, id, "Ctrl+L was sent, Enter was not.") {
@@ -554,6 +574,10 @@ fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) ->
     }
     sys.key(VK_RETURN, false);
     sys.key(VK_RETURN, true);
+    if restore_focus && prev_fg != 0 && prev_fg != hwnd {
+        sys.sleep_ms(60);
+        let _ = sys.bring_forward(prev_fg);
+    }
     reload_result("reloaded_stable", "Sent Ctrl+L to osu! to reload the saved difficulty.")
 }
 
@@ -936,6 +960,15 @@ mod tests {
         assert_eq!(res.status, "reloaded_stable", "{}", res.message);
         assert_eq!(sys.count(VK_RETURN, false), 1);
         assert_eq!(sys.count(VK_CONTROL, true), 1);
+    }
+
+    #[test]
+    fn osu_link_reload_returning_focus_restores_previous_foreground_window() {
+        let mut sys = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+        sys.revert_dialog_after_l = true;
+        let res = reload_stable_with_options(&mut sys, &identity("Artist", "Song", "Insane"), true);
+        assert_eq!(res.status, "reloaded_stable", "{}", res.message);
+        assert_eq!(sys.foreground, OTHER);
     }
 
     #[test]

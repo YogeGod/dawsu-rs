@@ -73,9 +73,32 @@ pub fn pitch_time_stretch_clip(audio: &AudioClip, semitones: f32, stretch_ratio:
 const MIN_PLAYBACK_SPEED: f64 = 0.25;
 const MAX_PLAYBACK_SPEED: f64 = 2.0;
 
+/// Minimum Live Sync micro-rate trim multiplier (`-2%`).
+pub const SYNC_RATE_MIN: f64 = 0.98;
+/// Maximum Live Sync micro-rate trim multiplier (`+2%`).
+pub const SYNC_RATE_MAX: f64 = 1.02;
+
+const MIN_EFFECTIVE_SPEED: f64 = MIN_PLAYBACK_SPEED * SYNC_RATE_MIN;
+const MAX_EFFECTIVE_SPEED: f64 = MAX_PLAYBACK_SPEED * SYNC_RATE_MAX;
+const STRETCHER_MICRO_TRIM_TOLERANCE: f64 = 0.05;
+const STRETCHER_DRIFT_REPRIME_MS: f64 = 4.0;
+const STRETCHER_CHUNK_PHASE_CORR_MAX_FRAMES: f64 = 4.0;
+
 #[inline]
 pub(crate) fn clamp_speed(speed: f64) -> f64 {
     if speed.is_finite() && speed > 0.0 { speed.clamp(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED) } else { 1.0 }
+}
+
+/// Sanitizes non-finite values to `1.0` and clamps Live Sync micro-rate trim to
+/// [`SYNC_RATE_MIN`]..=[`SYNC_RATE_MAX`].
+#[inline]
+pub fn clamp_sync_rate_ratio(ratio: f64) -> f64 {
+    if ratio.is_finite() { ratio.clamp(SYNC_RATE_MIN, SYNC_RATE_MAX) } else { 1.0 }
+}
+
+#[inline]
+pub(crate) fn clamp_effective_speed(speed: f64) -> f64 {
+    if speed.is_finite() && speed > 0.0 { speed.clamp(MIN_EFFECTIVE_SPEED, MAX_EFFECTIVE_SPEED) } else { 1.0 }
 }
 
 pub(crate) struct SongStretcher {
@@ -89,6 +112,9 @@ pub(crate) struct SongStretcher {
     primed: bool,
     primed_song_ptr: usize,
     primed_speed: f64,
+    chunk_speed: f64,
+    #[cfg(test)]
+    prime_count: u64,
     read_frame: f64,
     in_frac: f64,
     expected_song_ms: f64,
@@ -102,8 +128,10 @@ impl SongStretcher {
         let mut stretch = signalsmith_stretch::Stretch::preset_default(2, rate);
         let in_lat = stretch.input_latency();
         let out_lat = stretch.output_latency();
-        // Pre-allocate worst-case buffers off the audio thread (up to 2.0x speed).
-        let max_in_frames = in_lat.max(out_lat.saturating_mul(2)).max(Self::CHUNK_OUT.saturating_mul(2) + 4).max(128);
+        // Pre-allocate worst-case buffers off the audio thread (up to 2.0x speed * 1.02x sync trim).
+        let max_discard_in = (out_lat as f64 * MAX_EFFECTIVE_SPEED).ceil() as usize + 4;
+        let max_chunk_in = (Self::CHUNK_OUT as f64 * MAX_EFFECTIVE_SPEED).ceil() as usize + 8;
+        let max_in_frames = in_lat.max(max_discard_in).max(max_chunk_in).max(128);
         let in_buf = vec![0.0; max_in_frames * 2];
         let mut out_buf = vec![0.0; Self::CHUNK_OUT * 2];
         let discard_buf = vec![0.0; out_lat.max(1) * 2];
@@ -123,6 +151,9 @@ impl SongStretcher {
             primed: false,
             primed_song_ptr: 0,
             primed_speed: 1.0,
+            chunk_speed: 1.0,
+            #[cfg(test)]
+            prime_count: 0,
             read_frame: 0.0,
             in_frac: 0.0,
             expected_song_ms: 0.0,
@@ -134,6 +165,11 @@ impl SongStretcher {
         self.out_pos = 0;
         self.out_len = 0;
         self.in_frac = 0.0;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prime_count(&self) -> u64 {
+        self.prime_count
     }
 
     fn fill_input(&mut self, song: &AudioClip, start_frame: f64, count: usize) -> usize {
@@ -150,7 +186,7 @@ impl SongStretcher {
     }
 
     fn prime(&mut self, song: &AudioClip, song_time_ms: f64, speed: f64) {
-        let speed = clamp_speed(speed);
+        let speed = clamp_effective_speed(speed);
         let sample_rate = self.sample_rate;
         self.stretch.reset();
         let in_lat = self.stretch.input_latency();
@@ -181,6 +217,11 @@ impl SongStretcher {
         self.primed = true;
         self.primed_song_ptr = song as *const AudioClip as usize;
         self.primed_speed = speed;
+        self.chunk_speed = speed;
+        #[cfg(test)]
+        {
+            self.prime_count = self.prime_count.saturating_add(1);
+        }
         self.in_frac = 0.0;
         self.out_pos = 0;
         self.out_len = 0;
@@ -188,27 +229,40 @@ impl SongStretcher {
     }
 
     pub(crate) fn next_frame(&mut self, song: &AudioClip, song_time_ms: f64, speed: f64) -> [f32; 2] {
-        let speed = clamp_speed(speed);
+        let speed = clamp_effective_speed(speed);
         let song_ptr = song as *const AudioClip as usize;
-        if !self.primed || self.primed_song_ptr != song_ptr || (self.primed_speed - speed).abs() > 1e-6 || (song_time_ms - self.expected_song_ms).abs() > 2.0 {
+        // Smoothly track PLL micro-rate trims without resetting/re-priming (which would click).
+        let speed_drift = if self.primed_speed > 0.0 { (speed - self.primed_speed).abs() / self.primed_speed } else { 1.0 };
+        if !self.primed
+            || self.primed_song_ptr != song_ptr
+            || speed_drift > STRETCHER_MICRO_TRIM_TOLERANCE
+            || (song_time_ms - self.expected_song_ms).abs() > STRETCHER_DRIFT_REPRIME_MS
+        {
             self.prime(song, song_time_ms, speed);
         }
 
         if self.out_pos >= self.out_len {
-            let in_exact = self.in_frac + Self::CHUNK_OUT as f64 * speed;
+            let drift_frames = (song_time_ms - self.expected_song_ms) * self.sample_rate as f64 / 1000.0;
+            let phase_corr =
+                if drift_frames.is_finite() { drift_frames.clamp(-STRETCHER_CHUNK_PHASE_CORR_MAX_FRAMES, STRETCHER_CHUNK_PHASE_CORR_MAX_FRAMES) } else { 0.0 };
+            let chunk_in_frames = (Self::CHUNK_OUT as f64 * speed + phase_corr).max(1.0);
+            let in_exact = self.in_frac + chunk_in_frames;
             let req_in = in_exact.floor() as usize;
             self.in_frac = in_exact - req_in as f64;
             let in_frames = self.fill_input(song, self.read_frame, req_in);
             self.read_frame += in_frames as f64;
             self.stretch.process(&self.in_buf[..in_frames * 2], &mut self.out_buf[..Self::CHUNK_OUT * 2]);
+            self.chunk_speed = chunk_in_frames / Self::CHUNK_OUT as f64;
             self.out_pos = 0;
             self.out_len = Self::CHUNK_OUT;
         }
 
         let idx = self.out_pos * 2;
         self.out_pos += 1;
-        self.expected_song_ms += speed * 1000.0 / self.sample_rate as f64;
-        [self.out_buf[idx], self.out_buf[idx + 1]]
+        self.expected_song_ms += self.chunk_speed * 1000.0 / self.sample_rate as f64;
+        let l = self.out_buf[idx];
+        let r = self.out_buf[idx + 1];
+        [if l.is_finite() { l } else { 0.0 }, if r.is_finite() { r } else { 0.0 }]
     }
 }
 
@@ -340,5 +394,63 @@ mod streaming_stretch_tests {
         // 4. Duration cap rejects output > max_output_secs.
         let long = AudioClip { samples: vec![0.1; (rate as usize) * 20], channels: 1, sample_rate: rate };
         assert!(pitch_time_stretch_clip(&long, 0.0, 4.0, 60.0).is_err());
+    }
+
+    #[test]
+    fn mixer_skips_stretcher_when_song_muted_and_avoids_reprime_clicks_under_sync_rate_trim() {
+        let rate = 48_000u32;
+        let song = stereo_sine(rate, 4, 220.0);
+        let mut buf = vec![0.0_f32; 512 * 2];
+
+        // 1. song_gain == 0.0 ("Song in osu!stable" routing): stretcher is completely skipped.
+        let mut muted = Mixer::new(rate);
+        muted.song = Some(song.clone());
+        muted.speed = 1.5;
+        muted.keep_pitch = true;
+        muted.song_gain = 0.0;
+        muted.playing = true;
+        muted.set_sync_rate_ratio(1.01);
+        for _ in 0..8 {
+            muted.render(&mut buf, 2);
+        }
+        assert_eq!(muted.stretcher.prime_count(), 0, "stretcher must not run when song_gain == 0.0");
+        assert!(buf.iter().all(|&s| s == 0.0), "muted song must output silence");
+
+        // 2. Nominal speed == 1.0 with song_gain > 0.0 and keep_pitch = true: bypasses stretcher
+        //    so direct interpolated song.sample(...) performs click-free +-2% varispeed.
+        let mut unity = Mixer::new(rate);
+        unity.song = Some(song.clone());
+        unity.speed = 1.0;
+        unity.keep_pitch = true;
+        unity.song_gain = 1.0;
+        unity.playing = true;
+        for ratio in [1.0, 1.01, 1.02, 0.98, 1.0] {
+            unity.set_sync_rate_ratio(ratio);
+            unity.render(&mut buf, 2);
+        }
+        assert_eq!(unity.stretcher.prime_count(), 0, "nominal speed == 1.0 must bypass stretcher");
+        assert!(buf.iter().any(|&s| s.abs() > 0.1), "direct varispeed path must emit audible song");
+        assert!(buf.iter().all(|s| s.is_finite()));
+
+        // 3. Nominal speed != 1.0 (both 1.5x and 2.0x) with keep_pitch = true: primes ONCE and
+        //    tracks +-2% PLL trim smoothly without re-priming clicks or buffer overflow.
+        for nominal in [1.5_f64, 2.0_f64] {
+            let mut stretched = Mixer::new(rate);
+            stretched.song = Some(song.clone());
+            stretched.speed = nominal;
+            stretched.keep_pitch = true;
+            stretched.song_gain = 1.0;
+            stretched.playing = true;
+            stretched.seek(200.0);
+            for ratio in [1.0, 1.01, 1.02, 0.99, 0.98, 1.01, 1.0] {
+                stretched.set_sync_rate_ratio(ratio);
+                for _ in 0..4 {
+                    stretched.render(&mut buf, 2);
+                    assert!(buf.iter().all(|s| s.is_finite() && s.abs() <= 1.0), "nominal={nominal} ratio={ratio}");
+                }
+            }
+            assert_eq!(stretched.stretcher.prime_count(), 1, "nominal={nominal}: PLL micro-rate trim must not trigger stretcher re-prime clicks");
+            assert!(buf.iter().any(|&s| s.abs() > 0.05), "nominal={nominal}: expected audible stretched song");
+        }
     }
 }

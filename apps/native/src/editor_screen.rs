@@ -147,6 +147,7 @@ impl Native {
                 }
             }
             crate::perf_probe::probe_end!(strip_probe);
+            crate::live_sync_ui::conflict_banner(ui, &mut self.app);
             let playhead = self.app.visual_position_ms();
             let prev_follow = self.follow.mode;
             let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());
@@ -171,6 +172,9 @@ impl Native {
             let jumped_ms = self.transport.take_jumped_ms();
             if let Some(ms) = self.overview.centre.take().or(jumped_ms) {
                 self.app.seek(ms);
+                if jumped_ms.is_some() {
+                    self.app.notify_outbound_seek(ms);
+                }
                 self.view.start_ms = ms - f64::from(width_px) * self.view.ms_per_px / 2.0;
                 self.view.clamp_start(self.song.duration_ms, width_px);
             }
@@ -183,6 +187,8 @@ impl Native {
             let keys = self.keys_mode.then_some(timeline::Keys { roll: &mut self.roll, snap: &snap, draw_key: draw_key.as_deref() });
             let area = ui.available_rect_before_wrap();
             self.view.zoom_steps += self.app.take_zoom_steps();
+            let was_ruler_scrubbing = self.view.ruler_scrubbing;
+            let prev_scrub_ms = self.view.last_scrub_ms;
             crate::perf_probe::probe!(timeline_probe = "editor.timeline");
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, &mut self.preview.skin);
             crate::perf_probe::probe_end!(timeline_probe);
@@ -212,6 +218,7 @@ impl Native {
 
             crate::perf_probe::probe_end!(diag_probe);
             crate::perf_probe::probe!("editor.actions");
+            let mut outbound_seek_sent = false;
             for action in actions {
                 match action {
                     timeline::Action::Keys(roll::Ask::TrackColor { track_id, label, current, at }) => {
@@ -239,7 +246,13 @@ impl Native {
                             self.follow.suspend_if_playing(self.app.is_playing());
                         }
                     }
-                    timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
+                    timeline::Action::Seek(ms) => {
+                        self.app.seek_timeline(ms);
+                        if !self.view.ruler_scrubbing {
+                            self.app.notify_outbound_seek(ms);
+                            outbound_seek_sent = true;
+                        }
+                    }
                     timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
                     timeline::Action::Snap(divisor) => {
                         // The wheel keeps snap on or off and its mode, as the Tauri `stepWheelSnap` does.
@@ -531,6 +544,13 @@ impl Native {
                         }
                     }
                 }
+            }
+            if !outbound_seek_sent
+                && was_ruler_scrubbing
+                && !self.view.ruler_scrubbing
+                && let Some(ms) = prev_scrub_ms
+            {
+                self.app.notify_outbound_seek(ms);
             }
             if self.follow.mode != prev_follow {
                 ctx.request_repaint();

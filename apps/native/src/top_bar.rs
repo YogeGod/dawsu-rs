@@ -234,14 +234,16 @@ pub fn header_fit_level(ctx: &egui::Context, editor: bool, overview: bool, bar_w
 /// window collapse more than a freshly opened one. The six menus fold on their own as well, so they
 /// count at their folded width. Only a drawn transport counts (the first frame's
 /// guess would stay as the level's width).
-pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, flex_w: f32, bar_w: f32) {
+pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, flex_w: f32, bar_w: f32, right_w: f32) {
     if let Some(transport) = last_transport_rect(ctx) {
         let search_extra = ctx.data(|d| d.get_temp::<f32>(search_extra_id())).unwrap_or(0.0);
         let chip_w = (flex_w - search_extra).max(0.0);
         let flex_extra = search_extra + (chip_w - CHIP_FLOOR).max(0.0);
         // The menus fold on their own (`fold_menus`) too: a wide window's unfolded row counts folded.
         let menus_extra = ctx.data(|d| d.get_temp::<f32>(menus_extra_id())).unwrap_or(0.0);
-        crate::fit::record(ctx, header_fit_id(), level, bar_w - slot_w - flex_extra - menus_extra + transport.width(), bar_w);
+        let total_needed = bar_w - slot_w - flex_extra - menus_extra + transport.width();
+        let center_needed = 2.0 * right_w + transport.width();
+        crate::fit::record(ctx, header_fit_id(), level, total_needed.max(center_needed), bar_w);
     }
 }
 

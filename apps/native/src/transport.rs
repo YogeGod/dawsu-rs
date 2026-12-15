@@ -251,6 +251,7 @@ pub fn show(
                                         .clicked()
                                     {
                                         app.play_pause_from(playback_start.position(app));
+                                        app.notify_outbound_play_toggle(app.is_playing());
                                     }
                                     if chrome::icon_button_radius(
                                         ui,
