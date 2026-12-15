@@ -227,7 +227,7 @@ impl ToolKind {
                 m!("Click / drag (Select)", "Select items, drag a box, or drag items to move them"),
                 m!("Ctrl+click / Shift+click", "Toggle an item / select from the last clicked item in this lane"),
                 m!("Double-click / drag an item (Select tool)", "Delete the hit and wipe any crossed hits on that lane"),
-                m!("Double-click / drag empty space (Select tool)", "Insert hits along the lane (drag up/down: volume, Alt: lane, Shift: time)"),
+                m!("Double-click empty space (Select tool)", "Insert one hit. Drag to select a box instead"),
                 m!("Right-click a hit / drag (Select)", "Delete the hit and any hits dragged across"),
                 m!("Right-click in the grid", "Pick a tool"),
             ],
@@ -261,7 +261,7 @@ enum Stroke<I> {
     Marquee {
         start: PointerInput,
         additive: bool,
-        last: PointerInput,
+        insert_on_click: bool,
     },
     Pan {
         last: PointerInput,
@@ -428,22 +428,14 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
 
     fn select_down<T: ToolTarget<Item = I>>(&mut self, target: &mut T, e: PointerInput) {
         let hit = target.hit_test(&e);
-        if e.click_count >= 2 && e.mods == Mods::NONE && e.row >= 0 {
-            match hit {
-                Some(item) => {
-                    target.begin("Erase");
-                    target.selection().remove(&item);
-                    target.delete(&[item]);
-                    self.stroke = Some(Stroke::Wipe { row: e.row, last_time: e.time });
-                }
-                None => {
-                    let at = target.snap(e.time);
-                    self.stroke = Some(Stroke::Paint(crate::paint::begin(target, e, at, false)));
-                }
-            }
-            return;
-        }
+        let double = e.click_count >= 2 && e.mods == Mods::NONE && e.row >= 0;
         match hit {
+            Some(item) if double => {
+                target.begin("Erase");
+                target.selection().remove(&item);
+                target.delete(&[item]);
+                self.stroke = Some(Stroke::Wipe { row: e.row, last_time: e.time });
+            }
             Some(item) => {
                 let mut select_only = None;
                 if e.mods.ctrl() {
@@ -484,7 +476,8 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                 if !additive {
                     target.selection().clear();
                 }
-                self.stroke = Some(Stroke::Marquee { start: e, additive, last: e });
+                // The second press may still become a box selection. Only insert on release.
+                self.stroke = Some(Stroke::Marquee { start: e, additive, insert_on_click: double });
             }
         }
     }
@@ -516,8 +509,10 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     *applied_rows = delta_rows;
                 }
             }
-            Stroke::Marquee { start, last, .. } => {
-                *last = e;
+            Stroke::Marquee { start, insert_on_click, .. } => {
+                if *insert_on_click && !Self::same_click(target, *start, e) {
+                    *insert_on_click = false;
+                }
                 target.show_preview(ToolPreview::Marquee { from: start.time, to: e.time, from_row: start.row.min(e.row), to_row: start.row.max(e.row) });
             }
             Stroke::Pan { last } => {
@@ -576,6 +571,10 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
         }
     }
 
+    fn same_click<T: ToolTarget<Item = I>>(target: &T, start: PointerInput, e: PointerInput) -> bool {
+        start.row == e.row && (start.x - e.x).hypot(start.y - e.y) <= 4.0 && target.snap(start.time) == target.snap(e.time)
+    }
+
     pub fn up<T: ToolTarget<Item = I>>(&mut self, target: &mut T, e: PointerInput) {
         self.saved_selection = None;
         let Some(stroke) = self.stroke.take() else {
@@ -589,8 +588,14 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
                     target.selection().replace([item]);
                 }
             }
-            Stroke::Marquee { start, additive, .. } => {
+            Stroke::Marquee { start, additive, insert_on_click } => {
                 target.show_preview(ToolPreview::None);
+                if insert_on_click && Self::same_click(target, start, e) {
+                    target.begin("Draw");
+                    target.insert(target.snap(start.time), start.row);
+                    target.commit();
+                    return;
+                }
                 let (from, to) = ordered(start.time, e.time);
                 let inside = target.in_range(from, to, start.row.min(e.row), start.row.max(e.row));
                 if additive {

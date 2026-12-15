@@ -20,7 +20,7 @@ pub enum Ask {
 }
 
 /// The menu rows (by id) the native app answers itself (a window, a file pick) instead of running a catalogue command.
-pub const WINDOWS: [&str; 36] = [
+pub const WINDOWS: [&str; 37] = [
     "sampleBrowser",
     "separateDrumsAi",
     "attachDrumStem",
@@ -30,6 +30,7 @@ pub const WINDOWS: [&str; 36] = [
     "startScreen",
     "export",
     "quickStart",
+    "extendedTour",
     "audioOutput",
     "keysounds",
     "drumMap",
@@ -60,10 +61,11 @@ pub const WINDOWS: [&str; 36] = [
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
-const WITHOUT_MAP: [&str; 13] = [
+const WITHOUT_MAP: [&str; 14] = [
     "preferences",
     "folders",
     "quickStart",
+    "extendedTour",
     "openFromOsu",
     "openCrashLogs",
     "helpWiki",
@@ -367,6 +369,7 @@ const OVERVIEW_ON: &[&str] = &[
     "viewSettings",
     // Help
     "quickStart",
+    "extendedTour",
     "shortcuts",
     "helpWiki",
     "helpFaq",
@@ -815,6 +818,7 @@ mod tests {
             "workspaceStudio",
             "viewSettings",
             "quickStart",
+            "extendedTour",
             "shortcuts",
             "helpWiki",
             "helpFaq",

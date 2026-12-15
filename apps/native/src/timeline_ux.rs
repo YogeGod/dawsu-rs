@@ -323,12 +323,12 @@ fn paint_song_stem_control(
         let drums_resp = ui.interact(drums_rect, ui.scope_id().with("song-stem-drums-setup"), Sense::click());
         drums_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
 
-        head_painter.rect_filled(pill, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(89));
-        head_painter.rect_filled(song_rect, crate::theme::RADIUS_SMALL, p.selected);
+        crate::chrome::squircle_filled(head_painter, pill, crate::theme::CONTROL, Color32::from_black_alpha(89));
+        crate::chrome::squircle_filled(head_painter, song_rect, crate::theme::CONTROL, p.selected);
         if drums_resp.hovered() {
-            head_painter.rect_filled(drums_rect, crate::theme::RADIUS_SMALL, p.hover);
+            crate::chrome::squircle_filled(head_painter, drums_rect, crate::theme::CONTROL, p.hover);
         }
-        head_painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        crate::chrome::squircle_stroke(head_painter, pill, crate::theme::CONTROL, Stroke::new(1.0, p.border));
         head_painter.text(song_rect.center(), Align2::CENTER_CENTER, "Song", font.clone(), p.text);
         head_painter.text(drums_rect.center(), Align2::CENTER_CENTER, "Drums", font, if drums_resp.hovered() { p.text } else { p.secondary });
         song_resp.on_hover_text("Playing full song — click Drums to separate or attach a drum stem");
@@ -337,7 +337,7 @@ fn paint_song_stem_control(
         let resp = ui.interact(pill, ui.scope_id().with("song-stem-setup"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
         let fill = if resp.hovered() { p.hover } else { Color32::from_black_alpha(89) };
-        head_painter.rect(pill, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        crate::chrome::squircle(head_painter, pill, crate::theme::CONTROL, fill, Stroke::new(1.0, p.border));
         head_painter.text(pill.center(), Align2::CENTER_CENTER, "+ Stem", font, if resp.hovered() { p.text } else { p.secondary });
         resp.on_hover_text("Separate or attach a drum stem")
     };
@@ -554,6 +554,8 @@ pub fn overview_viewport_rect(strip: Rect, start_ms: f64, end_ms: f64, duration_
 
 /// Paints the Objects overview strip with strict clipping inside `band`/`strip` so diamonds,
 /// viewport box, and playhead never bleed into the header/Diffs cell or outside the strip.
+/// The header cell's `"Objects overview"` label and diagnostics controls are painted by
+/// `diagnostics::show` so they share the header width cleanly without overflowing into `strip`.
 #[expect(clippy::too_many_arguments, reason = "renders cached overview bins/dots and clamped viewport frame")]
 pub fn paint_overview_strip(
     painter: &egui::Painter,
@@ -571,14 +573,6 @@ pub fn paint_overview_strip(
 ) {
     painter.rect_filled(overview, 0.0, p.overview);
     painter.hline(overview.x_range(), overview.top(), Stroke::new(1.0, p.border));
-    let label_clip = Rect::from_min_max(overview.min, Pos2::new((overview.left() + 138.0).min(time_left), overview.bottom()));
-    painter.with_clip_rect(label_clip).text(
-        Pos2::new(overview.left() + 3.0, overview.center().y),
-        Align2::LEFT_CENTER,
-        "Objects overview",
-        egui::FontId::proportional(11.0),
-        p.secondary,
-    );
     let strip = Rect::from_min_max(Pos2::new(time_left, overview.top() + 4.0), Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0));
     if duration_ms <= 0.0 || strip.width() <= 0.0 {
         return;

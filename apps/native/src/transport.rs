@@ -17,7 +17,7 @@ pub fn playhead_group_compact(ui: &mut egui::Ui, app: &mut Application, follow: 
     let follow_lit = !follow.mode.is_off();
     let returns = crate::menus::toggle(app, "returnOnStop").unwrap_or(false);
     let p = crate::theme::palette();
-    let show_label = !compact && ui.ctx().content_rect().width() >= 1680.0;
+    let show_label = !compact && ui.ctx().content_rect().width() >= 2040.0;
     crate::chrome::well(ui, 32.0, |ui| {
         if show_label {
             ui.add_space(7.0);
@@ -167,196 +167,235 @@ pub fn show(
     use crate::chrome;
     let p = crate::theme::palette();
     let has_map = app.document().is_some();
-    // No box around the two wells (declutter, owner 2026-12-13): they sit on the bar itself.
-    egui::Frame::new().inner_margin(egui::Margin::symmetric(5, 3)).show(ui, |ui| {
-        ui.set_height(34.0);
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.horizontal_centered(|ui| {
-            ui.add_enabled_ui(has_map, |ui| {
-                egui::Frame::new().fill(chrome::well_fill()).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(1).show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.x = 1.0;
-                    ui.horizontal(|ui| {
-                        let playing = app.is_playing();
-                        let cycle = app.cycle_enabled();
-                        let armed = app.tap_recording_armed();
-                        let left_r = egui::CornerRadius { nw: crate::theme::RADIUS_SMALL, ne: 0, sw: crate::theme::RADIUS_SMALL, se: 0 };
-                        let right_r = egui::CornerRadius { nw: 0, ne: crate::theme::RADIUS_SMALL, sw: 0, se: crate::theme::RADIUS_SMALL };
-                        let seg = |ui: &mut egui::Ui, name: &str, on: bool, ink: egui::Color32, radius: egui::CornerRadius| {
-                            chrome::icon_button_radius(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink, radius)
-                        };
-                        // Tauri's tab: 18 px on #1e1e1e, a 12 px chevron in #98989f, outer-left corners only.
-                        let first_r = if trim >= 3 { left_r } else { egui::CornerRadius::ZERO };
-                        let tab = (trim < 3).then(|| {
-                            chrome::icon_button_radius(
-                                ui,
-                                if state.collapsed { "ChevronRight" } else { "ChevronLeft" },
-                                egui::vec2(18.0, 30.0),
-                                12.0,
-                                egui::Color32::from_rgb(30, 30, 30),
-                                p.selected,
-                                false,
-                                egui::Color32::from_rgb(152, 152, 159),
-                                left_r,
-                            )
-                        });
-                        if tab.is_some_and(|tab| tab.on_hover_text("Go to start and Go to end").clicked()) {
-                            state.collapsed = !state.collapsed;
-                        }
-                        if !state.collapsed && trim < 3 {
-                            if seg(ui, "SkipBack", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to start (Z; twice: the song's start)").clicked()
-                            {
-                                app.command("first");
-                            }
-                            if seg(ui, "SkipForward", false, p.text, egui::CornerRadius::ZERO).on_hover_text("Go to end (V; twice: the song's end)").clicked() {
-                                app.command("last");
-                            }
-                        }
-                        if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }, first_r).on_hover_text("Cycle between L and R").clicked() {
-                            app.set_cycle(!cycle);
-                        }
-                        if seg(ui, "Square", !playing, p.text, egui::CornerRadius::ZERO).on_hover_text("Stop").clicked() {
-                            app.command("stop");
-                        }
-                        if seg(ui, "Play", playing, if playing { p.play } else { p.text }, egui::CornerRadius::ZERO)
-                            .on_hover_text("Play or pause (Space)")
-                            .clicked()
-                        {
-                            app.play_pause_from(playback_start.position(app));
-                        }
-                        if chrome::icon_button_radius(
-                            ui,
-                            "Circle",
-                            egui::vec2(34.0, 30.0),
-                            15.0,
-                            p.chrome,
-                            egui::Color32::from_rgb(0x4a, 0x1c, 0x1a),
-                            armed,
-                            if armed { p.error } else { p.text },
-                            right_r,
-                        )
-                        .on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" })
-                        .clicked()
-                        {
-                            let divisor = app.document().map(|d| d.composer.spacing.divisions());
-                            let (tone, title, body) = match app.toggle_midi_recording(None, None, divisor) {
-                                Ok(status) => record_toast(&status),
-                                Err(error) => ("error", "MIDI Record", error),
-                            };
-                            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
-                        }
-                    });
-                });
-            });
-            // The readout: time, BPM, TIME and the selection, on black.
-            egui::Frame::new().fill(chrome::well_fill()).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(0, 0)).show(ui, |ui| {
-                ui.set_height(34.0);
-                ui.spacing_mut().item_spacing.x = 10.0;
+    const BAR_H: f32 = 40.0;
+    const ROW_H: f32 = 34.0;
+    let avail = ui.available_rect_before_wrap();
+    let outer_bounds = if ui.layout().cross_align == egui::Align::Center && avail.height() > BAR_H && avail.height() < 120.0 {
+        let top = avail.center().y - BAR_H * 0.5;
+        egui::Rect::from_min_max(egui::pos2(avail.left(), top), egui::pos2(avail.right(), top + BAR_H))
+    } else {
+        avail
+    };
+    ui.scope_builder(egui::UiBuilder::new().max_rect(outer_bounds), |ui| {
+        // Connected outer capsule uniting the transport buttons well and the readout well
+        // (`inner_margin(4, 2)` + `1 px` stroke = `5×3` total margin around the `34 px` row = `40 px`).
+        egui::Frame::new()
+            .fill(p.panel)
+            .stroke(egui::Stroke::new(1.0, p.border))
+            .corner_radius(crate::theme::RADIUS_PANEL)
+            .inner_margin(egui::Margin::symmetric(4, 2))
+            .show(ui, |ui| {
+                ui.set_height(ROW_H);
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.horizontal_centered(|ui| {
-                    let position = app.visual_position_ms();
-                    match &mut state.typing {
-                        None => {
-                            let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family()))
-                                .frame(false)
-                                .min_size(egui::vec2(113.0, 34.0));
-                            if ui.add_enabled(has_map, label).on_hover_text("Click or press Ctrl+G to jump to a time (e.g. 01:54:385)").clicked() {
-                                state.open_jump(position);
-                            }
-                        }
-                        Some(text) => {
-                            let edit_id = ui.make_persistent_id("transport-clock-edit");
-                            let focus_now = std::mem::take(&mut state.focus_needed);
-                            if state.select_all_on_open && !focus_now && ui.memory(|m| m.has_focus(edit_id)) {
-                                state.select_all_on_open = false;
-                                let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
-                                let len = text.chars().count();
-                                edit_state
-                                    .cursor
-                                    .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
-                                edit_state.store(ui.ctx(), edit_id);
-                            }
-                            let mut field =
-                                egui::TextEdit::singleline(text).id(edit_id).desired_width(105.0).font(egui::FontId::proportional(18.0)).return_key(None);
-                            if state.invalid {
-                                field = field.text_color(p.error);
-                            }
-                            let edit = ui.add(field);
-                            edit.widget_info(|| {
-                                let mut info = egui::WidgetInfo::text_edit(true, text.as_str(), text.as_str(), "01:54:385");
-                                info.label = Some("Jump to time".into());
-                                info
-                            });
-                            if focus_now {
-                                edit.request_focus();
-                                if state.select_all_on_open {
-                                    state.select_all_on_open = false;
-                                    let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
-                                    let len = text.chars().count();
-                                    edit_state
-                                        .cursor
-                                        .set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(len))));
-                                    edit_state.store(ui.ctx(), edit_id);
-                                }
-                                ui.ctx().request_repaint();
-                            }
-                            if edit.changed() {
-                                state.invalid = false;
-                            }
-                            if state.invalid {
-                                // An outline and a tip, not a label beside it: the readout keeps its width.
-                                ui.painter().rect_stroke(
-                                    edit.rect.expand(1.0),
-                                    crate::theme::RADIUS_SMALL,
-                                    egui::Stroke::new(1.5, p.error),
-                                    egui::StrokeKind::Outside,
-                                );
-                                edit.show_tooltip_text(INVALID_TIME_HINT);
-                            }
-                            let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
-                            if enter {
-                                match parse_time(text) {
-                                    Some(ms) => {
-                                        app.seek(ms);
-                                        state.jumped_ms = Some(ms);
-                                        state.typing = None;
+                    ui.add_enabled_ui(has_map, |ui| {
+                        egui::Frame::new()
+                            .fill(chrome::well_fill())
+                            .corner_radius(crate::theme::RADIUS_SMALL)
+                            .inner_margin(egui::Margin::symmetric(1, 2))
+                            .show(ui, |ui| {
+                                ui.set_height(30.0);
+                                ui.spacing_mut().item_spacing.x = 1.0;
+                                ui.horizontal_centered(|ui| {
+                                    let playing = app.is_playing();
+                                    let cycle = app.cycle_enabled();
+                                    let armed = app.tap_recording_armed();
+                                    let left_r = egui::CornerRadius { nw: crate::theme::RADIUS_SMALL, ne: 0, sw: crate::theme::RADIUS_SMALL, se: 0 };
+                                    let right_r = egui::CornerRadius { nw: 0, ne: crate::theme::RADIUS_SMALL, sw: 0, se: crate::theme::RADIUS_SMALL };
+                                    let seg = |ui: &mut egui::Ui, name: &str, on: bool, ink: egui::Color32, radius: egui::CornerRadius| {
+                                        chrome::icon_button_radius(ui, name, egui::vec2(34.0, 30.0), 15.0, p.chrome, p.selected, on, ink, radius)
+                                    };
+                                    // Tauri's tab: 18 px on #1e1e1e, a 12 px chevron in #98989f, outer-left corners only.
+                                    let first_r = if trim >= 3 { left_r } else { egui::CornerRadius::ZERO };
+                                    let tab = (trim < 3).then(|| {
+                                        chrome::icon_button_radius(
+                                            ui,
+                                            if state.collapsed { "ChevronRight" } else { "ChevronLeft" },
+                                            egui::vec2(18.0, 30.0),
+                                            12.0,
+                                            egui::Color32::from_rgb(30, 30, 30),
+                                            p.selected,
+                                            false,
+                                            egui::Color32::from_rgb(152, 152, 159),
+                                            left_r,
+                                        )
+                                    });
+                                    if tab.is_some_and(|tab| tab.on_hover_text("Go to start and Go to end").clicked()) {
+                                        state.collapsed = !state.collapsed;
                                     }
-                                    None => state.invalid = true,
+                                    if !state.collapsed && trim < 3 {
+                                        if seg(ui, "SkipBack", false, p.text, egui::CornerRadius::ZERO)
+                                            .on_hover_text("Go to start (Z; twice: the song's start)")
+                                            .clicked()
+                                        {
+                                            app.command("first");
+                                        }
+                                        if seg(ui, "SkipForward", false, p.text, egui::CornerRadius::ZERO)
+                                            .on_hover_text("Go to end (V; twice: the song's end)")
+                                            .clicked()
+                                        {
+                                            app.command("last");
+                                        }
+                                    }
+                                    if seg(ui, "Repeat2", cycle, if cycle { p.accent } else { p.text }, first_r)
+                                        .on_hover_text("Cycle between L and R")
+                                        .clicked()
+                                    {
+                                        app.set_cycle(!cycle);
+                                    }
+                                    if seg(ui, "Square", !playing, p.text, egui::CornerRadius::ZERO).on_hover_text("Stop").clicked() {
+                                        app.command("stop");
+                                    }
+                                    if seg(ui, "Play", playing, if playing { p.play } else { p.text }, egui::CornerRadius::ZERO)
+                                        .on_hover_text("Play or pause (Space)")
+                                        .clicked()
+                                    {
+                                        app.play_pause_from(playback_start.position(app));
+                                    }
+                                    if chrome::icon_button_radius(
+                                        ui,
+                                        "Circle",
+                                        egui::vec2(34.0, 30.0),
+                                        15.0,
+                                        p.chrome,
+                                        egui::Color32::from_rgb(0x4a, 0x1c, 0x1a),
+                                        armed,
+                                        if armed { p.error } else { p.text },
+                                        right_r,
+                                    )
+                                    .on_hover_text(if armed { "Stop MIDI recording and add the notes" } else { "Arm MIDI recording" })
+                                    .clicked()
+                                    {
+                                        let divisor = app.document().map(|d| d.composer.spacing.divisions());
+                                        let (tone, title, body) = match app.toggle_midi_recording(None, None, divisor) {
+                                            Ok(status) => record_toast(&status),
+                                            Err(error) => ("error", "MIDI Record", error),
+                                        };
+                                        crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
+                                    }
+                                });
+                            });
+                    });
+                    // The readout: time, BPM, TIME and the selection, on black.
+                    egui::Frame::new().fill(chrome::well_fill()).corner_radius(crate::theme::RADIUS_SMALL).inner_margin(egui::Margin::symmetric(0, 0)).show(
+                        ui,
+                        |ui| {
+                            ui.set_height(34.0);
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.horizontal_centered(|ui| {
+                                let position = app.visual_position_ms();
+                                match &mut state.typing {
+                                    None => {
+                                        let label = egui::Button::new(RichText::new(clock(position)).size(18.0).family(crate::theme::semi_family()))
+                                            .frame(false)
+                                            .min_size(egui::vec2(113.0, 34.0));
+                                        if ui.add_enabled(has_map, label).on_hover_text("Click or press Ctrl+G to jump to a time (e.g. 01:54:385)").clicked() {
+                                            state.open_jump(position);
+                                        }
+                                    }
+                                    Some(text) => {
+                                        let edit_id = ui.make_persistent_id("transport-clock-edit");
+                                        let focus_now = std::mem::take(&mut state.focus_needed);
+                                        if state.select_all_on_open && !focus_now && ui.memory(|m| m.has_focus(edit_id)) {
+                                            state.select_all_on_open = false;
+                                            let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                                            let len = text.chars().count();
+                                            edit_state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                                                egui::text::CCursor::new(0),
+                                                egui::text::CCursor::new(len),
+                                            )));
+                                            edit_state.store(ui.ctx(), edit_id);
+                                        }
+                                        let mut field = egui::TextEdit::singleline(text)
+                                            .id(edit_id)
+                                            .desired_width(105.0)
+                                            .font(egui::FontId::proportional(18.0))
+                                            .return_key(None);
+                                        if state.invalid {
+                                            field = field.text_color(p.error);
+                                        }
+                                        let edit = ui.add(field);
+                                        edit.widget_info(|| {
+                                            let mut info = egui::WidgetInfo::text_edit(true, text.as_str(), text.as_str(), "01:54:385");
+                                            info.label = Some("Jump to time".into());
+                                            info
+                                        });
+                                        if focus_now {
+                                            edit.request_focus();
+                                            if state.select_all_on_open {
+                                                state.select_all_on_open = false;
+                                                let mut edit_state = egui::TextEdit::load_state(ui.ctx(), edit_id).unwrap_or_default();
+                                                let len = text.chars().count();
+                                                edit_state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+                                                    egui::text::CCursor::new(0),
+                                                    egui::text::CCursor::new(len),
+                                                )));
+                                                edit_state.store(ui.ctx(), edit_id);
+                                            }
+                                            ui.ctx().request_repaint();
+                                        }
+                                        if edit.changed() {
+                                            state.invalid = false;
+                                        }
+                                        if state.invalid {
+                                            // An outline and a tip, not a label beside it: the readout keeps its width.
+                                            ui.painter().rect_stroke(
+                                                edit.rect.expand(1.0),
+                                                crate::theme::RADIUS_SMALL,
+                                                egui::Stroke::new(1.5, p.error),
+                                                egui::StrokeKind::Outside,
+                                            );
+                                            edit.show_tooltip_text(INVALID_TIME_HINT);
+                                        }
+                                        let (enter, escape) = ui.input(|i| (i.key_pressed(egui::Key::Enter), i.key_pressed(egui::Key::Escape)));
+                                        if enter {
+                                            match parse_time(text) {
+                                                Some(ms) => {
+                                                    app.seek(ms);
+                                                    state.jumped_ms = Some(ms);
+                                                    state.typing = None;
+                                                }
+                                                None => state.invalid = true,
+                                            }
+                                        } else if escape || edit.lost_focus() {
+                                            state.typing = None;
+                                        }
+                                        if state.typing.is_none() {
+                                            state.invalid = false;
+                                        }
+                                    }
                                 }
-                            } else if escape || edit.lost_focus() {
-                                state.typing = None;
-                            }
-                            if state.typing.is_none() {
-                                state.invalid = false;
-                            }
-                        }
-                    }
-                    let text = musical_position_text(app, position).unwrap_or_default();
-                    let mut fields = text.split(" · ").skip(1);
-                    let (tempo, meter) = (fields.next().unwrap_or("–").trim_end_matches(" BPM").to_string(), fields.next().unwrap_or("–").to_string());
-                    let cell = |ui: &mut egui::Ui, value: &str, caption: &str, size: f32, ink: egui::Color32| {
-                        chrome_divider(ui);
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            ui.add_space(2.0);
-                            ui.add(egui::Label::new(RichText::new(value).size(size).color(ink)).extend());
-                            ui.add(egui::Label::new(RichText::new(caption).size(11.0).color(p.muted)).extend());
-                        });
-                    };
-                    if trim < 1 {
-                        cell(ui, &tempo, "BPM", 12.0, p.text);
-                        cell(ui, &meter, "TIME", 12.0, p.text);
-                    }
-                    match selection {
-                        _ if trim >= 2 => {}
-                        Some(stamp) => {
-                            chrome_divider(ui);
-                            selection_cell(ui, stamp);
-                        }
-                        None => cell(ui, "No selection", "SELECTION", 13.0, p.disabled),
-                    }
-                    ui.add_space(0.0);
+                                let text = musical_position_text(app, position).unwrap_or_default();
+                                let mut fields = text.split(" · ").skip(1);
+                                let (tempo, meter) =
+                                    (fields.next().unwrap_or("–").trim_end_matches(" BPM").to_string(), fields.next().unwrap_or("–").to_string());
+                                let cell = |ui: &mut egui::Ui, value: &str, caption: &str, size: f32, ink: egui::Color32| {
+                                    chrome_divider(ui);
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 0.0;
+                                        ui.add_space(2.0);
+                                        ui.add(egui::Label::new(RichText::new(value).size(size).color(ink)).extend());
+                                        ui.add(egui::Label::new(RichText::new(caption).size(11.0).color(p.muted)).extend());
+                                    });
+                                };
+                                if trim < 1 {
+                                    cell(ui, &tempo, "BPM", 12.0, p.text);
+                                    cell(ui, &meter, "TIME", 12.0, p.text);
+                                }
+                                match selection {
+                                    _ if trim >= 2 => {}
+                                    Some(stamp) => {
+                                        chrome_divider(ui);
+                                        selection_cell(ui, stamp);
+                                    }
+                                    None => cell(ui, "No selection", "SELECTION", 13.0, p.disabled),
+                                }
+                                ui.add_space(0.0);
+                            });
+                        },
+                    );
                 });
             });
-        });
     });
 }
 

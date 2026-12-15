@@ -161,6 +161,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let mut ask = None;
     let has_map = scene.is_some() && app.document().is_some();
     let busy = app.is_busy();
+    // Paint the Logic Pro for iPad deep status-bar surface + crisp 1 px top divider across the full panel width.
+    let bar = ui.max_rect();
+    let full = egui::Rect::from_min_max(egui::pos2(bar.left() - 12.0, bar.top()), egui::pos2(bar.right() + 12.0, bar.bottom()));
+    crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::OverviewAndStatus, full);
+    ui.painter().rect_filled(full, 0.0, p.status_bar_bg());
+    ui.painter()
+        .line_segment([egui::pos2(full.left(), full.top() + 0.5), egui::pos2(full.right(), full.top() + 0.5)], egui::Stroke::new(1.0, p.status_bar_border()));
     ui.horizontal_centered(|ui| {
         // The right part first: the left part then has only the room left, and is cut where it
         // meets it, so a long status or problem line no longer draws over the file name.
@@ -224,25 +231,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             .min_size(egui::vec2(0.0, 22.0))
                     };
                     ui.spacing_mut().item_spacing.x = 2.0;
-                    // One speed menu instead of six buttons (declutter, owner 2026-12-13).
                     let speed_tip = if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" };
-                    ui.add_enabled_ui(!busy, |ui| {
-                        let label = egui::RichText::new(format!("Speed {}%", (speed * 100.0).round())).size(11.0).color(p.secondary);
-                        // Room for the dropdown arrow, painted below (the font has no ▾); not part of the name.
-                        let arrow = egui::Atom::custom(egui::IdSalt::new("speed-arrow"), egui::vec2(8.0, 8.0));
-                        let button = egui::Button::new(label).right_text(arrow);
-                        let (menu, _) = egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
-                            for s in PLAYBACK_SPEEDS {
-                                if ui.add(egui::Button::selectable(speed == s, format!("{}%", (s * 100.0).round()))).clicked() {
-                                    app.set_speed(s);
-                                    ui.close();
-                                }
-                            }
-                        });
-                        let at = egui::pos2(menu.rect.right() - ui.spacing().button_padding.x - 4.0, menu.rect.center().y);
-                        crate::chrome::chevron(ui.painter(), at, true, p.secondary);
-                        menu.on_hover_text(speed_tip);
-                    });
+                    for s in PLAYBACK_SPEEDS {
+                        let active = (speed - s).abs() < 1e-6;
+                        let label = format!("{}%", (s * 100.0).round());
+                        if ui.add_enabled(!busy, small(label, active)).on_hover_text(speed_tip).clicked() {
+                            app.set_speed(s);
+                        }
+                    }
                     let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
                     ui.add_space(2.0);
                     if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
@@ -260,7 +256,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
                 let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
                 if selected > 0 {
-                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.chrome)));
+                    ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.status_bar_bg())));
                 }
                 if app.external_osu_changed() {
                     ui.label(RichText::new(".osu changed on disk").color(p.warning));

@@ -1,5 +1,5 @@
 //! Headless `egui_kittest` user journey for Stage 1:
-//! - Left-click a Song Object in `Song · objects` to select it (without scrubbing).
+//! - Left-click a Song Object to select it and seek to the clicked point without scrubbing.
 //! - `→` / `Shift+→` step & extend multi-object selection.
 //! - `W` (Whistle), `E` (Finish), `R` (Clap) toggle additions across all selected objects in one Undo step.
 //! - `Esc` clears Song Object selection so `→` returns to normal timeline behavior.
@@ -33,7 +33,8 @@ fn song_object_click_arrow_step_and_wer_toggle_end_to_end() {
         "[HitObjects]\r\n",
         "100,100,1000,1,0,0:0:0:0:\r\n",
         "200,100,1500,1,0,0:0:0:0:\r\n",
-        "300,100,2000,1,0,0:0:0:0:\r\n",
+        "100,100,2037,2,0,L|240:100,1,140\r\n",
+        "300,100,3200,1,0,0:0:0:0:\r\n",
     );
     fs::write(&map, raw).unwrap();
     let mut h = build_harness_with_size(&scratch, DEFAULT_WITH_OVERVIEW);
@@ -41,32 +42,34 @@ fn song_object_click_arrow_step_and_wer_toggle_end_to_end() {
     h.state_mut().app.reset_fresh_open_for_tests();
     h.run_steps(2);
 
-    // Click object 0 (1000 ms) in `Song · objects` row.
-    let click_pos = {
+    // Click slightly off centre. The slider head and tail share one object but have different times.
+    for (ms, object) in [(2037.0, 2), (2537.0, 2), (1000.0, 0)] {
         let s = h.state();
         let timeline = s.view.drop_geom.timeline;
         let time_left = s.view.drop_geom.time_left;
-        let song_top = timeline.top() + crate::timeline::RULER_H + crate::slider_lanes::height(&s.app, false);
-        let x = time_left + s.view.x_of(1000.0);
-        egui::pos2(x, song_top + s.view.song_height * 0.5)
-    };
-    h.input_mut().events.push(Event::PointerMoved(click_pos));
-    h.input_mut().events.push(Event::PointerButton { pos: click_pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
-    h.input_mut().events.push(Event::PointerButton { pos: click_pos, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
-    h.run_steps(2);
-    assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([0]));
+        let song_top = timeline.top() + crate::timeline::RULER_H;
+        let pos = egui::pos2(time_left + s.view.x_of(ms) + 2.0, song_top + s.view.song_height * 0.5);
+        h.input_mut().events.push(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        }
+        h.run_steps(2);
+        assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([object]));
+        assert_eq!(h.state().app.position_ms(), ms);
+        assert!(!h.state().view.ruler_scrubbing);
+    }
 
     // Shift+Right extends selection to {0, 1}.
     h.key_press_modifiers(Modifiers::SHIFT, egui::Key::ArrowRight);
     h.run_steps(2);
     assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([0, 1]));
 
-    // Press W -> Whistle placed on both 1000 ms and 1500 ms (and NOT 2000 ms).
+    // Press W -> Whistle placed only on the two selected circles.
     h.key_press(egui::Key::W);
     h.run_steps(2);
     assert!(has_addition(&h.state().app, 1000.0, Hitsound::Whistle));
     assert!(has_addition(&h.state().app, 1500.0, Hitsound::Whistle));
-    assert!(!has_addition(&h.state().app, 2000.0, Hitsound::Whistle));
+    assert!(!has_addition(&h.state().app, 2037.0, Hitsound::Whistle));
 
     // Press E (Finish) and R (Clap).
     h.key_press(egui::Key::E);
@@ -79,4 +82,94 @@ fn song_object_click_arrow_step_and_wer_toggle_end_to_end() {
     h.key_press(egui::Key::Escape);
     h.run_steps(2);
     assert!(!h.state().app.has_song_object_selection());
+    assert!(h.state().view.selected_song_points.is_empty());
+}
+
+#[test]
+fn clicking_slider_head_or_tail_highlights_only_that_circle_in_yellow() {
+    let scratch = Scratch::new("kittest-song-object-slider-endpoint");
+    let map = scratch.path("SliderEndpoint.osu");
+    let raw = concat!(
+        "osu file format v14\r\n",
+        "[General]\r\nMode:0\r\n",
+        "[Metadata]\r\nTitle:Endpoint\r\nArtist:Test\r\nVersion:Hard\r\n",
+        "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+        "[TimingPoints]\r\n0,500,4,2,0,80,1,0\r\n",
+        "[HitObjects]\r\n",
+        "100,100,1000,1,0,0:0:0:0:\r\n",
+        "100,100,2037,2,0,L|240:100,1,140\r\n",
+    );
+    fs::write(&map, raw).unwrap();
+    let mut h = build_harness_with_size(&scratch, DEFAULT_WITH_OVERVIEW);
+    open_copied_map(&mut h, map);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+
+    let click_song_ms = |h: &mut egui_kittest::Harness<'static, crate::Native>, ms: f64| {
+        let pos = {
+            let s = h.state();
+            let timeline = s.view.drop_geom.timeline;
+            let time_left = s.view.drop_geom.time_left;
+            let song_top = timeline.top() + crate::timeline::RULER_H;
+            egui::pos2(time_left + s.view.x_of(ms), song_top + s.view.song_height * 0.5)
+        };
+        h.input_mut().events.push(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        }
+        h.run_steps(2);
+    };
+
+    let yellow_shapes = |h: &egui_kittest::Harness<'static, crate::Native>| -> (Vec<f32>, usize) {
+        let sel = crate::song_objects_ui::SELECTED_OUTLINE;
+        let s = h.state();
+        let song_top = s.view.drop_geom.timeline.top() + crate::timeline::RULER_H;
+        let song_bottom = song_top + s.view.song_height;
+        let in_song_row = |y: f32| y >= song_top && y <= song_bottom;
+        let mut circle_xs = Vec::new();
+        let mut rect_strokes = 0;
+        for clipped in &h.output().shapes {
+            match &clipped.shape {
+                egui::Shape::Circle(c) if c.stroke.color == sel && in_song_row(c.center.y) => circle_xs.push(c.center.x),
+                egui::Shape::Rect(r) if r.stroke.color == sel && in_song_row(r.rect.center().y) => rect_strokes += 1,
+                _ => {}
+            }
+        }
+        (circle_xs, rect_strokes)
+    };
+
+    let (head_x, tail_x) = {
+        let s = h.state();
+        let time_left = s.view.drop_geom.time_left;
+        (time_left + s.view.x_of(2037.0), time_left + s.view.x_of(2537.0))
+    };
+
+    // 1. Click slider head -> seeks to 2037, only head circle has yellow outline, no stadium outline.
+    click_song_ms(&mut h, 2037.0);
+    assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([1]));
+    assert_eq!(h.state().app.position_ms(), 2037.0);
+    assert_eq!(h.state().view.selected_song_points, BTreeSet::from([(1, 2037)]));
+    let (xs, rects) = yellow_shapes(&h);
+    assert_eq!(rects, 0, "clicking slider head must not paint full-slider stadium outline");
+    assert!(!xs.is_empty() && xs.iter().all(|&x| (x - head_x).abs() < 1.0), "only head circle must be yellow: {xs:?} vs {head_x}");
+    assert!(xs.iter().all(|&x| (x - tail_x).abs() > 10.0), "tail circle must not be yellow");
+
+    // 2. Click slider tail -> seeks to 2537, only tail circle has yellow outline, no stadium outline.
+    click_song_ms(&mut h, 2537.0);
+    assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([1]));
+    assert_eq!(h.state().app.position_ms(), 2537.0);
+    assert_eq!(h.state().view.selected_song_points, BTreeSet::from([(1, 2537)]));
+    let (xs, rects) = yellow_shapes(&h);
+    assert_eq!(rects, 0, "clicking slider tail must not paint full-slider stadium outline");
+    assert!(!xs.is_empty() && xs.iter().all(|&x| (x - tail_x).abs() < 1.0), "only tail circle must be yellow: {xs:?} vs {tail_x}");
+    assert!(xs.iter().all(|&x| (x - head_x).abs() > 10.0), "head circle must not be yellow");
+
+    // 3. Click slider body midpoint -> seeks to head (2037), clears point selection, draws yellow stadium outline.
+    click_song_ms(&mut h, 2287.0);
+    assert_eq!(h.state().app.selected_song_objects(), &BTreeSet::from([1]));
+    assert_eq!(h.state().app.position_ms(), 2037.0);
+    assert!(h.state().view.selected_song_points.is_empty());
+    let (xs, rects) = yellow_shapes(&h);
+    assert_eq!(rects, 1, "clicking slider body draws the yellow stadium outline");
+    assert!(xs.is_empty(), "body selection leaves individual endpoint borders unreplaced");
 }

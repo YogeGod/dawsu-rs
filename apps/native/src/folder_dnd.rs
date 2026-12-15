@@ -240,7 +240,10 @@ pub fn paint_folder_header(
         painter.image(t.id(), Rect::from_center_size(fold.center(), vec2(15.0, 15.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::BLACK);
     }
     let alt = ui.input(|i| i.modifiers.alt);
-    if fold_resp.on_hover_text(format!("{} {} (Alt-click to color, drag to reorder)", if folded { "Show" } else { "Hide" }, folder_name(group))).clicked() {
+    if fold_resp
+        .on_hover_text(format!("{} {} (Alt-click or Ctrl+Alt+wheel to color, drag to reorder)", if folded { "Show" } else { "Hide" }, folder_name(group)))
+        .clicked()
+    {
         if alt {
             actions.push(Action::FolderColor { group: group.to_owned(), at: fold.right_top() });
         } else {
@@ -283,6 +286,72 @@ pub fn paint_folder_header(
         let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(body_rect.center());
         actions.push(Action::FolderMenu { group: group.to_owned(), at: pos });
     }
+}
+
+/// Short Logic Pro-style sample-set label painted on the folder's timeline lane (`Normal`, `Soft`, `Drum`).
+pub fn folder_lane_label(group: &str) -> &str {
+    match group {
+        "normal" => "Normal",
+        "soft" => "Soft",
+        "drum" => "Drum",
+        other => other,
+    }
+}
+
+/// Resolves the timeline background tint for a lane row: the lane's own colour (`8 %`, `16 %` when
+/// active) wins; otherwise an uncoloured lane inside a coloured sample-set folder inherits a softer
+/// folder tint (`5 %`, `10 %` when active).
+pub fn resolved_lane_timeline_tint(row_colour: Option<&str>, group: Option<&str>, lanes_data: &Lanes, active: bool) -> Option<Color32> {
+    if let Some(colour) = row_colour {
+        return Some(crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }));
+    }
+    let folder_hex = group.and_then(|g| lanes_data.folder_colours.get(g).map(String::as_str))?;
+    Some(crate::colour::colour32(folder_hex, if active { 0x1A } else { 0x0D }))
+}
+
+/// Paints the Logic Pro-style folder strip across the timeline editing area (`time_left..right`)
+/// for a sample-set folder row: optional folder color tint with top/left accents (or a subtle
+/// neutral band when uncolored), plus a left-pinned sample-set label pill (`"Normal"`, `"Soft"`,
+/// `"Drum"`) clipped strictly to the folder's timeline lane so it stays visible at any scroll.
+pub fn paint_folder_timeline_lane(painter: &egui::Painter, time_left: f32, right: f32, top: f32, row_h: f32, lanes_data: &Lanes, group: &str) {
+    if right <= time_left + 1.0 || row_h <= 1.0 {
+        return;
+    }
+    let p = crate::theme::palette();
+    let lane_rect = Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(right, top + row_h));
+    let lane_painter = painter.with_clip_rect(lane_rect);
+    let folder_hex = lanes_data.folder_colours.get(group).map(String::as_str);
+
+    let (pill_fill, pill_stroke, text_color) = if let Some(hex) = folder_hex {
+        lane_painter.rect_filled(lane_rect, 0.0, crate::colour::colour32(hex, 0x24));
+        let top_bar = Rect::from_min_max(lane_rect.left_top(), Pos2::new(lane_rect.right(), (lane_rect.top() + 2.0).min(lane_rect.bottom())));
+        lane_painter.rect_filled(top_bar, 0.0, crate::colour::colour32(hex, 0x99));
+        let left_bar = Rect::from_min_max(lane_rect.left_top(), Pos2::new((lane_rect.left() + 3.0).min(lane_rect.right()), lane_rect.bottom()));
+        lane_painter.rect_filled(left_bar, 0.0, crate::colour::colour32(hex, 0xCC));
+        (crate::colour::colour32(hex, 0x38), Stroke::new(1.0, crate::colour::colour32(hex, 0x99)), p.text)
+    } else {
+        lane_painter.rect_filled(lane_rect, 0.0, p.panel.gamma_multiply(0.55));
+        let hairline = Stroke::new(1.0, p.border.gamma_multiply(0.75));
+        lane_painter.hline(lane_rect.x_range(), lane_rect.top() + 0.5, hairline);
+        lane_painter.hline(lane_rect.x_range(), lane_rect.bottom() - 0.5, hairline);
+        (p.control.gamma_multiply(0.85), Stroke::new(1.0, p.border), p.secondary)
+    };
+
+    let mid = top + row_h * 0.5;
+    let label = folder_lane_label(group);
+    let galley = lane_painter.layout_no_wrap(label.to_owned(), crate::theme::semibold(11.0), text_color);
+    let pill_h = (row_h - 8.0).clamp(14.0, 20.0);
+    let pill_rect = Rect::from_min_size(Pos2::new(time_left + 10.0, mid - pill_h * 0.5), vec2(galley.size().x + 14.0, pill_h));
+    lane_painter.rect(pill_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), pill_fill, pill_stroke, egui::StrokeKind::Inside);
+    lane_painter.galley(Pos2::new(pill_rect.center().x - galley.size().x * 0.5, mid - galley.size().y * 0.5), galley, text_color);
+}
+
+/// Cycles a sample-set folder's tint on `Ctrl+Alt+wheel` over its header row (`top..top + row_h`).
+/// Returns `Some(next_colour)` when `header_wheel` landed on this folder header.
+pub fn cycled_folder_color(header_wheel: Option<(f32, i32)>, top: f32, row_h: f32, lanes_data: &Lanes, group: &str) -> Option<Option<String>> {
+    let (_, step) = header_wheel.filter(|(y, _)| (top..top + row_h).contains(y))?;
+    let current = lanes_data.folder_colours.get(group).map(String::as_str);
+    Some(crate::colour::cycle_lane_colour(current, step))
 }
 
 #[expect(clippy::too_many_arguments, reason = "compact M/S button")]
@@ -463,5 +532,90 @@ mod tests {
         assert_eq!(resolve_folder_target(&spans, 2, 344.0, row_h), Some((1, 30.0)));
         // Dragging Drum UP past Normal's bottom-row midpoint (30 - 15 = 15) promotes to the very top.
         assert_eq!(resolve_folder_target(&spans, 2, 14.0, row_h), Some((0, 0.0)));
+    }
+
+    #[test]
+    fn cycled_folder_color_steps_only_when_wheel_hits_the_folder_row() {
+        let mut lanes = crate::timeline::Lanes::default();
+        let swatches = crate::colour::palette();
+        // Outside vertical bounds or no wheel event: ignored.
+        assert_eq!(super::cycled_folder_color(None, 100.0, 30.0, &lanes, "normal"), None);
+        assert_eq!(super::cycled_folder_color(Some((99.5, 1)), 100.0, 30.0, &lanes, "normal"), None);
+        assert_eq!(super::cycled_folder_color(Some((130.0, 1)), 100.0, 30.0, &lanes, "normal"), None);
+
+        // Inside bounds: cycles None -> first swatch -> second swatch, and back up -> None -> last swatch.
+        let first = super::cycled_folder_color(Some((115.0, 1)), 100.0, 30.0, &lanes, "normal").unwrap();
+        assert_eq!(first.as_deref(), Some(swatches[0].as_str()));
+        lanes.folder_colours.insert("normal".into(), first.unwrap());
+
+        let second = super::cycled_folder_color(Some((115.0, 1)), 100.0, 30.0, &lanes, "normal").unwrap();
+        assert_eq!(second.as_deref(), Some(swatches[1].as_str()));
+
+        let cleared = super::cycled_folder_color(Some((115.0, -1)), 100.0, 30.0, &lanes, "normal").unwrap();
+        assert_eq!(cleared, None);
+        lanes.folder_colours.remove("normal");
+
+        let wrapped = super::cycled_folder_color(Some((115.0, -1)), 100.0, 30.0, &lanes, "normal").unwrap();
+        assert_eq!(wrapped.as_deref(), Some(swatches[swatches.len() - 1].as_str()));
+    }
+
+    #[test]
+    fn paint_folder_timeline_lane_draws_tint_fill_and_sample_set_label_inside_timeline() {
+        use super::{paint_folder_timeline_lane, resolved_lane_timeline_tint};
+        use eframe::egui::{self, Pos2, Rect, Shape};
+
+        let time_left = 248.0;
+        let right = 920.0;
+        let top = 120.0;
+        let row_h = 30.0;
+        let expected_lane = Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(right, top + row_h));
+
+        for (group, want_label, hex) in [("soft", "Soft", Some("#388ada")), ("normal", "Normal", Some("#d04932")), ("drum", "Drum", None)] {
+            let mut lanes = crate::timeline::Lanes::default();
+            if let Some(c) = hex {
+                lanes.folder_colours.insert(group.to_owned(), c.to_owned());
+            }
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 400.0))), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                paint_folder_timeline_lane(ui.painter(), time_left, right, top, row_h, &lanes, group);
+            });
+            out.textures_delta.clear();
+
+            let mut found_fill = false;
+            let mut found_label = false;
+            let expected_fill = hex.map_or_else(|| crate::theme::palette().panel.gamma_multiply(0.55), |c| crate::colour::colour32(c, 0x24));
+            for cs in &out.shapes {
+                assert!(
+                    cs.clip_rect.left() >= time_left - 0.01 && cs.clip_rect.right() <= right + 0.01,
+                    "{group}: shape clip {:?} escaped timeline {time_left}..{right}",
+                    cs.clip_rect
+                );
+                match &cs.shape {
+                    Shape::Rect(r) if r.rect == expected_lane && r.fill == expected_fill => {
+                        found_fill = true;
+                    }
+                    Shape::Text(t) if t.galley.text() == want_label => {
+                        let bb = t.visual_bounding_rect();
+                        assert!(
+                            bb.left() >= time_left && bb.right() <= right && bb.top() >= top && bb.bottom() <= top + row_h,
+                            "{group}: label {want_label:?} bbox {bb:?} outside {expected_lane:?}"
+                        );
+                        found_label = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(found_fill, "{group}: expected folder band fill across {expected_lane:?}");
+            assert!(found_label, "{group}: expected sample-set label {want_label:?} inside timeline");
+        }
+
+        // Child lanes inherit a softer folder tint when uncoloured; own colour always wins.
+        let mut lanes = crate::timeline::Lanes::default();
+        lanes.folder_colours.insert("soft".into(), "#388ada".into());
+        assert_eq!(resolved_lane_timeline_tint(None, Some("soft"), &lanes, false), Some(crate::colour::colour32("#388ada", 0x0D)));
+        assert_eq!(resolved_lane_timeline_tint(None, Some("soft"), &lanes, true), Some(crate::colour::colour32("#388ada", 0x1A)));
+        assert_eq!(resolved_lane_timeline_tint(Some("#d04932"), Some("soft"), &lanes, false), Some(crate::colour::colour32("#d04932", 0x14)));
+        assert_eq!(resolved_lane_timeline_tint(None, Some("normal"), &lanes, false), None);
     }
 }

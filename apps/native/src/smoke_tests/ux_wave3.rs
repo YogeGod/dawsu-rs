@@ -381,97 +381,88 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
 }
 
 #[test]
-fn interactive_quick_start_show_me_exits_overview_and_keysounds_and_seeks_with_practice_fallback() {
+fn guided_tour_is_unskippable_on_first_run_closable_from_help_and_spotlights_all_24_steps() {
     let scratch = Scratch::new("kittest-w3-quick-start");
     let hard_path =
         dawsu_application::practice::materialize_practice_mapset_in(&scratch.path("practice"), None, dawsu_application::practice::PRACTICE_SESSION_MAX_AGE)
             .expect("materialize practice mapset");
 
-    let mut harness = build_harness(&scratch);
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(1440.0, 810.0));
     open_copied_map_to_overview(&mut harness, hard_path);
     assert!(!harness.state().overview.is_editor(), "starts on Overview");
 
-    // Open Quick Start tour via Help menu.
-    click_menu_item(&mut harness, "Help", "Quick start tour");
-    harness.run_steps(2);
+    // 1. Mandatory first-run tour cannot be skipped or dismissed with Esc, stages panels per step,
+    //    spotlights every target across all 24 steps, and restores layout on Finish tour.
+    harness.state_mut().quick.open_mandatory();
+    harness.run_steps(4);
     assert_eq!(harness.state().quick.step, 1);
+    assert!(harness.state().quick.mandatory);
+    assert!(harness.state().overview.is_editor(), "Tour must enter the Editor from Overview");
+    assert!(harness.query_by_label("Skip tour").is_none(), "Mandatory tour must not show Skip tour");
+    assert!(harness.query_by_label("Close tour").is_none(), "Mandatory tour must not show Close tour");
 
-    // Step 1: Show me exits Overview and opens Side Panel on Media tab.
-    harness.get_by_label("Show me").click();
-    harness.run_steps(3);
-    assert!(harness.state().overview.is_editor(), "Step 1 Show me must exit Overview");
-    assert!(harness.state().app.preferences().show_browser, "Step 1 Show me opens Side Panel");
-    assert_eq!(harness.state().app.preferences().right_zone_tab, "media");
-
-    // Step 2: Enter Keysounds mode first, advance to Step 2, click Show me -> exits Keysounds,
-    // selects Draw tool, seeks to first object (1000 ms), pans into view, and surrenders focus.
-    harness.state_mut().keys_mode = true;
+    harness.key_press(egui::Key::Escape);
     harness.run_steps(2);
-    harness.get_by_label("Next").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().quick.step, 2);
-    harness.state_mut().app.seek(5500.0);
-    harness.state_mut().view.start_ms = 4000.0;
-    harness.run_steps(2);
+    assert_eq!(harness.state().quick.step, 1, "Esc must not dismiss mandatory first-run tour");
 
-    harness.get_by_label("Show me").click();
-    harness.run_steps(3);
-    assert!(!harness.state().keys_mode, "Step 2 Show me must exit Keysounds");
-    assert_eq!(harness.state().app.tool(), dawsu_editor::tools::ToolKind::Draw);
-    assert!((harness.state().app.position_ms() - 1000.0).abs() < 1.0, "Step 2 seeks to 1000 ms, got {}", harness.state().app.position_ms());
-    assert!(harness.state().view.start_ms <= 1000.0, "Step 2 pans 1000 ms into view (start_ms={})", harness.state().view.start_ms);
-    // Focus must be surrendered (no widget holds keyboard focus after Show me click).
-    assert!(!harness.ctx.egui_wants_keyboard_input(), "Show me must surrender focus so Space plays");
+    let guided = crate::tour_catalog::guided_steps(Some("3"));
+    assert_eq!(guided.len(), crate::quick_start::GUIDED_STEP_COUNT);
+    for (idx, step_def) in guided.iter().enumerate() {
+        let n = idx + 1;
+        assert_eq!(harness.state().quick.step, n);
+        assert!(
+            crate::tour_targets::get(&harness.ctx, step_def.target).is_some(),
+            "Guided step {n} ({}) must resolve a live spotlight target rect",
+            step_def.title
+        );
+        match step_def.stage.mode {
+            crate::tour_catalog::TourMode::Drums => {
+                assert!(harness.state().drum_view.as_ref().is_some_and(|v| v.enabled), "Step {n} must enable Drums view");
+            }
+            crate::tour_catalog::TourMode::Keysounds => {
+                assert!(harness.state().keys_mode, "Step {n} must enter Keysounds mode");
+            }
+            _ => {}
+        }
+        let btn_label = if n == guided.len() { "Finish tour" } else { "Next" };
+        if n == guided.len() {
+            assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Extended tour").is_some(), "Final Guided card offers Extended tour");
+        }
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, btn_label).click();
+        harness.run_steps(4);
+    }
+    assert_eq!(harness.state().quick.step, 0, "Finish tour closes the mandatory tour");
+    assert!(scratch.path("data").join("quick-start-done").is_file(), "Finish tour writes quick-start-done marker");
 
-    // Step 3: Show me opens Volume and Mixer.
-    harness.get_by_label("Next").click();
+    // 2. Re-opening from Help › Quick start tour is non-mandatory and allows closing early.
+    click_menu_item(&mut harness, "Help", "Quick start tour");
+    harness.run_steps(3);
+    assert_eq!(harness.state().quick.kind, crate::tour_catalog::TourKind::Guided);
+    assert_eq!(harness.state().quick.step, 1);
+    assert!(!harness.state().quick.mandatory, "Help menu tour must be non-mandatory");
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Close tour").click();
     harness.run_steps(2);
-    assert_eq!(harness.state().quick.step, 3);
-    harness.state_mut().mixer.open = false;
-    harness.get_by_label("Show me").click();
-    harness.run_steps(3);
-    assert!(harness.state().mixer.open && harness.state().app.preferences().show_controller, "Step 3 opens Volume and Mixer");
+    assert_eq!(harness.state().quick.step, 0, "Close tour must dismiss non-mandatory Help tour");
 
-    // Step 4: Practice [Hard].osu has 0 empty moments -> Show me opens Difficulty tab and falls
-    // back cleanly to the first slider tail (3500 ms) instead of doing nothing.
-    harness.get_by_label("Next").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().quick.step, 4);
-    harness.state_mut().app.seek(0.0);
-    harness.get_by_label("Show me").click();
+    // 3. Separate 32-step Extended Deep-Dive Tour from Help is ALWAYS skippable and covers Overview,
+    //    Hitsounds, Mixer, Drums, and Keysounds cleanly.
+    click_menu_item(&mut harness, "Help", "Extended deep-dive tour");
+    harness.run_steps(4);
+    assert_eq!(harness.state().quick.kind, crate::tour_catalog::TourKind::Extended);
+    assert_eq!(harness.state().quick.step, 1);
+    assert!(!harness.state().overview.is_editor(), "Extended step 1 opens Mapset Overview");
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Skip tour").is_some(), "Extended tour must be skippable");
+    for target_step in [2, 21, 26, 29] {
+        harness.state_mut().quick.jump_for_test(crate::tour_catalog::TourKind::Extended, target_step, false);
+        harness.run_steps(4);
+        let step_def = &crate::tour_catalog::extended_steps(Some("3"))[target_step - 1];
+        assert!(crate::tour_targets::get(&harness.ctx, step_def.target).is_some(), "Extended step {target_step} must resolve spotlight target");
+    }
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Skip tour").click();
     harness.run_steps(3);
-    assert!(harness.state().app.preferences().show_browser);
-    assert_eq!(harness.state().app.preferences().right_zone_tab, "difficulty");
-    assert!(
-        (harness.state().app.position_ms() - 3500.0).abs() < 2.0,
-        "Step 4 on practice [Hard].osu should fall back to first slider tail (~3500 ms), got {}",
-        harness.state().app.position_ms()
-    );
+    assert_eq!(harness.state().quick.step, 0, "Skip tour closes Extended tour cleanly");
 
-    // Step 5: Show me opens Export dialog above Quick Start and accepts clicks cleanly.
-    harness.get_by_label("Next").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().quick.step, 5);
-    assert!(!harness.state().export.open);
-    harness.get_by_label("Show me").click();
-    super::step_until(&mut harness, std::time::Duration::from_secs(5), |n| n.export.open && !n.app.is_busy());
-    harness.run_steps(3);
-    assert!(harness.state().export.open, "Step 5 Show me opens Export dialog");
-    let close_btn = harness
-        .query_all_by_role_and_label(egui::accesskit::Role::Button, "Close")
-        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
-        .expect("Export footer Close button");
-    let close_rect = close_btn.rect();
-    assert_eq!(
-        harness.ctx.layer_id_at(close_rect.center()),
-        Some(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("export-window"))),
-        "Export modal must render on Foreground layer above Quick Start"
-    );
-    close_btn.click();
-    harness.run_steps(3);
-    assert!(!harness.state().export.open, "Export dialog must sit above Quick Start and accept pointer clicks");
-
-    // Also verify Step 4 on a map WITH an empty object seeks straight to that empty object.
+    // 3. Also verify target-timestamp helpers on a map with an empty object.
     let map_with_empty = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Empty Check (Tests) [Hard].osu");
     open_copied_map(&mut harness, map_with_empty);
     harness.state_mut().app.command("selectAll");
@@ -479,8 +470,179 @@ fn interactive_quick_start_show_me_exits_overview_and_keysounds_and_seeks_with_p
     harness.run_steps(2);
     let first_obj_ms = crate::quick_start::first_object_target_ms(&harness.state().song).expect("object");
     let empty_target = crate::quick_start::difficulty_target_ms(&harness.state().app, harness.state().scene.as_ref(), &harness.state().song);
-    assert_eq!(empty_target, Some(first_obj_ms.max(0.0)), "Step 4 seeks directly to the first empty object when one exists");
+    assert_eq!(empty_target, Some(first_obj_ms.max(0.0)), "difficulty_target_ms seeks directly to the first empty object");
     assert!(harness.state().app.error().is_none());
+}
+
+#[test]
+fn render_guided_tour_shots() {
+    let (Ok(repo_root), Ok(map_dir)) = (std::env::var("DAWSU_TOUR_REPO"), std::env::var("DAWSU_TOUR_MAP")) else {
+        return;
+    };
+    let _guard = super::warp_snapshot_guard();
+    let repo = std::path::PathBuf::from(repo_root);
+    let scratch = Scratch::new("guided-tour-shots");
+    let copy = scratch.path("mapset");
+    std::fs::create_dir_all(&copy).expect("scratch mapset");
+    let mut osu = None;
+    for entry in std::fs::read_dir(&map_dir).expect("read mapset").flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let dst = copy.join(entry.file_name());
+        std::fs::copy(entry.path(), &dst).expect("copy mapset file");
+        if dst.extension().is_some_and(|e| e == "osu") && osu.is_none() {
+            osu = Some(dst);
+        }
+    }
+    let osu_path = osu.expect("an .osu in the mapset");
+    let packs_opt = std::env::var("DAWSU_TOUR_PACKS").ok().map(std::path::PathBuf::from).filter(|p| p.is_dir());
+    let at_ms = std::env::var("DAWSU_TOUR_AT_MS").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(120_000.0);
+
+    let readme_dir = repo.join("docs/screenshots/readme");
+    std::fs::create_dir_all(&readme_dir).expect("readme shots dir");
+    {
+        let mut h_start = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
+        h_start.run_steps(6);
+        h_start.render().expect("render start screen").save(readme_dir.join("start-screen.png")).expect("save start-screen.png");
+    }
+
+    let mut harness = build_harness_with_size(&scratch, egui::vec2(1440.0, 810.0));
+    if let Some(p) = packs_opt.clone() {
+        harness.state_mut().app.update_preferences(|pr| pr.hitsound_library = Some(p));
+    }
+    open_copied_map(&mut harness, osu_path.clone());
+    super::step_until(&mut harness, std::time::Duration::from_secs(60), |n| !n.app.active_waveform().is_empty());
+    harness.state_mut().view.start_ms = at_ms;
+    harness.run_steps(6);
+
+    // Guided Tour (24 steps) -> docs/tour/ + docs/wiki/Guided-Tour.md
+    let guided_dir = repo.join("docs/tour");
+    std::fs::create_dir_all(&guided_dir).expect("docs/tour");
+    let guided = crate::tour_catalog::guided_steps(Some("3"));
+    let mut gdoc = String::from("# Guided Tour — Every Button & Mode in dawsu!\n\n");
+    gdoc.push_str("This 24-step walkthrough matches the exact in-app **Guided Tour** shown on your first map (covering Hitsounds, Drums, and Keysounds; re-openable anytime via **Help → Quick start tour**).\n\n");
+    gdoc.push_str("Want the full deep dive across every screen, tab, and workflow? See the **[32-Step Extended Deep-Dive Tour](Extended-Tour.md)**.\n\n");
+    gdoc.push_str(
+        "[← Back to README](../../README.md) · [Extended Tour (32 Steps)](Extended-Tour.md) · [First Project](First-Project.md) · [FAQ](FAQ.md)\n\n---\n\n",
+    );
+    for (idx, step_def) in guided.iter().enumerate() {
+        let n = idx + 1;
+        harness.state_mut().quick.jump_for_test(crate::tour_catalog::TourKind::Guided, n, true);
+        harness.state_mut().view.start_ms = at_ms;
+        harness.run_steps(6);
+        let filename = format!("step-{n:02}-{}.png", step_def.slug);
+        harness.render().expect("render guided step").save(guided_dir.join(&filename)).expect("save guided png");
+        gdoc.push_str(&format!("## {n}. {}\n\n", step_def.title));
+        gdoc.push_str(&format!("![Step {n}: {}](../tour/{filename})\n\n", step_def.title));
+        gdoc.push_str(&format!("{}\n\n", step_def.body));
+    }
+    std::fs::write(repo.join("docs/wiki/Guided-Tour.md"), gdoc).expect("write Guided-Tour.md");
+
+    // Extended Deep-Dive Tour (32 steps) -> docs/tour-extended/ + docs/wiki/Extended-Tour.md
+    let ext_dir = repo.join("docs/tour-extended");
+    std::fs::create_dir_all(&ext_dir).expect("docs/tour-extended");
+    let extended = crate::tour_catalog::extended_steps(Some("3"));
+    let mut edoc = String::from("# Extended Deep-Dive Tour — Every Screen & Feature in dawsu!\n\n");
+    edoc.push_str("This 32-step tutorial mirrors the skippable **Extended deep-dive tour** (**Help → Extended deep-dive tour**), organized into 8 chapters covering Mapset Overview, Hitsounds, Shared Base, Inspector, Sample Editor, Volume & Mixer, Sample Browser, Drums, and Keysounds.\n\n");
+    edoc.push_str(
+        "[← Back to README](../../README.md) · [Guided Tour (24 Steps)](Guided-Tour.md) · [First Project](First-Project.md) · [FAQ](FAQ.md)\n\n---\n\n",
+    );
+    let mut last_chapter = "";
+    for (idx, step_def) in extended.iter().enumerate() {
+        let n = idx + 1;
+        if step_def.chapter != last_chapter {
+            last_chapter = step_def.chapter;
+            edoc.push_str(&format!("## Chapter {}\n\n", step_def.chapter));
+        }
+        harness.state_mut().quick.jump_for_test(crate::tour_catalog::TourKind::Extended, n, false);
+        harness.state_mut().view.start_ms = at_ms;
+        harness.run_steps(6);
+        let filename = format!("step-{n:02}-{}.png", step_def.slug);
+        harness.render().expect("render extended step").save(ext_dir.join(&filename)).expect("save extended png");
+        edoc.push_str(&format!("### {n}. {}\n\n", step_def.title));
+        edoc.push_str(&format!("![Step {n}: {}](../tour-extended/{filename})\n\n", step_def.title));
+        edoc.push_str(&format!("{}\n\n", step_def.body));
+    }
+    std::fs::write(repo.join("docs/wiki/Extended-Tour.md"), edoc).expect("write Extended-Tour.md");
+
+    // High-resolution 1600x900 README.md screenshots on Periphery - Reptile.
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1600.0, 900.0));
+    if let Some(p) = packs_opt {
+        h.state_mut().app.update_preferences(|pr| pr.hitsound_library = Some(p));
+    }
+    open_copied_map(&mut h, osu_path);
+    super::step_until(&mut h, std::time::Duration::from_secs(60), |n| !n.app.active_waveform().is_empty());
+    h.state_mut().view.start_ms = at_ms;
+    h.state_mut().app.set_workspace_preset(WorkspacePreset::Studio);
+
+    {
+        let n = h.state_mut();
+        n.overview.screen = crate::overview_screen::Screen::Editor;
+        n.keys_mode = false;
+        crate::drums::set_view(&mut n.app, &mut n.drums, true);
+        n.app.update_preferences(|p| {
+            p.show_inspector = true;
+            p.show_controller = true;
+            p.show_browser = false;
+        });
+        n.mixer.open = true;
+    }
+    h.run_steps(8);
+    h.render().expect("render drums-mixer").save(readme_dir.join("drums-mixer.png")).expect("save drums-mixer.png");
+
+    h.state_mut().drum_ui.setup = true;
+    h.run_steps(6);
+    h.render().expect("render drum-map-setup").save(readme_dir.join("drum-map-setup.png")).expect("save drum-map-setup.png");
+
+    h.get_by_label("Drum sound defaults…").click_accesskit();
+    h.run_steps(6);
+    h.render().expect("render drum-sound-defaults").save(readme_dir.join("drum-sound-defaults.png")).expect("save drum-sound-defaults.png");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.state_mut().drum_ui.setup = false;
+    h.run_steps(3);
+
+    {
+        let n = h.state_mut();
+        crate::drums::set_view(&mut n.app, &mut n.drums, false);
+        n.mixer.open = false;
+        n.keys_mode = true;
+        n.roll.refresh(&mut n.app);
+        n.app.update_preferences(|p| {
+            p.show_inspector = true;
+            p.show_controller = false;
+            p.show_browser = false;
+        });
+    }
+    h.run_steps(8);
+    h.render().expect("render keysounds-roll").save(readme_dir.join("keysounds-roll.png")).expect("save keysounds-roll.png");
+
+    {
+        let n = h.state_mut();
+        n.keys_mode = false;
+        n.app.update_preferences(|p| {
+            p.show_inspector = true;
+            p.show_controller = true;
+            p.show_browser = false;
+        });
+        n.shared_base.show_window();
+    }
+    h.run_steps(6);
+    h.render().expect("render shared-base").save(readme_dir.join("shared-base.png")).expect("save shared-base.png");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+
+    h.state_mut().export.open = true;
+    super::step_until(&mut h, std::time::Duration::from_secs(5), |n| n.export.open && !n.app.is_busy());
+    h.run_steps(6);
+    h.render().expect("render export-review").save(readme_dir.join("export-review.png")).expect("save export-review.png");
+    h.state_mut().export.open = false;
+    h.run_steps(3);
+
+    h.state_mut().overview.screen = crate::overview_screen::Screen::Overview;
+    h.run_steps(8);
+    h.render().expect("render overview").save(readme_dir.join("overview.png")).expect("save overview.png");
 }
 
 #[test]

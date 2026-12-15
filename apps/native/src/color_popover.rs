@@ -4,7 +4,7 @@
 //! - Track colorizing via `Alt/Opt`-click on lane left color bar, track header, or Left Inspector
 //! - Independent event/note colorizing via the top ribbon `Color` swatch picker
 
-use crate::event_color::{parse_hex_color32, rgb_to_hex};
+use crate::event_color::{NoteColors, parse_hex_color32, rgb_to_hex};
 use dawsu_application::{Application, drum_view::DrumView, view::SceneSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Stroke, vec2};
 use serde_json::json;
@@ -85,6 +85,7 @@ impl ColorTarget {
         match self {
             Self::SampleFolder { .. } => "Colors this sample-set folder header",
             _ if self.is_track() => "Propagates to non-overridden notes",
+            Self::HitsoundEvents { count: 0, .. } => "Select hits to override event color",
             _ => "Overrides track color for selected",
         }
     }
@@ -139,7 +140,7 @@ pub fn toolbar_event_color_well(
         let rgb_arr = app.selected_event_color().flatten();
         let hex = rgb_arr.map(rgb_to_hex);
         let rgb = rgb_arr.map(|[r, g, b]| Color32::from_rgb(r, g, b));
-        let target = (count > 0).then(|| ColorTarget::HitsoundEvents { count, current: hex.clone() });
+        let target = Some(ColorTarget::HitsoundEvents { count, current: hex.clone() });
         (count, hex, rgb, target)
     };
 
@@ -220,6 +221,8 @@ pub fn toolbar_event_color_well(
             format!("Event color override ({hex}, {count} selected). Click to change or reset")
         } else if count > 0 {
             format!("Colorize {count} selected event{} (overrides track color)", if count == 1 { "" } else { "s" })
+        } else if !keys_mode {
+            "Switch Note colors (Volume / Lane), or select hits to override event color".into()
         } else {
             "Select one or more events or notes to assign an independent event color".into()
         };
@@ -327,11 +330,14 @@ pub fn show_popover(
     let p = crate::theme::palette();
     let screen = ctx.content_rect();
     let pop_w = 276.0;
-    let pop_h = 136.0;
+    let pop_h = if keys_mode { 136.0 } else { 190.0 };
     let pos = Pos2::new(
         anchor.x.clamp(screen.left() + 8.0, (screen.right() - pop_w - 8.0).max(screen.left() + 8.0)),
         anchor.y.clamp(screen.top() + 8.0, (screen.bottom() - pop_h - 8.0).max(screen.top() + 8.0)),
     );
+    if !keys_mode {
+        crate::event_color::load_note_colors(app.data_root());
+    }
 
     let hint = match state.hint {
         Some((frame, hint)) if frame == opened_frame => hint,
@@ -361,7 +367,31 @@ pub fn show_popover(
                 });
             });
             ui.add_space(8.0);
-            chosen = inline_swatch_grid(ui, "cubase-popover-swatches", target.current_hex(), Some(hint));
+            let swatches_enabled = !matches!(target, ColorTarget::HitsoundEvents { count: 0, .. });
+            chosen = ui.add_enabled_ui(swatches_enabled, |ui| inline_swatch_grid(ui, "cubase-popover-swatches", target.current_hex(), Some(hint))).inner;
+            if !keys_mode {
+                ui.add_space(8.0);
+                let div = ui.available_rect_before_wrap();
+                ui.painter().hline(div.left()..=div.right(), div.top(), Stroke::new(1.0, p.border));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("Note colors").size(12.0).color(p.secondary))
+                        .on_hover_text("Switch hit diamonds between volume node colors and lane colors");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let mut mode = crate::event_color::note_colors();
+                        if crate::chrome::segmented_tabs(ui, &mut mode, &[(NoteColors::Volume, "Volume", true), (NoteColors::Lane, "Lane", true)])
+                            && let Err(error) = crate::event_color::set_note_colors(app.data_root(), mode)
+                        {
+                            crate::toasts::show(crate::toasts::Input {
+                                tone: "error",
+                                title: "Note colors not saved".into(),
+                                body: format!("{error}\nThe change applies now but is lost when dawsu! restarts."),
+                                ..Default::default()
+                            });
+                        }
+                    });
+                });
+            }
         });
     });
 
@@ -547,5 +577,40 @@ mod tests {
         harness.run_steps(3);
         assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
         assert_eq!(drum_lane(harness.state()).colour.as_deref(), Some(row.standard_color.as_str()), "Reset gives the standard color");
+    }
+
+    #[test]
+    fn color_popover_toggles_note_colors_between_volume_and_lane() {
+        use crate::event_color::{NoteColors, note_colors, read_note_colors};
+        use crate::smoke_tests::{build_harness, copy_fixture_map, open_copied_map, settle_jobs};
+        use egui_kittest::kittest::Queryable;
+
+        let scratch = dawsu_test_support::Scratch::new("kittest-color-popover-note-mode");
+        let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Note Color Toggle (Tests) [Test].osu");
+        let mut harness = build_harness(&scratch);
+        open_copied_map(&mut harness, map_path);
+        settle_jobs(&mut harness, "after opening the map");
+
+        // Select hits and open the toolbar Color pill popover.
+        harness.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+        harness.run_steps(2);
+        harness.get_by_label("Event Color").click();
+        harness.run_steps(2);
+        assert!(harness.state().color_popover.is_open(), "Event Color popover opens");
+        assert!(harness.query_by_label("Note colors").is_some(), "Note colors row renders inside popover");
+        assert_eq!(note_colors(), NoteColors::Volume, "Volume is the default");
+
+        // Switch to Lane inside the popover: updates live, persists, and keeps popover open.
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Lane").click();
+        harness.run_steps(2);
+        assert_eq!(note_colors(), NoteColors::Lane);
+        assert_eq!(read_note_colors(harness.state().app.data_root()), NoteColors::Lane);
+        assert!(harness.state().color_popover.is_open(), "toggling note color mode keeps popover open");
+
+        // Switch back to Volume inside the popover.
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume").click();
+        harness.run_steps(2);
+        assert_eq!(note_colors(), NoteColors::Volume);
+        assert_eq!(read_note_colors(harness.state().app.data_root()), NoteColors::Volume);
     }
 }

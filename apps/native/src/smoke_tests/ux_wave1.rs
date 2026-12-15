@@ -137,7 +137,7 @@ fn top_bar_search_button_opens_palette_and_keeps_transport_centered() {
         harness.run_steps(3);
 
         let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
-        let chip = harness.get_by_label_contains("[Hitsounds]").rect();
+        let chip = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Journey").rect();
         assert!(chip.right() <= transport.left(), "{width}px: map chip overlaps transport");
 
         if width >= 1280.0 {
@@ -362,7 +362,7 @@ fn top_bar_search_button_keeps_transport_centered_with_long_map_name() {
         harness.run_steps(4);
 
         let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
-        let chip = harness.get_by_label(&format!("Very Long Song Title [{long_ver}]")).rect();
+        let chip = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Very Long Song Title").rect();
         assert!(chip.right() <= transport.left() + 0.5, "{width}px: long map chip {chip:?} overlaps transport {transport:?}");
         if let Some(search_btn) = harness.query_by_label("Search commands") {
             let sr = search_btn.rect();

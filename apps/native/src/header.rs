@@ -1,7 +1,7 @@
 //! The header row as Tauri draws it (`#editor-header`, measured in `rust/LOOK.md`): 52 px on the
-//! chrome colour with the ◆ dawsu! mark, the menus in a panel-coloured pill, the map chip (title
-//! and difficulty, a click lists the mapset's difficulties), the transport, then Export…, Save and
-//! the three panel switches on the right, with 1 × 24 px dividers between the groups.
+//! jet-black top bar with the ◆ dawsu! mark, the menus in a panel-coloured pill, the read-only
+//! song title chip, the transport, then Export…, Save and the workspace switch on the right, with
+//! 1 × 24 px dividers between the groups.
 
 use crate::chrome;
 use dawsu_application::{Application, view::SceneSnapshot};
@@ -16,6 +16,13 @@ pub fn brand(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
 
 fn brand_inner(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
     let p = crate::theme::palette();
+    // Paint the Logic Pro for iPad jet-black top bar surface + crisp 1 px bottom separator across
+    // the full panel width before any header widgets draw.
+    let bar = ui.max_rect();
+    let full = egui::Rect::from_min_max(egui::pos2(bar.left() - 16.0, bar.top()), egui::pos2(bar.right() + 16.0, bar.bottom()));
+    ui.painter().rect_filled(full, 0.0, p.top_bar_bg());
+    ui.painter()
+        .line_segment([egui::pos2(full.left(), full.bottom() - 0.5), egui::pos2(full.right(), full.bottom() - 0.5)], egui::Stroke::new(1.0, p.bar_divider()));
     let font = crate::theme::semibold(18.0);
     let galley = ui.painter().layout_no_wrap("dawsu!".into(), font, p.text);
     let icon_side = 20.0;
@@ -23,6 +30,7 @@ fn brand_inner(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
     let gap = 6.0;
     let width = if icon_only { pad_x + icon_side + pad_x } else { pad_x + icon_side + gap + galley.size().x + pad_x };
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), if can_go_home { Sense::click() } else { Sense::hover() });
+    crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::BrandMenus, rect);
     let painter = ui.painter();
     if can_go_home && response.hovered() {
         painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
@@ -51,59 +59,26 @@ fn brand_inner(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
     }
 }
 
-/// The map chip: the song title and the difficulty in a pill, on black; a click lists the mapset's
-/// difficulties and opens the one picked. Clamps width to leave room for the transport and right controls.
-pub fn map_chip(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, max_width: f32) {
+/// The map chip: read-only song title label in the top bar (difficulties live in the Base and
+/// difficulty strip below). Clamps width to leave room for the transport and right controls.
+pub fn map_chip(ui: &mut egui::Ui, _app: &mut Application, scene: Option<&SceneSnapshot>, max_width: f32) {
     let p = crate::theme::palette();
     let Some(scene) = scene else { return };
     let title =
         if scene.map_title.is_empty() { scene.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default() } else { scene.map_title.clone() };
-    let show_version = !scene.version.is_empty() && scene.version != title;
-    // Reserve padding + chevron (plus version pill padding & gap when shown).
-    let chrome_w = if show_version { 68.0 } else { 44.0 };
-    let text_budget = (max_width - chrome_w).max(70.0);
-    let version_budget = if show_version { (text_budget * 0.42).clamp(36.0, 120.0) } else { 0.0 };
-    let title_budget = (text_budget - version_budget).max(34.0);
+    let pad_x = 12.0;
+    let chrome_w = pad_x * 2.0;
+    let title_budget = (max_width - chrome_w).max(48.0);
     let mut title_job = egui::text::LayoutJob::simple_singleline(title.clone(), crate::theme::medium(13.0), p.text);
     title_job.wrap = egui::text::TextWrapping::truncate_at_width(title_budget);
     let title_g = ui.fonts_mut(|f| f.layout_job(title_job));
-    let version_g = show_version.then(|| {
-        let mut version_job = egui::text::LayoutJob::simple_singleline(scene.version.clone(), egui::FontId::new(13.0, egui::FontFamily::Proportional), p.text);
-        version_job.wrap = egui::text::TextWrapping::truncate_at_width(version_budget);
-        ui.fonts_mut(|f| f.layout_job(version_job))
-    });
-    let version_total = version_g.as_ref().map_or(0.0, |g| 8.0 + g.size().x + 16.0);
-    let width = (12.0 + title_g.size().x + version_total + 8.0 + 14.0 + 10.0).min(max_width.max(110.0));
-    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
+    let width = (chrome_w + title_g.size().x).min(max_width.max(72.0));
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), if response.hovered() { p.control } else { chrome::well_fill() });
-    let mut x = rect.left() + 12.0;
-    painter.galley(egui::pos2(x, rect.center().y - title_g.size().y / 2.0), title_g.clone(), p.text);
-    x += title_g.size().x;
-    if let Some(version_g) = version_g {
-        x += 8.0;
-        let pill = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - 11.0), vec2(version_g.size().x + 16.0, 22.0));
-        painter.rect_filled(pill, CornerRadius::same(crate::theme::RADIUS_SMALL), p.selected);
-        painter.galley(egui::pos2(pill.left() + 8.0, pill.center().y - version_g.size().y / 2.0), version_g, p.text);
-    }
-    if let Some(chevron) = chrome::icon(ui.ctx(), "ChevronDown") {
-        let r = egui::Rect::from_center_size(egui::pos2(rect.right() - 17.0, rect.center().y), vec2(14.0, 14.0));
-        painter.image(chevron.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), p.secondary);
-    }
-    let tip = if scene.version.is_empty() { title } else { format!("{title} [{}]", scene.version) };
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
-    let response = response.on_hover_text(tip);
-    egui::Popup::menu(&response).show(|ui| {
-        crate::theme::menu(ui);
-        for difficulty in &scene.difficulties {
-            let version = crate::strip::label(difficulty);
-            let current = *difficulty == scene.path;
-            if ui.radio(current, version).clicked() && !current {
-                app.request_open(difficulty.clone());
-                ui.close();
-            }
-        }
-    });
+    chrome::squircle(painter, rect, crate::theme::CONTROL, p.panel, egui::Stroke::new(1.0, p.border));
+    painter.galley(egui::pos2(rect.left() + pad_x, rect.center().y - title_g.size().y / 2.0), title_g, p.text);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &title));
+    response.on_hover_text(title);
 }
 
 /// What the right end of the header asks for.
@@ -155,6 +130,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
         if save.clicked() {
             app.command("save");
         }
+        crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, save.rect);
     });
     if !editor {
         return asked;
@@ -167,6 +143,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
     let g = ui.painter().layout_no_wrap("Export…".into(), font, p.accent_ink);
     let width = if icons { 12.0 + 15.0 + 12.0 } else { 12.0 + 15.0 + 6.0 + g.size().x + 12.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), if open { Sense::click() } else { Sense::hover() });
+    crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, rect);
     let fill = if !open {
         p.control
     } else if response.hovered() {
@@ -197,6 +174,7 @@ pub fn right(ui: &mut egui::Ui, app: &mut Application, editor: bool, overview: b
             ui,
             chrome::Pill { height: 32.0, icon_size: 15.0, icon_only: icons, ..chrome::Pill::new(icons.then_some("Layers"), "Overview", false) },
         );
+        crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::HeaderActions, back.rect);
         if back.on_hover_text("Every difficulty of this mapset (F2)").clicked() {
             asked.overview = true;
         }
@@ -220,6 +198,7 @@ pub fn workspace_switch(ui: &mut egui::Ui, app: &mut Application, slot: Option<e
         .filter(|&x| x <= slot.left() && slot.right() - x >= full)
         .map(|x| egui::Rect::from_min_size(egui::pos2(x, slot.top()), vec2(full, slot.height())));
     let rect = beside.unwrap_or(slot);
+    crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::WorkspaceSwitch, rect);
     let layout = egui::Layout::left_to_right(egui::Align::Center);
     ui.scope_builder(egui::UiBuilder::new().max_rect(rect).layout(layout), |ui| {
         if let Some(mode) = crate::workspace_preset::workspace_toggle(ui, app.preferences().workspace_preset, beside.is_none()) {

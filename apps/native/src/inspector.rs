@@ -491,17 +491,22 @@ pub fn summary(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
     egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, |ui| ui.label(text));
 }
 
-/// One of Tauri's Inspector rows (`.insp-row`): the chrome colour, 4 px corners, a 12 px label at
-/// the left and the control at the right.
+/// One of Tauri's Inspector rows (`.insp-row`): elevated card fill with crisp border, small corners,
+/// a 12 px label at the left and the control at the right.
 pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).corner_radius(RADIUS_SMALL).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
-        ui.set_height(height);
-        ui.horizontal_centered(|ui| {
-            ui.label(RichText::new(label).size(12.0).color(p.secondary));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    egui::Frame::new()
+        .fill(p.inspector_card_bg())
+        .stroke(egui::Stroke::new(1.0, p.inspector_card_border()))
+        .corner_radius(RADIUS_SMALL)
+        .inner_margin(egui::Margin::symmetric(12, 0))
+        .show(ui, |ui| {
+            ui.set_height(height);
+            ui.horizontal_centered(|ui| {
+                ui.label(RichText::new(label).size(12.0).color(p.secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+            });
         });
-    });
 }
 
 /// A 26 px Inspector button (Tauri's control-coloured buttons).

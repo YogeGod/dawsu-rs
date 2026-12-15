@@ -4,7 +4,8 @@ use dawsu_foundation::{CustomIndex, SampleIdentity, SliderSound, Sound};
 use dawsu_hitsounding::tick_render::{TickSound, find_tick_pair, tick_pairs_at};
 use dawsu_hitsounding::{Lane, LaneSource, Place};
 use dawsu_osu_format::LineId;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
 
 /// Read-only cached snapshot of all slider bodies and custom `+5 ms` tick overrides for the
 /// collapsible `SliderSamples` drawer (built in one O(M) pass and cached per `ViewStateToken`).
@@ -459,6 +460,120 @@ impl Application {
         out.sort_by_key(|a| (a.0 as u8, a.1));
         out.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
         out
+    }
+
+    /// Imports an audio file from disk as a custom `<set>-slidertick<N>.<ext>` sample in the
+    /// open mapset folder (never overwriting an existing file) and assigns it to the slider tick
+    /// at `time_ms` in one Undo step.
+    pub fn import_custom_slidertick_sample(
+        &mut self,
+        body_index: usize,
+        time_ms: f64,
+        set: SampleSet,
+        source: &Path,
+    ) -> Result<(SampleSet, u32, String), String> {
+        if self.busy || self.is_stroke_open() {
+            return Err("Finish the current edit before importing a slider tick sample".into());
+        }
+        if self.slider_body_info(body_index).is_none() {
+            return Err("Slider body not found".into());
+        }
+        let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+        let folder = doc.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| format!("Opening mapset folder: {e}"))?;
+        let canonical = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
+        let raw_ext = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|e| matches!(e.as_str(), "wav" | "ogg" | "mp3" | "flac"))
+            .ok_or("Choose a WAV, OGG, MP3, or FLAC audio file.")?;
+
+        // If the chosen file is already a `<set>-slidertick<N>` inside this mapset folder, reuse it directly.
+        if raw_ext != "flac"
+            && canonical.parent() == Some(folder.as_path())
+            && let Some(existing_name) = canonical.file_name().and_then(|n| n.to_str()).map(str::to_owned)
+            && let Some(SampleIdentity::Standard { set: existing_set, sound: Sound::Slider(SliderSound::Tick), index }) =
+                dawsu_hitsounding::rules::read_sample_file_name(&existing_name)
+            && index.get() >= 2
+        {
+            let clip = dawsu_audio::decode(&canonical).map_err(|e| e.to_string())?;
+            let doc = self.document.as_mut().expect("checked above");
+            if !doc.files.iter().any(|f| f.eq_ignore_ascii_case(&existing_name)) {
+                doc.files.push(existing_name.clone());
+                doc.files.sort();
+                doc.files.dedup();
+            }
+            doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&existing_name)));
+            self.samples.insert(SampleIdentity::File(existing_name.clone()), clip);
+            self.set_slider_tick_override(body_index, time_ms, Some((existing_set, index.get())))?;
+            if self.preferences.audition {
+                let _ = self.audition_slider_tick_at(body_index, time_ms);
+            }
+            self.status = format!("Assigned {existing_name} to slider tick");
+            return Ok((existing_set, index.get(), existing_name));
+        }
+
+        let (ext, bytes, clip) = crate::lane_edit::stage_sample_source(&canonical)?;
+        let slug = match set {
+            SampleSet::Normal => "normal",
+            SampleSet::Soft => "soft",
+            SampleSet::Drum => "drum",
+        };
+        let doc = self.document.as_ref().expect("checked above");
+        let taken_stems: BTreeSet<String> = crate::pending::listing(&folder, &doc.pending)?
+            .into_iter()
+            .chain(doc.files.iter().cloned())
+            .chain(doc.pending.taken_names())
+            .map(|name| {
+                let lower = name.to_ascii_lowercase();
+                match lower.rsplit_once('.') {
+                    Some((stem, _)) => stem.to_owned(),
+                    None => lower,
+                }
+            })
+            .collect();
+
+        let mut chosen = None;
+        for idx in 2u32..=9999 {
+            let stem = format!("{slug}-slidertick{idx}");
+            if taken_stems.contains(&stem) {
+                continue;
+            }
+            let filename = format!("{stem}.{ext}");
+            let target = folder.join(&filename);
+            if target.parent() != Some(folder.as_path()) {
+                return Err("Refusing to write slider tick sample outside the mapset folder".into());
+            }
+            match dawsu_foundation::safe_write::create(&target, &bytes) {
+                Ok(()) => {
+                    let canonical_target = target.canonicalize().map_err(|e| format!("Verifying {filename}: {e}"))?;
+                    if !canonical_target.starts_with(&folder) {
+                        let _ = std::fs::remove_file(&target);
+                        return Err("Refusing to write slider tick sample outside the mapset folder".into());
+                    }
+                    chosen = Some((idx, filename));
+                    break;
+                }
+                Err(_) if target.exists() => continue,
+                Err(err) => return Err(format!("Importing {filename}: {err}")),
+            }
+        }
+        let (idx, filename) = chosen.ok_or("No free custom slider tick index available in this mapset")?;
+
+        let doc = self.document.as_mut().expect("checked above");
+        if !doc.files.iter().any(|f| f.eq_ignore_ascii_case(&filename)) {
+            doc.files.push(filename.clone());
+            doc.files.sort();
+            doc.files.dedup();
+        }
+        doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&filename)));
+        self.samples.insert(SampleIdentity::File(filename.clone()), clip);
+        self.set_slider_tick_override(body_index, time_ms, Some((set, idx)))?;
+        if self.preferences.audition {
+            let _ = self.audition_slider_tick_at(body_index, time_ms);
+        }
+        self.status = format!("Assigned {filename} to slider tick");
+        Ok((set, idx, filename))
     }
 
     /// Sets or clears a 100% osu!-legal per-tick custom sample override at `time_ms` via the

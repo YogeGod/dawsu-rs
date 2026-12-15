@@ -300,7 +300,10 @@ impl Native {
         }
         let (asked, actions) = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(crate::theme::palette().canvas))
-            .show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow, jumped_ms))
+            .show(ui, |ui| {
+                crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::OverviewCanvas, ui.max_rect());
+                show(ui, &mut self.app, &mut self.overview, &mut self.follow, jumped_ms)
+            })
             .inner;
         // The editor's ruler actions, applied as the editor applies them (`editor_screen`).
         for action in actions {
@@ -473,7 +476,15 @@ pub(crate) fn show(
     let window = st.view.mapping(0.0, lane_w, duration);
     if window.valid() {
         let (start, end) = window.window();
-        if let Some(ms) = follow.sync_and_scroll(app.preferences().follow, app.is_playing(), app.playhead_seek_revision(), start, end - start, playhead) {
+        if let Some(ms) = follow.sync_and_scroll(
+            app.preferences().follow,
+            app.is_playing(),
+            app.playhead_seek_revision(),
+            start,
+            end - start,
+            playhead,
+            app.preferences().key_preset == "osu!",
+        ) {
             st.view.scroll_to_ms(ms, duration);
         }
     }

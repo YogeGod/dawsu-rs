@@ -223,6 +223,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         "Help",
         &[
             Row::Item { id: "quickStart", label: "Quick start tour", command: None },
+            Row::Item { id: "extendedTour", label: "Extended deep-dive tour", command: None },
             Row::Item { id: "shortcuts", label: "Shortcuts", command: Some("help") },
             Row::Separator,
             Row::Item { id: "helpWiki", label: "Wiki", command: None },

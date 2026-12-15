@@ -127,6 +127,87 @@ impl Palette {
     pub fn focus_text(&self) -> Color32 {
         crate::schemes::text_on(self.focus, self.panel)
     }
+
+    fn is_obsidian_chrome(&self) -> bool {
+        self.canvas == DARK.canvas && self.panel == DARK.panel && self.chrome == DARK.chrome
+    }
+
+    fn is_dark_ui(&self) -> bool {
+        let sum = |c: Color32| u16::from(c.r()) + u16::from(c.g()) + u16::from(c.b());
+        sum(self.text) > sum(self.panel)
+    }
+
+    /// Top bar (Control Bar / Transport Bar): deep jet black on Obsidian (`#08080a`) so the
+    /// elevated charcoal toolbar below reads as a distinct plane.
+    pub fn top_bar_bg(&self) -> Color32 {
+        if self.is_obsidian_chrome() {
+            hex(0x08080a)
+        } else if self.is_dark_ui() {
+            self.canvas.lerp_to_gamma(Color32::BLACK, 0.38)
+        } else {
+            self.panel.lerp_to_gamma(Color32::BLACK, 0.08)
+        }
+    }
+
+    /// Crisp 1 px separator line beneath the top bar (`#2c2c32` on Obsidian).
+    pub fn bar_divider(&self) -> Color32 {
+        if self.is_obsidian_chrome() { hex(0x2c2c32) } else { self.border.lerp_to_gamma(self.major, 0.35) }
+    }
+
+    /// Elevated charcoal toolbar / workspace ribbon (`#1e1e24` on Obsidian, +22..26 RGB above the
+    /// jet-black top bar so both bars are unmistakably distinct).
+    pub fn toolbar_bg(&self) -> Color32 {
+        if self.is_obsidian_chrome() {
+            hex(0x1e1e24)
+        } else if self.chrome == self.control {
+            let lift = if self.is_dark_ui() { Color32::WHITE } else { Color32::BLACK };
+            self.chrome.lerp_to_gamma(lift, 0.04)
+        } else {
+            self.chrome.lerp_to_gamma(self.control, 0.35)
+        }
+    }
+
+    /// Crisp 1 px bottom border beneath the toolbar (`#303038` on Obsidian).
+    pub fn toolbar_border(&self) -> Color32 {
+        if self.is_obsidian_chrome() { hex(0x303038) } else { self.border.lerp_to_gamma(self.major, 0.55) }
+    }
+
+    /// Mid-dark Base / Difficulty strip (`#141418` on Obsidian): distinct from both the lighter
+    /// `#1e1e24` toolbar above and the deeper `#0e0e10` timeline canvas below.
+    pub fn strip_bg(&self) -> Color32 {
+        if self.is_obsidian_chrome() { hex(0x141418) } else { self.canvas.lerp_to_gamma(self.panel, 0.65) }
+    }
+
+    /// Crisp 1 px bottom border beneath the Base / Difficulty strip (`#28282f` on Obsidian).
+    pub fn strip_border(&self) -> Color32 {
+        if self.is_obsidian_chrome() { hex(0x28282f) } else { self.border }
+    }
+
+    /// Elevated card/row fill inside the Inspector and side panels (`#1f1f25` on Obsidian).
+    pub fn inspector_card_bg(&self) -> Color32 {
+        if self.is_obsidian_chrome() { hex(0x1f1f25) } else { self.chrome.lerp_to_gamma(self.control, 0.35) }
+    }
+
+    /// Crisp 1 px border around Inspector cards/rows (`#2c2c34` on Obsidian).
+    pub fn inspector_card_border(&self) -> Color32 {
+        if self.is_obsidian_chrome() { hex(0x2c2c34) } else { self.border.lerp_to_gamma(self.major, 0.35) }
+    }
+
+    /// Deep bottom status bar (`#0c0c0f` on Obsidian).
+    pub fn status_bar_bg(&self) -> Color32 {
+        if self.is_obsidian_chrome() {
+            hex(0x0c0c0f)
+        } else if self.is_dark_ui() {
+            self.canvas.lerp_to_gamma(Color32::BLACK, 0.16)
+        } else {
+            self.panel.lerp_to_gamma(Color32::BLACK, 0.06)
+        }
+    }
+
+    /// Crisp 1 px top divider above the bottom status bar (`#2a2a32` on Obsidian).
+    pub fn status_bar_border(&self) -> Color32 {
+        if self.is_obsidian_chrome() { hex(0x2a2a32) } else { self.border.lerp_to_gamma(self.major, 0.3) }
+    }
 }
 
 /// The palette the app draws with now: `DARK` until a colour scheme replaces it.
@@ -175,9 +256,9 @@ pub fn medium(size: f32) -> FontId {
 // One corner radius (owner, 2026-12-12: the rounding was "all over the place"). Every rounded
 // rect in the app takes one of these three; `smoke_tests::one_radius` fails on a literal radius.
 /// The corner radius of small controls: buttons, pills, toolbar groups, tiles, switches.
-pub const RADIUS_SMALL: u8 = 3;
+pub const RADIUS_SMALL: u8 = 6;
 /// The corner radius of panels, cards, menus, popovers and dialogs.
-pub const RADIUS_PANEL: u8 = 4;
+pub const RADIUS_PANEL: u8 = 8;
 /// The corner radius of thin data marks: meter bars, ticks, notes, slider tracks and accent bars.
 pub const RADIUS_MARK: u8 = 2;
 /// The spacing scale (owner, 2026-12-13: "way too crowded"): gaps are 4, 8, 12 or 16 px.
@@ -531,5 +612,48 @@ mod tests {
         }
         assert_eq!(volume_colour(-5), volume_colour(0));
         assert_eq!(volume_colour(140), volume_colour(100));
+    }
+
+    /// Logic Pro for iPad surface hierarchy: jet-black top bar, elevated charcoal toolbar,
+    /// mid-dark Base/Difficulty strip, elevated Inspector cards, and deep status bar, with
+    /// readable >= 4.5:1 text contrast on every scheme.
+    #[test]
+    fn logic_pro_surface_hierarchy_separates_bars_and_keeps_readable_contrast() {
+        use crate::schemes::{ColorConfig, SCHEMES, contrast32, native_palette};
+
+        assert_eq!(DARK.top_bar_bg(), hex(0x08080a));
+        assert_eq!(DARK.bar_divider(), hex(0x2c2c32));
+        assert_eq!(DARK.toolbar_bg(), hex(0x1e1e24));
+        assert_eq!(DARK.toolbar_border(), hex(0x303038));
+        assert_eq!(DARK.strip_bg(), hex(0x141418));
+        assert_eq!(DARK.strip_border(), hex(0x28282f));
+        assert_eq!(DARK.inspector_card_bg(), hex(0x1f1f25));
+        assert_eq!(DARK.inspector_card_border(), hex(0x2c2c34));
+        assert_eq!(DARK.status_bar_bg(), hex(0x0c0c0f));
+        assert_eq!(DARK.status_bar_border(), hex(0x2a2a32));
+
+        let avg = |c: Color32| (f32::from(c.r()) + f32::from(c.g()) + f32::from(c.b())) / 3.0;
+        assert!(avg(DARK.toolbar_bg()) - avg(DARK.top_bar_bg()) >= 22.0, "toolbar must sit clearly above jet-black top bar");
+        assert!(avg(DARK.strip_bg()) > avg(DARK.canvas) && avg(DARK.strip_bg()) < avg(DARK.toolbar_bg()), "strip sits between canvas and toolbar");
+        assert!(avg(DARK.status_bar_bg()) < avg(DARK.panel), "status bar sits deeper than side panels");
+
+        for (scheme, _, _) in SCHEMES {
+            let p = native_palette(&ColorConfig { scheme: scheme.into(), ..ColorConfig::default() });
+            assert!(
+                avg(p.toolbar_bg()) - avg(p.top_bar_bg()) >= 16.0,
+                "{scheme}: toolbar {:?} must clearly separate from top bar {:?}",
+                p.toolbar_bg(),
+                p.top_bar_bg()
+            );
+            for (name, bg) in [
+                ("top_bar", p.top_bar_bg()),
+                ("toolbar", p.toolbar_bg()),
+                ("strip", p.strip_bg()),
+                ("inspector_card", p.inspector_card_bg()),
+                ("status_bar", p.status_bar_bg()),
+            ] {
+                assert!(contrast32(p.text, bg) >= 4.5, "{scheme} {name}: text {:?} on {bg:?} must read at >= 4.5:1", p.text);
+            }
+        }
     }
 }

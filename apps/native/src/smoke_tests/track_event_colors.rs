@@ -30,9 +30,19 @@ fn track_alt_click_popover_and_toolbar_event_color_override_undo_and_persist() {
         let mut harness = build_harness(&scratch);
         open_copied_map(&mut harness, map_path.clone());
 
-        // Toolbar Event Color button starts disabled with empty selection.
+        // Toolbar Event Color button stays clickable with empty selection so the Volume/Lane Note colors toggle is always reachable.
         let evt_btn = harness.get_by_label("Event Color");
-        assert!(evt_btn.accesskit_node().is_disabled(), "Event Color button must be disabled with no selection");
+        assert!(!evt_btn.accesskit_node().is_disabled(), "Event Color button must stay clickable in Hitsounds to toggle Note colors");
+        evt_btn.click();
+        harness.run_steps(2);
+        assert!(harness.state().color_popover.is_open(), "Event Color popover opens even with 0 selection for Note colors toggle");
+        assert!(
+            harness.query_by_role_and_label(egui::accesskit::Role::Button, "Volume").is_some()
+                && harness.query_by_role_and_label(egui::accesskit::Role::Button, "Lane").is_some()
+        );
+        harness.key_press(egui::Key::Escape);
+        harness.run_steps(2);
+        assert!(!harness.state().color_popover.is_open());
 
         // Alt-click lane 0's left color strip -> opens Cubase 8x2 Track Color popover.
         let first_row = harness.state().lanes.rows[0].clone();

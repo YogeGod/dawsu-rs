@@ -1,17 +1,19 @@
-//! Collapsible "Slider sounds" drawer (the `SliderSamples` lanes) directly above the `Song · objects` row:
-//! - Header bar (`SliderSamples ▸` / `▾`) persisted in `Preferences::slider_samples_drawer_open`.
-//! - Three 1:1 timeline-aligned lanes: `sliderslide`, `sliderwhistle`, and `slidertick`.
+//! Collapsible "Slider sounds" drawer (the `SliderSamples` lanes) directly below `Song · objects`:
+//! - Header bar (`Slider sounds ▸` / `▾`) persisted in `Preferences::slider_samples_drawer_open`.
+//! - Three 1:1 timeline-aligned lanes (`Slide`, `Slide whistle`, `Tick`) with timeline grid lines.
 //! - `Alt + Left-click` with Draw (Pen) tool or `Double Left-click` with Select tool toggles
-//!   rounded DAW-style slider body bars (`sliderslide` / `sliderwhistle`).
-//! - Clicking/right-clicking a `slidertick` diamond opens a compact osu!-legal tick editor
-//!   (native set coupled with `sliderslide` + custom `+5 ms` green-line `slidertick<N>` overrides).
+//!   osu!-style slider body bars (`sliderslide` / `sliderwhistle`).
+//! - Clicking/right-clicking a `slidertick` dot opens a compact osu!-legal tick editor
+//!   (native set coupled with `sliderslide`, custom `+5 ms` green-line `slidertick<N>` overrides,
+//!   and custom audio file import).
 
 use crate::theme;
 use crate::timeline::{Action, View};
 use dawsu_application::{Application, SliderDrawerSnapshot, ViewStateToken};
 use dawsu_editor::tools::ToolKind;
 use dawsu_foundation::SampleSet;
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke, vec2};
+use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, RichText, Stroke, vec2};
+use std::path::PathBuf;
 
 pub const HEADER_H: f32 = 26.0;
 pub const HEADER_LABEL: &str = "Slider sounds";
@@ -23,7 +25,7 @@ const ROWS: [(&str, crate::lanes::LaneIcon); 3] =
 const ROW_TIPS: [&str; 3] = [
     "Slide: the sound that loops while the cursor follows a slider.",
     "Slide whistle: an addition that loops on top of the slide when a slider has a whistle on its body.",
-    "Tick: plays on each slider tick, in the slider's sample set. Click a tick's diamond to give that tick its own sound.",
+    "Tick: plays on each slider tick, in the slider's sample set. Click a tick dot to change that tick's sample.",
 ];
 
 /// A row's height: the lanes' own height, kept between 24 and 30 px so the drawer stays small.
@@ -46,15 +48,6 @@ fn selected_body(app: &Application) -> Option<usize> {
         return objects.first().and_then(|&o| app.slider_body_for_object(o));
     }
     app.document().and_then(|doc| doc.selected_slider_body_index())
-}
-
-/// The app's switch (`chrome::switch`) painted at `rect`, dimmed when it cannot be used.
-fn paint_switch(painter: &egui::Painter, rect: Rect, on: bool, enabled: bool) {
-    let p = theme::palette();
-    let fill = if on { p.accent } else { p.selected };
-    painter.rect_filled(rect, crate::theme::RADIUS_SMALL, if enabled { fill } else { fill.gamma_multiply(0.45) });
-    let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
-    painter.circle_filled(Pos2::new(x, rect.center().y), 6.0, if enabled { Color32::WHITE } else { p.muted });
 }
 
 /// Per-window UI state for the `SliderSamples` drawer (active placement sets + tick popover).
@@ -80,7 +73,7 @@ impl SliderLanesState {
     }
 }
 
-/// Height reserved between the Measure Ruler and `Song · objects` for the `SliderSamples` drawer.
+/// Height reserved directly below `Song · objects` for the `SliderSamples` drawer.
 pub fn height(app: &Application, keysounds: bool) -> f32 {
     if keysounds || app.document().is_none() {
         return 0.0;
@@ -222,7 +215,7 @@ pub fn show(
             let resp =
                 ui.interact(switch, ui.scope_id().with("slider-whistle-switch"), if selected.is_some() { egui::Sense::click() } else { egui::Sense::hover() });
             resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, selected.is_some(), on, WHISTLE_SWITCH_LABEL));
-            paint_switch(painter, switch, on, selected.is_some());
+            crate::chrome::paint_switch(painter, switch, on, selected.is_some());
             let resp = resp.on_hover_text(if selected.is_some() {
                 "Turn the slide whistle of the selected slider on or off."
             } else {
@@ -237,7 +230,17 @@ pub fn show(
         }
     }
 
-    // 3. Paint slider body capsules & tick diamonds + handle Alt+Click (Draw) / Double-click (Select).
+    // 2b. Timeline grid lines across the three rows, aligned pixel-for-pixel with Song objects and Lanes.
+    if let Some(spec) = app.document().map(crate::grid::Spec::of) {
+        let grid_rect = Rect::from_min_max(Pos2::new(time_left, y0), drawer_rect.max);
+        let width = (drawer_rect.right() - time_left).max(0.0);
+        if width > 0.0 {
+            let marks = crate::grid::lane_marks(&spec, start_ms, start_ms + f64::from(width) * ms_per_px, 1.0 / ms_per_px);
+            crate::grid::paint_lines(painter, grid_rect, &marks, time_left, &p);
+        }
+    }
+
+    // 3. Paint osu!-style slider body bars & clickable tick dots + handle Alt+Click (Draw) / Double-click (Select).
     let (hover_pos, primary_pressed, alt_down, double_clicked, secondary_clicked) = ui.input(|i| {
         let alt_event = i.events.iter().any(|e| {
             matches!(
@@ -259,23 +262,33 @@ pub fn show(
     let clip_slide = painter.with_clip_rect(slide_rect);
     let clip_whistle = painter.with_clip_rect(whistle_rect);
     let clip_tick = painter.with_clip_rect(tick_rect);
+    let pad_y = 4.0f32.min((lane_h - 6.0).max(0.0) * 0.5);
+    let bar_h = (lane_h - 2.0 * pad_y).max(6.0);
+    let end_r = bar_h * 0.5;
 
     let mut open_tick_popover = None;
     for body in bodies {
         let x1 = time_left + x_of(body.start_ms);
         let x2 = time_left + x_of(body.end_ms);
-        if x2 < time_left - 8.0 || x1 > drawer_rect.right() + 8.0 {
+        if x2 < time_left - end_r - 8.0 || x1 > drawer_rect.right() + end_r + 8.0 {
             continue;
         }
-        let bx1 = x1.max(time_left);
-        let bx2 = x2.min(drawer_rect.right()).max(bx1 + 6.0);
+        let hit_x1 = (x1 - end_r).max(time_left);
+        let hit_x2 = (x2 + end_r).min(drawer_rect.right()).max(hit_x1 + 6.0);
+        let cx1 = x1.max(time_left - 24.0);
+        let cx2 = x2.min(drawer_rect.right() + 24.0).max(cx1);
+        let track_x1 = cx1 - end_r;
+        let track_x2 = cx2 + end_r;
 
-        // `sliderslide` bar
-        let s_bar = Rect::from_min_max(Pos2::new(bx1, slide_rect.top() + 3.0), Pos2::new(bx2, slide_rect.bottom() - 3.0));
-        let s_resp = ui.interact(s_bar, ui.scope_id().with(("slider-slide-bar", body.index)), egui::Sense::click());
+        // `sliderslide` osu!-style stadium bar
+        let s_bar = Rect::from_min_max(Pos2::new(hit_x1, slide_rect.top() + pad_y), Pos2::new(hit_x2, slide_rect.bottom() - pad_y));
+        let s_track = Rect::from_min_max(Pos2::new(track_x1, slide_rect.top() + pad_y), Pos2::new(track_x2, slide_rect.bottom() - pad_y));
+        let s_resp = ui
+            .interact(s_bar, ui.scope_id().with(("slider-slide-bar", body.index)), egui::Sense::click())
+            .on_hover_text(format!("{} (slide)\n{tool_tip}", body.slide_label));
         let s_col = set_color(body.set.unwrap_or(SampleSet::Normal));
         let s_hovered = s_resp.hovered() || hover_pos.is_some_and(|hp| s_bar.contains(hp));
-        paint_capsule(&clip_slide, s_bar, s_col, &body.slide_label, s_hovered);
+        paint_osu_slider_bar(&clip_slide, s_track, x1, x2, s_col, s_hovered);
         let s_triggered = allow_edit
             && match app.tool() {
                 ToolKind::Draw => primary_pressed && alt_down && s_hovered,
@@ -286,16 +299,18 @@ pub fn show(
             actions.push(Action::ToggleSliderSlideLane { body_index: body.index, set: state.slide_set });
         }
 
-        // `sliderwhistle` bar (or dashed hover preview when off)
-        let w_bar = Rect::from_min_max(Pos2::new(bx1, whistle_rect.top() + 3.0), Pos2::new(bx2, whistle_rect.bottom() - 3.0));
-        let w_resp = ui.interact(w_bar, ui.scope_id().with(("slider-whistle-bar", body.index)), egui::Sense::click());
+        // `sliderwhistle` osu!-style stadium bar (or subtle ghost stadium preview when off and hovered)
+        let w_bar = Rect::from_min_max(Pos2::new(hit_x1, whistle_rect.top() + pad_y), Pos2::new(hit_x2, whistle_rect.bottom() - pad_y));
+        let w_track = Rect::from_min_max(Pos2::new(track_x1, whistle_rect.top() + pad_y), Pos2::new(track_x2, whistle_rect.bottom() - pad_y));
+        let w_tip = if body.whistle { format!("{} (slide whistle)\n{tool_tip}", body.whistle_label) } else { format!("Slide whistle off\n{tool_tip}") };
+        let w_resp = ui.interact(w_bar, ui.scope_id().with(("slider-whistle-bar", body.index)), egui::Sense::click()).on_hover_text(w_tip);
         let w_hovered = w_resp.hovered() || hover_pos.is_some_and(|hp| w_bar.contains(hp));
         if body.whistle {
             let w_col = set_color(body.whistle_set.or(body.set).unwrap_or(SampleSet::Soft));
-            paint_capsule(&clip_whistle, w_bar, w_col, &body.whistle_label, w_hovered);
+            paint_osu_slider_bar(&clip_whistle, w_track, x1, x2, w_col, w_hovered);
         } else if w_hovered {
-            clip_whistle.rect_filled(w_bar, crate::theme::RADIUS_SMALL, p.accent.gamma_multiply(0.10));
-            clip_whistle.rect_stroke(w_bar, crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.accent.gamma_multiply(0.55)), egui::StrokeKind::Inside);
+            clip_whistle.rect_filled(w_track, theme::radius_round(w_track), p.accent.gamma_multiply(0.10));
+            clip_whistle.rect_stroke(w_track, theme::radius_round(w_track), Stroke::new(1.0, Color32::from_white_alpha(140)), egui::StrokeKind::Inside);
         }
         let w_triggered = allow_edit
             && match app.tool() {
@@ -307,19 +322,30 @@ pub fn show(
             actions.push(Action::ToggleSliderWhistleLane { body_index: body.index, set: state.whistle_set });
         }
 
-        // `slidertick` diamonds along `body.tick_times_ms`
-        for &tick_ms in &body.tick_times_ms {
+        // `slidertick` osu!-style clickable tick dots along `body.tick_times_ms`
+        for (tick_idx, &tick_ms) in body.tick_times_ms.iter().enumerate() {
             let tx = time_left + x_of(tick_ms);
-            if tx < time_left - 6.0 || tx > drawer_rect.right() + 6.0 {
+            if tx < time_left - 8.0 || tx > drawer_rect.right() + 8.0 {
                 continue;
             }
             let center = Pos2::new(tx, tick_rect.center().y);
             let custom = tick_overrides.get(&(tick_ms.round() as i64)).copied();
-            let col = if custom.is_some() { p.warning } else { s_col };
-            let hit_r = 7.0;
-            let hovered = hover_pos.is_some_and(|hp| (hp - center).length() <= hit_r);
-            paint_diamond(&clip_tick, center, if hovered { 5.2 } else { 4.2 }, col, hovered);
-            if allow_edit && hovered && (primary_pressed || secondary_clicked) {
+            let col = if custom.is_some() { p.warning } else { crate::timeline_ux::blend(s_col, Color32::WHITE, 0.35) };
+            let is_open_here = state.tick_popover.is_some_and(|(b, ms, _, _, _)| b == body.index && (ms - tick_ms).abs() < 0.5);
+            let hit_r = 9.0;
+            let hit_rect = Rect::from_center_size(center, vec2(hit_r * 2.0, hit_r * 2.0)).intersect(tick_rect);
+            let tick_label = match custom {
+                Some((set, idx)) => format!("{}-slidertick{idx}", set_slug(set)),
+                None => format!("{} slidertick (default)", set_word(body.set.unwrap_or(SampleSet::Normal))),
+            };
+            let t_resp = ui.interact(hit_rect, ui.scope_id().with(("slider-tick-dot", body.index, tick_idx)), egui::Sense::click());
+            let a11y_label = format!("Slider tick at {tick_ms:.0} ms ({tick_label})");
+            t_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, a11y_label.clone()));
+            let t_resp = t_resp.on_hover_text(format!("{tick_label} — click to change tick sample"));
+            let hovered = t_resp.hovered() || hover_pos.is_some_and(|hp| (hp - center).length() <= hit_r);
+            paint_osu_tick_dot(&clip_tick, center, col, custom.is_some(), hovered || is_open_here);
+            let clicked = t_resp.clicked() || t_resp.secondary_clicked() || (hovered && (primary_pressed || secondary_clicked));
+            if allow_edit && clicked {
                 open_tick_popover = Some((body.index, tick_ms, center, ui.ctx().cumulative_frame_nr(), app.document_generation()));
             }
         }
@@ -331,7 +357,27 @@ pub fn show(
     pointer_in_drawer && (primary_pressed || double_clicked)
 }
 
-/// Renders the floating `slidertick` editor popover when a tick diamond is clicked.
+/// Picks an audio file for a custom slider tick via the native dialog, or the test hook in `#[cfg(test)]`.
+fn pick_tick_sample_file() -> Option<PathBuf> {
+    #[cfg(test)]
+    if let Some(file) = TICK_SAMPLE_FILE_FOR_TEST.with(|p| p.borrow_mut().take()) {
+        return Some(file);
+    }
+    #[cfg(not(test))]
+    if let Some(file) = rfd::FileDialog::new().set_title("Choose slider tick audio file").add_filter("Audio sample", &["wav", "ogg", "mp3", "flac"]).pick_file()
+    {
+        return Some(file);
+    }
+    None
+}
+
+#[cfg(test)]
+thread_local! {
+    /// File `pick_tick_sample_file` returns in headless smoke tests.
+    pub(crate) static TICK_SAMPLE_FILE_FOR_TEST: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Renders the floating `slidertick` editor popover when a tick dot is clicked.
 pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut SliderLanesState, dismiss: bool) {
     if dismiss {
         state.close_popover();
@@ -350,15 +396,17 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
     };
     let p = theme::palette();
     let screen = ctx.content_rect();
-    let pop_w = 264.0;
-    let pop_h = 210.0;
+    let pop_w = 282.0;
+    let pop_h = 276.0;
     let pos = Pos2::new(
         anchor.x.clamp(screen.left() + 8.0, (screen.right() - pop_w - 8.0).max(screen.left() + 8.0)),
         (anchor.y + 10.0).clamp(screen.top() + 8.0, (screen.bottom() - pop_h - 8.0).max(screen.top() + 8.0)),
     );
     let current_custom = app.slider_tick_override_at(tick_ms);
     let custom_files = app.custom_slidertick_samples();
+    let target_set = current_custom.map(|(s, _)| s).or(info.set).unwrap_or(SampleSet::Soft);
     let mut close_now = false;
+    let mut browse_clicked = false;
 
     let area = egui::Area::new(egui::Id::unique("slider-tick-popover")).order(egui::Order::Foreground).fixed_pos(pos).interactable(true).show(ctx, |ui| {
         crate::theme::surface().inner_margin(10).show(ui, |ui| {
@@ -367,7 +415,7 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
                 ui.label(RichText::new("Slider tick").size(12.0).family(theme::semi_family()).color(p.text));
                 ui.label(RichText::new(format!("{tick_ms:.0} ms")).size(10.5).color(p.muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false)).clicked() {
+                    if ui.add(egui::Button::new(RichText::new("×").size(13.0).color(p.muted)).frame(false)).on_hover_text("Close (Esc)").clicked() {
                         close_now = true;
                     }
                     if ui.small_button("▶").on_hover_text("Audition tick").clicked() {
@@ -377,43 +425,90 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
             });
             ui.add_space(4.0);
             ui.label(RichText::new("Native set (osu! rule: shared with sliderslide)").size(10.0).color(p.muted));
+            ui.add_space(2.0);
             ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
                 for (set, lbl) in [(SampleSet::Normal, "Normal"), (SampleSet::Soft, "Soft"), (SampleSet::Drum, "Drum")] {
                     let active = current_custom.is_none() && info.set == Some(set);
-                    let resp = ui.selectable_label(active, lbl);
-                    if resp.clicked() {
-                        let _ = app.set_slider_tick_native_set(body_index, tick_ms, set);
+                    if tick_choice_button(ui, active, false, lbl, &format!("Tick set {lbl}"), 54.0).clicked()
+                        && let Err(err) = app.set_slider_tick_native_set(body_index, tick_ms, set)
+                    {
+                        app.set_error(Some(err));
                     }
                 }
             });
             ui.add_space(6.0);
             ui.label(RichText::new("Custom tick sample (+5 ms green line)").size(10.0).color(p.muted));
+            ui.add_space(2.0);
             if let Some((set, idx)) = current_custom {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(format!("{}-slidertick{idx}", set_slug(set))).size(10.5).color(p.warning));
-                    if ui.small_button("Reset").clicked() {
-                        let _ = app.set_slider_tick_override(body_index, tick_ms, None);
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Reset to default").clicked()
+                            && let Err(err) = app.set_slider_tick_override(body_index, tick_ms, None)
+                        {
+                            app.set_error(Some(err));
+                        }
+                    });
                 });
+                ui.add_space(3.0);
             }
-            if custom_files.is_empty() {
-                let set = info.set.unwrap_or(SampleSet::Soft);
-                if ui.small_button(format!("Use custom index 2 ({}-slidertick2)", set_slug(set))).clicked() {
-                    let _ = app.set_slider_tick_override(body_index, tick_ms, Some((set, 2)));
-                }
-            } else {
-                egui::ScrollArea::vertical().max_height(96.0).show(ui, |ui| {
+            let browse = egui::Button::new(RichText::new("Browse audio file…").size(11.0).color(p.text))
+                .fill(p.control)
+                .stroke(Stroke::new(1.0, p.border))
+                .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
+                .min_size(vec2(ui.available_width(), 22.0));
+            if ui.add(browse).on_hover_text("Import a WAV, OGG, MP3, or FLAC file into this mapset as a custom slidertick sample").clicked() {
+                browse_clicked = true;
+            }
+            if !custom_files.is_empty() {
+                ui.add_space(4.0);
+                egui::ScrollArea::vertical().id_salt("slider-tick-custom-files").max_height(84.0).show(ui, |ui| {
                     for (set, idx, filename) in &custom_files {
                         let active = current_custom == Some((*set, *idx));
                         if ui.selectable_label(active, filename).clicked() {
-                            let _ = app.set_slider_tick_override(body_index, tick_ms, Some((*set, *idx)));
+                            match app.set_slider_tick_override(body_index, tick_ms, Some((*set, *idx))) {
+                                Ok(()) if app.preferences().audition => {
+                                    let _ = app.audition_slider_tick_at(body_index, tick_ms);
+                                }
+                                Ok(()) => {}
+                                Err(err) => app.set_error(Some(err)),
+                            }
                         }
                     }
                 });
             }
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("Custom index ({}-slidertickN)", set_slug(target_set))).size(10.0).color(p.muted));
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for idx in 2u32..=8 {
+                    let active = current_custom == Some((target_set, idx));
+                    let has_file = custom_files.iter().any(|(s, i, _)| *s == target_set && *i == idx);
+                    let tip = format!("Use {}-slidertick{idx}{}", set_slug(target_set), if has_file { " (in mapset)" } else { "" });
+                    if tick_choice_button(ui, active, has_file, &idx.to_string(), &format!("Custom tick index {idx}"), 28.0).on_hover_text(tip).clicked() {
+                        match app.set_slider_tick_override(body_index, tick_ms, Some((target_set, idx))) {
+                            Ok(()) if app.preferences().audition => {
+                                let _ = app.audition_slider_tick_at(body_index, tick_ms);
+                            }
+                            Ok(()) => {}
+                            Err(err) => app.set_error(Some(err)),
+                        }
+                    }
+                }
+            });
         });
     });
 
+    if browse_clicked {
+        if let Some(path) = pick_tick_sample_file()
+            && let Err(err) = app.import_custom_slidertick_sample(body_index, tick_ms, target_set, &path)
+        {
+            app.set_error(Some(err));
+        }
+        return;
+    }
     if close_now {
         state.close_popover();
         return;
@@ -428,20 +523,66 @@ pub fn show_tick_popover(ctx: &egui::Context, app: &mut Application, state: &mut
     }
 }
 
-fn paint_capsule(painter: &egui::Painter, rect: Rect, accent: Color32, label: &str, hovered: bool) {
-    let fill = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), if hovered { 72 } else { 46 });
-    let stroke = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), if hovered { 235 } else { 175 });
-    painter.rect_filled(rect, crate::theme::RADIUS_SMALL, fill);
-    painter.rect_stroke(rect, crate::theme::RADIUS_SMALL, Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
-    if rect.width() >= 42.0 {
-        painter.text(Pos2::new(rect.left() + 6.0, rect.center().y), Align2::LEFT_CENTER, label, FontId::proportional(10.0), theme::palette().text);
+fn tick_choice_button(ui: &mut egui::Ui, active: bool, highlight_border: bool, label: &str, a11y_label: &str, min_w: f32) -> egui::Response {
+    let p = theme::palette();
+    let font = if active { theme::semibold(11.0) } else { FontId::proportional(11.0) };
+    let ink = if active { p.accent_text_on(p.selected) } else { p.text };
+    let fill = if active { p.selected } else { p.control };
+    let stroke = if active {
+        Stroke::new(1.0, p.accent)
+    } else if highlight_border {
+        Stroke::new(1.0, p.warning.gamma_multiply(0.75))
+    } else {
+        Stroke::new(1.0, p.border)
+    };
+    let btn = egui::Button::new(RichText::new(label).font(font).color(ink))
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(theme::RADIUS_SMALL))
+        .min_size(vec2(min_w, 22.0));
+    let resp = ui.add(btn);
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, a11y_label));
+    resp
+}
+
+/// Paints an osu!-style stadium slider bar (darkened track shade + crisp white/silver rim +
+/// circular head & tail endcaps), keeping labels in hover tooltips rather than noisy text pills.
+fn paint_osu_slider_bar(painter: &egui::Painter, track_rect: Rect, x1: f32, x2: f32, accent: Color32, hovered: bool) {
+    let base_fill = crate::wave::track_shade(accent);
+    let track_fill = if hovered { crate::timeline_ux::blend(base_fill, accent, 0.22) } else { base_fill };
+    let rim_col = Color32::from_white_alpha(if hovered { 235 } else { 175 });
+    let rim_w = 1.5;
+
+    painter.rect_filled(track_rect, theme::radius_round(track_rect), track_fill);
+    let inner = track_rect.shrink(rim_w * 0.5);
+    if inner.width() > 0.0 && inner.height() > 0.0 {
+        painter.rect_stroke(inner, theme::radius_round(inner), Stroke::new(rim_w, rim_col), egui::StrokeKind::Middle);
+    }
+
+    let cy = track_rect.center().y;
+    let end_r = (track_rect.height() * 0.5 - rim_w * 0.5).max(2.0);
+    let clip = painter.clip_rect();
+    let cap_fill = if hovered { crate::timeline_ux::blend(accent, Color32::WHITE, 0.14) } else { accent };
+    let cap_stroke = Stroke::new(rim_w, rim_col);
+    if x2 - x1 >= 2.0 && x2 >= clip.left() - end_r - 2.0 && x2 <= clip.right() + end_r + 2.0 {
+        painter.circle(Pos2::new(x2, cy), end_r, cap_fill, cap_stroke);
+    }
+    if x1 >= clip.left() - end_r - 2.0 && x1 <= clip.right() + end_r + 2.0 {
+        painter.circle(Pos2::new(x1, cy), end_r, cap_fill, cap_stroke);
     }
 }
 
-fn paint_diamond(painter: &egui::Painter, c: Pos2, r: f32, col: Color32, hovered: bool) {
-    let pts = vec![Pos2::new(c.x, c.y - r), Pos2::new(c.x + r, c.y), Pos2::new(c.x, c.y + r), Pos2::new(c.x - r, c.y)];
-    let stroke = if hovered { Stroke::new(1.5, theme::palette().text) } else { Stroke::new(1.0, theme::palette().canvas) };
-    painter.add(egui::Shape::convex_polygon(pts, col, stroke));
+/// Paints an osu!-style circular slider tick dot with a dark outer rim and bright specular center.
+fn paint_osu_tick_dot(painter: &egui::Painter, c: Pos2, col: Color32, is_custom: bool, highlighted: bool) {
+    let p = theme::palette();
+    let r = if highlighted { 5.5 } else { 4.5 };
+    if highlighted || is_custom {
+        painter.circle_filled(c, r + 2.5, col.gamma_multiply(if highlighted { 0.34 } else { 0.20 }));
+    }
+    let outer_stroke = if highlighted { Stroke::new(1.2, Color32::WHITE) } else { Stroke::NONE };
+    painter.circle(c, r + 1.0, p.canvas, outer_stroke);
+    painter.circle_filled(c, r, col);
+    painter.circle_filled(c, (r * 0.42).max(1.5), Color32::from_white_alpha(230));
 }
 
 fn set_color(set: SampleSet) -> Color32 {

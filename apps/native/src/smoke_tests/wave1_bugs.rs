@@ -421,8 +421,9 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     let first_header_top = harness.state().view.header_rects.iter().map(|(_, r)| r.top()).fold(f32::INFINITY, f32::min);
     let row_h = harness.state().app.row_height();
     let guide_h = crate::timeline_guide::height(&harness.state().app, false);
+    let slider_h = crate::slider_lanes::height(&harness.state().app, false);
     let lanes_top = harness.state().view.drop_geom.outer.top();
-    let splitter_y = lanes_top - guide_h;
+    let splitter_y = lanes_top - guide_h - slider_h;
     let splitter_x = harness.state().view.drop_geom.time_left + 120.0;
     assert!(splitter_y > 0.0 && first_header_top >= lanes_top - 1.0);
 
@@ -456,7 +457,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     );
 
     // Drag far up -> must clamp to 44 px minimum (40 px shorter than default 84 px).
-    let up_start = egui::pos2(splitter_x, after_grow - guide_h);
+    let up_start = egui::pos2(splitter_x, after_grow - guide_h - slider_h);
     let up_end = egui::pos2(splitter_x, splitter_y - 200.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(up_start));
     harness.step();
@@ -480,7 +481,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     assert!((after_min - (lanes_top - 40.0)).abs() <= 4.0, "Song bar must clamp to 44 px minimum (lanes top ~{}, got {after_min})", lanes_top - 40.0);
 
     // Drag far down -> must clamp to 220 px maximum (+136 px over default 84 px).
-    let dn_start = egui::pos2(splitter_x, after_min - guide_h);
+    let dn_start = egui::pos2(splitter_x, after_min - guide_h - slider_h);
     let dn_end = egui::pos2(splitter_x, splitter_y + 400.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(dn_start));
     harness.input_mut().events.push(egui::Event::PointerButton {

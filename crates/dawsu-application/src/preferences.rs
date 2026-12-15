@@ -427,9 +427,15 @@ impl crate::Application {
     }
 }
 
-/// Probes standard cross-platform osu! Songs locations when `songs_folder` is not yet configured.
+/// Probes standard cross-platform osu! Songs locations when `songs_folder` is not yet configured,
+/// and unconditionally auto-wires any installed sample packs across known app/data directories.
 pub(super) fn detect_songs_folder_if_empty(preferences: &mut Preferences) {
-    detect_songs_folder_with(preferences, default_songs_candidates());
+    detect_startup_folders_with(preferences, default_songs_candidates(), &crate::media_pool::installed_app_dir_candidates());
+}
+
+fn detect_startup_folders_with(preferences: &mut Preferences, songs_candidates: Vec<PathBuf>, pack_candidates: &[PathBuf]) {
+    detect_songs_folder_with(preferences, songs_candidates);
+    crate::media_pool::apply_installed_sample_packs_in(preferences, pack_candidates);
 }
 
 fn detect_songs_folder_with(preferences: &mut Preferences, candidates: Vec<PathBuf>) {
@@ -666,6 +672,40 @@ mod tests {
         pref.songs_folder = custom.clone();
         detect_songs_folder_with(&mut pref, vec![existing]);
         assert_eq!(pref.songs_folder, custom);
+    }
+
+    #[test]
+    fn startup_auto_applies_installed_sample_packs_even_when_songs_folder_is_already_configured() {
+        let fixture = Scratch::new("startup-packs-with-existing-songs");
+        let existing_songs = fixture.path("Songs");
+        let exe_without_packs = fixture.path("test-build");
+        let installed_app = fixture.path("installed-dawsu");
+        let hitsounds = installed_app.join("Sample Packs").join("Hitsounds");
+        let drums = installed_app.join("Sample Packs").join("Drums");
+        std::fs::create_dir_all(&existing_songs).unwrap();
+        std::fs::create_dir_all(&exe_without_packs).unwrap();
+        std::fs::create_dir_all(&hitsounds).unwrap();
+        std::fs::create_dir_all(&drums).unwrap();
+        std::fs::write(hitsounds.join("kick.wav"), b"RIFF").unwrap();
+        std::fs::write(drums.join("snare.wav"), b"RIFF").unwrap();
+
+        let pack_candidates = vec![exe_without_packs, installed_app.clone()];
+
+        // 1. Existing songs_folder + unset hitsound_library -> sets hitsound_library to Sample Packs.
+        let mut pref = Preferences { songs_folder: existing_songs.clone(), ..Preferences::default() };
+        detect_startup_folders_with(&mut pref, vec![fixture.path("OtherSongs")], &pack_candidates);
+        assert_eq!(pref.songs_folder, existing_songs, "existing songs_folder must not be overwritten");
+        assert_eq!(pref.hitsound_library, Some(installed_app.join("Sample Packs")));
+        assert!(pref.custom_media_folders.is_empty());
+
+        // 2. Existing songs_folder + user-chosen hitsound_library -> appends Hitsounds & Drums custom folders.
+        let user_lib = fixture.path("UserLibrary");
+        std::fs::create_dir_all(&user_lib).unwrap();
+        let mut pref2 = Preferences { songs_folder: existing_songs.clone(), hitsound_library: Some(user_lib.clone()), ..Preferences::default() };
+        detect_startup_folders_with(&mut pref2, vec![fixture.path("OtherSongs")], &pack_candidates);
+        assert_eq!(pref2.songs_folder, existing_songs);
+        assert_eq!(pref2.hitsound_library, Some(user_lib));
+        assert_eq!(pref2.custom_media_folders, vec![hitsounds, drums]);
     }
 
     #[test]

@@ -77,9 +77,14 @@ pub struct View {
     /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
     pub(crate) zero_rect_retried: bool,
     /// Zoom in/out steps (G/H, View menu, palette) still to apply, like the corner − / + buttons.
+    /// Cached per-frame flag: true while Follow + Center (`StationaryCursor`) is active so zoom anchors on the centered playhead.
+    pub(crate) center_on_playhead: bool,
     pub(crate) zoom_steps: i32,
-    /// Per-window UI state for the collapsible `SliderSamples` drawer above `Song · objects`.
+    /// Per-window UI state for the collapsible `SliderSamples` drawer below `Song · objects`.
     pub(crate) slider_lanes: crate::slider_lanes::SliderLanesState,
+    /// Point-level song-object selection (`(object_index, time_ms.round() as i64)`) so clicking a
+    /// specific slider head/repeat/tail highlights only that circle in yellow.
+    pub selected_song_points: std::collections::BTreeSet<(usize, i64)>,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
     /// Placement pops and the drag follow of hit diamonds (`hit_motion`), and the resizable panel sizes.
@@ -134,8 +139,10 @@ impl Default for View {
             ruler_axis: Default::default(),
             cycle_drag: None,
             zero_rect_retried: false,
+            center_on_playhead: false,
             zoom_steps: 0,
             slider_lanes: Default::default(),
+            selected_song_points: Default::default(),
             cache: RenderCache::default(),
             motion: Default::default(),
             sizes: Default::default(),
@@ -398,8 +405,9 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             set: String::new(),
             member_colour_keys: members.iter().map(|&m| all[m].colour_key.clone()).collect(),
             // The drum row's own color, else its kind's standard color: the Drums view ignores the
-            // osu! lane color (owner decision R-DRUM-KIT-COLORS-r3).
-            colour: drum.color.clone().or_else(|| drum.standard_color.clone()),
+            // osu! lane color (owner decision R-DRUM-KIT-COLORS-r3). Non-drum "Other lanes" keep
+            // their own osu! lane color so Ctrl+Alt+wheel stays visible on them too.
+            colour: if drum.drum_row_index.is_some() { drum.color.clone().or_else(|| drum.standard_color.clone()) } else { lane.colour.clone() },
             muted: members.iter().all(|&m| all[m].muted),
             solo: members.iter().any(|&m| all[m].solo),
             keys: members.iter().map(|&m| all[m].key.clone()).collect(),
@@ -755,7 +763,7 @@ pub enum Action {
         object: usize,
         shift: bool,
     },
-    /// Expand or collapse the `SliderSamples` drawer above `Song · objects`.
+    /// Expand or collapse the `SliderSamples` drawer below `Song · objects`.
     ToggleSliderSamplesDrawer,
     /// Toggle/cycle a slider's `sliderslide` bar (`Alt+Click` Draw / `Double-click` Select).
     ToggleSliderSlideLane {
@@ -860,6 +868,16 @@ pub enum Action {
     Colour {
         keys: Vec<String>,
         colour: Option<String>,
+    },
+    /// Ctrl+Alt+wheel on a sample-set folder header: cycles the folder tint, or clears it.
+    SetFolderColor {
+        group: String,
+        colour: Option<String>,
+    },
+    /// Ctrl+Alt+wheel on an unassigned Drums view row: cycles its instrument colour by `step`.
+    CycleDrumRowColor {
+        row_index: usize,
+        step: i32,
     },
     /// Alt/Opt-click on a lane's color bar or header: opens the Cubase 8x2 Track Color popover.
     OpenTrackColor {
@@ -1043,21 +1061,23 @@ pub fn show(
     let mut actions = Vec::new();
     let guide_h = crate::timeline_guide::height(app, keys.is_some());
     let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some());
-    let song_top = rect.top() + RULER_H + slider_drawer_h;
-    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H + slider_drawer_h, guide_h, OVERVIEW_H);
+    let song_top = rect.top() + RULER_H;
+    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
     let song_splitter_active =
         crate::timeline_ux::update_song_bar_splitter(ui, song_top, song_top + prev_song_h, rect.left(), rect.right(), view, &mut actions);
-    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H + slider_drawer_h, guide_h, OVERVIEW_H);
+    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
     // The overview row's right end holds the time-zoom strip (P2-02 S3).
     let overview =
         Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
-    let max_lower = (rect.height() - RULER_H - slider_drawer_h - song_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
+    let max_lower = (rect.height() - RULER_H - song_h - slider_drawer_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
     let lower_h = if !app.preferences().show_controller { 0.0 } else { view.sizes.lower_height(view.mixer, rect.height()).min(max_lower) };
     let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
     let lower_grip = crate::panel_sizes::lower_grip(ui, app, view, rect, volume_lane.top(), lower_h);
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, song_top), Pos2::new(main.right(), song_top + song_h));
-    let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom() + guide_h), main.max);
+    let slider_drawer_rect = Rect::from_min_max(Pos2::new(rect.left(), song_row.bottom()), Pos2::new(main.right(), song_row.bottom() + slider_drawer_h));
+    let lanes = Rect::from_min_max(Pos2::new(time_left, slider_drawer_rect.bottom() + guide_h), main.max);
+    crate::tour_targets::record_timeline(ui.ctx(), rect, time_left, song_top, song_row, slider_drawer_rect, lanes, volume_lane, overview);
     let width = main.right() - time_left;
     let zoom_cap = View::zoom_out_cap(song.duration_ms, width);
     if let Some(g) = crate::timeline_paint::take_wave_gain_wheel(ui, song_row, app.wave_gain()) {
@@ -1076,7 +1096,7 @@ pub fn show(
         // One wheel notch is one step: read the raw wheel events, not the (possibly smoothed) zoom.
         let notch = ui.input(|i| {
             i.events.iter().find_map(|e| match e {
-                egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => Some(delta.y),
+                egui::Event::MouseWheel { delta, modifiers, .. } if (modifiers.ctrl || modifiers.command) && delta.y != 0.0 => Some(delta.y),
                 _ => None,
             })
         });
@@ -1089,7 +1109,7 @@ pub fn show(
                     _ => None,
                 })
             });
-            header_wheel = hover.zip(alt_step).map(|(p, step)| (p.y, step));
+            header_wheel = hover.filter(|p| p.y >= lanes.top() && p.y < lanes.bottom()).zip(alt_step).map(|(p, step)| (p.y, step));
             // A plain wheel over the lane names scrolls the rows, as over the lanes (Tauri's column scrolls).
             if notch.is_none() && keys.is_none() {
                 let dy: f32 = ui.input(|i| {
@@ -1153,8 +1173,7 @@ pub fn show(
                     }
                 } else if zoom_time {
                     let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
-                    // Tauri: zoom *= exp(-deltaY * 0.003), a notch being ~100 px there and 40 here.
-                    view.zoom_at(x, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
+                    crate::follow_ui::zoom_timeline(view, x, width, playhead_ms, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
                 } else if pan {
                     view.start_ms -= f64::from(if horizontal { pan_px.x } else { pan_px.y }) * view.ms_per_px;
                 } else if seek {
@@ -1185,14 +1204,13 @@ pub fn show(
     }
     crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
-    let slider_drawer_rect = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + RULER_H), Pos2::new(main.right(), song_top));
     let over_slider_drawer = !view.ruler_scrubbing
         && slider_drawer_h > 0.5
         && ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| slider_drawer_rect.contains(p));
-    // A press on the Song row's legend and zoom control is the control's, not a scrub start.
-    let over_wave_control =
-        !view.ruler_scrubbing && view.show_waveform && !app.active_waveform().is_empty() && crate::timeline_paint::over_wave_gain_control(ui, song_row);
+    let wave_controls = view.show_waveform && !app.active_waveform().is_empty();
+    let over_wave_control = !view.ruler_scrubbing && wave_controls && crate::timeline_paint::over_wave_gain_control(ui, song_row);
     let allow_song_click = !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy() && !over_wave_control;
+    crate::song_objects_ui::sync_selected_song_points(view, app);
     let song_obj_clicked =
         keys.is_none() && crate::song_objects_ui::hit_test_song_object_click(ui, song_row, time_left, main.right(), view, song, allow_song_click, &mut actions);
     let ruler_blocked = song_splitter_active
@@ -1513,8 +1531,12 @@ pub fn show(
     // Timeline bands themed from `theme::palette()`.
     let ruler_band = Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H));
     painter.rect_filled(ruler_band, 0.0, p.ruler);
-    crate::slider_lanes::show(ui, &painter, app, view, slider_drawer_rect, time_left, &mut actions);
     painter.rect_filled(song_row, 0.0, crate::timeline_ux::blend(p.canvas, p.teal, 0.08));
+    let pre_drawer_actions = actions.len();
+    crate::slider_lanes::show(ui, &painter, app, view, slider_drawer_rect, time_left, &mut actions);
+    if song_splitter_active {
+        actions.truncate(pre_drawer_actions);
+    }
     // Rows across the timeline: active lane, striped canvas/alternate_row, folder group, border divider.
     if keys.is_none() {
         let rows_painter = painter.with_clip_rect(lanes);
@@ -1567,7 +1589,7 @@ pub fn show(
         &painter,
         app,
         view,
-        Rect::from_min_max(Pos2::new(rect.left(), song_row.bottom()), Pos2::new(main.right(), lanes.top())),
+        Rect::from_min_max(Pos2::new(rect.left(), slider_drawer_rect.bottom()), Pos2::new(main.right(), lanes.top())),
         time_left,
         song_splitter_active,
         &mut actions,
@@ -1656,7 +1678,7 @@ pub fn show(
         let radii = &view.cache.node_radii.as_ref().expect("populated above").4;
         let digit = (diameter * 0.47).round().max(8.0);
         let shown = crate::song_cull::point_range(|i| song.points[i].1, song.points.len(), view_lo, view_hi);
-        for (at, &(_, time, object)) in song.points.iter().enumerate().take(shown.end).skip(shown.start) {
+        for (at, &(kind, time, object)) in song.points.iter().enumerate().take(shown.end).skip(shown.start) {
             let x = time_left + view.x_of(time);
             if x < time_left - reach || x > main.right() + reach {
                 continue;
@@ -1671,7 +1693,8 @@ pub fn show(
             let covered = next.is_some_and(|(nx, nr)| nx - nr < x + digit / 3.0);
             let shown_combo = if head && number > 0 && !covered { number } else { 0 };
             if !skin.piece(&objects_painter, Pos2::new(x, object_y), radius, colour_of(object), 1.0, shown_combo) {
-                objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(ring_w, egui::Color32::WHITE));
+                let outline_col = crate::song_objects_ui::circle_outline_color(app, view, kind, object, time);
+                objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(ring_w, outline_col));
                 if shown_combo > 0 {
                     // Laid out once, painted 5 times (P2-05): the JS strokes the digits 3 px in black at
                     // 55 %; four scaled offsets stand in for it, then the white fill.
@@ -1805,6 +1828,10 @@ pub fn show(
         let row = match header_row {
             HeaderRow::Folder { group, count } => {
                 crate::folder_dnd::paint_folder_header(ui, &painter, rect.left(), time_left, top, ROW_H, lanes_data, group, *count, &mut actions);
+                crate::folder_dnd::paint_folder_timeline_lane(&painter, time_left, main.right(), top, ROW_H, lanes_data, group);
+                if let Some(colour) = crate::folder_dnd::cycled_folder_color(header_wheel, top, ROW_H, lanes_data, group) {
+                    actions.push(Action::SetFolderColor { group: group.clone(), colour });
+                }
                 continue;
             }
             HeaderRow::Divider => {
@@ -1812,15 +1839,10 @@ pub fn show(
                 continue;
             }
             HeaderRow::Drum { name, index } => {
-                // A drum with no lane yet: its name, greyed; a click opens Drum Map Setup.
-                let band = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
-                painter.text(Pos2::new(rect.left() + 12.0, mid), Align2::LEFT_CENTER, format!("{name} · Unassigned"), FontId::proportional(13.0), p.muted);
-                if ui
-                    .interact(band, ui.scope_id().with(("drum-row", i)), Sense::click())
-                    .on_hover_text(format!("{name} · Unassigned. Click to set it up"))
-                    .clicked()
+                if let Some((row_index, step)) =
+                    header_layout::paint_unassigned_drum_header(ui, &painter, rect.left(), time_left, top, ROW_H, i, name, *index, header_wheel, &mut actions)
                 {
-                    actions.push(Action::DrumSetup(*index));
+                    actions.push(Action::CycleDrumRowColor { row_index, step });
                 }
                 continue;
             }
@@ -1912,13 +1934,10 @@ pub fn show(
         if let Some(tip) = crate::lanes::lane_tile_tip(row.icon) {
             ui.interact(tile, ui.scope_id().with(("lane-tile", row.scene_row)), Sense::hover()).on_hover_text(tip);
         }
-        // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
-        if let Some(colour) = &row.colour {
-            painter.rect_filled(
-                Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)),
-                0.0,
-                crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }),
-            );
+        // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3),
+        // or a softer tint inherited from its coloured sample-set folder when uncoloured.
+        if let Some(tint) = crate::folder_dnd::resolved_lane_timeline_tint(row.colour.as_deref(), row.group, lanes_data, active) {
+            painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, tint);
             object_lines(top, top + ROW_H);
         }
         if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
@@ -2248,7 +2267,7 @@ pub fn show(
     match asked {
         Some(crate::zoom_sliders::TimeAsk::Factor(factor)) => {
             let at = view.x_of(playhead_ms);
-            view.zoom_at(if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);
+            crate::follow_ui::zoom_timeline(view, if (0.0..=width).contains(&at) { at } else { width / 2.0 }, width, playhead_ms, factor, zoom_cap);
         }
         Some(crate::zoom_sliders::TimeAsk::Fit) => actions.push(Action::Fit),
         None => {}
@@ -2291,11 +2310,11 @@ pub fn show(
         crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), hover, eff, alt && app.tool() != dawsu_editor::tools::ToolKind::Draw, p);
     }
 
-    if view.show_waveform
-        && !app.active_waveform().is_empty()
-        && let Some(g) = crate::timeline_paint::wave_gain_control(ui, song_row, app.wave_gain())
-    {
-        actions.push(Action::WaveGain(g));
+    if wave_controls {
+        crate::timeline_paint::paint_drum_legend(&painter, song_row);
+        if let Some(g) = crate::timeline_paint::wave_gain_control(ui, song_row, app.wave_gain()) {
+            actions.push(Action::WaveGain(g));
+        }
     }
     crate::timeline_ux::paint_song_bar_splitter(&painter, song_row.bottom(), rect.left(), rect.right(), song_splitter_active, p);
     crate::timeline_ux::paint_playheads(

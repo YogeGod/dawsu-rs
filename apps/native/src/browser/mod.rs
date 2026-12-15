@@ -189,7 +189,7 @@ pub struct Browser {
     pub row_focused: bool,
     /// A row in the window has focus. Never feeds the main window's key routing.
     pub(crate) window_row_focused: bool,
-    /// The browser is in its own OS window; the Media tab shows the picked sample instead.
+    /// The full sample browser is also open in its own OS window.
     pub window_open: bool,
     pub(crate) tree_expanded: BTreeSet<String>,
     /// The docked tab's open filter grid.
@@ -238,39 +238,40 @@ impl Browser {
     }
 }
 
-/// The docked Media tab.
+/// The docked Media tab. Keeps the full docked browser visible even when the pop-out window is open.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
-    if state.window_open {
-        window::picked_card(ui, app, scene, state);
-        return;
-    }
-    ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
-    ui.add_space(6.0);
-    let place = state::refresh(ui.ctx(), app, scene, state);
-    state.root_key = place.root_key.clone();
-    let data_root = app.data_root().to_path_buf();
-    let (pool, fingerprints) = (state.services.pool(&data_root), state.services.fingerprints(&data_root));
-    crate::browser_filters::show_top_bar(ui, app, state, &pool, &fingerprints);
-    entry_ui::show(ui, app, state, place.root.as_deref());
-    crate::browser_filters::show_search_bar(ui, &mut state.query.search, false);
-    if state.filters_open {
-        crate::browser_filters::show(ui, &mut state.query);
-    }
-    if let (Some(source), Some(cache)) = (state.source.as_ref(), state.query_cache.as_ref()) {
-        let tag_names = state.services.tags.as_ref().map(|t| t.tag_names()).unwrap_or_default();
-        let view = facets_ui::FacetView { facets: &source.facets, counts: &cache.result.counts, tag_names: &tag_names };
-        facets_ui::docked_filters(ui, &mut state.filters, &view, &mut state.docked_filter);
-        if state.filters.active_count() > 0 {
-            facets_ui::active_row(ui, &mut state.filters, &source.facets, cache.result.rows.len(), cache.result.total_indexed);
-        }
-    }
-    let budget = (ui.available_height() - PREVIEW_CARD_RESERVE_H).max(92.0);
-    if let Some(ev) = list(ui, app, state, &place, budget, false) {
-        actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
-    }
-    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+    ui.push_id("browser-docked", |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
         ui.add_space(6.0);
-        preview(ui, app, scene, state, 36.0);
+        let place = state::refresh(ui.ctx(), app, scene, state);
+        state.root_key = place.root_key.clone();
+        let data_root = app.data_root().to_path_buf();
+        let (pool, fingerprints) = (state.services.pool(&data_root), state.services.fingerprints(&data_root));
+        crate::browser_filters::show_top_bar(ui, app, state, &pool, &fingerprints);
+        if state.window_open {
+            window::show_popout_strip(ui, state);
+        }
+        entry_ui::show(ui, app, state, place.root.as_deref());
+        crate::browser_filters::show_search_bar(ui, &mut state.query.search, false);
+        if state.filters_open {
+            crate::browser_filters::show(ui, &mut state.query);
+        }
+        if let (Some(source), Some(cache)) = (state.source.as_ref(), state.query_cache.as_ref()) {
+            let tag_names = state.services.tags.as_ref().map(|t| t.tag_names()).unwrap_or_default();
+            let view = facets_ui::FacetView { facets: &source.facets, counts: &cache.result.counts, tag_names: &tag_names };
+            facets_ui::docked_filters(ui, &mut state.filters, &view, &mut state.docked_filter);
+            if state.filters.active_count() > 0 {
+                facets_ui::active_row(ui, &mut state.filters, &source.facets, cache.result.rows.len(), cache.result.total_indexed);
+            }
+        }
+        let budget = (ui.available_height() - PREVIEW_CARD_RESERVE_H).max(92.0);
+        if let Some(ev) = list(ui, app, state, &place, budget, false) {
+            actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            ui.add_space(6.0);
+            preview(ui, app, scene, state, 36.0);
+        });
     });
 }
 

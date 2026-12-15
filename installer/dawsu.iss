@@ -2,14 +2,14 @@
 ;
 ; Installs into %LOCALAPPDATA%\Programs\dawsu by default — no admin rights required.
 ; Override defaults from tools/package-release.ps1 via:
-;   ISCC.exe /DMyAppVersion=2.0.0-beta.3 /DMyAppNumericVersion=2.0.0.10003 /DSourceDir=..\dist\stage\windows-x64 /DOutputDir=..\dist\release installer\dawsu.iss
+;   ISCC.exe /DMyAppVersion=2.0.0-beta.4 /DMyAppNumericVersion=2.0.0.10004 /DSourceDir=..\dist\stage\windows-x64 /DOutputDir=..\dist\release installer\dawsu.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0-beta.3"
+  #define MyAppVersion "2.0.0-beta.4"
 #endif
 
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "2.0.0.10003"
+  #define MyAppNumericVersion "2.0.0.10004"
 #endif
 
 #ifndef SourceDir
@@ -63,6 +63,13 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "assoc_osu"; Description: "Associate .osu beatmap files with {#MyAppName}"; GroupDescription: "File associations (optional):"; Flags: unchecked
 Name: "assoc_osz"; Description: "Associate .osz mapset archives with {#MyAppName}"; GroupDescription: "File associations (optional):"; Flags: unchecked
+Name: "drummaps"; Description: "Community drum maps and credits (no audio)"; GroupDescription: "Sample packs (installed by default)"
+#ifdef HitsoundsDir
+Name: "hitsoundpacks"; Description: "Default hitsound packs (audio)"; GroupDescription: "Sample packs (installed by default)"
+#endif
+#ifdef DrumsDir
+Name: "drumpacks"; Description: "Default drum sample packs (audio)"; GroupDescription: "Sample packs (installed by default)"
+#endif
 
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
@@ -70,11 +77,26 @@ Source: "{#SourceDir}\dawsu_vst3_host.exe"; DestDir: "{app}"; Flags: ignoreversi
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\crates\dawsu-sound-sets\hitsound-packs\drum-maps\*.dawsudrum"; Excludes: "*GGD*,*GetGood*,*Garstka*,*Gartska*"; DestDir: "{app}\Sample Packs\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
+Source: "..\crates\dawsu-sound-sets\hitsound-packs\CREDITS.md"; DestDir: "{app}\Sample Packs\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
+#ifdef HitsoundsDir
+Source: "{#HitsoundsDir}\*"; DestDir: "{app}\Sample Packs\Hitsounds"; Tasks: hitsoundpacks; Flags: recursesubdirs onlyifdoesntexist
+#endif
+#ifdef DrumsDir
+Source: "{#DrumsDir}\*"; DestDir: "{app}\Sample Packs\Drums"; Tasks: drumpacks; Flags: recursesubdirs onlyifdoesntexist
+#endif
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autoprograms}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autoprograms}\{#MyAppName} Drum Maps"; Filename: "{app}\Sample Packs\Drum Maps"; Tasks: drummaps
+#ifdef HitsoundsDir
+Name: "{autoprograms}\{#MyAppName} Hitsounds"; Filename: "{app}\Sample Packs\Hitsounds"; Tasks: hitsoundpacks
+#endif
+#ifdef DrumsDir
+Name: "{autoprograms}\{#MyAppName} Drums"; Filename: "{app}\Sample Packs\Drums"; Tasks: drumpacks
+#endif
 
 [Registry]
 ; Optional per-user .osu file association (HKA resolves to HKCU in per-user mode)

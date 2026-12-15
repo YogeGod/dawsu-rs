@@ -42,7 +42,7 @@ pub(crate) fn right_sound_table(
     ui.vertical(|ui| {
         let table_w = ui.available_width();
         egui::ScrollArea::horizontal().id_salt("drum-setup-table-h").show(ui, |ui| {
-            ui.set_min_width(table_w.min(720.0));
+            ui.set_min_width(table_w.min(820.0));
             table_header_row(ui, state.setup_ui.show_midi_columns);
             ui.separator();
 
@@ -51,7 +51,7 @@ pub(crate) fn right_sound_table(
             let mut pending_move: Option<(usize, usize)> = None;
             let scroll_h = (height - 74.0).max(160.0);
             let scroll_resp = egui::ScrollArea::vertical().id_salt("drum-setup-table-v").max_height(scroll_h).auto_shrink([false, false]).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.spacing_mut().item_spacing.y = 3.0;
                 for (row, colour) in view.rows.iter().zip(&colours) {
                     let (row_rect, grip_rect) = sound_row(ui, app, drums, row, &choices, (vst_live, vst_name.as_deref()), colour, state);
                     state.setup_ui.row_rects.push(row_rect);

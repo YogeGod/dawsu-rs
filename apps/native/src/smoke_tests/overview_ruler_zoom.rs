@@ -474,7 +474,11 @@ fn overview_header_has_the_editors_follow_toggle() {
     assert!(!shows(&harness, 4000.0), "held after the manual scroll");
     let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").rect();
     let warning = theme::palette().warning;
-    let amber = shapes(&harness).iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == warning && button.contains(r.rect.center())));
+    let amber = shapes(&harness).iter().any(|s| match s {
+        egui::Shape::Rect(r) => r.fill == warning && button.contains(r.rect.center()),
+        egui::Shape::Path(p) => p.fill == warning && button.contains(p.visual_bounding_rect().center()),
+        _ => false,
+    });
     assert!(amber, "the suspended Follow button is amber");
     assert!(follow_pref(&harness), "suspending keeps the preference");
     // A click resumes following and the playhead comes back into view.

@@ -73,6 +73,7 @@ pub fn chip_and_search(ui: &egui::Ui, center_x: f32, editor: bool) -> (f32, Sear
 /// Draws the top-bar `Ctrl+K` Search button when space permits. Returns `true` when clicked.
 pub fn search_button(ui: &mut egui::Ui, mode: SearchPillMode) -> bool {
     if mode == SearchPillMode::Hidden {
+        ui.ctx().data_mut(|d| d.insert_temp(search_extra_id(), 0.0_f32));
         return false;
     }
     let extra_gap = (SEARCH_GAP - ui.spacing().item_spacing.x).max(0.0);
@@ -85,9 +86,11 @@ pub fn search_button(ui: &mut egui::Ui, mode: SearchPillMode) -> bool {
         SearchPillMode::Icon => egui::vec2(SEARCH_ICON_W, 32.0),
         SearchPillMode::Hidden => return false,
     };
+    ui.ctx().data_mut(|d| d.insert_temp(search_extra_id(), extra_gap + ui.spacing().item_spacing.x + size.x));
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let fill = if response.hovered() { p.control } else { crate::chrome::well_fill() };
-    ui.painter().rect(rect, egui::CornerRadius::same(crate::theme::RADIUS_SMALL), fill, egui::Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::BrandMenus, rect);
+    let fill = if response.hovered() { p.control } else { p.panel };
+    crate::chrome::squircle(ui.painter(), rect, crate::theme::CONTROL, fill, egui::Stroke::new(1.0, p.border));
     let icon_tint = if response.hovered() { p.text } else { p.secondary };
     match mode {
         SearchPillMode::Icon => {
@@ -146,8 +149,12 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
     // The folded row: the 16 px Menus icon inside the frame's padding (the icon button adds none;
     // measured 40 px).
     let folded_w = FOLD_ICON + 2.0 * MENU_PAD;
-    let shown =
-        egui::Frame::new().fill(p.panel).corner_radius(crate::theme::RADIUS_PANEL).inner_margin(egui::Margin::symmetric(MENU_PAD as i8, 0)).show(ui, |ui| {
+    let shown = egui::Frame::new()
+        .fill(p.panel)
+        .stroke(egui::Stroke::new(1.0, p.border))
+        .corner_radius(crate::theme::RADIUS_PANEL)
+        .inner_margin(egui::Margin::symmetric(MENU_PAD as i8, 0))
+        .show(ui, |ui| {
             ui.set_height(32.0);
             if folded {
                 return fold_button(ui, app, checks);
@@ -164,8 +171,8 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
                         ui.visuals_mut().widgets.hovered.weak_bg_fill = egui::Color32::TRANSPARENT;
                         ui.visuals_mut().widgets.open.bg_fill = egui::Color32::TRANSPARENT;
                         ui.visuals_mut().widgets.open.weak_bg_fill = egui::Color32::TRANSPARENT;
-                        ui.visuals_mut().widgets.hovered.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
-                        ui.visuals_mut().widgets.open.fg_stroke.color = crate::schemes::text_on(p.focus, p.chrome);
+                        ui.visuals_mut().widgets.hovered.fg_stroke.color = crate::schemes::text_on(p.focus, p.panel);
+                        ui.visuals_mut().widgets.open.fg_stroke.color = crate::schemes::text_on(p.focus, p.panel);
                         menus::show(ui, app, checks)
                     })
                     .inner
@@ -173,6 +180,7 @@ pub fn menus_row(ui: &mut egui::Ui, app: &mut Application, checks: Checks, cente
             .inner
         });
     // The header's fit counts the menus at their folded width (`record_header_fit`).
+    crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::BrandMenus, shown.response.rect);
     let unfolded_extra = if folded { 0.0 } else { (shown.response.rect.width() - folded_w).max(0.0) };
     ui.ctx().data_mut(|d| d.insert_temp(menus_extra_id(), unfolded_extra));
     shown.inner
@@ -183,6 +191,10 @@ const FOLD_ICON: f32 = 16.0;
 
 fn menus_extra_id() -> egui::Id {
     egui::Id::unique("dawsu-top-bar-menus-extra")
+}
+
+fn search_extra_id() -> egui::Id {
+    egui::Id::unique("dawsu-top-bar-search-extra")
 }
 
 /// The folded menus: one icon button whose popup holds File…Help as submenus, built by the same
@@ -224,7 +236,9 @@ pub fn header_fit_level(ctx: &egui::Context, editor: bool, overview: bool, bar_w
 /// guess would stay as the level's width).
 pub fn record_header_fit(ctx: &egui::Context, level: usize, slot_w: f32, flex_w: f32, bar_w: f32) {
     if let Some(transport) = last_transport_rect(ctx) {
-        let flex_extra = (flex_w - CHIP_FLOOR).max(0.0);
+        let search_extra = ctx.data(|d| d.get_temp::<f32>(search_extra_id())).unwrap_or(0.0);
+        let chip_w = (flex_w - search_extra).max(0.0);
+        let flex_extra = search_extra + (chip_w - CHIP_FLOOR).max(0.0);
         // The menus fold on their own (`fold_menus`) too: a wide window's unfolded row counts folded.
         let menus_extra = ctx.data(|d| d.get_temp::<f32>(menus_extra_id())).unwrap_or(0.0);
         crate::fit::record(ctx, header_fit_id(), level, bar_w - slot_w - flex_extra - menus_extra + transport.width(), bar_w);
@@ -242,6 +256,7 @@ pub fn centered_in_slot(ui: &mut egui::Ui, slot: Rect, center_x: f32, add: impl 
             let drawn = ui.scope(add).response.rect;
             ui.ctx().data_mut(|d| d.insert_temp(transport_id(), drawn));
             if (drawn.width() - width).abs() > 0.5 {
+                ui.ctx().request_discard("recenter top-bar transport after width change");
                 ui.ctx().request_repaint();
             }
         });

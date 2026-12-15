@@ -76,7 +76,7 @@ pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset, short: bool)
     let p = crate::theme::palette();
     let width = workspace_toggle_width(short);
     let (outer, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::hover());
-    ui.painter().rect(outer, CornerRadius::same(crate::theme::RADIUS_SMALL), p.control, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+    crate::chrome::squircle(ui.painter(), outer, crate::theme::CONTROL, p.control, Stroke::new(1.0, p.border));
     let half = (width - 4.0) * 0.5;
     let mut picked = None;
     for (i, (mode, label, letter, tip)) in [
@@ -98,7 +98,7 @@ pub fn workspace_toggle(ui: &mut egui::Ui, preset: WorkspacePreset, short: bool)
         } else {
             egui::Color32::TRANSPARENT
         };
-        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+        crate::chrome::squircle_filled(ui.painter(), rect, crate::theme::CONTROL, fill);
         let ink = if active { p.accent_ink } else { p.muted };
         let font = if active { crate::theme::semibold(11.5) } else { crate::theme::medium(11.5) };
         let galley = ui.painter().layout_no_wrap(if short { letter } else { label }.into(), font, ink);

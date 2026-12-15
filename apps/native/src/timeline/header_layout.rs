@@ -211,11 +211,44 @@ pub fn mute_solo(
     response.on_hover_text(tip).clicked()
 }
 
-/// The colour step a Ctrl+Alt+wheel notch over a lane header asks for (down: the next swatch), or
-/// `None`. Ctrl alone zooms elsewhere, so a zoom that strays over the headers no longer recolors a
-/// lane without a word (UX review L9).
+/// The colour step a Ctrl+Alt+wheel notch over a lane, folder, or drum header asks for (down: the
+/// next swatch), or `None`. Ctrl alone zooms elsewhere, so a zoom that strays over the headers no
+/// longer recolors a lane without a word (UX review L9).
 pub fn header_wheel_step(modifiers: egui::Modifiers, delta_y: f32) -> Option<i32> {
-    (modifiers.command && modifiers.alt && delta_y != 0.0).then_some(if delta_y < 0.0 { 1 } else { -1 })
+    ((modifiers.ctrl || modifiers.command) && modifiers.alt && delta_y != 0.0).then_some(if delta_y < 0.0 { 1 } else { -1 })
+}
+
+/// Paints an unassigned Drums view row (`HeaderRow::Drum`): opens Drum Map Setup on click and
+/// returns `Some((row_index, step))` when `Ctrl+Alt+wheel` lands on it to cycle its instrument
+/// colour.
+#[expect(clippy::too_many_arguments, reason = "plain header row geometry from timeline::show")]
+pub fn paint_unassigned_drum_header(
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    rect_left: f32,
+    time_left: f32,
+    top: f32,
+    row_h: f32,
+    slot_index: usize,
+    name: &str,
+    row_index: Option<usize>,
+    header_wheel: Option<(f32, i32)>,
+    actions: &mut Vec<Action>,
+) -> Option<(usize, i32)> {
+    let p = crate::theme::palette();
+    let mid = top + row_h / 2.0;
+    let band = Rect::from_min_max(Pos2::new(rect_left, top), Pos2::new(time_left, top + row_h));
+    painter.text(Pos2::new(rect_left + 12.0, mid), Align2::LEFT_CENTER, format!("{name} · Unassigned"), egui::FontId::proportional(13.0), p.muted);
+    if ui
+        .interact(band, ui.scope_id().with(("drum-row", slot_index)), Sense::click())
+        .on_hover_text(format!("{name} · Unassigned. Click to set it up, Ctrl+Alt+wheel to cycle color"))
+        .clicked()
+    {
+        actions.push(Action::DrumSetup(row_index));
+    }
+    let idx = row_index?;
+    let (_, step) = header_wheel.filter(|(y, _)| (top..top + row_h).contains(y))?;
+    Some((idx, step))
 }
 
 /// The label of the row under the lanes that shows osu!'s hidden default lanes (UX review L7).
@@ -523,10 +556,15 @@ mod tests {
 
     #[test]
     fn only_ctrl_alt_wheel_recolors_a_lane() {
-        let ctrl = egui::Modifiers::COMMAND;
+        let cmd = egui::Modifiers::COMMAND;
+        let ctrl = egui::Modifiers::CTRL;
+        assert_eq!(header_wheel_step(cmd, -1.0), None, "Command alone zooms, never recolors");
         assert_eq!(header_wheel_step(ctrl, -1.0), None, "Ctrl alone zooms, never recolors");
+        assert_eq!(header_wheel_step(cmd.plus(egui::Modifiers::ALT), -1.0), Some(1));
+        assert_eq!(header_wheel_step(cmd.plus(egui::Modifiers::ALT), 1.0), Some(-1));
         assert_eq!(header_wheel_step(ctrl.plus(egui::Modifiers::ALT), -1.0), Some(1));
         assert_eq!(header_wheel_step(ctrl.plus(egui::Modifiers::ALT), 1.0), Some(-1));
+        assert_eq!(header_wheel_step(ctrl.plus(egui::Modifiers::ALT), 0.0), None);
         assert_eq!(header_wheel_step(egui::Modifiers::ALT, 1.0), None);
     }
 

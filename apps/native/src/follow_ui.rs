@@ -29,6 +29,7 @@ impl FollowState {
     /// `scroll_ms` (`view.start_ms`). `FollowMode::Off` never writes `scroll_ms` during playback;
     /// deliberate out-of-view navigation commands (`Go to Start`, bookmarks, `Go to Time`)
     /// reveal their target only when `seek_revision` advances.
+    #[expect(clippy::too_many_arguments, reason = "pure state-machine reconciliation over live timeline viewport")]
     pub fn sync_and_scroll(
         &mut self,
         follow_pref: bool,
@@ -37,6 +38,7 @@ impl FollowState {
         current_scroll_ms: f64,
         width_ms: f64,
         playhead_ms: f64,
+        keep_centered_on_seek: bool,
     ) -> Option<f64> {
         let style = self.style();
         self.mode = self.mode.sync(follow_pref, style).on_playback_state(playing, style);
@@ -51,11 +53,16 @@ impl FollowState {
             return Some(scroll);
         }
 
-        if explicit_jump && width_ms > 0.0 && (playhead_ms < current_scroll_ms || playhead_ms > current_scroll_ms + width_ms) {
-            return Some(match self.mode {
-                FollowMode::Active(FollowStyle::StationaryCursor) => playhead_ms - width_ms * 0.5,
-                _ => playhead_ms - width_ms * 0.1,
-            });
+        if explicit_jump && width_ms > 0.0 {
+            if keep_centered_on_seek && self.mode == FollowMode::Active(FollowStyle::StationaryCursor) {
+                return Some(playhead_ms - width_ms * 0.5);
+            }
+            if playhead_ms < current_scroll_ms || playhead_ms > current_scroll_ms + width_ms {
+                return Some(match self.mode {
+                    FollowMode::Active(FollowStyle::StationaryCursor) => playhead_ms - width_ms * 0.5,
+                    _ => playhead_ms - width_ms * 0.1,
+                });
+            }
         }
         None
     }
@@ -220,5 +227,16 @@ pub fn detect_timeline_canvas_press(ui: &egui::Ui, hovered: bool, timeline_rect:
         && pointer_on_background(ui.ctx(), p)
     {
         actions.push(Action::TimelineInteract);
+    }
+}
+
+/// Applies a horizontal timeline zoom, anchoring on the centered playhead whenever Follow + Center
+/// (`view.center_on_playhead`) is active so zooming never shifts the playhead off-center.
+pub fn zoom_timeline(view: &mut View, anchor_x: f32, width: f32, playhead_ms: f64, factor: f64, zoom_cap: f64) {
+    if view.center_on_playhead {
+        view.zoom_at(width * 0.5, factor, zoom_cap);
+        view.start_ms = playhead_ms - f64::from(width) * view.ms_per_px * 0.5;
+    } else {
+        view.zoom_at(anchor_x, factor, zoom_cap);
     }
 }

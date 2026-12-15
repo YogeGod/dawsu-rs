@@ -26,17 +26,21 @@ pub struct DrumMapListItem {
     pub id: String,
     pub name: String,
     pub builtin: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub pack: bool,
     pub active: bool,
     pub row_count: usize,
 }
 
-/// Cached user Drum Map library rooted at `<data_root>/drum-maps/`.
+/// Cached user Drum Map library rooted at `<data_root>/drum-maps/`, plus installed/community pack maps.
 #[derive(Default)]
 pub(crate) struct DrumMapLibrary {
     loaded_root: Option<PathBuf>,
+    loaded_pack_dir: Option<PathBuf>,
     /// The [`LIBRARY_GENERATION`] the maps were read at.
     loaded_generation: u64,
     maps: Vec<DrumMap>,
+    pack_maps: Vec<DrumMap>,
     seq: u64,
 }
 
@@ -45,16 +49,23 @@ pub(crate) struct DrumMapLibrary {
 static LIBRARY_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 impl DrumMapLibrary {
-    /// Lazily loads `<data_root>/drum-maps/*.dawsudrum` once per `data_root` (zero per-frame disk
-    /// I/O), and again after "Apply to all drum maps" wrote them.
+    /// Lazily loads `<data_root>/drum-maps/*.dawsudrum` and installed/community pack `.dawsudrum`
+    /// maps once per `data_root` (zero per-frame disk I/O), and again after "Apply to all drum maps".
     pub(crate) fn ensure_loaded(&mut self, data_root: &Path) {
+        let dir = self.loaded_pack_dir.clone().or_else(|| default_pack_drum_maps_dir(data_root));
+        self.ensure_loaded_with_packs(data_root, dir.as_deref());
+    }
+
+    pub(crate) fn ensure_loaded_with_packs(&mut self, data_root: &Path, pack_dir: Option<&Path>) {
         let generation = LIBRARY_GENERATION.load(std::sync::atomic::Ordering::Relaxed);
         if self.loaded_root.as_deref() == Some(data_root) && self.loaded_generation == generation {
             return;
         }
         self.loaded_root = Some(data_root.to_path_buf());
+        self.loaded_pack_dir = pack_dir.map(Path::to_path_buf);
         self.loaded_generation = generation;
         self.maps.clear();
+        self.pack_maps = crate::media_pool::load_pack_drum_maps(pack_dir);
         let dir = library_dir(data_root);
         let Ok(entries) = fs::read_dir(&dir) else {
             return;
@@ -100,8 +111,12 @@ impl DrumMapLibrary {
         self.maps.iter().any(|m| m.id == id)
     }
 
+    pub(crate) fn is_installed_pack(&self, id: &str) -> bool {
+        self.pack_maps.iter().any(|m| m.id == id)
+    }
+
     pub(crate) fn get(&self, id: &str) -> Option<&DrumMap> {
-        self.maps.iter().find(|m| m.id == id)
+        self.maps.iter().find(|m| m.id == id).or_else(|| self.pack_maps.iter().find(|m| m.id == id))
     }
 
     pub(crate) fn find_by_name_ci(&self, name: &str) -> Option<&DrumMap> {
@@ -120,7 +135,7 @@ impl DrumMapLibrary {
             let hi = (((salt ^ (self.seq.wrapping_mul(0x9e37_79b9_7f4a_7c15))) as u32) & 0x00ff_ffff) | 1;
             let lo = (self.seq ^ (salt >> 16)) & 0x0000_ffff_ffff_ffff;
             let id = format!("d1{hi:06x}-0000-4000-8000-{lo:012x}");
-            let taken = avoid.contains(&id) || self.maps.iter().any(|m| m.id == id || m.rows.iter().any(|r| r.id == id));
+            let taken = avoid.contains(&id) || self.maps.iter().chain(&self.pack_maps).any(|m| m.id == id || m.rows.iter().any(|r| r.id == id));
             if !taken && is_valid_guid(&id) {
                 return id;
             }
@@ -128,7 +143,7 @@ impl DrumMapLibrary {
     }
 
     fn unique_name(&self, base: &str) -> String {
-        let mut taken: HashSet<String> = self.maps.iter().map(|m| m.name.to_ascii_lowercase()).collect();
+        let mut taken: HashSet<String> = self.maps.iter().chain(&self.pack_maps).map(|m| m.name.to_ascii_lowercase()).collect();
         for &(name, _) in BUILTIN_DRUM_MAPS {
             taken.insert(name.to_ascii_lowercase());
         }
@@ -270,10 +285,10 @@ impl DrumMapLibrary {
         Ok(map)
     }
 
-    /// Removes a user library map by GUID. Refuses built-in presets.
+    /// Removes a user library map by GUID. Refuses built-in and installed pack presets.
     pub(crate) fn remove(&mut self, data_root: &Path, id: &str) -> Result<bool, String> {
         self.ensure_loaded(data_root);
-        if id.starts_with(BUILTIN_PREFIX) {
+        if id.starts_with(BUILTIN_PREFIX) || (!self.contains_id(id) && self.is_installed_pack(id)) {
             return Err("Built-in drum map presets cannot be removed.".into());
         }
         if !is_valid_guid(id) {
@@ -288,31 +303,18 @@ impl DrumMapLibrary {
         Ok(self.maps.len() != before)
     }
 
-    /// Builds the left-sidebar `Drum maps` list: user/loaded maps first, then built-in presets.
+    /// Builds the left-sidebar `Drum maps` list: user maps, built-in presets, then pack drum maps.
     pub(crate) fn list_items(&self, active_id: &str, active_name: &str, active_rows: usize) -> Vec<DrumMapListItem> {
         let mut items = Vec::new();
         let mut active_matched = false;
         for map in &self.maps {
             let is_active = map.id == active_id;
             active_matched |= is_active;
-            items.push(DrumMapListItem {
-                id: map.id.clone(),
-                name: map.name.clone(),
-                builtin: false,
-                active: is_active,
-                row_count: if is_active { active_rows } else { map.rows.len() },
-            });
+            let row_count = if is_active { active_rows } else { map.rows.len() };
+            items.push(DrumMapListItem { id: map.id.clone(), name: map.name.clone(), builtin: false, pack: false, active: is_active, row_count });
         }
-        let mut builtin_names: Vec<&'static str> = Vec::new();
-        for name in ["General MIDI", DEFAULT_OSU_KIT_NAME] {
-            builtin_names.push(name);
-        }
-        for &name in INSTRUMENT_KIT_PRESETS {
-            if !builtin_names.contains(&name) {
-                builtin_names.push(name);
-            }
-        }
-        for &(name, _) in BUILTIN_DRUM_MAPS {
+        let mut builtin_names: Vec<&'static str> = vec!["General MIDI", DEFAULT_OSU_KIT_NAME];
+        for name in INSTRUMENT_KIT_PRESETS.iter().copied().chain(BUILTIN_DRUM_MAPS.iter().map(|(n, _)| *n)) {
             if !builtin_names.contains(&name) {
                 builtin_names.push(name);
             }
@@ -321,10 +323,21 @@ impl DrumMapLibrary {
             let id = builtin_id(name);
             let is_active = !active_matched && (active_id == id || active_name == name);
             active_matched |= is_active;
-            items.push(DrumMapListItem { id, name: name.to_string(), builtin: true, active: is_active, row_count: if is_active { active_rows } else { 0 } });
+            let row_count = if is_active { active_rows } else { 0 };
+            items.push(DrumMapListItem { id, name: name.to_string(), builtin: true, pack: false, active: is_active, row_count });
+        }
+        for map in &self.pack_maps {
+            if self.maps.iter().any(|u| u.id.eq_ignore_ascii_case(&map.id)) {
+                continue;
+            }
+            let is_active = !active_matched && map.id == active_id;
+            active_matched |= is_active;
+            let row_count = if is_active { active_rows } else { map.rows.len() };
+            items.push(DrumMapListItem { id: map.id.clone(), name: map.name.clone(), builtin: true, pack: true, active: is_active, row_count });
         }
         if !active_matched && !active_name.is_empty() {
-            items.insert(0, DrumMapListItem { id: active_id.to_string(), name: active_name.to_string(), builtin: false, active: true, row_count: active_rows });
+            let (id, name, row_count) = (active_id.to_string(), active_name.to_string(), active_rows);
+            items.insert(0, DrumMapListItem { id, name, builtin: false, pack: false, active: true, row_count });
         }
         items
     }
@@ -336,6 +349,10 @@ pub(crate) fn builtin_id(name: &str) -> String {
 
 pub(crate) fn parse_builtin_id(id: &str) -> Option<&str> {
     id.strip_prefix(BUILTIN_PREFIX)
+}
+
+pub(crate) fn default_pack_drum_maps_dir(data_root: &Path) -> Option<PathBuf> {
+    crate::media_pool::installed_drum_maps_dir_for(data_root)
 }
 
 fn library_dir(data_root: &Path) -> PathBuf {
@@ -1138,5 +1155,101 @@ mod osu_target_tests {
         assert_eq!(kit.rows[1].kind, DrumKind::FloorTom, "a kind set apart from the name stays");
         assert_eq!(kit.rows[1].shown_color(), drum_kind_color(DrumKind::FloorTom));
         assert_eq!(kit.rows[1].name, "Tom X");
+    }
+
+    #[test]
+    fn installed_and_community_pack_drum_maps_load_select_override_and_exclude_ggd() {
+        use dawsu_hitsounding::drums::{DrumKind, DrumMap, DrumRow, write_dawsudrum};
+        let scratch = Scratch::new("drum-library-pack-maps");
+        let data_root = scratch.path("data");
+        let pack_dir = scratch.path("app").join("Sample Packs").join("Drum Maps");
+        std::fs::create_dir_all(&pack_dir).unwrap();
+
+        let make_map = |id: &str, name: &str, row_name: &str| DrumMap {
+            id: id.into(),
+            name: name.into(),
+            rows: vec![DrumRow {
+                id: "f1000000-0000-4000-8000-000000000001".into(),
+                name: row_name.into(),
+                lane: Some("BeatmapFile|drum-hitnormal.wav".into()),
+                slot: Some("BeatmapFile|drum-hitnormal.wav".into()),
+                midi_note: Some(36),
+                choke_group: None,
+                input_note: None,
+                midi_channel: None,
+                snap_divisor: None,
+                muted: false,
+                kind: DrumKind::Kick,
+                color: None,
+            }],
+            audio: Vec::new(),
+        };
+
+        let installed_id = "f2000000-0000-4000-8000-000000000001";
+        let installed = make_map(installed_id, "Custom Pack Setup", "Pack Kick");
+        // Human filename (not GUID) as installed by installer/dawsu.iss.
+        std::fs::write(pack_dir.join("Custom Pack Setup (Human Name).dawsudrum"), write_dawsudrum(&installed).unwrap()).unwrap();
+
+        // GGD-named files must be excluded by filename or internal map name.
+        for (file, map_name, id) in [
+            ("GGD P5.dawsudrum", "P5 Kit", "f2000000-0000-4000-8000-000000000002"),
+            ("GetGood Modern.dawsudrum", "Modern Kit", "f2000000-0000-4000-8000-000000000003"),
+            ("Matt Garstka.dawsudrum", "Signature Kit", "f2000000-0000-4000-8000-000000000004"),
+            ("Plain.dawsudrum", "Gartska Kit", "f2000000-0000-4000-8000-000000000005"),
+        ] {
+            let map = make_map(id, map_name, "Kick");
+            std::fs::write(pack_dir.join(file), write_dawsudrum(&map).unwrap()).unwrap();
+        }
+
+        let mut lib = super::DrumMapLibrary::default();
+        lib.ensure_loaded_with_packs(&data_root, Some(&pack_dir));
+
+        // 1. Human-named installed map loads and is selectable by id.
+        let loaded = lib.get(installed_id).expect("installed pack drum map must load");
+        assert_eq!(loaded.name, "Custom Pack Setup");
+        assert!(lib.is_installed_pack(installed_id));
+        assert!(!lib.contains_id(installed_id));
+
+        // 2. Compiled-in community pack drum maps from dawsu-sound-sets are also present.
+        let community_id = "1eab6f37-1ed7-b424-3e7e-e6583308c627"; // midorijeon [BASIC] Metal
+        let community = lib.get(community_id).expect("community pack drum map must load");
+        assert_eq!(community.name, "midorijeon [BASIC] Metal");
+
+        // 3. GGD maps are excluded.
+        for excluded_id in [
+            "f2000000-0000-4000-8000-000000000002",
+            "f2000000-0000-4000-8000-000000000003",
+            "f2000000-0000-4000-8000-000000000004",
+            "f2000000-0000-4000-8000-000000000005",
+        ] {
+            assert!(lib.get(excluded_id).is_none(), "GGD map {excluded_id} must be excluded");
+        }
+
+        // 4. List items mark pack maps with builtin=true, pack=true and protect them from removal.
+        let items = lib.list_items(installed_id, "Custom Pack Setup", 1);
+        let item = items.iter().find(|i| i.id == installed_id).expect("installed map in list_items");
+        assert!(item.builtin && item.pack && item.active);
+        assert_eq!(items.iter().filter(|i| !i.builtin).count(), 0, "pack maps must not inflate custom user map count");
+        assert!(lib.remove(&data_root, installed_id).unwrap_err().contains("cannot be removed"));
+
+        // 5. A user-saved map with the same id overrides the pack map without duplication and stays removable.
+        let user_override = make_map(installed_id, "My Override Setup", "User Kick");
+        lib.save_map(&data_root, &user_override).unwrap();
+        assert_eq!(lib.get(installed_id).unwrap().name, "My Override Setup");
+        let after_override = lib.list_items(installed_id, "My Override Setup", 1);
+        assert_eq!(after_override.iter().filter(|i| i.id == installed_id).count(), 1, "override must not duplicate pack entry");
+        let custom_item = after_override.iter().find(|i| i.id == installed_id).unwrap();
+        assert!(!custom_item.builtin && !custom_item.pack);
+        assert_eq!(lib.remove(&data_root, installed_id), Ok(true));
+        assert_eq!(lib.get(installed_id).unwrap().name, "Custom Pack Setup", "removing user override reveals pack map again");
+        assert!(lib.remove(&data_root, installed_id).unwrap_err().contains("cannot be removed"));
+
+        // 6. End-to-end DrumMapAction::SelectMap selects a community pack map cleanly.
+        let (mut app, mut drums, hs, _) = vst_kit(&scratch);
+        drums.apply_action_and_sync(&mut app, &hs, DrumMapAction::SelectMap { id: community_id.into() }).unwrap();
+        let view = drums.build_view(&app, true).unwrap().drum_view;
+        assert_eq!(view.active_id, community_id);
+        assert_eq!(view.name, "midorijeon [BASIC] Metal");
+        assert!(view.maps.iter().any(|m| m.id == community_id && m.active && m.pack && m.builtin));
     }
 }

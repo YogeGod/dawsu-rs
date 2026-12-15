@@ -190,9 +190,11 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         if let Some(tab) = next_tab
             && tab != active_tab
         {
-            // The browser window keeps its preview when the tab changes.
-            if active_tab == RightZoneTab::Media && !browser.window_open {
-                app.cancel_media_preview();
+            // The browser window keeps its preview when the tab changes, while docked focus clears.
+            if active_tab == RightZoneTab::Media {
+                if !browser.window_open {
+                    app.cancel_media_preview();
+                }
                 browser.row_focused = false;
             }
             active_tab = tab;
@@ -226,7 +228,9 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     }
     if fold_right {
         show_browser = false;
-        app.cancel_media_preview();
+        if !browser.window_open {
+            app.cancel_media_preview();
+        }
         browser.row_focused = false;
     }
     if (show_browser, show_inspector) != (app.preferences().show_browser, app.preferences().show_inspector) {
@@ -283,7 +287,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     let fold_rect = Rect::from_center_size(Pos2::new(bar_rect.right() - fold_w * 0.5, bar_rect.center().y), vec2(fold_w, 24.0));
     let fold_resp = ui.interact(fold_rect, ui.scope_id().with("right-zone-fold"), Sense::click());
     if fold_resp.hovered() {
-        ui.painter().rect_filled(fold_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
+        chrome::squircle_filled(ui.painter(), fold_rect, theme::CONTROL, p.hover);
     }
     if let Some(tex) = chrome::icon(ui.ctx(), "PanelRight") {
         let icon_r = Rect::from_center_size(fold_rect.center(), vec2(14.0, 14.0));
@@ -314,7 +318,7 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
         let tab_rect = Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom()));
         let resp = ui.interact(tab_rect, ui.scope_id().with(("right-zone-tab", tab.id())), Sense::click());
         if resp.hovered() && !is_active {
-            ui.painter().rect_filled(tab_rect.shrink2(vec2(1.0, 3.0)), CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
+            chrome::squircle_filled(ui.painter(), tab_rect.shrink2(vec2(1.0, 3.0)), theme::CONTROL, p.hover);
         }
         let text_color = if is_active || resp.hovered() { p.text } else { p.secondary };
         let gx = tab_rect.center().x - g.size().x * 0.5;

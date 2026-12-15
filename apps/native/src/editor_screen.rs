@@ -7,7 +7,7 @@ impl Native {
     /// Draws the editor body under the top bar and runs its asks.
     pub(crate) fn show_editor(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, path: &Option<PathBuf>, other_modal: bool) {
         // Edge-pinned compact/full workspace ribbon (Wave 2 W2-Q4).
-        let mixer_active = self.mixer.open && self.app.preferences().show_controller;
+        let drawer_active = self.app.preferences().show_controller;
         crate::perf_probe::probe!(ribbon_probe = "editor.ribbon");
         let ribbon_ask = crate::ribbon::show(
             ui,
@@ -24,7 +24,7 @@ impl Native {
                 follow: &mut self.follow,
                 roll: &mut self.roll,
                 color_popover: &mut self.color_popover,
-                mixer_active,
+                mixer_active: drawer_active,
             },
         );
         crate::perf_probe::probe_end!(ribbon_probe);
@@ -36,13 +36,10 @@ impl Native {
             self.token = None;
         }
         if ribbon_ask.toggle_mixer {
-            if mixer_active {
-                self.mixer.open = false;
-            } else {
-                if !self.app.preferences().show_controller {
-                    self.app.update_preferences(|pr| pr.show_controller = true);
-                    self.app.save_preferences();
-                }
+            let next = !self.app.preferences().show_controller;
+            self.app.update_preferences(|pr| pr.show_controller = next);
+            self.app.save_preferences();
+            if next && self.mixer.open {
                 self.mixer.open();
             }
         }
@@ -83,6 +80,12 @@ impl Native {
             self.browser.row_focused = false;
         }
         self.zones = zone_outcome.rects;
+        if let Some(r) = self.zones.left_inspector {
+            crate::tour_targets::record(ctx, crate::tour_targets::TourTarget::LeftInspector, r);
+        }
+        if let Some(r) = self.zones.right_zone {
+            crate::tour_targets::record(ctx, crate::tour_targets::TourTarget::RightBrowser, r);
+        }
         crate::perf_probe::probe_end!(zones_probe);
         match zone_outcome.inspector_ask {
             Some(inspector::Ask::Generate) => self.generate.open(&self.app),
@@ -147,6 +150,7 @@ impl Native {
             let playhead = self.app.visual_position_ms();
             let prev_follow = self.follow.mode;
             let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());
+            let osu_preset = self.app.preferences().key_preset == "osu!";
             if let Some(scroll) = self.follow.sync_and_scroll(
                 self.app.preferences().follow,
                 self.app.is_playing(),
@@ -154,11 +158,15 @@ impl Native {
                 self.view.start_ms,
                 f64::from(width_px) * self.view.ms_per_px,
                 playhead,
+                osu_preset,
             ) {
                 // Clamp as `timeline::show` does, so its clamp never reads as a user pan that suspends Follow.
                 self.view.start_ms = scroll;
                 self.view.clamp_start(self.song.duration_ms, width_px);
             }
+            let center_active = self.follow.mode == dawsu_editor::FollowMode::Active(dawsu_editor::FollowStyle::StationaryCursor);
+            let osu_center_lock = center_active && osu_preset;
+            self.view.center_on_playhead = center_active;
             // A row opened from the Overview, or a `Ctrl+G` jump from the transport clock: centre the playhead.
             let jumped_ms = self.transport.take_jumped_ms();
             if let Some(ms) = self.overview.centre.take().or(jumped_ms) {
@@ -167,6 +175,7 @@ impl Native {
                 self.view.clamp_start(self.song.duration_ms, width_px);
             }
             let prev_start_ms = self.view.start_ms;
+            let prev_ms_per_px = self.view.ms_per_px;
             let snap = self.scene.as_ref().map(keysounds::SnapScene::of).unwrap_or_default();
             let draw_key = self.keys_mode.then(|| "3".to_string());
             self.app.set_keysounds_playback(self.keys_mode);
@@ -177,7 +186,11 @@ impl Native {
             crate::perf_probe::probe!(timeline_probe = "editor.timeline");
             let actions = timeline::show(ui, &self.app, &self.lanes, &self.song, &mut self.view, playhead, keys, &mut self.preview.skin);
             crate::perf_probe::probe_end!(timeline_probe);
-            if (self.view.start_ms - prev_start_ms).abs() > 1e-6 {
+            let zoomed = (self.view.ms_per_px - prev_ms_per_px).abs() > 1e-9;
+            if zoomed && center_active {
+                self.view.start_ms = playhead - f64::from(width_px) * self.view.ms_per_px * 0.5;
+                self.view.clamp_start(self.song.duration_ms, width_px);
+            } else if (self.view.start_ms - prev_start_ms).abs() > 1e-6 && !osu_center_lock {
                 self.follow.suspend_if_playing(self.app.is_playing());
             }
             self.mixer_rect = self.view.mixer_rect;
@@ -221,7 +234,11 @@ impl Native {
                     timeline::Action::ApplyVolumeLine(env) => {
                         self.app.apply_editor_volume_line(env, "Volume line");
                     }
-                    timeline::Action::TimelineInteract => self.follow.suspend_if_playing(self.app.is_playing()),
+                    timeline::Action::TimelineInteract => {
+                        if !osu_center_lock {
+                            self.follow.suspend_if_playing(self.app.is_playing());
+                        }
+                    }
                     timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
                     timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
                     timeline::Action::Snap(divisor) => {
@@ -380,6 +397,18 @@ impl Native {
                     timeline::Action::Colour { keys, colour } => {
                         color_popover::set_lanes_color(&mut self.app, &mut self.drums, self.scene.as_ref(), &keys, colour.as_deref())
                     }
+                    timeline::Action::SetFolderColor { group, colour } => {
+                        if let Err(error) = self.app.set_folder_color(&group, colour.as_deref()) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
+                    timeline::Action::CycleDrumRowColor { row_index, step } => {
+                        let current = self.drums.row_shown_color(&self.app, row_index);
+                        let next = colour::cycle_lane_colour(current.as_deref(), step);
+                        if let Err(error) = self.drums.set_row_color_by_index(&mut self.app, row_index, next.as_deref()) {
+                            self.app.set_error(Some(error));
+                        }
+                    }
                     timeline::Action::OpenTrackColor { keys, label, current, at } => {
                         self.color_popover.open_at(ctx, at, color_popover::ColorTarget::HitsoundTracks { keys, label, current })
                     }
@@ -530,60 +559,92 @@ impl Native {
         }
     }
 
-    /// Handles a Quick Start "Show me" click: leaves Overview/Keysounds, opens the target panel or
-    /// tool, and pans/seeks cleanly to a real object or problem.
-    pub(crate) fn apply_quick_start_ask(&mut self, ctx: &egui::Context, ask: quick_start::QuickStartAsk) {
-        if self.app.document().is_none() {
-            return;
-        }
-        self.start.home = false;
-        self.overview.screen = overview_screen::Screen::Editor;
-        self.keys_mode = false;
-        let seek_and_center = |this: &mut Self, ms: f64| {
-            this.app.seek(ms);
-            this.overview.centre = Some(ms);
-            let total = ctx.content_rect().width();
-            let prefs = this.app.preferences();
-            let width_px = (total
-                - timeline::header_width(total)
-                - if prefs.show_inspector { this.view.sizes.side_widths(total).0 } else { 0.0 }
-                - if prefs.show_browser { this.view.sizes.side_widths(total).1 } else { 0.0 })
-            .max(200.0);
-            this.view.start_ms = ms - f64::from(width_px) * this.view.ms_per_px / 2.0;
-            this.view.clamp_start(this.song.duration_ms, width_px);
-            ctx.request_repaint();
-        };
-        match ask {
-            quick_start::QuickStartAsk::OpenMediaPanel => {
-                self.app.update_preferences(|p| {
-                    p.show_browser = true;
-                    p.right_zone_tab = "media".into();
-                });
-                self.app.save_preferences();
-            }
-            quick_start::QuickStartAsk::SelectDrawTool => {
-                self.app.set_tool(dawsu_editor::tools::ToolKind::Draw);
-                if let Some(ms) = quick_start::first_object_target_ms(&self.song) {
-                    seek_and_center(self, ms);
+    /// Stages the editor UI (Overview, Hitsounds, Drums, or Keysounds plus target panels) so every
+    /// guided/extended tour spotlight points at a real live control, and restores the user's pre-tour
+    /// layout cleanly when the tour finishes or is skipped.
+    pub(crate) fn apply_tour_transition(&mut self, ctx: &egui::Context, transition: quick_start::TourTransition) {
+        match transition {
+            quick_start::TourTransition::Finished => {
+                if let Some(saved) = self.quick.saved_layout.take() {
+                    self.app.set_workspace_preset(saved.workspace_preset);
+                    self.app.update_preferences(|p| {
+                        p.show_inspector = saved.show_inspector;
+                        p.show_controller = saved.show_controller;
+                        p.show_browser = saved.show_browser;
+                        p.right_zone_tab = saved.right_zone_tab;
+                        p.slider_samples_drawer_open = saved.slider_lanes_open;
+                    });
+                    self.mixer.open = saved.mixer_open;
+                    self.keys_mode = saved.keys_mode;
+                    crate::drums::set_view(&mut self.app, &mut self.drums, saved.drums_enabled);
+                    self.overview.screen = if saved.was_overview { overview_screen::Screen::Overview } else { overview_screen::Screen::Editor };
+                    self.app.save_preferences();
                 }
+                ctx.request_repaint();
             }
-            quick_start::QuickStartAsk::OpenMixer => {
-                self.app.update_preferences(|p| p.show_controller = true);
-                self.app.save_preferences();
-                self.mixer.open();
-            }
-            quick_start::QuickStartAsk::OpenDifficultyTab => {
-                self.app.update_preferences(|p| {
-                    p.show_browser = true;
-                    p.right_zone_tab = "difficulty".into();
-                });
-                self.app.save_preferences();
-                if let Some(ms) = quick_start::difficulty_target_ms(&self.app, self.scene.as_ref(), &self.song) {
-                    seek_and_center(self, ms);
+            quick_start::TourTransition::Stage(stage) => {
+                if self.app.document().is_none() {
+                    return;
                 }
-            }
-            quick_start::QuickStartAsk::OpenExport => {
-                self.export.open = true;
+                if self.quick.saved_layout.is_none() {
+                    let prefs = self.app.preferences();
+                    self.quick.saved_layout = Some(quick_start::SavedTourLayout {
+                        workspace_preset: prefs.workspace_preset,
+                        show_inspector: prefs.show_inspector,
+                        show_controller: prefs.show_controller,
+                        show_browser: prefs.show_browser,
+                        right_zone_tab: prefs.right_zone_tab.clone(),
+                        slider_lanes_open: prefs.slider_samples_drawer_open,
+                        mixer_open: self.mixer.open,
+                        drums_enabled: self.drum_view.as_ref().is_some_and(|v| v.enabled),
+                        keys_mode: self.keys_mode,
+                        was_overview: !self.overview.is_editor(),
+                    });
+                }
+                self.start.home = false;
+                if self.app.preferences().workspace_preset != dawsu_application::WorkspacePreset::Studio {
+                    self.app.set_workspace_preset(dawsu_application::WorkspacePreset::Studio);
+                }
+                match stage.mode {
+                    crate::tour_catalog::TourMode::Overview => {
+                        self.keys_mode = false;
+                        crate::drums::set_view(&mut self.app, &mut self.drums, false);
+                        self.overview.screen = overview_screen::Screen::Overview;
+                    }
+                    crate::tour_catalog::TourMode::Hitsounds => {
+                        self.overview.screen = overview_screen::Screen::Editor;
+                        self.keys_mode = false;
+                        crate::drums::set_view(&mut self.app, &mut self.drums, false);
+                    }
+                    crate::tour_catalog::TourMode::Drums => {
+                        self.overview.screen = overview_screen::Screen::Editor;
+                        self.keys_mode = false;
+                        crate::drums::set_view(&mut self.app, &mut self.drums, true);
+                    }
+                    crate::tour_catalog::TourMode::Keysounds => {
+                        self.overview.screen = overview_screen::Screen::Editor;
+                        crate::drums::set_view(&mut self.app, &mut self.drums, false);
+                        if !self.keys_mode {
+                            self.keys_mode = true;
+                            self.roll.refresh(&mut self.app);
+                        }
+                    }
+                }
+                self.app.update_preferences(|p| {
+                    p.show_inspector = stage.inspector;
+                    p.show_controller = stage.controller;
+                    p.show_browser = stage.browser_tab.is_some();
+                    p.slider_samples_drawer_open = stage.slider_lanes;
+                    if let Some(tab) = stage.browser_tab {
+                        p.right_zone_tab = tab.into();
+                    }
+                });
+                if stage.mixer {
+                    self.mixer.open();
+                } else {
+                    self.mixer.open = false;
+                }
+                ctx.request_repaint();
             }
         }
     }

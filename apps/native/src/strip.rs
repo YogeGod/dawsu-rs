@@ -1,7 +1,7 @@
 //! The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip.svelte`): Base, then a
 //! tab per difficulty of the mapset (the open one outlined in the accent; a click opens another),
 //! and Capture, Apply and Apply all (while the Shared Base is on) and Base Studio… at the right
-//! end. 33 px on the panel colour.
+//! end. 33 px on `strip_bg()` with a crisp 1 px bottom border.
 //!
 //! Not here yet: the per-difficulty matched counts on the tabs, which read the Base file.
 
@@ -62,7 +62,7 @@ pub(crate) fn matched_counts(diffs: &[dawsu_application::DiffProjectionTab]) -> 
 pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool, matched: &std::collections::HashMap<PathBuf, usize>) -> Option<Ask> {
     let p = crate::theme::palette();
     let mut ask = None;
-    egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 3 }).show(ui, |ui| {
+    let frame_resp = egui::Frame::new().fill(p.strip_bg()).inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 3 }).show(ui, |ui| {
         ui.set_height(28.0);
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_centered(|ui| {
@@ -93,8 +93,8 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let button = |text: &str| {
                         egui::Button::new(egui::RichText::new(text).size(11.0).color(p.text))
-                            .fill(p.panel)
-                            .stroke(Stroke::new(1.0, p.border))
+                            .fill(p.toolbar_bg())
+                            .stroke(Stroke::new(1.0, p.bar_divider()))
                             .corner_radius(crate::theme::RADIUS_SMALL)
                             .min_size(vec2(0.0, 28.0))
                     };
@@ -116,6 +116,10 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
             });
         });
     });
+    let sr = frame_resp.response.rect;
+    crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::BaseDiffStrip, sr);
+    let y = sr.bottom() - 0.5;
+    ui.painter().line_segment([egui::pos2(sr.left(), y), egui::pos2(sr.right(), y)], Stroke::new(1.0, p.strip_border()));
     ask
 }
 

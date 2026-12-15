@@ -1,6 +1,6 @@
 # First Project
 
-[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · **First Project** · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
+[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [Guided Tour](Guided-Tour.md) · **First Project** · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
 
 This walkthrough takes you through a complete hitsounding session in **dawsu!**, from opening a mapset to balancing volumes, auditing your spread, and saving safely.
 
@@ -22,7 +22,7 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 | **Or edit a difficulty directly** | Opens an existing osu!standard difficulty with **Objects** snap and its existing sample lanes. |
 
 > [!TIP]
-> Need a quick refresher inside the editor? Open **Help → Quick start tour** anytime for the 5-step walkthrough.
+> Need a quick refresher on every button and panel? Read the [24-Step Guided Tour](Guided-Tour.md) or the [32-Step Extended Deep-Dive Tour](Extended-Tour.md), or open **Help → Quick start tour** / **Help → Extended deep-dive tour** anytime inside the editor.
 
 ---
 
@@ -75,7 +75,7 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 
 - **Byte-identical saves:** Press <kbd>Ctrl</kbd>+<kbd>S</kbd> (**File → Save**) anytime. **dawsu!** rewrites only what you edited, leaves every other line byte-identical, and stores backups outside your mapset folder in `%LOCALAPPDATA%\dawsu-rs`.
 - **Full mapset rollback:** To restore an entire mapset to how it was when dawsu! first opened it, use **File → Revert mapset to original…** (and **File → Undo revert** if you change your mind).
-- **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the header dropdown or the **Base** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) for a read-only bird's-eye view of every difficulty colored by star rating, with its hitsounds drawn inside. Click any row to listen, and double-click (or press <kbd>Enter</kbd>) to open it in the editor.
+- **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the **Base & Difficulty** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) for a read-only bird's-eye view of every difficulty colored by star rating, with its hitsounds drawn inside. Click any row to listen, and double-click (or press <kbd>Enter</kbd>) to open it in the editor.
 
 ---
 

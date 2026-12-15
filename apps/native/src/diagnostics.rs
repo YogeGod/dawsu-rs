@@ -64,9 +64,189 @@ pub fn fix_target(points: &[crate::problems::Point], now: f64) -> Option<(&crate
     under.map(|p| (p, false)).or_else(|| points.iter().find(|p| p.fixable).map(|p| (p, true)))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FixInfo {
+    time: f64,
+    kind: &'static str,
+    seek: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BarState {
+    fix: Option<FixInfo>,
+    siblings: usize,
+    ribbon_open: bool,
+    busy: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct BarOutcome {
+    step: Option<bool>,
+    fix: Option<(f64, bool)>,
+    toggle_ribbon: bool,
+    #[cfg(test)]
+    widget_rects: Vec<(&'static str, egui::Rect)>,
+}
+
+/// Paints the Objects overview header cell (`cell`): `"Objects overview"` + `"All clear"` when
+/// there are 0 issues, or the full-width compact diagnostics bar (`N issues ◀ ▶ Fix [Diffs]`) when
+/// issues exist, clipped strictly inside `cell` so nothing ever overflows onto the overview strip.
+fn render_overview_bar(ui: &mut egui::Ui, cell: egui::Rect, diag: &crate::problems::Diagnostics, state: BarState) -> BarOutcome {
+    let p = crate::theme::palette();
+    let inner =
+        egui::Rect::from_min_max(egui::pos2(cell.left() + 4.0, cell.top() + 1.0), egui::pos2((cell.right() - 4.0).max(cell.left() + 4.0), cell.bottom()));
+    if inner.width() <= 1.0 || inner.height() <= 1.0 {
+        return BarOutcome::default();
+    }
+    let total = diag.points.len();
+    let mut outcome = BarOutcome::default();
+    ui.scope_builder(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        ui.set_clip_rect(ui.clip_rect().intersect(inner));
+        let spacing = ui.spacing_mut();
+        spacing.item_spacing.x = 2.0;
+        spacing.button_padding = egui::vec2(4.0, 1.0);
+        spacing.interact_size = egui::vec2(0.0, 18.0);
+
+        let measure_btn_w = |ui: &egui::Ui, text: &str, min_w: f32| -> f32 {
+            let text_w = ui.painter().layout_no_wrap(text.to_owned(), egui::FontId::proportional(10.0), p.text).size().x;
+            (text_w + 10.0).ceil().max(min_w)
+        };
+        let diffs_full = format!("Diffs ({})", state.siblings);
+        let diffs_short = format!("D({})", state.siblings);
+        let diffs_full_w = if state.siblings > 0 { measure_btn_w(ui, &diffs_full, 0.0) } else { 0.0 };
+        let diffs_short_w = if state.siblings > 0 { measure_btn_w(ui, &diffs_short, 0.0) } else { 0.0 };
+
+        if total == 0 {
+            let clear_w = ui.painter().layout_no_wrap("All clear".to_owned(), crate::theme::semibold(10.0), p.play).size().x + 12.0;
+            let reserve = clear_w + if state.siblings > 0 { diffs_full_w + 4.0 } else { 2.0 };
+            let budget = (inner.width() - reserve).max(0.0);
+            for title in ["Objects overview", "Overview"] {
+                let galley = ui.painter().layout_no_wrap(title.to_owned(), egui::FontId::proportional(11.0), p.secondary);
+                let title_w = galley.size().x + 6.0;
+                if title_w <= budget {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(title_w, 18.0), egui::Sense::hover());
+                    ui.painter().galley(egui::pos2(rect.left() + 2.0, rect.center().y - galley.size().y * 0.5), galley, p.secondary);
+                    #[cfg(test)]
+                    outcome.widget_rects.push(("label", rect));
+                    break;
+                }
+            }
+        }
+
+        let colour = if total == 0 { p.play } else { p.warning };
+        let full_badge = match total {
+            0 => "All clear".to_owned(),
+            1 => "1 issue".to_owned(),
+            n => format!("{n} issues"),
+        };
+        let nav_reserve = if total > 0 {
+            let prev_w = measure_btn_w(ui, "◀", 18.0);
+            let next_w = measure_btn_w(ui, "▶", 18.0);
+            let fix_w = if state.fix.is_some() { measure_btn_w(ui, "Fix", 0.0) + 2.0 } else { 0.0 };
+            prev_w + 2.0 + next_w + 2.0 + fix_w
+        } else {
+            0.0
+        };
+        let mut galley = ui.painter().layout_no_wrap(full_badge, crate::theme::semibold(10.0), colour);
+        if total > 0 && galley.size().x + 10.0 + nav_reserve > ui.available_width() {
+            galley = ui.painter().layout_no_wrap(format!("{total}"), crate::theme::semibold(10.0), colour);
+        }
+        let pill_w = (galley.size().x + 10.0).min(ui.available_width().max(0.0));
+        if pill_w > 4.0 {
+            let wash = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 36);
+            let (pill, response) = ui.allocate_exact_size(egui::vec2(pill_w, 16.0), egui::Sense::hover());
+            ui.painter().rect_filled(pill, crate::theme::RADIUS_SMALL, wash);
+            ui.painter().galley(pill.center() - galley.size() * 0.5, galley, colour);
+            response.on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
+            #[cfg(test)]
+            outcome.widget_rects.push(("badge", pill));
+        }
+
+        if total > 0 {
+            let nav_btn = |glyph: &str| {
+                egui::Button::new(RichText::new(glyph).size(10.0).color(p.text))
+                    .fill(p.control)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(crate::theme::RADIUS_SMALL)
+                    .min_size(egui::vec2(18.0, 18.0))
+            };
+            if ui.available_width() >= measure_btn_w(ui, "◀", 18.0) {
+                let resp = ui.add(nav_btn("◀")).on_hover_text("Previous issue");
+                #[cfg(test)]
+                outcome.widget_rects.push(("prev", resp.rect));
+                if resp.clicked() {
+                    outcome.step = Some(false);
+                }
+            }
+            if ui.available_width() >= measure_btn_w(ui, "▶", 18.0) {
+                let resp = ui.add(nav_btn("▶")).on_hover_text("Next issue");
+                #[cfg(test)]
+                outcome.widget_rects.push(("next", resp.rect));
+                if resp.clicked() {
+                    outcome.step = Some(true);
+                }
+            }
+            if let Some(target) = state.fix
+                && ui.available_width() >= measure_btn_w(ui, "Fix", 0.0)
+            {
+                let tip = if target.kind == "empty" {
+                    "Add a default hitnormal to this empty object"
+                } else {
+                    "Snap the orphaned hit to the nearest object within 50 ms, or remove it if none (Undoable)"
+                };
+                let place = if target.seek { " (moves the playhead there first)" } else { "" };
+                let fix_btn = egui::Button::new(RichText::new("Fix").size(10.0).color(p.text))
+                    .fill(p.control)
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(crate::theme::RADIUS_SMALL)
+                    .min_size(egui::vec2(0.0, 18.0));
+                let resp = ui.add_enabled(!state.busy, fix_btn).on_hover_text(format!("{tip} · {}{place}", crate::problems::signed_clock(target.time)));
+                #[cfg(test)]
+                outcome.widget_rects.push(("fix", resp.rect));
+                if resp.clicked() {
+                    outcome.fix = Some((target.time, target.seek));
+                }
+            }
+        }
+
+        if state.siblings > 0 {
+            let chosen = if ui.available_width() >= diffs_full_w {
+                Some(diffs_full.as_str())
+            } else if ui.available_width() >= diffs_short_w {
+                Some(diffs_short.as_str())
+            } else {
+                None
+            };
+            if let Some(label) = chosen {
+                let diffs = egui::Button::new(RichText::new(label).size(10.0).color(p.text))
+                    .fill(if state.ribbon_open { p.selected } else { p.panel })
+                    .stroke(egui::Stroke::new(1.0, p.border))
+                    .corner_radius(crate::theme::RADIUS_SMALL)
+                    .min_size(egui::vec2(0.0, 18.0));
+                let resp = ui.add(diffs).on_hover_text("Preview coverage across up to 4 sibling difficulties");
+                #[cfg(test)]
+                outcome.widget_rects.push(("diffs", resp.rect));
+                if resp.clicked() {
+                    outcome.toggle_ribbon = true;
+                }
+            }
+        }
+    });
+    outcome
+}
+
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, ribbon: &mut Ribbon, cell: egui::Rect, sound_first: bool) {
     let Some(scene) = scene else {
         *ribbon = Ribbon { cache: std::mem::take(&mut ribbon.cache), ..Ribbon::default() };
+        let p = crate::theme::palette();
+        let label_clip = egui::Rect::from_min_max(cell.min, egui::pos2((cell.right() - 4.0).max(cell.left()), cell.bottom()));
+        ui.painter().with_clip_rect(label_clip).text(
+            egui::pos2(cell.left() + 6.0, cell.center().y),
+            egui::Align2::LEFT_CENTER,
+            "Objects overview",
+            egui::FontId::proportional(11.0),
+            p.secondary,
+        );
         return;
     };
     // A new difficulty closes the ribbon, as Tauri's does.
@@ -87,68 +267,22 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         .collect();
     let orphans: &[f64] = if sound_first { &[] } else { &scene.orphaned_hits };
     let diag = crate::problems::consolidate(&problems, orphans, &empty);
-    let bar = egui::Rect::from_min_max(egui::pos2(cell.left() + 141.0, cell.top()), egui::pos2(cell.right() - 4.0, cell.bottom()));
-    let mut toggle = false;
-    ui.scope_builder(egui::UiBuilder::new().max_rect(bar).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        let total = diag.points.len();
-        let (badge, colour) = match total {
-            0 => ("All clear".to_string(), crate::theme::palette().play),
-            1 => ("1 issue".to_string(), crate::theme::palette().warning),
-            n => (format!("{n} issues"), crate::theme::palette().warning),
-        };
-        // Tauri's badge: the colour's text on a 14 % wash of it, fully rounded.
-        let wash = egui::Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), 36);
-        // Painted at a fixed 16 px: a Frame here stretches to the row's height and turns round.
-        let galley = ui.painter().layout_no_wrap(badge.clone(), crate::theme::semibold(10.0), colour);
-        let (pill, response) = ui.allocate_exact_size(egui::vec2(galley.size().x + 12.0, 16.0), egui::Sense::hover());
-        ui.painter().rect_filled(pill, crate::theme::RADIUS_SMALL, wash);
-        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, colour);
-        response.on_hover_text(format!("{} conflicts, {} orphaned, {} empty", diag.problem_count, diag.orphaned_count, diag.empty_count));
-        ui.add_space(2.0);
-        if total > 0 {
-            let now = app.position_ms();
-            if ui.small_button("◀").on_hover_text("Previous issue").clicked()
-                && let Some(p) = crate::problems::step(&diag.points, now, false)
-            {
-                app.seek(p.time);
-            }
-            if ui.small_button("▶").on_hover_text("Next issue").clicked()
-                && let Some(p) = crate::problems::step(&diag.points, now, true)
-            {
-                app.seek(p.time);
-            }
-            if let Some((target, seek)) = fix_target(&diag.points, now) {
-                let (label, tip) = if target.kind == "empty" {
-                    ("Fix", "Add a default hitnormal to this empty object")
-                } else {
-                    ("Fix", "Snap the orphaned hit to the nearest object within 50 ms, or remove it if none (Undoable)")
-                };
-                let place = if seek { " (moves the playhead there first)" } else { "" };
-                if ui
-                    .add_enabled(!app.is_busy(), egui::Button::new(RichText::new(label).small()))
-                    .on_hover_text(format!("{tip} · {}{place}", crate::problems::signed_clock(target.time)))
-                    .clicked()
-                {
-                    // An issue away from the playhead may be off screen: go there so the fix is seen.
-                    if seek {
-                        app.seek(target.time);
-                    }
-                    app.auto_fix_problem(target.time);
-                }
-            }
+    let now = app.position_ms();
+    let fix = fix_target(&diag.points, now).map(|(p, seek)| FixInfo { time: p.time, kind: p.kind, seek });
+    let outcome = render_overview_bar(ui, cell, &diag, BarState { fix, siblings: siblings.len(), ribbon_open: ribbon.open, busy: app.is_busy() });
+    if let Some(forward) = outcome.step
+        && let Some(p) = crate::problems::step(&diag.points, now, forward)
+    {
+        app.seek(p.time);
+    }
+    if let Some((time, seek)) = outcome.fix {
+        // An issue away from the playhead may be off screen: go there so the fix is seen.
+        if seek {
+            app.seek(time);
         }
-        let p = crate::theme::palette();
-        let diffs = egui::Button::new(RichText::new(format!("Diffs ({})", siblings.len())).size(10.0).color(p.text))
-            .fill(if ribbon.open { p.selected } else { p.panel })
-            .stroke(egui::Stroke::new(1.0, p.border))
-            .corner_radius(crate::theme::RADIUS_SMALL)
-            .min_size(egui::vec2(0.0, 18.0));
-        if !siblings.is_empty() && ui.add(diffs).on_hover_text("Preview coverage across up to 4 sibling difficulties").clicked() {
-            toggle = true;
-        }
-    });
-    if toggle {
+        app.auto_fix_problem(time);
+    }
+    if outcome.toggle_ribbon {
         ribbon.open = !ribbon.open;
     }
     if siblings.is_empty() {
@@ -237,6 +371,49 @@ mod tests {
                 .collect();
             let row = DiffRibbonRow { path: PathBuf::new(), version: x[0].as_str().unwrap().into(), status, buckets };
             assert_eq!(summary(&row), x[3].as_str().unwrap());
+        }
+    }
+
+    #[test]
+    fn overview_diagnostics_bar_stays_strictly_within_header_cell_with_1058_issues() {
+        let points: Vec<crate::problems::Point> =
+            (0..1058).map(|i| crate::problems::Point { time: i as f64 * 100.0, kind: "empty", label: "Empty object".into(), fixable: true }).collect();
+        let many = crate::problems::Diagnostics { problem_count: 0, orphaned_count: 0, empty_count: points.len(), points };
+        let clear = crate::problems::Diagnostics::default();
+        let fix = Some(FixInfo { time: 0.0, kind: "empty", seek: false });
+
+        for (case, diag, fix_info, width, siblings) in [
+            ("1058 issues @ 248px", &many, fix, 248.0_f32, 3usize),
+            ("1058 issues @ 200px", &many, fix, 200.0_f32, 3usize),
+            ("1058 issues @ 170px", &many, fix, 170.0_f32, 3usize),
+            ("all clear @ 248px", &clear, None, 248.0_f32, 3usize),
+            ("all clear @ 200px", &clear, None, 200.0_f32, 3usize),
+        ] {
+            let cell = egui::Rect::from_min_size(egui::pos2(0.0, 600.0), egui::vec2(width, 45.0));
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1000.0, 700.0))), ..Default::default() };
+            let mut outcome = BarOutcome::default();
+            let mut out = ctx.run_ui(raw, |ui| {
+                outcome = render_overview_bar(ui, cell, diag, BarState { fix: fix_info, siblings, ribbon_open: false, busy: false });
+            });
+            out.textures_delta.clear();
+
+            assert!(!outcome.widget_rects.is_empty(), "{case}: expected widgets inside header cell");
+            if !diag.points.is_empty() {
+                for needed in ["badge", "prev", "next", "fix"] {
+                    assert!(outcome.widget_rects.iter().any(|(name, _)| *name == needed), "{case}: missing {needed} control in {:?}", outcome.widget_rects);
+                }
+            }
+            for (name, rect) in &outcome.widget_rects {
+                assert!(rect.left() >= cell.left() && rect.right() <= cell.right(), "{case}: widget {name} rect {rect:?} overflowed cell {cell:?}");
+            }
+            for cs in &out.shapes {
+                assert!(cs.clip_rect.right() <= cell.right() + 0.01, "{case}: clip rect {:?} overflowed cell right {}", cs.clip_rect, cell.right());
+                let bb = cs.shape.visual_bounding_rect();
+                if bb.is_positive() {
+                    assert!(bb.right() <= cell.right() + 0.01 && bb.left() >= cell.left() - 0.01, "{case}: painted shape {bb:?} overflowed cell {cell:?}");
+                }
+            }
         }
     }
 }

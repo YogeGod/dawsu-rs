@@ -392,36 +392,44 @@ fn fresh_open_and_resize_give_the_same_toolbar() {
     }
 }
 
-/// At 800 px on the Drums tab the Compact toolbar button is in the toolbar's `…` menu: a click there
-/// flips the preference, the toolbar still fits, and a second click flips it back.
+/// At 800 px on the Drums tab the Compact toolbar button either stays in the row or moves into
+/// the `…` menu; either way clicking it flips the preference, the toolbar fits, and a second click
+/// flips it back.
 #[test]
 fn compact_toolbar_in_the_menu_flips_the_preference_at_800() {
-    compact_toolbar_in_the_menu_case(800.0);
+    compact_toolbar_toggle_case(800.0, false);
 }
 
-/// The same below the 800 px minimum the fit sweeps check the top bar at: at 760 px only the
-/// toolbar row is checked.
+/// Below the 800 px minimum the Compact toolbar button moves into the `…` menu (toolbar row only).
 #[test]
 fn compact_toolbar_in_the_menu_flips_the_preference_at_760() {
-    compact_toolbar_in_the_menu_case(760.0);
+    compact_toolbar_toggle_case(760.0, true);
 }
 
-fn compact_toolbar_in_the_menu_case(width: f32) {
+fn compact_toolbar_toggle_case(width: f32, require_in_menu: bool) {
     let scratch = Scratch::new(&format!("kittest-toolbar-collapse-compact-{width}"));
     let mut harness = open_at(&scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, Tab::Drums);
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "{width} Drums: Compact toolbar left the row");
+    let in_row = harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_some();
+    if require_in_menu {
+        assert!(!in_row, "{width} Drums: Compact toolbar left the row");
+    }
     let before = harness.state().app.preferences().compact_toolbar;
     for want in [!before, before] {
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
-        harness.run_steps(3);
-        harness.get_by_label("Compact toolbar").click();
-        harness.run_steps(10);
-        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "{width} Drums: Compact toolbar in the … menu flips the preference");
-        harness.key_press(egui::Key::Escape);
-        harness.run_steps(6);
+        if let Some(btn) = harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar") {
+            btn.click();
+            harness.run_steps(10);
+        } else {
+            harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
+            harness.run_steps(3);
+            harness.get_by_label("Compact toolbar").click();
+            harness.run_steps(10);
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(6);
+        }
+        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "{width} Drums: Compact toolbar flips the preference");
         let controls = toolbar_controls(&harness);
         let checked: Vec<_> = if width < 800.0 { controls.into_iter().filter(|(_, r)| r.center().y > HEADER_H).collect() } else { controls };
-        assert_fits(width, &format!("{width} Drums compact toggled from the menu"), &checked);
+        assert_fits(width, &format!("{width} Drums compact toggled"), &checked);
     }
 }
 

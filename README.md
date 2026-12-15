@@ -19,6 +19,8 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <p>
 <a href="https://github.com/YogeGod/dawsu-rs/releases"><b>Download</b></a> &nbsp;·&nbsp;
+<a href="docs/wiki/Guided-Tour.md"><b>Guided Tour (24 Steps)</b></a> &nbsp;·&nbsp;
+<a href="docs/wiki/Extended-Tour.md"><b>Extended Tour (32 Steps)</b></a> &nbsp;·&nbsp;
 <a href="docs/wiki/First-Project.md">First project</a> &nbsp;·&nbsp;
 <a href="docs/wiki/FAQ.md">FAQ</a> &nbsp;·&nbsp;
 <a href="CHANGELOG.md">Changelog</a> &nbsp;·&nbsp;
@@ -27,7 +29,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 
 <br>
 
-<img src="docs/screenshots/readme/drums-mixer.jpg" alt="The dawsu! timeline in Drums view: hit circles over the song waveform, color-coded sample lanes in the middle, and the live Mixer with peak meters underneath" width="100%">
+<img src="docs/screenshots/readme/drums-mixer.png" alt="The dawsu! timeline in Drums view: hit circles over the song waveform, color-coded sample lanes in the middle, and the live Mixer with peak meters underneath" width="100%">
 
 <sub>Your circles and waveform up top, color-coded sample lanes in the middle, and the live Mixer underneath.</sub>
 
@@ -36,7 +38,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **2.0 Beta (`v2.0.0-beta.2`) — Windows (x64), macOS (Apple Silicon & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.0 Beta (`v2.0.0-beta.4`) — Windows (x64), macOS (ARM64 & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 
@@ -116,7 +118,7 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 </table>
 
 <p align="center">
-<img src="docs/screenshots/readme/overview.jpg" alt="The Mapset Overview showing three difficulties colored by star rating, with kiai section bands and per-difficulty volume tiers" width="100%">
+<img src="docs/screenshots/readme/overview.png" alt="The Mapset Overview showing three difficulties colored by star rating, with kiai section bands and per-difficulty volume tiers" width="100%">
 <br>
 <sub>Mapset Overview (<code>F2</code>): every difficulty colored by star rating, with section bands and per-diff volume tiers.</sub>
 </p>
@@ -165,7 +167,7 @@ Hitting **Export…** shows you the whole plan before anything touches disk.
 <table>
 <tr>
 <td width="50%" align="center" valign="top">
-<img src="docs/screenshots/readme/keysounds-roll.jpg" alt="The Keysounds piano roll aligned under hit objects, with velocity bars underneath and scale controls on the left" width="100%">
+<img src="docs/screenshots/readme/keysounds-roll.png" alt="The Keysounds piano roll aligned under hit objects, with velocity bars underneath and scale controls on the left" width="100%">
 <br>
 <sub>Piano roll locked to your hit objects, with velocity editing and scale controls.</sub>
 </td>
@@ -180,7 +182,7 @@ Hitting **Export…** shows you the whole plan before anything touches disk.
 Switch to **Keysounds** and the lanes turn into a piano roll aligned to your hit objects.
 
 - Play notes through the built-in `.sf2` / `.sfz` sampler with no extra plugins, or load any VST3 instrument (Windows).
-- Draw and edit like a Cubase Key Editor: Pencil (<kbd>3</kbd>), Scissor split (<kbd>2</kbd>, <kbd>Alt</kbd>-click repeated cuts), sustained held typing notes (<kbd>Alt</kbd>+<kbd>K</kbd>), live Tap Recording, MIDI controller recording, `.mid` import/export (velocity and sustain pedal CC64 included), or pull keysounds straight out of an osu!mania diff.
+- Draw and edit in the Key Editor: Pencil (<kbd>3</kbd>), Scissor split (<kbd>2</kbd>, <kbd>Alt</kbd>-click repeated cuts), sustained held typing notes (<kbd>Alt</kbd>+<kbd>K</kbd>), live Tap Recording, MIDI controller recording, `.mid` import/export (velocity and sustain pedal CC64 included), or pull keysounds straight out of an osu!mania diff.
 - Identical notes merge into shared samples when you bounce (or export straight into Hitsounds lanes), next to a live Bancho `.osz` budget gauge (`5 MB + 10 MB/min`, up to `100 MB`) so you don't blow upload size.
 - Flags notes 1–2 ms off snap and duplicate chord sounds. Chords on a single osu!standard object flatten into one sample or reduce to the top note — no `.osb` Ghost Feedback (SB-HS) hacks needed.
 
@@ -195,7 +197,7 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 <table>
 <tr>
 <td width="50%" align="center" valign="top">
-<img src="docs/screenshots/readme/drum-map-setup.jpg" alt="Drum Map Setup dialog mapping MIDI notes to named drum instruments, samples, osu! lanes, and colors" width="100%">
+<img src="docs/screenshots/readme/drum-map-setup.png" alt="Drum Map Setup dialog mapping MIDI notes to named drum instruments, samples, osu! lanes, and colors" width="100%">
 <br>
 <sub><b>Drum Map Setup:</b> map MIDI pitches to named kit pieces, osu! lanes, and reusable sample presets.</sub>
 </td>
@@ -208,7 +210,7 @@ Switch to **Drums** if you'd rather see *Kick*, *Snare*, and *Crash* than raw sa
 </table>
 
 <p align="center">
-<img src="docs/screenshots/readme/drum-sound-defaults.jpg" alt="Drum sound defaults dialog choosing which osu! hitsound each drum family uses automatically" width="85%">
+<img src="docs/screenshots/readme/drum-sound-defaults.png" alt="Drum sound defaults dialog choosing which osu! hitsound each drum family uses automatically" width="85%">
 <br>
 <sub><b>Drum sound defaults:</b> pick which osu! hitsound each drum family uses when rebuilding or creating drum maps.</sub>
 </p>
@@ -239,7 +241,7 @@ Grab a build for **Windows**, **macOS**, or **Linux** from the [**Releases page*
 | :--- | :--- | :--- |
 | **Windows Setup installer** *(recommended)* | `*-windows-x64-setup.exe` | Most Windows mappers — per-user install, optional desktop shortcut and `.osu`/`.osz` associations |
 | **Windows Portable ZIP** | `*-windows-x64-portable.zip` | Unzip anywhere and run `dawsu.exe` with no install |
-| **macOS `.app` bundle** *(Apple Silicon & Intel)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
+| **macOS `.app` bundle** *(ARM64 & Intel)* | `*-macos-arm64.tar.gz`, `*-macos-x64.tar.gz` | Extract `dawsu!.app` into `/Applications` |
 | **Linux bundle** *(x64)* | `*-linux-x64.tar.gz` | Extract and run `dawsu` (desktop entry included) |
 
 1. **Run it.** Beta builds aren't code-signed yet — check `SHA256SUMS.txt` on the Releases page if you want to verify the download first. On Windows SmartScreen, click **More info → Run anyway**; on macOS Gatekeeper, allow it in **System Settings → Privacy & Security** (or clear quarantine with `xattr -cr dawsu!.app`).

@@ -112,6 +112,8 @@ mod toasts;
 mod toolbar_groups;
 mod tools;
 mod top_bar;
+mod tour_catalog;
+mod tour_targets;
 mod transport;
 mod ux_hints;
 mod volume_bubble;
@@ -590,6 +592,7 @@ impl Native {
             perf_probe::probe!("app.poll");
             self.app.poll();
         }
+        tour_targets::begin_frame(&ctx);
         self.prefs.poll_updates(&ctx);
         let linking = self.osu_link_rx.is_some();
         self.poll_osu_link(&ctx);
@@ -729,6 +732,7 @@ impl Native {
             || self.drum_vst.open
             || self.shared_base.modal()
             || !self.app.sound_set_prompts().is_empty()
+            || self.quick.is_open()
             || closing
             || self.prompt_open;
         if !pending_audio_drop.is_empty() && !other_modal && !self.palette.is_open() && !self.app.is_stroke_open() {
@@ -1243,6 +1247,7 @@ impl Native {
                 Some(menus::Ask::Window("startScreen")) => self.start.home = true,
                 Some(menus::Ask::Window("export")) => self.export.open = true,
                 Some(menus::Ask::Window("quickStart")) => self.quick.open(),
+                Some(menus::Ask::Window("extendedTour")) => self.quick.open_extended(),
                 Some(menus::Ask::Window("audioOutput")) => self.prefs.show_tab("audio"),
                 Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
                 Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
@@ -1504,8 +1509,8 @@ impl Native {
         self.shared_base.show(&ctx, &mut self.app, &lane_names);
         let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
         let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
-        if let Some(ask) = quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick) {
-            self.apply_quick_start_ask(&ctx, ask);
+        if let Some(transition) = quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick) {
+            self.apply_tour_transition(&ctx, transition);
         }
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
         let app_requested_picker = self.app.take_tool_picker_request();

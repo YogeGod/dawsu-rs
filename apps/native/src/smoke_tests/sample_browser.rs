@@ -1,5 +1,5 @@
 //! Headless journeys for the sample browser: the window's tree, filter columns, pack credits and
-//! favorites; the docked tab's pop-out and picked card; and "Start at hit" on import.
+//! favorites; the docked tab keeping its full browser while popped out; and "Start at hit" on import.
 
 use super::*;
 use crate::browser::{Browser, window};
@@ -211,7 +211,7 @@ fn a_late_sample_shows_its_delay_and_ctrl_f_focuses_the_search() {
 }
 
 #[test]
-fn the_docked_tab_pops_out_shows_the_picked_card_and_brings_it_back() {
+fn the_docked_tab_pops_out_keeps_the_docked_list_and_brings_it_back() {
     let scratch = Scratch::new("smoke-sample-browser-dock");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let lib = pack_library(&scratch);
@@ -254,13 +254,20 @@ fn the_docked_tab_pops_out_shows_the_picked_card_and_brings_it_back() {
     harness.get_by_label_contains(crate::browser::entry_ui::OPEN_LABEL).click();
     harness.run_steps(3);
     assert!(harness.state().browser.window_open);
-    assert!(harness.query_by_label("The sample browser is in its own window.").is_some());
-    assert!(harness.query_by_label("Drag this card onto a lane.").is_some(), "the picked sample is a card to drag");
-    // In the headless test the window is drawn inside the main one: press the button through accessibility.
+    assert!(harness.query_by_label("The sample browser is in its own window.").is_none(), "pop-out must not hide the docked Media tab");
+    for tab in ["Role filter", "Slot filter", "Pack filter", "Tags filter"] {
+        assert!(harness.query_by_label(tab).is_some(), "docked {tab} stays visible while popped out");
+    }
+    let right_zone = harness.state().zones.right_zone.expect("Right Zone stays visible while popped out");
+    assert!(
+        harness.query_all_by_label("kick_punchy_02.wav").any(|n| right_zone.contains(n.rect().center())),
+        "docked Media sample list stays visible while the full sample browser is popped out"
+    );
+    // In the headless test the window is drawn inside the main one: press Bring back through accessibility.
     harness.get_by_label("⇤ Bring back").click_accesskit();
     harness.run_steps(3);
     assert!(!harness.state().browser.window_open);
-    assert!(harness.query_by_label("kick_punchy_02.wav").is_some(), "the list is back in the tab");
+    assert!(harness.query_by_label("kick_punchy_02.wav").is_some(), "the list stays visible after bringing back");
 }
 
 #[test]
