@@ -116,6 +116,7 @@ pub struct ClockLock {
     stationary_since_ns: Option<i64>,
     rate_window: VecDeque<(i64, f64)>,
     suppress_until_ns: Option<i64>,
+    awaiting_seek_target_ms: Option<f64>,
     last_hard_seek_ns: Option<i64>,
     observed_tick_ns: Option<i64>,
     last_drift_ms: f64,
@@ -143,6 +144,7 @@ impl ClockLock {
             stationary_since_ns: None,
             rate_window: VecDeque::with_capacity(64),
             suppress_until_ns: None,
+            awaiting_seek_target_ms: None,
             last_hard_seek_ns: None,
             observed_tick_ns: None,
             last_drift_ms: 0.0,
@@ -163,6 +165,7 @@ impl ClockLock {
         self.stationary_since_ns = None;
         self.rate_window.clear();
         self.suppress_until_ns = None;
+        self.awaiting_seek_target_ms = None;
         self.last_hard_seek_ns = None;
         self.observed_tick_ns = None;
         self.last_drift_ms = 0.0;
@@ -172,10 +175,23 @@ impl ClockLock {
     pub fn suppress_inbound(&mut self, now_ns: i64, duration_ns: i64) {
         let until = now_ns.saturating_add(duration_ns.max(0));
         self.suppress_until_ns = Some(self.suppress_until_ns.map_or(until, |prev| prev.max(until)));
+        self.awaiting_seek_target_ms = None;
         self.pll_initialized = false;
         self.advance_streak = 0;
         self.stationary_since_ns = None;
         self.rate_window.clear();
+    }
+
+    /// Suppresses stale pre-seek ticks until `osu!stable` jumps onto `target_ms` (within `±80 ms`)
+    /// or `duration_ns` expires, releasing suppression immediately upon confirmed landing.
+    pub fn await_outbound_seek(&mut self, now_ns: i64, target_ms: f64, duration_ns: i64, rearm_from_paused: bool) {
+        self.suppress_inbound(now_ns, duration_ns);
+        let safe_target = target_ms.is_finite().then(|| target_ms.max(0.0));
+        self.awaiting_seek_target_ms = safe_target;
+        if rearm_from_paused {
+            self.transport = TransportState::Paused;
+            self.anchor_song_ms = safe_target.unwrap_or(0.0);
+        }
     }
 
     /// True while inbound transport events are suppressed following an outbound command.
@@ -226,14 +242,50 @@ impl ClockLock {
         }
 
         if self.is_suppressed(arrival_ns) {
-            self.last_raw_ns = Some(arrival_ns);
-            self.last_raw_live_ms = Some(live_ms);
-            self.anchor_song_ms = live_ms.max(0.0);
-            return LeaderStep { transport: self.transport, rate: self.rate, leader_ms: self.anchor_song_ms, actions };
+            // Confirm a genuine jump onto `target` (never trigger on continuous pre-seek ticks
+            // during short seeks or narrow Cycles, and never bypass negative lead-in parking).
+            let landed = self.awaiting_seek_target_ms.is_some_and(|target| {
+                if live_ms < 0.0 || (live_ms - target).abs() > 80.0 {
+                    return false;
+                }
+                match (self.last_raw_ns, self.last_raw_live_ms) {
+                    (Some(prev_ns), Some(prev_live)) => {
+                        let dt_wall_ms = (arrival_ns - prev_ns).max(0) as f64 * 1e-6;
+                        let jumped_back = live_ms < prev_live - 5.0;
+                        let jumped_fwd = (live_ms - prev_live) > (dt_wall_ms * 1.5 + 35.0);
+                        let paused_jumped = self.transport == TransportState::Paused && (prev_live - target).abs() > 80.0;
+                        jumped_back || jumped_fwd || paused_jumped
+                    }
+                    _ => true,
+                }
+            });
+            if !landed {
+                self.last_raw_ns = Some(arrival_ns);
+                self.last_raw_live_ms = Some(live_ms);
+                if self.awaiting_seek_target_ms.is_none() || self.transport == TransportState::Playing {
+                    self.anchor_song_ms = live_ms.max(0.0);
+                }
+                return LeaderStep { transport: self.transport, rate: self.rate, leader_ms: self.anchor_song_ms, actions };
+            }
+            // Outbound seek/cycle wrap landed early: lift suppression immediately and re-seed cleanly.
+            self.suppress_until_ns = None;
+            self.awaiting_seek_target_ms = None;
+            if self.transport == TransportState::Playing {
+                let landed_ms = live_ms.max(0.0);
+                self.init_pll(arrival_ns as f64 * 1e-9, landed_ms, self.rate);
+                self.last_raw_ns = Some(arrival_ns);
+                self.last_raw_live_ms = Some(live_ms);
+                self.last_hard_seek_ns = Some(arrival_ns);
+                actions.push(SyncAction::HardSeek { target_ms: landed_ms });
+                return LeaderStep { transport: self.transport, rate: self.rate, leader_ms: landed_ms, actions };
+            }
+            self.last_raw_ns = None;
+            self.last_raw_live_ms = None;
         }
         if self.suppress_until_ns.is_some() {
             // Suppression window just ended; discard pre-suppression raw anchor so first frame re-seeds cleanly.
             self.suppress_until_ns = None;
+            self.awaiting_seek_target_ms = None;
             self.last_raw_ns = None;
             self.last_raw_live_ms = None;
         }
@@ -703,5 +755,90 @@ mod tests {
         let last_ns = 19 * 8_000_000;
         assert_eq!(lock.check_stale_pause(last_ns + 50_000_000), None);
         assert!(lock.check_stale_pause(last_ns + 95_000_000).is_some());
+    }
+
+    #[test]
+    fn outbound_seek_confirmation_lifts_suppression_immediately_on_landing_and_cycle_wraps_without_overshoot() {
+        let mut clock = ClockLock::new();
+        // Prime 120 Hz playback up to 2992 ms (simulating Lockstep Cycle right locator = 3000 ms).
+        let mut t_ns: i64 = 0;
+        let mut song_ms = 2_800.0;
+        for step in 0..25 {
+            let jitter = if step % 2 == 0 { 2.0 } else { -2.0 };
+            let _ = clock.ingest_sample(t_ns, song_ms + jitter);
+            t_ns += 8_000_000;
+            song_ms += 8.0;
+        }
+        assert_eq!(clock.transport(), TransportState::Playing);
+        assert_eq!(clock.rate(), 1.0);
+
+        // Trigger Lockstep Cycle wrap (3000 -> 1000 ms) via await_outbound_seek(rearm_from_paused=true).
+        clock.await_outbound_seek(t_ns, 1_000.0, 500_000_000, true);
+        assert!(clock.is_suppressed(t_ns));
+        assert_eq!(clock.transport(), TransportState::Paused);
+
+        // Stale pre-wrap ticks for 100 ms while osu!.exe IPC is in flight -> zero spurious actions.
+        for _ in 0..12 {
+            t_ns += 8_000_000;
+            song_ms += 8.0;
+            let step = clock.ingest_sample(t_ns, song_ms);
+            assert!(step.actions.is_empty(), "stale pre-wrap ticks must not trigger actions");
+            assert!(clock.is_suppressed(t_ns));
+        }
+
+        // At t = +104 ms (well before 500 ms timeout), osu!stable lands at 1000 ms!
+        t_ns += 8_000_000;
+        let land = clock.ingest_sample(t_ns, 1_000.0);
+        assert!(!clock.is_suppressed(t_ns), "suppression must lift immediately upon landing near target_ms");
+        assert!(land.actions.is_empty(), "landing alone waits for 2 advancing ticks before starting audio");
+
+        // Two 120 Hz advancing ticks (16 ms) start playback in exact lockstep with < 2 ms error.
+        t_ns += 8_000_000;
+        let _ = clock.ingest_sample(t_ns, 1_008.0);
+        t_ns += 8_000_000;
+        let start = clock.ingest_sample(t_ns, 1_016.0);
+        assert!(
+            matches!(start.actions.as_slice(), [SyncAction::StartPlayback { target_ms, rate }] if (*target_ms - 1_016.0).abs() < 1.0 && (*rate - 1.0).abs() < 1e-6),
+            "expected immediate StartPlayback at 1016 ms, got {:?}",
+            start.actions
+        );
+
+        // Verify paused landing: wrap to 500 ms, osu! lands and stays stationary -> zero StartPlayback!
+        clock.await_outbound_seek(t_ns, 500.0, 500_000_000, true);
+        t_ns += 32_000_000;
+        assert!(clock.ingest_sample(t_ns, 500.0).actions.is_empty());
+        assert!(!clock.is_suppressed(t_ns));
+        for _ in 0..10 {
+            t_ns += 8_000_000;
+            let s = clock.ingest_sample(t_ns, 500.0);
+            assert!(s.actions.is_empty(), "paused landing must never emit StartPlayback");
+            assert_eq!(clock.transport(), TransportState::Paused);
+        }
+
+        // Narrow Cycle (50 ms span: 1000..1050 ms): continuous stale ticks past 1035..1051 ms must
+        // NOT prematurely lift suppression until a real backward jump to 1000 ms occurs!
+        clock.reset();
+        let mut nt: i64 = 0;
+        for k in 0..10 {
+            clock.ingest_sample(nt, 960.0 + (k as f64) * 8.0);
+            nt += 8_000_000;
+        }
+        // At 1032 ms, wrap back to 1000 ms (within 80 ms of 1032 ms!).
+        clock.await_outbound_seek(nt, 1_000.0, 500_000_000, true);
+        nt += 8_000_000;
+        assert!(clock.ingest_sample(nt, 1_040.0).actions.is_empty());
+        assert!(clock.is_suppressed(nt), "continuous stale pre-wrap tick must keep suppression active");
+        // Now real backward jump arrives -> lifts suppression immediately!
+        nt += 8_000_000;
+        assert!(clock.ingest_sample(nt, 1_000.0).actions.is_empty());
+        assert!(!clock.is_suppressed(nt), "backward jump onto target must lift suppression");
+
+        // Non-finite target must never poison anchor_song_ms, and negative lead-in must never bypass park.
+        clock.await_outbound_seek(nt, f64::INFINITY, 500_000_000, true);
+        assert!(clock.leader_song_ms(nt).unwrap().is_finite());
+        clock.await_outbound_seek(nt, 0.0, 500_000_000, false);
+        nt += 8_000_000;
+        assert!(clock.ingest_sample(nt, -20.0).actions.is_empty());
+        assert!(clock.is_suppressed(nt), "negative lead-in must not trigger early Playing landing");
     }
 }

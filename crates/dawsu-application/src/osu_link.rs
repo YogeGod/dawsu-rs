@@ -8,8 +8,14 @@ use std::path::{Path, PathBuf};
 mod live_outbound;
 mod running_osu;
 pub(crate) mod tosu_launch;
+#[cfg(windows)]
+mod win32_window;
 
 pub(crate) use live_outbound::{send_osu_edit_seek, send_osu_play_pause_at};
+#[cfg(windows)]
+use win32_window::Win32Windows;
+#[cfg(all(windows, test))]
+use win32_window::WinInput;
 
 /// Finds the beatmap currently open in an osu! client:
 /// 1. un!stable / Mapping Tools IPC (`\\.\pipe\mtipc`, Windows)
@@ -486,6 +492,22 @@ trait OsuWindowSystem {
     fn is_dialog_of(&mut self, _dialog: isize, _owner: isize) -> bool {
         false
     }
+    /// True when `hwnd` is minimized (`IsIconic`).
+    fn is_window_minimized(&mut self, _hwnd: isize) -> bool {
+        false
+    }
+    /// True when `hwnd` belongs to the current `dawsu!` process.
+    fn is_own_window(&mut self, _hwnd: isize) -> bool {
+        true
+    }
+    /// True while the user is holding a mouse button (e.g. dragging inside osu!stable).
+    fn user_holding_mouse(&mut self) -> bool {
+        false
+    }
+    /// True while the user is actively clicking or Alt-Tabbing between windows.
+    fn user_switching_input(&mut self) -> bool {
+        false
+    }
 }
 
 /// Holds Ctrl down while alive and releases it on drop, so no exit path (focus loss, panic)
@@ -543,6 +565,22 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
         }
     };
     let prev_fg = sys.foreground();
+    // In automatic Live Sync reloads (`restore_focus == true`), never rip focus away from an
+    // unrelated third app (e.g. browser/chat) if the user switched away from both editors.
+    if restore_focus && prev_fg != 0 && prev_fg != hwnd && !sys.is_own_window(prev_fg) {
+        return reload_result("focus_blocked", "Skipped auto-reload while another app is active. Press Ctrl+L in osu! when ready.");
+    }
+    if prev_fg == hwnd && sys.user_holding_mouse() {
+        for _ in 0..20 {
+            sys.sleep_ms(20);
+            if !sys.user_holding_mouse() {
+                break;
+            }
+        }
+        if sys.user_holding_mouse() {
+            return reload_result("focus_blocked", "Skipped auto-reload while dragging in osu!stable. Press Ctrl+L in osu! when ready.");
+        }
+    }
     if prev_fg != hwnd && !sys.bring_forward(hwnd) {
         return reload_result("focus_blocked", "Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. Nothing was sent.");
     }
@@ -594,144 +632,15 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
     }
     sys.key(VK_RETURN, false);
     sys.key(VK_RETURN, true);
-    if restore_focus && prev_fg != 0 && prev_fg != hwnd {
+    if restore_focus && prev_fg != 0 && prev_fg != hwnd && !sys.user_switching_input() && !sys.is_window_minimized(prev_fg) {
         sys.sleep_ms(35);
-        let _ = sys.bring_forward(prev_fg);
+        let fg = sys.foreground();
+        let osu_still_active = fg == 0 || fg == hwnd || sys.is_dialog_of(fg, hwnd);
+        if osu_still_active && !sys.user_switching_input() && !sys.is_window_minimized(prev_fg) {
+            let _ = sys.bring_forward(prev_fg);
+        }
     }
     reload_result("reloaded_stable", "Sent Ctrl+L to osu! to reload the saved difficulty.")
-}
-
-#[cfg(windows)]
-#[repr(C)]
-struct WinKeybdInput {
-    w_vk: u16,
-    w_scan: u16,
-    dw_flags: u32,
-    time: u32,
-    dw_extra_info: usize,
-}
-
-#[cfg(windows)]
-#[repr(C)]
-struct WinMouseInputPadding {
-    dx: i32,
-    dy: i32,
-    mouse_data: u32,
-    dw_flags: u32,
-    time: u32,
-    dw_extra_info: usize,
-}
-
-#[cfg(windows)]
-#[repr(C)]
-union WinInputUnion {
-    ki: std::mem::ManuallyDrop<WinKeybdInput>,
-    _mi: std::mem::ManuallyDrop<WinMouseInputPadding>,
-}
-
-#[cfg(windows)]
-#[repr(C)]
-struct WinInput {
-    r#type: u32,
-    u: WinInputUnion,
-}
-
-#[cfg(windows)]
-mod win32 {
-    use super::WinInput;
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        pub fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
-        pub fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
-        pub fn IsWindowVisible(hwnd: isize) -> i32;
-        pub fn GetForegroundWindow() -> isize;
-        pub fn SetForegroundWindow(hwnd: isize) -> i32;
-        pub fn IsIconic(hwnd: isize) -> i32;
-        pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
-        pub fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
-        pub fn SendInput(count: u32, inputs: *const WinInput, size: i32) -> u32;
-        pub fn GetWindow(hwnd: isize, cmd: u32) -> isize;
-        pub fn GetClassNameW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
-    }
-
-    pub fn window_text(hwnd: isize) -> Option<String> {
-        let mut buf = [0u16; 512];
-        let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-        (len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
-    }
-}
-
-#[cfg(windows)]
-struct Win32Windows;
-
-#[cfg(windows)]
-impl OsuWindowSystem for Win32Windows {
-    fn windows(&mut self) -> Vec<(isize, String)> {
-        // Only collects; matching runs in safe Rust after EnumWindows returns.
-        unsafe extern "system" fn collect(hwnd: isize, lparam: isize) -> i32 {
-            unsafe {
-                if win32::IsWindowVisible(hwnd) != 0
-                    && let Some(title) = win32::window_text(hwnd)
-                {
-                    (*(lparam as *mut Vec<(isize, String)>)).push((hwnd, title));
-                }
-            }
-            1
-        }
-        let mut found: Vec<(isize, String)> = Vec::new();
-        unsafe {
-            win32::EnumWindows(collect, (&mut found as *mut Vec<(isize, String)>) as isize);
-        }
-        found
-    }
-
-    fn foreground(&mut self) -> isize {
-        unsafe { win32::GetForegroundWindow() }
-    }
-
-    fn title(&mut self, hwnd: isize) -> Option<String> {
-        win32::window_text(hwnd)
-    }
-
-    fn bring_forward(&mut self, hwnd: isize) -> bool {
-        const SW_RESTORE: i32 = 9;
-        unsafe {
-            if win32::IsIconic(hwnd) != 0 {
-                win32::ShowWindow(hwnd, SW_RESTORE);
-            }
-            win32::SetForegroundWindow(hwnd) != 0
-        }
-    }
-
-    fn sleep_ms(&mut self, ms: u64) {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-    }
-
-    fn is_dialog_of(&mut self, dialog: isize, owner: isize) -> bool {
-        const GW_OWNER: u32 = 4;
-        let mut class = [0u16; 16];
-        let len = unsafe { win32::GetClassNameW(dialog, class.as_mut_ptr(), class.len() as i32) };
-        // "#32770" is the standard dialog box class osu!stable's MessageBox prompts use.
-        len > 0 && String::from_utf16_lossy(&class[..len as usize]) == "#32770" && unsafe { win32::GetWindow(dialog, GW_OWNER) } == owner
-    }
-
-    fn key(&mut self, vk: u16, up: bool) {
-        use std::mem::{ManuallyDrop, size_of};
-        const KEYEVENTF_KEYUP: u32 = 0x0002;
-        const INPUT_KEYBOARD: u32 = 1;
-        unsafe {
-            let scan = win32::MapVirtualKeyW(u32::from(vk), 0) as u16;
-            let input = WinInput {
-                r#type: INPUT_KEYBOARD,
-                u: WinInputUnion {
-                    ki: ManuallyDrop::new(WinKeybdInput { w_vk: vk, w_scan: scan, dw_flags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dw_extra_info: 0 }),
-                },
-            };
-            win32::SendInput(1, &input, size_of::<WinInput>() as i32);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
 }
 
 #[cfg(test)]
@@ -913,6 +822,10 @@ mod tests {
         panic_on_l: bool,
         /// osu!stable's editor answers Ctrl+L with its own "Revert file to last saved state?" dialog.
         revert_dialog_after_l: bool,
+        holding_mouse: bool,
+        switching_input: bool,
+        other_is_third_app: bool,
+        other_minimized: bool,
         keys: Vec<(u16, bool)>,
     }
 
@@ -968,6 +881,18 @@ mod tests {
         fn is_dialog_of(&mut self, dialog: isize, owner: isize) -> bool {
             self.revert_dialog_after_l && dialog == OSU_DIALOG && owner == OSU
         }
+        fn is_window_minimized(&mut self, hwnd: isize) -> bool {
+            self.other_minimized && hwnd == OTHER
+        }
+        fn is_own_window(&mut self, hwnd: isize) -> bool {
+            !(self.other_is_third_app && hwnd == OTHER)
+        }
+        fn user_holding_mouse(&mut self) -> bool {
+            self.holding_mouse
+        }
+        fn user_switching_input(&mut self) -> bool {
+            self.holding_mouse || self.switching_input
+        }
     }
 
     #[test]
@@ -989,6 +914,41 @@ mod tests {
         let res = reload_stable_with_options(&mut sys, &identity("Artist", "Song", "Insane"), true);
         assert_eq!(res.status, "reloaded_stable", "{}", res.message);
         assert_eq!(sys.foreground, OTHER);
+    }
+
+    #[test]
+    fn osu_link_reload_skips_mid_drag_in_osu_and_never_yanks_focus_when_user_switches() {
+        // 1. User is actively holding mouse button inside osu!stable -> must NOT send Ctrl+L mid-drag!
+        let mut dragging = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+        dragging.foreground = OSU;
+        dragging.holding_mouse = true;
+        let res = reload_stable_with_options(&mut dragging, &identity("Artist", "Song", "Insane"), true);
+        assert_eq!(res.status, "focus_blocked");
+        assert!(dragging.keys.is_empty(), "must never send Ctrl+L while user is dragging in osu!");
+
+        // 2. User clicked/Alt-Tabbed into osu! mid-reload -> must NOT yank focus back to dawsu!
+        let mut switching = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+        switching.revert_dialog_after_l = true;
+        switching.switching_input = true;
+        let res2 = reload_stable_with_options(&mut switching, &identity("Artist", "Song", "Insane"), true);
+        assert_eq!(res2.status, "reloaded_stable");
+        assert_ne!(switching.foreground, OTHER, "must not yank focus back when user is switching windows");
+
+        // 3. User switched to a third app -> auto-reload (`restore_focus == true`) must NOT steal focus from it!
+        let mut third = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+        third.other_is_third_app = true;
+        let res3 = reload_stable_with_options(&mut third, &identity("Artist", "Song", "Insane"), true);
+        assert_eq!(res3.status, "focus_blocked");
+        assert!(third.keys.is_empty());
+        assert_eq!(third.foreground, OTHER);
+
+        // 4. User minimized dawsu! -> must NOT un-minimize it on focus restore!
+        let mut min_win = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+        min_win.revert_dialog_after_l = true;
+        min_win.other_minimized = true;
+        let res4 = reload_stable_with_options(&mut min_win, &identity("Artist", "Song", "Insane"), true);
+        assert_eq!(res4.status, "reloaded_stable");
+        assert_ne!(min_win.foreground, OTHER, "must never un-minimize dawsu!");
     }
 
     #[test]

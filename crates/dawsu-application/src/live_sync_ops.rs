@@ -134,12 +134,11 @@ impl Application {
 
         self.live_sync.last_cycle_wrap_ns = Some(now_ns);
         self.live_sync.pending_outbound_uri = None;
-        self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_ECHO_SUPPRESS_NS);
-
-        // Seek dawsu! at the exact moment the wrap URI dispatches to osu!stable.
+        // Park dawsu! cleanly at `target_ms` and release suppression the instant `osu!stable`
+        // lands at `target_ms`, eliminating post-wrap phase overshoot and backward stutter.
         let offset_ms = f64::from(self.preferences.live_sync_offset_ms);
-        self.set_playback_position((target_ms + offset_ms).max(0.0));
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+        self.pause_for_live_sync((target_ms + offset_ms).max(0.0));
+        self.live_sync.clock_lock.await_outbound_seek(now_ns, target_ms, 500_000_000, true);
 
         let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
         let (tx, rx) = mpsc::channel();
@@ -286,7 +285,7 @@ impl Application {
         }
         self.live_sync.pending_outbound_uri = None;
         let now_ns = dawsu_audio::monotonic_now_ns();
-        self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_ECHO_SUPPRESS_NS);
+        self.live_sync.clock_lock.await_outbound_seek(now_ns, ms, OUTBOUND_ECHO_SUPPRESS_NS, false);
         let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);

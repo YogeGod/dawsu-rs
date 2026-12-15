@@ -862,4 +862,136 @@ SliderTickRate: 1
         assert_eq!(app.live_sync.status, LiveSyncStatus::Synced);
         assert!(app.live_sync.pending_live_hitsound_deltas.is_empty(), "entering Synced must purge stale cross-map deltas");
     }
+
+    #[test]
+    fn bidirectional_editor_switching_workflow_stays_consistent_end_to_end() {
+        use dawsu_editor::tempo::SnapMode;
+
+        let scratch = Scratch::new("live-sync-switching-e2e");
+        let map = scratch.path("SwitchE2E.osu");
+        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
+
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        wait_idle(&mut app);
+        let original_song_gain = app.preferences().song_gain;
+        app.set_locators(1_000.0, 3_000.0, true);
+        app.set_snap_options(true, 1, 4, SnapMode::Objects);
+
+        // Engage Bidirectional Sync with auto-push ON.
+        app.preferences.live_sync_enabled = true;
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_auto_push_edits = true;
+        app.live_sync.set_test_synced(false);
+        app.sync_live_sync_audio_cycle();
+        app.poll_live_sync_auto_push();
+        assert_eq!(app.effective_audio_cycle(), None, "dawsu-audio cycle must defer to lockstep cycle while synced");
+        assert!(app.live_sync_osu_scroll_active());
+
+        // 1. In osu!stable: select circle 0 and press R (Clap=8 -> 10) without saving.
+        app.live_sync.pending_live_selection = Some(LiveSelectionSnapshot { selected: vec![(1000, LiveObjectKind::Circle)] });
+        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+            start_time_ms: 1000,
+            end_time_ms: 1000,
+            kind: LiveObjectKind::Circle,
+            sound_type: 10,
+            sample_set: 0,
+            addition_set: 0,
+            edge_sounds: Vec::new(),
+        });
+        app.flush_live_sync_editor_diffs(10_000_000);
+        assert_eq!(app.selected_song_objects(), &BTreeSet::from([0]));
+        assert!(app.live_sync.pending_outbound_uri.is_none());
+        app.poll_live_sync_auto_push();
+        assert!(app.live_sync.auto_push_due.is_none(), "osu!-originated edit must not echo back to osu!");
+
+        // 2. Switch to dawsu!: select slider (index 1) and add Finish on its head (2000 ms).
+        app.select_song_object(1, false);
+        assert_eq!(app.selected_song_objects(), &BTreeSet::from([1]));
+        let finish = hit(SampleSet::Soft, Hitsound::Finish);
+        app.document.as_mut().unwrap().composer.add(2000.0, finish.clone(), 80, 1.0);
+        app.poll_live_sync_auto_push();
+        assert!(app.live_sync.auto_push_due.is_some(), "dawsu!-originated edit must arm auto-push");
+
+        // 3. Simulate Ctrl+L reload window: stale reload delta trying to strip Finish is dropped cleanly!
+        app.live_sync.reload_suppress_until_ns = Some(200_000_000);
+        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+            start_time_ms: 2000,
+            end_time_ms: 2357,
+            kind: LiveObjectKind::Slider,
+            sound_type: 0,
+            sample_set: 0,
+            addition_set: 0,
+            edge_sounds: vec![
+                LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 },
+                LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 },
+            ],
+        });
+        app.flush_live_sync_editor_diffs(50_000_000);
+        let head = app.document().unwrap().composer.hitsounds().find_moment_by_time_and_kind(2000.0, PlaceKind::SliderNode(0), 1.5).unwrap();
+        assert!(app.document().unwrap().composer.hitsounds().moment(head).has_hit(&finish), "reload suppression must protect dawsu!'s Finish");
+
+        // 4. Switch to osu!: change Beat Snap Divisor live 1/4 -> 1/6 -> 1/8 (SnapMode::Objects preserved!).
+        for div in [6, 8, 12] {
+            app.apply_live_beat_divisor(div);
+            assert_eq!(app.document().unwrap().composer.spacing.divisions(), div);
+            assert_eq!(app.document().unwrap().composer.snap_mode, SnapMode::Objects);
+        }
+
+        // 5. Switch to Song Select -> MapMismatch (with stale diff queued) -> back to Synced; stale diffs never leak.
+        app.live_sync.latest_snapshot = Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: false, ..TosuSnapshot::default() });
+        assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
+        assert_eq!(app.live_sync.status, LiveSyncStatus::NotInEditor);
+
+        app.live_sync.latest_snapshot = Some(TosuSnapshot {
+            client: TosuClientKind::Stable,
+            in_editor: true,
+            resolved_path: Some(scratch.path("OtherDiff.osu")),
+            ..TosuSnapshot::default()
+        });
+        assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
+        assert!(matches!(app.live_sync.status, LiveSyncStatus::MapMismatch { .. }));
+        app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+            start_time_ms: 1000,
+            end_time_ms: 1000,
+            kind: LiveObjectKind::Circle,
+            sound_type: 0,
+            sample_set: 0,
+            addition_set: 0,
+            edge_sounds: Vec::new(),
+        });
+
+        app.live_sync.latest_snapshot = Some(TosuSnapshot {
+            client: TosuClientKind::Stable,
+            in_editor: true,
+            resolved_path: Some(map.clone()),
+            ..TosuSnapshot::default()
+        });
+        assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
+        assert_eq!(app.live_sync.status, LiveSyncStatus::Synced);
+        assert!(app.live_sync.pending_live_hitsound_deltas.is_empty(), "MapMismatch -> Synced must purge stale diffs");
+
+        // 6. Save on disk matching both edits (circle Clap + slider head Finish) -> 3-way merge converges clean!
+        std::thread::sleep(Duration::from_millis(35));
+        let converged = LIVE_EDIT_MAP
+            .replace("256,192,1000,1,2,0:0:0:0:", "256,192,1000,1,10,0:0:0:0:")
+            .replace("256,192,2000,2,0,L|356:192,1,100,0|0,0:0|0:0,0:0:0:0:", "256,192,2000,2,0,L|356:192,1,100,4|0,0:0|0:0,0:0:0:0:");
+        std::fs::write(&map, converged).unwrap();
+        let gen_before = app.document_generation();
+        app.spawn_live_sync_disk_parse();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.document_generation() == gen_before {
+            app.poll();
+            assert!(Instant::now() < deadline, "timed out waiting for converged merge");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.live_sync_view().pending_conflict_count, 0);
+        assert!(!app.is_dirty(), "converged bidirectional edits must leave dawsu! clean");
+
+        // 7. Turn Sync OFF -> offline editor state (cycle, song gain, scroll mode) restores 100%.
+        app.set_live_sync_synced_for_tests(false, false);
+        assert!(!app.live_sync_osu_scroll_active());
+        assert_eq!(app.effective_audio_cycle(), Some((1_000.0, 3_000.0)));
+        assert!((app.playback_song_gain() - original_song_gain).abs() < 1e-6);
+    }
 }

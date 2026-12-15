@@ -85,13 +85,28 @@ fn spawn_osu_edit_uri(exe: &Path, uri: &str, restore_focus: bool) -> Result<(), 
     let mut win = super::Win32Windows;
     let prev_fg = if restore_focus { win.foreground() } else { 0 };
     let prev_is_osu = prev_fg != 0 && win.title(prev_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some());
-    std::process::Command::new(exe).arg(uri).spawn().map_err(|err| format!("Sending seek to osu!stable failed ({err})."))?;
-    if restore_focus && prev_fg != 0 && !prev_is_osu {
-        for _ in 0..12 {
+    let mut child = std::process::Command::new(exe).arg(uri).spawn().map_err(|err| format!("Sending seek to osu!stable failed ({err})."))?;
+    if restore_focus && prev_fg != 0 && !prev_is_osu && win.is_own_window(prev_fg) && !win.is_window_minimized(prev_fg) {
+        // Watch up to 450 ms (ending 60 ms after the helper `osu!.exe` exits) so slow IPC pops
+        // never steal focus from `dawsu!`, while aborting immediately if the user switches apps,
+        // minimizes `dawsu!`, clicks/Alt-Tabs, or if a single restore attempt fails.
+        let started = std::time::Instant::now();
+        let mut child_exited_at: Option<std::time::Instant> = None;
+        while started.elapsed() < std::time::Duration::from_millis(450) {
             std::thread::sleep(std::time::Duration::from_millis(10));
+            if child_exited_at.is_none() && matches!(child.try_wait(), Ok(Some(_))) {
+                child_exited_at = Some(std::time::Instant::now());
+            }
             let cur_fg = win.foreground();
-            if cur_fg != prev_fg && win.title(cur_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some()) {
+            if cur_fg != prev_fg {
+                let cur_is_osu = cur_fg != 0 && win.title(cur_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some());
+                if !cur_is_osu || win.user_switching_input() || win.is_window_minimized(prev_fg) {
+                    break;
+                }
                 let _ = win.bring_forward(prev_fg);
+                break;
+            }
+            if child_exited_at.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(60)) {
                 break;
             }
         }
@@ -179,9 +194,12 @@ fn play_pause_stable_with<S: OsuWindowSystem>(sys: &mut S, expected_map_title: &
     }
     sys.key(VK_SPACE, false);
     sys.key(VK_SPACE, true);
-    if prev_fg != 0 && prev_fg != hwnd {
+    if prev_fg != 0 && prev_fg != hwnd && !sys.user_switching_input() && !sys.is_window_minimized(prev_fg) {
         sys.sleep_ms(20);
-        let _ = sys.bring_forward(prev_fg);
+        let fg = sys.foreground();
+        if (fg == 0 || fg == hwnd) && !sys.user_switching_input() && !sys.is_window_minimized(prev_fg) {
+            let _ = sys.bring_forward(prev_fg);
+        }
     }
     Ok(())
 }
