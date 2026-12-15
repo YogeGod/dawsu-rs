@@ -14,6 +14,25 @@ pub struct ScheduledSound {
     pub strip_id: u32,
 }
 
+#[derive(Clone, Copy)]
+struct ActiveCue {
+    index: usize,
+    source_frame: f64,
+}
+
+fn active_cue_at(cues: &[ScheduledSound], index: usize, position_ms: f64, nominal_speed: f64) -> ActiveCue {
+    let cue = &cues[index];
+    let elapsed = (position_ms - cue.at_ms).max(0.0);
+    let mut source_frame = (elapsed / nominal_speed) * cue.clip.sample_rate as f64 / 1000.0;
+    if cue.end_ms.is_some() {
+        let len = cue.clip.samples.len() / cue.clip.channels.max(1);
+        if len > 0 {
+            source_frame %= len as f64;
+        }
+    }
+    ActiveCue { index, source_frame }
+}
+
 pub(crate) struct Voice {
     pub(crate) clip: Arc<AudioClip>,
     pub(crate) frame: f64,
@@ -44,7 +63,7 @@ impl CueIndex {
         Self { max_end, leaves }
     }
 
-    fn overlaps(&self, cues: &[ScheduledSound], limit: usize, time: f64, speed: f64, out: &mut Vec<usize>) {
+    fn overlaps(&self, cues: &[ScheduledSound], limit: usize, time: f64, speed: f64, out: &mut Vec<ActiveCue>) {
         if self.leaves == 0 {
             return;
         }
@@ -60,7 +79,7 @@ impl CueIndex {
                 if first >= limit {
                     break;
                 }
-                out.extend((first..limit.min(first + Self::BLOCK)).filter(|&i| time < cue_end(&cues[i], speed)));
+                out.extend((first..limit.min(first + Self::BLOCK)).filter(|&i| time < cue_end(&cues[i], speed)).map(|i| active_cue_at(cues, i, time, speed)));
             }
             while node > 1 && node % 2 == 1 {
                 node /= 2;
@@ -174,7 +193,7 @@ pub struct Mixer {
     voices: Vec<Voice>,
     /// The one Listen clip (Media Preview): a new one replaces it.
     pub(crate) listen: Option<Voice>,
-    active_cues: Vec<usize>,
+    active_cues: Vec<ActiveCue>,
     cue_index: CueIndex,
     next_cue: usize,
     indexed: bool,
@@ -384,22 +403,33 @@ impl Mixer {
                             self.active_cues.clear();
                             self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
                             if self.cue_index.leaves == 0 {
-                                self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], nominal_speed)));
+                                // Direct mixer users may supply their own cue vector.
+                                self.active_cues.extend(
+                                    (0..self.next_cue)
+                                        .filter(|&i| self.position_ms < cue_end(&self.cues[i], nominal_speed))
+                                        .map(|i| active_cue_at(&self.cues, i, self.position_ms, nominal_speed)),
+                                );
                             } else {
                                 self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
                             }
                             self.indexed = true;
                         }
                         while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
-                            self.active_cues.push(self.next_cue);
+                            self.active_cues.push(active_cue_at(&self.cues, self.next_cue, self.position_ms, nominal_speed));
                             self.next_cue += 1;
                         }
                         let position = self.position_ms;
                         let cues = &self.cues;
-                        self.active_cues.retain(|i| position < cue_end(&cues[*i], nominal_speed));
+                        self.active_cues.retain(|active| {
+                            let cue = &cues[active.index];
+                            match cue.end_ms {
+                                Some(end) => position < end,
+                                None => active.source_frame < (cue.clip.samples.len() / cue.clip.channels.max(1)) as f64,
+                            }
+                        });
                     }
                     let render_song = self.playing && self.song_gain > 0.0;
-                    let stretched_song_frame = if render_song && self.keep_pitch && (nominal_speed - 1.0).abs() >= 1e-6 {
+                    let stretched_song_frame = if render_song && self.keep_pitch && ((effective_speed - 1.0).abs() >= 1e-6 || self.stretcher.is_primed()) {
                         self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, effective_speed))
                     } else {
                         None
@@ -427,22 +457,12 @@ impl Mixer {
                                     graph.add_song_frame(frame_idx, song.sample(src, 0) * g, song.sample(src, 1) * g);
                                 }
                             }
-                            for index in &self.active_cues {
-                                let cue = &self.cues[*index];
-                                let elapsed = self.position_ms - cue.at_ms;
-                                if elapsed < 0.0 {
+                            for active in &self.active_cues {
+                                let cue = &self.cues[active.index];
+                                if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
                                     continue;
                                 }
-                                let mut source = elapsed / nominal_speed * cue.clip.sample_rate as f64 / 1000.0;
-                                if let Some(end) = cue.end_ms {
-                                    if self.position_ms >= end {
-                                        continue;
-                                    }
-                                    let len = cue.clip.samples.len() / cue.clip.channels.max(1);
-                                    if len > 0 {
-                                        source %= len as f64;
-                                    }
-                                }
+                                let source = active.source_frame;
                                 graph.add_strip_frame(cue.strip_id, frame_idx, cue.clip.sample(source, 0) * cue.gain, cue.clip.sample(source, 1) * cue.gain);
                             }
                         }
@@ -454,8 +474,21 @@ impl Mixer {
                         }
                     }
 
+                    let out_rate = self.sample_rate.max(1) as f64;
+                    if self.playing {
+                        for active in &mut self.active_cues {
+                            let cue = &self.cues[active.index];
+                            active.source_frame += cue.clip.sample_rate as f64 / out_rate;
+                            if cue.end_ms.is_some() {
+                                let len = cue.clip.samples.len() / cue.clip.channels.max(1);
+                                if len > 0 && active.source_frame >= len as f64 {
+                                    active.source_frame %= len as f64;
+                                }
+                            }
+                        }
+                    }
                     for voice in self.voices.iter_mut().chain(&mut self.listen) {
-                        voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
+                        voice.frame += voice.clip.sample_rate as f64 / out_rate;
                     }
                     self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
                     if let Some(v) = self.listen.as_mut() {
@@ -519,22 +552,32 @@ impl Mixer {
                         self.next_cue = self.cues.partition_point(|cue| cue.at_ms <= self.position_ms);
                         if self.cue_index.leaves == 0 {
                             // Direct mixer users may supply their own cue vector.
-                            self.active_cues.extend((0..self.next_cue).filter(|i| self.position_ms < cue_end(&self.cues[*i], nominal_speed)));
+                            self.active_cues.extend(
+                                (0..self.next_cue)
+                                    .filter(|&i| self.position_ms < cue_end(&self.cues[i], nominal_speed))
+                                    .map(|i| active_cue_at(&self.cues, i, self.position_ms, nominal_speed)),
+                            );
                         } else {
                             self.cue_index.overlaps(&self.cues, self.next_cue, self.position_ms, nominal_speed, &mut self.active_cues);
                         }
                         self.indexed = true;
                     }
                     while self.next_cue < self.cues.len() && self.cues[self.next_cue].at_ms <= self.position_ms {
-                        self.active_cues.push(self.next_cue);
+                        self.active_cues.push(active_cue_at(&self.cues, self.next_cue, self.position_ms, nominal_speed));
                         self.next_cue += 1;
                     }
                     let position = self.position_ms;
                     let cues = &self.cues;
-                    self.active_cues.retain(|i| position < cue_end(&cues[*i], nominal_speed));
+                    self.active_cues.retain(|active| {
+                        let cue = &cues[active.index];
+                        match cue.end_ms {
+                            Some(end) => position < end,
+                            None => active.source_frame < (cue.clip.samples.len() / cue.clip.channels.max(1)) as f64,
+                        }
+                    });
                 }
                 let render_song = self.playing && self.song_gain > 0.0;
-                let stretched_song_frame = if render_song && self.keep_pitch && (nominal_speed - 1.0).abs() >= 1e-6 {
+                let stretched_song_frame = if render_song && self.keep_pitch && ((effective_speed - 1.0).abs() >= 1e-6 || self.stretcher.is_primed()) {
                     self.song.as_ref().map(|song| self.stretcher.next_frame(song, self.position_ms - self.song_offset, effective_speed))
                 } else {
                     None
@@ -572,24 +615,13 @@ impl Mixer {
                                     song.sample((self.position_ms - self.song_offset) * song.sample_rate as f64 / 1000.0, channel) * self.song_gain * song_fade;
                             }
                         }
-                        // Cues read by source position, so seek and cycle cannot double-trigger or skip a cue.
-                        for index in &self.active_cues {
-                            let cue = &self.cues[*index];
-                            let elapsed = self.position_ms - cue.at_ms;
-                            if elapsed < 0.0 {
+                        // Triggered cues advance at exact 1.0x native sample rate (never bent by Live Sync rate trim).
+                        for active in &self.active_cues {
+                            let cue = &self.cues[active.index];
+                            if cue.end_ms.is_some_and(|end| self.position_ms >= end) {
                                 continue;
                             }
-                            let mut source = elapsed / nominal_speed * cue.clip.sample_rate as f64 / 1000.0;
-                            if let Some(end) = cue.end_ms {
-                                if self.position_ms >= end {
-                                    continue;
-                                }
-                                let len = cue.clip.samples.len() / cue.clip.channels.max(1);
-                                if len > 0 {
-                                    source %= len as f64;
-                                }
-                            }
-                            hs_mix += cue.clip.sample(source, channel) * cue.gain * self.hitsound_gain;
+                            hs_mix += cue.clip.sample(active.source_frame, channel) * cue.gain * self.hitsound_gain;
                         }
                     }
                     for voice in self.voices.iter().chain(&self.listen) {
@@ -619,8 +651,21 @@ impl Mixer {
                         *value = if value.is_finite() { value.clamp(-1.0, 1.0) } else { 0.0 };
                     }
                 }
+                let out_rate = self.sample_rate.max(1) as f64;
+                if self.playing {
+                    for active in &mut self.active_cues {
+                        let cue = &self.cues[active.index];
+                        active.source_frame += cue.clip.sample_rate as f64 / out_rate;
+                        if cue.end_ms.is_some() {
+                            let len = cue.clip.samples.len() / cue.clip.channels.max(1);
+                            if len > 0 && active.source_frame >= len as f64 {
+                                active.source_frame %= len as f64;
+                            }
+                        }
+                    }
+                }
                 for voice in self.voices.iter_mut().chain(&mut self.listen) {
-                    voice.frame += voice.clip.sample_rate as f64 / self.sample_rate.max(1) as f64;
+                    voice.frame += voice.clip.sample_rate as f64 / out_rate;
                 }
                 self.voices.retain(|v| v.frame < (v.clip.samples.len() / v.clip.channels.max(1)) as f64);
                 if let Some(v) = self.listen.as_mut() {
@@ -647,7 +692,7 @@ impl Mixer {
 pub(crate) struct Schedule {
     song: Option<Arc<AudioClip>>,
     cues: Vec<ScheduledSound>,
-    active: Vec<usize>,
+    active: Vec<ActiveCue>,
     index: CueIndex,
     speed: f64,
 }
@@ -714,7 +759,8 @@ mod tests {
             let expected: Vec<_> = (0..limit).filter(|&i| cue_end(&cues[i], 0.75) > time).collect();
             let mut found = Vec::new();
             index.overlaps(&cues, limit, time, 0.75, &mut found);
-            assert_eq!(found, expected, "seek to {time}");
+            let found_indices: Vec<usize> = found.iter().map(|c| c.index).collect();
+            assert_eq!(found_indices, expected, "seek to {time}");
         }
     }
 

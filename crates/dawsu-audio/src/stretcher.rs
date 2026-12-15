@@ -167,6 +167,10 @@ impl SongStretcher {
         self.in_frac = 0.0;
     }
 
+    pub(crate) fn is_primed(&self) -> bool {
+        self.primed
+    }
+
     #[cfg(test)]
     pub(crate) fn prime_count(&self) -> u64 {
         self.prime_count
@@ -416,21 +420,62 @@ mod streaming_stretch_tests {
         assert_eq!(muted.stretcher.prime_count(), 0, "stretcher must not run when song_gain == 0.0");
         assert!(buf.iter().all(|&s| s == 0.0), "muted song must output silence");
 
-        // 2. Nominal speed == 1.0 with song_gain > 0.0 and keep_pitch = true: bypasses stretcher
-        //    so direct interpolated song.sample(...) performs click-free +-2% varispeed.
+        // 2. Nominal speed == 1.0 with sync_rate_ratio == 1.0 bypasses stretcher (bit-exact);
+        //    once Live Sync bends sync_rate_ratio off 1.0, stretcher primes ONCE and preserves
+        //    pitch cleanly across 0.98..=1.02 and back to 1.0 without re-priming clicks.
         let mut unity = Mixer::new(rate);
         unity.song = Some(song.clone());
         unity.speed = 1.0;
         unity.keep_pitch = true;
         unity.song_gain = 1.0;
         unity.playing = true;
-        for ratio in [1.0, 1.01, 1.02, 0.98, 1.0] {
+        unity.render(&mut buf, 2);
+        assert_eq!(unity.stretcher.prime_count(), 0, "nominal 1.0x with ratio 1.0 must bypass stretcher");
+        for ratio in [1.01, 1.02, 0.98, 1.0] {
             unity.set_sync_rate_ratio(ratio);
-            unity.render(&mut buf, 2);
+            for _ in 0..4 {
+                unity.render(&mut buf, 2);
+                assert!(buf.iter().all(|s| s.is_finite()));
+            }
         }
-        assert_eq!(unity.stretcher.prime_count(), 0, "nominal speed == 1.0 must bypass stretcher");
-        assert!(buf.iter().any(|&s| s.abs() > 0.1), "direct varispeed path must emit audible song");
-        assert!(buf.iter().all(|s| s.is_finite()));
+        assert_eq!(unity.stretcher.prime_count(), 1, "Live Sync trim at 1.0x must prime stretcher once for pitch preservation without re-prime clicks");
+        assert!(buf.iter().any(|&s| s.abs() > 0.1), "pitch-preserved Live Sync path must emit audible song");
+
+        // 2b. Verify zero audible pitch drift on BOTH song bus (AllInDawsu) and hitsound/keysound
+        //     cues under +/-2% Live Sync rate trim (440 Hz tone stays ~440 Hz, not +/-9 Hz shifted).
+        let tone_440 = stereo_sine(rate, 2, 440.0);
+        let zc_hz = |pcm: &[f32]| -> f64 {
+            let left: Vec<f32> = pcm.as_chunks::<2>().0.iter().skip(2048).map(|f| f[0]).collect();
+            let crossings = left.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count();
+            crossings as f64 * (rate as f64) / left.len().max(1) as f64
+        };
+        let render_frames = rate as usize; // 1.0 second
+        for ratio in [0.98_f64, 1.02_f64] {
+            let mut m_song = Mixer::new(rate);
+            m_song.song = Some(tone_440.clone());
+            m_song.speed = 1.0;
+            m_song.keep_pitch = true;
+            m_song.playing = true;
+            m_song.set_sync_rate_ratio(ratio);
+            let mut out_song = vec![0.0_f32; render_frames * 2];
+            for chunk in out_song.chunks_mut(512 * 2) {
+                m_song.render(chunk, 2);
+            }
+            let hz_song = zc_hz(&out_song);
+            assert!((hz_song - 440.0).abs() < 3.0, "song pitch drifted at sync_rate_ratio={ratio}: measured {hz_song:.2} Hz (expected ~440 Hz)");
+
+            let mut m_cue = Mixer::new(rate);
+            m_cue.cues = vec![crate::ScheduledSound { at_ms: 0.0, end_ms: None, clip: tone_440.clone(), gain: 0.8, strip_id: 0 }];
+            m_cue.speed = 1.0;
+            m_cue.playing = true;
+            m_cue.set_sync_rate_ratio(ratio);
+            let mut out_cue = vec![0.0_f32; render_frames * 2];
+            for chunk in out_cue.chunks_mut(512 * 2) {
+                m_cue.render(chunk, 2);
+            }
+            let hz_cue = zc_hz(&out_cue);
+            assert!((hz_cue - 440.0).abs() < 1.5, "hitsound/keysound cue pitch drifted at sync_rate_ratio={ratio}: measured {hz_cue:.2} Hz (expected ~440 Hz)");
+        }
 
         // 3. Nominal speed != 1.0 (both 1.5x and 2.0x) with keep_pitch = true: primes ONCE and
         //    tracks +-2% PLL trim smoothly without re-priming clicks or buffer overflow.
