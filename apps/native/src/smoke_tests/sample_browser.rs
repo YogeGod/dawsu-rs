@@ -275,6 +275,8 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     let scratch = Scratch::new("smoke-sample-browser-trim");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let lib = pack_library(&scratch);
+    // Give the second sample a late attack too, so trimming it would be observable.
+    write_hit(&lib.join("Lasse/hat_closed.wav"), 44_100, 441, 3_000);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
     harness.state_mut().app.update_preferences(|p| {
@@ -283,15 +285,24 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     });
     harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
     let cache = MediaPoolIndex::cache_file_path(&lib, &scratch.path("data/media-pool"));
-    step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
+    step_until(&mut harness, Duration::from_secs(5), |n| cache.is_file() && n.browser.cached_row_count() == 11);
     harness.run_steps(3);
 
-    assert!(harness.state().app.preferences().media_trim_to_attack, "on by default");
-    let lanes_before = harness.state().scene.as_ref().map_or(0, |s| s.lanes.len());
-    harness.get_by_label("snare_late.wav").click();
-    harness.run_steps(3);
-    harness.get_by_label("Add lane").click();
-    step_until(&mut harness, Duration::from_secs(5), |n| n.scene.as_ref().is_some_and(|s| s.lanes.len() > lanes_before));
+    // Wait for this file's preview before clicking. The loading notice changes
+    // the footer height, so a click at the previous frame's position can miss.
+    let import = |h: &mut egui_kittest::Harness<'_, crate::Native>, name: &str| {
+        let before = h.state().scene.as_ref().unwrap().lanes.len();
+        h.get_by_label(name).click();
+        let key = format!("Lasse/{name}");
+        step_until(h, Duration::from_secs(10), |n| n.app.media_preview_snapshot().is_some_and(|s| s.key == key && !s.loading && s.wave.is_some()));
+        h.run_steps(2);
+        h.get_by_label("Add lane").click();
+        h.run_steps(3);
+        wait_imports(h);
+        assert_eq!(h.state().scene.as_ref().unwrap().lanes.len(), before + 1, "Import {name}: {:?}", h.state().app.error());
+    };
+    assert!(harness.state().app.preferences().media_trim_to_attack);
+    import(&mut harness, "snare_late.wav");
     let trimmed: Vec<PathBuf> = walk(&scratch.path("data/trimmed"));
     assert_eq!(trimmed.len(), 1, "one trimmed copy: {trimmed:?}");
     assert!(trimmed[0].ends_with("snare_late.wav"));
@@ -303,10 +314,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     harness.get_by_label("Start at hit").click();
     harness.run_steps(2);
     assert!(!harness.state().app.preferences().media_trim_to_attack);
-    harness.get_by_label("hat_closed.wav").click();
-    harness.run_steps(3);
-    harness.get_by_label("Add lane").click();
-    harness.run_steps(5);
+    import(&mut harness, "hat_closed.wav");
     assert_eq!(walk(&scratch.path("data/trimmed")).len(), 1);
 }
 
