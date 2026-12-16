@@ -813,3 +813,34 @@ fn leaves_room_at_1024x640() {
     harness.run_steps(3);
     assert!(!harness.state().view.header_rects.is_empty(), "the timeline paints lane rows at 1024x640");
 }
+
+#[test]
+fn overview_row_height_resizes_master_and_difficulties_without_retiming() {
+    let scratch = Scratch::new("overview-row-zoom");
+    let (mut h, _) = open_overview(&scratch);
+    let initial = row_rect(&h, "Hard");
+    let master = row_rect(&h, "Hitsounds");
+    let zoom = h.state().overview.view.zoom;
+    let history = history_version(&h);
+    h.get_by_label("Taller rows").click();
+    h.run_steps(4);
+    assert!(row_rect(&h, "Hard").height() > initial.height());
+    assert!(row_rect(&h, "Hitsounds").height() > master.height());
+    h.get_by_label("Shorter rows").click();
+    h.run_steps(4);
+    assert_eq!(row_rect(&h, "Hard").height(), initial.height());
+    let scroll = h.state().overview.view.scroll;
+    h.event(egui::Event::PointerMoved(initial.center()));
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0., 1.),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: egui::Modifiers::CTRL | egui::Modifiers::SHIFT,
+    });
+    h.run_steps(4);
+    assert!(row_rect(&h, "Hard").height() > initial.height(), "Ctrl+Shift+wheel changes row height");
+    assert_eq!(h.state().overview.view.scroll, scroll);
+    assert_eq!(h.state().overview.view.zoom, zoom);
+    assert_eq!(history_version(&h), history);
+}

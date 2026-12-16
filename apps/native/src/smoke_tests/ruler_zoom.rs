@@ -121,3 +121,26 @@ fn song_row_press_still_seeks_on_the_press() {
     button(&mut h, at, false);
     h.step();
 }
+
+#[test]
+fn live_ruler_holds_preview_until_release_without_moving_audio() {
+    let (_s, mut h) = setup("ruler-sync-preview");
+    h.state_mut().app.set_live_sync_synced_for_tests(true, false);
+    h.run_steps(2);
+    assert!(h.state().app.live_sync_osu_scroll_active());
+    let (from, to) = (lower(&h, 1148.), lower(&h, 1612.));
+    button(&mut h, from, true);
+    h.step();
+    h.input_mut().events.push(Event::PointerMoved(to));
+    h.step();
+    let preview = h.state().view.last_scrub_ms.expect("pointer preview");
+    assert!(preview > 0.);
+    h.run_steps(24);
+    assert!(h.state().app.live_sync_osu_scroll_active());
+    assert_eq!(h.state().view.last_scrub_ms, Some(preview));
+    assert_eq!(h.state().app.position_ms(), 0.);
+    button(&mut h, to, false);
+    h.step();
+    assert_eq!(h.state().app.position_ms(), preview);
+    assert!(!h.state().view.ruler_scrubbing);
+}

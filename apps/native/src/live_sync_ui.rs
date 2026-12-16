@@ -15,14 +15,14 @@ pub fn top_bar_pill(ui: &mut egui::Ui, app: &mut Application, icon_only: bool) -
     let view = app.live_sync_view();
     let (dot_color, label) = pill_appearance(&view, &p);
 
-    let font = crate::theme::medium(12.5);
+    let label = if matches!(view.status, LiveSyncStatus::Off) { "Sync off" } else { label };
+    let font = crate::theme::medium(13.);
     let galley = (!icon_only).then(|| ui.painter().layout_no_wrap(label.into(), font, p.text));
     let width = if icon_only {
         30.0
     } else {
         let text_w = galley.as_ref().map_or(0.0, |g| g.size().x);
-        // 9 px left pad + 7 px dot + 6 px gap + text + 9 px right pad.
-        (9.0 + 7.0 + 6.0 + text_w + 9.0).ceil()
+        (text_w + 42.).ceil()
     };
 
     let (rect, response) = ui.allocate_exact_size(vec2(width, 32.0), Sense::click());
@@ -63,9 +63,9 @@ pub fn top_bar_pill(ui: &mut egui::Ui, app: &mut Application, icon_only: bool) -
         }
     } else {
         let dot_center = egui::pos2(rect.left() + 12.5, rect.center().y);
-        ui.painter().circle_filled(dot_center, 3.5, dot_color);
+        crate::chrome::draw(ui, "Sync", dot_center, 15., if view.enabled { dot_color } else { p.secondary });
         if let Some(g) = galley {
-            ui.painter().galley(egui::pos2(rect.left() + 22.0, rect.center().y - g.size().y * 0.5), g, p.text);
+            ui.painter().galley(egui::pos2(rect.left() + 26.0, rect.center().y - g.size().y * 0.5), g, p.text);
         }
     }
 
@@ -113,6 +113,9 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     // Live status summary + drift readout when synced.
     status_section(ui, app, &view);
+    if let Some(message) = view.delivery_status {
+        ui.label(message);
+    }
 
     // Inline conflict actions if any moments were edited on both sides.
     if view.pending_conflict_count > 0 {
@@ -190,11 +193,31 @@ pub fn popover_contents(ui: &mut egui::Ui, app: &mut Application) {
 
     let mut auto_push = view.auto_push_edits;
     if ui
-        .checkbox(&mut auto_push, "Auto-push edits to osu! (save + Ctrl+L)")
-        .on_hover_text("Automatically saves .osu and reloads osu!stable ~350 ms after an edit settles while paused. Turn off to reload osu! only when you press Ctrl+S. Note: Ctrl+L discards unsaved edits in osu!.")
+        .checkbox(&mut auto_push, "Auto-save edits while paused")
+        .on_hover_text("Saves edits to disk once both editors are paused. Enable reload on return to request Ctrl+L automatically.")
         .changed()
     {
         app.set_live_sync_auto_push_edits(auto_push);
+    }
+
+    if cfg!(windows) && view.direction == SyncDirection::Bidirectional && auto_push && app.document().is_some() {
+        let mut request = app.live_reload_on_return();
+        if ui
+            .checkbox(&mut request, "Request reload on return to stable")
+            .on_hover_text(
+                "This difficulty only. After saving, switch to stable within 60 seconds while paused. Sends Ctrl+L once. Check unsaved work before confirming.",
+            )
+            .changed()
+        {
+            app.set_live_reload_on_return(request);
+        }
+        if request {
+            let mut confirm = app.live_confirm_reload();
+            ui.label("Auto-confirm can discard unsaved osu! edits.");
+            if ui.checkbox(&mut confirm, "Auto-confirm for this difficulty").changed() {
+                app.set_live_confirm_reload(confirm);
+            }
+        }
     }
 
     let mut auto_switch = view.auto_switch_diff;

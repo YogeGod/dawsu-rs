@@ -195,9 +195,11 @@ pub(crate) fn design_tokens(ctx: &egui::Context, live: &Palette) -> DesignTokens
         spacing,
         radii: Radii { widget: w.inactive.corner_radius.nw, window: v.window_corner_radius.nw, modal: theme::RADIUS_PANEL },
         modal: ModalTokens { backdrop: colour(backdrop), header_height: modal.header_h },
-        // The files `theme::apply` embeds; Inter is variable (400, 500 and 600 in use).
+        // The same font faces and fallback order as theme::apply.
         fonts: vec![
-            FontToken { family: "Inter".into(), file: "Inter-Variable.ttf".into(), weights: vec![400, 500, 600], role: "proportional".into() },
+            FontToken { family: "Lato".into(), file: "Lato-Regular.ttf".into(), weights: vec![400, 500], role: "proportional".into() },
+            FontToken { family: "Lato".into(), file: "Lato-Semibold.ttf".into(), weights: vec![600, 700, 800, 900], role: "proportional".into() },
+            FontToken { family: "Inter".into(), file: "Inter-Variable.ttf".into(), weights: vec![400, 500, 600], role: "fallback".into() },
             FontToken { family: "Roboto Mono".into(), file: "RobotoMono-Regular.ttf".into(), weights: vec![400], role: "monospace".into() },
         ],
     }
@@ -326,7 +328,7 @@ mod tests {
         assert_eq!(tokens.modal.backdrop.css, super::colour(theme::scrim()).css, "backdrop = theme scrim");
         assert_eq!(tokens.pixels_per_point, 1.0);
         let files: Vec<&str> = tokens.fonts.iter().map(|f| f.file.as_str()).collect();
-        assert_eq!(files, ["Inter-Variable.ttf", "RobotoMono-Regular.ttf"]);
+        assert_eq!(files, ["Lato-Regular.ttf", "Lato-Semibold.ttf", "Inter-Variable.ttf", "RobotoMono-Regular.ttf"]);
         for file in files {
             assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts").join(file).is_file(), "{file} is a real font file");
         }

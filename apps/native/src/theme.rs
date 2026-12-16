@@ -1,5 +1,5 @@
 //! dawsu!'s look in egui (MAP.md W0-3): the dark palette and sizes from
-//! `apps/tauri/ui/src/tokens.css`, its fonts (Inter, Roboto Mono), and the sound-family colours the
+//! `apps/tauri/ui/src/tokens.css`, the Design C fonts (Lato, Roboto Mono), and the sound-family colours the
 //! timeline draws hits in. A test keeps the palette equal to the CSS while both apps exist.
 
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Visuals};
@@ -112,6 +112,11 @@ pub const DARK: Palette = Palette {
 };
 
 impl Palette {
+    /// Hit selection is independent of the cyan active lane and the hit's volume colour.
+    pub fn hit_selection_text(&self, background: Color32) -> Color32 {
+        crate::schemes::text_on(hex(0xff87aa), background)
+    }
+
     /// The accent drawn as text on the panel: a dark custom accent is raised to 4.5:1 there.
     /// The fill (`accent`) stays the color the user picked.
     pub fn accent_text(&self) -> Color32 {
@@ -239,7 +244,7 @@ pub fn volume_colour(volume: i32) -> Color32 {
 /// A muted hit (`#858585` in the Tauri timeline).
 pub const MUTED_HIT: Color32 = hex(0x858585);
 
-/// Inter at weight 600, Tauri's semibold (brand, titles, lane names, M and S...).
+/// Lato Semibold (brand, titles, lane names, M and S...).
 pub fn semi_family() -> FontFamily {
     FontFamily::Name("semibold".into())
 }
@@ -248,7 +253,7 @@ pub fn semibold(size: f32) -> FontId {
     FontId::new(size, semi_family())
 }
 
-/// Inter at weight 500, Tauri's medium.
+/// The medium label style uses Lato Regular, as in Design C.
 pub fn medium(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name("medium".into()))
 }
@@ -329,23 +334,22 @@ pub fn menu(ui: &mut egui::Ui) {
 }
 pub fn apply(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    let fonts_dir = include_bytes!("../assets/fonts/Inter-Variable.ttf");
-    fonts.font_data.insert("Inter".into(), Arc::new(FontData::from_static(fonts_dir)));
-    fonts.font_data.insert("Roboto Mono".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/RobotoMono-Regular.ttf"))));
-    fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
-    // Tauri's `font-weight: 600`: the same variable Inter with its weight axis at 600, as its own
-    // family so painter text can ask for it too. The fallbacks stay those of the regular family.
-    let semi = egui::epaint::text::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", 600.0)]), ..Default::default() };
-    fonts.font_data.insert("Inter SemiBold".into(), Arc::new(FontData::from_static(fonts_dir).tweak(semi)));
-    let mut semibold_list = fonts.families[&FontFamily::Proportional].clone();
-    semibold_list[0] = "Inter SemiBold".into();
-    fonts.families.insert(semi_family(), semibold_list.clone());
-    // And `font-weight: 500` (the map chip's title, the Playhead label, the lane toolbar).
-    let medium = egui::epaint::text::FontTweak { coords: egui::epaint::text::VariationCoords::new([(b"wght", 500.0)]), ..Default::default() };
-    fonts.font_data.insert("Inter Medium".into(), Arc::new(FontData::from_static(fonts_dir).tweak(medium)));
-    semibold_list[0] = "Inter Medium".into();
-    fonts.families.insert(FontFamily::Name("medium".into()), semibold_list);
-    fonts.families.entry(FontFamily::Monospace).or_default().insert(0, "Roboto Mono".into());
+    for (name, data) in [
+        ("Lato", include_bytes!("../assets/fonts/Lato-Regular.ttf").as_slice()),
+        ("Lato Semibold", include_bytes!("../assets/fonts/Lato-Semibold.ttf").as_slice()),
+        ("Inter", include_bytes!("../assets/fonts/Inter-Variable.ttf").as_slice()),
+        ("Roboto Mono", include_bytes!("../assets/fonts/RobotoMono-Regular.ttf").as_slice()),
+    ] {
+        fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(data)));
+    }
+    // Inter provides symbols such as the warning triangle and check mark.
+    let mut regular = fonts.families[&FontFamily::Proportional].clone();
+    regular.splice(..0, ["Lato".into(), "Inter".into()]);
+    fonts.families.insert(FontFamily::Proportional, regular.clone());
+    fonts.families.insert(FontFamily::Name("medium".into()), regular.clone());
+    regular[0] = "Lato Semibold".into();
+    fonts.families.insert(semi_family(), regular);
+    fonts.families.entry(FontFamily::Monospace).or_default().splice(..0, ["Roboto Mono".into(), "Inter".into()]);
     ctx.set_fonts(fonts);
     apply_visuals(ctx);
 }

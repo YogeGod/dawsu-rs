@@ -215,3 +215,17 @@ fn cycle_off_outline_edges_sit_on_the_flag_columns_while_scrolling() {
         assert_eq!(outline.left().fract(), 0.0, "outline on whole pixels at start {start_ms}");
     }
 }
+
+#[test]
+fn design_c_cycle_is_six_points_with_the_full_drag_target() {
+    let _palette = super::palette_lock();
+    let (_s, mut h) = setup("design-c-cycle", 4., (1000., 1500., true));
+    let g = h.state().view.drop_geom;
+    let gold = eframe::egui::Color32::from_rgb(244, 196, 87);
+    assert!(h.output().shapes.iter().any(
+        |c| matches!(&c.shape,eframe::egui::Shape::Rect(r) if r.fill==gold && (r.rect.height()-6.).abs()<0.1 && (r.rect.top()-g.timeline.top()).abs()<0.5)
+    ));
+    let point = Pos2::new(upper(&h, 1250.).x, g.timeline.top() + 10.);
+    click(&mut h, point);
+    assert!(!h.state().app.cycle_enabled());
+}

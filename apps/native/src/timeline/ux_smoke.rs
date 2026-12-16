@@ -43,7 +43,7 @@ fn first_lane_header(h: &H) -> (usize, egui::Rect) {
     s.view.header_rects.iter().copied().find(|&(idx, _)| s.lanes.rows.get(idx).is_some_and(|r| r.members.len() == 1 && !r.layer)).expect("a lane header")
 }
 
-/// UX review M1: at a 900 px window the header is 170 px; no control at the header's end may sit
+/// UX review M1: at a 900 px window the header is 140 px; no control at the header's end may sit
 /// on M or S, so a click on M or S mutes or solos and never toggles a hit.
 #[test]
 fn mute_and_solo_stay_clickable_at_900_px() {
@@ -52,19 +52,20 @@ fn mute_and_solo_stay_clickable_at_900_px() {
     let hits = total_hits(h.state());
     let (idx, rect) = first_lane_header(&h);
     assert!(!h.state().lanes.rows[idx].muted && !h.state().lanes.rows[idx].solo, "starts unmuted and unsoloed");
-    let side = super::header_layout::mute_solo_side(h.state().app.row_height());
+    assert_eq!(rect.width(), 140.0);
+    let side = 18.0;
 
-    click(&mut h, egui::pos2(rect.left() + 62.0 + side / 2.0, rect.center().y));
+    click(&mut h, egui::pos2(rect.left() + 30.0 + side / 2.0, rect.center().y));
     assert!(h.state().lanes.rows[idx].muted, "a click on M mutes the lane");
     assert_eq!(total_hits(h.state()), hits, "a click on M must not toggle a hit");
 
-    click(&mut h, egui::pos2(rect.left() + 90.0 + side / 2.0, rect.center().y));
+    click(&mut h, egui::pos2(rect.left() + 50.0 + side / 2.0, rect.center().y));
     assert!(h.state().lanes.rows[idx].solo, "a click on S solos the lane");
     assert_eq!(total_hits(h.state()), hits, "a click on S must not toggle a hit");
 }
 
 /// Fix round 1 (reviewer M1): the drum VST tag is a lane's only VST3 bypass control, so a narrow
-/// header keeps it beside − (+ gives way), and a click reaches the bypass toggle.
+/// header keeps it at the right edge, and a click reaches the bypass toggle.
 #[test]
 fn the_vst_tag_stays_clickable_at_900_px() {
     let (_s, mut h) = setup("kittest-ux-vst-900", egui::vec2(900.0, 1024.0));
@@ -84,10 +85,10 @@ fn the_vst_tag_stays_clickable_at_900_px() {
     let rect = h.state().view.header_rects.iter().find(|&&(i, _)| i == idx).map(|&(_, r)| r).expect("the header");
     assert!(h.state().app.error().is_none(), "no error before the click");
     assert_eq!(h.state().lanes.rows[idx].vst, Some(true), "the lanes were not read again since the tag was set");
-    // − takes the last 22 px before the 4 px edge; the 26 px tag sits in the 30 px before it.
-    let tag_x = rect.right() - 4.0 - 22.0 - 30.0;
+    // At 140 points the lane menu handles add/remove. The tag owns the last 30 points.
+    let tag_x = rect.right() - 4.0 - 30.0;
     let slots = super::header_layout::header_slots(rect.left(), rect.right(), &h.state().lanes.rows[idx]);
-    assert_eq!(slots.vst, Some(tag_x), "the painter's layout puts the tag beside −: {slots:?}");
+    assert_eq!((slots.vst, slots.plus, slots.minus), (Some(tag_x), None, None));
     click(&mut h, egui::pos2(tag_x + 13.0, rect.center().y));
     // No drum VST3 is loaded in the test, so the bypass toggle answers with its own error: the
     // click reached it.

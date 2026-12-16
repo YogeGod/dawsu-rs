@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+sync-diagnostics = []
 default = ["stem-separation", "bundle-osu-defaults"]
 bundle-osu-defaults = []
 stem-separation = ["dep:dawsu-stems"]

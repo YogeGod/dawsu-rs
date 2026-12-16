@@ -825,21 +825,6 @@ impl Application {
         Ok(member_lanes)
     }
 
-    /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
-    /// registers its clip. Returns the new lane.
-    fn stage_backing(&mut self, primary_lane: &SampleIdentity, staged: crate::lane_edit::StagedSample) -> Result<SampleIdentity, String> {
-        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        let allow_index_one = matches!(
-            primary_lane,
-            SampleIdentity::Standard { index, .. } if index.get() == 0
-        );
-        let name = layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one)?;
-        let lane = dawsu_hitsounding::rules::read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
-        self.document.as_mut().expect("open document").pending.add(&name, &staged.bytes)?;
-        self.register_samples(vec![(name, staged.clip)], false);
-        Ok(lane)
-    }
-
     /// Moves the hits of `member_lanes` onto `replacement` in one composer step, hiding the
     /// merged secondaries.
     fn swap_member_lanes(&mut self, member_lanes: &[SampleIdentity], replacement: &SampleIdentity) {

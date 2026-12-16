@@ -1,5 +1,7 @@
 //! Working hits and lanes that can be reopened without compiling or writing the difficulty.
 
+mod capture;
+
 use super::{Document, compile_snapshot};
 use crate::tick_sounds::{TickChange, tick_changes};
 use dawsu_editor::EditHistory;
@@ -122,8 +124,11 @@ struct CheckpointDataRef<'a> {
     pending: &'a [crate::pending::PendingSample],
 }
 
+pub(crate) type DiskOrder = Arc<std::collections::HashMap<dawsu_hitsounding::Place, usize>>;
+
 #[derive(Clone)]
 struct WorkingSnapshot {
+    disk_order: DiskOrder,
     hits: Hitsounds,
     row_order: Vec<SampleIdentity>,
     dirty: bool,
@@ -328,9 +333,9 @@ impl Checkpoint {
             .unwrap_or_default();
         checkpoint.last_save = Some(Arc::new(LastSave {
             original: (original != document.file.original_bytes()).then(|| original.to_vec()),
-            hits: WorkingHits::capture(hits),
+            hits: WorkingHits::capture(hits, &document.recovery_order),
             hs_mode,
-            drawn: (drawn != hits).then(|| WorkingHits::capture(drawn)),
+            drawn: (drawn != hits).then(|| WorkingHits::capture(drawn, &document.recovery_order)),
             mixed,
             cleaned_greenlines,
             ticks: tick_changes(document),
@@ -395,6 +400,7 @@ impl WorkingSnapshot {
     fn capture(document: &Document) -> Self {
         Self {
             hits: document.composer.hitsounds().clone(),
+            disk_order: document.recovery_order.clone(),
             row_order: document.composer.lanes.clone(),
             dirty: document.composer.dirty(),
             hs_mode: document.hs_mode,
@@ -404,7 +410,7 @@ impl WorkingSnapshot {
 
     fn to_working(&self) -> Working {
         Working {
-            hits: WorkingHits::capture(&self.hits),
+            hits: WorkingHits::capture(&self.hits, &self.disk_order),
             row_order: self.row_order.iter().cloned().map(Sample).collect(),
             dirty: self.dirty,
             hs_mode: self.hs_mode,
@@ -414,39 +420,6 @@ impl WorkingSnapshot {
 }
 
 impl WorkingHits {
-    fn capture(hits: &Hitsounds) -> Self {
-        Self {
-            lanes: hits.lanes().iter().map(|lane| Sample(lane.identity.clone())).collect(),
-            moments: hits
-                .moments()
-                .iter()
-                .map(|moment| {
-                    let volume = moment.volume();
-                    let volumes: Vec<i32> = moment.hits().map(|lane| moment.hit_volume(lane)).collect();
-                    let hit_volumes = if volumes.iter().any(|&v| v != volume) { volumes } else { Vec::new() };
-                    WorkingMoment { time_bits: moment.time().ms().to_bits(), volume, hits: moment.hits().cloned().map(Sample).collect(), hit_volumes }
-                })
-                .collect(),
-            placements: hits
-                .placements()
-                .iter()
-                .map(|p| WorkingPlacement {
-                    id: p.id,
-                    set_id: p.set_id.clone(),
-                    set_digest: p.set_digest.clone(),
-                    accepted_digest: p.accepted_digest.clone(),
-                    moment: p.moment.0,
-                    gain: p.gain,
-                    applied: p
-                        .applied
-                        .iter()
-                        .map(|a| WorkingApplied { member_id: a.member_id.clone(), lane: Sample(a.lane.clone()), volume: a.volume, added: a.added })
-                        .collect(),
-                })
-                .collect(),
-        }
-    }
-
     fn apply(&self, mut base: Hitsounds, cancel: &AtomicBool) -> Result<Hitsounds, String> {
         let anchored = base.moments().len();
         if self.moments.len() < anchored {
@@ -894,7 +867,7 @@ mod tests {
                     beat_divisor: save.beat_divisor,
                 }),
                 working: Working {
-                    hits: WorkingHits::capture(document.composer.hitsounds()),
+                    hits: WorkingHits::capture(document.composer.hitsounds(), &document.recovery_order),
                     row_order: document.composer.lanes.iter().cloned().map(Sample).collect(),
                     dirty: document.composer.dirty(),
                     hs_mode: document.hs_mode,

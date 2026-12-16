@@ -13,6 +13,36 @@ use super::{Action, Row};
 use dawsu_application::Application;
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke};
 
+/// Reserve the trailing custom index before shortening a sound name ("Normal 15").
+pub(super) fn paint_name(ui: &egui::Ui, rect: Rect, name: &str, ink: egui::Color32, compact: bool) {
+    let painter = ui.painter_at(rect);
+    let font = crate::theme::semibold(if compact { 11.0 } else { 13.0 });
+    let mut width = (rect.width() - 6.).max(0.);
+    let mut label = name;
+    let mut suffix = None;
+    if compact
+        && let Some((kind, index)) = name.rsplit_once(' ')
+        && !kind.is_empty()
+        && index.parse::<u32>().is_ok()
+    {
+        let digits = painter.layout_no_wrap(index.to_owned(), font.clone(), ink);
+        width = (width - digits.size().x - 3.).max(0.);
+        label = kind;
+        suffix = Some(digits);
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, ink);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    let text = ui.fonts_mut(|f| f.layout_job(job));
+    let at = Pos2::new(rect.left() + 4., rect.center().y - text.size().y / 2.);
+    if let Some(digits) = suffix {
+        let x = (at.x + text.size().x + 3.).min(rect.right() - digits.size().x - 1.);
+        painter.galley(Pos2::new(x, at.y), digits, ink);
+        painter.with_clip_rect(Rect::from_min_max(rect.min, Pos2::new((x - 1.).max(rect.left()), rect.bottom()))).galley(at, text, ink);
+    } else {
+        painter.galley(at, text, ink);
+    }
+}
+
 /// Width taken by the − button, the + button and the VST tag, gaps included.
 const MINUS_W: f32 = 22.0;
 const PLUS_W: f32 = 18.0;
@@ -80,6 +110,20 @@ pub fn header_slots_with_merge(left: f32, time_left: f32, row: &Row, merge_count
 /// menu still adds and removes. A drum VST lane keeps its tag, so below about 205 px its name
 /// shows fewer than four characters even with + and − gone; under 180 px not even one, so − stays.
 pub fn header_slots(left: f32, time_left: f32, row: &Row) -> HeaderSlots {
+    if time_left - left < 170.0 {
+        let arrow = (row.family_head && row.family.is_some()).then_some(left + 70.0);
+        let vst = row.vst.as_ref().map(|_| time_left - VST_W - 4.0);
+        return HeaderSlots {
+            mute: left + 30.0,
+            solo: left + 50.0,
+            arrow,
+            name_left: left + if arrow.is_some() { 86.0 } else { 70.0 },
+            name_right: vst.unwrap_or(time_left - 4.0) - 2.0,
+            vst,
+            plus: None,
+            minus: None,
+        };
+    }
     let span = |s: &HeaderSlots| s.name_right - s.name_left;
     let full = layout_slots(left, time_left, row, true, true);
     // A family's main lane whose name already shows a few characters keeps + for its layers.
@@ -380,6 +424,21 @@ mod tests {
         let fixed_end = if family_head && s.arrow.is_some() { left + 134.0 } else { s.solo + 24.0 };
         for x in [s.minus, s.plus, s.vst].into_iter().flatten() {
             assert!(x >= fixed_end, "a control at {x} sits on M/S or the fold arrow (ends at {fixed_end}): {s:?}");
+        }
+    }
+
+    #[test]
+    fn design_c_compact_lane_controls_leave_a_name_and_a_drag_target() {
+        for family in [false, true] {
+            for vst in [false, true] {
+                let s = header_slots(195., 335., &row(true, true, vst, family));
+                assert!(s.mute >= 225. && s.solo >= s.mute + 18.);
+                assert!(s.name_left >= s.solo + 18.);
+                assert!(s.name_right - s.name_left >= if vst { 18. } else { 48. }, "{s:?}");
+                assert_eq!(s.arrow.is_some(), family);
+                assert_eq!(s.vst.is_some(), vst);
+                assert!(s.vst.unwrap_or(335.) >= s.name_right);
+            }
         }
     }
 

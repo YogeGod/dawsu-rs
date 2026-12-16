@@ -13,8 +13,9 @@ use eframe::egui::{self, RichText};
 
 pub const PLAYBACK_SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
 
-pub fn cannot_save_label(count: usize) -> String {
-    format!("{count} {} can't be saved", if count == 1 { "moment" } else { "moments" })
+// This list includes audio warnings for hits that were successfully written.
+fn issue_label(count: usize) -> String {
+    format!("{count} {} to review", if count == 1 { "issue" } else { "issues" })
 }
 
 pub fn selection_label(count: usize) -> String {
@@ -163,6 +164,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let busy = app.is_busy();
     // Paint the Logic Pro for iPad deep status-bar surface + crisp 1 px top divider across the full panel width.
     let bar = ui.max_rect();
+    let compact = bar.width() < 1080.;
+    let tight = bar.width() < 740.;
+    let needs_attention = app.external_osu_changed() || !app.output_problems().is_empty() || busy || app.error().is_some();
     let full = egui::Rect::from_min_max(egui::pos2(bar.left() - 12.0, bar.top()), egui::pos2(bar.right() + 12.0, bar.bottom()));
     crate::tour_targets::record_union(ui.ctx(), crate::tour_targets::TourTarget::OverviewAndStatus, full);
     ui.painter().rect_filled(full, 0.0, p.status_bar_bg());
@@ -174,7 +178,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let (text, tip) = audio_label(app.device_name());
-            if ui.add(egui::Button::new(RichText::new(text).size(12.0).color(p.secondary)).frame(false)).on_hover_text(tip).clicked() {
+            let device = if tight { "Audio" } else { text.as_str() };
+            if ui.add(egui::Button::new(RichText::new(device).size(12.0).color(p.secondary)).frame(false)).on_hover_text(tip).clicked() {
                 ask = Some(Ask::Audio);
             }
             if let Some(scene) = scene.filter(|_| has_map) {
@@ -213,9 +218,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                         app.set_error(Some(error));
                     }
                 }
-                let sounds = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
-                let counts = sound_moment_lane_counts(sounds, moment_count(app), scene.lane_order.len());
-                ui.label(RichText::new(counts).size(12.5).color(p.secondary));
+                if !compact || !needs_attention {
+                    let sounds = scene.moments.hits_by_time().map(|(_, _, hits)| hits.count()).sum();
+                    let counts = sound_moment_lane_counts(sounds, moment_count(app), scene.lane_order.len());
+                    let short = format!("{sounds} sounds · {} lanes", scene.lane_order.len());
+                    ui.label(RichText::new(if tight { &short } else { &counts }).size(12.5).color(p.secondary)).on_hover_text(counts);
+                }
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 ui.set_clip_rect(ui.max_rect().intersect(ui.clip_rect()));
@@ -232,30 +240,48 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     };
                     ui.spacing_mut().item_spacing.x = 2.0;
                     let speed_tip = if keep_pitch { "Playback speed (pitch preserved)" } else { "Playback speed (pitch follows speed)" };
-                    for s in PLAYBACK_SPEEDS {
-                        let active = (speed - s).abs() < 1e-6;
-                        let label = format!("{}%", (s * 100.0).round());
-                        if ui.add_enabled(!busy, small(label, active)).on_hover_text(speed_tip).clicked() {
-                            app.set_speed(s);
+                    if compact {
+                        let label = format!("{}%", (speed * 100.).round());
+                        ui.menu_button(label, |ui| {
+                            for s in PLAYBACK_SPEEDS {
+                                if ui.add_enabled(!busy, egui::Button::selectable((speed - s).abs() < 1e-6, format!("{}%", (s * 100.).round()))).clicked() {
+                                    app.set_speed(s);
+                                    ui.close();
+                                }
+                            }
+                            if ui.add_enabled(!busy, egui::Button::selectable(keep_pitch, "Keep pitch")).clicked() {
+                                app.set_keep_pitch(!keep_pitch);
+                            }
+                        })
+                        .response
+                        .on_hover_text(speed_tip);
+                    } else {
+                        for s in PLAYBACK_SPEEDS {
+                            let active = (speed - s).abs() < 1e-6;
+                            let label = format!("{}%", (s * 100.0).round());
+                            if ui.add_enabled(!busy, small(label, active)).on_hover_text(speed_tip).clicked() {
+                                app.set_speed(s);
+                            }
                         }
-                    }
-                    let tip = if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
-                    ui.add_space(2.0);
-                    if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
-                        app.set_keep_pitch(!keep_pitch);
+                        let tip =
+                            if keep_pitch { "Keep pitch: On (click to pitch-shift with speed)" } else { "Keep pitch: Off (click to preserve song pitch)" };
+                        ui.add_space(2.0);
+                        if ui.add_enabled(!busy, small("Pitch".into(), keep_pitch)).on_hover_text(tip).clicked() {
+                            app.set_keep_pitch(!keep_pitch);
+                        }
                     }
                     ui.spacing_mut().item_spacing.x = 8.0;
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(if app.is_playing() { "Playing" } else { "Stopped" })
+                        RichText::new(if app.transport_playing() { "Playing" } else { "Stopped" })
                             .size(12.5)
                             .family(crate::theme::semi_family())
-                            .color(if app.is_playing() { p.play } else { p.secondary }),
+                            .color(if app.transport_playing() { p.play } else { p.secondary }),
                     );
                     ui.label(RichText::new("•").size(8.0).color(p.muted));
                 }
                 let selected = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
-                if selected > 0 {
+                if selected > 0 && !(tight && needs_attention) {
                     ui.label(RichText::new(selection_label(selected)).color(p.accent_text_on(p.status_bar_bg())));
                 }
                 if app.external_osu_changed() {
@@ -270,7 +296,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 let problems: Vec<(String, f64)> = app.output_problems().iter().map(|pr| (pr.message.clone(), pr.time)).collect();
                 if !problems.is_empty() {
                     let messages: Vec<&str> = problems.iter().map(|pr| pr.0.as_str()).collect();
-                    ui.label(RichText::new(format!("⚠ {}", cannot_save_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
+                    ui.label(RichText::new(format!("⚠ {}", issue_label(problems.len()))).color(p.warning)).on_hover_text(problem_tooltip(&messages));
                     if ui.add_enabled(!busy, egui::Button::new("Next problem")).on_hover_text("F8 · Shift+F8 goes back").clicked() {
                         // The same command F8 runs: the next one, wrapping, at its time.
                         app.command("nextProblem");
@@ -278,6 +304,24 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 }
                 if busy && ui.button("Cancel job").clicked() {
                     app.cancel_job();
+                }
+                let warnings = app.warnings();
+                if !warnings.is_empty() {
+                    let text = RichText::new(if ui.available_width() < 110. { "⚠" } else { "Audio warnings" }).size(12.0).color(p.warning);
+                    let (button, _) = egui::containers::menu::MenuButton::from_button(
+                        egui::Button::new(text)
+                            .fill(p.control)
+                            .stroke(egui::Stroke::NONE)
+                            .corner_radius(crate::theme::RADIUS_SMALL)
+                            .min_size(egui::vec2(0.0, 22.0)),
+                    )
+                    .ui(ui, |ui| {
+                        for w in warnings {
+                            ui.label(w);
+                        }
+                    });
+                    button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Audio warnings"));
+                    button.on_hover_text("Audio warnings");
                 }
                 // The status line, or the hover hints when nothing more urgent is said; last, so a narrow
                 // window cuts them before the problem and disk-change buttons.
@@ -289,28 +333,16 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                 let effective_preset = if app.live_sync_osu_scroll_active() { "osu!" } else { app.preferences().key_preset.as_str() };
                 let hints = if has_map && !priority { hints_for(zone, crate::tools::name(app.tool()), effective_preset) } else { Vec::new() };
                 if hints.is_empty() {
-                    ui.label(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).on_hover_text(&status);
+                    ui.add(egui::Label::new(RichText::new(&status).size(13.0).color(if app.error().is_some() { p.error } else { p.secondary })).truncate())
+                        .on_hover_text(&status);
                 } else {
                     for (keys, action) in hints {
+                        if ui.available_width() < 130. {
+                            break;
+                        }
                         ui.label(RichText::new(keys).monospace().small().background_color(p.control));
                         ui.label(RichText::new(action).small().color(p.secondary));
                     }
-                }
-                let warnings: Vec<String> = app.warnings().to_vec();
-                if !warnings.is_empty() {
-                    let text = RichText::new("Audio warnings").size(12.0).color(p.secondary);
-                    egui::containers::menu::MenuButton::from_button(
-                        egui::Button::new(text)
-                            .fill(p.control)
-                            .stroke(egui::Stroke::NONE)
-                            .corner_radius(crate::theme::RADIUS_SMALL)
-                            .min_size(egui::vec2(0.0, 22.0)),
-                    )
-                    .ui(ui, |ui| {
-                        for w in &warnings {
-                            ui.label(w);
-                        }
-                    });
                 }
             });
         });
@@ -328,7 +360,6 @@ mod tests {
         let c: Value = serde_json::from_str(include_str!("cases/status.json")).unwrap();
         for x in c["counts"].as_array().unwrap() {
             let n = x[0].as_u64().unwrap() as usize;
-            assert_eq!(cannot_save_label(n), x[1].as_str().unwrap());
             assert_eq!(selection_label(n), x[2].as_str().unwrap());
         }
         for x in c["tips"].as_array().unwrap() {
@@ -365,6 +396,14 @@ mod tests {
                 assert_eq!(got[i], x[1][name].as_bool().unwrap(), "{x} {name}");
             }
         }
+    }
+
+    #[test]
+    fn issue_counts_cover_warnings_and_omissions() {
+        assert_eq!(issue_label(0), "0 issues to review");
+        assert_eq!(issue_label(1), "1 issue to review");
+        assert_eq!(issue_label(2), "2 issues to review");
+        assert_eq!(issue_label(17), "17 issues to review");
     }
 
     #[test]

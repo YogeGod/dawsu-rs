@@ -4,14 +4,17 @@ use crate::{Application, Document};
 use dawsu_editor::tempo::{TempoMap, TimingSection};
 use dawsu_foundation::SongTime;
 use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
-use dawsu_live_sync::{
-    LiveSyncStatus, OUTBOUND_PLAY_SUPPRESS_NS, SyncDirection, TosuClientKind, TosuSnapshot, TransportState, apply_merge_to_hitsounds, compute_three_way_merge,
-};
+use dawsu_live_sync::{LiveSyncStatus, SyncDirection, TosuClientKind, TosuSnapshot, apply_merge_to_hitsounds, compute_three_way_merge};
 use dawsu_osu_format::OsuFile;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod delivery;
+pub(crate) use delivery::Delivery;
+
+const RELOAD_ECHO_NS: i64 = 900_000_000;
+const RELOAD_SETTLE_NS: i64 = 300_000_000;
 const AUTO_PUSH_DEBOUNCE: Duration = Duration::from_millis(350);
 
 pub(crate) struct ParsedDiskOsu {
@@ -20,6 +23,7 @@ pub(crate) struct ParsedDiskOsu {
     pub(crate) sha256: String,
     pub(crate) file: OsuFile,
     pub(crate) hits: Hitsounds,
+    pub(crate) recovery_order: crate::recovery::DiskOrder,
     pub(crate) files: Vec<String>,
 }
 
@@ -55,7 +59,7 @@ impl Application {
     /// Polls any in-flight Live Sync `.osu` parse job; holds the result queued while busy or
     /// during an open tool/drag stroke so edits are never disrupted mid-gesture.
     pub(crate) fn poll_live_sync_disk_merge(&mut self) {
-        if self.busy || self.is_stroke_open() {
+        if self.busy || self.is_stroke_open() || self.edit_disputed() {
             return;
         }
         let outcome = match self.live_sync.parse_job.as_ref().map(mpsc::Receiver::try_recv) {
@@ -93,24 +97,37 @@ impl Application {
         let (plan, path, changed_beat_divisor) = {
             let doc = self.document.as_mut().expect("verified open document");
             let changed_beat_divisor = crate::live_sync_ops::changed_osu_file_beat_divisor(&doc.file, &parsed.file);
-            let plan = compute_three_way_merge(&doc.sync_base, doc.composer.hitsounds(), &parsed.hits);
+            let mut plan = compute_three_way_merge(&doc.sync_base, doc.composer.hitsounds(), &parsed.hits);
+            let Some(retained) = doc.delivery.guard_bodies(doc.composer.hitsounds(), &parsed.hits) else {
+                self.external_osu_changed = true;
+                self.live_sync.auto_push_due = None;
+                self.status = "A changed slider no longer matches the disk map. Local edits kept. Review before reopening.".into();
+                self.bump_view_revision();
+                return;
+            };
+            doc.delivery.guard_disk(doc.composer.hitsounds(), &mut plan);
             let was_clean = !doc.composer.history.is_dirty();
 
             // Reanchor every history snapshot first so Undo/Redo always target parsed.file's LineIds.
             doc.composer.history.update_external(|h| {
                 h.reanchor_to_disk(&parsed.hits);
             });
+            doc.composer.refresh_object_times();
+            doc.recovery_order = parsed.recovery_order;
 
-            if plan.has_external_changes() || plan.has_conflicts() {
+            if plan.has_external_changes() || plan.has_conflicts() || !retained.is_empty() {
                 let _ = doc.composer.history.apply("Sync from osu!", true, |h| {
                     apply_merge_to_hitsounds(h, &parsed.hits, &plan);
+                    for (i, state) in retained {
+                        h.set_body_state(i, state);
+                    }
                     Ok::<_, std::convert::Infallible>(())
                 });
             }
-            if !plan.has_conflicts() {
+            if !plan.has_conflicts() && doc.delivery.body_conflicts.is_empty() {
                 let matches_disk =
                     doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed()) && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
-                if was_clean || matches_disk {
+                if (was_clean && plan.orphaned_count == 0) || matches_disk {
                     doc.composer.history.mark_clean();
                 }
             }
@@ -150,12 +167,16 @@ impl Application {
             (plan, doc.path.clone(), changed_beat_divisor)
         };
 
+        self.drop_autosave();
+        self.checkpoint = self.document.as_ref().filter(|d| !crate::practice::is_practice_mapset_path(&d.path)).map(crate::recovery::Checkpoint::new);
         self.document_generation += 1;
         self.export.clear();
         self.osu_watch.reset_for(&path);
         self.external_osu_changed = false;
         self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
-        self.live_sync.auto_push_due = None;
+        if let Some((_, since)) = self.live_sync.auto_push_due {
+            self.live_sync.auto_push_due = self.live_sync.last_observed_edit_version.map(|v| (v, since));
+        }
         self.live_sync.pending_beat_divisor = None;
         self.live_sync.beat_divisor_push_due = None;
         self.live_sync.pending_live_hitsound_deltas.clear();
@@ -167,8 +188,8 @@ impl Application {
         self.live_sync.last_orphaned_count = plan.orphaned_count;
         self.live_sync.bump_coarse_revision();
 
-        self.status = if !self.live_sync.pending_conflicts.is_empty() {
-            format!("Synced from osu! with {} conflict(s) (kept dawsu! by default).", self.live_sync.pending_conflicts.len())
+        self.status = if self.edit_disputed() {
+            format!("Resolve {} conflict(s) before saving.", self.dispute_count())
         } else if plan.orphaned_count > 0 {
             format!("Synced from osu! ({} local hit moment(s) preserved as orphaned hits).", plan.orphaned_count)
         } else {
@@ -179,10 +200,28 @@ impl Application {
         self.bump_view_revision();
     }
 
-    /// Debounced `dawsu! -> osu!stable` auto-push: ~700 ms after an edit settles while paused and
-    /// synced in `Bidirectional` mode, saves `.osu` atomically (with backup) so `on_live_sync_save_finished`
-    /// reloads `osu!stable` via `Ctrl+L` + `Enter` and restores focus back to `dawsu!`.
+    fn transport_busy_for_reload(&self) -> bool {
+        let now = dawsu_audio::monotonic_now_ns();
+        self.is_playing()
+            || !self.confirmed_stable_pause(now)
+            || self.external_osu_changed
+            || self.edit_disputed()
+            || self.live_sync.clock_lock.leader_playing(now)
+            || self.live_sync.clock_lock.is_suppressed(now)
+            || self.live_sync.outbound_job.is_some()
+            || self.live_sync.pending_outbound_uri.is_some()
+            || self.live_sync.pending_play_toggle.is_some()
+            || self.live_sync.last_outbound_uri_at.is_some_and(|sent| sent.elapsed() < AUTO_PUSH_DEBOUNCE)
+    }
+
+    // Keep transport commands out of the initial Ctrl+L transition.
+    pub(crate) fn reload_settling(&self, now: i64) -> bool {
+        self.live_sync.reload_suppress_until_ns.is_some_and(|end| now < end.saturating_sub(RELOAD_ECHO_NS - RELOAD_SETTLE_NS))
+    }
+
+    /// Save settled edits with backup while both editors are paused. Stable may have unsaved edits.
     pub(crate) fn poll_live_sync_auto_push(&mut self) {
+        self.poll_saved_reload();
         let can_auto_push = self.preferences.live_sync_enabled
             && self.live_sync.status == LiveSyncStatus::Synced
             && self.preferences.live_sync_direction == SyncDirection::Bidirectional
@@ -217,13 +256,7 @@ impl Application {
             self.live_sync.auto_push_due = None;
             return;
         }
-        if self.busy
-            || self.is_stroke_open()
-            || self.is_playing()
-            || self.live_sync.clock_lock.transport() == TransportState::Playing
-            || self.live_sync.outbound_job.is_some()
-            || self.live_sync.parse_job.is_some()
-        {
+        if self.busy || self.is_stroke_open() || self.transport_busy_for_reload() || self.live_sync.parse_job.is_some() {
             return;
         }
         let hits_due = dirty
@@ -243,8 +276,7 @@ impl Application {
     }
 
     /// Called when `JobResult::Save` finishes (from either auto-push or manual `Ctrl+S`):
-    /// reloads `osu!stable` (`Ctrl+L` + `Enter` + focus return) when Live Sync is `Synced` +
-    /// `Bidirectional`. Skips OS keystrokes in isolated test roots.
+    /// Disk success may queue a request. Only stable can confirm delivery.
     pub(crate) fn on_live_sync_save_finished(&mut self, saved_path: &Path, ok: bool, version: u64) {
         if !ok {
             self.live_sync.auto_push_last_failed_version = Some(version);
@@ -259,35 +291,11 @@ impl Application {
         self.live_sync.auto_push_due = None;
         self.live_sync.beat_divisor_push_due = None;
 
-        if !self.preferences.live_sync_enabled
-            || self.live_sync.status != LiveSyncStatus::Synced
-            || self.preferences.live_sync_direction != SyncDirection::Bidirectional
-            || self.live_sync.outbound_job.is_some()
-            || self.is_playing()
-            || self.live_sync.clock_lock.transport() == TransportState::Playing
-            || self.is_stroke_open()
-        {
-            return;
+        if self.document.as_ref().is_some_and(|doc| doc.path == saved_path && doc.delivery.unconfirmed) {
+            self.arm_saved_reload();
+            self.live_sync.bump_coarse_revision();
+            self.bump_view_revision();
         }
-        if self.is_isolated_live_sync_root() {
-            return;
-        }
-        let Some(doc) = self.document.as_ref().filter(|d| d.path == saved_path) else {
-            return;
-        };
-        let identity = crate::osu_link::SavedMapIdentity::from_document(doc);
-        let path = saved_path.to_path_buf();
-        let now_ns = dawsu_audio::monotonic_now_ns();
-        self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_PLAY_SUPPRESS_NS);
-        // Keep edits queued until the worker confirms it actually sent the reload.
-        let (tx, rx) = mpsc::channel();
-        self.live_sync.outbound_job = Some(rx);
-        self.live_sync.outbound_job_is_reload = true;
-        std::thread::spawn(move || {
-            let res = crate::osu_link::reload_osu_editor_returning_focus(&path, &identity);
-            let outcome = if res.status == "reloaded_stable" { Ok(()) } else { Err(res.message) };
-            let _ = tx.send(outcome);
-        });
     }
 
     pub(crate) fn is_isolated_live_sync_root(&self) -> bool {
@@ -304,17 +312,41 @@ impl Application {
             }
             Some(Err(mpsc::TryRecvError::Disconnected)) => {
                 self.live_sync.outbound_job = None;
+                self.live_sync.clock_lock.clear_play_expectation();
+                if self.live_sync.seek_landing.take().is_some() && self.live_sync.pending_play_toggle == Some(true) {
+                    self.live_sync.pending_play_toggle = None;
+                }
                 self.live_sync.outbound_job_is_reload = false;
                 None
             }
             _ => None,
         };
+        if was_reload && self.live_sync.outbound_job.is_none() {
+            self.finish_saved_reload(matches!(result, Some(Ok(()))));
+        }
         if let Some(res) = result {
+            #[cfg(feature = "sync-diagnostics")]
+            self.live_sync.trace.outbound_result(was_reload, res.is_ok());
+            #[cfg(feature = "sync-diagnostics")]
+            if let Err(message) = &res {
+                // Never include window titles, paths or raw OS errors.
+                let reason = if message.contains("did not respond") {
+                    "unresponsive"
+                } else if message.contains("dragging") {
+                    "drag"
+                } else if message.contains("focus") || message.contains("foreground") || message.contains("another app") {
+                    "focus"
+                } else if message.contains("window") || message.contains("another map") {
+                    "window"
+                } else {
+                    "other"
+                };
+                self.live_sync.trace.record(format!("outbound_failure reload={was_reload} reason={reason}"));
+            }
             if was_reload && res.is_ok() {
                 let now_ns = dawsu_audio::monotonic_now_ns();
-                self.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(900_000_000));
-                self.live_sync.pending_live_hitsound_deltas.clear();
-                self.live_sync.request_live_reprime();
+                self.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(RELOAD_ECHO_NS));
+                // Keep the reader running. The user can decline the prompt.
             }
             match res {
                 Ok(()) => {
@@ -324,6 +356,10 @@ impl Application {
                     }
                 }
                 Err(err) => {
+                    self.live_sync.clock_lock.clear_play_expectation();
+                    if self.live_sync.seek_landing.take().is_some() && self.live_sync.pending_play_toggle == Some(true) {
+                        self.live_sync.pending_play_toggle = None;
+                    }
                     self.status = err.clone();
                     self.live_sync.last_error = Some(err);
                     self.live_sync.bump_coarse_revision();
@@ -442,7 +478,8 @@ fn parse_disk_osu_worker(generation: u64, path: PathBuf, last_sha: &str, pending
         Decompiled::Done(h) => h,
         _ => return DiskParseOutcome::TransientError,
     };
-    DiskParseOutcome::Parsed(Box::new(ParsedDiskOsu { generation, path, sha256, file: read.file, hits, files }))
+    let recovery_order = std::sync::Arc::new(hits.moments().iter().enumerate().map(|(i, m)| (m.place(), i)).collect());
+    DiskParseOutcome::Parsed(Box::new(ParsedDiskOsu { generation, path, sha256, file: read.file, hits, recovery_order, files }))
 }
 
 #[cfg(test)]
@@ -517,6 +554,84 @@ SliderTickRate: 1
             assert!(Instant::now() < deadline, "timed out waiting for app job");
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+
+    #[test]
+    fn disk_merge_refreshes_object_snaps_after_insert_move_and_delete() {
+        let scratch = Scratch::new("live-sync-snap-refresh");
+        let mut app = merge_fixture(&scratch, &EXTERNAL_UPDATED_MAP.replace("2000,1,2", "2300,1,2").replace("256,192,1000,1,0,0:0:0:0:\n", ""));
+        let times = |c: &dawsu_editor_composer::Composer| c.object_times().iter().map(|t| t.ms()).collect::<Vec<_>>();
+        assert_eq!(times(&app.document().unwrap().composer), [500.0, 2300.0]);
+        app.command("undo");
+        assert_eq!(times(&app.document().unwrap().composer), [500.0, 2300.0]);
+    }
+
+    fn merge_fixture(scratch: &Scratch, external: &str) -> Application {
+        let map = scratch.path("Sync.osu");
+        std::fs::write(&map, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        wait_idle(&mut app);
+        app.document.as_mut().unwrap().composer.add(1000.0, hit(Hitsound::Clap), 100, 1.0);
+        app.autosave_recovery_now();
+        assert!(app.autosave_id.is_some());
+        std::fs::write(&map, external).unwrap();
+        let doc = app.document().unwrap();
+        let super::DiskParseOutcome::Parsed(parsed) =
+            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+        else {
+            panic!("expected the new disk map");
+        };
+        app.apply_live_sync_disk_merge(*parsed);
+        assert!(app.autosave_id.is_none(), "the old disk revision must not be offered for recovery");
+        app
+    }
+
+    fn assert_merge_recovers(app: &mut Application, scratch: &Scratch) -> Application {
+        app.autosave_recovery_now();
+        let id = app.autosave_id.clone().expect("merged edits must be autosaved");
+        let mut reopened = Application::headless_with_projects(scratch.path("data"));
+        reopened.restore_recovery(&id).unwrap();
+        wait_idle(&mut reopened);
+        assert!(reopened.error().is_none(), "{:?}", reopened.error());
+        let moments = reopened.document().unwrap().composer.hitsounds().moments();
+        assert!(moments.iter().any(|m| m.time().ms() == 1000.0 && m.has_hit(&hit(Hitsound::Clap))));
+        assert!(moments.iter().any(|m| m.time().ms() == 500.0 && m.place() != dawsu_hitsounding::Place::NoObject));
+        reopened
+    }
+
+    #[test]
+    fn disk_merge_recovers_orphan_and_sound_set_placement_after_deletion() {
+        let scratch = Scratch::new("live-sync-restore-orphan");
+        let mut app = merge_fixture(&scratch, &EXTERNAL_UPDATED_MAP.replace("256,192,1000,1,0,0:0:0:0:\n", ""));
+        app.document.as_mut().unwrap().composer.apply("Place set", |hits| {
+            assert_eq!(hits.moment(MomentId(0)).place(), dawsu_hitsounding::Place::NoObject);
+            hits.place_sound_set(MomentId(0), "set", "digest", 100, &[("member".into(), hit(Hitsound::Clap), 100)]).unwrap();
+        });
+        let reopened = assert_merge_recovers(&mut app, &scratch);
+        let hits = reopened.document().unwrap().composer.hitsounds();
+        let placed = hits.moment(hits.placements()[0].moment);
+        assert_eq!(placed.time().ms(), 1000.0);
+        assert_eq!(placed.place(), dawsu_hitsounding::Place::NoObject);
+    }
+
+    #[test]
+    fn disk_merge_recovers_unsaved_edits_against_new_disk_bytes() {
+        let scratch = Scratch::new("live-sync-restore-before-save");
+        let mut app = merge_fixture(&scratch, EXTERNAL_UPDATED_MAP);
+        assert_merge_recovers(&mut app, &scratch);
+    }
+
+    #[test]
+    fn disk_merge_recovers_after_save_and_another_edit() {
+        let scratch = Scratch::new("live-sync-restore-after-save");
+        let mut app = merge_fixture(&scratch, EXTERNAL_UPDATED_MAP);
+        app.save();
+        wait_idle(&mut app);
+        assert!(app.error().is_none() && !app.has_dirty_beatmap(), "{:?}", app.error());
+        app.document.as_mut().unwrap().composer.add(500.0, hit(Hitsound::Finish), 100, 1.0);
+        let reopened = assert_merge_recovers(&mut app, &scratch);
+        assert!(reopened.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&hit(Hitsound::Finish)));
     }
 
     #[test]
@@ -651,6 +766,84 @@ SliderTickRate: 1
         assert_eq!(follow, dawsu_live_sync::SyncAction::SetRateRatio(1.0), "next frame at settled position must sit in deadband, never re-seek");
     }
 
+    fn pending_fixture(scratch: &Scratch) -> Application {
+        let map = scratch.path("Pending.osu");
+        std::fs::write(&map, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        wait_idle(&mut app);
+        app.preferences.live_sync_enabled = true;
+        app.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
+        app.preferences.live_sync_auto_push_edits = true;
+        app.live_sync.set_test_synced(false);
+        app.document.as_mut().unwrap().composer.add(1000., hit(Hitsound::Clap), 100, 1.);
+        app.poll_live_sync_auto_push();
+        app
+    }
+
+    #[test]
+    fn pending_confirmed_clap_can_be_removed_in_stable() {
+        let scratch = Scratch::new("pending-ack");
+        let mut app = pending_fixture(&scratch);
+        app.save();
+        wait_idle(&mut app);
+        let change = |sound_type| dawsu_live_sync::LiveObjectHitsoundDelta {
+            start_time_ms: 1000,
+            end_time_ms: 1000,
+            kind: dawsu_live_sync::LiveObjectKind::Circle,
+            sound_type,
+            sample_set: 0,
+            addition_set: 0,
+            edge_sounds: vec![],
+        };
+        app.apply_live_osu_hitsound_deltas(&[change(8)]);
+        assert!(app.apply_live_osu_hitsound_deltas(&[change(0)]));
+        assert!(app.live_sync.pending_conflicts.is_empty());
+    }
+
+    #[test]
+    fn pending_clap_survives_stale_disk_save() {
+        let scratch = Scratch::new("pending-clap");
+        let mut app = pending_fixture(&scratch);
+        app.save();
+        wait_idle(&mut app);
+        assert!(!app.is_dirty(), "{:?}", app.error());
+        let doc = app.document().unwrap();
+        std::fs::write(&doc.path, EXTERNAL_UPDATED_MAP).unwrap();
+        let super::DiskParseOutcome::Parsed(parsed) =
+            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+        else {
+            panic!()
+        };
+        app.apply_live_sync_disk_merge(*parsed);
+        let hits = app.document().unwrap().composer.hitsounds();
+        assert!(hits.moments().iter().any(|m| m.time().ms() == 1000. && m.has_hit(&hit(Hitsound::Clap))));
+        assert!(hits.moments().iter().any(|m| m.time().ms() == 2000. && m.has_hit(&hit(Hitsound::Whistle))));
+        assert!(app.is_dirty());
+    }
+
+    #[test]
+    fn pending_clap_survives_live_changes_and_conflicts_block_save() {
+        let scratch = Scratch::new("pending-live");
+        let mut app = pending_fixture(&scratch);
+        let change = |time| dawsu_live_sync::LiveObjectHitsoundDelta {
+            start_time_ms: time,
+            end_time_ms: time,
+            kind: dawsu_live_sync::LiveObjectKind::Circle,
+            sound_type: 2,
+            sample_set: 0,
+            addition_set: 0,
+            edge_sounds: vec![],
+        };
+        assert!(app.apply_live_osu_hitsound_deltas(&[change(2000)]));
+        assert!(app.live_sync.auto_push_due.is_some());
+        app.apply_live_osu_hitsound_deltas(&[change(1000)]);
+        assert!(app.document().unwrap().composer.hitsounds().moment(MomentId(0)).has_hit(&hit(Hitsound::Clap)));
+        assert_eq!(app.live_sync.pending_conflicts.len(), 1);
+        app.save();
+        assert!(!app.is_busy());
+    }
+
     #[test]
     fn live_sync_auto_push_saves_debounced_edits_to_disk() {
         let scratch = Scratch::new("live-sync-auto-push");
@@ -664,7 +857,7 @@ SliderTickRate: 1
         app.preferences.live_sync_enabled = true;
         app.preferences.live_sync_direction = dawsu_live_sync::SyncDirection::Bidirectional;
         app.preferences.live_sync_auto_push_edits = true;
-        app.live_sync.set_test_synced(false);
+        app.set_live_sync_synced_for_tests(true, false);
         app.poll_live_sync_auto_push();
 
         let clap = hit(Hitsound::Clap);
@@ -674,15 +867,53 @@ SliderTickRate: 1
         // First poll arms debounce timer without saving immediately.
         app.poll_live_sync_auto_push();
         assert!(app.live_sync.auto_push_due.is_some());
-        assert!(!app.is_busy(), "auto-push must wait for the 700 ms debounce");
+        assert!(!app.is_busy(), "auto-push must wait for the 350 ms debounce");
 
         // Fast-forward debounce timer and verify save runs and writes Clap onto disk.
         let version = app.document().unwrap().composer.history.version();
         app.live_sync.auto_push_due = Some((version, Instant::now() - Duration::from_secs(2)));
+        app.notify_outbound_seek(1100.);
+        app.poll_live_sync_auto_push();
+        assert!(!app.is_busy(), "a seek still landing must not race a reload");
+        assert!(app.live_sync.auto_push_due.is_some());
+        app.live_sync.seek_landing = None;
+        app.live_sync.clock_lock.reset();
+        app.live_sync.last_outbound_uri_at = None;
+        app.poll_live_sync_auto_push();
+        assert!(!app.is_busy(), "silence cannot confirm pause");
+        let now = dawsu_audio::monotonic_now_ns();
+        app.live_sync.clock_lock.ingest_sample(now - 200_000_000, 1100.);
+        app.live_sync.clock_lock.ingest_sample(now - 10_000_000, 1100.);
         app.poll_live_sync_auto_push();
         assert!(app.is_busy(), "auto-push should trigger background save once debounce elapses");
         wait_idle(&mut app);
         assert!(!app.is_dirty(), "document should be clean after auto-push save");
+        assert!(app.live_sync.outbound_job.is_none());
+        assert!(app.live_sync_view().delivery_status.unwrap().contains("Reload"));
+        let saved = app.document().unwrap().path.clone();
+        assert!(!app.live_reload_on_return());
+        app.set_live_reload_on_return(true);
+        assert!(!app.live_confirm_reload());
+        app.set_live_confirm_reload(true);
+        assert!(app.live_confirm_reload());
+        app.set_live_reload_on_return(false);
+        assert!(!app.live_confirm_reload());
+        app.set_live_reload_on_return(true);
+        app.live_sync.latest_snapshot = Some(super::TosuSnapshot { client: super::TosuClientKind::Stable, in_editor: true, ..Default::default() });
+        app.on_live_sync_save_finished(&saved, true, version);
+        assert!(!app.delivery_status().unwrap().contains("Switch"), "title alone cannot arm reload");
+        app.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(map.clone());
+        app.on_live_sync_save_finished(&saved, true, version);
+        assert!(app.delivery_status().unwrap().contains("Switch"));
+        app.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(scratch.path("other.osu"));
+        app.poll_live_sync_auto_push();
+        assert!(!app.delivery_status().unwrap().contains("Switch"));
+        app.live_sync.latest_snapshot.as_mut().unwrap().resolved_path = Some(map.clone());
+        app.on_live_sync_save_finished(&saved, true, version);
+        assert!(app.delivery_status().unwrap().contains("Switch"));
+        app.set_live_sync_auto_push_edits(false);
+        assert!(!app.live_reload_on_return());
+        assert!(!app.delivery_status().unwrap().contains("Switch"));
 
         let saved_file = OsuFile::read(std::fs::read(&map).unwrap()).file;
         let Decompiled::Done(saved_hits) = decompile(&saved_file, &[], &|| false, &mut |_, _| {}) else {

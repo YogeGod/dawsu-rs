@@ -198,7 +198,11 @@ pub fn paint_song_row_wave(
     }
     let key = (bins.as_ptr() as usize, bins.len(), crate::wave::wave_fingerprint(bins));
     if slot.as_ref().is_none_or(|(p, l, fp, _)| (*p, *l, *fp) != key) {
-        *slot = Some((key.0, key.1, key.2, WaveMipmap::build(bins)));
+        let mut mipmap = WaveMipmap::build(bins);
+        if let Some(levels) = app.active_wave_levels() {
+            mipmap.refine_attacks(levels);
+        }
+        *slot = Some((key.0, key.1, key.2, mipmap));
     }
     if let Some((_, _, _, mipmap)) = slot.as_ref() {
         let levels = app.active_wave_levels();
@@ -246,6 +250,8 @@ pub fn paint_song_wave(
         paint_waveform_lod_gain(painter, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins, mipmap, clip_red, gain);
         return;
     };
+    // Objects can extend beyond the end of the audio. The bands belong to the clip.
+    let duration_ms = levels.duration_ms;
     if duration_ms <= 0.0 || bins.is_empty() || width <= 0.0 {
         return;
     }
@@ -263,6 +269,10 @@ pub fn paint_song_wave(
     let (mut xs, mut shown, mut colors) = (Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()));
     let mut caps = Mesh::default();
     let fallback = crate::wave::drum_colors()[0];
+    // Keep a quiet overview at rest. Hover reveals the original frequency colours.
+    let detail = painter.ctx().input(|i| i.pointer.hover_pos().is_some_and(|p| song_row.contains(p)));
+    // Keep sample clipping and transient detail available at full contrast on hover.
+    let clip_red = if detail { clip_red } else { clip_red.gamma_multiply(0.52) };
     for (column, px) in pixels.iter().enumerate() {
         let Some(px) = *px else { continue };
         let t0 = aligned_start + column as f64 * ms_per_px;
@@ -279,12 +289,16 @@ pub fn paint_song_wave(
         }
         xs.push(x);
         shown.push(px);
-        colors.push(colour);
+        colors.push(if detail { colour } else { Color32::from_rgb(83, 159, 165).lerp_to_gamma(colour, 0.12) });
     }
     let painter = painter.with_clip_rect(song_row);
     let edge = crate::theme::palette().text.gamma_multiply(0.55);
     crate::browser::wave_paint::paint_pixels(&painter, mid, half, &xs, &shown, gain, |i| colors[i], edge);
-    paint_song_transients(&painter, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
+    let mut markers = painter.clone();
+    if !detail {
+        markers.multiply_opacity(0.25);
+    }
+    paint_song_transients(&markers, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
     if !caps.vertices.is_empty() {
         painter.add(Shape::mesh(caps));
     }
@@ -323,15 +337,13 @@ fn paint_song_transients(
     if bottom - top < 1.0 {
         return;
     }
-    let bins_per_ms = bin_count as f64 / duration_ms;
     let ms_per_bin = duration_ms / bin_count as f64;
     // Start 48 px left of the viewport so the 5 px declutter spacing settles before `time_left`.
     let scan_start_ms = (start_ms - offset_ms) - 48.0 * ms_per_px;
     let scan_end_ms = (start_ms - offset_ms) + (f64::from(width) + 4.0) * ms_per_px;
-    let first_bin = (scan_start_ms * bins_per_ms).floor().max(0.0) as usize;
-    let last_bin = ((scan_end_ms * bins_per_ms).ceil().max(0.0) as usize).min(bin_count);
-    let start_idx = transients.partition_point(|t| t.bin < first_bin);
-    let end_idx = transients.partition_point(|t| t.bin <= last_bin);
+    let at = |t: &crate::wave::SongTransient| (t.bin as f64 + 0.5) * ms_per_bin + t.correction_ms;
+    let start_idx = transients.partition_point(|t| at(t) < scan_start_ms);
+    let end_idx = transients.partition_point(|t| at(t) <= scan_end_ms);
     if start_idx >= end_idx {
         return;
     }
@@ -345,7 +357,7 @@ fn paint_song_transients(
     let mut last_x = f32::NEG_INFINITY;
     let right_limit = time_left + width + 3.0;
     for t in visible {
-        let t_ms = (t.bin as f64 + 0.5) * ms_per_bin;
+        let t_ms = at(t);
         let x = time_left + ((t_ms + offset_ms - start_ms) / ms_per_px) as f32;
         if x - last_x < min_gap_px {
             continue;
@@ -754,6 +766,25 @@ mod tests {
             assert!(min_y >= row.top() - 0.5 && max_y <= row.bottom() + 0.5, "waveform stays inside full song_row");
             assert!((max_y - min_y) >= height * 0.9, "waveform spans full song_row height ({min_y}..{max_y} in {height})");
         }
+    }
+
+    #[test]
+    fn drum_attack_uses_the_fine_waveform_instead_of_the_coarse_bin_centre() {
+        let mut samples = vec![0.; 4800];
+        samples[45 * 48..60 * 48].fill(0.9);
+        let levels = dawsu_application::WaveLevels::from_samples(&samples, 1, 48000);
+        let mut bins = vec![dawsu_application::WaveBin::default(); 10];
+        bins[4].amp_l = 1.;
+        bins[4].low = 1.;
+        let mut map = crate::wave::WaveMipmap::build(&bins);
+        map.refine_attacks(&levels);
+        let t = map.transients[0].bin as f64 * 10. + 5. + map.transients[0].correction_ms;
+        assert!((t - 45.).abs() < 0.5);
+        samples[45 * 48..48 * 48].fill(0.);
+        let levels = dawsu_application::WaveLevels::from_samples(&samples, 1, 48000);
+        map.refine_attacks(&levels);
+        let t = map.transients[0].bin as f64 * 10. + 5. + map.transients[0].correction_ms;
+        assert!((t - 48.).abs() < 0.5, "actual attack 48ms, coarse marker {t}");
     }
 
     /// Sharp kick attacks (both from silence and inside a loud compressed mix) render crisp

@@ -120,11 +120,11 @@ pub fn guided_steps(draw_key: Option<&str>) -> Vec<TourStep> {
         },
         TourStep {
             chapter: "Top Bar",
-            target: TourTarget::WorkspaceSwitch,
+            target: TourTarget::Transport,
             side: CardSide::Below,
-            title: "Focus & Studio Workspace Modes",
-            body: "Switch between Focus (a streamlined toolbar with core hitsounding tools) and Studio (the full toolbar with Event Color, Object lines, Playhead controls, and Drum VST3). Your choice saves automatically.".into(),
-            slug: "focus-studio-switch",
+            title: "Time signatures",
+            body: "Click the time signature beside the tempo to change how the ruler groups beats into bars.".into(),
+            slug: "transport-meter",
             stage: TourStage::editor(true, true),
         },
         TourStep {
@@ -365,11 +365,11 @@ pub fn extended_steps(draw_key: Option<&str>) -> Vec<TourStep> {
         },
         TourStep {
             chapter: "2 · Top Bar & Transport",
-            target: TourTarget::WorkspaceSwitch,
+            target: TourTarget::RibbonModes,
             side: CardSide::Below,
-            title: "Focus vs. Studio Toolbar Presets",
-            body: "Focus keeps the toolbar minimal for rapid hitsounding on smaller screens; Studio unlocks Event Color, Object lines, Playhead controls, and the Drum VST3 slot right on the ribbon. Flip anytime without losing layout state.".into(),
-            slug: "ext-05-focus-studio",
+            title: "Editing modes",
+            body: "Choose Hitsounds, Drums or Keysounds. The coloured underline shows which mode is active, even when the toolbar only shows icons.".into(),
+            slug: "ext-05-editing-modes",
             stage: TourStage::editor(true, true),
         },
         // Chapter 3: Hitsounds Ribbon & Core Tools

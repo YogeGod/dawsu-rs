@@ -5,6 +5,9 @@
 //! [`Application::poll`], drives [`ClockLock`] + [`AudioEngine::set_sync_rate_ratio`], and gates
 //! non-destructive song-bus muting in `SongInOsu` mode.
 
+#[cfg(feature = "sync-diagnostics")]
+pub(crate) mod diagnostics;
+
 use crate::live_sync_merge::compute_status;
 use crate::live_sync_ops::PendingOutboundUri;
 use crate::osu_link::tosu_launch::TosuLaunchOutcome;
@@ -36,6 +39,7 @@ pub struct LiveSyncView {
     pub connected_precise: bool,
     pub active_source: TelemetrySource,
     pub direct_reader_available: bool,
+    pub delivery_status: Option<&'static str>,
     pub pending_conflict_count: usize,
     pub conflict_times_ms: Vec<f64>,
     pub last_orphaned_count: usize,
@@ -49,7 +53,10 @@ pub struct LiveSyncView {
 
 /// Internal Live Sync runtime state owned `pub(crate)` by [`Application`].
 pub(crate) struct LiveSyncHandle {
+    #[cfg(feature = "sync-diagnostics")]
+    pub(crate) trace: diagnostics::Trace,
     source: Option<LiveSyncSource>,
+    pub(crate) simulated_source: bool,
     wake: Option<WakeCallback>,
     pub(crate) clock_lock: ClockLock,
     pub(crate) latest_snapshot: Option<TosuSnapshot>,
@@ -64,15 +71,23 @@ pub(crate) struct LiveSyncHandle {
     pub(crate) outbound_job: Option<mpsc::Receiver<Result<(), String>>>,
     pub(crate) outbound_job_is_reload: bool,
     pub(crate) reload_suppress_until_ns: Option<i64>,
+
     pub(crate) tosu_launch_job: Option<mpsc::Receiver<TosuLaunchOutcome>>,
     pub(crate) tosu_launch_cancel: Option<Arc<AtomicBool>>,
     pub(crate) spawned_tosu: Option<Child>,
     pub(crate) tosu_launch_attempted: bool,
     pub(crate) tosu_not_found: bool,
     last_precise_tick_ns: Option<i64>,
+    pub(crate) last_transport_sample_ns: Option<i64>,
     pub(crate) last_observed_seek_rev: u64,
     pub(crate) pending_outbound_uri: Option<PendingOutboundUri>,
+    pub(crate) seek_landing: Option<crate::live_sync_ops::SeekLanding>,
+    pub(crate) last_outbound_uri_at: Option<Instant>,
     pub(crate) pending_play_toggle: Option<bool>,
+    #[cfg(test)]
+    pub(crate) sent_play_toggles_for_tests: Vec<bool>,
+    #[cfg(test)]
+    pub(crate) dispatched_outbound_uris_for_tests: Vec<(f64, Vec<u32>)>,
     pub(crate) cycle_triggered: bool,
     pub(crate) pending_beat_divisor: Option<u32>,
     pub(crate) beat_divisor_push_due: Option<(u32, Instant)>,
@@ -94,7 +109,10 @@ pub(crate) struct LiveSyncHandle {
 impl Default for LiveSyncHandle {
     fn default() -> Self {
         Self {
+            #[cfg(feature = "sync-diagnostics")]
+            trace: diagnostics::Trace::default(),
             source: None,
+            simulated_source: false,
             wake: None,
             clock_lock: ClockLock::new(),
             latest_snapshot: None,
@@ -109,15 +127,23 @@ impl Default for LiveSyncHandle {
             outbound_job: None,
             outbound_job_is_reload: false,
             reload_suppress_until_ns: None,
+
             tosu_launch_job: None,
             tosu_launch_cancel: None,
             spawned_tosu: None,
             tosu_launch_attempted: false,
             tosu_not_found: false,
             last_precise_tick_ns: None,
+            last_transport_sample_ns: None,
             last_observed_seek_rev: 0,
             pending_outbound_uri: None,
+            seek_landing: None,
+            last_outbound_uri_at: None,
             pending_play_toggle: None,
+            #[cfg(test)]
+            sent_play_toggles_for_tests: Vec::new(),
+            #[cfg(test)]
+            dispatched_outbound_uris_for_tests: Vec::new(),
             cycle_triggered: false,
             pending_beat_divisor: None,
             beat_divisor_push_due: None,
@@ -169,6 +195,10 @@ impl LiveSyncHandle {
 
     pub(crate) fn from_preferences(prefs: &Preferences, enable_direct: bool) -> Self {
         let mut handle = Self::default();
+        #[cfg(feature = "sync-diagnostics")]
+        if enable_direct {
+            handle.trace = diagnostics::Trace::for_test_profile();
+        }
         handle.active_port = prefs.live_sync_port;
         handle.active_source = if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu };
         if prefs.live_sync_enabled {
@@ -190,25 +220,16 @@ impl LiveSyncHandle {
         prefs.live_sync_enabled && self.status == LiveSyncStatus::Synced && prefs.live_sync_direction != SyncDirection::EditsOnly
     }
 
-    pub(crate) fn request_live_reprime(&self) {
-        if let Some(source) = &self.source {
-            source.request_live_reprime();
-        }
-    }
-
     pub(crate) fn on_document_changed(&mut self, prefs: &Preferences, doc: Option<&Document>) {
+        #[cfg(feature = "sync-diagnostics")]
+        self.trace.record(format!("document_change open={}", doc.is_some()));
         self.clock_lock.reset();
         self.pending_conflicts.clear();
         self.last_orphaned_count = 0;
         self.parse_job = None;
         self.last_drift_ms = 0.0;
         self.last_auto_switch_path = None;
-        self.clear_pending_transport();
-        self.pending_beat_divisor = None;
-        self.beat_divisor_push_due = None;
-        self.last_snapshot_beat_divisor = None;
-        self.pending_live_hitsound_deltas.clear();
-        self.pending_live_selection = None;
+        self.clear_pending_session();
         self.last_observed_edit_version = doc.map(|d| d.composer.history.version());
         self.auto_push_due = None;
         self.auto_push_last_failed_version = None;
@@ -220,6 +241,8 @@ impl LiveSyncHandle {
         let next = compute_status(prefs.live_sync_enabled, self.connected_v2, self.connected_precise, self.latest_snapshot.as_ref(), doc);
         if next != self.status {
             let left_synced = self.status == LiveSyncStatus::Synced && next != LiveSyncStatus::Synced;
+            #[cfg(feature = "sync-diagnostics")]
+            self.trace.transition(&next);
             self.status = next;
             // Clear pending Stage 2B diffs on ANY status transition (including MapMismatch -> Synced)
             // so stale deltas from a previous difficulty can never apply to the newly synced map.
@@ -237,8 +260,20 @@ impl LiveSyncHandle {
         }
     }
 
+    fn clear_pending_session(&mut self) {
+        self.clear_pending_transport();
+        self.pending_beat_divisor = None;
+        self.beat_divisor_push_due = None;
+        self.last_snapshot_beat_divisor = None;
+        self.pending_live_hitsound_deltas.clear();
+        self.pending_live_selection = None;
+    }
+
     fn clear_pending_transport(&mut self) {
+        self.last_transport_sample_ns = None;
         self.pending_outbound_uri = None;
+        self.seek_landing = None;
+        self.last_outbound_uri_at = None;
         self.pending_play_toggle = None;
         self.cycle_triggered = false;
         // A late worker result must never suppress edits on the next difficulty.
@@ -288,7 +323,8 @@ impl Application {
             connected_precise: self.live_sync.connected_precise,
             active_source: self.live_sync.active_source,
             direct_reader_available: cfg!(windows) && !self.is_isolated_live_sync_root() && !self.live_sync.direct_signatures_missing,
-            pending_conflict_count: self.live_sync.pending_conflicts.len(),
+            delivery_status: self.delivery_status(),
+            pending_conflict_count: self.dispute_count(),
             conflict_times_ms: self.live_sync.pending_conflicts.iter().map(|c| c.time_ms).collect(),
             last_orphaned_count: self.live_sync.last_orphaned_count,
             mismatch_path,
@@ -340,6 +376,11 @@ impl Application {
         if self.preferences.live_sync_enabled == enabled && self.live_sync.source.is_some() == enabled {
             return;
         }
+        #[cfg(feature = "sync-diagnostics")]
+        self.live_sync.trace.record(format!("sync_enabled={enabled}"));
+        if !enabled {
+            self.set_live_reload_on_return(false);
+        }
         self.preferences.live_sync_enabled = enabled;
         self.live_sync.last_error = None;
         if enabled {
@@ -355,12 +396,7 @@ impl Application {
             self.live_sync.tosu_not_found = false;
             self.live_sync.tosu_launch_attempted = false;
             self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            self.live_sync.clear_pending_transport();
-            self.live_sync.pending_beat_divisor = None;
-            self.live_sync.beat_divisor_push_due = None;
-            self.live_sync.last_snapshot_beat_divisor = None;
-            self.live_sync.pending_live_hitsound_deltas.clear();
-            self.live_sync.pending_live_selection = None;
+            self.live_sync.clear_pending_session();
             self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
@@ -383,12 +419,7 @@ impl Application {
             self.live_sync.connected_v2 = false;
             self.live_sync.connected_precise = false;
             self.live_sync.last_precise_tick_ns = None;
-            self.live_sync.clear_pending_transport();
-            self.live_sync.pending_beat_divisor = None;
-            self.live_sync.beat_divisor_push_due = None;
-            self.live_sync.last_snapshot_beat_divisor = None;
-            self.live_sync.pending_live_hitsound_deltas.clear();
-            self.live_sync.pending_live_selection = None;
+            self.live_sync.clear_pending_session();
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
             self.live_sync.latest_snapshot = None;
@@ -490,6 +521,8 @@ impl Application {
 
     /// Non-blocking per-frame Live Sync poll called from [`Application::poll`].
     pub(crate) fn poll_live_sync(&mut self) {
+        #[cfg(feature = "sync-diagnostics")]
+        self.trace_live_sync_frame();
         self.poll_live_sync_outbound();
         self.poll_live_sync_tosu_launch();
         self.poll_live_sync_disk_merge();
@@ -498,6 +531,9 @@ impl Application {
             self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
             self.live_sync.pending_outbound_uri = None;
             return;
+        }
+        if self.live_sync.simulated_source {
+            return self.apply_live_sync_events(Vec::new());
         }
         let allow_auto_tosu = !cfg!(windows) || self.live_sync.direct_signatures_missing;
         if allow_auto_tosu && !self.live_sync.connected_v2 && !self.live_sync.tosu_launch_attempted {
@@ -520,14 +556,21 @@ impl Application {
             }
         }
 
+        self.apply_live_sync_events(events);
+    }
+
+    fn apply_live_sync_events(&mut self, events: Vec<LiveSyncEvent>) {
         let mut status_dirty = false;
         let mut samples: Vec<(i64, f64)> = Vec::new();
         let mut live_divisor_update: Option<u32> = None;
         for ev in events {
+            #[cfg(feature = "sync-diagnostics")]
+            self.live_sync.trace.observe(&ev);
             match ev {
                 LiveSyncEvent::Connected { endpoint, source } => {
                     if self.live_sync.active_source != source {
                         self.live_sync.active_source = source;
+                        self.live_sync.last_transport_sample_ns = None;
                         self.live_sync.clock_lock.reset();
                         self.live_sync.last_precise_tick_ns = None;
                         samples.clear();
@@ -569,6 +612,7 @@ impl Application {
                 LiveSyncEvent::V2Snapshot { snapshot, received_at, source } => {
                     if self.live_sync.active_source != source {
                         self.live_sync.active_source = source;
+                        self.live_sync.last_transport_sample_ns = None;
                         self.live_sync.clock_lock.reset();
                         self.live_sync.last_precise_tick_ns = None;
                         samples.clear();
@@ -593,6 +637,8 @@ impl Application {
                     }
                     let beatmap_changed = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref()) != snapshot.beatmap_file.as_deref();
                     if beatmap_changed {
+                        #[cfg(feature = "sync-diagnostics")]
+                        self.live_sync.trace.record("leader_map_changed".into());
                         self.live_sync.pending_live_hitsound_deltas.clear();
                         self.live_sync.pending_live_selection = None;
                     }
@@ -603,6 +649,7 @@ impl Application {
                 LiveSyncEvent::PreciseTick { current_time_ms, received_at, source } => {
                     if self.live_sync.active_source != source {
                         self.live_sync.active_source = source;
+                        self.live_sync.last_transport_sample_ns = None;
                         self.live_sync.clock_lock.reset();
                         samples.clear();
                         self.live_sync.bump_coarse_revision();
@@ -656,6 +703,7 @@ impl Application {
         self.flush_live_sync_editor_diffs(now_ns);
 
         if self.live_sync.is_transport_synced(&self.preferences) {
+            self.capture_pending_user_seek(now_ns);
             samples.sort_by_key(|(ns, _)| *ns);
             let offset_ms = f64::from(self.preferences.live_sync_offset_ms);
             for (arrival_ns, live_ms) in samples {
@@ -663,22 +711,10 @@ impl Application {
             }
 
             let now_ns = dawsu_audio::monotonic_now_ns();
-            if self.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly {
-                self.live_sync.last_drift_ms = 0.0;
-                if let Some(pause_ms) = self.live_sync.clock_lock.check_stale_pause(now_ns) {
-                    self.set_playback_position((pause_ms + offset_ms).max(0.0));
-                    self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-                }
-                if self.is_playing() {
-                    let pos = self.position_ms();
-                    self.pause_for_live_sync(pos);
-                }
-                if self.live_sync.clock_lock.transport() == TransportState::Playing
-                    && let Some(leader_ms) = self.live_sync.clock_lock.leader_song_ms(now_ns)
-                {
-                    self.set_playback_position((leader_ms + offset_ms).max(0.0));
-                    self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-                }
+            if self.holding_seek_position() {
+                self.live_sync.last_drift_ms = 0.;
+            } else if self.preferences.live_sync_audio_routing == SyncAudioRouting::VisualOnly {
+                self.poll_visual_follow(now_ns, offset_ms);
             } else {
                 let audible_ms = self.audio.as_ref().and_then(|a| a.audible_song_ms(now_ns)).unwrap_or_else(|| self.position_ms());
                 let action = self.live_sync.clock_lock.evaluate_drift(now_ns, audible_ms, offset_ms, self.is_playing());
@@ -687,11 +723,7 @@ impl Application {
                 self.apply_live_sync_action(action, 0.0);
             }
 
-            if self.live_sync.outbound_job.is_none()
-                && let Some(playing) = self.live_sync.pending_play_toggle.take()
-            {
-                self.notify_outbound_play_toggle(playing);
-            }
+            self.poll_pending_play(now_ns);
             self.poll_live_sync_cycle(now_ns);
             self.flush_pending_outbound_uri(now_ns);
         } else if (self.live_sync.last_applied_rate_ratio - 1.0).abs() > 1e-4 {
@@ -706,10 +738,15 @@ impl Application {
         match action {
             SyncAction::None => {}
             SyncAction::StartPlayback { target_ms, rate } => {
-                self.start_for_live_sync((target_ms + offset_ms).max(0.0), rate);
+                // A batch of landing ticks may arrive before the queued pause is dispatched.
+                if self.live_sync.pending_play_toggle != Some(false) && self.live_sync.pending_outbound_uri.is_none() {
+                    self.start_for_live_sync((target_ms + offset_ms).max(0.0), rate);
+                }
             }
             SyncAction::PausePlayback { target_ms } => {
-                self.pause_for_live_sync((target_ms + offset_ms).max(0.0));
+                if self.live_sync.pending_play_toggle != Some(true) {
+                    self.pause_for_live_sync((target_ms + offset_ms).max(0.0));
+                }
             }
             SyncAction::SetRate(rate) => {
                 let clamped = rate.clamp(0.25, 1.5);
@@ -728,8 +765,10 @@ impl Application {
                 }
             }
             SyncAction::HardSeek { target_ms } => {
-                self.set_playback_position((target_ms + offset_ms).max(0.0));
-                self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+                if self.live_sync.pending_outbound_uri.is_none() {
+                    self.set_playback_position((target_ms + offset_ms).max(0.0));
+                    self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+                }
             }
         }
     }
@@ -750,5 +789,32 @@ impl Application {
                 a.hitsound_gain(self.playback_hitsound_gain());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visual_follow_holds_the_local_drag_through_stale_ticks_and_resumes_on_landing() {
+        let mut app = Application::headless();
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
+        app.set_live_sync_synced_for_tests(true, true);
+        let now = dawsu_audio::monotonic_now_ns();
+        app.seek_timeline(2_500.);
+        app.ingest_live_sync_sample(now + 8_000_000, 1_048., 0.);
+        app.poll_visual_follow(now + 16_000_000, 0.);
+        assert_eq!(app.position_ms(), 2_500., "a stale tick must not overwrite the drag");
+        let release = now + 20_000_000;
+        app.live_sync.clock_lock.await_outbound_seek(release, 2_500., 500_000_000, false);
+        app.ingest_live_sync_sample(release + 8_000_000, 1_068., 0.);
+        app.poll_visual_follow(release + 16_000_000, 0.);
+        assert_eq!(app.position_ms(), 2_500., "keep the target until the seek lands");
+        app.ingest_live_sync_sample(release + 24_000_000, 2_500., 0.);
+        app.poll_visual_follow(release + 32_000_000, 0.);
+        assert!((app.position_ms() - 2_508.).abs() < 1.);
+        assert!(!app.is_playing());
     }
 }

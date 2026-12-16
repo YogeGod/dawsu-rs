@@ -27,6 +27,20 @@ struct PlannedBodyEdit {
     whistle_set: Option<Option<SampleSet>>,
 }
 
+impl PlannedBodyEdit {
+    fn apply(&self, hits: &mut Hitsounds) {
+        if let Some(set) = self.set {
+            hits.set_body_set(self.body_idx, set);
+        }
+        if let Some(set) = self.whistle_set {
+            hits.set_body_whistle_set(self.body_idx, set);
+        }
+        if let Some(whistle) = self.whistle {
+            hits.set_body_whistle(self.body_idx, whistle);
+        }
+    }
+}
+
 #[derive(Debug)]
 struct PlannedMomentEdit {
     moment_id: MomentId,
@@ -96,7 +110,7 @@ fn plan_node_hits(
     normal_set: SampleSet,
     add_set: SampleSet,
     fallback_index: CustomIndex,
-) -> Option<PlannedMomentEdit> {
+) -> PlannedMomentEdit {
     let has_custom_file = moment.hits().any(|lane| matches!(lane, SampleIdentity::File(_)));
     let has_any_standard_normal = moment.hits().any(|lane| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. }));
 
@@ -173,7 +187,7 @@ fn plan_node_hits(
         }
     }
 
-    (!removals.is_empty() || !additions.is_empty()).then_some(PlannedMomentEdit { moment_id, removals, additions })
+    PlannedMomentEdit { moment_id, removals, additions }
 }
 
 /// Indexed moment/body lookup built once per `plan_live_deltas` batch so even `Ctrl+A` bulk edits
@@ -218,6 +232,7 @@ impl LiveEditIndex {
     fn nearest<T: Copy>(sorted: &[(f64, T)], target_ms: f64) -> Option<T> {
         let lo = sorted.partition_point(|&(t, _)| t < target_ms - LIVE_MATCH_TOLERANCE_MS);
         let mut best: Option<(f64, T)> = None;
+        let mut tied = false;
         for &(t, val) in &sorted[lo..] {
             if t > target_ms + LIVE_MATCH_TOLERANCE_MS {
                 break;
@@ -225,9 +240,12 @@ impl LiveEditIndex {
             let d = (t - target_ms).abs();
             if best.is_none_or(|(bd, _)| d < bd) {
                 best = Some((d, val));
+                tied = false;
+            } else if best.is_some_and(|(bd, _)| d == bd) {
+                tied = true;
             }
         }
-        best.map(|(_, v)| v)
+        if tied { None } else { best.map(|(_, v)| v) }
     }
 }
 
@@ -256,9 +274,7 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                     };
                     let normal_set = osu_sample_set(delta.sample_set).unwrap_or(tp_set);
                     let add_set = osu_sample_set(delta.addition_set).unwrap_or(normal_set);
-                    if let Some(edit) = plan_node_hits(moment, id, delta.sound_type, normal_set, add_set, fallback_index) {
-                        moment_edits.push(edit);
-                    }
+                    moment_edits.push(plan_node_hits(moment, id, delta.sound_type, normal_set, add_set, fallback_index));
                 }
             }
             LiveObjectKind::Spinner => {
@@ -271,9 +287,7 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                     };
                     let normal_set = osu_sample_set(delta.sample_set).unwrap_or(tp_set);
                     let add_set = osu_sample_set(delta.addition_set).unwrap_or(normal_set);
-                    if let Some(edit) = plan_node_hits(moment, id, delta.sound_type, normal_set, add_set, fallback_index) {
-                        moment_edits.push(edit);
-                    }
+                    moment_edits.push(plan_node_hits(moment, id, delta.sound_type, normal_set, add_set, fallback_index));
                 }
             }
             LiveObjectKind::Slider => {
@@ -314,9 +328,7 @@ fn plan_live_deltas(file: &OsuFile, hits: &Hitsounds, deltas: &[LiveObjectHitsou
                         // and edge addition `0` inherits the edge's resolved normal set.
                         let normal_set = osu_sample_set(edge.sample_set).unwrap_or(tp_set);
                         let add_set = osu_sample_set(edge.addition_set).unwrap_or(normal_set);
-                        if let Some(edit) = plan_node_hits(moment, id, edge.sound_type, normal_set, add_set, tp_index) {
-                            moment_edits.push(edit);
-                        }
+                        moment_edits.push(plan_node_hits(moment, id, edge.sound_type, normal_set, add_set, tp_index));
                     }
                 }
             }
@@ -393,9 +405,8 @@ impl Application {
         if self.live_sync.outbound_job.is_some() && self.live_sync.outbound_job_is_reload {
             return;
         }
-        if self.live_sync.reload_suppress_until_ns.is_some_and(|until| now_ns < until) {
-            self.live_sync.pending_live_hitsound_deltas.clear();
-        } else if !self.live_sync.pending_live_hitsound_deltas.is_empty() {
+        // A request can be cancelled in stable. Reconcile every incoming edit.
+        if !self.live_sync.pending_live_hitsound_deltas.is_empty() {
             let deltas = std::mem::take(&mut self.live_sync.pending_live_hitsound_deltas);
             self.apply_live_osu_hitsound_deltas(&deltas);
         }
@@ -420,12 +431,72 @@ impl Application {
         if deltas.is_empty() {
             return false;
         }
-        let (body_edits, moment_edits) = {
+        let (mut body_edits, mut moment_edits) = {
             let Some(doc) = self.document.as_ref() else {
                 return false;
             };
             plan_live_deltas(&doc.file, doc.composer.hitsounds(), deltas)
         };
+        let before = self.dispute_count();
+        let doc = self.document.as_mut().unwrap();
+        let hits = doc.composer.hitsounds();
+        let pending_local = self.live_sync.auto_push_due.is_some()
+            || (doc.composer.history.is_dirty() && self.live_sync.last_observed_edit_version != Some(doc.composer.history.version()));
+        // Materialize the alternative only for contested bodies. Use the same setters
+        // as a real edit so inherited whistle samples are resolved identically.
+        let mut alternative = None;
+        body_edits.retain(|edit| {
+            let i = edit.body_idx;
+            let body = &hits.bodies()[i];
+            if doc.delivery.observed_bodies.get(&i) == Some(&body.state()) || (!doc.delivery.protected_bodies.contains(&i) && !body.is_changed()) {
+                return true;
+            }
+            let shadow = alternative.get_or_insert_with(|| hits.clone());
+            edit.apply(shadow);
+            doc.delivery.body_conflicts.insert(i, shadow.bodies()[i].state());
+            false
+        });
+        let mut observed = false;
+        moment_edits.retain(|edit| {
+            let id = edit.moment_id;
+            let moment = hits.moment(id);
+            let local = dawsu_live_sync::MomentHitsSnapshot::from_moment(moment);
+            if edit.removals.is_empty() && edit.additions.is_empty() {
+                // A fresh object reading only proves the standard sound flags/banks.
+                if doc.delivery.protected.contains(&id) {
+                    doc.delivery.observed.insert(id, local);
+                    observed = true;
+                }
+                return false;
+            }
+            if doc.delivery.observed.get(&id) == Some(&local)
+                || !(doc.delivery.protected.contains(&id) || moment.is_changed() && doc.composer.history.is_dirty())
+            {
+                return true;
+            }
+            let mut incoming = local.clone();
+            for lane in &edit.removals {
+                incoming.hits.remove(lane);
+            }
+            incoming.hits.extend(edit.additions.iter().cloned());
+            if let Some(old) = self.live_sync.pending_conflicts.iter_mut().find(|c| c.moment_id == id) {
+                old.incoming_hits = incoming;
+            } else {
+                self.live_sync.pending_conflicts.push(dawsu_live_sync::SyncConflict {
+                    moment_id: id,
+                    time_ms: moment.time().ms(),
+                    place_kind: dawsu_hitsounding::reanchor::place_kind(moment.place()),
+                    summary: "Both editors changed this hit.".into(),
+                    local_hits: local,
+                    incoming_hits: incoming,
+                });
+            }
+            false
+        });
+        if observed || before != self.dispute_count() {
+            self.live_sync.bump_coarse_revision();
+            self.bump_view_revision();
+        }
         if body_edits.is_empty() && moment_edits.is_empty() {
             return false;
         }
@@ -440,17 +511,7 @@ impl Application {
             let _ = doc.composer.history.apply(LABEL, true, |hits| {
                 for edit in &body_edits {
                     if edit.body_idx < hits.bodies().len() {
-                        // Exact order: set_body_set -> set_body_whistle_set -> set_body_whistle
-                        // so `whistle_lane` reflects the new set before `ensure_lane` runs.
-                        if let Some(set) = edit.set {
-                            hits.set_body_set(edit.body_idx, set);
-                        }
-                        if let Some(whistle_set) = edit.whistle_set {
-                            hits.set_body_whistle_set(edit.body_idx, whistle_set);
-                        }
-                        if let Some(whistle) = edit.whistle {
-                            hits.set_body_whistle(edit.body_idx, whistle);
-                        }
+                        edit.apply(hits);
                         let body = &hits.bodies()[edit.body_idx];
                         touched.insert(body.slide().clone());
                         touched.insert(body.tick().clone());
@@ -476,6 +537,13 @@ impl Application {
                 if !doc.composer.lanes.contains(&lane.identity) {
                     doc.composer.lanes.push(lane.identity.clone());
                 }
+            }
+            for edit in &body_edits {
+                doc.delivery.observed_bodies.insert(edit.body_idx, doc.composer.hitsounds().bodies()[edit.body_idx].state());
+            }
+            for edit in &moment_edits {
+                let snapshot = dawsu_live_sync::MomentHitsSnapshot::from_moment(doc.composer.hitsounds().moment(edit.moment_id));
+                doc.delivery.observed.insert(edit.moment_id, snapshot);
             }
             (doc.composer.history.version(), touched)
         };
@@ -505,7 +573,12 @@ impl Application {
 
         // Never echo an edit that originated in `osu!stable` back through auto-push (`Ctrl+L`).
         self.live_sync.last_observed_edit_version = Some(new_version);
-        self.live_sync.auto_push_due = None;
+        self.live_sync.auto_push_due =
+            if pending_local && self.preferences.live_sync_auto_push_edits && self.preferences.live_sync_direction == SyncDirection::Bidirectional {
+                Some((new_version, self.live_sync.auto_push_due.map_or_else(std::time::Instant::now, |(_, since)| since)))
+            } else {
+                None
+            };
         self.sync_audio();
         self.refresh_recovery_edit();
         self.bump_view_revision();
@@ -591,6 +664,77 @@ SliderTickRate: 1
 
     fn hit(set: SampleSet, sound: Hitsound) -> SampleIdentity {
         SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
+    }
+
+    #[test]
+    fn pending_slider_disk_conflict_requires_choice() {
+        let scratch = Scratch::new("disk-slider-conflict");
+        let map = scratch.path("Slider.osu");
+        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        wait_idle(&mut app);
+        app.document
+            .as_mut()
+            .unwrap()
+            .composer
+            .history
+            .apply("Set Drum", true, |h| {
+                h.set_body_set(0, SampleSet::Drum);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        let external = LIVE_EDIT_MAP.replace("0|0,0:0|0:0,0:0:0:0:", "0|0,0:0|0:0,1:0:0:0:");
+        std::fs::write(&map, external).unwrap();
+        let before = app.document_generation();
+        app.spawn_live_sync_disk_parse();
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while before == app.document_generation() {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1);
+        assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
+        app.resolve_live_sync_conflicts(true);
+        assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Normal));
+    }
+
+    #[test]
+    fn pending_slider_choice_and_ambiguous_time_are_safe() {
+        assert_eq!(super::LiveEditIndex::nearest(&[(1000., 0), (1000., 1)], 1000.), None);
+        let scratch = Scratch::new("pending-body");
+        let map = scratch.path("Slider.osu");
+        std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map);
+        wait_idle(&mut app);
+        app.document
+            .as_mut()
+            .unwrap()
+            .composer
+            .history
+            .apply("Set Drum", true, |hits| {
+                hits.set_body_set(0, SampleSet::Drum);
+                Ok::<_, std::convert::Infallible>(())
+            })
+            .unwrap();
+        let delta = LiveObjectHitsoundDelta {
+            start_time_ms: 2000,
+            end_time_ms: 2357,
+            kind: LiveObjectKind::Slider,
+            sound_type: 0,
+            sample_set: 1,
+            addition_set: 0,
+            edge_sounds: vec![],
+        };
+        app.apply_live_osu_hitsound_deltas(&[delta]);
+        assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
+        assert_eq!(app.live_sync_view().pending_conflict_count, 1);
+        app.resolve_live_sync_conflicts(true);
+        assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Normal));
+        app.command("undo");
+        assert_eq!(app.document().unwrap().composer.hitsounds().bodies()[0].set(), Some(SampleSet::Drum));
     }
 
     #[test]
@@ -832,7 +976,7 @@ SliderTickRate: 1
     }
 
     #[test]
-    fn reload_waits_for_outcome_before_discarding_live_edits() {
+    fn requesting_reload_does_not_discard_real_incoming_edits() {
         for success in [false, true] {
             let scratch = Scratch::new("live-sync-reload-result");
             let map = scratch.path("Reload.osu");
@@ -862,7 +1006,7 @@ SliderTickRate: 1
             app.flush_live_sync_editor_diffs(dawsu_audio::monotonic_now_ns());
             assert_eq!(app.live_sync.reload_suppress_until_ns.is_some(), success);
             assert!(app.live_sync.pending_live_hitsound_deltas.is_empty());
-            assert_eq!(app.is_dirty(), !success);
+            assert!(app.is_dirty(), "sending Ctrl+L is not proof of reload");
             assert!(app.live_sync.auto_push_due.is_none());
         }
     }
@@ -892,7 +1036,7 @@ SliderTickRate: 1
         app.flush_live_sync_editor_diffs(1_000_000);
         assert_eq!(app.selected_song_objects(), &BTreeSet::from([0, 1]), "EditsOnly must not clobber local selection");
 
-        // Reload suppression drops Ctrl+L echo deltas cleanly.
+        // A request cannot erase an independent edit during transport settling.
         app.live_sync.reload_suppress_until_ns = Some(5_000_000);
         app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
             start_time_ms: 1000,
@@ -906,7 +1050,7 @@ SliderTickRate: 1
         app.flush_live_sync_editor_diffs(2_000_000);
         assert!(app.live_sync.pending_live_hitsound_deltas.is_empty());
         let circle = app.document().unwrap().composer.hitsounds().find_moment_by_time_and_kind(1000.0, PlaceKind::Circle, 1.5).unwrap();
-        assert!(!app.document().unwrap().composer.hitsounds().moment(circle).has_hit(&hit(SampleSet::Soft, Hitsound::Clap)));
+        assert!(app.document().unwrap().composer.hitsounds().moment(circle).has_hit(&hit(SampleSet::Soft, Hitsound::Clap)));
 
         // Transitioning MapMismatch -> Synced clears any queued cross-map deltas.
         app.live_sync.reload_suppress_until_ns = None;
@@ -978,7 +1122,7 @@ SliderTickRate: 1
         app.poll_live_sync_auto_push();
         assert!(app.live_sync.auto_push_due.is_some(), "dawsu!-originated edit must arm auto-push");
 
-        // 3. Simulate Ctrl+L reload window: stale reload delta trying to strip Finish is dropped cleanly!
+        // 3. A stale delta must not strip the pending local Finish during a reload.
         app.live_sync.reload_suppress_until_ns = Some(200_000_000);
         app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
             start_time_ms: 2000,
@@ -991,8 +1135,11 @@ SliderTickRate: 1
         });
         app.flush_live_sync_editor_diffs(50_000_000);
         let head = app.document().unwrap().composer.hitsounds().find_moment_by_time_and_kind(2000.0, PlaceKind::SliderNode(0), 1.5).unwrap();
-        assert!(app.document().unwrap().composer.hitsounds().moment(head).has_hit(&finish), "reload suppression must protect dawsu!'s Finish");
+        assert!(app.document().unwrap().composer.hitsounds().moment(head).has_hit(&finish), "pending edit tracking must protect dawsu!'s Finish");
 
+        assert!(app.edit_disputed(), "the incoming removal must be surfaced, not silently discarded");
+        app.resolve_live_sync_conflicts(false);
+        assert!(app.document().unwrap().composer.hitsounds().moment(head).has_hit(&finish));
         // 4. Switch to osu!: change Beat Snap Divisor live 1/4 -> 1/6 -> 1/8 (SnapMode::Objects preserved!).
         for div in [6, 8, 12] {
             app.apply_live_beat_divisor(div);

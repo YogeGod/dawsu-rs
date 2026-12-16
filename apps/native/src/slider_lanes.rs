@@ -218,9 +218,11 @@ pub fn show(
     } else {
         format!("{} sliders", bodies.len())
     };
-    painter.text(Pos2::new(header_left.right() - 10.0, header_left.center().y), Align2::RIGHT_CENTER, count, FontId::proportional(11.0), p.muted);
+    if header_left.width() >= 185.0 {
+        painter.text(Pos2::new(header_left.right() - 10.0, header_left.center().y), Align2::RIGHT_CENTER, &count, FontId::proportional(11.0), p.muted);
+    }
     let toggle_resp = toggle_resp.on_hover_text(format!(
-        "The sounds a slider plays along its body: the slide, the slide whistle ({whistle_count} sliders have it) and the ticks.\nClick to {} the rows.",
+        "{count}\nThe sounds a slider plays along its body: the slide, the slide whistle ({whistle_count} sliders have it) and the ticks.\nClick to {} the rows.",
         if open { "hide" } else { "show" }
     ));
     if toggle_resp.clicked() {

@@ -197,7 +197,11 @@ fn color_popover_fits_cramped_viewport_and_escape_preserves_selection() {
     assert!(!harness.state().color_popover.is_open());
     assert_eq!(selection_count(harness.state()), sel_before, "Escape on color popover must keep selection");
 
-    // Also verify toolbar Event Color popover fits inside 1024x640 viewport and toggles closed on re-click.
+    // The compact toolbar keeps Event Color in the overflow menu at this width.
+    harness.get_by_label(crate::ribbon::MORE_TOOLBAR).click();
+    harness.run_steps(3);
+    assert_label_in_viewport(&harness, "Event Color", "Event Color in the compact toolbar menu");
+    // Also verify the popover fits inside the viewport and toggles closed on re-click.
     harness.get_by_label("Event Color").click();
     harness.run_steps(2);
     assert!(harness.state().color_popover.is_open());

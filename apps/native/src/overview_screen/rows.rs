@@ -1,14 +1,12 @@
 //! The Overview screen's row pictures (P3-02 S2, moved from the old panel in P3-02b SCR-1a; regions
 //! in R-OVX-REGIONS): one row per difficulty, drawn as a region with the difficulty's lanes in
 //! miniature, like small MIDI notes: one faint guide line per lane that has hits and one
-//! volume-colored bar per hit per lane. The lanes keep the editor's Objects overview strip order
+//! volume-colored diamond per hit per lane. The lanes keep the editor's Objects overview strip order
 //! (`timeline::overview_dots`: first-sounding order, at most 10 rows). The rows come from
 //! `Application::mapset_overview` (built off-thread).
 //!
-//! The marks are painted live every frame as ONE mesh per row, snapped to physical pixels (crisp,
-//! no stretched texture). Only cheap per-row data is cached: the lane-sorted hit lists, rebuilt
-//! when the row's revision changes. A frame culls each lane to the visible time with
-//! `partition_point` and merges marks that land on the same pixel column of a lane.
+//! Each row uses one pixel-snapped mesh. Reuse it while only the playhead moves. Changes to
+//! the viewport, scale or row rebuild the visible geometry from the lane-sorted hit lists.
 
 use super::view::{self, Mapping};
 use crate::theme::Palette;
@@ -40,8 +38,7 @@ const MASTER_SHADE: f32 = 0.5;
 pub(crate) const MASTER_RIM_W: f32 = 2.0;
 /// The least contrast every volume mark color keeps on a region fill (WCAG 1.4.11).
 pub(crate) const MARK_CONTRAST: f64 = 3.0;
-/// A mark's height in points at 1x; it grows to 5 at 3x and above, never past the lane height - 1.
-const MARK_H: f32 = 3.0;
+
 /// Repaint while the summary job runs (M4).
 const JOB_REPAINT: Duration = Duration::from_millis(100);
 /// Repaint after an edit, just past the application's 300 ms open-row debounce (M4).
@@ -81,16 +78,8 @@ pub(crate) fn row_marks(hits: &[OverviewHit]) -> RowMarks {
     RowMarks { rows, lanes: by_lane }
 }
 
-/// The marks' bar width in points: a 1 pt tick at 1x, a short bar up to 6 pt at 8x.
-pub(crate) fn mark_width(zoom: f32) -> f32 {
-    (zoom * 0.75).clamp(1.0, 6.0)
-}
-
-/// One row's mesh (R-OVX-REGIONS fix round): a 1-pixel guide line per shown lane across the
-/// region, then one bar per hit per lane, quiet first so the loudest wins where bars overlap. The
-/// bars start at the hit's time (their left edge), every edge on a physical pixel. Hits outside
-/// the visible time are skipped; marks on the same pixel column of a lane merge into one (the
-/// loudest). `inside` is the region's lane area; returns the mesh and how many bars it holds.
+/// Guides and volume diamonds centred on the hit time, quiet first. The loudest
+/// hit wins where several fall on one lane in the same physical pixel column.
 pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, pixels_per_point: f32, zoom: f32, guide: Color32) -> (Mesh, usize) {
     let mut mesh = Mesh::default();
     let n = marks.lanes.len();
@@ -112,16 +101,15 @@ pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, pixels_per_p
         }
     }
     let zoom = if zoom.is_finite() { zoom } else { 1.0 };
-    let w = px(mark_width(zoom)).round().max(1.0);
-    let max_h = (px(lane_h - 1.0)).floor().max(1.0);
-    let h = px(MARK_H + (zoom - 1.0).clamp(0.0, 2.0)).round().clamp(1.0, max_h);
-    // A bar that starts just left of the view still shows its right part.
+    let radius = (2.0 + (zoom - 1.0) * 0.4).clamp(2., 4.);
+    let rx = px(radius).round().max(1.);
+    let ry = rx.min((px(lane_h) * 0.5).floor().max(1.));
     let (start, end) = m.window();
-    let reach = f64::from(pt(w)) * m.ms_per_px();
+    let reach = f64::from(pt(rx)) * m.ms_per_px();
     let mut bars: Vec<(u8, usize, f32)> = Vec::new();
     for (lane, hits) in marks.lanes.iter().enumerate() {
         let mut last: Option<(f32, u8)> = None;
-        for &(ms, volume) in view::visible(hits, start - reach, end) {
+        for &(ms, volume) in view::visible(hits, start - reach, end + reach) {
             let col = px(m.x_of(ms)).round();
             match &mut last {
                 Some((c, loud)) if *c == col => *loud = (*loud).max(volume),
@@ -138,18 +126,49 @@ pub(crate) fn row_mesh(marks: &RowMarks, inside: Rect, m: &Mapping, pixels_per_p
         }
     }
     bars.sort_by_key(|b| b.0);
+    mesh.reserve_vertices(4 * bars.len());
+    mesh.reserve_triangles(2 * bars.len());
     for &(volume, lane, col) in &bars {
-        let top = (px(centre(lane)) - h / 2.0).round();
-        let rect = Rect::from_min_max(pos2(pt(col), pt(top)), pos2(pt(col + w), pt(top + h)));
-        mesh.add_colored_rect(rect, crate::timeline::overview_colour(i32::from(volume)));
+        let y = px(centre(lane)).round();
+        let base = mesh.vertices.len() as u32;
+        let color = crate::timeline::overview_colour(i32::from(volume));
+        for (x, y) in [(col, y - ry), (col + rx, y), (col, y + ry), (col - rx, y)] {
+            mesh.colored_vertex(pos2(pt(x), pt(y)), color);
+        }
+        mesh.add_triangle(base, base + 1, base + 2);
+        mesh.add_triangle(base, base + 2, base + 3);
     }
     (mesh, bars.len())
 }
+
+/// Geometry changes with the row, the visible window, physical scale, and palette.
+/// The playhead, selection and overlays are painted separately.
+#[derive(PartialEq)]
+struct MeshKey {
+    revision: u64,
+    hits: usize,
+    inside: Rect,
+    mapping: Mapping,
+    ppp: f32,
+    zoom: f32,
+    guide: Color32,
+}
+
+struct CachedMesh {
+    key: MeshKey,
+    mesh: Arc<Mesh>,
+    drawn: usize,
+}
+
+// Keep at most one mesh per difficulty, bounded across the whole mapset.
+const MESH_BUDGET: usize = 16 * 1024 * 1024;
 
 /// The row pictures' state, kept in egui's memory.
 #[derive(Default)]
 pub(crate) struct State {
     folder: PathBuf,
+    meshes: HashMap<PathBuf, CachedMesh>,
+    mesh_bytes: usize,
     /// Per row: key `(revision, hit count)` and its lane-sorted marks.
     marks: HashMap<PathBuf, ((u64, usize), RowMarks)>,
     /// How many times a row's marks were built, for the smoke tests.
@@ -166,6 +185,25 @@ pub(crate) struct State {
 }
 
 impl State {
+    pub(crate) fn mesh(&mut self, row: &DiffSummary, inside: Rect, m: &Mapping, ppp: f32, zoom: f32, guide: Color32) -> (Arc<Mesh>, usize) {
+        let key = MeshKey { revision: row.revision, hits: row.hits.len(), inside, mapping: *m, ppp, zoom, guide };
+        if let Some(cached) = self.meshes.get(&row.path)
+            && cached.key == key
+        {
+            return (cached.mesh.clone(), cached.drawn);
+        }
+        if let Some(old) = self.meshes.remove(&row.path) {
+            self.mesh_bytes -= old.mesh.bytes_used();
+        }
+        let (mesh, drawn) = row_mesh(self.marks(row), inside, m, ppp, zoom, guide);
+        let mesh = Arc::new(mesh);
+        if self.mesh_bytes + mesh.bytes_used() <= MESH_BUDGET {
+            self.mesh_bytes += mesh.bytes_used();
+            self.meshes.insert(row.path.clone(), CachedMesh { key, mesh: mesh.clone(), drawn });
+        }
+        (mesh, drawn)
+    }
+
     /// Drops every row's marks when another mapset shows, and the marks of rows that left this one.
     pub(crate) fn prune(&mut self, ov: &MapsetOverview) {
         if self.folder != ov.folder {
@@ -174,6 +212,8 @@ impl State {
             self.markers.clear();
         }
         self.marks.retain(|path, _| ov.rows.iter().any(|r| &r.path == path));
+        self.meshes.retain(|path, _| self.marks.contains_key(path));
+        self.mesh_bytes = self.meshes.values().map(|cached| cached.mesh.bytes_used()).sum();
         self.markers.retain(|path| ov.rows.iter().any(|r| r.path == path));
     }
 
@@ -384,6 +424,9 @@ mod tests {
         let m = mapping(1.0, duration);
         let (mesh, drawn) = row_mesh(&marks, INSIDE, &m, 1.0, 1.0, GUIDE);
         assert_eq!(drawn, 5);
+        let diamond = &mesh.vertices[12..16];
+        assert_eq!(diamond[0].pos.x, diamond[2].pos.x, "diamond tips align at hit time");
+        assert_eq!(diamond[1].pos.y, diamond[3].pos.y);
         // Three guide lines, one per lane, 1 px tall, across the whole region.
         let guides: Vec<Rect> = rects(&mesh).into_iter().filter(|(_, c)| *c == GUIDE).map(|(r, _)| r).collect();
         assert_eq!(guides.len(), 3);
@@ -391,7 +434,7 @@ mod tests {
         // Lanes spread evenly over the inside: each lane band is a third of it.
         let band = INSIDE.height() / 3.0;
         let lane_of = |r: &Rect| ((r.center().y - INSIDE.top()) / band).floor() as usize;
-        let mut at: Vec<(f32, usize, Color32)> = bars(&mesh).iter().map(|(r, c)| (r.left(), lane_of(r), *c)).collect();
+        let mut at: Vec<(f32, usize, Color32)> = bars(&mesh).iter().map(|(r, c)| (r.center().x, lane_of(r), *c)).collect();
         at.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let x = |ms: f64| m.x_of(ms).round();
         let colour = |v: i32| crate::timeline::overview_colour(v);
@@ -399,8 +442,8 @@ mod tests {
             at,
             vec![(x(1000.0), 0, colour(30)), (x(3000.0), 1, colour(60)), (x(5000.0), 2, colour(90)), (x(7000.0), 0, colour(60)), (x(7000.0), 2, colour(60))]
         );
-        // A 1x mark is a 1 px tick, 3 px tall.
-        assert!(bars(&mesh).iter().all(|(r, _)| r.width() == 1.0 && r.height() == 3.0));
+        // At 1x the tips span four points.
+        assert!(bars(&mesh).iter().all(|(r, _)| r.width() == 4.0 && r.height() == 4.0));
         // No lanes, no duration: nothing.
         assert_eq!(row_mesh(&row_marks(&[]), INSIDE, &m, 1.0, 1.0, GUIDE).1, 0);
         assert!(row_mesh(&marks, INSIDE, &mapping(1.0, 0.0), 1.0, 1.0, GUIDE).0.is_empty());
@@ -456,7 +499,7 @@ mod tests {
         let (mesh, drawn) = row_mesh(&row_marks(&[hit(5000.0, 90, 1), hit(5001.3, 20, 1)]), INSIDE, &m, 1.0, 8.0, GUIDE);
         assert_eq!(drawn, 2);
         assert_eq!(bars(&mesh).last().unwrap().1, loud);
-        assert!(bars(&mesh).iter().all(|(r, _)| r.width() == 6.0 && r.height() == 5.0), "{:?}", bars(&mesh));
+        assert!(bars(&mesh).iter().all(|(r, _)| r.width() == 8.0 && r.height() == 8.0), "{:?}", bars(&mesh));
     }
 
     /// Every edge lands on a physical pixel at a fractional scale, so nothing blurs.
@@ -616,6 +659,63 @@ mod tests {
             source: RowSource::Disk,
             stale: false,
         }
+    }
+
+    #[test]
+    fn unchanged_overview_rows_reuse_meshes_across_playhead_frames() {
+        let mut state = State::default();
+        let m = mapping(1., 240_000.);
+        let rows: Vec<_> = (0..6)
+            .map(|r| {
+                let mut row = summary(1);
+                row.path = format!("Row{r}.osu").into();
+                row.hits = (0..2000).map(|i| hit(f64::from(i * 117 + r), (i % 100) as u8, 1 << ((i * 7 + r) % 12))).collect();
+                row
+            })
+            .collect();
+        let meshes = |state: &mut State| rows.iter().map(|row| state.mesh(row, INSIDE, &m, 1., 1., GUIDE)).collect::<Vec<_>>();
+        let first = meshes(&mut state);
+        let start = std::time::Instant::now();
+        let mut rebuilt = 0;
+        for _ in 0..60 {
+            for ((mesh, drawn), (original, count)) in meshes(&mut state).iter().zip(&first) {
+                assert_eq!(drawn, count);
+                rebuilt += usize::from(!Arc::ptr_eq(mesh, original));
+            }
+        }
+        eprintln!("60 unchanged frames, 6 x 2000 hits: {rebuilt} row rebuilds in {:?}", start.elapsed());
+        assert_eq!(rebuilt, 0);
+    }
+
+    #[test]
+    fn overview_mesh_tracks_view_edits_and_physical_pixels() {
+        let mut state = State::default();
+        let mut row = summary(1);
+        let m = mapping(1., 10_000.);
+        let tall = INSIDE.expand2(egui::vec2(0., 12.));
+        let other = Color32::WHITE;
+        let mut check = |row: &DiffSummary, rect: Rect, view: &Mapping, ppp, zoom, guide| {
+            let (cached, count) = state.mesh(row, rect, view, ppp, zoom, guide);
+            let (fresh, drawn) = row_mesh(&row_marks(&row.hits), rect, view, ppp, zoom, guide);
+            assert_eq!(count, drawn);
+            assert_eq!(*cached, fresh);
+        };
+        check(&row, INSIDE, &m, 1., 1., GUIDE);
+        check(&row, tall, &m, 1., 1., GUIDE);
+        check(&row, tall, &m, 1.5, 1., GUIDE);
+        check(&row, tall, &m, 1.5, 1., other);
+        check(&row, tall, &mapping(2., 10_000.), 1.5, 2., other);
+        check(&row, INSIDE, &m, 1., 1., GUIDE);
+        row.hits[0].1 = 90;
+        row.revision += 1;
+        check(&row, INSIDE, &m, 1., 1., GUIDE);
+        row.hits.push(hit(1500., 45, 1));
+        check(&row, INSIDE, &m, 1., 1., GUIDE);
+        assert_eq!(state.meshes.len(), 1);
+        assert_eq!(state.mesh_bytes, state.meshes[&row.path].mesh.bytes_used());
+        state.prune(&MapsetOverview::default());
+        assert_eq!(state.mesh_bytes, 0);
+        assert!(state.meshes.is_empty());
     }
 
     /// The per-row cache is built again only when the row's revision changes, never per frame.

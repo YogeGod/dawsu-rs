@@ -15,6 +15,12 @@ use std::time::{Duration, Instant};
 /// Coalesce delay for wheel/keyboard seeks and selection changes so rapid bursts send one crisp URI.
 pub(crate) const OUTBOUND_COALESCE_DELAY: Duration = Duration::from_millis(65);
 
+/// Fallback suppression ceiling while awaiting `osu!stable` seek landing (lifts immediately on ack).
+const OUTBOUND_SEEK_AWAIT_NS: i64 = 500_000_000;
+
+mod seek;
+pub(crate) use seek::SeekLanding;
+
 /// Minimum cycle locator separation (ms) before lockstep Cycle wraps/skips `osu!stable`.
 const MIN_CYCLE_SPAN_MS: f64 = 40.0;
 
@@ -97,8 +103,22 @@ impl Application {
         }
     }
 
+    pub(crate) fn confirmed_stable_pause(&self, now_ns: i64) -> bool {
+        self.live_sync.clock_lock.confirmed_pause(now_ns)
+    }
+
     pub(crate) fn ingest_live_sync_sample(&mut self, arrival_ns: i64, live_ms: f64, offset_ms: f64) {
+        if live_ms.is_finite() {
+            self.live_sync.last_transport_sample_ns = Some(arrival_ns);
+            // A paused leader may never send a second, advancing tick. Align on attach
+            // without echoing the seek or overriding an in-flight local command.
+            let clock = &self.live_sync.clock_lock;
+            if !self.is_playing() && clock.leader_song_ms(arrival_ns).is_none() && !clock.is_suppressed(arrival_ns) && self.live_sync.seek_landing.is_none() {
+                self.apply_live_sync_action(dawsu_live_sync::SyncAction::HardSeek { target_ms: live_ms }, offset_ms);
+            }
+        }
         let step = self.live_sync.clock_lock.ingest_sample(arrival_ns, live_ms);
+        self.observe_seek(arrival_ns, live_ms, offset_ms);
         // Rearm only after seeing the leader leave the trigger range. Check every tick so a
         // short loop can land and reach its next boundary in the same UI frame.
         if self.live_sync.cycle_triggered
@@ -111,6 +131,17 @@ impl Application {
         for action in step.actions {
             self.apply_live_sync_action(action, offset_ms);
         }
+        #[cfg(feature = "sync-diagnostics")]
+        {
+            let paused = self.confirmed_stable_pause(arrival_ns);
+            let clock = &self.live_sync.clock_lock;
+            self.live_sync.trace.transport_observed(
+                arrival_ns,
+                live_ms,
+                paused,
+                clock.transport() == TransportState::Playing && !clock.is_suppressed(arrival_ns),
+            );
+        }
     }
 
     /// Drives lockstep Cycle (Loop `L < R` and Skip `L > R`) in `Bidirectional` Live Sync by
@@ -122,12 +153,18 @@ impl Application {
         let Some(target_ms) = self.prepare_cycle_seek(now_ns) else {
             return;
         };
+        let expected_title = self.document.as_ref().map(expected_window_title_for_doc).unwrap_or_default();
         let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
         self.live_sync.outbound_job_is_reload = false;
+        let may_resume = self.playing_seek();
+        #[cfg(feature = "sync-diagnostics")]
+        let trace = self.live_sync.trace.worker();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::osu_link::send_osu_edit_seek(target_ms, &[], osu_exe.as_deref()));
+            #[cfg(feature = "sync-diagnostics")]
+            let _span = trace.enter();
+            let _ = tx.send(crate::osu_link::send_osu_edit_seek(target_ms, &[], osu_exe.as_deref(), may_resume, &expected_title));
         });
     }
 
@@ -136,21 +173,30 @@ impl Application {
             && self.live_sync.is_transport_synced(&self.preferences)
             && self.preferences.live_sync_direction == SyncDirection::Bidirectional
             && !self.is_stroke_open()
+            && self.live_sync.pending_outbound_uri.is_none()
             && self.live_sync.clock_lock.transport() == TransportState::Playing;
 
-        if !can_cycle || self.live_sync.cycle_triggered || self.live_sync.outbound_job.is_some() || self.live_sync.clock_lock.is_suppressed(now_ns) {
+        if !can_cycle
+            || self.discard_if_silent(now_ns)
+            || self.live_sync.cycle_triggered
+            || self.live_sync.seek_landing.as_ref().is_some_and(|s| s.awaiting_reply(now_ns))
+            || self.live_sync.outbound_job.is_some()
+            || self.live_sync.clock_lock.is_suppressed(now_ns)
+        {
             return None;
         }
 
         let target_ms = self.live_sync.clock_lock.leader_song_ms(now_ns).and_then(|ms| live_sync_cycle_target(ms, self.locator_left, self.locator_right))?;
 
+        #[cfg(feature = "sync-diagnostics")]
+        self.live_sync.trace.command(format!("cycle target={target_ms}"));
         self.live_sync.cycle_triggered = true;
-        self.live_sync.pending_outbound_uri = None;
         // Park dawsu! cleanly at `target_ms` and release suppression the instant `osu!stable`
         // lands at `target_ms`, eliminating post-wrap phase overshoot and backward stutter.
         let offset_ms = f64::from(self.preferences.live_sync_offset_ms);
         self.pause_for_live_sync((target_ms + offset_ms).max(0.0));
-        self.live_sync.clock_lock.await_outbound_seek(now_ns, target_ms, 500_000_000, true);
+        self.live_sync.seek_landing = Some(SeekLanding::new(now_ns, target_ms, self.controls_leader_playback(), false));
+        self.live_sync.clock_lock.await_outbound_seek(now_ns, target_ms, OUTBOUND_SEEK_AWAIT_NS, true);
         Some(target_ms)
     }
 
@@ -270,40 +316,84 @@ impl Application {
             || self.live_sync.status != LiveSyncStatus::Synced
             || self.preferences.live_sync_direction != SyncDirection::Bidirectional
             || self.document.is_none()
-            || self.is_isolated_live_sync_root()
         {
             self.live_sync.pending_outbound_uri = None;
             return;
         }
-        if !immediate || self.live_sync.outbound_job.is_some() {
-            self.live_sync.pending_outbound_uri =
-                Some(PendingOutboundUri { ms, combos, queued_at: Instant::now(), delay: if immediate { Duration::ZERO } else { OUTBOUND_COALESCE_DELAY } });
+        let now_ns = dawsu_audio::monotonic_now_ns();
+        if self.discard_if_silent(now_ns) {
+            return;
+        }
+        let waiting = self.live_sync.seek_landing.as_ref().is_some_and(|s| s.awaiting_reply(now_ns));
+        let burst_remaining = if immediate && self.live_sync.clock_lock.is_suppressed(now_ns) {
+            self.live_sync.last_outbound_uri_at.and_then(|last| OUTBOUND_COALESCE_DELAY.checked_sub(last.elapsed())).filter(|d| !d.is_zero())
+        } else {
+            None
+        };
+        if !immediate || waiting || self.reload_settling(now_ns) || self.live_sync.outbound_job.is_some() || burst_remaining.is_some() {
+            #[cfg(feature = "sync-diagnostics")]
+            self.live_sync.trace.record(format!("queued target={ms} waiting_for_reply={waiting}"));
+            let delay = if !immediate { OUTBOUND_COALESCE_DELAY } else { burst_remaining.unwrap_or(Duration::ZERO) };
+            self.live_sync.pending_outbound_uri = Some(PendingOutboundUri { ms, combos, queued_at: Instant::now(), delay });
+            self.live_sync.clock_lock.suppress_inbound(now_ns, delay.as_nanos() as i64 + OUTBOUND_ECHO_SUPPRESS_NS);
             return;
         }
         self.live_sync.pending_outbound_uri = None;
-        let now_ns = dawsu_audio::monotonic_now_ns();
-        self.live_sync.clock_lock.await_outbound_seek(now_ns, ms, OUTBOUND_ECHO_SUPPRESS_NS, false);
+        #[cfg(feature = "sync-diagnostics")]
+        self.live_sync.trace.command(format!("seek target={ms} selection_count={}", combos.len()));
+        self.live_sync.last_outbound_uri_at = Some(Instant::now());
+        let clock = &self.live_sync.clock_lock;
+        let confirmed =
+            self.live_sync.seek_landing.as_ref().is_none_or(SeekLanding::confirmed) && clock.leader_song_ms(now_ns).is_some_and(|t| (ms - t).abs() <= 2.);
+        let inherit_play = self.live_sync.seek_landing.as_ref().is_some_and(|s| !s.expired(now_ns)) && self.playing_seek();
+        let playing = self.controls_leader_playback() && self.live_sync.pending_play_toggle != Some(false) && (inherit_play || clock.leader_playing(now_ns));
+        self.live_sync.seek_landing = Some(SeekLanding::new(now_ns, ms, playing, confirmed));
+        self.live_sync.clock_lock.await_outbound_seek(now_ns, ms, OUTBOUND_SEEK_AWAIT_NS, false);
+        if self.is_isolated_live_sync_root() {
+            #[cfg(test)]
+            {
+                self.live_sync.dispatched_outbound_uris_for_tests.push((ms, combos));
+            }
+            return;
+        }
+        let expected_title = self.document.as_ref().map(expected_window_title_for_doc).unwrap_or_default();
         let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
         self.live_sync.outbound_job_is_reload = false;
+        let may_resume = self.playing_seek();
+        #[cfg(feature = "sync-diagnostics")]
+        let trace = self.live_sync.trace.worker();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::osu_link::send_osu_edit_seek(ms, &combos, osu_exe.as_deref()));
+            #[cfg(feature = "sync-diagnostics")]
+            let _span = trace.enter();
+            let _ = tx.send(crate::osu_link::send_osu_edit_seek(ms, &combos, osu_exe.as_deref(), may_resume, &expected_title));
         });
+    }
+
+    /// Captures a local user seek (`playhead_seek_revision`) before inbound ticks or drift run so
+    /// `evaluate_drift` never bounces the playhead back or erases the queued outbound seek.
+    pub(crate) fn capture_pending_user_seek(&mut self, now_ns: i64) {
+        if self.playhead_seek_revision == self.live_sync.last_observed_seek_rev || self.discard_if_silent(now_ns) {
+            return;
+        }
+        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+        if self.preferences.live_sync_direction == SyncDirection::Bidirectional && !self.is_stroke_open() {
+            self.live_sync.pending_outbound_uri =
+                Some(PendingOutboundUri { ms: self.playback_start, combos: Vec::new(), queued_at: Instant::now(), delay: OUTBOUND_COALESCE_DELAY });
+            self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_COALESCE_DELAY.as_nanos() as i64 + OUTBOUND_ECHO_SUPPRESS_NS);
+        }
     }
 
     /// Watches `playhead_seek_revision` for user wheel/keyboard seeks and flushes any matured
     /// `pending_outbound_uri` once no outbound worker is in flight.
     pub(crate) fn flush_pending_outbound_uri(&mut self, now_ns: i64) {
-        if self.playhead_seek_revision != self.live_sync.last_observed_seek_rev {
-            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            if self.preferences.live_sync_direction == SyncDirection::Bidirectional
-                && !self.is_stroke_open()
-                && !self.live_sync.clock_lock.is_suppressed(now_ns)
-            {
-                self.live_sync.pending_outbound_uri =
-                    Some(PendingOutboundUri { ms: self.position_ms(), combos: Vec::new(), queued_at: Instant::now(), delay: OUTBOUND_COALESCE_DELAY });
-            }
+        self.capture_pending_user_seek(now_ns);
+        if self.live_sync.seek_landing.as_ref().is_some_and(|s| s.awaiting_reply(now_ns)) {
+            return;
+        }
+        if self.reload_settling(now_ns) {
+            return;
         }
         let ready = self.live_sync.pending_outbound_uri.as_ref().is_some_and(|p| p.queued_at.elapsed() >= p.delay) && self.live_sync.outbound_job.is_none();
         if ready && let Some(pending) = self.live_sync.pending_outbound_uri.take() {
@@ -311,25 +401,59 @@ impl Application {
         }
     }
 
+    pub(crate) fn controls_leader_playback(&self) -> bool {
+        self.live_sync.is_transport_synced(&self.preferences)
+            && self.preferences.live_sync_direction == SyncDirection::Bidirectional
+            && self.preferences.live_sync_control_osu_play
+    }
+
+    /// The play button controls the leader even when the local audio engine is intentionally paused.
+    pub fn transport_playing(&self) -> bool {
+        if self.controls_leader_playback() {
+            return self
+                .live_sync
+                .pending_play_toggle
+                .unwrap_or_else(|| self.playing_seek() || self.live_sync.clock_lock.leader_playing(dawsu_audio::monotonic_now_ns()));
+        }
+        self.is_playing()
+    }
+
+    /// A parked or visual-only follower should stay at the leader position on Stop.
+    pub(crate) fn stop_transport(&mut self) {
+        #[cfg(feature = "sync-diagnostics")]
+        self.live_sync.trace.command("stop_requested".into());
+        if self.is_playing() {
+            // Capture a same-frame wheel step before Stop can return the local cursor to its start.
+            if self.live_sync.is_transport_synced(&self.preferences) {
+                self.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
+            }
+            self.stop();
+            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+        }
+        self.pending_play_on_song = false;
+        self.notify_outbound_play_toggle(false);
+        self.commit_tap_take();
+    }
+
     /// Forwards a `dawsu!` Play/Pause toggle (`Space`) to `osu!stable` when the leader's reported
     /// transport state differs from `now_playing`.
     pub fn notify_outbound_play_toggle(&mut self, now_playing: bool) {
-        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-        self.live_sync.pending_outbound_uri = None;
         self.live_sync.pending_play_toggle = None;
-        if !self.preferences.live_sync_enabled
-            || self.live_sync.status != LiveSyncStatus::Synced
-            || self.preferences.live_sync_direction != SyncDirection::Bidirectional
-            || !self.preferences.live_sync_control_osu_play
-        {
+        if self.live_sync.is_transport_synced(&self.preferences) {
+            self.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
+        }
+        if !self.controls_leader_playback() || self.discard_if_silent(dawsu_audio::monotonic_now_ns()) {
             return;
         }
-        if self.live_sync.outbound_job.is_some() {
+        if !now_playing && self.cancel_stationary_resume() {
+            return;
+        }
+        if self.playing_seek() || self.live_sync.outbound_job.is_some() || self.reload_settling(dawsu_audio::monotonic_now_ns()) {
             self.live_sync.pending_play_toggle = Some(now_playing);
             return;
         }
-        let leader_playing = self.live_sync.clock_lock.transport() == TransportState::Playing;
-        if leader_playing == now_playing || self.is_isolated_live_sync_root() {
+        let now_ns = dawsu_audio::monotonic_now_ns();
+        if self.live_sync.clock_lock.leader_playing(now_ns) == now_playing {
             return;
         }
         let Some(doc) = self.document.as_ref() else {
@@ -339,22 +463,76 @@ impl Application {
         if expected_title.is_empty() {
             return;
         }
-        let now_ns = dawsu_audio::monotonic_now_ns();
-        self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_PLAY_SUPPRESS_NS);
-        let seek_ms = if now_playing {
-            let dawsu_pos = self.position_ms();
-            let leader_pos = self.live_sync.clock_lock.leader_song_ms(now_ns).or_else(|| self.live_sync.latest_snapshot.as_ref().and_then(|s| s.live_time_ms));
-            leader_pos.is_none_or(|t| (dawsu_pos - t).abs() > 40.0).then_some(dawsu_pos)
-        } else {
-            None
-        };
-        let osu_exe = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.resolved_osu_exe.clone());
+        if now_playing {
+            if self.wait_for_play_position(now_ns) {
+                return;
+            }
+        } else if let Some(pending) = &mut self.live_sync.pending_outbound_uri {
+            pending.delay = Duration::ZERO;
+        }
+        #[cfg(feature = "sync-diagnostics")]
+        self.live_sync.trace.command(format!("toggle play={now_playing}"));
+        self.live_sync.clock_lock.expect_playback(now_ns, OUTBOUND_PLAY_SUPPRESS_NS, now_playing);
+        if self.is_isolated_live_sync_root() {
+            #[cfg(test)]
+            self.live_sync.sent_play_toggles_for_tests.push(now_playing);
+            return;
+        }
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
         self.live_sync.outbound_job_is_reload = false;
+        #[cfg(feature = "sync-diagnostics")]
+        let trace = self.live_sync.trace.worker();
         std::thread::spawn(move || {
-            let _ = tx.send(crate::osu_link::send_osu_play_pause_at(&expected_title, seek_ms, osu_exe.as_deref()));
+            #[cfg(feature = "sync-diagnostics")]
+            let _span = trace.enter();
+            let _ = tx.send(crate::osu_link::send_osu_play_pause_at(&expected_title));
         });
+    }
+
+    pub(crate) fn waiting_for_leader_position(&self) -> bool {
+        let leader =
+            self.live_sync.clock_lock.leader_song_ms(dawsu_audio::monotonic_now_ns()).or_else(|| self.live_sync.latest_snapshot.as_ref()?.live_time_ms);
+        self.live_sync.pending_outbound_uri.is_some() || self.live_sync.seek_landing.is_some() || leader.is_some_and(|ms| (ms - self.position_ms()).abs() > 40.)
+    }
+
+    fn seek_play_timeout(&mut self) {
+        self.live_sync.seek_landing = None;
+        self.live_sync.pending_play_toggle = None;
+        #[cfg(feature = "sync-diagnostics")]
+        self.live_sync.trace.record("seek_timeout".into());
+        self.status = "osu!stable did not confirm the seek. Playback stayed paused.".into();
+        self.live_sync.last_error = Some(self.status.clone());
+        self.live_sync.bump_coarse_revision();
+        self.bump_view_revision();
+    }
+
+    // Launching osu!.exe only confirms process creation. Wait for the editor clock
+    // before sending Space, and let a newer seek or a second press replace the request.
+    fn wait_for_play_position(&mut self, now_ns: i64) -> bool {
+        if let Some(next) = self.live_sync.pending_outbound_uri.take() {
+            self.dispatch_outbound_uri(next.ms, next.combos, true);
+            self.live_sync.pending_play_toggle = Some(true);
+            return true;
+        }
+        if let Some(sent) = &self.live_sync.seek_landing {
+            if sent.confirmed() {
+                self.live_sync.seek_landing = None;
+                return false;
+            }
+            if !sent.expired(now_ns) {
+                self.live_sync.pending_play_toggle = Some(true);
+            } else {
+                self.seek_play_timeout();
+            }
+            return true;
+        }
+        if self.waiting_for_leader_position() {
+            self.notify_outbound_seek(self.position_ms());
+            self.live_sync.pending_play_toggle = Some(true);
+            return true;
+        }
+        false
     }
 
     /// Applies an inbound `osu!stable` beat divisor (from `.osu` merge or live telemetry) while
@@ -407,6 +585,7 @@ impl Application {
     #[doc(hidden)]
     pub fn set_live_sync_synced_for_tests(&mut self, enabled: bool, playing: bool) {
         self.preferences.live_sync_enabled = enabled;
+        self.live_sync.simulated_source = enabled;
         if enabled {
             self.live_sync.set_test_synced_inner(playing);
         } else {
@@ -422,12 +601,17 @@ impl Application {
         if self.preferences.live_sync_direction == dir {
             return;
         }
+        self.set_live_reload_on_return(false);
         self.preferences.live_sync_direction = dir;
+        self.live_sync.last_transport_sample_ns = None;
         self.live_sync.pending_play_toggle = None;
+        self.live_sync.pending_outbound_uri = None;
+        self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+        self.live_sync.last_outbound_uri_at = None;
+        self.live_sync.seek_landing = None;
         if dir == SyncDirection::EditsOnly {
             self.live_sync.clock_lock.reset();
             self.live_sync.last_drift_ms = 0.0;
-            self.live_sync.pending_outbound_uri = None;
             self.reset_live_sync_rate_ratio();
             self.refresh_live_sync_audio_gains(true);
         }
@@ -465,6 +649,8 @@ impl Application {
             return;
         }
         self.preferences.live_sync_control_osu_play = enabled;
+        self.live_sync.seek_landing = None;
+        self.live_sync.pending_play_toggle = None;
         self.live_sync.bump_coarse_revision();
         self.save_preferences();
     }
@@ -475,6 +661,7 @@ impl Application {
         }
         self.preferences.live_sync_auto_push_edits = enabled;
         if !enabled {
+            self.set_live_reload_on_return(false);
             self.live_sync.auto_push_due = None;
             self.live_sync.beat_divisor_push_due = None;
         }
@@ -495,13 +682,31 @@ impl Application {
     /// Resolves pending 3-way hitsound merge conflicts (`take_osu == false` keeps dawsu!'s hits;
     /// `take_osu == true` adopts osu!'s hits in one undoable `"Resolve osu! sync conflicts"` step).
     pub fn resolve_live_sync_conflicts(&mut self, take_osu: bool) {
-        if self.live_sync.pending_conflicts.is_empty() {
+        if !self.edit_disputed() {
             return;
         }
+        let count = self.dispute_count();
         let conflicts = std::mem::take(&mut self.live_sync.pending_conflicts);
-        let count = conflicts.len();
         if let Some(doc) = self.document.as_mut() {
+            let bodies = std::mem::take(&mut doc.delivery.body_conflicts);
+            for conflict in &conflicts {
+                doc.delivery.observed.remove(&conflict.moment_id);
+                if take_osu {
+                    doc.delivery.protected.remove(&conflict.moment_id);
+                }
+            }
+            for i in bodies.keys() {
+                doc.delivery.observed_bodies.remove(i);
+                if take_osu {
+                    doc.delivery.protected_bodies.remove(i);
+                }
+            }
             let _ = doc.composer.history.apply("Resolve osu! sync conflicts", take_osu, |h| {
+                if take_osu {
+                    for (i, state) in bodies {
+                        h.set_body_state(i, state);
+                    }
+                }
                 apply_conflict_resolution(h, &conflicts, take_osu);
                 Ok::<_, std::convert::Infallible>(())
             });
@@ -539,6 +744,8 @@ impl Application {
 
 #[cfg(test)]
 mod tests {
+    mod seek_queue;
+
     use super::*;
     use dawsu_editor::tempo::SnapMode;
     use dawsu_live_sync::format_osu_edit_selection_uri;
@@ -599,6 +806,52 @@ SliderTickRate: 1
     }
 
     #[test]
+    fn reload_completion_keeps_only_the_latest_seek_until_stable_settles() {
+        let scratch = Scratch::new("live-sync-reload-scroll");
+        let (mut app, _) = open_map(&scratch, "Scroll.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.set_live_sync_synced_for_tests(true, false);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.live_sync.outbound_job = Some(rx);
+        app.live_sync.outbound_job_is_reload = true;
+        app.notify_outbound_seek(1200.);
+        tx.send(Ok(())).unwrap();
+        app.poll_live_sync_outbound();
+        let now = dawsu_audio::monotonic_now_ns();
+        app.flush_pending_outbound_uri(now);
+        app.notify_outbound_seek(1150.);
+        assert!(app.live_sync.dispatched_outbound_uris_for_tests.is_empty());
+        app.live_sync.reload_suppress_until_ns = Some(now + 500_000_000);
+        app.flush_pending_outbound_uri(now + 400_000_000);
+        assert_eq!(app.live_sync.dispatched_outbound_uris_for_tests, vec![(1150., vec![])]);
+    }
+
+    #[test]
+    fn paused_connection_aligns_once_without_play_or_seek_echo() {
+        let scratch = Scratch::new("live-sync-paused-attach");
+        let map = format!("{COMBO_AND_DIVISOR_MAP}\n100,100,215000,1,0,0:0:0:0:\n");
+        let (mut app, _) = open_map(&scratch, "Paused.osu", &map);
+        app.preferences.live_sync_direction = SyncDirection::FollowOsu;
+        app.set_live_sync_synced_for_tests(true, false);
+        app.live_sync.clock_lock.reset();
+        let now = dawsu_audio::monotonic_now_ns();
+        app.ingest_live_sync_sample(now - 1, f64::NAN, 0.);
+        app.ingest_live_sync_sample(now, 210_067., 0.);
+        let aligned = app.playhead_seek_revision;
+        app.ingest_live_sync_sample(now + 100_000_000, 210_067., 0.);
+        assert_eq!(app.playhead_seek_revision, aligned);
+        assert_eq!(app.position_ms(), 210_067.);
+        assert!(!app.is_playing());
+        app.live_sync.clock_lock.reset();
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.ingest_live_sync_sample(now + 250_000_000, 1_500., -27.);
+        assert_eq!(app.position_ms(), 1_473.);
+        assert_eq!(app.live_sync.last_observed_seek_rev, app.playhead_seek_revision);
+        assert!(app.live_sync.pending_outbound_uri.is_none());
+        assert!(!app.is_playing());
+    }
+
+    #[test]
     fn cycle_rearms_after_a_real_landing_before_the_next_short_loop() {
         let scratch = Scratch::new("live-sync-short-loop");
         let (mut app, _) = open_map(&scratch, "Loop.osu", COMBO_AND_DIVISOR_MAP);
@@ -630,6 +883,170 @@ SliderTickRate: 1
         assert_eq!(app.prepare_cycle_seek(648_000_000), None);
         app.ingest_live_sync_sample(688_000_000, 1_040.0, 0.0);
         assert_eq!(app.prepare_cycle_seek(688_000_000), Some(1_000.0));
+    }
+
+    fn park_cycle_now(app: &mut Application) -> i64 {
+        app.set_live_sync_synced_for_tests(true, false);
+        let now = dawsu_audio::monotonic_now_ns();
+        for ms in [0, 20, 40] {
+            app.live_sync.clock_lock.ingest_sample(now - (40 - ms) * 1_000_000, 1000.0 + ms as f64);
+        }
+        assert_eq!(app.prepare_cycle_seek(now), Some(1000.0));
+        now
+    }
+
+    #[test]
+    fn cycle_landing_still_accepts_pause_before_playing_is_reacquired() {
+        let scratch = Scratch::new("live-sync-cycle-landing");
+        let (mut app, _) = open_map(&scratch, "Loop.osu", COMBO_AND_DIVISOR_MAP);
+        app.set_locators(1000.0, 1050.0, true);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_control_osu_play = true;
+        let now = park_cycle_now(&mut app);
+        app.ingest_live_sync_sample(now + 8_000_000, 1000.0, 0.0);
+        assert!(!app.live_sync.clock_lock.is_suppressed(now + 8_000_000));
+        assert!(app.transport_playing(), "a pause after landing must still reach the playing leader");
+        app.command("stop");
+        assert!(!app.transport_playing());
+        // If the editor kept moving, send the requested pause exactly once.
+        // If it stopped on landing, Space would instead restart it (seek_queue).
+        assert!(app.live_sync.sent_play_toggles_for_tests.is_empty());
+        app.ingest_live_sync_sample(now + 16_000_000, 1008., 0.);
+        app.poll_pending_play(now + 16_000_000);
+        assert_eq!(app.live_sync.sent_play_toggles_for_tests, [false]);
+        assert!(app.live_sync.clock_lock.is_suppressed(dawsu_audio::monotonic_now_ns()));
+        assert!(!app.transport_playing());
+    }
+
+    #[test]
+    fn queued_cycle_pause_blocks_batched_leader_restart() {
+        let scratch = Scratch::new("live-sync-wrap-batch");
+        let (mut app, _) = open_map(&scratch, "Loop.osu", COMBO_AND_DIVISOR_MAP);
+        app.set_locators(1000.0, 1050.0, true);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_control_osu_play = true;
+        app.simulated_playing = Some(true);
+        let now = park_cycle_now(&mut app);
+        let (_tx, rx) = mpsc::channel();
+        app.live_sync.outbound_job = Some(rx);
+        app.command("stop");
+        for ms in [0, 8, 16, 24] {
+            app.ingest_live_sync_sample(now + (ms + 8) * 1_000_000, 1000.0 + ms as f64, 0.0);
+        }
+        assert_eq!(app.live_sync.clock_lock.transport(), TransportState::Playing);
+        assert!(!app.is_playing(), "a queued pause must win over the landing ticks");
+    }
+
+    #[test]
+    fn rapid_pause_resume_and_double_stop_ignore_stale_leader_ticks() {
+        let scratch = Scratch::new("live-sync-quick-toggle");
+        let (mut app, _) = open_map(&scratch, "Play.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_control_osu_play = true;
+        app.preferences.return_on_stop = false;
+        app.simulated_playing = Some(true);
+        app.set_live_sync_synced_for_tests(true, true);
+        app.seek(1250.0);
+        app.command("play");
+        assert!(!app.transport_playing() && !app.is_playing());
+        app.command("play");
+        assert!(app.transport_playing() && !app.is_playing());
+        let now = dawsu_audio::monotonic_now_ns();
+        app.ingest_live_sync_sample(now + 20_000_000, 1250., 0.);
+        app.notify_outbound_play_toggle(true);
+        for ms in [28, 36, 44] {
+            app.ingest_live_sync_sample(now + ms * 1_000_000, 1250. + (ms - 20) as f64, 0.);
+        }
+        assert!(app.transport_playing() && app.is_playing());
+        app.command("stop");
+        app.command("stop");
+        assert_eq!(app.position_ms(), 0.0);
+        assert!(!app.transport_playing() && !app.is_playing());
+    }
+
+    #[test]
+    fn visual_only_locator_range_does_not_start_local_playback() {
+        let scratch = Scratch::new("live-sync-visual-range");
+        let (mut app, _) = open_map(&scratch, "Visual.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
+        app.preferences.live_sync_control_osu_play = true;
+        app.simulated_playing = Some(false);
+        app.set_live_sync_synced_for_tests(true, false);
+        app.document.as_mut().unwrap().composer.range = Some(dawsu_editor::tools::TimeRange {
+            from: dawsu_foundation::SongTime::from_ms(1000.0),
+            to: dawsu_foundation::SongTime::from_ms(1500.0),
+            from_row: 0,
+            to_row: 1,
+        });
+        let (_tx, rx) = mpsc::channel();
+        app.live_sync.outbound_job = Some(rx);
+        app.command("playLocatorRange");
+        assert_eq!(app.live_sync.pending_play_toggle, Some(true));
+        assert_eq!(app.started_play_count, 0);
+        assert_eq!(app.position_ms(), 1000.0);
+    }
+
+    #[test]
+    fn visual_only_idle_play_then_stop_uses_the_requested_leader_state() {
+        let scratch = Scratch::new("live-sync-rapid-toggle");
+        let (mut app, _) = open_map(&scratch, "Visual.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
+        app.preferences.live_sync_control_osu_play = true;
+        app.set_live_sync_synced_for_tests(true, false);
+        app.command("play");
+        assert!(app.transport_playing(), "Play should be effective before the next leader tick");
+        app.command("stop");
+        assert!(!app.transport_playing());
+        assert_eq!(app.started_play_count, 0);
+    }
+
+    #[test]
+    fn visual_only_play_and_stop_target_osu_without_starting_local_audio() {
+        let scratch = Scratch::new("live-sync-visual-transport");
+        let (mut app, _) = open_map(&scratch, "Visual.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_audio_routing = SyncAudioRouting::VisualOnly;
+        app.preferences.live_sync_control_osu_play = true;
+        app.simulated_playing = Some(false);
+        app.set_live_sync_synced_for_tests(true, true);
+        let (_tx, rx) = mpsc::channel();
+        app.live_sync.outbound_job = Some(rx);
+        app.command("play");
+        assert_eq!(app.live_sync.pending_play_toggle, Some(false), "Space pauses the playing leader");
+        assert!(!app.is_playing());
+        app.command("play");
+        assert_eq!(app.live_sync.pending_play_toggle, Some(true), "a second press cancels the queued pause");
+        app.command("stop");
+        assert_eq!(app.live_sync.pending_play_toggle, Some(false));
+        app.set_live_sync_synced_for_tests(true, false);
+        app.live_sync.pending_play_toggle = None;
+        app.play_pause_from(Some(1500.0));
+        assert_eq!(app.live_sync.pending_play_toggle, Some(true), "toolbar Play must start the paused leader");
+        assert_eq!(app.position_ms(), 1500.0);
+        assert!(!app.is_playing());
+        assert_eq!(app.started_play_count, 0);
+    }
+
+    #[test]
+    fn cycle_wrap_play_and_stop_pause_the_still_playing_leader() {
+        for cmd in ["play", "stop"] {
+            let scratch = Scratch::new("live-sync-wrap-transport");
+            let (mut app, _) = open_map(&scratch, "Loop.osu", COMBO_AND_DIVISOR_MAP);
+            app.set_locators(1000.0, 1050.0, true);
+            app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+            app.preferences.live_sync_control_osu_play = true;
+            app.simulated_playing = Some(true);
+            let now = park_cycle_now(&mut app);
+            assert!(app.live_sync.clock_lock.leader_playing(now));
+            assert!(app.transport_playing());
+            let (_tx, rx) = mpsc::channel();
+            app.live_sync.outbound_job = Some(rx);
+            app.command(cmd);
+            assert_eq!(app.live_sync.pending_play_toggle, Some(false), "{cmd} must pause the leader during a wrap");
+            assert!(!app.is_playing());
+        }
     }
 
     #[test]
@@ -792,5 +1209,148 @@ SliderTickRate: 1
             restored_doc.composer.hitsounds().moments().iter().any(|m| (m.time().ms() - 1_250.0).abs() < 1.0 && m.has_hit(&whistle)),
             "unsaved Whistle edit must be restored cleanly after BeatDivisor save"
         );
+    }
+
+    #[test]
+    fn user_seek_before_poll_is_not_erased_or_bounced_by_inbound_drift() {
+        let scratch = Scratch::new("live-sync-seek-before-poll");
+        let (mut app, _) = open_map(&scratch, "Seek.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.simulated_playing = Some(true);
+        app.set_live_sync_synced_for_tests(true, false);
+        let now = dawsu_audio::monotonic_now_ns();
+        for ms in [0, 8, 16, 24] {
+            app.ingest_live_sync_sample(now - (124 - ms) * 1_000_000, 1_000.0 + ms as f64, 0.0);
+        }
+        assert_eq!(app.live_sync.clock_lock.transport(), TransportState::Playing);
+        app.set_playback_position(1_124.0);
+        app.live_sync.last_observed_seek_rev = app.playhead_seek_revision;
+
+        // User scrolls wheel / presses Home -> bumps playhead_seek_revision before poll_live_sync runs.
+        app.seek(2_500.0);
+        app.poll_live_sync();
+
+        assert!((app.position_ms() - 2_500.0).abs() < 1.0, "inbound drift must not bounce user seek back, got {}", app.position_ms());
+        assert_eq!(
+            app.live_sync.pending_outbound_uri.as_ref().map(|p| p.ms),
+            Some(2_500.0),
+            "user seek must remain queued for outbound delivery instead of being erased by HardSeek"
+        );
+    }
+
+    #[test]
+    fn ruler_drag_holds_off_stale_ticks_without_sending_intermediate_positions() {
+        let scratch = Scratch::new("live-sync-ruler-drag");
+        let (mut app, _) = open_map(&scratch, "Ruler.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.set_live_sync_synced_for_tests(true, false);
+        let rev = app.playhead_seek_revision;
+        app.seek_timeline(1500.);
+        app.seek_timeline(2100.);
+        let now = dawsu_audio::monotonic_now_ns();
+        assert!(app.live_sync.clock_lock.is_suppressed(now));
+        app.ingest_live_sync_sample(now + 2_000_000, 900., 0.);
+        assert_eq!(app.position_ms(), 2100.);
+        assert_eq!(app.playhead_seek_revision, rev);
+        assert!(app.live_sync.dispatched_outbound_uris_for_tests.is_empty());
+        app.notify_outbound_seek(2100.);
+        assert_eq!(app.live_sync.dispatched_outbound_uris_for_tests, [(2100., vec![])]);
+    }
+
+    #[test]
+    fn rapid_clicks_dispatch_first_immediately_and_coalesce_burst_to_latest_target() {
+        let scratch = Scratch::new("live-sync-rapid-clicks");
+        let (mut app, _) = open_map(&scratch, "Clicks.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.set_live_sync_synced_for_tests(true, false);
+
+        // First click dispatches immediately (0 ms delay) and arms seek landing suppression.
+        app.seek_timeline(1_500.0);
+        app.notify_outbound_seek(1_500.0);
+        assert_eq!(app.live_sync.dispatched_outbound_uris_for_tests, vec![(1_500.0, Vec::new())]);
+        assert!(app.live_sync.pending_outbound_uri.is_none());
+
+        // Rapid follow-up clicks while the first seek is still unacknowledged coalesce to the latest target.
+        app.seek_timeline(2_000.0);
+        app.notify_outbound_seek(2_000.0);
+        app.seek_timeline(2_500.0);
+        app.notify_outbound_seek(2_500.0);
+        assert_eq!(app.live_sync.dispatched_outbound_uris_for_tests.len(), 1, "burst must not spawn racing intermediate URIs");
+        assert_eq!(app.live_sync.pending_outbound_uri.as_ref().map(|p| p.ms), Some(2_500.0));
+
+        // Acknowledge the first click and mature the burst timer. Only the latest target follows.
+        let now_ns = dawsu_audio::monotonic_now_ns();
+        app.ingest_live_sync_sample(now_ns, 1500., 0.);
+        app.live_sync.last_outbound_uri_at = Some(Instant::now() - Duration::from_millis(100));
+        if let Some(pending) = app.live_sync.pending_outbound_uri.as_mut() {
+            pending.queued_at = Instant::now() - Duration::from_millis(100);
+        }
+        app.flush_pending_outbound_uri(now_ns);
+        assert_eq!(
+            app.live_sync.dispatched_outbound_uris_for_tests,
+            vec![(1_500.0, Vec::new()), (2_500.0, Vec::new())],
+            "only the initial click and the latest burst target should be dispatched"
+        );
+        assert!(app.live_sync.pending_outbound_uri.is_none());
+    }
+
+    #[test]
+    fn rapid_seeks_during_suppression_keep_latest_target_and_ignore_stale_landing() {
+        let scratch = Scratch::new("live-sync-rapid-seeks");
+        let (mut app, _) = open_map(&scratch, "Rapid.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.simulated_playing = Some(true);
+        app.set_live_sync_synced_for_tests(true, false);
+        let now = dawsu_audio::monotonic_now_ns();
+        for ms in [0, 8, 16, 24] {
+            app.ingest_live_sync_sample(now - (24 - ms) * 1_000_000, 1_000.0 + ms as f64, 0.0);
+        }
+        app.set_playback_position(1_024.0);
+        app.live_sync.last_observed_seek_rev = app.playhead_seek_revision;
+
+        // Simulate an in-flight outbound seek to 2000 ms (first click already spawned).
+        let (_tx, rx) = mpsc::channel();
+        app.live_sync.outbound_job = Some(rx);
+        app.live_sync.clock_lock.await_outbound_seek(now, 2_000.0, 500_000_000, false);
+
+        // User quickly clicks 2500 ms and then scrolls to 3000 ms while suppressed.
+        app.seek_timeline(2_500.0);
+        app.notify_outbound_seek(2_500.0);
+        app.seek(3_000.0);
+        app.flush_pending_outbound_uri(now + 5_000_000);
+
+        assert_eq!(
+            app.live_sync.pending_outbound_uri.as_ref().map(|p| p.ms),
+            Some(3_000.0),
+            "rapid seek during suppression must replace pending target with latest 3000 ms"
+        );
+
+        // Stale landing from the first click (2000 ms) must NOT lift suppression or bounce dawsu! back.
+        app.ingest_live_sync_sample(now + 12_000_000, 2_000.0, 0.0);
+        assert!(app.live_sync.clock_lock.is_suppressed(now + 12_000_000), "stale first-click landing must not lift suppression while newer seek is pending");
+        assert!(
+            (app.position_ms() - 3_000.0).abs() < 1.0,
+            "stale first-click landing must not bounce dawsu! from 3000 ms back to 2000 ms, got {}",
+            app.position_ms()
+        );
+    }
+
+    #[test]
+    fn queued_play_toggle_is_not_killed_by_inbound_pause_action() {
+        let scratch = Scratch::new("live-sync-queued-play");
+        let (mut app, _) = open_map(&scratch, "Play.osu", COMBO_AND_DIVISOR_MAP);
+        app.preferences.live_sync_direction = SyncDirection::Bidirectional;
+        app.preferences.live_sync_control_osu_play = true;
+        app.simulated_playing = Some(false);
+        app.set_live_sync_synced_for_tests(true, false);
+        let (_tx, rx) = mpsc::channel();
+        app.live_sync.outbound_job = Some(rx);
+
+        app.command("play");
+        assert_eq!(app.live_sync.pending_play_toggle, Some(true));
+        assert!(app.is_playing());
+
+        app.apply_live_sync_action(dawsu_live_sync::SyncAction::PausePlayback { target_ms: 1_000.0 }, 0.0);
+        assert!(app.is_playing(), "queued Play toggle must not be killed by stale inbound PausePlayback");
     }
 }

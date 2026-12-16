@@ -59,7 +59,7 @@ fn objects_mode_paints_only_object_lines_in_the_lanes() {
     let _palette = super::palette_lock();
     let (_scratch, mut harness) = opened("kittest-snap-objects-paint");
     harness.state_mut().app.update_preferences(|p| p.object_lines = false);
-    let p = crate::theme::palette();
+    let p = crate::grid::editor_palette(&crate::theme::palette());
     let grid = |h: &egui_kittest::Harness<'_, crate::Native>| [p.grid_bar, p.grid_beat, p.grid_sub].into_iter().map(|c| lane_lines(h, c)).sum::<usize>();
     let object = crate::grid::object_line_colour(&p);
 
@@ -140,7 +140,7 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
     for label in ["Beat", "Divisor", "Triplets"] {
         assert!(disabled(&harness, label), "Objects mode: {label} is shown but grayed out");
     }
-    assert!(!disabled(&harness, "Time signatures…"), "Time signatures… stays usable in Objects mode");
+    assert!(harness.query_by_label("Time signatures…").is_none());
 
     set_mode(&mut harness, SnapMode::Grid);
     for label in ["Beat", "Divisor", "Triplets", "Snap divisor"] {

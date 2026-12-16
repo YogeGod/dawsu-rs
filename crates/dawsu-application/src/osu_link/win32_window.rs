@@ -39,6 +39,7 @@ mod win32 {
 
     #[link(name = "user32")]
     unsafe extern "system" {
+        pub fn SendMessageTimeoutW(hwnd: isize, msg: u32, wp: usize, lp: isize, flags: u32, timeout: u32, result: *mut usize) -> isize;
         pub fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
         pub fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
         pub fn IsWindowVisible(hwnd: isize) -> i32;
@@ -52,8 +53,7 @@ mod win32 {
         pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
         pub fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
         pub fn SendInput(count: u32, inputs: *const WinInput, size: i32) -> u32;
-        pub fn GetWindow(hwnd: isize, cmd: u32) -> isize;
-        pub fn GetClassNameW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
+
     }
 
     #[link(name = "kernel32")]
@@ -92,6 +92,16 @@ impl OsuWindowSystem for Win32Windows {
             win32::EnumWindows(collect, (&mut found as *mut Vec<(isize, String)>) as isize);
         }
         found
+    }
+
+    fn responsive(&mut self, hwnd: isize) -> bool {
+        const WM_NULL: u32 = 0;
+        const SMTO_ABORTIFHUNG: u32 = 2;
+        const SMTO_ERRORONEXIT: u32 = 32;
+        // A crashed process can still expose a title and frozen clock. Probe its
+        // message loop on the outbound worker before changing focus or sending input.
+        // SAFETY: WM_NULL has no payload and the optional result pointer is unused.
+        unsafe { win32::SendMessageTimeoutW(hwnd, WM_NULL, 0, 0, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT, 100, std::ptr::null_mut()) != 0 }
     }
 
     fn foreground(&mut self) -> isize {
@@ -161,6 +171,10 @@ impl OsuWindowSystem for Win32Windows {
         unsafe { win32::GetAsyncKeyState(0x01) < 0 || win32::GetAsyncKeyState(0x02) < 0 }
     }
 
+    fn reload_input_busy(&mut self) -> bool {
+        // Never combine an automatic shortcut with the user's own modifier or confirm key.
+        self.user_switching_input() || [0x10, 0x11, 0x0d, 0x20, 0x5b, 0x5c, 0x4c].iter().any(|&vk| unsafe { win32::GetAsyncKeyState(vk) < 0 })
+    }
     fn user_switching_input(&mut self) -> bool {
         self.user_holding_mouse() || unsafe { win32::GetAsyncKeyState(0x12) < 0 }
     }
@@ -169,22 +183,15 @@ impl OsuWindowSystem for Win32Windows {
         std::thread::sleep(std::time::Duration::from_millis(ms));
     }
 
-    fn is_dialog_of(&mut self, dialog: isize, owner: isize) -> bool {
-        if dialog == 0 || owner == 0 {
-            return false;
-        }
-        const GW_OWNER: u32 = 4;
-        let mut class = [0u16; 16];
-        let len = unsafe { win32::GetClassNameW(dialog, class.as_mut_ptr(), class.len() as i32) };
-        // "#32770" is the standard dialog box class osu!stable's MessageBox prompts use.
-        len > 0 && String::from_utf16_lossy(&class[..len as usize]) == "#32770" && unsafe { win32::GetWindow(dialog, GW_OWNER) } == owner
+    fn key(&mut self, vk: u16, up: bool) {
+        self.key_accepted(vk, up);
     }
 
-    fn key(&mut self, vk: u16, up: bool) {
+    fn key_accepted(&mut self, vk: u16, up: bool) -> bool {
         use std::mem::{ManuallyDrop, size_of};
         const KEYEVENTF_KEYUP: u32 = 0x0002;
         const INPUT_KEYBOARD: u32 = 1;
-        unsafe {
+        let accepted = unsafe {
             let scan = win32::MapVirtualKeyW(u32::from(vk), 0) as u16;
             let input = WinInput {
                 r#type: INPUT_KEYBOARD,
@@ -192,8 +199,9 @@ impl OsuWindowSystem for Win32Windows {
                     ki: ManuallyDrop::new(WinKeybdInput { w_vk: vk, w_scan: scan, dw_flags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dw_extra_info: 0 }),
                 },
             };
-            win32::SendInput(1, &input, size_of::<WinInput>() as i32);
-        }
+            win32::SendInput(1, &input, size_of::<WinInput>() as i32) == 1
+        };
         std::thread::sleep(std::time::Duration::from_millis(1));
+        accepted
     }
 }

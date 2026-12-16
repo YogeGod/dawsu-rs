@@ -21,7 +21,8 @@ pub(crate) struct OsuWatch {
     next_check: Instant,
     last_stamp: Option<(u64, SystemTime)>,
     pending_since: Option<(Instant, (u64, SystemTime))>,
-    retry_pending: bool,
+    retry_at: Option<Instant>,
+    retry_delay: Duration,
     dismissed_bytes: Option<Vec<u8>>,
     sibling_stamps: BTreeMap<PathBuf, (u64, SystemTime)>,
     /// `sibling_stamps` holds a real snapshot (it may be empty for a one-difficulty set).
@@ -38,7 +39,8 @@ impl Default for OsuWatch {
             next_check: Instant::now() + DEFAULT_CHECK_INTERVAL,
             last_stamp: None,
             pending_since: None,
-            retry_pending: false,
+            retry_at: None,
+            retry_delay: Duration::ZERO,
             dismissed_bytes: None,
             sibling_stamps: BTreeMap::new(),
             siblings_initialised: false,
@@ -73,7 +75,7 @@ impl OsuWatch {
     pub(crate) fn clear(&mut self) {
         self.last_stamp = None;
         self.pending_since = None;
-        self.retry_pending = false;
+        self.clear_retry();
         self.dismissed_bytes = None;
         self.sibling_stamps.clear();
         self.siblings_initialised = false;
@@ -85,7 +87,7 @@ impl OsuWatch {
     pub(crate) fn reset_for(&mut self, path: &Path) {
         self.last_stamp = file_stamp(path);
         self.pending_since = None;
-        self.retry_pending = false;
+        self.clear_retry();
         self.dismissed_bytes = None;
         self.sibling_stamps = snapshot_sibling_stamps(path);
         self.siblings_initialised = true;
@@ -106,13 +108,17 @@ impl OsuWatch {
         changed
     }
 
-    /// Clears cached stamp and pending debounce state so a transient external file lock or
-    /// partial-write parse failure retries cleanly on the next poll tick.
+    /// Retry a lock or partial save once at normal speed. If the same file stays broken,
+    /// space out parser jobs while continuing to notice fresh writes and sibling changes.
     pub(crate) fn invalidate_stamp(&mut self) {
-        self.last_stamp = None;
         self.pending_since = None;
-        self.retry_pending = true;
-        self.next_check = Instant::now() + self.check_interval;
+        self.retry_at = Some(Instant::now() + self.retry_delay);
+        self.retry_delay = (self.retry_delay * 2).clamp(Duration::from_millis(500), Duration::from_secs(2));
+    }
+
+    fn clear_retry(&mut self) {
+        self.retry_at = None;
+        self.retry_delay = Duration::ZERO;
     }
 
     /// Remember the on-disk bytes the mapper chose to ignore ("Keep my edits") so we don't
@@ -120,7 +126,7 @@ impl OsuWatch {
     pub(crate) fn dismiss(&mut self, path: &Path) {
         self.last_stamp = file_stamp(path);
         self.pending_since = None;
-        self.retry_pending = false;
+        self.clear_retry();
         self.dismissed_bytes = std::fs::read(path).ok();
         self.next_check = Instant::now() + self.check_interval;
     }
@@ -150,9 +156,13 @@ impl OsuWatch {
             return false;
         };
 
-        if self.retry_pending {
-            self.retry_pending = false;
-            self.last_stamp = Some(current_stamp);
+        if self.last_stamp != Some(current_stamp) {
+            self.clear_retry();
+        } else if let Some(due) = self.retry_at {
+            if now < due {
+                return false;
+            }
+            self.retry_at = None;
             return self.bytes_changed(path, expected_bytes);
         }
 
@@ -185,8 +195,9 @@ impl OsuWatch {
         false
     }
 
-    fn bytes_changed(&self, path: &Path, expected_bytes: &[u8]) -> bool {
+    fn bytes_changed(&mut self, path: &Path, expected_bytes: &[u8]) -> bool {
         let Ok(disk_bytes) = std::fs::read(path) else {
+            self.invalidate_stamp();
             return false;
         };
         if disk_bytes == expected_bytes {
@@ -248,5 +259,28 @@ mod tests {
         assert!(watch.take_siblings_changed(), "the first sibling of a one-difficulty set is a change");
         assert!(!watch.take_siblings_changed(), "app cursor consumes once without resetting siblings_revision");
         assert!(watch.siblings_revision() > rev_before);
+    }
+
+    #[test]
+    fn repeated_parse_errors_back_off_but_new_writes_are_seen_immediately() {
+        let scratch = Scratch::new("osu-watch-malformed");
+        let path = scratch.path("Pending.osu");
+        std::fs::write(&path, b"old").unwrap();
+        let mut watch = OsuWatch::default();
+        watch.reset_for(&path);
+        watch.set_timings(Duration::ZERO, Duration::ZERO);
+        std::fs::write(&path, b"partial file").unwrap();
+        assert!(watch.poll(&path, b"old"));
+        watch.invalidate_stamp();
+        assert!(watch.poll(&path, b"old"), "allow one fast retry");
+        watch.invalidate_stamp();
+        assert!(!watch.poll(&path, b"old"), "do not reparse identical broken bytes every tick");
+        watch.retry_at = Some(Instant::now());
+        assert!(watch.poll(&path, b"old"), "a transient failure must be retried after backoff");
+        watch.invalidate_stamp();
+        std::fs::write(&path, b"finished writing the file").unwrap();
+        assert!(watch.poll(&path, b"old"), "a changed stamp bypasses retry backoff");
+        watch.invalidate_stamp();
+        assert!(watch.poll(&path, b"old"), "new writes get a fresh fast retry");
     }
 }

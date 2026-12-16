@@ -65,8 +65,19 @@ pub(crate) fn poll(ctx: &egui::Context, app: &mut Application, browser: &mut Bro
 fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Result<PathBuf, String>>) {
     // The user opened another map while the worker ran: the samples were for the old one.
     if app.document().map(|d| d.path.as_path()) != Some(map) {
+        app.set_error(Some("Difficulty changed. Select the file again.".into()));
         return;
     }
+    if let ImportThen::Assign { lane } = &then
+        && app
+            .document()
+            .and_then(|d| d.composer.lanes.get(app.active_lane()))
+            .is_none_or(|current| dawsu_application::presentation::scene_lane_key(current) != *lane)
+    {
+        app.set_error(Some("Active lane changed. Check the lane and retry.".into()));
+        return;
+    }
+    let count = staged.len();
     let mut paths = Vec::new();
     let mut first_err = None;
     for result in staged {
@@ -83,6 +94,7 @@ fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Resul
         }
         return;
     }
+    let skipped = count - paths.len();
     let result = match then {
         ImportThen::Assign { lane } => dawsu_application::presentation::assign_sample(app, map, &lane, paths.swap_remove(0), false),
         ImportThen::AddLane => app.add_lane_from_file(map, &paths[0]).map(|_| ()),
@@ -97,5 +109,7 @@ fn finish(app: &mut Application, map: &Path, then: ImportThen, staged: Vec<Resul
     };
     if let Err(err) = result {
         app.set_error(Some(err));
+    } else if let Some(err) = first_err {
+        app.set_error(Some(format!("Skipped {skipped} of {count} samples. {err}")));
     }
 }

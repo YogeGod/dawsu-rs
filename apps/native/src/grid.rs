@@ -222,6 +222,17 @@ pub fn lane_marks(spec: &Spec, start: f64, end: f64, zoom: f64) -> Vec<Mark> {
     if spec.objects_only { Vec::new() } else { marks(spec, start, end, zoom, false) }
 }
 
+/// Only reduce the editor's visual emphasis. The ruler, Overview and snap marks
+/// keep the original palette and timing, including when zoomed into a dense grid.
+pub(crate) fn editor_palette(p: &crate::theme::Palette) -> crate::theme::Palette {
+    crate::theme::Palette {
+        grid_sub: p.grid_sub.gamma_multiply(0.65),
+        grid_beat: p.grid_beat.gamma_multiply(0.82),
+        grid_bar: p.grid_bar.gamma_multiply(0.75),
+        ..*p
+    }
+}
+
 /// The grid lines of `marks` (from `marks(.., ruler: false)`) down `band`, in the colour scheme's
 /// grid tokens: the editor's lane grid, shared with the Overview rows (R-OVX-SHARED-RULER).
 pub(crate) fn paint_lines(painter: &eframe::egui::Painter, band: eframe::egui::Rect, marks: &[Mark], time_left: f32, p: &crate::theme::Palette) {
@@ -240,6 +251,19 @@ pub(crate) fn paint_lines(painter: &eframe::egui::Painter, band: eframe::egui::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn design_c_grid_keeps_beat_hierarchy_and_dense_snap_positions() {
+        let p = crate::theme::DARK;
+        let quiet = editor_palette(&p);
+        assert!(0 < quiet.grid_sub.a() && quiet.grid_sub.a() < quiet.grid_beat.a() && quiet.grid_beat.a() < quiet.grid_bar.a());
+        assert!(quiet.grid_sub.a() < p.grid_sub.a() && quiet.grid_beat.a() < p.grid_beat.a() && quiet.grid_bar.a() < p.grid_bar.a());
+        assert_eq!(quiet.song_grid_bar, p.song_grid_bar);
+        let grid = spec(vec![(0., 500., 4)]);
+        let dense = lane_marks(&grid, 0., 8000., 0.04);
+        let bars: Vec<_> = dense.iter().filter(|m| m.kind == Kind::Bar).map(|m| m.x).collect();
+        assert_eq!(bars, [0., 80., 160., 240.]); // the right edge belongs to the next viewport
+    }
 
     fn spec(sections: Vec<(f64, f64, u32)>) -> Spec {
         Spec { sections, ..Spec::default() }

@@ -132,6 +132,9 @@ pub fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stro
     draw_edge(r.left_bottom(), r.left_top());
 }
 
+mod glyph;
+pub(crate) use glyph::draw;
+
 /// An icon by its Tauri name (`Play`, `MousePointer2`), loaded once per egui Context.
 pub fn icon(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
     // `get_temp` would clone the whole map; the mutable borrow clones only the one handle.
@@ -251,11 +254,8 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
         );
     }
     let mut x = if compact { rect.center().x - icon_w / 2.0 } else { rect.left() + pad };
-    if let Some(name) = p.icon
-        && let Some(tex) = icon(ui.ctx(), name)
-    {
-        let r = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - icon_w / 2.0), Vec2::splat(icon_w));
-        painter.image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ink);
+    if let Some(name) = p.icon {
+        draw(ui, name, egui::pos2(x + icon_w / 2., rect.center().y), icon_w, ink);
         x += icon_w + gap;
     }
     if p.text == "▾" {
@@ -310,10 +310,7 @@ pub fn icon_button_radius(
     if let Some(lit) = lit {
         squircle_filled(ui.painter(), rect.shrink(2.0), crate::theme::CONTROL, lit);
     }
-    if let Some(tex) = icon(ui.ctx(), name) {
-        let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
-        ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), if enabled { ink } else { pal.disabled });
-    }
+    draw(ui, name, rect.center(), icon_size, if enabled { ink } else { pal.disabled });
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, ""));
     response
 }

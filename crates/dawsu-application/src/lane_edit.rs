@@ -8,6 +8,27 @@ use std::{
 };
 
 impl Application {
+    /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
+    /// registers its clip. Returns the new lane.
+    pub(super) fn stage_backing(&mut self, primary_lane: &SampleIdentity, staged: StagedSample) -> Result<SampleIdentity, String> {
+        let d = self.document.as_mut().ok_or("Open a difficulty first.")?;
+        let allow_index_one = matches!(
+            primary_lane,
+            SampleIdentity::Standard { index, .. } if index.get() == 0
+        );
+        let name = crate::layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one)?;
+        let lane = read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
+        // Keep the staged audio available for redo, but never expose its private backing
+        // as a separate row. Once bound it inherits the logical slot's visibility.
+        let new_lane = !d.composer.lanes.contains(&lane);
+        d.pending.add(&name, &staged.bytes)?;
+        self.register_samples(vec![(name, staged.clip)], false);
+        if new_lane {
+            self.document.as_mut().expect("open document").composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));
+        }
+        Ok(lane)
+    }
+
     pub fn lane_add_candidates(&self) -> Vec<SampleIdentity> {
         let Some(document) = self.document() else {
             return Vec::new();

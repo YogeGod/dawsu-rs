@@ -329,12 +329,11 @@ pub fn in_lane_reorder_zone_with_merge(geom: &LaneDropGeometry, row: &crate::tim
     if row.layer || row.colour_key.is_empty() || x < geom.outer.left() || x >= geom.time_left {
         return false;
     }
-    let rel_x = x - geom.outer.left();
-    if rel_x < 60.0 {
-        return true;
-    }
     // The painter's own layout (UX review L10), so the zone follows controls that give way.
     let slots = crate::timeline::header_layout::header_slots(geom.outer.left(), geom.time_left, row);
+    if x < slots.mute {
+        return true;
+    }
     let name_right = merge_badge.map_or(slots.name_right, |(left, _)| slots.name_right.min(left));
     x >= slots.name_left && x < name_right
 }

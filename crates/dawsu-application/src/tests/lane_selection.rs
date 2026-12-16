@@ -169,3 +169,48 @@ fn opening_another_map_clears_it() {
     open(&mut fx.app, other);
     assert!(fx.app.selected_lanes().is_empty());
 }
+
+#[test]
+fn assign_mapset_sample_undo_restores_lane_list() {
+    let scratch = Scratch::new("assign-mapset-undo");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir_all(&folder).unwrap();
+    let map = folder.join("song.osu");
+    let source =
+        include_str!("../../tests/project-fixture.osu").replace("256,192,1000,1,8,0:0:0:0:", "256,192,1000,1,0,1:1:15:95:\n256,192,1500,1,4,1:1:21:95:");
+    std::fs::write(&map, source).unwrap();
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+    let name = "normal-hitfinish21.wav";
+    for f in ["normal-hitnormal15.wav", name] {
+        std::fs::write(folder.join(f), wav).unwrap();
+    }
+    let mut app = Application::headless();
+    app.project_root = Some(scratch.path("projects"));
+    open(&mut app, map);
+    app.reset_fresh_open_for_tests();
+    let old = dawsu_hitsounding::rules::read_sample_file_name("normal-hitnormal15.wav").unwrap();
+    let doc = app.document().unwrap();
+    let map = doc.path.clone();
+
+    let shown = |app: &Application| {
+        let c = &app.document().unwrap().composer;
+        let scene = crate::view::snapshot_native_scene(app).unwrap();
+        scene.lane_order.iter().map(|&row| c.lanes[row].clone()).collect::<Vec<_>>()
+    };
+    let before = shown(&app);
+    assert!(before.contains(&old));
+    app.select_lane(std::slice::from_ref(&old), LaneClick::Plain, &before);
+    crate::presentation::assign_sample(&mut app, &map, &crate::presentation::scene_lane_key(&old), name.into(), true).unwrap();
+    assert!(app.is_dirty());
+    let assigned = shown(&app);
+    assert_eq!(assigned.len(), before.len());
+    assert!(!assigned.contains(&old));
+    assert_eq!(app.active_lane_slot(), Some(old.clone()));
+    app.command("undo");
+    assert!(!app.is_dirty());
+    assert_eq!(shown(&app), before);
+    assert_eq!(app.active_lane_slot(), Some(old.clone()));
+    app.command("redo");
+    assert_eq!(shown(&app), assigned);
+    assert_eq!(app.active_lane_slot(), Some(old));
+}

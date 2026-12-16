@@ -130,6 +130,9 @@ mod win {
     const MAX_REGION_BYTES: usize = 64 * 1024 * 1024;
     const MAX_TOTAL_SCAN_BYTES: usize = 512 * 1024 * 1024;
 
+    // ClockLock requires strictly more than the threshold. Use the first
+    // eligible poll instead of waiting another 15 ms for the same reading.
+    const STATIONARY_HOLD: Duration = Duration::from_nanos(PAUSE_HYSTERESIS_NS as u64 + 1);
     const POLL_PERIOD: Duration = Duration::from_millis(8);
     const SNAPSHOT_REFRESH: Duration = Duration::from_millis(250);
     const LIVE_OBJECTS_REFRESH: Duration = Duration::from_millis(80);
@@ -617,7 +620,8 @@ mod win {
                     let mut last_beatmap_ptr: usize = 0;
                     let mut last_beatmap_key: Option<String> = None;
                     let mut live_tracker = LiveEditorTracker::new();
-                    let pause_hold = Duration::from_nanos((PAUSE_HYSTERESIS_NS as u64) + 15_000_000);
+                    // Keep the existing quiet period for expensive editor scans.
+                    let scan_hold = Duration::from_nanos(PAUSE_HYSTERESIS_NS as u64 + 15_000_000);
 
                     while !stop.load(Ordering::Acquire) && is_process_alive(handle.0) {
                         let now = Instant::now();
@@ -643,7 +647,7 @@ mod win {
                                 }
                             } else if status == OSU_STATE_EDIT
                                 && !sent_stationary_pause_tick
-                                && last_change_at.is_some_and(|t| now.duration_since(t) >= pause_hold)
+                                && last_change_at.is_some_and(|t| now.duration_since(t) >= STATIONARY_HOLD)
                             {
                                 // Emit one stationary confirmation tick after PAUSE_HYSTERESIS_NS,
                                 // then stay silent while paused so idle CPU/GPU stays calm.
@@ -657,8 +661,7 @@ mod win {
                             }
                         }
 
-                        let is_actively_playing =
-                            status == OSU_STATE_EDIT && !sent_stationary_pause_tick && last_change_at.is_some_and(|t| now.duration_since(t) < pause_hold);
+                        let is_actively_playing = status == OSU_STATE_EDIT && last_change_at.is_some_and(|t| now.duration_since(t) < scan_hold);
                         let bm_ptr_now = if status == OSU_STATE_EDIT { read_beatmap_ptr(handle.0, &addrs) } else { 0 };
                         let bm_ptr_changed = bm_ptr_now >= 0x10000 && bm_ptr_now != last_beatmap_ptr;
                         if bm_ptr_changed {
@@ -756,6 +759,19 @@ mod win {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn restart_latency_confirms_at_first_poll_after_pause_threshold() {
+            let threshold = Duration::from_nanos(PAUSE_HYSTERESIS_NS as u64);
+            for ms in [5, 6, 8, 9, 10, 12, 16, 20, 33] {
+                let step = Duration::from_millis(ms);
+                let mut at = Duration::ZERO;
+                while at < STATIONARY_HOLD {
+                    at += step;
+                }
+                assert!(at > threshold && at - step <= threshold, "poll={step:?}, confirmation={at:?}");
+            }
+        }
 
         #[test]
         fn memory_basic_information_matches_win32_abi_size() {

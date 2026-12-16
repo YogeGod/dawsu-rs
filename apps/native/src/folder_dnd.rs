@@ -254,30 +254,33 @@ pub fn paint_folder_header(
     let keys: Vec<String> = lanes_data.rows.iter().filter(|r| r.group == Some(group)).flat_map(|r| r.keys.clone()).collect();
     let all_muted = lanes_data.rows.iter().filter(|r| r.group == Some(group)).all(|r| r.muted);
     let all_solo = lanes_data.rows.iter().filter(|r| r.group == Some(group)).all(|r| r.solo);
-    let ms_side = (row_h - 8.0).clamp(18.0, 24.0);
+    let compact = time_left - rect_left < 170.0;
+    let ms_side = if compact { 18.0 } else { (row_h - 8.0).clamp(18.0, 24.0) };
+    let solo_x = rect_left + if compact { 54.0 } else { 62.0 };
     if folder_mute_solo(ui, Pos2::new(rect_left + 34.0, mid), ms_side, "M", all_muted, p.accent, &format!("Mute {}", folder_name(group)), ("folder-m", group)) {
         actions.push(Action::Mute(keys.clone()));
     }
-    if folder_mute_solo(ui, Pos2::new(rect_left + 62.0, mid), ms_side, "S", all_solo, p.warning, &format!("Solo {}", folder_name(group)), ("folder-s", group)) {
+    if folder_mute_solo(ui, Pos2::new(solo_x, mid), ms_side, "S", all_solo, p.warning, &format!("Solo {}", folder_name(group)), ("folder-s", group)) {
         actions.push(Action::Solo(keys));
     }
 
     // Label + count chip; the chip shows on hover (declutter, owner 2026-12-13).
-    let label_left = rect_left + 92.0;
+    let label_left = rect_left + if compact { 74.0 } else { 92.0 };
     let count_text = count.to_string();
     let count_galley = painter.layout_no_wrap(count_text, FontId::proportional(11.0), p.muted);
     let chip_w = (count_galley.size().x + 12.0).max(20.0);
     let chip_rect = Rect::from_center_size(Pos2::new(time_left - 10.0 - chip_w * 0.5, mid), vec2(chip_w, 17.0));
-    if ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| head.contains(h)) {
+    let show_count = ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| head.contains(h));
+    if show_count {
         painter.rect_filled(chip_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel.gamma_multiply(0.85));
         painter.galley(Pos2::new(chip_rect.center().x - count_galley.size().x * 0.5, mid - count_galley.size().y * 0.5), count_galley, p.muted);
     }
-    let name_max_x = (chip_rect.left() - 6.0).max(label_left);
+    let name_max_x = if compact && !show_count { time_left - 2.0 } else { (chip_rect.left() - 6.0).max(label_left) };
     let name_painter = painter.with_clip_rect(Rect::from_min_max(Pos2::new(label_left, top), Pos2::new(name_max_x, top + row_h)));
     name_painter.text(Pos2::new(label_left, mid), Align2::LEFT_CENTER, folder_name(group), FontId::proportional(13.0), p.text);
 
     // Body area right of M/S: Alt+click opens folder color popover; right-click opens folder menu.
-    let body_rect = Rect::from_min_max(Pos2::new(rect_left + 88.0, top), Pos2::new(time_left, top + row_h - 1.0));
+    let body_rect = Rect::from_min_max(Pos2::new(solo_x + ms_side + 2.0, top), Pos2::new(time_left, top + row_h - 1.0));
     let body_resp = ui.interact(body_rect, ui.scope_id().with(("folder-body", group)), Sense::click());
     if body_resp.clicked() && alt {
         let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(body_rect.center());

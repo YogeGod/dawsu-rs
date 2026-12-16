@@ -71,6 +71,7 @@ pub struct ZoneContext<'a> {
     pub mode: inspector::InspectorMode,
     /// Resizable panel widths (`panel_sizes`), saved when a drag ends.
     pub sizes: &'a mut crate::panel_sizes::PanelSizes,
+    pub mixer_expanded: Option<bool>,
 }
 
 /// Result returned by [`show`] back to `main.rs`.
@@ -83,12 +84,12 @@ pub struct ZoneOutcome {
 /// Maps pointer location to a status-bar hint zone (`"mixer"`, `"browser"`, `"inspector"`, `"timeline"`).
 pub fn hover_zone(pointer: Option<Pos2>, mixer_rect: Option<Rect>, rects: ZoneRects, right_tab: RightZoneTab) -> &'static str {
     let inside = |r: Option<Rect>| pointer.zip(r).is_some_and(|(p, r)| r.contains(p));
-    if inside(mixer_rect) {
-        "mixer"
-    } else if inside(rects.left_inspector) {
+    if inside(rects.left_inspector) {
         "inspector"
     } else if inside(rects.right_zone) {
         if right_tab == RightZoneTab::Media { "browser" } else { "inspector" }
+    } else if inside(mixer_rect) {
+        "mixer"
     } else if pointer.is_some() {
         "timeline"
     } else {
@@ -96,11 +97,81 @@ pub fn hover_zone(pointer: Option<Pos2>, mixer_rect: Option<Rect>, rects: ZoneRe
     }
 }
 
+// Compact docks swap places in a single frame. Sliding them over the grid would
+// leave Fit and pointer positions using different widths during the animation.
+fn show_dock(
+    ui: &mut egui::Ui,
+    panel: egui::Panel,
+    compact: bool,
+    open: &mut bool,
+    overlay: Option<Rect>,
+    draw: impl FnOnce(&mut egui::Ui),
+) -> Option<egui::InnerResponse<()>> {
+    if let Some(rect) = overlay {
+        let bounds = ui.available_rect_before_wrap();
+        let left = rect.left() == bounds.left();
+        // A separate layer owns pointer gestures and wheel input without allocating grid space.
+        return Some(
+            egui::Area::new(egui::Id::unique("editor-panel-overlay").with(left))
+                .order(egui::Order::Middle)
+                .fixed_pos(rect.min)
+                .movable(false)
+                .sense(Sense::click_and_drag())
+                .fade_in(false)
+                .constrain_to(ui.available_rect_before_wrap())
+                .default_size(rect.size())
+                .show(ui.ctx(), |ui| {
+                    let mut dim = bounds;
+                    dim.min.y = rect.top();
+                    dim.max.y = rect.bottom();
+                    let shade = ui.ctx().layer_painter(ui.layer_id());
+                    shade.rect_filled(dim, 0., Color32::from_rgba_unmultiplied(4, 5, 6, 80));
+                    shade.rect_filled(rect.translate(vec2(if left { 6. } else { -6. }, 0.)), 0., Color32::from_black_alpha(102));
+                    ui.set_clip_rect(rect);
+                    ui.set_min_size(rect.size());
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+                    egui::Frame::new().fill(theme::palette().panel).inner_margin(egui::Margin::symmetric(8, 0)).show(&mut child, |ui| {
+                        ui.set_min_size(ui.available_size());
+                        draw(ui);
+                    });
+                }),
+        );
+    }
+    if !compact {
+        return panel.show_collapsible(ui, open, draw);
+    }
+    // A wide child must not move the panel's outer edge beyond the viewport.
+    (*open).then(|| {
+        panel.show(ui, |ui| {
+            let rect = ui.max_rect();
+            let mut content = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(*ui.layout()));
+            content.shrink_clip_rect(rect);
+            draw(&mut content);
+        })
+    })
+}
+
 /// Renders the Left Inspector and tabbed Right Zone panels, committing any panel-fold clicks once
 /// after both `show_collapsible` closures return so local booleans never overwrite preference updates.
 pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
-    let ZoneContext { app, scene, lanes, inspector, browser, roll, preview, map_preview, preview_window, mode, sizes } = ctx;
-    let (left_w, right_w) = sizes.side_widths(ui.ctx().content_rect().width());
+    let ZoneContext { app, scene, lanes, inspector, browser, roll, preview, map_preview, preview_window, mode, sizes, mixer_expanded } = ctx;
+    let requested = (app.preferences().show_inspector, app.preferences().show_browser);
+    let layout = sizes.measure(ui, requested.0, requested.1);
+    let (left_w, right_w) = (layout.left, layout.right);
+    let mut bounds = ui.available_rect_before_wrap();
+    if scene.is_some() && !crate::strip::separate_panel_row(ui.ctx()) {
+        bounds.min.y += crate::strip::HEIGHT;
+    }
+    let overlay = |id, dock, width: f32| {
+        (layout.compact && dock == 0. && crate::panel_sizes::compact_visible(ui.ctx(), id) == Some(true)).then(|| {
+            let reserve = timeline::OVERVIEW_H + mixer_expanded.map_or(0., |expanded| sizes.lower_height(true, expanded, bounds.height(), bounds.width()));
+            let size = vec2(width.min(bounds.width()), (bounds.height() - reserve).max(0.));
+            let left = if id == "inspector" { bounds.left() } else { bounds.right() - size.x };
+            Rect::from_min_size(Pos2::new(left, bounds.top()), size)
+        })
+    };
+    let left_overlay = overlay("inspector", left_w, 242.);
+    let right_overlay = overlay("browser", right_w, 238.);
 
     inspector.mode = mode;
     let keys_mode = mode.is_keysounds();
@@ -112,15 +183,19 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
 
     let p = theme::palette();
     let grip_colour = p.canvas;
-    let side = |left: i8, right: i8| egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 });
+    let side = |left: i8, right: i8| {
+        let (left, right) = if layout.compact { (4, 4) } else { (left, right) };
+        egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left, right, top: 0, bottom: 0 })
+    };
 
-    let (mut show_inspector, mut show_browser) = (app.preferences().show_inspector, app.preferences().show_browser);
+    let (mut show_inspector, mut show_browser) = (left_w > 0.0, right_w > 0.0);
     let mut active_tab = RightZoneTab::from_pref(&app.preferences().right_zone_tab);
     let (mut fold_left, mut fold_right) = (false, false);
     let mut inspector_ask = None;
     let mut track_ask = None;
 
-    let left_panel = egui::Panel::left("inspector").exact_size(left_w).frame(side(theme::PANEL_PAD, 12)).show_collapsible(ui, &mut show_inspector, |ui| {
+    let left = egui::Panel::left("inspector").exact_size(left_w).frame(side(theme::PANEL_PAD, 12));
+    let left_panel = show_dock(ui, left, layout.compact, &mut show_inspector, left_overlay, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.right() + 6.0, r.top()), Pos2::new(r.right() + 12.0, r.bottom())), 0.0, grip_colour);
         fold_left = left_header(ui, "Inspector", "PanelLeft", "Hide Left Inspector");
@@ -183,7 +258,8 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
         );
     });
 
-    let right_panel = egui::Panel::right("right-zone").exact_size(right_w).frame(side(12, theme::PANEL_PAD)).show_collapsible(ui, &mut show_browser, |ui| {
+    let right = egui::Panel::right("right-zone").exact_size(right_w).frame(side(12, theme::PANEL_PAD));
+    let right_panel = show_dock(ui, right, layout.compact, &mut show_browser, right_overlay, |ui| {
         let r = ui.max_rect();
         ui.painter().rect_filled(Rect::from_min_max(Pos2::new(r.left() - 12.0, r.top()), Pos2::new(r.left() - 6.0, r.bottom())), 0.0, grip_colour);
         let (next_tab, fold) = right_zone_tab_bar(ui, active_tab);
@@ -215,25 +291,33 @@ pub fn show(ui: &mut egui::Ui, ctx: ZoneContext<'_>) -> ZoneOutcome {
     });
 
     // Drag handles on both panels' inner edges (after the panels, so they win the press there).
-    if let Some(r) = &left_panel {
+    if let Some(r) = &left_panel
+        && !layout.compact
+    {
         crate::panel_sizes::side_grip(ui, app, sizes, crate::panel_sizes::Edge::Inspector, r.response.rect);
     }
-    if let Some(r) = &right_panel {
+    if let Some(r) = &right_panel
+        && !layout.compact
+    {
         crate::panel_sizes::side_grip(ui, app, sizes, crate::panel_sizes::Edge::Side, r.response.rect);
     }
 
-    // Commit fold button clicks & collapsible edge flips in one single preference update.
+    // A temporary fold must not replace the user's preferences or cancel a preview.
+    let mut show_inspector = if left_w > 0.0 { show_inspector } else { requested.0 };
+    let mut show_browser = if right_w > 0.0 { show_browser } else { requested.1 };
     if fold_left {
+        crate::panel_sizes::toggle_compact(ui.ctx(), "inspector", None);
         show_inspector = false;
     }
     if fold_right {
+        crate::panel_sizes::toggle_compact(ui.ctx(), "browser", None);
         show_browser = false;
         if !browser.window_open {
             app.cancel_media_preview();
         }
         browser.row_focused = false;
     }
-    if (show_browser, show_inspector) != (app.preferences().show_browser, app.preferences().show_inspector) {
+    if !layout.compact && (show_browser, show_inspector) != (app.preferences().show_browser, app.preferences().show_inspector) {
         app.update_preferences(|pr| {
             pr.show_browser = show_browser;
             pr.show_inspector = show_inspector;
@@ -301,12 +385,17 @@ fn right_zone_tab_bar(ui: &mut egui::Ui, active: RightZoneTab) -> (Option<RightZ
     // Measure and distribute the 4 tabs across the remaining strip width.
     let tabs_right = (fold_rect.left() - 2.0).max(bar_rect.left() + 40.0);
     let tabs_w = (tabs_right - bar_rect.left()).max(40.0);
-    let font = theme::semibold(11.0);
+    let font = theme::semibold(if tabs_w < 180.0 { 10.0 } else { 11.0 });
     let mut galleys = Vec::with_capacity(RightZoneTab::ALL.len());
     let mut text_sum = 0.0f32;
     for tab in RightZoneTab::ALL {
         let is_active = tab == active;
-        let g = ui.painter().layout_no_wrap(tab.label().to_string(), font.clone(), Color32::PLACEHOLDER);
+        let title = match tab {
+            RightZoneTab::Bookmarks if tabs_w < 180.0 => "Marks",
+            RightZoneTab::Difficulty if tabs_w < 180.0 => "Diff",
+            _ => tab.label(),
+        };
+        let g = ui.painter().layout_no_wrap(title.to_string(), font.clone(), Color32::PLACEHOLDER);
         text_sum += g.size().x;
         galleys.push((tab, is_active, g));
     }

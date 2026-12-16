@@ -76,7 +76,7 @@ fn grouped_file_and_view_menus_preserve_all_items_palette_groups_and_work_folded
 
     let view_rows = crate::menus_data::MENUS.iter().find(|(t, _)| *t == "View").expect("View menu").1;
     let view_ids: Vec<&str> = crate::menus_data::iter_items(view_rows).into_iter().map(|i| i.id).collect();
-    for expected in ["usedOnly", "collapseLayers", "filterLanes", "tallerLanes", "shorterLanes", "workspaceFocus", "workspaceStudio", "editLayout"] {
+    for expected in ["usedOnly", "collapseLayers", "filterLanes", "tallerLanes", "shorterLanes", "editLayout"] {
         assert!(view_ids.contains(&expected), "View menu missing {expected}");
     }
 
@@ -111,13 +111,7 @@ fn grouped_file_and_view_menus_preserve_all_items_palette_groups_and_work_folded
         click_submenu_item(&mut harness, "File", "Import", "Import .osz…");
         assert_eq!(harness.state().import_osz_dialog_requests, before_imports + 1, "Import .osz… clicked at {size:?}");
 
-        // View -> Workspace -> Focus mode / Studio mode switches preset cleanly and closes all menus.
-        click_submenu_item(&mut harness, "View", "Workspace", "Focus mode");
-        assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Focus, "Focus mode via View > Workspace at {size:?}");
-        assert!(!egui::Popup::is_any_open(&harness.ctx), "nested submenu pick must close ancestor menus at {size:?}");
-        click_submenu_item(&mut harness, "View", "Workspace", "Studio mode");
-        assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio, "Studio mode via View > Workspace at {size:?}");
-        assert!(!egui::Popup::is_any_open(&harness.ctx), "nested submenu pick must close ancestor menus at {size:?}");
+        assert!(harness.query_by_label("Focus mode").is_none());
     }
 }
 
@@ -225,7 +219,7 @@ fn kit_dropdown_and_ctrl_k_open_hoisted_pack_and_rebuild_modals_and_guard_missin
 }
 
 #[test]
-fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
+fn first_launch_keyboard_and_studio_toolbar_persist_and_fit_1024px() {
     let scratch = Scratch::new("kittest-w3-focus-studio");
     let data_root = scratch.path("persistent-data");
     std::fs::create_dir_all(&data_root).unwrap();
@@ -252,28 +246,24 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
     assert!(first_harness.query_by_label("Welcome to dawsu!").is_some(), "combined first-launch modal renders");
     assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "DAW-like").is_some());
     assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "osu! Editor").is_some());
-    assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "Focus mode").is_some());
-    assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "Studio mode").is_some());
+    assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "Focus mode").is_none());
+    assert!(first_harness.query_by_role_and_label(egui::accesskit::Role::Button, "Studio mode").is_none());
 
-    // Picking DAW-like and Focus mode does not dismiss until Continue is clicked.
+    // Picking DAW-like does not dismiss until Continue is clicked.
     first_harness.get_by_role_and_label(egui::accesskit::Role::Button, "DAW-like").click();
     first_harness.run_steps(2);
     assert!(first_harness.state().app.first_launch(), "picking key preset alone must not clear first_launch");
-    first_harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus mode").click();
-    first_harness.run_steps(2);
-    assert!(first_harness.state().app.first_launch(), "picking workspace mode alone must not clear first_launch");
-
     first_harness.get_by_role_and_label(egui::accesskit::Role::Button, "Continue").click();
     first_harness.run_steps(3);
     assert!(!first_harness.state().app.first_launch(), "Continue atomically clears first_launch");
     assert_eq!(first_harness.state().app.preferences().key_preset, "DAW");
-    assert_eq!(first_harness.state().app.preferences().workspace_preset, WorkspacePreset::Focus);
+    assert_eq!(first_harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio);
     drop(first_harness);
 
-    // 2. Restart from the same persistent data root: Focus mode persists and fits 1024x720 cleanly
+    // 2. Restart from the same persistent data root: Studio persists and fits 1024x720 cleanly
     //    with both compact_toolbar = false and compact_toolbar = true.
     let reloaded = Application::headless_persistent(data_root.clone());
-    assert_eq!(reloaded.preferences().workspace_preset, WorkspacePreset::Focus);
+    assert_eq!(reloaded.preferences().workspace_preset, WorkspacePreset::Studio);
     assert_eq!(reloaded.preferences().key_preset, "DAW");
     let mut harness = Harness::builder()
         .with_size(egui::vec2(1024.0, 720.0))
@@ -298,17 +288,10 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
         harness.state_mut().app.set_compact_toolbar(compact);
         harness.run_steps(3);
 
-        // Hitsounds tab in Focus mode hides Event Color, Object lines, Playhead controls, and Drum VST3 slot.
-        for hidden in ["Event Color", "Object lines", "Follow", "Center", "Return on stop", "Kit ▾"] {
-            assert!(harness.query_by_label(hidden).is_none(), "Focus Hitsounds (compact={compact}) must hide {hidden}");
+        for name in ["Focus", "Studio"] {
+            assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, name).is_none());
         }
-        // Essential controls + the Focus | Studio toggle stay visible inside 1024x720 with zero overlap.
-        // The toggle is in the top bar (owner, 2026-12-12); the toolbar row ends at Compact toolbar.
-        let focus_rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus").rect();
-        let studio_rect = focus_rect.union(harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio").rect());
-        assert_rect_in_viewport(studio_rect, viewport, &format!("Focus | Studio (compact={compact})"));
         let compact_rect = harness.get_by_label("Compact toolbar").rect();
-        assert!(studio_rect.bottom() <= compact_rect.top() + 0.5, "Focus | Studio sits in the top bar, above the toolbar row");
 
         let visible_without_scroll: &[&str] = if compact {
             &["Hitsounds", "Drums", "Keysounds", "Select", "Draw", "Erase", "Insert volume presets", "Audition"]
@@ -334,12 +317,12 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
         }
     }
 
-    // Switching to Drums tab in Focus mode shows the Drum VST3 instrument slot & Kit ▾.
+    // Switching to Drums tab in Studio shows the Drum VST3 instrument slot & Kit ▾.
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Drums").click();
     harness.run_steps(3);
     assert!(harness.query_by_label("Kit ▾").is_some(), "Focus Drums tab must show Drum VST3 slot & Kit ▾");
 
-    // Switching to Keysounds tab in Focus mode shows Ghosts & Typing.
+    // Switching to Keysounds tab in Studio shows Ghosts & Typing.
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
     harness.run_steps(3);
     assert!(harness.query_by_label("Ghosts").is_some());
@@ -347,11 +330,6 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").click();
     harness.run_steps(3);
 
-    // Clicking Studio switches immediately back to Studio mode; the toggle stays to go back.
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio").click();
-    harness.run_steps(3);
-    assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Studio);
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Focus").is_some());
     // At 1024 px with the Drum VST3 slot, Studio's extras sit in the toolbar's `…` menu
     // (R-TOOLBAR-COLLAPSE); they are still there, one click away. The new preset's toolbar takes a
     // few frames to find its step.
@@ -368,16 +346,14 @@ fn first_launch_modal_and_focus_studio_preset_persist_and_fit_1024px() {
         harness.run_steps(2);
     }
 
-    // Switching via Preferences › Editor view works too and persists to disk.
+    // The retired switch is absent from Preferences too.
     click_menu_item(&mut harness, "File", "Preferences…");
     harness.run_steps(2);
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Editor view").click();
     harness.run_steps(2);
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus mode").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Focus);
+    assert!(harness.query_by_label("Focus mode").is_none());
     let persisted = Application::headless_persistent(data_root);
-    assert_eq!(persisted.preferences().workspace_preset, WorkspacePreset::Focus);
+    assert_eq!(persisted.preferences().workspace_preset, WorkspacePreset::Studio);
 }
 
 #[test]

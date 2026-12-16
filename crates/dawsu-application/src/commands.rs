@@ -296,9 +296,8 @@ pub fn catalogue() -> CommandCatalog<Application> {
         |app| {
             if let Some(start) = app.document().and_then(selection_start) {
                 app.seek(start);
-                if !app.is_playing() {
+                if !app.transport_playing() {
                     app.play_pause();
-                    app.notify_outbound_play_toggle(app.is_playing());
                 }
             }
             Ok(())
@@ -567,7 +566,6 @@ pub fn catalogue() -> CommandCatalog<Application> {
         areas::HS_PLAYBACK,
         |app| {
             app.play_pause();
-            app.notify_outbound_play_toggle(app.is_playing());
             Ok(())
         },
         Some(|app| app.document.is_some()),
@@ -576,10 +574,8 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("stop", "Stop playback, or go to start when stopped").keys(&[K::plain(Key::NumPad0)]),
         areas::HS_PLAYBACK,
         |app| {
-            if app.is_playing() {
-                app.stop();
-                app.notify_outbound_play_toggle(false);
-                app.commit_tap_take();
+            if app.transport_playing() {
+                app.stop_transport();
             } else {
                 app.seek(0.0);
                 app.notify_outbound_seek(0.0);
@@ -673,11 +669,19 @@ pub fn catalogue() -> CommandCatalog<Application> {
             if locators_to_selection(app) {
                 app.cycle = true;
                 app.cycle_changed();
-                app.play_from(app.locator_left);
-                if app.live_sync_is_playing() || !app.preferences().live_sync_control_osu_play {
-                    app.notify_outbound_seek(app.locator_left);
+                let start_leader = app.controls_leader_playback() && !app.transport_playing();
+                if start_leader
+                    || (app.live_sync.is_transport_synced(&app.preferences)
+                        && app.preferences.live_sync_audio_routing == dawsu_live_sync::SyncAudioRouting::VisualOnly)
+                {
+                    app.seek(app.locator_left);
                 } else {
-                    app.notify_outbound_play_toggle(app.is_playing());
+                    app.play_from(app.locator_left);
+                }
+                if start_leader {
+                    app.notify_outbound_play_toggle(true);
+                } else {
+                    app.notify_outbound_seek(app.locator_left);
                 }
             }
             Ok(())

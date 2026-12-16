@@ -129,6 +129,8 @@ pub fn transient_colors() -> [Color32; 3] {
 pub struct SongTransient {
     /// Index into the song's `WaveBin` array (fixed in song time).
     pub bin: usize,
+    /// Signed correction from this bin’s centre to the fine waveform attack.
+    pub correction_ms: f64,
     /// Dominant drum band (`0` = Kick, `1` = Snare, `2` = Hats).
     pub drum: usize,
     /// Vivid, full-alpha instrument color (`transient_colors()[drum]`).
@@ -137,7 +139,7 @@ pub struct SongTransient {
 
 /// Precomputes discrete song-time drum transients once from raw `WaveBin`s.
 /// Uses per-band positive onset flux over a rolling local baseline plus an amplitude jump check,
-/// walking up to 2 bins forward to place one crisp line at the attack peak.
+/// looking ahead only for timbre. The fine waveform supplies the precise attack time.
 pub fn detect_bin_transients(bins: &[WaveBin]) -> Vec<SongTransient> {
     const MIN_AMP: f32 = 0.12;
     const BASELINE_WIN: usize = 4;
@@ -203,7 +205,8 @@ pub fn detect_bin_transients(bins: &[WaveBin]) -> Vec<SongTransient> {
             let peak_bands = bands_of(&bins[peak]);
             let raw_drum = track_band.unwrap_or_else(|| dominant_drum(peak_bands));
             let drum = refine_transient_drum(raw_drum, band_flux, peak_bands);
-            out.push(SongTransient { bin: peak, drum, color: palette[drum] });
+            // Look ahead for the drum colour only. The line belongs at the attack.
+            out.push(SongTransient { bin: i, correction_ms: 0., drum, color: palette[drum] });
             i = peak + TRANSIENT_COOLDOWN_COLS;
         } else {
             i += 1;
@@ -475,6 +478,48 @@ pub struct WaveMipmap {
 }
 
 impl WaveMipmap {
+    /// Resolve each coarse spectral candidate once, using the waveform already decoded by the
+    /// worker. Compare 2 ms of rising energy to the preceding 5 ms, independent of screen zoom.
+    pub fn refine_attacks(&mut self, levels: &dawsu_application::WaveLevels) {
+        let Some(fine) = levels.levels.first() else { return };
+        let rms = &fine.rms;
+        if rms.is_empty() || self.len == 0 || levels.duration_ms <= 0. {
+            return;
+        }
+        let ms = levels.duration_ms / rms.len() as f64;
+        let bin_ms = levels.duration_ms / self.len as f64;
+        // Never allow adjacent candidates to trade places.
+        let reach = (bin_ms * (TRANSIENT_COOLDOWN_COLS as f64 * 0.5)).min(18.);
+        let back = (5. / ms).round().max(1.) as usize;
+        let ahead = (2. / ms).round().max(1.) as usize;
+        if rms.len() < back + ahead {
+            return;
+        }
+        let sum = |xs: &[u8]| xs.iter().map(|&x| i64::from(x)).sum::<i64>();
+        for hit in &mut self.transients {
+            let centre = (hit.bin as f64 + 0.5) * bin_ms;
+            let lo = (((centre - reach) / ms).ceil() as usize).max(back);
+            let hi = (((centre + reach) / ms).floor() as usize).min(rms.len() - ahead);
+            if lo > hi {
+                continue;
+            }
+            let mut past = sum(&rms[lo - back..lo]);
+            let mut next = sum(&rms[lo..lo + ahead]);
+            let mut best = 0;
+            for k in lo..=hi {
+                let rise = next * back as i64 - past * ahead as i64;
+                if rise > best {
+                    best = rise;
+                    hit.correction_ms = k as f64 * ms - centre;
+                }
+                if k < hi {
+                    past += i64::from(rms[k]) - i64::from(rms[k - back]);
+                    next += i64::from(rms[k + ahead]) - i64::from(rms[k]);
+                }
+            }
+        }
+    }
+
     pub fn build(bins: &[WaveBin]) -> Self {
         let len = bins.len();
         let transients = detect_bin_transients(bins);
@@ -686,6 +731,15 @@ mod tests {
         assert!(is_onset(2.0, 30.0));
         assert!(!is_onset(28.0, 30.0), "a steady level is no onset");
         assert!(!is_onset(0.0, 2.0), "a tiny column is no onset");
+    }
+
+    #[test]
+    fn drum_marker_tracks_the_attack_instead_of_the_later_peak() {
+        let mut bins = vec![bin(0., 0., 0., 0.); 20];
+        for (i, amp) in [0.45, 0.65, 0.9, 1.].into_iter().enumerate() {
+            bins[8 + i] = bin(amp, 1., 0., 0.);
+        }
+        assert_eq!(detect_bin_transients(&bins)[0].bin, 8);
     }
 
     #[test]

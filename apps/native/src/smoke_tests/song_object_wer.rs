@@ -21,6 +21,40 @@ fn has_addition(app: &dawsu_application::Application, time_ms: f64, addition: Hi
 }
 
 #[test]
+fn song_object_circles_stay_visible_at_the_same_time_on_hover() {
+    let scratch = Scratch::new("design-c-song-ticks");
+    let (source, _) = super::copy_synthetic_multi_diff(&scratch);
+    super::media_browser::write_wav(&source.parent().unwrap().join("song.wav"), 44_100, 1, 16, 44_100 * 5);
+    let raw = fs::read_to_string(&source).unwrap().replace("audio.mp3", "song.wav");
+    fs::write(&source, raw).unwrap();
+    let mut h = build_harness_with_size(&scratch, DEFAULT_WITH_OVERVIEW);
+    // This test checks a vector circle. A saved skin can load a sprite between frames.
+    h.state_mut().preview.skin = crate::skin::Skin::argon_for_tests();
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    super::step_until(&mut h, std::time::Duration::from_secs(8), |n| !n.app.active_waveform().is_empty());
+    h.run_steps(3);
+    let n = h.state();
+    let (_, ms, object) = n.song.points[0];
+    let top = n.view.drop_geom.timeline.top() + crate::timeline::RULER_H;
+    let x = n.view.drop_geom.time_left + n.view.x_of(ms);
+    let pos = egui::pos2(x, top + n.view.song_height / 2.);
+    let circle = |h: &egui_kittest::Harness<'_, crate::Native>| {
+        h.output().shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.center.distance(pos)<1. && c.radius>3.))
+    };
+    assert!(circle(&h), "idle circle at {pos:?}");
+    h.input_mut().events.push(Event::PointerMoved(pos));
+    h.run_steps(2);
+    assert!(circle(&h));
+    for pressed in [true, false] {
+        h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+    }
+    h.run_steps(3);
+    assert!(h.state().app.selected_song_objects().contains(&object));
+    assert_eq!(h.state().app.position_ms(), ms);
+}
+
+#[test]
 fn song_object_click_arrow_step_and_wer_toggle_end_to_end() {
     let scratch = Scratch::new("kittest-song-object-wer");
     let map = scratch.path("WerJourney.osu");

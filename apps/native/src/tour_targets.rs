@@ -12,7 +12,6 @@ use std::collections::HashMap;
 pub enum TourTarget {
     BrandMenus,
     Transport,
-    WorkspaceSwitch,
     HeaderActions,
     RibbonModes,
     RibbonColor,

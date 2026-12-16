@@ -139,6 +139,11 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        if !review && self.edit_disputed() {
+            self.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
+            self.bump_view_revision();
+            return;
+        }
         self.remember_vst3_instruments();
         if self.has_dirty_keysounds() {
             if let Err(err) = keysound_session::save_dawsuks_to(self, None, false) {

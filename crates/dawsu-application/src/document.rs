@@ -42,6 +42,9 @@ pub struct Document {
     pub(crate) written: Hitsounds,
     /// Last on-disk decompiled hitsounds shared with external editors (3-way Live Sync baseline).
     pub(crate) sync_base: Hitsounds,
+    pub(crate) delivery: crate::live_sync_merge::Delivery,
+    /// External merges preserve editing IDs, while recovery reopens the compile base in disk order.
+    pub(crate) recovery_order: recovery::DiskOrder,
     /// SHA-256 hex digest of the last `.osu` bytes loaded, saved, or merged (loop prevention).
     pub(crate) last_synced_sha256: String,
     /// What the last Save left out of the `.osu`, listed while each part still holds it.
@@ -146,6 +149,8 @@ impl Document {
             compile_base,
             written,
             sync_base,
+            delivery: Default::default(),
+            recovery_order: Default::default(),
             last_synced_sha256,
             left_out: Vec::new(),
             owned_hs_circles: BTreeSet::new(),

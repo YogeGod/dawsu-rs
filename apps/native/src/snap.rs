@@ -143,6 +143,8 @@ pub fn chip(ui: &mut egui::Ui, beats: u32, divisor: u32) {
 pub const SLIDER_WIDTH: f32 = 174.0;
 /// The snap slider's width when the ribbon is narrow: the same eight stops, closer together.
 pub const NARROW_SLIDER_WIDTH: f32 = 70.0;
+/// Leave space for named mode and tool buttons on the smallest single-row toolbar.
+pub const COMPACT_SLIDER_WIDTH: f32 = 48.;
 
 pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Group, width: f32) -> Option<u32> {
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, 20.0), egui::Sense::click_and_drag());
@@ -173,22 +175,22 @@ pub fn slider(ui: &mut egui::Ui, beats: u32, divisor: u32, on: bool, group: Grou
     let fade = |c: egui::Color32| if on && ui.is_enabled() { c } else { c.gamma_multiply(0.5) };
     let x = |k: usize| rect.left() + pad + track_w * k as f32 / (STOPS.len() - 1) as f32;
     let y = rect.center().y;
-    let accent = ui.visuals().selection.bg_fill;
-    painter.line_segment(
-        [egui::pos2(x(0), y), egui::pos2(x(STOPS.len() - 1), y)],
-        egui::Stroke::new(2.0, fade(ui.visuals().widgets.noninteractive.bg_stroke.color)),
-    );
-    painter.line_segment([egui::pos2(x(0), y), egui::pos2(x(index), y)], egui::Stroke::new(2.0, fade(accent)));
-    let presets = group.presets();
-    for (k, stop) in STOPS.iter().enumerate() {
-        let tick = if presets.contains(stop) { colour(divisor_colour(*stop)) } else { egui::Color32::from_gray(0x55) };
-        painter.rect_filled(egui::Rect::from_center_size(egui::pos2(x(k), y), egui::vec2(2.0, 10.0)), crate::theme::RADIUS_MARK, fade(tick));
+    // Show divisor colours during interaction and the quiet gold track at rest.
+    let detail = response.hovered() || response.has_focus() || response.dragged();
+    let snap = fade(if detail { colour(snap_colour(beats, divisor)) } else { egui::Color32::from_rgb(244, 196, 87) });
+    painter.hline(x(0)..=x(STOPS.len() - 1), y, egui::Stroke::new(4., fade(crate::theme::palette().selected)));
+    painter.hline(x(0)..=x(index), y, egui::Stroke::new(4., snap));
+    if detail {
+        let presets = group.presets();
+        for (k, stop) in STOPS.iter().enumerate() {
+            let tick = if presets.contains(stop) { colour(divisor_colour(*stop)) } else { egui::Color32::from_gray(85) };
+            painter.vline(x(k), y - 5. ..=y + 5., egui::Stroke::new(2., fade(tick)));
+        }
     }
-    let snap = fade(colour(snap_colour(beats, divisor)));
     if on_stop(beats, divisor) {
-        painter.circle_filled(egui::pos2(x(index), y), 7.0, snap);
+        painter.circle_filled(egui::pos2(x(index), y), 5., snap);
     } else {
-        painter.circle(egui::pos2(x(index), y), 6.0, ui.visuals().extreme_bg_color, egui::Stroke::new(2.0, snap));
+        painter.circle(egui::pos2(x(index), y), 5., ui.visuals().extreme_bg_color, egui::Stroke::new(2., snap));
     }
     if response.has_focus() {
         painter.rect_stroke(rect.expand(2.0), crate::theme::RADIUS_SMALL, ui.visuals().selection.stroke, egui::StrokeKind::Outside);

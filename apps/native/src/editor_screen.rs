@@ -35,7 +35,13 @@ impl Native {
         if ribbon_ask.lanes_changed {
             self.token = None;
         }
-        if ribbon_ask.toggle_mixer {
+        let panel_row = self.scene.is_some() && strip::separate_panel_row(ctx);
+        let (compact_ask, toggle) = if let Some(scene) = self.scene.as_ref().filter(|_| panel_row) {
+            strip::compact(ui, &mut self.app, scene, &mut self.browser, self.selection_stamp.as_deref())
+        } else {
+            (None, false)
+        };
+        if toggle || ribbon_ask.toggle_mixer {
             let next = !self.app.preferences().show_controller;
             self.app.update_preferences(|pr| pr.show_controller = next);
             self.app.save_preferences();
@@ -60,6 +66,7 @@ impl Native {
         crate::perf_probe::probe!(zones_probe = "editor.zones");
         // Cubase 3-Zone side panels: Left Inspector + tabbed Right Zone (Media | History | Bookmarks | Difficulty).
         self.inspector.selected_slider_bodies = self.view.slider_lanes.selected_bodies_vec(&self.app);
+        let mixer_visible = self.mixer.open && self.app.preferences().show_controller;
         let zone_outcome = workspace_zones::show(
             ui,
             workspace_zones::ZoneContext {
@@ -74,10 +81,14 @@ impl Native {
                 preview_window: &mut self.preview_window,
                 mode: inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled)),
                 sizes: &mut self.view.sizes,
+                mixer_expanded: mixer_visible.then_some(self.mixer.compact_expanded),
             },
         );
+        let dismissed = panel_sizes::take_media_dismissal(ctx);
         if self.zones.right_zone.is_some() && zone_outcome.rects.right_zone.is_none() {
-            self.app.cancel_media_preview();
+            if !self.browser.window_open && (dismissed || !self.app.preferences().show_browser) {
+                self.app.cancel_media_preview();
+            }
             self.browser.row_focused = false;
         }
         self.zones = zone_outcome.rects;
@@ -113,13 +124,17 @@ impl Native {
             }
             None => {}
         }
-        self.view.mixer = self.mixer.open && self.app.preferences().show_controller;
+        self.view.mixer = mixer_visible;
+        self.mixer.compact = self.view.sizes.client_width(ctx) < 1092.;
+        self.view.mixer_expanded = if self.mixer.compact { self.mixer.compact_expanded } else { self.mixer.expanded };
+        self.mixer.keysounds = self.keys_mode;
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             // The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip`), visible across Hitsounds, Drums, and Keysounds.
             crate::perf_probe::probe!(strip_probe = "editor.strip");
             if let Some(scene) = self.scene.as_ref() {
-                match strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) {
+                let ask = if panel_row { compact_ask } else { strip::show(ui, scene, self.app.is_busy(), self.app.shared_base_enabled(), &self.strip_matched) };
+                match ask {
                     Some(strip::Ask::Open(path)) => self.app.request_open(path),
                     Some(strip::Ask::Studio) => self.shared_base.show_window(),
                     // Tauri `captureBase`: ask first when a Base is already there, else capture and say how many moments.
@@ -149,9 +164,15 @@ impl Native {
             }
             crate::perf_probe::probe_end!(strip_probe);
             crate::live_sync_ui::conflict_banner(ui, &mut self.app);
-            let playhead = self.app.visual_position_ms();
+            // Overlay Areas own pointer events. Clipping the entire timeline also cuts off the overview below them.
+            // While stable plays, preview the held ruler locally. No intermediate
+            // audio seeks, even if the pointer stays still beyond clock suppression.
+            let sync_scrub =
+                self.app.live_sync_osu_scroll_active() && self.app.preferences().live_sync_direction == dawsu_application::SyncDirection::Bidirectional;
+            let playhead = self.view.last_scrub_ms.filter(|_| sync_scrub && self.view.ruler_scrubbing).unwrap_or_else(|| self.app.visual_position_ms());
             let prev_follow = self.follow.mode;
-            let width_px = ui.available_width() - timeline::header_width(ctx.content_rect().width());
+            let header_w = timeline::header_width(self.view.sizes.client_width(ctx));
+            let width_px = (ui.available_width() - header_w).max(1.0);
             let osu_preset = self.app.preferences().key_preset == "osu!";
             let live_sync_scroll = self.app.live_sync_osu_scroll_active();
             let live_sync_interacting = self.view.ruler_scrubbing || self.view.cycle_drag.is_some();
@@ -167,7 +188,7 @@ impl Native {
                 let _ = self.follow.sync_center_for_live_sync(false, false, seek_rev, playhead, 0.0, false);
                 if let Some(scroll) = self.follow.sync_and_scroll(
                     self.app.preferences().follow,
-                    self.app.is_playing(),
+                    self.app.transport_playing(),
                     seek_rev,
                     self.view.start_ms,
                     f64::from(width_px) * self.view.ms_per_px,
@@ -217,24 +238,21 @@ impl Native {
                     let _ = self.follow.sync_center_for_live_sync(true, false, seek_rev, playhead, f64::from(width_px) * self.view.ms_per_px, true);
                 }
             } else if (self.view.start_ms - prev_start_ms).abs() > 1e-6 && !osu_center_lock {
-                self.follow.suspend_if_playing(self.app.is_playing());
+                self.follow.suspend_if_playing(self.app.transport_playing());
             }
             self.mixer_rect = self.view.mixer_rect;
             crate::perf_probe::probe!(diag_probe = "editor.mixer+diagnostics");
             if let Some(mr) = self.mixer_rect {
                 ui.scope_builder(egui::UiBuilder::new().max_rect(mr), |ui| {
-                    ui.set_clip_rect(mr);
+                    ui.shrink_clip_rect(mr);
                     mixer::show(ui, &mut self.app, self.scene.as_ref(), &self.lanes, &mut self.mixer);
                 });
             }
             // The overview row's header cell (timeline.rs: the header's width, the bottom 45 px).
-            let cell = egui::Rect::from_min_max(
-                egui::pos2(area.left(), area.bottom() - 45.0),
-                egui::pos2(area.left() + timeline::header_width(ctx.content_rect().width()), area.bottom()),
-            );
+            let cell = egui::Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 45.0), egui::pos2(area.left() + header_w, area.bottom()));
             diagnostics::show(ui, &mut self.app, self.scene.as_ref(), &mut self.ribbon, cell, self.view.sound_first);
             // The problem strip's object ticks and view frame.
-            self.inspector.view = (self.view.start_ms, f64::from(area.width() - timeline::header_width(ctx.content_rect().width())) * self.view.ms_per_px);
+            self.inspector.view = (self.view.start_ms, f64::from(width_px) * self.view.ms_per_px);
 
             crate::perf_probe::probe_end!(diag_probe);
             crate::perf_probe::probe!("editor.actions");
@@ -264,10 +282,14 @@ impl Native {
                     }
                     timeline::Action::TimelineInteract => {
                         if !osu_center_lock {
-                            self.follow.suspend_if_playing(self.app.is_playing());
+                            self.follow.suspend_if_playing(self.app.transport_playing());
                         }
                     }
                     timeline::Action::Seek(ms) => {
+                        if sync_scrub && self.view.ruler_scrubbing {
+                            ctx.request_repaint();
+                            continue;
+                        }
                         self.app.seek_timeline(ms);
                         if !self.view.ruler_scrubbing {
                             if song_object_selected {
@@ -416,6 +438,13 @@ impl Native {
                         // A held tool key takes its tool before the stroke starts, and gives it back once
                         // the stroke ends (Tauri `notifyStrokeStart`, `notifyStrokeEnd`).
                         if phase == dawsu_application::PointerPhase::Down {
+                            // Escape returns focus to the panel opener. A drag doesn't generate
+                            // a click to release it, so give shortcuts back to the timeline here.
+                            if !ctx.text_edit_focused()
+                                && let Some(id) = ctx.memory(|m| m.focused())
+                            {
+                                ctx.memory_mut(|m| m.surrender_focus(id));
+                            }
                             self.stroke = true;
                             self.quasimode.stroke_start(&mut quasimode::AppHost { app: &mut self.app, dragging: true });
                             self.app.set_viewport(self.view.start_ms, 1.0 / self.view.ms_per_px, self.app.row_height());
@@ -484,7 +513,7 @@ impl Native {
                     }
                     timeline::Action::Fit => {
                         if !live_sync_scroll {
-                            self.follow.suspend_if_playing(self.app.is_playing());
+                            self.follow.suspend_if_playing(self.app.transport_playing());
                         }
                         self.fit_timeline(ctx);
                     }
@@ -592,6 +621,9 @@ impl Native {
                 && !self.view.ruler_scrubbing
                 && let Some(ms) = prev_scrub_ms
             {
+                if sync_scrub {
+                    self.app.seek_timeline(ms);
+                }
                 self.app.notify_outbound_seek(ms);
             }
             if self.follow.mode != prev_follow {

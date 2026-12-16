@@ -30,7 +30,17 @@ use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const PREVIEW_CARD_RESERVE_H: f32 = 192.0;
+fn edit_block(app: &Application) -> Option<&'static str> {
+    if app.document().is_none() {
+        Some("Open a difficulty first.")
+    } else if app.is_busy() {
+        Some("Wait for the task to finish.")
+    } else if app.is_stroke_open() {
+        Some("Finish the current edit.")
+    } else {
+        None
+    }
+}
 
 /// A Browser sample being dragged (Tauri `sampleDragType`): its path in the location's folder, and
 /// the folder root when it comes from Hitsound Library or a Custom Folder.
@@ -171,6 +181,10 @@ pub struct Browser {
     pub filters_open: bool,
     pub(crate) selected_key: Option<String>,
     pub(crate) selected_keys: Vec<String>,
+    /// Updated when the result set or the selection changes, never by scanning rows on paint.
+    pub(crate) visible_picks: usize,
+    pub(crate) primary_index: Option<usize>,
+    pub(crate) missing_pick: bool,
     pub(crate) selection_anchor: Option<String>,
     pub(crate) services: state::Services,
     /// Watches the shown folder so new or removed samples show up (P2-04 S6).
@@ -210,6 +224,9 @@ impl Browser {
         self.location = next;
         self.selected_key = None;
         self.selected_keys.clear();
+        self.visible_picks = 0;
+        self.primary_index = None;
+        self.missing_pick = false;
         self.selection_anchor = None;
         self.confirm_delete_mapset = None;
         self.query.similar_to = None;
@@ -247,8 +264,7 @@ impl Browser {
 /// The docked Media tab. Keeps the full docked browser visible even when the pop-out window is open.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser) {
     ui.push_id("browser-docked", |ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(4.0, 6.0);
-        ui.add_space(6.0);
+        ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
         let prev_stamp = state.last_mapset_stamp.clone();
         let place = state::refresh(ui.ctx(), app, scene, state);
         if prev_stamp != state.last_mapset_stamp || !matches!(state.location, MediaLocation::Mapset) {
@@ -280,8 +296,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                     pack_active: !state.filters.packs.is_empty(),
                     folder_active: state.query.folder.is_some(),
                     shown: cache.result.rows.len(),
-                    has_map: app.document().is_some(),
-                    busy: app.is_busy(),
+                    blocked: crate::browser::edit_block(app),
                 },
                 &mut state.auto_fit_pack,
             );
@@ -289,17 +304,45 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
         if import_pack {
             actions::import_visible_pack(app, state);
         }
-        let confirm_reserve = if state.confirm_delete_mapset.is_some() { 68.0 } else { 0.0 };
-        let budget = (ui.available_height() - PREVIEW_CARD_RESERVE_H - confirm_reserve).max(92.0);
-        if let Some(ev) = list(ui, app, state, &place, budget, false) {
+        table_and_preview(ui, app, scene, state, &place, false);
+    });
+}
+
+/// Measure the footer from the bottom before allocating the virtual list. On very short
+/// screens the outer scroll area keeps the last row of actions reachable.
+fn table_and_preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, place: &state::Place, wide: bool) {
+    let h = ui.available_height();
+    // The largest stacked footer uses 274 points, plus a table and its 10-point gap.
+    let min_height = if state.confirm_delete_mapset.is_some() { 470. } else { 364. };
+    let mut draw = |ui: &mut egui::Ui| {
+        let mut area = ui.available_rect_before_wrap();
+        area.set_height(h.max(min_height));
+        if !wide {
+            let width = area.width();
+            // The compact dock already has four points of padding, the overlay eight, and the wide dock twelve.
+            let inset = if width < 200. {
+                8.
+            } else if width < 240. {
+                4.
+            } else {
+                ((width - 240.) / 2.).min(2.)
+            };
+            area = area.shrink2(egui::vec2(inset, 0.));
+        }
+        let mut bottom = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::bottom_up(egui::Align::Min)));
+        preview(&mut bottom, app, scene, state, if wide && h > 540. { 72. } else { 33. });
+        show_delete_confirm_bar(&mut bottom, app, state);
+        let budget = (bottom.available_height() - 10.).max(80.);
+        if let Some(ev) = list(ui, app, state, place, budget, wide) {
             actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
         }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            ui.add_space(6.0);
-            preview(ui, app, scene, state, 36.0);
-            show_delete_confirm_bar(ui, app, state);
-        });
-    });
+        ui.advance_cursor_after_rect(bottom.min_rect());
+    };
+    if h < min_height {
+        egui::ScrollArea::vertical().id_salt("sample-actions").auto_shrink([false, false]).show(ui, draw);
+    } else {
+        draw(ui);
+    }
 }
 
 /// The list (or its empty state) for either view. Returns the table's event.
@@ -354,6 +397,7 @@ pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
         TableState {
             selected_key: state.selected_key.as_deref(),
             selected_keys: &state.selected_keys,
+            visible_picks: state.visible_picks,
             drag_ctx: DragContext { is_external: !matches!(state.location, MediaLocation::Mapset), root: Some(root) },
             is_mapset: matches!(state.location, MediaLocation::Mapset),
             focus_next: &mut view.focus_next,
@@ -388,21 +432,36 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let busy = app.is_busy();
     let has_map = app.document().is_some();
     let active_lane = scene.and_then(|s| s.lanes.get(app.active_lane()));
-    let target_title = active_lane.filter(|l| l.can_replace && !busy).map(|l| {
+    let target = active_lane.filter(|l| l.can_replace && has_map).map(|l| {
         let sound = crate::lanes::lane_sound(&l.name, l.group, l.index, l.family.as_deref());
-        match l.group {
-            Some(group) => format!("{}{} {}", group[..1].to_uppercase(), &group[1..], sound.name),
-            None => sound.name,
+        let set = sound.set.trim_end_matches(" · skin");
+        if l.group.is_some() && !sound.name.starts_with(set) { format!("{} {}", set, sound.name) } else { sound.name }
+    });
+    let selected_count = state.visible_picks;
+    let key = state.selected_key.as_deref();
+    let file = key.and_then(|k| k.rsplit('/').next());
+    let short = selected.as_ref().and_then(|d| d.short.clone()).unwrap_or_else(|| file.unwrap_or("No sample").to_owned());
+    let blocked = edit_block(app).or_else(|| {
+        if state.missing_pick {
+            Some("Sample not found.")
+        } else if selected_count == 0 && !state.selected_keys.is_empty() {
+            Some("Select a visible sample.")
+        } else if file.is_none() {
+            Some("Choose a sample.")
+        } else if selected.is_none() {
+            Some("Sample not found.")
+        } else {
+            None
         }
     });
-    let select_tooltip = target_title.as_ref().map_or_else(|| "Select a replaceable lane first".to_string(), |t| format!("Assign to {t}"));
-    let selected_count = actions::selected_visible(state).len();
-    let import_tooltip = if selected_count > 1 && state.auto_fit_pack {
-        format!("Auto-fit {selected_count} selected samples into matching osu! slots in one Undo step (unmatched samples are added as new lanes)")
-    } else if selected_count > 1 {
-        format!("Import {selected_count} selected samples as new timeline lanes")
+    let secondary = if selected_count > 1 {
+        facets_ui::group_label("selected", selected_count, state.auto_fit_pack)
+    } else if !matches!(state.location, MediaLocation::Mapset) || selected.as_ref().is_some_and(|s| s.flac) || key.is_none() {
+        "Add lane".into()
+    } else if state.source.as_ref().is_some_and(|s| key.is_some_and(|k| s.lane_rows.contains_key(k))) {
+        "Show lane".into()
     } else {
-        "Import as a new timeline lane".to_string()
+        "Add or show lane".into()
     };
     let preview_snap = state.selected_key.as_deref().and_then(|sel| app.media_preview_snapshot().filter(|s| s.key == sel));
     let tags_ready = state.services.tags.as_ref().is_some_and(|t| t.state() == TagsState::Ready);
@@ -411,6 +470,7 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let mut notes = Vec::new();
     if let Some(d) = &selected {
         notes.push((d.pack_line.clone(), p.muted));
+        notes.push((d.role.label().to_string(), wave_paint::role_color(d.role)));
         if let Some(n) = &d.role_note {
             notes.push((n.clone(), p.warning));
         }
@@ -421,19 +481,20 @@ pub(crate) fn preview(ui: &mut egui::Ui, app: &mut Application, scene: Option<&S
     let footer = PreviewFooterState {
         auto_play: app.preferences().media_auto_play,
         similar_active: state.query.similar_to.is_some(),
-        has_selection: state.selected_key.is_some(),
+        file,
+        short,
+        target,
+        blocked,
+        secondary,
+        slider: active_lane.is_some_and(|l| !l.can_replace),
         selected_count,
-        selected_is_flac: selected_count <= 1 && selected.as_ref().is_some_and(|d| d.flac),
-        can_select: has_map && target_title.is_some() && state.selected_key.is_some(),
-        select_tooltip: &select_tooltip,
-        can_import: !busy && has_map && selected_count > 0,
-        import_tooltip: &import_tooltip,
+        selected_is_flac: selected.as_ref().is_some_and(|d| d.flac),
         can_delete_mapset: !busy && has_map && matches!(state.location, MediaLocation::Mapset) && selected_count > 0,
         auto_fit_pack: state.auto_fit_pack,
         trim_to_attack: app.preferences().media_trim_to_attack,
         favorite,
         wave_h,
-        wave_color: selected.as_ref().map_or(p.accent, |d| wave_paint::role_color(d.role)),
+
         notes,
     };
     if let Some(action) = crate::browser_preview::show(ui, preview_snap.as_ref(), footer) {
@@ -467,7 +528,7 @@ pub(crate) fn show_delete_confirm_bar(ui: &mut egui::Ui, app: &mut Application, 
         .corner_radius(egui::CornerRadius::same(crate::theme::RADIUS_SMALL))
         .inner_margin(egui::Margin::symmetric(8, 6))
         .show(ui, |ui| {
-            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 64.), egui::Layout::top_down(egui::Align::Min), |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 4.0);
                 ui.label(RichText::new(format!("Delete {} sample(s) from mapset folder? (Backed up to removed-samples)", keys.len())).size(11.0).color(p.text));
@@ -507,6 +568,7 @@ pub(crate) fn show_delete_confirm_bar(ui: &mut egui::Ui, app: &mut Application, 
 /// What the preview card says about the selected sample.
 pub(crate) struct SelectedDetails {
     pub(crate) role: Role,
+    pub(crate) short: Option<String>,
     pub(crate) pack_line: String,
     pub(crate) role_note: Option<String>,
     pub(crate) flac: bool,
@@ -516,7 +578,7 @@ pub(crate) fn selected_details(state: &Browser) -> Option<SelectedDetails> {
     let key = state.selected_key.as_deref()?;
     let source = state.source.as_ref()?;
     let entries = source.entries.as_slice();
-    let index = entries.iter().position(|e| e.rel_path == key)?;
+    let index = state.primary_index.filter(|&i| entries.get(i).is_some_and(|e| e.rel_path == key))?;
     let facet = source.facets.samples.get(index)?;
     let pack = source.facets.packs.get(facet.pack)?;
     let mut pack_line = format!("Pack: {}", pack.name);
@@ -532,7 +594,8 @@ pub(crate) fn selected_details(state: &Browser) -> Option<SelectedDetails> {
         RoleSource::FileName => None,
         RoleSource::Pack => None,
     };
-    Some(SelectedDetails { role, pack_line, role_note, flac: entries[index].codec == AudioCodec::Flac })
+    let short = facet.slot.map(|slot| crate::browser_table::slot_name(&slot.label(), slot.index));
+    Some(SelectedDetails { short, role, pack_line, role_note, flac: entries[index].codec == AudioCodec::Flac })
 }
 
 #[cfg(test)]

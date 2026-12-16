@@ -514,7 +514,7 @@ fn toggles_and_pills_stay_inside_their_rect_when_hovered_or_pressed() {
     open_copied_map(&mut h, source);
     h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
     h.run_steps(6);
-    let labels = ["Focus", "Studio", "Snap mode", "Compact toolbar", "Left Inspector", "Volume and Mixer", "Side Panel", "Follow"];
+    let labels = ["Time signatures", "Hitsounds", "Snap mode", "Compact toolbar", "Left Inspector", "Volume and Mixer", "Side Panel", "Follow"];
     let mut checked = 0;
     for label in labels {
         let Some(node) = h.query_all_by_label(label).find(|n| n.rect().top() < 100.0) else { continue };

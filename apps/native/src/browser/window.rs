@@ -102,7 +102,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
             if let (Some(source), Some(cache)) = (state.source.as_ref(), state.query_cache.as_ref()) {
                 let tag_names = state.services.tags.as_ref().map(|t| t.tag_names()).unwrap_or_default();
                 let view = facets_ui::FacetView { facets: &source.facets, counts: &cache.result.counts, tag_names: &tag_names };
-                facets_ui::filter_columns(ui, &mut state.filters, &view, FILTER_H);
+                facets_ui::filter_columns(ui, &mut state.filters, &view, FILTER_H.min((ui.available_height() - 490.).max(92.)));
                 facets_ui::active_row(ui, &mut state.filters, &source.facets, cache.result.rows.len(), cache.result.total_indexed);
                 import_pack = facets_ui::pack_import_strip(
                     ui,
@@ -110,8 +110,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                         pack_active: !state.filters.packs.is_empty(),
                         folder_active: state.query.folder.is_some(),
                         shown: cache.result.rows.len(),
-                        has_map: app.document().is_some(),
-                        busy: app.is_busy(),
+                        blocked: crate::browser::edit_block(app),
                     },
                     &mut state.auto_fit_pack,
                 );
@@ -119,15 +118,7 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
             if import_pack {
                 actions::import_visible_pack(app, state);
             }
-            let confirm_reserve = if state.confirm_delete_mapset.is_some() { 56.0 } else { 0.0 };
-            let budget = (ui.available_height() - 214.0 - confirm_reserve).max(120.0);
-            if let Some(ev) = super::list(ui, app, state, &place, budget, true) {
-                actions::handle_table_event(app, scene, state, place.root.as_deref(), &place.root_key, ev);
-            }
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                super::preview(ui, app, scene, state, 72.0);
-                super::show_delete_confirm_bar(ui, app, state);
-            });
+            super::table_and_preview(ui, app, scene, state, &place, true);
         });
         ui.allocate_rect(body, Sense::hover());
     });

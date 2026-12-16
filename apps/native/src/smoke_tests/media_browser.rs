@@ -6,7 +6,7 @@ use dawsu_application::media_pool::{MediaLocation, MediaPoolIndex};
 use dawsu_application::media_pool_query::{SortColumn, SortDirection};
 use std::path::Path;
 
-fn write_wav(path: &Path, sample_rate: u32, channels: u16, bits: u16, frames: u32) {
+pub(super) fn write_wav(path: &Path, sample_rate: u32, channels: u16, bits: u16, frames: u32) {
     let block_align = channels * (bits / 8);
     let byte_rate = sample_rate * u32::from(block_align);
     let data_size = frames * u32::from(block_align);
@@ -124,6 +124,43 @@ fn media_tab_wildcard_search_filters_sorting_and_cache_isolation() {
 }
 
 #[test]
+fn design_c_selected_mapset_file_actions_fit_the_compact_panel() {
+    let scratch = Scratch::new("compact-media-actions");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let key = "normal-hitfinish21.wav";
+    write_wav(&source.parent().unwrap().join(key), 44_100, 2, 16, 44_100);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(976., 948.));
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.update_preferences(|p| {
+        p.show_browser = true;
+        p.sample_browser_hint_seen = true;
+    });
+    h.state_mut().browser.query.search = "*finish21*".into();
+    step_until(&mut h, Duration::from_secs(5), |n| n.browser.cached_row_count() == 1);
+    h.run_steps(4);
+    h.get_by_label(key).click();
+    step_until(&mut h, Duration::from_secs(5), |n| n.app.media_preview_snapshot().is_some_and(|s| !s.loading));
+    h.run_steps(5);
+    let dock = h.state().zones.right_zone.unwrap();
+    assert_eq!(dock.width(), 195.);
+    let assign = h.get_by_label_contains("Assign to ").rect();
+    assert!(dock.contains_rect(assign));
+    for label in ["Auto-play", "Start at hit", "More…", "Edit…", "Show lane"] {
+        let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+        assert!(dock.contains_rect(rect), "{label} {rect:?} outside {dock:?}");
+    }
+    // A 1920 × 1032 window at 150% app zoom leaves 1280 × 688 logical points.
+    h.set_size(egui::vec2(1296., 704.));
+    h.run_steps(9);
+    let dock = h.state().zones.right_zone.unwrap();
+    for label in ["More…", "Edit…"] {
+        let rect = h.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
+        assert!(dock.contains_rect(rect), "{label} {rect:?} outside {dock:?}");
+    }
+}
+
+#[test]
 fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     let scratch = Scratch::new("smoke-media-preview");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
@@ -163,11 +200,11 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
     harness.run_steps(2);
     assert!(!harness.state().app.preferences().media_auto_play);
 
-    // + Import adds a new lane and becomes visible in Mapset Folder even before Save.
-    harness.get_by_label("+ Import").click();
+    // Add lane adds a new lane and becomes visible in Mapset Folder even before Save.
+    harness.get_by_label("Add lane").click();
     harness.run_steps(3);
     wait_imports(&mut harness);
-    assert_eq!(harness.state().scene.as_ref().unwrap().lanes.len(), initial_lanes + 1, "+ Import must add a new timeline lane");
+    assert_eq!(harness.state().scene.as_ref().unwrap().lanes.len(), initial_lanes + 1, "Add lane must add a new timeline lane");
 
     harness.state_mut().browser.location = MediaLocation::Mapset;
     harness.run_steps(3);
@@ -176,13 +213,14 @@ fn media_tab_preview_autoplay_space_stop_select_import_and_flac_gate() {
         "unsaved imported pending sample must appear in Mapset Folder before Save"
     );
 
-    // FLAC row previews without crashing, and + Import is offered: it converts to WAV (P2-04 S6).
+    // FLAC row previews without crashing, and Add lane is offered: it converts to WAV (P2-04 S6).
     harness.state_mut().browser.location = MediaLocation::HitsoundLibrary;
     harness.run_steps(3);
     harness.get_by_label("pad_loop.flac").click();
     harness.run_steps(3);
     assert_eq!(harness.state().browser.selected_key(), Some("pad_loop.flac"));
-    assert!(!harness.get_by_label("+ Import").accesskit_node().is_disabled(), "+ Import is enabled for FLAC now");
+    assert!(harness.query_by_label("FLAC converts to WAV.").is_some());
+    assert!(!harness.get_by_label("Add lane").accesskit_node().is_disabled(), "Add lane is enabled for FLAC now");
 }
 
 #[test]
@@ -385,4 +423,50 @@ fn media_table_shows_and_sorts_by_pack() {
     // Alpha Pack, then library (the root's own files), then Zeta Pack, whatever the file names.
     assert!(y("z_clap.wav") < y("m_root.wav"), "Alpha Pack before library");
     assert!(y("m_root.wav") < y("a_kick.wav"), "library before Zeta Pack");
+}
+
+#[test]
+fn media_long_target_and_count_fit_and_slider_blocks_only_assignment() {
+    use crate::browser_preview::{PreviewFooterState, show};
+    for width in [171., 214., 240.] {
+        let mut h = Harness::builder().with_size(egui::vec2(width + 16., 360.)).allow_missing_glyphs().with_accessibility_check(false).build_ui_state(
+            move |ui, slider: &mut bool| {
+                crate::theme::apply(ui.ctx());
+                ui.set_width(width);
+                show(
+                    ui,
+                    None,
+                    PreviewFooterState {
+                        auto_play: true,
+                        similar_active: false,
+                        selected_count: 128,
+                        selected_is_flac: false,
+                        file: Some("normal-hitwhistle128-extra-long-take-07.wav"),
+                        short: "Whistle 128".into(),
+                        target: (!*slider).then(|| "Normal Whistle 128".into()),
+                        blocked: None,
+                        slider: *slider,
+                        secondary: "Auto-fit selected (128)".into(),
+                        can_delete_mapset: false,
+                        auto_fit_pack: true,
+                        trim_to_attack: false,
+                        favorite: None,
+                        wave_h: 33.,
+                        notes: vec![],
+                    },
+                );
+            },
+            false,
+        );
+        h.run_steps(3);
+        let assign = h.get_by_label("Assign to Normal Whistle 128").rect();
+        let batch = h.get_by_label("Auto-fit selected (128)").rect();
+        assert_eq!(assign.height(), if width < 200. { 48. } else { 32. });
+        assert!(assign.bottom() < batch.top() && batch.right() <= width + 16.);
+        *h.state_mut() = true;
+        h.run_steps(3);
+        assert!(h.get_by_label("Assign").accesskit_node().is_disabled());
+        assert!(h.query_by_label("Slider body is read-only.").is_some());
+        assert!(!h.get_by_label("Auto-fit selected (128)").accesskit_node().is_disabled());
+    }
 }

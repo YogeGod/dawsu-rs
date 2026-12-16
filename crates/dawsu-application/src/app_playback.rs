@@ -24,7 +24,7 @@ impl Application {
         self.audio.as_ref().map_or(self.playback_start, AudioEngine::position_ms)
     }
     pub fn visual_position_ms(&self) -> f64 {
-        self.audio.as_ref().map_or(self.playback_start, AudioEngine::visual_position_ms)
+        self.sync_preview_ms().unwrap_or_else(|| self.audio.as_ref().map_or(self.playback_start, AudioEngine::visual_position_ms))
     }
     pub fn output_latency_ms(&self) -> f64 {
         self.audio.as_ref().map_or(0.0, AudioEngine::output_latency_ms)
@@ -400,25 +400,27 @@ impl Application {
         if self.document.is_none() {
             return;
         }
-        if self.is_playing() {
-            self.stop();
-            self.commit_tap_take();
+        if self.transport_playing() {
+            self.stop_transport();
             return;
         }
-        if self.song_loading {
-            if self.pending_play_on_song && start.is_none() {
-                self.pending_play_on_song = false;
-                self.status = "Loading song…".into();
-                self.bump_view_revision();
-                return;
+        if self.live_sync.is_transport_synced(&self.preferences)
+            && (self.preferences.live_sync_audio_routing == dawsu_live_sync::SyncAudioRouting::VisualOnly
+                || self.controls_leader_playback() && (start.is_some() || self.waiting_for_leader_position()))
+        {
+            if let Some(ms) = start {
+                self.seek(ms);
             }
-            if let Some(start) = start {
-                self.seek(start);
-            } else {
-                self.playback_start = self.position_ms();
-            }
-            self.return_position = self.playback_start;
-            self.pending_play_on_song = true;
+            self.notify_outbound_play_toggle(true);
+            return;
+        }
+        self.start_local_playback(start);
+        self.notify_outbound_play_toggle(self.is_playing());
+    }
+
+    fn start_local_playback(&mut self, start: Option<f64>) {
+        if self.song_loading && self.pending_play_on_song && start.is_none() {
+            self.pending_play_on_song = false;
             self.status = "Loading song…".into();
             self.bump_view_revision();
             return;
@@ -429,6 +431,12 @@ impl Application {
             self.playback_start = self.position_ms();
         }
         self.return_position = self.playback_start;
+        if self.song_loading {
+            self.pending_play_on_song = true;
+            self.status = "Loading song…".into();
+            self.bump_view_revision();
+            return;
+        }
         if let Some(sim) = &mut self.simulated_playing {
             *sim = true;
         }
@@ -442,28 +450,11 @@ impl Application {
     }
     /// Plays from `start` whether or not it is already playing (play_pause_from toggles).
     pub fn play_from(&mut self, start: f64) {
-        if self.document.is_none() {
-            return;
-        }
-        self.seek(start);
-        self.return_position = self.playback_start;
-        if self.song_loading {
-            self.pending_play_on_song = true;
-            self.status = "Loading song…".into();
-            self.bump_view_revision();
-            return;
-        }
-        if let Some(sim) = &mut self.simulated_playing {
-            *sim = true;
-        }
-        if let Some(a) = &self.audio {
-            a.play(true);
-        }
-        #[cfg(test)]
-        {
-            self.started_play_count += 1;
+        if self.document.is_some() {
+            self.start_local_playback(Some(start));
         }
     }
+
     pub fn stop(&mut self) {
         self.pending_play_on_song = false;
         let mut returned = false;
@@ -489,6 +480,9 @@ impl Application {
     pub fn seek(&mut self, ms: f64) {
         self.set_playback_position(ms);
         self.playhead_seek_revision = self.playhead_seek_revision.wrapping_add(1);
+        if self.live_sync.is_transport_synced(&self.preferences) {
+            self.capture_pending_user_seek(dawsu_audio::monotonic_now_ns());
+        }
     }
     pub(crate) fn playback_song_gain(&self) -> f32 {
         if crate::keysound_ops::song_muted_by_solo(self) || self.live_sync_mutes_song() { 0.0 } else { self.preferences.effective_song_gain() }

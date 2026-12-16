@@ -79,18 +79,56 @@ fn click_ctrl_click_and_shift_click_on_headers_select_lanes() {
 }
 
 #[test]
+fn design_c_compact_buttons_never_start_a_reorder() {
+    let (_s, mut h) = setup("kittest-compact-lane");
+    h.set_size(egui::vec2(617., 948.));
+    h.run_steps(8);
+    let (idx, rect) = h
+        .state()
+        .view
+        .header_rects
+        .iter()
+        .copied()
+        .find(|(i, _)| {
+            let row = &h.state().lanes.rows[*i];
+            !row.layer && row.members.len() == 1 && !row.colour_key.is_empty()
+        })
+        .unwrap();
+    assert_eq!(rect.width(), 140.);
+    let row = &h.state().lanes.rows[idx];
+    let slots = crate::timeline::header_layout::header_slots(rect.left(), rect.right(), row);
+    let reorder = |x| crate::timeline_dnd::in_lane_reorder_zone(&h.state().view.drop_geom, row, x);
+    assert!(reorder(rect.left() + 18.) && reorder(slots.name_left + 2.));
+    for x in [slots.mute, slots.solo] {
+        assert!(!reorder(x) && !reorder(x + 9.) && !reorder(x + 17.));
+    }
+}
+
+#[test]
 fn a_header_drag_still_reorders_after_selection_clicks() {
     let (_s, mut h) = setup("kittest-lane-select-drag");
-    let rows = headers(&h);
+    drag_selected_header(&mut h);
+}
+
+#[test]
+fn design_c_number_strip_reorders_at_601() {
+    let (_s, mut h) = setup("kittest-compact-lane-drag");
+    h.set_size(egui::vec2(617., 948.));
+    h.run_steps(8);
+    drag_selected_header(&mut h);
+}
+
+fn drag_selected_header(h: &mut H) {
+    let rows = headers(h);
     let group = |h: &H, lane: &SampleIdentity| {
         let s = h.state();
         let lanes = &s.app.document().unwrap().composer.lanes;
         s.lanes.rows.iter().find(|r| lanes.get(r.scene_row) == Some(lane)).and_then(|r| r.group)
     };
-    let g = group(&h, &rows[0].1);
-    let same: Vec<_> = rows.iter().filter(|r| group(&h, &r.1) == g).cloned().collect();
+    let g = group(h, &rows[0].1);
+    let same: Vec<_> = rows.iter().filter(|r| group(h, &r.1) == g).cloned().collect();
     assert!(same.len() >= 3);
-    click_header(&mut h, same[1].0, CTRL);
+    click_header(h, same[1].0, CTRL);
 
     let (src, dst) = (same[0].0, same[2].0);
     let start = egui::pos2(src.left() + 18.0, src.center().y);

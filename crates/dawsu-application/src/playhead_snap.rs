@@ -73,8 +73,8 @@ impl Application {
     }
 
     pub(crate) fn grid_seek_steps(&mut self, direction: i32, count: u8) {
-        let time = SongTime::from_ms(self.position_ms());
-        let playing = self.is_playing() || self.live_sync_is_playing();
+        let time = SongTime::from_ms(self.sync_preview_ms().unwrap_or_else(|| self.position_ms()));
+        let playing = self.is_playing() || self.live_sync_is_playing() || self.playing_seek();
         if let Some(d) = self.document.as_ref() {
             let composer = &d.composer;
             let target_ms = if playing {
@@ -92,7 +92,7 @@ impl Application {
             } else {
                 (0..count).fold(time, |at, _| composer.tempo.grid_step(at, direction, composer.spacing)).ms()
             };
-            self.seek(target_ms);
+            self.seek_from_grid(target_ms);
         }
     }
 
@@ -122,6 +122,14 @@ impl Application {
     /// publishing an out-of-view jump event (preventing viewport yanks near the 90–100% edge).
     pub fn seek_timeline(&mut self, ms: f64) {
         self.set_playback_position(ms);
+        // The native ruler commits only on release. During a drag, stale leader ticks
+        // and any queued wheel jump must not pull the pointer back to the old time.
+        if self.live_sync.is_transport_synced(&self.preferences) && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional {
+            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+            self.live_sync.pending_outbound_uri = None;
+            self.cancel_seek_resume(dawsu_audio::monotonic_now_ns());
+            self.live_sync.clock_lock.suppress_inbound(dawsu_audio::monotonic_now_ns(), dawsu_live_sync::OUTBOUND_ECHO_SUPPRESS_NS);
+        }
     }
 
     /// Internal cursor positioning shared by audio-device switches, song-decode completion,

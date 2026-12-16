@@ -47,7 +47,7 @@ pub fn readout(ui: &mut egui::Ui, rect: Rect, id: egui::Id, name: &str, gain: f6
             rect,
             egui::TextEdit::singleline(&mut text)
                 .id(text_id)
-                .font(FontId::proportional(font))
+                .font(FontId::monospace(font))
                 .align(egui::Align2::CENTER_CENTER)
                 .margin(egui::vec2(2.0, 0.0))
                 .desired_width(rect.width()),
@@ -74,9 +74,14 @@ pub fn readout(ui: &mut egui::Ui, rect: Rect, id: egui::Id, name: &str, gain: f6
     let tip = format!("{name} volume");
     let resp = ui.interact(rect, id, egui::Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &tip));
-    let fill = if resp.hovered() { 140 } else { 115 };
-    ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(fill));
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, super::db_text(gain), FontId::proportional(font), p.text);
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(115));
+    }
+    let mut value = super::db_text(gain);
+    if id == ui.scope_id().with("master-db") {
+        value.push_str(" dB");
+    }
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, value, FontId::monospace(font), p.text);
     let resp = resp.on_hover_text("Click to type a volume in dB\nShift+click: 0 dB");
     if !resp.clicked() {
         return None;

@@ -290,7 +290,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     let lanes_before = harness.state().scene.as_ref().map_or(0, |s| s.lanes.len());
     harness.get_by_label("snare_late.wav").click();
     harness.run_steps(3);
-    harness.get_by_label("+ Import").click();
+    harness.get_by_label("Add lane").click();
     step_until(&mut harness, Duration::from_secs(5), |n| n.scene.as_ref().is_some_and(|s| s.lanes.len() > lanes_before));
     let trimmed: Vec<PathBuf> = walk(&scratch.path("data/trimmed"));
     assert_eq!(trimmed.len(), 1, "one trimmed copy: {trimmed:?}");
@@ -305,7 +305,7 @@ fn start_at_hit_cuts_the_silence_on_import_and_can_be_turned_off() {
     assert!(!harness.state().app.preferences().media_trim_to_attack);
     harness.get_by_label("hat_closed.wav").click();
     harness.run_steps(3);
-    harness.get_by_label("+ Import").click();
+    harness.get_by_label("Add lane").click();
     harness.run_steps(5);
     assert_eq!(walk(&scratch.path("data/trimmed")).len(), 1);
 }
@@ -432,7 +432,7 @@ fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_o
     harness.run_steps(3);
 
     assert!(!harness.state().browser.auto_fit_pack, "auto_fit_pack must be off by default");
-    assert!(harness.query_by_label("+ Import pack (3)").is_none(), "pack import strip stays hidden before picking a pack");
+    assert!(harness.query_by_label("Import pack (3)").is_none(), "pack import strip stays hidden before picking a pack");
     assert!(harness.query_by_label("Auto-fit to current map").is_none());
 
     // Filter to Custom Kit in the docked tab: the whole-pack strip appears with the optional checkbox.
@@ -440,11 +440,11 @@ fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_o
     harness.run_steps(2);
     harness.get_by_label("Custom Kit (3)").click();
     harness.run_steps(3);
-    assert!(harness.query_by_label("+ Import pack (3)").is_some(), "pack import button shows for filtered pack");
+    assert!(harness.query_by_label("Import pack (3)").is_some(), "pack import button shows for filtered pack");
     assert!(harness.query_by_label("Auto-fit to current map").is_some(), "auto-fit checkbox shows beside it");
     assert!(!harness.state().browser.auto_fit_pack, "auto_fit_pack stays off until opted in");
 
-    // Opt in to Auto-fit to current map and click + Import pack (3).
+    // Opt in to Auto-fit to current map and click Import pack (3).
     harness.get_by_label("Auto-fit to current map").click();
     harness.run_steps(2);
     assert!(harness.state().browser.auto_fit_pack);
@@ -454,7 +454,7 @@ fn pack_filter_shows_whole_pack_import_and_optional_auto_fit_replaces_slots_in_o
     let hits_before = total_hits(harness.state());
     let hist_before = harness.state().app.document().unwrap().composer.history.position();
 
-    harness.get_by_label("+ Import pack (3)").click();
+    harness.get_by_label("Auto-fit pack (3)").click();
     harness.run_steps(3);
     wait_imports(&mut harness);
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());
@@ -526,9 +526,11 @@ fn delete_button_only_appears_in_mapset_and_archives_deleted_sample_before_refre
     harness.run_steps(3);
     assert_eq!(harness.state().browser.selected_key(), Some("custom_snare.wav"));
 
+    harness.get_by_label("More…").click();
+    harness.run_steps(3);
     let delete_btn = harness
         .query_all_by_label("Delete")
-        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button && right_zone.contains(n.rect().center()))
+        .find(|n| n.accesskit_node().role() == egui::accesskit::Role::Button)
         .expect("Mapset location must show a Delete button when a sample is selected");
     delete_btn.click();
     harness.run_steps(3);
@@ -607,6 +609,8 @@ fn render_sample_browser_shots() {
     step_until(&mut harness, Duration::from_secs(5), |_| cache.is_file());
     harness.run_steps(3);
     harness.get_by_label("Role filter").click();
+    harness.state_mut().browser.query.search = "*late*".into();
+    step_until(&mut harness, Duration::from_secs(5), |n| n.browser.cached_row_count() == 1);
     harness.run_steps(2);
     harness.get_by_label("snare_late.wav").click();
     let root = lib.clone();
@@ -658,4 +662,75 @@ fn render_sample_browser_entry_shots() {
     harness.event(egui::Event::PointerGone);
     harness.run_steps(10);
     harness.render().expect("wgpu render").save(dir.join("sample-browser-entry.png")).unwrap();
+}
+
+#[test]
+fn media_primary_follows_ctrl_deselect_and_filter_without_importing_hidden_picks() {
+    let scratch = Scratch::new("media-primary-sync");
+    let lib = pack_library(&scratch);
+    let mut h = wide_harness(&scratch, &lib);
+    wide_until(&mut h, "scan", |(_, b)| b.cached_row_count() == 11);
+    assert!(h.get_by_label("Assign").accesskit_node().is_disabled());
+    assert!(h.query_by_label("Open a difficulty first.").is_some());
+    let first = "drum-hitclap.wav";
+    let second = "drum-hitfinish.wav";
+    h.get_by_label(first).click();
+    h.run_steps(3);
+    h.get_by_label(second).click_modifiers(CTRL);
+    h.run_steps(3);
+    assert!(h.get_by_label("Import selected (2)").accesskit_node().is_disabled());
+    assert!(h.state().0.media_preview_snapshot().is_some_and(|s| s.key.ends_with(second)));
+    // Move past the double-click interval before removing the primary.
+    h.run_steps(36);
+    h.get_by_label(second).click_modifiers(CTRL);
+    h.run_steps(3);
+    assert!(h.state().0.media_preview_snapshot().is_some_and(|s| s.key.ends_with(first)));
+    assert!(h.state().1.selected_key().unwrap().ends_with(first));
+    h.state_mut().1.query.search = "*kick*".into();
+    wide_until(&mut h, "filter", |(_, b)| b.cached_row_count() == 1);
+    assert!(h.state().1.selected_key().is_none());
+    // Cancelling leaves the last decoded clip cached. It must not be audible or actionable.
+    assert!(h.state().0.media_preview_playback().is_none());
+    assert!(h.get_by_label("Play preview").accesskit_node().is_disabled());
+    assert!(h.get_by_label("Edit…").accesskit_node().is_disabled());
+    h.state_mut().1.query.search.clear();
+    wide_until(&mut h, "clear filter", |(_, b)| b.cached_row_count() == 11);
+    assert!(h.state().0.media_preview_snapshot().is_some_and(|s| s.key.ends_with(first)));
+}
+
+#[test]
+fn docked_media_only_builds_a_filtered_batch_when_dragging_starts() {
+    use crate::browser_table::BATCH_BUILDS;
+    let scratch = Scratch::new("smoke-sample-drag-work");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let lib = pack_library(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.update_preferences(|p| {
+        p.hitsound_library = Some(lib.clone());
+        p.show_browser = true;
+    });
+    h.state_mut().browser.location = MediaLocation::HitsoundLibrary;
+    step_until(&mut h, Duration::from_secs(5), |s| s.browser.cached_row_count() == 11);
+    h.run_steps(3);
+    let key = "Lasse/kick_punchy_02.wav";
+    let other = "Lasse/snare_late.wav";
+    h.state_mut().browser.selected_keys = vec![other.into(), "hidden.wav".into(), key.into()];
+    BATCH_BUILDS.set(0);
+    h.run_steps(6);
+    assert_eq!(BATCH_BUILDS.get(), 0, "idle frames should not collect drag batches");
+
+    let pos = h.get_by_label("kick_punchy_02.wav").rect().center();
+    h.input_mut().events.push(egui::Event::PointerMoved(pos));
+    h.step();
+    h.input_mut().events.push(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: egui::Modifiers::NONE });
+    h.step();
+    h.input_mut().events.push(egui::Event::PointerMoved(pos - egui::vec2(30., 0.)));
+    h.run_steps(4);
+    let batch = egui::DragAndDrop::payload::<crate::browser::SampleDragBatch>(&h.ctx).expect("multi-file drag");
+    let paths: Vec<_> = batch.items.iter().map(|item| item.path.as_str()).collect();
+    assert_eq!(paths.len(), 2);
+    assert!(paths.contains(&key) && paths.contains(&other));
+    assert!(batch.items.iter().all(|item| item.library && item.root.as_ref() == Some(&lib)));
+    assert_eq!(BATCH_BUILDS.get(), 1, "the same payload survives later drag frames");
 }

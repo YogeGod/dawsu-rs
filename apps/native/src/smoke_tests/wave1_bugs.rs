@@ -547,12 +547,13 @@ fn wave1_item9_return_to_playback_blinking_anchor_playhead() {
     };
 
     let off = render_shapes(false, true, false, 0.05);
-    assert_eq!(off.len(), 1, "disabled Return-to-Playback renders only the moving playhead");
+    assert_eq!(off.len(), 2, "disabled Return-to-Playback renders the moving line and its triangle");
+    assert!(matches!(&off[1].shape,egui::Shape::Path(path) if path.points.len()==3));
 
     let on_bright = render_shapes(true, true, false, 0.05);
     let on_dim = render_shapes(true, true, false, 0.40);
     let on_reduced = render_shapes(true, true, true, 0.40);
-    assert_eq!(on_bright.len(), 3, "enabled Return-to-Playback renders anchor line, top diamond, and moving playhead");
+    assert_eq!(on_bright.len(), 4, "enabled Return-to-Playback adds an anchor line and a diamond to the moving playhead");
     assert_ne!(on_bright[0].shape, on_dim[0].shape, "playing anchor must blink at ~1.5 Hz between bright and dim phases");
     assert_eq!(on_bright[0].shape, on_reduced[0].shape, "reduced_motion must keep anchor steady at full brightness even in the dim phase");
 

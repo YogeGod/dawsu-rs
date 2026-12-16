@@ -1,4 +1,4 @@
-//! The browser's sortable, virtualized sample list, for the docked tab (34 px rows) and the window
+//! The browser's sortable, virtualized sample list, for the docked tab (adaptive rows) and the window
 //! (40 px rows with star, slot and date). Each row shows a Cubase-style waveform thumbnail tinted
 //! by its drum role, the pack, the role and a "+12 ms" mark for a hit that starts late.
 //!
@@ -17,8 +17,13 @@ use eframe::egui::{self, CornerRadius, FontId, RichText, Sense, Stroke};
 use std::collections::HashMap;
 use std::path::Path;
 
+pub(crate) fn slot_name(label: &str, index: u32) -> String {
+    let family = label.trim_end_matches(|c: char| c.is_ascii_digit());
+    crate::lanes::lane_sound(label, family.split_once('-').map(|(set, _)| set), Some(index), Some(family)).name
+}
+
 /// Docked row height.
-pub const ROW_HEIGHT: f32 = 34.0;
+pub const ROW_HEIGHT: f32 = 35.0;
 /// Window row height.
 pub const WIDE_ROW_HEIGHT: f32 = 40.0;
 const LENGTH_COL_W: f32 = 44.0;
@@ -67,6 +72,7 @@ pub enum TableEvent {
 pub struct TableState<'a> {
     pub selected_key: Option<&'a str>,
     pub selected_keys: &'a [String],
+    pub visible_picks: usize,
     pub drag_ctx: DragContext<'a>,
     pub is_mapset: bool,
     pub focus_next: &'a mut Option<String>,
@@ -136,21 +142,50 @@ pub fn show(
     let p = crate::theme::palette();
     let table_id = ui.scope_id();
     let mut event = None;
-    let row_h = if state.wide { WIDE_ROW_HEIGHT } else { ROW_HEIGHT };
-    let avail_w = ui.available_width().max(180.0);
-    let wave_w = if state.wide { 120.0 } else { 52.0 };
+    let avail_w = ui.available_width();
+    let row_h = if state.wide {
+        WIDE_ROW_HEIGHT
+    } else if avail_w < 200. {
+        32.
+    } else if avail_w < 240. {
+        28.
+    } else {
+        ROW_HEIGHT
+    };
+    let wave_w = if state.wide {
+        120.0
+    } else if avail_w < 230.0 {
+        25.0
+    } else {
+        42.0
+    };
     // The docked tab has no Role column: the waveform's color says the role, the name gets the room.
     let role_w = if state.wide { ROLE_COL_W + 4.0 } else { 0.0 };
     let right_cols: f32 = columns(state.wide).iter().map(|c| c.1 + 4.0).sum::<f32>() + role_w;
     let lead_w = wave_w + if state.wide { STAR_COL_W + 4.0 } else { 0.0 } + 10.0;
-    let name_w = (avail_w - lead_w - right_cols - 8.0).max(72.0);
+    let name_w = (avail_w - lead_w - right_cols - 12.0).max(60.0);
 
     ui.horizontal(|ui| {
         ui.set_height(22.0);
         ui.spacing_mut().item_spacing.x = 4.0;
-        ui.add_space(lead_w - 4.0);
-        header_cell(ui, "Name", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Name), query);
-        header_cell(ui, "Pack", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Folder), query);
+        let name_w = if state.wide {
+            ui.add_space(lead_w - 4.);
+            name_w
+        } else {
+            name_w + lead_w
+        };
+        if !state.wide && state.visible_picks > 1 {
+            let shown = state.visible_picks;
+            ui.add_sized(
+                [name_w, 20.],
+                egui::Label::new(RichText::new(format!("{shown} selected")).font(crate::theme::semibold(12.)).color(p.accent)).halign(egui::Align::Min),
+            );
+        } else if state.is_mapset && !state.wide {
+            header_cell(ui, "Name", name_w, egui::Align::LEFT, Some(SortColumn::Name), query);
+        } else {
+            header_cell(ui, "Name", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Name), query);
+            header_cell(ui, "Pack", name_w * 0.5 - 2.0, egui::Align::LEFT, Some(SortColumn::Folder), query);
+        }
         if state.wide {
             header_cell(ui, "Role", ROLE_COL_W, egui::Align::LEFT, None, query);
         }
@@ -200,7 +235,8 @@ pub fn show(
                     let Some(entry) = entries.get(row.entry_index) else { continue };
                     let selected = state.selected_keys.iter().any(|k| k == &entry.rel_path) || state.selected_key == Some(entry.rel_path.as_str());
                     let want_focus = state.focus_next.as_deref() == Some(entry.rel_path.as_str());
-                    let (resp, star_clicked) = sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected);
+                    let (resp, star_clicked) =
+                        sample_table_row(ui, table_id, entry, row, &state.data, layout, row_h, selected, state.selected_key == Some(entry.rel_path.as_str()));
                     if !state.wide {
                         set_drag_payload(ui, table_id, &resp, entry, entries, rows, &state);
                     }
@@ -328,6 +364,9 @@ fn tag_menu(ui: &mut egui::Ui, table_id: egui::Id, entry: &MediaSampleEntry, dat
     out
 }
 
+#[cfg(test)]
+thread_local!(pub(crate) static BATCH_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 fn set_drag_payload(
     ui: &egui::Ui,
     table_id: egui::Id,
@@ -337,28 +376,35 @@ fn set_drag_payload(
     rows: &[MediaQueryRow],
     state: &TableState<'_>,
 ) {
-    let multi_drag = state.selected_keys.len() > 1 && state.selected_keys.iter().any(|k| k == &entry.rel_path);
-    let root_buf = state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten();
-    let batch_items: Vec<SampleDrag> = if multi_drag {
-        rows.iter()
-            .filter_map(|r| entries.get(r.entry_index))
-            .filter(|e| state.selected_keys.iter().any(|k| k == &e.rel_path))
-            .map(|e| SampleDrag { path: e.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf.clone() })
-            .collect()
-    } else {
-        Vec::new()
-    };
-    let label = if batch_items.len() > 1 {
-        let label = format!("{} (+{} more)", entry.file_name, batch_items.len() - 1);
-        resp.dnd_set_drag_payload(SampleDragBatch { items: batch_items });
-        label
-    } else {
-        resp.dnd_set_drag_payload(SampleDrag { path: entry.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf });
-        entry.file_name.clone()
-    };
+    // egui retains the payload until release. Build it once, never for idle rows.
+    if resp.drag_started() {
+        let multi_drag = state.selected_keys.len() > 1 && state.selected_keys.iter().any(|k| k == &entry.rel_path);
+        let root_buf = state.drag_ctx.is_external.then(|| state.drag_ctx.root.map(Path::to_path_buf)).flatten();
+        let batch_items: Vec<SampleDrag> = if multi_drag {
+            #[cfg(test)]
+            BATCH_BUILDS.set(BATCH_BUILDS.get() + 1);
+            let selected: std::collections::HashSet<_> = state.selected_keys.iter().collect();
+            rows.iter()
+                .filter_map(|r| entries.get(r.entry_index))
+                .filter(|e| selected.contains(&e.rel_path))
+                .map(|e| SampleDrag { path: e.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf.clone() })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        if batch_items.len() > 1 {
+            resp.dnd_set_drag_payload(SampleDragBatch { items: batch_items });
+        } else {
+            resp.dnd_set_drag_payload(SampleDrag { path: entry.rel_path.clone(), library: state.drag_ctx.is_external, root: root_buf });
+        }
+    }
     if resp.dragged()
         && let Some(pos) = ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()))
     {
+        let label = match egui::DragAndDrop::payload::<SampleDragBatch>(ui.ctx()) {
+            Some(batch) => format!("{} (+{} more)", entry.file_name, batch.items.len() - 1),
+            None => entry.file_name.clone(),
+        };
         crate::browser::paint_drag_chip(ui.ctx(), table_id, pos, label);
     }
 }
@@ -421,14 +467,19 @@ fn sample_table_row(
     l: RowLayout,
     row_h: f32,
     selected: bool,
+    primary: bool,
 ) -> (egui::Response, bool) {
     let p = crate::theme::palette();
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), row_h), Sense::hover());
     let resp = ui.interact(rect, row_id(table_id, &entry.rel_path), Sense::click_and_drag());
     let row_rect = rect.shrink2(egui::vec2(0.0, 1.0));
     if selected {
-        let tint = egui::Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), 36);
-        ui.painter().rect(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), tint, Stroke::new(1.0, p.accent), egui::StrokeKind::Inside);
+        let tint = if primary { egui::Color32::from_rgb(22, 54, 68) } else { egui::Color32::from_rgb(27, 43, 53) };
+        let border = if primary { Stroke::new(1., egui::Color32::from_rgb(69, 150, 185)) } else { Stroke::NONE };
+        ui.painter().rect(row_rect, crate::theme::RADIUS_SMALL, tint, border, egui::StrokeKind::Inside);
+        let mut mark = row_rect.shrink2(egui::vec2(1., 4.));
+        mark.set_width(3.);
+        ui.painter().rect_filled(mark, crate::theme::RADIUS_MARK, p.accent);
     } else if resp.hovered() {
         ui.painter().rect_filled(row_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
@@ -439,7 +490,13 @@ fn sample_table_row(
         None if facets.is_some() => sample_role(data.facets, row.entry_index, entry, None),
         None => Role::Other,
     };
-    let tint = role_color(role);
+    let tint = if l.wide {
+        role_color(role)
+    } else if selected {
+        egui::Color32::from_rgb(84, 188, 232)
+    } else {
+        egui::Color32::from_rgb(122, 151, 168)
+    };
     let file_tags = data.tags.get(&entry.rel_path);
     let mut x = rect.left() + 4.0;
 
@@ -458,7 +515,9 @@ fn sample_table_row(
 
     // Waveform thumbnail.
     let wave_rect = egui::Rect::from_min_size(egui::pos2(x, rect.top() + 4.0), egui::vec2(l.wave_w, row_h - 8.0));
-    ui.painter().rect_filled(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel);
+    if l.wide {
+        ui.painter().rect_filled(wave_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.panel);
+    }
     let thumb = data.thumbs.and_then(|(cache, root)| {
         let got = cache.get(root, entry);
         if got.is_none() && entry.size_bytes > 0 {
@@ -480,14 +539,15 @@ fn sample_table_row(
     let pack = facets.and_then(|f| data.facets.packs.get(f.pack));
     let slot = facets.and_then(|f| f.slot).map(|s| s.label());
     let name_color = if selected { p.text } else { p.secondary };
-    text_at(ui, entry.file_name.clone(), crate::theme::medium(12.0), name_color, x, rect.center().y - 7.0, l.name_w, false);
-    let mut sub = pack.map_or_else(String::new, |p| p.name.clone());
-    if !l.wide
-        && let Some(slot) = &slot
-    {
-        sub = if sub.is_empty() { slot.clone() } else { format!("{sub} · {slot}") };
+    if l.wide {
+        text_at(ui, entry.file_name.clone(), crate::theme::medium(12.), name_color, x, rect.center().y - 7., l.name_w, false);
+        text_at(ui, pack.map_or_else(String::new, |p| p.name.clone()), FontId::proportional(10.5), p.muted, x, rect.center().y + 7., l.name_w, false);
+    } else {
+        let font = if primary { crate::theme::semibold(12.) } else { FontId::proportional(12.) };
+        let short = facets.and_then(|f| f.slot).filter(|_| l.wave_w < 42.).map(|s| slot_name(&s.label(), s.index));
+        let name = crate::browser_preview::fit(ui, short.as_deref().unwrap_or(&entry.file_name), &font, l.name_w);
+        text_at(ui, name, font, name_color, x, rect.center().y, l.name_w, false);
     }
-    text_at(ui, sub, FontId::proportional(10.5), p.muted, x, rect.center().y + 7.0, l.name_w, false);
     x += l.name_w + 4.0;
 
     // Role badge: filled for a sure role, outlined when the pack says "listen to check" or the
@@ -513,7 +573,13 @@ fn sample_table_row(
         Some(sim) => format!("{}%", (f64::from(sim) * 100.0 + 0.5).floor()),
         None => format_compact_duration(entry.duration_ms),
     };
-    let len_color = if !l.wide && late.is_some() { p.warning } else { p.muted };
+    let len_color = if selected {
+        p.accent
+    } else if !l.wide && late.is_some() {
+        p.muted.lerp_to_gamma(p.warning, 0.4)
+    } else {
+        p.muted
+    };
     text_at(ui, len_text, FontId::monospace(10.5), len_color, x, rect.center().y, LENGTH_COL_W, true);
     x += LENGTH_COL_W + 4.0;
     if l.wide {
@@ -534,7 +600,7 @@ fn sample_table_row(
         tip.push_str(&format!("\nThe waveform shows the first {THUMB_MAX_SECONDS} s."));
     }
     tip.push_str(if entry.codec == AudioCodec::Flac {
-        "\nFLAC (preview only)"
+        "\nFLAC converts to WAV."
     } else {
         "\nClick to preview. Double-click or Enter puts it on the active lane."
     });

@@ -7,6 +7,24 @@ use eframe::egui;
 use egui_kittest::kittest::Queryable;
 
 #[test]
+fn same_path_reload_refreshes_song_snap_lines_and_inspector() {
+    let scratch = Scratch::new("live-sync-object-cache");
+    let source = scratch.path("Objects.osu");
+    let map = "osu file format v14\n[General]\nMode: 0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+    std::fs::write(&source, map).unwrap();
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source.clone());
+    assert_eq!(h.state().song.snap_objects, [1000.0]);
+    let generation = h.state().app.document_generation();
+    std::fs::write(&source, map.replace("1000,1", "1500,1")).unwrap();
+    h.state_mut().app.reload_from_disk();
+    super::step_until(&mut h, std::time::Duration::from_secs(10), |n| n.app.document_generation() != generation && !n.app.is_busy());
+    h.run_steps(2);
+    assert_eq!(h.state().song.snap_objects, [1500.0]);
+    assert_eq!(h.state().inspector.objects, [1500.0]);
+}
+
+#[test]
 fn live_sync_top_bar_pill_and_popover_update_all_preferences() {
     let scratch = Scratch::new("kittest-live-sync-popover");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
@@ -68,7 +86,7 @@ fn live_sync_top_bar_pill_and_popover_update_all_preferences() {
     harness.run_steps(2);
     assert!(!harness.state().app.preferences().live_sync_control_osu_play);
 
-    harness.get_by_label("Auto-push edits to osu! (save + Ctrl+L)").click();
+    harness.get_by_label("Auto-save edits while paused").click();
     harness.run_steps(2);
     assert!(!harness.state().app.preferences().live_sync_auto_push_edits);
 

@@ -48,7 +48,12 @@ fn typed_db_value_sets_the_strip_volume() {
     assert!((song_gain(&harness) - want).abs() < 1e-4, "typing -6 + Enter must set the Song volume to -6 dB, got {}", song_gain(&harness));
 
     // Escape leaves the volume as it was.
+    harness.key_press_modifiers(Modifiers::CTRL, egui::Key::A);
+    harness.run_steps(3);
+    let selected = super::selection_count(harness.state());
+    assert!(selected > 0);
     type_song_volume(&mut harness, "-20", egui::Key::Escape);
+    assert_eq!(super::selection_count(harness.state()), selected);
     assert!((song_gain(&harness) - want).abs() < 1e-4, "Escape must cancel the typed volume");
 
     // Text that is no number changes nothing.
@@ -119,6 +124,10 @@ fn spectrum_fits_a_narrow_mixer_and_its_toggle_stays_reachable() {
         open_copied_map(&mut harness, source);
         harness.state_mut().open_mixer();
         harness.run_steps(3);
+        if harness.state().mixer_rect.unwrap().height() < 90. {
+            harness.get_by_role_and_label(Role::Tab, "Mixer").click();
+            harness.run_steps(4);
+        }
         let toggle = "The master output's spectrum and pitch";
         harness.get_by_role_and_label(Role::Button, toggle).click();
         harness.run_steps(4);
@@ -136,5 +145,69 @@ fn spectrum_fits_a_narrow_mixer_and_its_toggle_stays_reachable() {
         harness.get_by_role_and_label(Role::Button, toggle).click();
         harness.run_steps(3);
         assert!(!harness.state().mixer.spectrum.open, "[{size:?}] clicking the Spectrum button again must close the spectrum");
+    }
+}
+
+#[test]
+fn mixer_controls_fit_each_panel() {
+    for (width, height) in [(601.0, 100.0), (765.0, 208.0), (765.0, 220.0), (1388.0, 160.0), (1388.0, 300.0), (1388.0, 420.0)] {
+        let scratch = Scratch::new("mixer-panel");
+        let app = dawsu_application::Application::headless_with_projects(scratch.path("data"));
+        let size = egui::vec2(width, height);
+        let mut harness =
+            Harness::builder().with_size(egui::vec2(width + 40., 460.)).allow_missing_glyphs().with_context_setup(crate::theme::apply).build_ui_state(
+                move |ui, (app, mixer): &mut (_, crate::mixer::Mixer)| {
+                    let panel = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), if mixer.expanded { egui::vec2(width, 420.) } else { size });
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
+                        crate::mixer::show(ui, app, None, &Default::default(), mixer);
+                    });
+                },
+                (app, crate::mixer::Mixer::default()),
+            );
+        harness.run_steps(3);
+        let panel = egui::Rect::from_min_size(egui::pos2(20.0, 20.0), size);
+        for label in ["Song volume", "Master volume", "FX inserts for Master", "The master output's spectrum and pitch"] {
+            let rect = harness.get_by_role_and_label(Role::Button, label).rect();
+            assert!(panel.contains_rect(rect), "{label} {rect:?} outside {panel:?}");
+        }
+
+        let slider = |h: &Harness<'_, (dawsu_application::Application, crate::mixer::Mixer)>, label: &str| h.get_by_role_and_label(Role::Slider, label).rect();
+        let song = slider(&harness, "Song fader");
+        let master = slider(&harness, "Master fader");
+        assert!(panel.contains_rect(song) && panel.contains_rect(master));
+        assert!(master.left() > song.right());
+        let toggle = "The master output's spectrum and pitch";
+        harness.get_by_role_and_label(Role::Button, toggle).click();
+        harness.run_steps(3);
+        assert!(harness.state().1.spectrum.open);
+        assert_eq!(slider(&harness, "Master fader"), master);
+        assert!(panel.contains_rect(harness.get_by_label("Flat").rect()));
+        harness.get_by_role_and_label(Role::Button, toggle).click();
+        harness.run_steps(3);
+        assert!(!harness.state().1.spectrum.open);
+        if height == 160. || height == 300. {
+            let gain = harness.state().0.preferences().song_gain;
+            harness.get_by_role_and_label(Role::Button, "Expand").click();
+            harness.run_steps(3);
+            assert!(slider(&harness, "Song fader").height() >= song.height() + 120.);
+            assert!(slider(&harness, "Master fader").height() >= master.height() + 120.);
+            if height == 300. {
+                assert_eq!(slider(&harness, "Song fader").height(), song.height() + 120.);
+                assert_eq!(slider(&harness, "Master fader").height(), master.height() + 120.);
+            }
+            harness.get_by_role_and_label(Role::Button, "Collapse").click();
+            harness.run_steps(3);
+            assert_eq!(slider(&harness, "Song fader"), song);
+            assert_eq!(slider(&harness, "Master fader"), master);
+            assert_eq!(harness.state().0.preferences().song_gain, gain);
+        }
+        for (keys, label) in [(false, "Volume"), (true, "Velocity")] {
+            harness.state_mut().1.open = true;
+            harness.state_mut().1.keysounds = keys;
+            harness.run_steps(2);
+            harness.get_by_role_and_label(Role::Tab, label).click();
+            harness.run_steps(2);
+            assert!(!harness.state().1.open);
+        }
     }
 }

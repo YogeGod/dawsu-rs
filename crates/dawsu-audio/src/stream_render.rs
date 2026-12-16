@@ -245,6 +245,7 @@ impl StreamRender {
                     self.mixer.playing = on;
                     if !on {
                         self.mixer.sync_rate_ratio = 1.0;
+                        self.mixer.stretcher.reset();
                     }
                     if on != was_playing {
                         reset_dll = true;
@@ -707,6 +708,27 @@ mod tests {
         engine.fill(&mut buf);
         assert!((handle.position_ms() - 520.0).abs() < 1e-3);
         assert!((handle.visual_position_ms() - 500.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn pause_without_seek_returns_normal_speed_to_the_unstretched_path() {
+        let mut engine = RtBenchHarness::new(48_000, 2);
+        let load = engine.prepare_load(Some(clip(0.25, 4_000)), Vec::new(), 1.0);
+        engine.push_prepared_load(load);
+        engine.keep_pitch(true);
+        engine.play(true);
+        engine.set_sync_rate_ratio(1.01);
+        let mut buf = [0.0f32; 960];
+        engine.fill(&mut buf);
+        assert!(engine.render.mixer.stretcher.is_primed());
+        engine.set_sync_rate_ratio(1.0);
+        engine.fill(&mut buf);
+        assert!(engine.render.mixer.stretcher.is_primed(), "stay continuous across 1x while playing");
+        engine.play(false);
+        engine.fill(&mut buf);
+        engine.play(true);
+        engine.fill(&mut buf);
+        assert!(!engine.render.mixer.stretcher.is_primed(), "pause must release the stretcher without a seek");
     }
 
     #[test]

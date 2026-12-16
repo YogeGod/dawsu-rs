@@ -19,8 +19,74 @@ pub const SIDE: (f32, f32, f32) = (236.0, 480.0, 268.0);
 pub const MIXER: (f32, f32) = (160.0, 560.0);
 /// Volume / Velocity lane height range and default, in px.
 pub const VOLUME: (f32, f32, f32) = (96.0, 360.0, 160.0);
-/// The timeline keeps at least this width between the side panels.
+/// Space for time after the lane header and any docked panels.
 pub const MIN_TIMELINE_W: f32 = 420.0;
+const COMPACT_DOCK: f32 = 195.0;
+pub(crate) const MIN_DOCK_WIDTH: f32 = COMPACT_DOCK + MIN_TIMELINE_W + 140.0;
+pub(crate) const MINI_MIXER_HEIGHT: f32 = 58.;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct DockState {
+    inset: f32,
+    previous: Option<(bool, bool)>,
+    prefer_right: bool,
+    compact_choice: Option<(bool, bool)>,
+}
+
+/// Shared by the View menu, ribbon and fold buttons for this editor viewport.
+/// Compact choices never overwrite the desktop panel preferences.
+#[derive(Clone, Copy, Debug)]
+struct CompactPanels {
+    visible: (bool, bool),
+    overlay: bool,
+    opener: Option<egui::Id>,
+}
+
+fn compact_id() -> egui::Id {
+    egui::Id::unique("editor-compact-panels")
+}
+
+pub(crate) fn compact_visible(ctx: &egui::Context, id: &str) -> Option<bool> {
+    let panels = ctx.data(|d| d.get_temp::<CompactPanels>(compact_id()))?;
+    match id {
+        "inspector" => Some(panels.visible.0),
+        "browser" => Some(panels.visible.1),
+        _ => None,
+    }
+}
+
+pub(crate) fn toggle_compact(ctx: &egui::Context, id: &str, opener: Option<egui::Id>) -> bool {
+    let Some(open) = compact_visible(ctx, id) else { return false };
+    ctx.data_mut(|d| {
+        let Some(mut panels) = d.get_temp::<CompactPanels>(compact_id()) else { return };
+        if open && id == "browser" {
+            d.insert_temp(compact_id().with("close-media"), true);
+        }
+        panels.visible = (!open && id == "inspector", !open && id == "browser");
+        panels.opener = opener;
+        d.insert_temp(compact_id(), panels);
+    });
+    ctx.request_repaint();
+    true
+}
+
+/// Explicit dismissals stop docked preview. Automatic folds while resizing do not.
+pub(crate) fn take_media_dismissal(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|d| d.remove_temp::<bool>(compact_id().with("close-media")).unwrap_or_default())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Workspace {
+    pub left: f32,
+    pub right: f32,
+    pub grid: f32,
+    pub compact: bool,
+}
+
+pub(crate) fn header_width(width: f32) -> f32 {
+    // Both default panels first fit at 1092. Grow the header gradually from there.
+    egui::remap_clamp(width, 1092.0..=1400.0, 140.0..=250.0).round()
+}
 /// The file the sizes are kept in, under the data folder.
 pub const FILE: &str = "panel-sizes.json";
 
@@ -40,7 +106,7 @@ struct Drag {
     origin: f32,
 }
 
-/// Preferred panel sizes. Effective sizes also fit the window (see [`PanelSizes::side_widths`]).
+/// Saved panel sizes are independent of temporary folds on small screens.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PanelSizes {
@@ -51,11 +117,13 @@ pub struct PanelSizes {
     pub volume: f32,
     #[serde(skip)]
     drag: Option<Drag>,
+    #[serde(skip)]
+    docks: DockState,
 }
 
 impl Default for PanelSizes {
     fn default() -> Self {
-        Self { inspector: INSPECTOR.2, side: SIDE.2, mixer: None, volume: VOLUME.2, drag: None }
+        Self { inspector: INSPECTOR.2, side: SIDE.2, mixer: None, volume: VOLUME.2, drag: None, docks: DockState::default() }
     }
 }
 
@@ -77,6 +145,7 @@ impl PanelSizes {
             mixer: self.mixer.filter(|v| v.is_finite()).map(|v| v.clamp(MIXER.0, MIXER.1)),
             volume: clamp(self.volume, (VOLUME.0, VOLUME.1), VOLUME.2),
             drag: None,
+            docks: DockState::default(),
         }
     }
 
@@ -92,25 +161,95 @@ impl PanelSizes {
         crate::prefs::save_result(&FAILING, "Panel sizes", self.write(app.data_root()));
     }
 
-    /// `(inspector, side)` widths that fit a window `window_w` px wide: each in its range, and
-    /// both shrunk in proportion (never under their minimum) when they would leave the timeline
-    /// less than [`MIN_TIMELINE_W`].
-    pub fn side_widths(&self, window_w: f32) -> (f32, f32) {
-        let (l, r) = (self.inspector, self.side);
-        let room = (window_w - MIN_TIMELINE_W).max(INSPECTOR.0 + SIDE.0);
-        if l + r <= room {
-            return (l, r);
+    pub(crate) fn prepare(&mut self, ui: &egui::Ui, app: &Application, editor: bool, modal: bool) {
+        let (left, right) = (app.preferences().show_inspector, app.preferences().show_browser);
+        self.docks.inset = (ui.ctx().content_rect().width() - ui.available_width()).max(0.0);
+        let changed = self.docks.previous != Some((left, right));
+        if changed {
+            self.docks.compact_choice = None;
         }
-        let k = room / (l + r);
-        ((l * k).max(INSPECTOR.0), (r * k).max(SIDE.0))
+        if let Some((was_left, was_right)) = self.docks.previous {
+            if right && !was_right && left == was_left {
+                self.docks.prefer_right = true;
+            } else if left && !was_left {
+                self.docks.prefer_right = false;
+            }
+        }
+        self.docks.previous = Some((left, right));
+        let layout = self.workspace(ui.available_width(), left, right);
+        if !editor || app.document().is_none() || !layout.compact {
+            self.docks.compact_choice = None;
+            ui.data_mut(|d| d.remove::<CompactPanels>(compact_id()));
+            return;
+        }
+        let overlay = ui.available_width() < MIN_DOCK_WIDTH;
+        let mut panels = ui.data(|d| d.get_temp::<CompactPanels>(compact_id())).filter(|p| p.overlay == overlay && !changed).unwrap_or(CompactPanels {
+            visible: (layout.left > 0., layout.right > 0.),
+            overlay,
+            opener: None,
+        });
+        if overlay
+            && panels.visible != (false, false)
+            && !modal
+            && !ui.ctx().text_edit_focused()
+            && !egui::Popup::is_any_open(ui.ctx())
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            if panels.visible.1 {
+                ui.data_mut(|d| d.insert_temp(compact_id().with("close-media"), true));
+            }
+            panels.visible = (false, false);
+            if let Some(id) = panels.opener.take() {
+                ui.memory_mut(|m| m.request_focus(id));
+            }
+        }
+        ui.data_mut(|d| d.insert_temp(compact_id(), panels));
+    }
+
+    pub(crate) fn measure(&mut self, ui: &egui::Ui, left: bool, right: bool) -> Workspace {
+        if let Some(panels) = ui.data(|d| d.get_temp::<CompactPanels>(compact_id()))
+            && !panels.overlay
+        {
+            self.docks.compact_choice = Some(panels.visible);
+        }
+        self.workspace(ui.available_width(), left, right)
+    }
+
+    pub(crate) fn client_width(&self, ctx: &egui::Context) -> f32 {
+        (ctx.content_rect().width() - self.docks.inset).max(0.0)
+    }
+
+    pub(crate) fn workspace(&self, width: f32, inspector: bool, browser: bool) -> Workspace {
+        let room = width - header_width(width);
+        let mut left = if inspector { self.inspector } else { 0.0 };
+        let mut right = if browser { self.side } else { 0.0 };
+        let compact = width < 1092.0 || room - left - right < MIN_TIMELINE_W;
+        if compact {
+            let (inspector, browser) = self.docks.compact_choice.unwrap_or((inspector, browser));
+            let dock = if room >= COMPACT_DOCK + MIN_TIMELINE_W { COMPACT_DOCK } else { 0.0 };
+            let use_right = browser && (!inspector || self.docks.prefer_right);
+            left = if inspector && !use_right { dock } else { 0.0 };
+            right = if use_right { dock } else { 0.0 };
+        }
+        Workspace { left, right, grid: (room - left - right).max(1.0), compact }
     }
 
     /// The bottom panel's height for a timeline `timeline_h` px tall (before the caller's fit).
-    pub fn lower_height(&self, mixer: bool, timeline_h: f32) -> f32 {
-        match (mixer, self.mixer) {
-            (true, Some(h)) => h,
-            (true, None) => (timeline_h * 0.60).clamp(210.0, 300.0),
-            (false, _) => self.volume,
+    pub fn lower_height(&self, mixer: bool, expanded: bool, timeline_h: f32, client_w: f32) -> f32 {
+        if !mixer {
+            return self.volume;
+        }
+        let normal = self.mixer.unwrap_or_else(|| (timeline_h * 0.60).clamp(210., 300.));
+        if expanded && client_w < 1092. {
+            300.
+        } else if client_w < MIN_DOCK_WIDTH {
+            MINI_MIXER_HEIGHT
+        } else if client_w < 1092. {
+            normal.min(208.)
+        } else if expanded {
+            normal.max(420.)
+        } else {
+            normal
         }
     }
 
@@ -177,7 +316,7 @@ pub fn side_grip(ui: &mut egui::Ui, app: &Application, sizes: &mut PanelSizes, e
 /// Returns true while the band is hovered or dragged (the timeline then ignores the press).
 pub fn lower_grip(ui: &egui::Ui, app: &Application, view: &mut crate::timeline::View, timeline: Rect, top: f32, height: f32) -> bool {
     let sizes = &mut view.sizes;
-    if height <= 0.0 {
+    if height <= 0.0 || (view.mixer && (sizes.client_width(ui.ctx()) < MIN_DOCK_WIDTH || view.mixer_expanded)) {
         if sizes.drag.is_some_and(|d| d.edge == Edge::Lower) {
             sizes.drag = None;
         }
@@ -224,6 +363,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn design_c_mixer_expansion_is_temporary_and_volume_uses_its_own_height() {
+        let sizes = PanelSizes { mixer: Some(275.), volume: 145., ..Default::default() };
+        assert_eq!(sizes.lower_height(true, true, 850., 1920.), 420.);
+        assert_eq!(sizes.lower_height(true, false, 800., 960.), 208.);
+        assert_eq!(sizes.lower_height(true, false, 800., 601.), 58.);
+        assert_eq!(sizes.lower_height(true, true, 800., 601.), 300.);
+        assert_eq!(sizes.lower_height(false, true, 850., 1920.), 145.);
+        assert_eq!(sizes.lower_height(true, false, 850., 1920.), 275.);
+    }
+
+    #[test]
     fn sizes_clamp_to_their_ranges_and_survive_a_broken_file() {
         let mut s = PanelSizes::default();
         s.set(Edge::Inspector, false, 10.0);
@@ -231,7 +381,7 @@ mod tests {
         s.set(Edge::Lower, true, 5.0);
         s.set(Edge::Lower, false, 1_000.0);
         assert_eq!((s.inspector, s.side, s.mixer, s.volume), (INSPECTOR.0, SIDE.1, Some(MIXER.0), VOLUME.1));
-        let nan = PanelSizes { inspector: f32::NAN, side: f32::INFINITY, mixer: Some(f32::NAN), volume: -3.0, drag: None }.sanitized();
+        let nan = PanelSizes { inspector: f32::NAN, side: f32::INFINITY, mixer: Some(f32::NAN), volume: -3.0, ..Default::default() }.sanitized();
         assert_eq!((nan.inspector, nan.side, nan.mixer, nan.volume), (INSPECTOR.2, SIDE.2, None, VOLUME.0));
         let dir = dawsu_test_support::Scratch::new("panel-sizes-broken");
         std::fs::write(dir.path(FILE), b"{ not json").unwrap();
@@ -239,19 +389,38 @@ mod tests {
     }
 
     #[test]
-    fn side_panels_always_leave_the_timeline_420_px() {
+    fn design_c_reserves_time_after_headers_and_restores_preferred_widths() {
         let wide = PanelSizes { inspector: INSPECTOR.1, side: SIDE.1, ..Default::default() };
-        assert_eq!(wide.side_widths(2560.0), (INSPECTOR.1, SIDE.1));
-        let (l, r) = wide.side_widths(1024.0);
-        assert!(l + r <= 1024.0 - MIN_TIMELINE_W + 0.5, "{l} + {r}");
-        assert!(l >= INSPECTOR.0 && r >= SIDE.0);
-        assert_eq!(PanelSizes::default().side_widths(1024.0), (INSPECTOR.2, SIDE.2), "the defaults fit the minimum window");
+        let sizes = PanelSizes::default();
+        for (w, left, right, grid) in [
+            (601., 0., 0., 461.),
+            (754., 0., 0., 614.),
+            (755., 195., 0., 420.),
+            (756., 195., 0., 421.),
+            (960., 195., 0., 625.),
+            (1024., 195., 0., 689.),
+            (1091., 195., 0., 756.),
+            (1092., 264., 268., 420.),
+            (1093., 264., 268., 421.),
+            (1920., 264., 268., 1138.),
+        ] {
+            let layout = sizes.workspace(w, true, true);
+            assert_eq!((layout.left, layout.right, layout.grid), (left, right, grid), "{w}");
+        }
+        assert_eq!(sizes.workspace(960., false, true).right, 195.);
+        assert_eq!(sizes.workspace(960., false, false).grid, 820.);
+        assert!(wide.workspace(1589., true, true).compact);
+        for w in [1590., 1591., 1920.] {
+            let layout = wide.workspace(w, true, true);
+            assert_eq!((layout.left, layout.right), (440., 480.));
+            assert!(layout.grid >= MIN_TIMELINE_W);
+        }
     }
 
     #[test]
     fn sizes_round_trip_through_the_data_folder() {
         let dir = dawsu_test_support::Scratch::new("panel-sizes-roundtrip");
-        let s = PanelSizes { inspector: 300.0, side: 320.0, mixer: Some(400.0), volume: 200.0, drag: None };
+        let s = PanelSizes { inspector: 300.0, side: 320.0, mixer: Some(400.0), volume: 200.0, ..Default::default() };
         s.write(&dir.path("")).unwrap();
         assert_eq!(PanelSizes::read(&dir.path("")), s);
     }

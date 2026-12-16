@@ -493,7 +493,11 @@ impl Application {
                                 self.document_generation += 1;
                                 self.export.clear();
                                 d.written = last_written(&compiled, hs_mode);
-                                d.sync_base = mixed.clone().unwrap_or_else(|| d.written.clone());
+                                let next = mixed.clone().unwrap_or_else(|| d.written.clone());
+                                if self.preferences.live_sync_enabled && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional {
+                                    d.delivery.saved(&d.sync_base, &next);
+                                }
+                                d.sync_base = next;
                                 d.left_out = report.left_out;
                                 // The difficulty is written, even when a step below returns early.
                                 self.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
