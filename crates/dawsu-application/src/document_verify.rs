@@ -77,7 +77,9 @@ pub(crate) fn build_verify_expected(
         for (i, m) in mix_target.moments().iter().enumerate() {
             // The first pass already applied edits by place. HS circle insertions
             // and removals can shift every subsequent index in the mix pass.
-            if m.is_changed() {
+            // Reusing an existing mix can leave the mix target unchanged.
+            // Check the edited row in the aligned model, not the pre-insertion list.
+            if m.is_changed() || expected.moments()[i].is_changed() {
                 let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
                 expected.set_moment_state(dawsu_hitsounding::MomentId(i), m.volume(), hits);
             }
