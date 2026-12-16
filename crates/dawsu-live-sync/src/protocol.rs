@@ -261,7 +261,7 @@ pub fn validate_songs_beatmap_path(songs_root: &Path, raw_rel_or_abs: &str) -> O
     if trimmed.is_empty() || trimmed.contains('\0') {
         return None;
     }
-    let candidate = if Path::new(trimmed).is_absolute() { PathBuf::from(trimmed) } else { songs_root.join(trimmed) };
+    let candidate = if Path::new(trimmed).is_absolute() { PathBuf::from(trimmed) } else { songs_root.join(trimmed.replace('\\', "/")) };
     if !candidate.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu")) {
         return None;
     }
@@ -402,9 +402,11 @@ mod tests {
         assert!(rel_ok.is_some());
         let abs_ok = validate_songs_beatmap_path(&songs, &inside_osu.to_string_lossy());
         assert_eq!(rel_ok, abs_ok);
+        assert_eq!(validate_songs_beatmap_path(&songs, "100 Test Song/diff.osu"), abs_ok);
 
         // Traversal outside Songs/, absolute outside Songs/, and non-.osu files are rejected.
         assert!(validate_songs_beatmap_path(&songs, r"..\escape.osu").is_none());
+        assert!(validate_songs_beatmap_path(&songs, "../escape.osu").is_none());
         assert!(validate_songs_beatmap_path(&songs, &outside_osu.to_string_lossy()).is_none());
         assert!(validate_songs_beatmap_path(&songs, r"100 Test Song\notes.txt").is_none());
         assert!(validate_songs_beatmap_path(&songs, "100 Test Song/diff.osu\0.wav").is_none());
