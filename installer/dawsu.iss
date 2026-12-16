@@ -75,6 +75,7 @@ Name: "drumpacks"; Description: "Default drum sample packs (audio)"; GroupDescri
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\dawsu_vst3_host.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\PRIVACY.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\crates\dawsu-sound-sets\hitsound-packs\drum-maps\*.dawsudrum"; Excludes: "*GGD*,*GetGood*,*Garstka*,*Gartska*"; DestDir: "{code:GetSamplePacksDir}\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist

@@ -131,7 +131,7 @@ impl Application {
                 return;
             };
             doc.delivery.guard_disk(doc.composer.hitsounds(), &mut plan);
-            let mut local_tick_changes = crate::tick_sounds::tick_changes(doc);
+            let mut local_tick_changes = crate::tick_sounds::unsaved_tick_changes(doc);
             crate::tick_sounds::retain_for_hits(&mut local_tick_changes, &parsed.hits);
             let was_clean = !doc.composer.history.is_dirty();
 
@@ -657,6 +657,57 @@ SliderTickRate: 1
         assert!(!app.is_dirty());
         app.command("redo");
         assert_eq!(app.slider_tick_override_at(2500.), Some((SampleSet::Soft, 3)));
+    }
+
+    fn saved_slider(scratch: &Scratch) -> (std::path::PathBuf, String, Application) {
+        let map = scratch.path("slider.osu");
+        let text = BASE_MAP.replace("256,192,2000,1,0,0:0:0:0:", "100,100,2000,2,0,L|660:100,1,560,0|0,0:0|0:0,0:0:0:0:");
+        std::fs::write(&map, &text).unwrap();
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+        std::fs::write(scratch.path("soft-slidertick3.wav"), wav).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        wait_idle(&mut app);
+        app.set_slider_tick_override(0, 2500., Some((SampleSet::Soft, 3))).unwrap();
+        app.save();
+        wait_idle(&mut app);
+        assert!(app.error().is_none() && !app.is_dirty(), "{:?}", app.error());
+        (map, text, app)
+    }
+
+    #[test]
+    fn beta21_merge_does_not_replay_already_saved_tick_or_dirty_clean_session() {
+        let scratch = Scratch::new("merge-saved-tick");
+        let (map, text, mut app) = saved_slider(&scratch);
+        std::fs::write(&map, text.replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,2,0:0:0:0:")).unwrap();
+        let doc = app.document().unwrap();
+        let super::DiskParseOutcome::Parsed(parsed) =
+            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+        else {
+            panic!()
+        };
+        app.apply_live_sync_disk_merge(*parsed);
+        assert!(!app.is_dirty());
+        assert_eq!(app.slider_tick_override_at(2500.), None);
+    }
+
+    #[test]
+    fn beta21_merge_keeps_unsaved_clear_of_saved_tick_across_as_written() {
+        let scratch = Scratch::new("merge-clear-tick");
+        let (map, _, mut app) = saved_slider(&scratch);
+        app.set_slider_tick_override(0, 2500., None).unwrap();
+        assert!(app.is_dirty());
+        let saved = std::fs::read_to_string(&map).unwrap();
+        std::fs::write(&map, saved.replace("256,192,1000,1,0,0:0:0:0:", "256,192,1000,1,2,0:0:0:0:")).unwrap();
+        let doc = app.document().unwrap();
+        let super::DiskParseOutcome::Parsed(parsed) =
+            super::parse_disk_osu_worker(app.document_generation(), doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+        else {
+            panic!()
+        };
+        app.apply_live_sync_disk_merge(*parsed);
+        assert!(app.is_dirty());
+        assert_eq!(app.slider_tick_override_at(2500.), None);
     }
 
     #[test]
