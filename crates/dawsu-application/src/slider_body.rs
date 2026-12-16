@@ -26,7 +26,7 @@ const TICK_STEP: &str = "Slider tick sample";
 pub(crate) struct TickOverrideUndoLog {
     /// `Application::opens` the entries belong to: a Save keeps them, opening a map drops them.
     opens: u64,
-    entries: BTreeMap<u64, TickOverrideStep>,
+    entries: BTreeMap<u64, Vec<TickOverrideStep>>,
     /// Lanes a history step (with its label) added to the lane list, keyed like `entries`: Undo
     /// removes them again and Redo puts them back, so a body sound change or a W/E/R toggle leaves
     /// no empty lane behind.
@@ -42,13 +42,21 @@ pub(crate) struct LaneStepStart {
 /// One tick-sound change, kept as the sound before and after rather than whole files: Undo and Redo
 /// re-apply it to the file as it is now, so they still work after a Save rewrote the file.
 #[derive(Clone, Copy, Debug)]
-struct TickOverrideStep {
-    time_ms: f64,
-    before: Option<TickSound>,
-    after: Option<TickSound>,
+pub(crate) struct TickOverrideStep {
+    pub(crate) time_ms: f64,
+    pub(crate) before: Option<TickSound>,
+    pub(crate) after: Option<TickSound>,
 }
 
 impl TickOverrideUndoLog {
+    pub(crate) fn restore_ticks(&mut self, opens: u64, changes: Vec<TickOverrideStep>) {
+        self.sync_doc(opens);
+        // Restore starts a new history with one step over the saved state.
+        if !changes.is_empty() {
+            self.entries.insert(1, changes);
+        }
+    }
+
     fn sync_doc(&mut self, opens: u64) {
         if self.opens != opens {
             self.opens = opens;
@@ -509,8 +517,11 @@ impl Application {
             SampleSet::Drum => "drum",
         };
         let doc = self.document.as_ref().expect("checked above");
-        let taken_stems: BTreeSet<String> = crate::pending::listing(&folder, &doc.pending)?
+        let listing = crate::pending::listing(&folder, &doc.pending)?;
+        let (reserved, references) = crate::layers::reservations(&folder, &listing)?;
+        let taken_stems: BTreeSet<String> = listing
             .into_iter()
+            .chain(references)
             .chain(doc.files.iter().cloned())
             .chain(doc.pending.taken_names())
             .map(|name| {
@@ -522,34 +533,12 @@ impl Application {
             })
             .collect();
 
-        let mut chosen = None;
-        for idx in 2u32..=9999 {
-            let stem = format!("{slug}-slidertick{idx}");
-            if taken_stems.contains(&stem) {
-                continue;
-            }
-            let filename = format!("{stem}.{ext}");
-            let target = folder.join(&filename);
-            if target.parent() != Some(folder.as_path()) {
-                return Err("Refusing to write slider tick sample outside the mapset folder".into());
-            }
-            match dawsu_foundation::safe_write::create(&target, &bytes) {
-                Ok(()) => {
-                    let canonical_target = target.canonicalize().map_err(|e| format!("Verifying {filename}: {e}"))?;
-                    if !canonical_target.starts_with(&folder) {
-                        let _ = std::fs::remove_file(&target);
-                        return Err("Refusing to write slider tick sample outside the mapset folder".into());
-                    }
-                    chosen = Some((idx, filename));
-                    break;
-                }
-                Err(_) if target.exists() => continue,
-                Err(err) => return Err(format!("Importing {filename}: {err}")),
-            }
-        }
-        let (idx, filename) = chosen.ok_or("No free custom slider tick index available in this mapset")?;
-
+        let idx = (2u32..=9999)
+            .find(|idx| !reserved.contains(idx) && !taken_stems.contains(&format!("{slug}-slidertick{idx}")))
+            .ok_or("No free custom slider tick index available in this mapset")?;
+        let filename = format!("{slug}-slidertick{idx}.{ext}");
         let doc = self.document.as_mut().expect("checked above");
+        doc.pending.add(&filename, &bytes)?;
         if !doc.files.iter().any(|f| f.eq_ignore_ascii_case(&filename)) {
             doc.files.push(filename.clone());
             doc.files.sort();
@@ -616,7 +605,7 @@ impl Application {
         let new_evicted = doc.composer.history.evicted();
         let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
         self.tick_overrides.entries.retain(|&step, _| step > new_evicted);
-        self.tick_overrides.entries.insert(new_global, TickOverrideStep { time_ms, before, after });
+        self.tick_overrides.entries.insert(new_global, vec![TickOverrideStep { time_ms, before, after }]);
         put_tick_sound(&mut doc.file, time_ms, after);
         put_tick_sound(&mut doc.compile_base, time_ms, after);
 
@@ -628,7 +617,7 @@ impl Application {
     /// Whether history step `key` (`evicted + position`) is still a tick-override step: an entry
     /// left from a redo branch that another edit replaced never applies.
     fn is_tick_step(&self, key: u64) -> bool {
-        self.step_label_is(key, TICK_STEP)
+        self.step_label_is(key, TICK_STEP) || self.step_label_is(key, "Restore recovery copy")
     }
 
     fn step_label_is(&self, key: u64, label: &str) -> bool {
@@ -675,11 +664,13 @@ impl Application {
     fn put_tick_step(&mut self, key: u64, pick: impl Fn(&TickOverrideStep) -> Option<TickSound>) {
         self.tick_overrides.sync_doc(self.opens);
         if self.is_tick_step(key)
-            && let Some(step) = self.tick_overrides.entries.get(&key).copied()
+            && let Some(steps) = self.tick_overrides.entries.get(&key)
             && let Some(doc) = self.document.as_mut()
         {
-            put_tick_sound(&mut doc.file, step.time_ms, pick(&step));
-            put_tick_sound(&mut doc.compile_base, step.time_ms, pick(&step));
+            for step in steps {
+                put_tick_sound(&mut doc.file, step.time_ms, pick(step));
+                put_tick_sound(&mut doc.compile_base, step.time_ms, pick(step));
+            }
             self.bump_view_revision();
         }
     }

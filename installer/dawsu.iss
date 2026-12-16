@@ -2,14 +2,14 @@
 ;
 ; Installs into %LOCALAPPDATA%\Programs\dawsu by default — no admin rights required.
 ; Override defaults from tools/package-release.ps1 via:
-;   ISCC.exe /DMyAppVersion=2.0.0-beta.4 /DMyAppNumericVersion=2.0.0.10004 /DSourceDir=..\dist\stage\windows-x64 /DOutputDir=..\dist\release installer\dawsu.iss
+;   ISCC.exe /DMyAppVersion=2.1.0-beta.1 /DMyAppNumericVersion=2.1.0.10001 /DSourceDir=..\dist\stage\windows-x64 /DOutputDir=..\dist\release installer\dawsu.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.0.0-beta.4"
+  #define MyAppVersion "2.1.0-beta.1"
 #endif
 
 #ifndef MyAppNumericVersion
-  #define MyAppNumericVersion "2.0.0.10004"
+  #define MyAppNumericVersion "2.1.0.10001"
 #endif
 
 #ifndef SourceDir
@@ -53,7 +53,7 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 ChangesAssociations=yes
-CloseApplications=force
+CloseApplications=no
 RestartApplications=no
 
 [Languages]
@@ -74,9 +74,9 @@ Name: "drumpacks"; Description: "Default drum sample packs (audio)"; GroupDescri
 [Files]
 Source: "{#SourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\dawsu_vst3_host.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDir}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\crates\dawsu-sound-sets\hitsound-packs\drum-maps\*.dawsudrum"; Excludes: "*GGD*,*GetGood*,*Garstka*,*Gartska*"; DestDir: "{code:GetSamplePacksDir}\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
 Source: "..\crates\dawsu-sound-sets\hitsound-packs\CREDITS.md"; DestDir: "{code:GetSamplePacksDir}\Drum Maps"; Tasks: drummaps; Flags: onlyifdoesntexist
 #ifdef HitsoundsDir
@@ -246,9 +246,13 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if (CurStep = ssPostInstall) and AnySamplePackTaskSelected then
-    SaveStringToFile(
+    if not SaveStringToFile(
       ExpandConstant('{app}\sample-packs-dir.txt'),
       UTF8Encode(GetSamplePacksDir('') + #13#10),
       False
-    );
+    ) then
+    begin
+      Log('Could not save the sample pack folder: ' + GetSamplePacksDir(''));
+      SuppressibleMsgBox('Setup could not remember the sample pack folder. In Media, add this folder manually: ' + GetSamplePacksDir(''), mbError, MB_OK, IDOK);
+    end;
 end;

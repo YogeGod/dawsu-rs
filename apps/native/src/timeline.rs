@@ -1051,7 +1051,9 @@ pub fn show(
     let p = &crate::theme::palette();
     view.mixer_rect = None;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-    if rect.width() <= 1.0 || rect.height() <= 1.0 {
+    #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
+    let HEADER_W = header_width(view.sizes.client_width(ui.ctx()));
+    if rect.width() <= HEADER_W || rect.height() <= 1.0 {
         let minimized = ui.ctx().input(|i| i.viewport().minimized == Some(true));
         if !minimized && !view.zero_rect_retried {
             view.zero_rect_retried = true;
@@ -1060,8 +1062,6 @@ pub fn show(
         return Vec::new();
     }
     view.zero_rect_retried = false;
-    #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
-    let HEADER_W = header_width(view.sizes.client_width(ui.ctx()));
     #[expect(non_snake_case, reason = "was a constant; the lanes now take the editor's lane height")]
     let ROW_H = app.row_height();
     let time_left = rect.left() + HEADER_W;

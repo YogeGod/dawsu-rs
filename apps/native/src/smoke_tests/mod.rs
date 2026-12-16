@@ -197,6 +197,14 @@ fn fix03_hitsound_mode_draws_on_initial_open_and_survives_zero_size_and_mode_swi
     assert!(!harness.state().drum_view.as_ref().is_some_and(|v| v.enabled));
     assert!(!harness.state().lanes.rows.is_empty(), "hitsound lanes must rebuild after switching back from Drums mode");
     // Zero-size initial viewport guard exercises timeline::show without panicking or spin-looping.
+    harness.state_mut().overview.screen = crate::overview_screen::Screen::Editor;
+    harness.set_size(egui::vec2(100.0, 200.0));
+    harness.step();
+    assert!(harness.state().view.zero_rect_retried);
+    harness.set_size(egui::vec2(960.0, 932.0));
+    harness.run_steps(3);
+    assert!(!harness.state().view.zero_rect_retried);
+
     let mut zero = build_harness_with_size(&scratch, egui::vec2(0.0, 0.0));
     zero.state_mut().app.request_open(source);
     zero.state_mut().start.home = false;
@@ -708,6 +716,30 @@ fn wave2_closing_cancel_disarms_update_and_save_finishes_closing() {
     assert!(!harness.state().closing.pending_close_after_save);
     assert!(!harness.state().app.is_dirty());
     let _ = fs::remove_file(&staged_exe);
+}
+
+#[test]
+fn closing_keysounds_only_can_save_despite_a_previous_error() {
+    let scratch = Scratch::new("quit-keysounds-only");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    let native = h.state_mut();
+    native.start.home = false;
+    native.keys_mode = true;
+    native.roll.refresh(&mut native.app);
+    native.roll.send(&mut native.app, serde_json::json!({"kind":"add_track","name":"Piano"}));
+    assert!(native.app.has_dirty_keysounds() && !native.app.has_dirty_beatmap());
+    h.run_steps(2);
+    h.input_mut().viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    h.run_steps(2);
+    assert!(h.state().closing.asking);
+    // Simulate an error arriving on the click frame, before the next error modal opens.
+    h.get_by_label("Save").click();
+    h.state_mut().app.set_error(Some("Earlier unrelated error".into()));
+    step_until(&mut h, Duration::from_secs(10), |n| n.closing.allowed);
+    assert!(!h.state().app.is_dirty());
 }
 
 #[test]

@@ -1,6 +1,42 @@
 //! Capture in the disk order used by recovery, leaving live editing IDs unchanged.
 use super::{DiskOrder, Hitsounds, Sample, WorkingApplied, WorkingHits, WorkingMoment, WorkingPlacement};
 
+use super::{SampleSet, SetValue};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Bank(#[serde(with = "SetValue")] SampleSet);
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct SavedBody {
+    index: usize,
+    start_bits: u64,
+    set: Option<Bank>,
+    volume: i32,
+    whistle: bool,
+    whistle_set: Option<Bank>,
+    whistle_lane: Sample,
+}
+
+impl SavedBody {
+    pub(super) fn restore(&self, hits: &mut Hitsounds) -> Result<(), String> {
+        if hits.bodies().get(self.index).is_none_or(|b| b.start().ms().to_bits() != self.start_bits) {
+            return Err("The recovered slider does not match the difficulty.".into());
+        }
+        hits.set_body_state(
+            self.index,
+            dawsu_hitsounding::BodyState {
+                set: self.set.as_ref().map(|b| b.0),
+                volume: self.volume,
+                whistle: self.whistle,
+                whistle_set: self.whistle_set.as_ref().map(|b| b.0),
+                whistle_lane: self.whistle_lane.0.clone(),
+            },
+        );
+        Ok(())
+    }
+}
+
 impl WorkingHits {
     pub(super) fn capture(hits: &Hitsounds, disk_order: &DiskOrder) -> Self {
         // Reanchoring appends new objects and leaves orphans in their old slots.
@@ -14,6 +50,24 @@ impl WorkingHits {
             saved_index[old] = new;
         }
         Self {
+            bodies: hits
+                .bodies()
+                .iter()
+                .enumerate()
+                .filter(|(_, body)| body.is_changed())
+                .map(|(index, body)| {
+                    let state = body.state();
+                    SavedBody {
+                        index,
+                        start_bits: body.start().ms().to_bits(),
+                        set: state.set.map(Bank),
+                        volume: state.volume,
+                        whistle: state.whistle,
+                        whistle_set: state.whistle_set.map(Bank),
+                        whistle_lane: Sample(state.whistle_lane),
+                    }
+                })
+                .collect(),
             lanes: hits.lanes().iter().map(|lane| Sample(lane.identity.clone())).collect(),
             moments: order
                 .into_iter()

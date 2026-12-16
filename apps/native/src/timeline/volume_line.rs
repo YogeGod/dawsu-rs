@@ -214,7 +214,7 @@ pub(super) fn paint_and_interact_line(
                 volume_painter.circle_stroke(at, radius + 1.0, Stroke::new(0.8, Color32::WHITE));
             }
         }
-        if active {
+        if active && volume_lane.width() >= 52.0 {
             let tag_y = (at.y - 14.0).max(volume_lane.top() + 10.0);
             let kind_word = if pt.curve == CurveKind::Step { "Step" } else { "Ramp" };
             volume_painter.text(

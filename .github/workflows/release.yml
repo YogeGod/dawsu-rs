@@ -95,14 +95,21 @@ jobs:
           if (-not $ver -and $env:REF_TYPE -eq "tag") {
             $ver = $env:REF_NAME
           }
+          # Only stage audio explicitly cleared for redistribution.
+          $packArgs = @()
+          if (Test-Path -LiteralPath 'installer/approved-packs' -PathType Container) {
+            $packArgs = @('-ApprovedPacksDir', (Resolve-Path 'installer/approved-packs').Path)
+          } else {
+            Write-Warning 'Building Setup with drum maps only. No approved audio packs were staged.'
+          }
           if ($ver) {
             $ver = $ver.Trim().TrimStart('v', 'V')
             if ($ver -notmatch '\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z') {
               throw "Refusing invalid release version string: '$ver'"
             }
-            powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -Version $ver -SkipBuild -RequireVst3Host
+            powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -Version $ver -SkipBuild -RequireVst3Host @packArgs
           } else {
-            powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -SkipBuild -RequireVst3Host
+            powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -SkipBuild -RequireVst3Host @packArgs
           }
 
       - name: Upload Windows release artifacts

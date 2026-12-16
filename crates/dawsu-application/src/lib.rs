@@ -279,6 +279,7 @@ struct ReloadPreserve {
     hidden_lanes: BTreeSet<SampleIdentity>,
 }
 struct PendingSave {
+    keysound: Option<(PathBuf, u64)>,
     version: u64,
     hs: bool,
     plan: PreparedSave,

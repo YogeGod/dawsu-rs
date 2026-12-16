@@ -307,13 +307,22 @@ fn clicking_slider_tick_dot_opens_popover_and_changes_tick_sample() {
         h.state().app.custom_slidertick_samples().iter().any(|(set, idx, name)| *set == SampleSet::Drum && *idx == 2 && name == "drum-slidertick2.wav"),
         "imported tick sample must appear in custom_slidertick_samples()"
     );
-    assert_eq!(fs::read(scratch.path("drum-slidertick2.wav")).unwrap(), wav_a_bytes);
+    assert!(!scratch.path("drum-slidertick2.wav").exists(), "import must wait for Save");
 
     crate::slider_lanes::TICK_SAMPLE_FILE_FOR_TEST.with(|slot| *slot.borrow_mut() = Some(src_b));
     h.get_by_label("Browse audio file…").click();
     h.run_steps(2);
     assert_eq!(h.state().app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 3)));
-    assert_eq!(fs::read(scratch.path("drum-slidertick2.wav")).unwrap(), wav_a_bytes, "second import must never overwrite existing drum-slidertick2.wav");
+    assert!(!scratch.path("drum-slidertick3.wav").exists());
+    h.state_mut().app.command("undo");
+    assert_eq!(h.state().app.slider_tick_override_at(tick_ms), Some((SampleSet::Drum, 2)));
+    h.state_mut().app.save();
+    super::settle_jobs(&mut h, "save first staged tick");
+    assert_eq!(fs::read(scratch.path("drum-slidertick2.wav")).unwrap(), wav_a_bytes);
+    assert!(!scratch.path("drum-slidertick3.wav").exists(), "undone import must stay out of the mapset");
+    h.state_mut().app.command("redo");
+    h.state_mut().app.save();
+    super::settle_jobs(&mut h, "save second staged tick");
     assert_eq!(fs::read(scratch.path("drum-slidertick3.wav")).unwrap(), wav_b_bytes);
 }
 

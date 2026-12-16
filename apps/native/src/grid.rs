@@ -91,7 +91,7 @@ fn musical_bar_stride(width_of_bar: f64, min_px: f64) -> i64 {
         return 1;
     }
     let mut bars = 1;
-    while (bars as f64) * width_of_bar < min_px && bars < 1024 {
+    while (bars as f64) * width_of_bar < min_px && bars <= i64::MAX / 2 {
         bars *= 2;
     }
     bars
@@ -132,7 +132,7 @@ fn section_bars(sections: &[(f64, f64, u32)]) -> Vec<i64> {
             && beat > 0.0
             && meter > 0
         {
-            bar += (((next - origin) / (beat * f64::from(meter))) - 1e-9).ceil().max(0.0) as i64;
+            bar = bar.saturating_add((((next - origin) / (beat * f64::from(meter))) - 1e-9).ceil().max(0.0) as i64);
         }
     }
     bars
@@ -142,6 +142,9 @@ fn section_bars(sections: &[(f64, f64, u32)]) -> Vec<i64> {
 /// editor's bars as the ruler does (60 px, not 28) and gives bar numbers.
 pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<Mark> {
     let mut out = Vec::new();
+    if !zoom.is_finite() || zoom <= 0.0 || !start.is_finite() || !end.is_finite() {
+        return out;
+    }
     let first_bars = section_bars(&spec.sections);
     let x_of = |t: f64| ((t - start) * zoom) as f32;
     for (i, &(origin, beat, meter)) in spec.sections.iter().enumerate() {
@@ -157,7 +160,7 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
         let meter_i = i64::from(meter);
         let width_of_bar = beat * f64::from(meter) * zoom;
         let stride = if width_of_bar < 24.0 {
-            meter_i * musical_bar_stride(width_of_bar, 28.0)
+            meter_i.saturating_mul(musical_bar_stride(width_of_bar, 28.0))
         } else if beat * zoom < 12.0 {
             meter_i
         } else {
@@ -167,7 +170,7 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
             let step = beat / f64::from(spec.divisor);
             if step * zoom >= 6.0 {
                 let mut tick = ((begin - origin) / step).ceil() as i64;
-                while origin + tick as f64 * step < until {
+                while tick < i64::MAX && origin + tick as f64 * step < until {
                     if tick % i64::from(spec.divisor) != 0 {
                         out.push(Mark { x: x_of(origin + tick as f64 * step), kind: Kind::Sub(reduced_divisor(tick, spec.divisor)), label: None });
                     }
@@ -176,15 +179,19 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
             }
         }
         let step = beat * stride as f64;
+        // Even the largest representable stride may still be subpixel.
+        if !step.is_finite() || step * zoom < 1.0 {
+            continue;
+        }
         let every = musical_bar_stride(width_of_bar, 60.0);
         let mut n = ((begin - origin) / step).ceil() as i64;
-        while origin + n as f64 * step < until {
-            let tick = n * stride;
+        while n < i64::MAX && origin + n as f64 * step < until {
+            let Some(tick) = n.checked_mul(stride) else { break };
             let x = x_of(origin + n as f64 * step);
             let bar = spec.editor_bars.is_empty() && tick % meter_i == 0;
             let long_snap = spec.snap_grid && spec.beats > 1 && tick % i64::from(spec.beats) == 0;
             let bar_index = tick.div_euclid(meter_i);
-            let number = first_bars[i] + bar_index;
+            let number = first_bars[i].saturating_add(bar_index);
             let room = next.map_or(f64::INFINITY, |next| (next - start) * zoom - f64::from(x));
             let label = (ruler && bar && bar_index.rem_euclid(every) == 0 && room >= (number.to_string().len() * 8 + 8) as f64).then_some(number);
             let kind = if bar {
@@ -204,12 +211,16 @@ pub fn marks(spec: &Spec, start: f64, end: f64, zoom: f64, ruler: bool) -> Vec<M
         let length = beat * f64::from(numerator);
         let stride = musical_bar_stride(length * zoom, if ruler { 60.0 } else { 28.0 });
         let step = length * stride as f64;
-        if begin >= until || !step.is_finite() || step <= 0.0 {
+        if begin >= until || !step.is_finite() || step * zoom < 1.0 {
             continue;
         }
         let mut n = ((begin - section_start) / step).ceil() as i64;
-        while section_start + n as f64 * step < until {
-            out.push(Mark { x: x_of(section_start + n as f64 * step), kind: Kind::EditorBar, label: ruler.then_some(first + n * stride) });
+        while n < i64::MAX && section_start + n as f64 * step < until {
+            out.push(Mark {
+                x: x_of(section_start + n as f64 * step),
+                kind: Kind::EditorBar,
+                label: ruler.then_some(first.saturating_add(n.saturating_mul(stride))),
+            });
             n += 1;
         }
     }
@@ -336,5 +347,16 @@ mod tests {
         assert_eq!(labels, vec![(0.0, 1), (410.0, 3), (810.0, 4)]);
         assert_eq!(reduced_divisor(6, 8), 4);
         assert_eq!(reduced_divisor(-3, 4), 4);
+    }
+
+    #[test]
+    fn extreme_timing_points_keep_grid_work_proportional_to_pixels() {
+        for beat in [0.0001, 1e-13, 1e-25] {
+            let mut s = spec(vec![(0., beat, 4), (90000., 500., 4)]);
+            s.editor_bars.push((0., beat, 4, 1));
+            let m = marks(&s, 0., 180000., 1000. / 180000., true);
+            assert!(m.len() <= 80, "{} marks", m.len());
+            assert!(m.iter().any(|mark| mark.x >= 500.));
+        }
     }
 }

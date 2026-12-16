@@ -4,7 +4,12 @@
 
 ## Unreleased
 
-Nothing yet.
+### 2.1.0-beta.1 preview
+
+- The editor now adapts to narrow windows. Switch between Media and Inspector over the timeline, or expand the mixer for longer faders.
+- Media shows which lane will receive a sample. Preview a file, assign it to the active lane, or add a lane without replacing the active sample.
+- Experimental Live Sync on Windows follows playback and hitsound edits in osu!stable. Try it on a copy. Check for unsaved changes in stable before confirming a reload. osu!lazer is unsupported.
+- Updated the guided tours for the new toolbar and editing modes.
 
 ## 2.0.0-beta.4 (2026-12-15)
 

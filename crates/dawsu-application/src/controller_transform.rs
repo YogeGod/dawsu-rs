@@ -64,19 +64,17 @@ pub(super) struct VolumeTransformStroke {
 
 impl VolumeTransformStroke {
     fn new(composer: &Composer, scope: Option<&BTreeSet<SampleIdentity>>, active_lane: Option<&SampleIdentity>) -> Option<Self> {
-        let mut moment_ids: Vec<usize> = composer.selected.items().iter().map(|key| key.moment).collect();
-        moment_ids.sort_unstable();
-        moment_ids.dedup();
-        if moment_ids.len() < 2 {
+        let selected = controller::selected_lanes(composer);
+        if selected.len() < 2 {
             return None;
         }
         let hits = composer.hitsounds();
         let moments = hits.moments();
-        let bars: Vec<TransformBar> = moment_ids
+        let bars: Vec<TransformBar> = selected
             .into_iter()
-            .filter_map(|idx| {
+            .filter_map(|(idx, lanes)| {
                 let moment = moments.get(idx)?;
-                TransformBar::new(MomentId(idx), moment, scope, active_lane, hits, composer.default_hitsound_mode, &controller::selected_lanes(composer, idx))
+                TransformBar::new(MomentId(idx), moment, scope, active_lane, hits, composer.default_hitsound_mode, &lanes)
             })
             .collect();
         if bars.len() < 2 {

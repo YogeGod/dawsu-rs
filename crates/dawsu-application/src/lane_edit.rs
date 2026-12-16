@@ -312,6 +312,7 @@ impl Application {
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
+            doc.restore_deleted_samples_before_undo(before_pos.saturating_sub(1))?;
             doc.composer.undo();
             if doc.composer.history.position() < before_pos {
                 undo_key = Some(before_key);

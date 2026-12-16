@@ -38,7 +38,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **2.0 Beta (`v2.0.0-beta.4`) — Windows (x64), macOS (ARM64 & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.1 Beta (`v2.1.0-beta.1`) — Windows (x64), macOS (ARM64 & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 

@@ -364,6 +364,10 @@ impl Application {
         let mut jump = None;
         if let Some(document) = self.document.as_mut() {
             let from = document.composer.history.position();
+            if let Err(err) = document.restore_deleted_samples_before_undo(position) {
+                self.set_error(Some(err));
+                return;
+            }
             document.composer.history.go_to(position);
             let to = document.composer.history.position();
             document.composer.selected.clear();

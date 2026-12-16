@@ -34,11 +34,9 @@ Click dawsu! to visit the Start screen (practice sandbox, Songs folder, OS drag-
 
 Control playback with Space, jump to first/last hit (Z/V), drag the upper ruler to loop or skip a Cycle range, or arm Tap/MIDI recording. Click the Selection timestamp readout to copy a ready-to-paste osu! modding timestamp with combo numbers.
 
-### 5. Focus vs. Studio Toolbar Presets
+### 5. Editing modes
 
-![Step 5: Focus vs. Studio Toolbar Presets](../tour-extended/step-05-ext-05-focus-studio.png)
-
-Focus keeps the toolbar minimal for rapid hitsounding on smaller screens; Studio unlocks Event Color, Object lines, Playhead controls, and the Drum VST3 slot right on the ribbon. Flip anytime without losing layout state.
+Choose Hitsounds, Drums or Keysounds. The coloured underline shows which mode is active, even when the toolbar only shows icons.
 
 ## Chapter 3 · Hitsounds Ribbon
 
@@ -46,13 +44,13 @@ Focus keeps the toolbar minimal for rapid hitsounding on smaller screens; Studio
 
 ![Step 6: Mode Switcher & Default Hitsounding](../tour-extended/step-06-ext-06-modes-default.png)
 
-Switch seamlessly between Hitsounds, Drums, and Keysounds on the left. Beside the modes, toggle Default hitsounding to restrict edits strictly to osu!'s 12 built-in skin sounds with smart-swapping and zero extra sample files.
+Choose Edit → Default hitsounding to use only osu!'s 12 built-in skin sounds. This also switches Volume to Line mode.
 
 ### 7. Color Pill: Volume vs. Lane Mode & Event Overrides
 
 ![Step 7: Color Pill: Volume vs. Lane Mode & Event Overrides](../tour-extended/step-07-ext-07-color-pill.png)
 
-Open the Color pill anytime — even with nothing selected — to switch timeline hit diamonds between Volume-coded colors and actual Lane colors. With hits selected, pick any of the 16 swatches to override their color without dirtying the .osu file.
+Click the Color swatch on the toolbar or under … (More toolbar controls). Choose Volume or Lane colors for the timeline, or select hits and pick one of 16 swatches to override their color.
 
 ### 8. Full Toolset: Select, Grab, Range, Draw, Erase, Mute & Ramp
 
@@ -82,7 +80,7 @@ Slide through 1/1 to 1/16 snap stops or open the menu for triplets and custom di
 
 ![Step 12: Compact Mode & Workspace Zone Switches](../tour-extended/step-12-ext-12-compact-zones.png)
 
-Compact toolbar condenses buttons into crisp icons for tight displays. The three panel buttons toggle the Left Inspector, collapse/restore the entire bottom Volume & Mixer drawer (remembering your last tab), and open the right Side Panel.
+Use Compact toolbar for icons only. On narrow screens, look under … (More toolbar controls). The View menu lets you show or hide Left Inspector, Volume and Mixer, and Side Panel.
 
 ## Chapter 4 · Timeline & Base
 

@@ -308,10 +308,16 @@ impl AudioEngine {
     }
 
     fn send_command(&self, cmd: Command, critical: bool) {
+        if self.native_stream_finished() {
+            return;
+        }
         send_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, cmd, critical);
     }
 
     fn send_sequenced_command(&self, build: impl Fn(u64) -> Command, on_commit: impl FnOnce()) -> bool {
+        if self.native_stream_finished() {
+            return false;
+        }
         send_sequenced_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, &self.telemetry.command_seq, build, on_commit)
     }
 
@@ -397,6 +403,9 @@ impl AudioEngine {
 
     /// Plays `clip` starting at `start_frame` with optional looping; `None` stops Listen.
     pub fn listen_from(&self, clip: Option<Arc<AudioClip>>, start_frame: f64, looping: bool) {
+        if self.native_stream_finished() {
+            return;
+        }
         let (clamped_start, initial) = match &clip {
             Some(c) => {
                 let len = c.samples.len() / c.channels.max(1);
@@ -517,13 +526,16 @@ impl AudioEngine {
     }
 
     pub fn is_playing(&self) -> bool {
+        !self.native_stream_finished() && self.telemetry.playing.load(Ordering::Relaxed)
+    }
+
+    // Once a Windows render thread exits, nobody can drain its command queue.
+    fn native_stream_finished(&self) -> bool {
         #[cfg(windows)]
-        if let OutputStream::Native { _stream: stream } = &self._stream
-            && stream.thread.as_ref().is_some_and(|thread| thread.is_finished())
-        {
-            return false;
+        if let OutputStream::Native { _stream: stream } = &self._stream {
+            return stream.thread.as_ref().is_some_and(|thread| thread.is_finished());
         }
-        self.telemetry.playing.load(Ordering::Relaxed)
+        false
     }
 
     pub fn telemetry_handle(&self) -> AudioTelemetryHandle {

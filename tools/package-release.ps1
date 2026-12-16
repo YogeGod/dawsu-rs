@@ -178,9 +178,7 @@ if ($Vst3HostExe) {
 
 foreach ($doc in @("LICENSE", "README.md", "THIRD-PARTY-NOTICES.md")) {
     $docPath = Join-Path $RepoRoot $doc
-    if (Test-Path $docPath) {
-        Copy-Item $docPath (Join-Path $StageDir $doc)
-    }
+    Copy-Item -LiteralPath $docPath -Destination (Join-Path $StageDir $doc)
 }
 
 Assert-FlatStageDir $StageDir

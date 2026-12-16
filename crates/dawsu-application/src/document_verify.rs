@@ -75,7 +75,9 @@ pub(crate) fn build_verify_expected(
             ));
         }
         for (i, m) in mix_target.moments().iter().enumerate() {
-            if m.is_changed() || effective.moments().get(i).is_some_and(|em| em.is_changed()) {
+            // The first pass already applied edits by place. HS circle insertions
+            // and removals can shift every subsequent index in the mix pass.
+            if m.is_changed() {
                 let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
                 expected.set_moment_state(dawsu_hitsounding::MomentId(i), m.volume(), hits);
             }

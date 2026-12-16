@@ -242,7 +242,31 @@ fn samples(file: &OsuFile, folder: &[String]) -> Vec<Sample> {
 
 /// The folder files the samples of `file` play.
 pub(crate) fn played_names(file: &OsuFile, folder: &[String]) -> BTreeSet<String> {
-    played_beatmap_files(file, folder)
+    let mut names = played_beatmap_files(file, folder);
+    // The normal slider resolver takes its tick sample from the head. Explicit
+    // tick overrides use a separate pair of timing lines at the individual tick.
+    let ticks: BTreeMap<_, _> = folder
+        .iter()
+        .filter_map(|name| {
+            let SampleIdentity::Standard { set, sound: dawsu_foundation::Sound::Slider(dawsu_foundation::SliderSound::Tick), index } =
+                read_sample_file_name(name)?
+            else {
+                return None;
+            };
+            (index.get() >= 2).then_some(((set, index.get()), name))
+        })
+        .collect();
+    if !ticks.is_empty() {
+        let offset = dawsu_hitsounding::lazer::control_points::offset_for(file.format_version());
+        for point in file.timing_points().iter().filter(|tp| !tp.uninherited() && tp.sample_index().unwrap_or(0) >= 2) {
+            if let Some(pair) = dawsu_hitsounding::tick_render::find_tick_pair(file, point.time() + offset)
+                && let Some(name) = ticks.get(&(pair.sound.sample_set, pair.sound.custom_index))
+            {
+                names.insert((*name).clone());
+            }
+        }
+    }
+    names
 }
 
 /// What plays for every sample of every object of `file`, in lazer's order.
@@ -258,13 +282,7 @@ pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[St
     }
     let mut folder = listing(root, pending)?;
     folder.extend(planned.iter().cloned());
-    let names: BTreeSet<String> = plays(file, &folder)
-        .into_iter()
-        .filter_map(|plays| match plays {
-            Plays::BeatmapFile(name) => Some(name),
-            Plays::Skin { .. } => None,
-        })
-        .collect();
+    let names = played_names(file, &folder);
     let mut used = Vec::new();
     for name in names {
         let Some(file) = pending.get(&name) else { continue };

@@ -543,7 +543,7 @@ fn delete_button_only_appears_in_mapset_and_archives_deleted_sample_before_refre
     harness.get_by_label("Yes, delete").click();
     harness.run_steps(3);
 
-    assert!(!sample_a.exists(), "custom_snare.wav must be removed from the mapset folder");
+    assert!(!sample_a.exists(), "custom_snare.wav must be removed from the mapset folder: {:?}", harness.state().app.error());
     assert!(sample_b.exists(), "unselected custom_hat.wav must remain in the mapset folder");
     assert!(harness.state().browser.confirm_delete_mapset.is_none());
     assert!(harness.state().app.error().is_none(), "{:?}", harness.state().app.error());

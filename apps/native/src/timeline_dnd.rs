@@ -470,7 +470,9 @@ pub fn handle_lane_reorder(
             tip.rect(chip, crate::theme::RADIUS_SMALL, pal.chrome, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             tip.galley(chip.min + egui::vec2(7.0, 4.0), galley, pal.text);
         }
-        if let Some(target) = &drag.target {
+        if let Some(target) = &drag.target
+            && geom.outer.height() >= 2.0
+        {
             let y = target.line_y.clamp(geom.outer.top() + 1.0, geom.outer.bottom() - 1.0);
             painter.hline(geom.outer.left()..=geom.outer.right(), y, Stroke::new(2.5, accent));
             painter.circle_filled(Pos2::new(geom.outer.left() + 4.0, y), 3.5, accent);

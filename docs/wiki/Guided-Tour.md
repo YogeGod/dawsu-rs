@@ -12,7 +12,7 @@ Want the full deep dive across every screen, tab, and workflow? See the **[32-St
 
 ![Step 1: Home, Menus & Command Search](../tour/step-01-home-menus-search.png)
 
-Click the dawsu! logo anytime to return to the Start screen without losing unsaved edits. Open the Menus button for File, Edit, View, Map, Audio, and Help actions, or press Ctrl+K (Search) to run any command instantly.
+Click the dawsu! logo to return to Start with your map still open. File, Edit, Playback, Map, View, and Help fold into the Menus button when space is tight. Press Ctrl+K to search commands.
 
 ## 2. Transport, Loop & Timecode
 
@@ -20,11 +20,9 @@ Click the dawsu! logo anytime to return to the Start screen without losing unsav
 
 Jump to the start or end, toggle Cycle looping over a ruler range, play or stop (Space), and arm Tap/MIDI recording. Live Bar.beat, BPM, and Time Signature sit beside the selection timestamp (click it to copy a modding link).
 
-## 3. Focus & Studio Workspace Modes
+## 3. Time signatures
 
-![Step 3: Focus & Studio Workspace Modes](../tour/step-03-focus-studio-switch.png)
-
-Switch between Focus (a streamlined toolbar with core hitsounding tools) and Studio (the full toolbar with Event Color, Object lines, Playhead controls, and Drum VST3). Your choice saves automatically.
+Click the time signature beside the tempo to change how the ruler groups beats into bars.
 
 ## 4. Overview, Export & Save
 
@@ -42,7 +40,7 @@ Work across three synchronized views: Hitsounds for classic osu! sample lanes, D
 
 ![Step 6: Color Pill & Volume / Lane Colors](../tour/step-06-color-pill-toggle.png)
 
-Click the Color swatch to switch all timeline hit diamonds between Volume-coded colors and actual Lane colors. When hits are selected, pick any of the 16 swatches to give those hits an independent color override.
+Click the Color swatch to switch between Volume and Lane colors. If the swatch is hidden, open … (More toolbar controls). Select hits first to give them a custom color.
 
 ## 7. Editing Tools (Select, Draw, Erase & More)
 
@@ -72,7 +70,7 @@ Drag the Snap slider to pick beat subdivisions (1/1 to 1/16, triplets, or custom
 
 ![Step 11: Compact Toolbar & Panel Toggles](../tour/step-11-toolbar-panels.png)
 
-Toggle Compact toolbar for an icon-only bar on tighter screens. The three switches beside it show or hide the Left Inspector, the bottom Volume & Mixer drawer, and the right Side Panel.
+Compact toolbar shows icons instead of labels. On narrow screens, find it under … (More toolbar controls). Use the View menu to toggle Left Inspector, Volume and Mixer, or Side Panel.
 
 ## 12. Base & Difficulty Strip
 

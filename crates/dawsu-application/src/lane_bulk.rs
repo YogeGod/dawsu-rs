@@ -198,6 +198,7 @@ impl Application {
             return Err("No samples selected to delete.".into());
         }
 
+        let mut disk_undo = Vec::new();
         let mut removed_lock = None;
         let mut deleted = 0usize;
         let mut deleted_names: Vec<String> = Vec::new();
@@ -223,7 +224,27 @@ impl Application {
                 continue;
             }
 
-            let pending_copy = self.document.as_ref().and_then(|d| d.pending.get(&norm)).cloned();
+            let doc = self.document.as_ref().expect("open map was just validated");
+            let hits = doc.composer.hitsounds();
+            let matched_lanes: Vec<_> = doc
+                .composer
+                .lanes
+                .iter()
+                .filter(|id| {
+                    hits.lane(id).is_some_and(|lane| {
+                        matches!(&lane.source, dawsu_hitsounding::LaneSource::File(name)
+                    if name.replace('\\', "/").eq_ignore_ascii_case(&norm))
+                    })
+                })
+                // Unused files can have a hidden lane without any editor hits to delete.
+                .filter(|id| !hits.is_lane_hidden(id) || hits.moments().iter().any(|m| m.has_hit(id)))
+                .cloned()
+                .collect();
+            if matched_lanes.iter().any(|id| doc.composer.deletable(id).is_err()) {
+                skipped.push(format!("{file_name} (lane cannot be removed)"));
+                continue;
+            }
+            let pending_copy = doc.pending.get(&norm).cloned();
             match crate::safe_child(&folder, &norm) {
                 Ok(canonical) => {
                     if !canonical.starts_with(&folder) {
@@ -249,13 +270,23 @@ impl Application {
                         removed_lock = Some(crate::pending::removed_samples_lock(&self.data_root)?);
                     }
                     let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
-                    if let Err(err) = crate::pending::keep_removed(&self.data_root, &file_name, &sha256, &bytes) {
-                        skipped.push(format!("{file_name} (backup failed: {err})"));
+                    let backup = match crate::pending::keep_removed(&self.data_root, &file_name, &sha256, &bytes) {
+                        Ok(path) => path,
+                        Err(err) => {
+                            skipped.push(format!("{file_name} (backup failed: {err})"));
+                            continue;
+                        }
+                    };
+                    if pending_copy.as_ref().is_some_and(|file| file.sha256 != sha256) {
+                        skipped.push(format!("{file_name} (another file now occupies this name)"));
                         continue;
                     }
                     if let Err(err) = std::fs::remove_file(&canonical) {
                         skipped.push(format!("{file_name} ({err})"));
                         continue;
+                    }
+                    if !matched_lanes.is_empty() {
+                        disk_undo.push((canonical.clone(), crate::pending::PendingFile { name: norm.clone(), sha256, path: backup }));
                     }
                     if self.sample_file.as_ref().is_some_and(|(p, _, _)| p == &canonical) {
                         self.sample_file = None;
@@ -284,35 +315,19 @@ impl Application {
                 }
             }
 
-            let mut matched_lanes = Vec::new();
-            {
-                let doc = self.document.as_mut().expect("open map was just validated");
+            let doc = self.document.as_mut().expect("open map was just validated");
+            doc.files.retain(|f| !f.replace('\\', "/").eq_ignore_ascii_case(&norm));
+            if matched_lanes.is_empty() {
                 doc.pending.release(&norm);
-                if !norm.eq_ignore_ascii_case(&file_name) {
-                    doc.pending.release(&file_name);
+                if let Some(parsed) = dawsu_hitsounding::rules::read_sample_file_name(&norm) {
+                    self.samples.remove(&parsed);
                 }
-                doc.files.retain(|f| !f.replace('\\', "/").eq_ignore_ascii_case(&norm));
-                let hits = doc.composer.hitsounds();
-                for lane_id in &doc.composer.lanes {
-                    if let Some(lane) = hits.lane(lane_id)
-                        && let dawsu_hitsounding::LaneSource::File(name) = &lane.source
-                        && name.replace('\\', "/").eq_ignore_ascii_case(&norm)
-                        && !matched_lanes.contains(lane_id)
-                    {
-                        matched_lanes.push(lane_id.clone());
-                    }
-                }
+                self.samples.retain(|id, _| !matches!(id, SampleIdentity::File(n) if n.replace('\\', "/").eq_ignore_ascii_case(&norm)));
+            } else {
+                // Keep decoded clips for Undo. Disk files have a separate archive,
+                // while unpublished samples still need their staged bytes.
+                lanes_to_remove.extend(matched_lanes);
             }
-            for id in &matched_lanes {
-                self.samples.remove(id);
-                if !lanes_to_remove.contains(id) {
-                    lanes_to_remove.push(id.clone());
-                }
-            }
-            if let Some(parsed) = dawsu_hitsounding::rules::read_sample_file_name(&norm) {
-                self.samples.remove(&parsed);
-            }
-            self.samples.retain(|id, _| !matches!(id, SampleIdentity::File(n) if n.replace('\\', "/").eq_ignore_ascii_case(&norm)));
 
             deleted += 1;
             deleted_names.push(norm);
@@ -335,6 +350,12 @@ impl Application {
             }
             if doc.composer.history.is_transaction_open() {
                 doc.composer.history.commit();
+                let first = doc.composer.history.evicted();
+                let key = first + doc.composer.history.position() as u64;
+                doc.deleted_samples.retain(|&k, _| k > first && k < key);
+                if !disk_undo.is_empty() {
+                    doc.deleted_samples.insert(key, disk_undo);
+                }
             }
             self.restore_active_lane(slot);
         }
@@ -351,5 +372,52 @@ impl Application {
         self.status = status.clone();
         self.bump_view_revision();
         Ok(status)
+    }
+}
+
+impl crate::Document {
+    // Restore only the files deleted by the steps we are crossing. Redo removes
+    // lanes only: deleting a file again requires an explicit delete action.
+    pub(crate) fn restore_deleted_samples_before_undo(&mut self, to: usize) -> Result<(), String> {
+        let history = &self.composer.history;
+        if self.deleted_samples.is_empty() || to >= history.position() {
+            return Ok(());
+        }
+        let steps = history.steps();
+        for index in (to..history.position()).rev() {
+            if steps[index] != "Delete mapset samples" {
+                continue;
+            }
+            let Some(files) = self.deleted_samples.get(&(history.evicted() + index as u64 + 1)) else { continue };
+            for (target, backup) in files {
+                let name = &backup.name;
+                let folder = self.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
+                let parent = target.parent().ok_or("Missing sample folder")?;
+                if !target.starts_with(&folder)
+                    || parent.canonicalize().ok().as_deref() != Some(parent)
+                    || self.pending.get(name).is_some_and(|p| p.sha256 != backup.sha256)
+                {
+                    return Err(format!("Cannot safely restore {name}: its location or contents changed."));
+                }
+                match std::fs::symlink_metadata(target) {
+                    Ok(meta) if meta.is_file() && std::fs::read(target).is_ok_and(|bytes| dawsu_foundation::digest::sha256_hex(&bytes) == backup.sha256) => {}
+                    Ok(_) => return Err(format!("Undo stopped because another file occupies {name}.")),
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        let bytes = std::fs::read(&backup.path).map_err(|e| format!("Restoring {name}: {e}"))?;
+                        if dawsu_foundation::digest::sha256_hex(&bytes) != backup.sha256 {
+                            return Err(format!("Damaged backup for {name}."));
+                        }
+                        dawsu_foundation::safe_write::create(target, &bytes).map_err(|e| format!("Restoring {name}: {e}"))?;
+                    }
+                    Err(err) => return Err(format!("Checking {name}: {err}")),
+                }
+                self.pending.release_matching(name, &backup.sha256);
+                if !self.files.iter().any(|f| f.eq_ignore_ascii_case(name)) {
+                    self.files.push(name.clone());
+                }
+            }
+            self.files.sort();
+        }
+        Ok(())
     }
 }

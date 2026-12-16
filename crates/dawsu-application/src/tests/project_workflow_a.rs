@@ -751,6 +751,9 @@ fn an_old_recovery_copy_without_drawn_hits_still_restores() {
     let path = scratch.path("data").join("recovery").join(&offer.id);
     let mut copy: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     copy["checkpoint"]["last_save"].as_object_mut().unwrap().remove("drawn");
+    copy["checkpoint"]["last_save"].as_object_mut().unwrap().remove("ownership");
+    copy["checkpoint"]["last_save"]["hits"].as_object_mut().unwrap().remove("bodies");
+    copy["checkpoint"]["working"]["hits"].as_object_mut().unwrap().remove("bodies");
     std::fs::write(&path, serde_json::to_vec(&copy).unwrap()).unwrap();
     let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
     restored.project_root = app.project_root.clone();

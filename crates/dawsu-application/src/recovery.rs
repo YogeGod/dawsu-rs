@@ -102,6 +102,8 @@ pub(super) type RecoveryCopy = Record<CheckpointData>;
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct CheckpointData {
+    #[serde(skip)]
+    restored_ticks: Vec<crate::slider_body::TickOverrideStep>,
     source: PathBuf,
     digest: String,
     files: Vec<String>,
@@ -146,6 +148,8 @@ struct MixedMoment {
 
 #[derive(Serialize, Deserialize)]
 struct LastSave {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ownership: Option<crate::project::HsCircleOwnership>,
     // Save can add lines or objects. Undo still uses the file the session opened.
     original: Option<Vec<u8>>,
     hits: WorkingHits,
@@ -181,6 +185,8 @@ struct Working {
 
 #[derive(Serialize, Deserialize)]
 struct WorkingHits {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bodies: Vec<capture::SavedBody>,
     lanes: Vec<Sample>,
     moments: Vec<WorkingMoment>,
     // Sound set links, by moment index. Copies from earlier builds have none.
@@ -220,7 +226,7 @@ struct WorkingMoment {
 }
 
 // Serde adapters keep the recovery file's representation private to Application.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Sample(#[serde(with = "SampleValue")] SampleIdentity);
 
 #[derive(Serialize, Deserialize)]
@@ -332,6 +338,7 @@ impl Checkpoint {
             })
             .unwrap_or_default();
         checkpoint.last_save = Some(Arc::new(LastSave {
+            ownership: crate::project::HsCircleOwnership::capture(&document.compile_base, original, &document.owned_hs_circles),
             original: (original != document.file.original_bytes()).then(|| original.to_vec()),
             hits: WorkingHits::capture(hits, &document.recovery_order),
             hs_mode,
@@ -421,6 +428,9 @@ impl WorkingSnapshot {
 
 impl WorkingHits {
     fn apply(&self, mut base: Hitsounds, cancel: &AtomicBool) -> Result<Hitsounds, String> {
+        for body in &self.bodies {
+            body.restore(&mut base)?;
+        }
         let anchored = base.moments().len();
         if self.moments.len() < anchored {
             return Err("The recovery copy is missing moments from the difficulty.".into());
@@ -522,13 +532,19 @@ impl RecoveryCopy {
         Ok(())
     }
 
-    pub(super) fn apply(&self, document: &mut Document, loose_hits_saved_in_project: bool, cancel: &AtomicBool) -> Result<(), String> {
+    pub(super) fn apply(&mut self, document: &mut Document, loose_hits_saved_in_project: bool, cancel: &AtomicBool) -> Result<(), String> {
         let working = &self.checkpoint.working;
         let base = document.composer.hitsounds();
         let restored = working.hits.apply(base.clone(), cancel)?;
         let (opened, saved_ticks) = (document.compile_base.clone(), self.checkpoint.last_save.as_ref().map_or(&[][..], |save| &save.ticks));
         let saved = if let Some(last_save) = &self.checkpoint.last_save {
             let reproduce_err = || -> Result<(), String> { Err("The recovery copy could not reproduce the last saved difficulty.".into()) };
+            if let Some(ownership) = &last_save.ownership {
+                document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
+                if document.owned_hs_circles.is_empty() {
+                    return Err("The recovered hitsound circles do not match the original difficulty.".into());
+                }
+            }
             let hits = last_save.hits.apply(base.clone(), cancel)?;
             crate::tick_sounds::replay(&mut document.compile_base, &last_save.ticks);
             let (mut file, problems) = compile_snapshot(document, &hits, last_save.hs_mode, loose_hits_saved_in_project, &|| cancel.load(Ordering::Relaxed))?;
@@ -612,7 +628,7 @@ impl RecoveryCopy {
             document.written = base.clone();
             base.clone()
         };
-        crate::tick_sounds::restore(document, opened, saved_ticks, &working.ticks);
+        self.checkpoint.restored_ticks = crate::tick_sounds::restore(document, opened, saved_ticks, &working.ticks);
 
         if working.dirty {
             document.composer.history = EditHistory::new(saved);
@@ -625,7 +641,10 @@ impl RecoveryCopy {
         Ok(())
     }
 
-    pub(super) fn resume(self, checkpoint: &mut Checkpoint) -> String {
+    pub(super) fn resume(self, checkpoint: &mut Checkpoint, log: &mut crate::slider_body::TickOverrideUndoLog, opens: u64) -> String {
+        if self.checkpoint.working.dirty {
+            log.restore_ticks(opens, self.checkpoint.restored_ticks);
+        }
         checkpoint.last_save = self.checkpoint.last_save.map(Arc::new);
         self.offer.id
     }
@@ -774,12 +793,15 @@ mod tests {
             version: VERSION,
             offer: offer.clone(),
             checkpoint: CheckpointData {
+                restored_ticks: Vec::new(),
                 source: document.path.clone(),
                 digest: sha256_hex(document.file.original_bytes()),
                 files: document.files.clone(),
                 last_save: checkpoint.last_save.as_ref().map(|save| LastSave {
+                    ownership: save.ownership.clone(),
                     original: save.original.clone(),
                     hits: WorkingHits {
+                        bodies: save.hits.bodies.clone(),
                         lanes: save.hits.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
                         moments: save
                             .hits
@@ -818,6 +840,7 @@ mod tests {
                     },
                     hs_mode: save.hs_mode,
                     drawn: save.drawn.as_ref().map(|d| WorkingHits {
+                        bodies: d.bodies.clone(),
                         lanes: d.lanes.iter().map(|s| Sample(s.0.clone())).collect(),
                         moments: d
                             .moments

@@ -163,7 +163,7 @@ impl Application {
                     self.forget_unneeded_pending(keep);
                     let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));
                     let restored_id = match (loaded.recovery, checkpoint.as_mut()) {
-                        (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint)),
+                        (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint, &mut self.tick_overrides, self.opens + 1)),
                         _ => None,
                     };
                     self.document = Some(loaded.document);
