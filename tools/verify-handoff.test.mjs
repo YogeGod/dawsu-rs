@@ -167,7 +167,7 @@ test("the full gate lints and tests the GUI Test Helper with its feature on", ()
 test("CI runs the same feature-on GUI Test Helper checks as the gate", () => {
   const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
   const runLines = checks.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith("run: "));
-  for (const check of featureOnChecks()) {
+  for (const check of featureOnChecks({ nextest: true })) {
     const want = `run: cargo ${check.args.join(" ")}`;
     assert.ok(runLines.includes(want), `checks.yml has no step "${want}"`);
   }

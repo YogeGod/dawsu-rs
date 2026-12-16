@@ -84,7 +84,7 @@ export const FEATURE_OFF_CHECKS = [
 
 // The GUI Test Helper checks (step 4d). The helper is built only with `--features test-helper`
 // (test builds), so the workspace Clippy and tests above never see its code. Plan
-// 2026-12-11-gui-test-helper, 3.9 item 6. checks.yml runs the `cargo test` form.
+// 2026-12-11-gui-test-helper, 3.9 item 6. checks.yml runs the `cargo nextest run` form.
 export function featureOnChecks({ nextest = false } = {}) {
   const scope = ["-p", "dawsu-native", "-p", "dawsu-test-helper", "--features", "dawsu-native/test-helper"];
   const clippy = ["clippy", ...scope, "--all-targets", "--locked", "--", "-D", "warnings"];
