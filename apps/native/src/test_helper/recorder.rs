@@ -438,6 +438,8 @@ pub(crate) mod fake {
         /// The egui pass of each real request.
         pub(crate) passes: Vec<u64>,
         pub(crate) warm_ups: usize,
+        /// A weak reference lets tests observe when the worker releases the latest picture.
+        pub(crate) last_frame: std::sync::Weak<ColorImage>,
         /// Requests not answered yet (`auto` off).
         pub(crate) held: Vec<Deliver>,
     }
@@ -471,8 +473,10 @@ pub(crate) mod fake {
             }
             log.passes.push(ctx.cumulative_pass_nr());
             if self.auto {
+                let picture = window_picture(ctx);
+                log.last_frame = Arc::downgrade(&picture);
                 drop(log);
-                deliver.deliver(window_picture(ctx));
+                deliver.deliver(picture);
             } else {
                 log.held.push(deliver);
             }

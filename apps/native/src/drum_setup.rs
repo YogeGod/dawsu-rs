@@ -160,13 +160,11 @@ pub(crate) fn setup_modal_dimensions(screen: egui::Vec2) -> (f32, f32, f32) {
 }
 
 /// Computes the vertical scroll height for the left-pane `Drum maps` list (`body_h` = modal body height).
-/// Gives the maps list generous room (~420 px at 900p, ~462 px at 1080p) while keeping
-/// `+ New Map` / `Load` / `Save`, `Include samples from preset`, and `Sample presets` (`Apply`/`Delete`)
-/// visible in-viewport on 720p windows without clipping.
+/// Reserve 320 px for controls at 720p and above. On shorter windows the outer pane
+/// scrolls so the maps list can keep 240 px and the presets remain reachable.
 pub(crate) fn maps_list_height(body_h: f32) -> f32 {
     let generous = (body_h * 0.58).round();
-    let max_keeping_presets = (body_h - 320.0).max(180.0);
-    generous.min(max_keeping_presets).max(180.0)
+    generous.min(body_h - 320.0).max(240.0)
 }
 
 /// Renders the Cubase 2-pane Drum Map Setup modal when `state.setup` is true.
@@ -872,6 +870,9 @@ mod tests {
     fn drum_map_setup_scroll_room_is_generous_on_900p_and_1080p() {
         let (_w_cramped, _h_cramped, body_cramped) = setup_modal_dimensions(egui::vec2(1024.0, 640.0));
         assert!(maps_list_height(body_cramped) >= 240.0, "even on 640p, maps list stays comfortably scrollable");
+
+        let (_, _, body_720) = setup_modal_dimensions(egui::vec2(1280.0, 720.0));
+        assert!(body_720 - maps_list_height(body_720) >= 320.0, "keep room for the preset controls at 720p");
 
         let (w_900, _h_900, body_900) = setup_modal_dimensions(egui::vec2(1600.0, 900.0));
         let list_900 = maps_list_height(body_900);

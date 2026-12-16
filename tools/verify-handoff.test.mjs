@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import {
   FEATURE_OFF_CHECKS,
   NODE_TEST_FILES,
@@ -385,8 +386,13 @@ const windowsShells = process.platform === "win32"
 
 // pwsh 7 wraps an error message over several "     | " lines; join them back into one.
 function unwrapErrorView(text) {
-  return text.replace(/\r?\n\s*\|[ \t]*/g, " ").replace(/[ \t]+/g, " ");
+  return stripVTControlCharacters(text).replace(/\r?\n\s*\|[ \t]*/g, " ").replace(/[ \t]+/g, " ");
 }
+
+test("the test-build refusal survives colored PowerShell continuation lines", () => {
+  const wrapped = "it is a\x1b[0m\r\n\x1b[36;1m   | \x1b[31;1mtest build (DAWSU_TEST_HELPER_MARKER found)\x1b[0m";
+  assert.match(unwrapErrorView(wrapped), PACKAGE_REFUSAL);
+});
 
 // Runs a copy of package-release.ps1 in a scratch repo whose target\release holds `exeBytes`, the
 // way release.yml runs it (-SkipBuild). Nothing is written in the real repo.

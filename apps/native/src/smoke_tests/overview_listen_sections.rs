@@ -217,7 +217,10 @@ fn double_click_cycles_the_section_first_clicked_even_when_the_scroll_moves_it()
     let (mut harness, _) = open_with(&scratch, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,1300\n\n[Metadata]"));
     zoom_in(&mut harness);
     let at = strip_at(&harness, 1100.0);
-    click_at(&mut harness, at, 2);
+    click_at(&mut harness, at, 1);
+    // A worker can invalidate the view between the two clicks without changing the sections.
+    harness.state_mut().app.set_song_loading_for_test(true);
+    click_at(&mut harness, at, 1);
     assert_eq!(cycle(&harness), (1000.0, 1300.0, true), "the cycle is the section under the first click");
 }
 

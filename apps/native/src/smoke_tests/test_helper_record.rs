@@ -111,6 +111,15 @@ fn helper_record_a_bug_collapses_the_panel_and_saves_the_box_and_the_map_path_on
         let panel_shown = h.query_by_label(MESSAGE_LABEL).is_some();
         let asked_here = log.lock().unwrap().passes.iter().any(|p| (before..after).contains(p));
         assert!(!(asked_here && panel_shown), "a picture was asked for in a pass that drew the panel (passes {before}..{after})");
+        if asked_here {
+            // Simulated time can outrun the real encoder and fill its four-picture queue.
+            let picture = log.lock().unwrap().last_frame.clone();
+            let deadline = std::time::Instant::now() + WAIT;
+            while picture.strong_count() != 0 {
+                assert!(std::time::Instant::now() < deadline, "the encoder did not release the requested picture");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
         if stage_name(&h) == "recording" {
             recording_passes += 1;
             if recording_passes > 1 {

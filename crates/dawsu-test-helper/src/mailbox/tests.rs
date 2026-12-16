@@ -337,13 +337,17 @@ fn a_beating_wait_beats_at_start_and_again_while_it_waits() {
     assert!(!found);
     assert!(beats.first().is_some_and(|b| *b < Duration::from_millis(30)), "a beat at start: {beats:?}");
     assert!(beats.len() >= 4, "a beat at least every 30 ms over 300 ms: {beats:?}");
-    // A poll slower than the beat still beats on time.
+    // End the wait at the third beat. Allow scheduler delays, but stay below the five-second poll.
     let mut count = 0;
-    let _ = wait_for_pending_beating(&dirs.outbox(), Some(Duration::from_millis(200)), Duration::from_secs(5), Duration::from_millis(40), &mut || count += 1)
-        .unwrap();
-    assert!(count >= 3, "the beat does not wait for a slow poll: {count}");
+    let found = wait_for_pending_beating(&dirs.outbox(), Some(Duration::from_secs(2)), Duration::from_secs(5), Duration::from_millis(40), &mut || {
+        count += 1;
+        if count == 3 {
+            Sender::new(dirs.outbox(), None).send(&chat("s", "here")).unwrap();
+        }
+    })
+    .unwrap();
+    assert!(found && count == 3, "the beat does not wait for a slow poll: {count}");
     // A message already waiting: one beat at start, then it returns.
-    Sender::new(dirs.outbox(), None).send(&chat("s", "here")).unwrap();
     let mut count = 0;
     assert!(wait_for_pending_beating(&dirs.outbox(), None, Duration::from_millis(5), Duration::from_millis(30), &mut || count += 1).unwrap());
     assert_eq!(count, 1);

@@ -116,6 +116,9 @@ fn unsafe_entry_names_are_refused_and_nothing_is_written() {
     let path = s.path("case.osz");
     zip(&path, &[("Audio.mp3", b"a"), ("audio.mp3", b"b")]);
     assert!(matches!(import(&path, &songs), OszImport::UnsafeName(_)), "two names that differ only in case");
+    let path = s.path("legacy-collision.osz");
+    zip(&path, &[("a?b.wav", b"a"), ("a_b.wav", b"b")]);
+    assert!(matches!(import(&path, &songs), OszImport::UnsafeName(_)), "two names that normalize to the same file");
     let path = s.path("link.osz");
     let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
     w.add_symlink("link.wav", "../../outside.wav", zip::write::SimpleFileOptions::default()).unwrap();

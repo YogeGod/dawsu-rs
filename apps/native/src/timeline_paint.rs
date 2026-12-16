@@ -574,9 +574,9 @@ mod tests {
     }
 
     /// The painted rows (top, bottom) of each image column, or none for an empty column.
-    fn column_extents(levels: dawsu_application::WaveLevels, gain: f32) -> Vec<Option<(u32, u32)>> {
+    fn column_extents(gain: f32) -> Vec<Option<(u32, u32)>> {
         let _guard = crate::smoke_tests::warp_snapshot_guard();
-        let bins = loud_bins();
+        let (levels, bins) = click_after_silence();
         let mip = WaveMipmap::build(&bins);
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 120.0)).build_ui(move |ui| {
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("song-wave-test")));
@@ -595,9 +595,18 @@ mod tests {
     }
 
     /// 400 ms at 8 kHz: silence, then a loud 1 kHz tone from 200 ms.
-    fn click_after_silence() -> dawsu_application::WaveLevels {
+    fn click_after_silence() -> (dawsu_application::WaveLevels, Vec<WaveBin>) {
         let samples: Vec<f32> = (0..3_200).map(|i| if i < 1_600 { 0.0 } else { 0.8 * (i as f32 * std::f32::consts::TAU * 1_000.0 / 8_000.0).sin() }).collect();
-        dawsu_application::WaveLevels::from_samples(&samples, 1, 8_000)
+        // The transient overlay needs the same attack time as the rendered levels.
+        let (milliseconds, _) = samples.as_chunks::<8>();
+        let bins = milliseconds
+            .iter()
+            .map(|ms| {
+                let peak = ms.iter().map(|s| s.abs()).fold(0.0, f32::max);
+                WaveBin { peak, true_peak: peak, amp_l: peak, amp_r: peak, mid: peak, ..Default::default() }
+            })
+            .collect();
+        (dawsu_application::WaveLevels::from_samples(&samples, 1, 8_000), bins)
     }
 
     /// The real wgpu render of the Cubase-style song waveform: a flat line through the silence,
@@ -605,7 +614,7 @@ mod tests {
     #[test]
     #[cfg_attr(target_os = "linux", ignore = "the Linux CI runner has no wgpu adapter; runs on Windows (WARP) and macOS")]
     fn render_song_wave_is_flat_before_the_attack_and_zooms() {
-        let cols = column_extents(click_after_silence(), 1.0);
+        let cols = column_extents(1.0);
         for (x, c) in cols.iter().enumerate().take(195) {
             let (top, bottom) = c.unwrap_or_else(|| panic!("column {x} has the flat line"));
             assert!(bottom - top <= 3 && (57..=63).contains(&top), "column {x} is flat: {top}..{bottom}");
@@ -614,7 +623,7 @@ mod tests {
             let (top, bottom) = c.unwrap_or_else(|| panic!("column {x} is painted"));
             assert!(bottom - top >= 80, "column {x} shows the loud tone: {top}..{bottom}");
         }
-        let quarter = column_extents(click_after_silence(), 0.25);
+        let quarter = column_extents(0.25);
         let (top, bottom) = quarter[300].expect("painted");
         assert!((20..=35).contains(&(bottom - top)), "0.25x is a quarter as tall: {top}..{bottom}");
     }
