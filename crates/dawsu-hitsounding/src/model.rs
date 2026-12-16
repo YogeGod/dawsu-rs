@@ -81,9 +81,9 @@ pub struct MomentData {
     pub(crate) place: Place,
     pub(crate) volume: i32,
     pub(crate) hits: BTreeSet<SampleIdentity>,
-    hit_volumes: BTreeMap<SampleIdentity, i32>,
+    pub(crate) hit_volumes: BTreeMap<SampleIdentity, i32>,
     pub(crate) hit_colors: BTreeMap<SampleIdentity, String>,
-    baseline: Option<MomentBaseline>,
+    pub(crate) baseline: Option<MomentBaseline>,
 }
 
 impl std::ops::Deref for Moment {
@@ -113,14 +113,14 @@ impl std::fmt::Debug for Moment {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct MomentBaseline {
-    hits: BTreeSet<SampleIdentity>,
-    volume: i32,
-    hit_volumes: BTreeMap<SampleIdentity, i32>,
+pub(crate) struct MomentBaseline {
+    pub(crate) hits: BTreeSet<SampleIdentity>,
+    pub(crate) volume: i32,
+    pub(crate) hit_volumes: BTreeMap<SampleIdentity, i32>,
 }
 
 impl Moment {
-    fn new(time: SongTime, place: Place, volume: i32, hits: BTreeSet<SampleIdentity>) -> Self {
+    pub(crate) fn new(time: SongTime, place: Place, volume: i32, hits: BTreeSet<SampleIdentity>) -> Self {
         Self(std::sync::Arc::new(MomentData { time, place, volume, hits, hit_volumes: BTreeMap::new(), hit_colors: BTreeMap::new(), baseline: None }))
     }
 
@@ -135,7 +135,7 @@ impl Moment {
         moment
     }
 
-    fn remember_baseline(&mut self) {
+    pub(crate) fn remember_baseline(&mut self) {
         let baseline = MomentBaseline { hits: self.0.hits.clone(), volume: self.0.volume, hit_volumes: self.0.hit_volumes.clone() };
         self.baseline = Some(baseline);
     }
@@ -321,7 +321,7 @@ pub(crate) fn with_sound(identity: &SampleIdentity, sound: Sound) -> SampleIdent
     }
 }
 
-fn with_set(identity: &SampleIdentity, set: SampleSet) -> SampleIdentity {
+pub(crate) fn with_set(identity: &SampleIdentity, set: SampleSet) -> SampleIdentity {
     match identity {
         SampleIdentity::Standard { sound, index, .. } => SampleIdentity::Standard { set, sound: *sound, index: *index },
         other => other.clone(),
@@ -611,7 +611,7 @@ impl Hitsounds {
     }
 
     /// The lane for `identity`, added when missing, with the sound the rules resolve for it.
-    fn ensure_lane(&mut self, identity: &SampleIdentity) {
+    pub(crate) fn ensure_lane(&mut self, identity: &SampleIdentity) {
         if self.lane(identity).is_some() {
             return;
         }

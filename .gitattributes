@@ -3,6 +3,8 @@ tests/fixtures/save-pack/** -text
 # The lazer oracle's results and its hand-made input maps keep their exact bytes too.
 tests/fixtures/lazer-oracle/** -text
 tests/fixtures/oracle-cases/** -text
+tests/fixtures/lazer-oracle-audio/** -text
+tests/fixtures/audio-oracle/** -text
 # The classic 3.1.4 batch fixture keeps its exact bytes.
 crates/dawsu-editor-composer/tests/fixtures/** -text
 # The Svelte bundle is built output: never merge it by hand, rebuild it (apps/tauri/ui).

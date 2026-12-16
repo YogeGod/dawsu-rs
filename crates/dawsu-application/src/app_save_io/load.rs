@@ -19,7 +19,7 @@ pub(crate) fn load(
     cancel: &AtomicBool,
     project_root: Option<&Path>,
     legacy_root: Option<&Path>,
-    recovery: Option<recovery::RecoveryCopy>,
+    mut recovery: Option<recovery::RecoveryCopy>,
 ) -> Result<Loaded, String> {
     let mut document = Document::read_matching(path, recovery.as_ref())?;
     let mapset = document.path.parent().ok_or("Missing mapset folder")?.to_path_buf();
@@ -61,7 +61,7 @@ pub(crate) fn load(
     });
     // A recovery copy is matched against the decoded difficulty. It already holds the
     // loose hits from the project, and its row order and HS mode win over the project's.
-    let recovered_view = match &recovery {
+    let recovered_view = match &mut recovery {
         Some(copy) => {
             copy.apply(&mut document, project.is_some(), cancel)?;
             Some((document.composer.lanes.clone(), document.hs_mode))
@@ -172,7 +172,9 @@ pub(crate) fn load(
             });
         }
     }
-    if let Some(ownership) = project.as_ref().and_then(|p| p.settings.hs_circle_ownership.as_ref()) {
+    if document.owned_hs_circles.is_empty()
+        && let Some(ownership) = project.as_ref().and_then(|p| p.settings.hs_circle_ownership.as_ref())
+    {
         document.owned_hs_circles = ownership.verified_lines(&document.compile_base);
     }
     if let Some(signatures) = project.as_ref().and_then(|p| p.settings.time_signatures.clone()) {

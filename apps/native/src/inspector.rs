@@ -111,6 +111,8 @@ pub struct Inspector {
     /// Strict per-mode state (`Hitsounds | Drums | Keysounds`) so cards never leak across modes.
     pub mode: InspectorMode,
     pub view: (f64, f64),
+    /// Currently selected slider bodies (from `Slider sounds` drawer, Song bar, or timeline hits).
+    pub selected_slider_bodies: Vec<usize>,
 }
 
 impl Inspector {
@@ -450,7 +452,8 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
     let mut asked = None;
     state.dock.begin_frame();
     for which in state.dock.docked_left() {
-        asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, drums, &path, which, Some(&mut state.dock)));
+        asked =
+            asked.take().or(section(ui, app, scene, lanes, &mut state.selection, &state.selected_slider_bodies, drums, &path, which, Some(&mut state.dock)));
     }
     state.dock.follow(ui);
     for (which, at) in state.dock.floating_left() {
@@ -465,7 +468,7 @@ pub fn show_left(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                 if ui.small_button("Dock").on_hover_text("Put this section back in the Inspector").clicked() {
                     state.dock.dock_back(which);
                 }
-                asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, drums, &path, which, None));
+                asked = asked.take().or(section(ui, app, scene, lanes, &mut state.selection, &state.selected_slider_bodies, drums, &path, which, None));
             });
     }
     asked
@@ -491,17 +494,22 @@ pub fn summary(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) {
     egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 0, top: 0, bottom: 0 }).show(ui, |ui| ui.label(text));
 }
 
-/// One of Tauri's Inspector rows (`.insp-row`): the chrome colour, 4 px corners, a 12 px label at
-/// the left and the control at the right.
+/// One of Tauri's Inspector rows (`.insp-row`): elevated card fill with crisp border, small corners,
+/// a 12 px label at the left and the control at the right.
 pub fn field_row(ui: &mut egui::Ui, label: &str, height: f32, control: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
-    egui::Frame::new().fill(p.chrome).corner_radius(RADIUS_SMALL).inner_margin(egui::Margin::symmetric(12, 0)).show(ui, |ui| {
-        ui.set_height(height);
-        ui.horizontal_centered(|ui| {
-            ui.label(RichText::new(label).size(12.0).color(p.secondary));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    egui::Frame::new()
+        .fill(p.inspector_card_bg())
+        .stroke(egui::Stroke::new(1.0, p.inspector_card_border()))
+        .corner_radius(RADIUS_SMALL)
+        .inner_margin(egui::Margin::symmetric(12, 0))
+        .show(ui, |ui| {
+            ui.set_height(height);
+            ui.horizontal_centered(|ui| {
+                ui.label(RichText::new(label).size(12.0).color(p.secondary));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+            });
         });
-    });
 }
 
 /// A 26 px Inspector button (Tauri's control-coloured buttons).
@@ -520,6 +528,7 @@ fn section(
     scene: &SceneSnapshot,
     lanes: &Lanes,
     selection: &mut SelectionState,
+    selected_slider_bodies: &[usize],
     drums: bool,
     path: &Option<PathBuf>,
     which: Section,
@@ -528,7 +537,7 @@ fn section(
     let mut asked = None;
     match which {
         Section::Selection => {
-            crate::inspector_selection::show(ui, app, scene, lanes, selection, drums, path, dock);
+            crate::inspector_selection::show(ui, app, scene, lanes, selection, selected_slider_bodies, drums, path, dock);
         }
         Section::Lane => {
             cubase_section(

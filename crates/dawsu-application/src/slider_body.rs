@@ -4,7 +4,11 @@ use dawsu_foundation::{CustomIndex, SampleIdentity, SliderSound, Sound};
 use dawsu_hitsounding::tick_render::{TickSound, find_tick_pair, tick_pairs_at};
 use dawsu_hitsounding::{Lane, LaneSource, Place};
 use dawsu_osu_format::LineId;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+
+#[path = "slider_body_batch.rs"]
+mod slider_body_batch;
 
 /// Read-only cached snapshot of all slider bodies and custom `+5 ms` tick overrides for the
 /// collapsible `SliderSamples` drawer (built in one O(M) pass and cached per `ViewStateToken`).
@@ -22,7 +26,7 @@ const TICK_STEP: &str = "Slider tick sample";
 pub(crate) struct TickOverrideUndoLog {
     /// `Application::opens` the entries belong to: a Save keeps them, opening a map drops them.
     opens: u64,
-    entries: BTreeMap<u64, TickOverrideStep>,
+    entries: BTreeMap<u64, Vec<TickOverrideStep>>,
     /// Lanes a history step (with its label) added to the lane list, keyed like `entries`: Undo
     /// removes them again and Redo puts them back, so a body sound change or a W/E/R toggle leaves
     /// no empty lane behind.
@@ -38,13 +42,21 @@ pub(crate) struct LaneStepStart {
 /// One tick-sound change, kept as the sound before and after rather than whole files: Undo and Redo
 /// re-apply it to the file as it is now, so they still work after a Save rewrote the file.
 #[derive(Clone, Copy, Debug)]
-struct TickOverrideStep {
-    time_ms: f64,
-    before: Option<TickSound>,
-    after: Option<TickSound>,
+pub(crate) struct TickOverrideStep {
+    pub(crate) time_ms: f64,
+    pub(crate) before: Option<TickSound>,
+    pub(crate) after: Option<TickSound>,
 }
 
 impl TickOverrideUndoLog {
+    pub(crate) fn restore_ticks(&mut self, opens: u64, changes: Vec<TickOverrideStep>) {
+        self.sync_doc(opens);
+        // Restore starts a new history with one step over the saved state.
+        if !changes.is_empty() {
+            self.entries.insert(1, changes);
+        }
+    }
+
     fn sync_doc(&mut self, opens: u64) {
         if self.opens != opens {
             self.opens = opens;
@@ -192,21 +204,7 @@ impl Application {
                 hits.set_body_whistle(index, whistle);
             }
             if changed_volume {
-                hits.set_body_volume(index, volume);
-                // The head's hits move with the body and stop at 5% too.
-                let object = hits.bodies()[index].object();
-                let head = hits.moments().iter().position(|m| m.place() == Place::SliderNode { object, node: 0 });
-                if let Some(head) = head {
-                    let id = dawsu_hitsounding::MomentId(head);
-                    if default_mode {
-                        hits.set_volume(id, volume);
-                    } else {
-                        let quiet: Vec<_> = hits.moment(id).hits().filter(|lane| hits.moment(id).hit_volume(lane) < floor).cloned().collect();
-                        for lane in quiet {
-                            hits.set_hit_volume(id, &lane, floor);
-                        }
-                    }
-                }
+                sync_slider_body_volume(hits, index, volume, default_mode);
             }
         });
 
@@ -440,25 +438,115 @@ impl Application {
         Ok(())
     }
 
-    /// Lists custom `<set>-slidertick<N>` sample files (`N >= 2`) present in the mapset folder.
+    /// Lists custom `<set>-slidertick<N>` sample files (`N >= 2`) on disk or pending Save.
     pub fn custom_slidertick_samples(&self) -> Vec<(SampleSet, u32, String)> {
         let Some(doc) = self.document() else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for name in &doc.files {
+        for name in doc.files.iter().map(String::as_str).chain(doc.pending.files().map(|f| f.name.as_str())) {
             let lower = name.to_ascii_lowercase();
             let stem = lower.rsplit_once('.').map_or(lower.as_str(), |(s, _)| s);
             let parsed = [("normal-slidertick", SampleSet::Normal), ("soft-slidertick", SampleSet::Soft), ("drum-slidertick", SampleSet::Drum)]
                 .into_iter()
                 .find_map(|(prefix, set)| stem.strip_prefix(prefix).and_then(|n| n.parse::<u32>().ok()).filter(|&n| n >= 2).map(|n| (set, n)));
             if let Some((set, idx)) = parsed {
-                out.push((set, idx, name.clone()));
+                out.push((set, idx, name.to_owned()));
             }
         }
         out.sort_by_key(|a| (a.0 as u8, a.1));
         out.dedup_by(|a, b| a.0 == b.0 && a.1 == b.1);
         out
+    }
+
+    /// Imports an audio file from disk as a custom `<set>-slidertick<N>.<ext>` sample in the
+    /// open mapset folder (never overwriting an existing file) and assigns it to the slider tick
+    /// at `time_ms` in one Undo step.
+    pub fn import_custom_slidertick_sample(
+        &mut self,
+        body_index: usize,
+        time_ms: f64,
+        set: SampleSet,
+        source: &Path,
+    ) -> Result<(SampleSet, u32, String), String> {
+        if self.busy || self.is_stroke_open() {
+            return Err("Finish the current edit before importing a slider tick sample".into());
+        }
+        if self.slider_body_info(body_index).is_none() {
+            return Err("Slider body not found".into());
+        }
+        let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+        let folder = doc.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| format!("Opening mapset folder: {e}"))?;
+        let canonical = source.canonicalize().map_err(|e| format!("Opening {}: {e}", source.display()))?;
+        let raw_ext = canonical
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|e| matches!(e.as_str(), "wav" | "ogg" | "mp3" | "flac"))
+            .ok_or("Choose a WAV, OGG, MP3, or FLAC audio file.")?;
+
+        // If the chosen file is already a `<set>-slidertick<N>` inside this mapset folder, reuse it directly.
+        if raw_ext != "flac"
+            && canonical.parent() == Some(folder.as_path())
+            && let Some(existing_name) = canonical.file_name().and_then(|n| n.to_str()).map(str::to_owned)
+            && let Some(SampleIdentity::Standard { set: existing_set, sound: Sound::Slider(SliderSound::Tick), index }) =
+                dawsu_hitsounding::rules::read_sample_file_name(&existing_name)
+            && index.get() >= 2
+        {
+            let clip = dawsu_audio::decode(&canonical).map_err(|e| e.to_string())?;
+            let doc = self.document.as_mut().expect("checked above");
+            if !doc.files.iter().any(|f| f.eq_ignore_ascii_case(&existing_name)) {
+                doc.files.push(existing_name.clone());
+                doc.files.sort();
+                doc.files.dedup();
+            }
+            doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&existing_name)));
+            self.samples.insert(SampleIdentity::File(existing_name.clone()), clip);
+            self.set_slider_tick_override(body_index, time_ms, Some((existing_set, index.get())))?;
+            if self.preferences.audition {
+                let _ = self.audition_slider_tick_at(body_index, time_ms);
+            }
+            self.status = format!("Assigned {existing_name} to slider tick");
+            return Ok((existing_set, index.get(), existing_name));
+        }
+
+        let (ext, bytes, clip) = crate::lane_edit::stage_sample_source(&canonical)?;
+        let slug = match set {
+            SampleSet::Normal => "normal",
+            SampleSet::Soft => "soft",
+            SampleSet::Drum => "drum",
+        };
+        let doc = self.document.as_ref().expect("checked above");
+        let listing = crate::pending::listing(&folder, &doc.pending)?;
+        let (reserved, references) = crate::layers::reservations(&folder, &listing)?;
+        let taken_stems: BTreeSet<String> = listing
+            .into_iter()
+            .chain(references)
+            .chain(doc.files.iter().cloned())
+            .chain(doc.pending.taken_names())
+            .map(|name| {
+                let lower = name.to_ascii_lowercase();
+                match lower.rsplit_once('.') {
+                    Some((stem, _)) => stem.to_owned(),
+                    None => lower,
+                }
+            })
+            .collect();
+
+        let idx = (2u32..=9999)
+            .find(|idx| !reserved.contains(idx) && !taken_stems.contains(&format!("{slug}-slidertick{idx}")))
+            .ok_or("No free custom slider tick index available in this mapset")?;
+        let filename = format!("{slug}-slidertick{idx}.{ext}");
+        let doc = self.document.as_mut().expect("checked above");
+        doc.pending.add(&filename, &bytes)?;
+        doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&filename)));
+        self.samples.insert(SampleIdentity::File(filename.clone()), clip);
+        self.set_slider_tick_override(body_index, time_ms, Some((set, idx)))?;
+        if self.preferences.audition {
+            let _ = self.audition_slider_tick_at(body_index, time_ms);
+        }
+        self.status = format!("Assigned {filename} to slider tick");
+        Ok((set, idx, filename))
     }
 
     /// Sets or clears a 100% osu!-legal per-tick custom sample override at `time_ms` via the
@@ -512,7 +600,7 @@ impl Application {
         let new_evicted = doc.composer.history.evicted();
         let new_global = new_evicted.saturating_add(doc.composer.history.position() as u64);
         self.tick_overrides.entries.retain(|&step, _| step > new_evicted);
-        self.tick_overrides.entries.insert(new_global, TickOverrideStep { time_ms, before, after });
+        self.tick_overrides.entries.insert(new_global, vec![TickOverrideStep { time_ms, before, after }]);
         put_tick_sound(&mut doc.file, time_ms, after);
         put_tick_sound(&mut doc.compile_base, time_ms, after);
 
@@ -524,7 +612,7 @@ impl Application {
     /// Whether history step `key` (`evicted + position`) is still a tick-override step: an entry
     /// left from a redo branch that another edit replaced never applies.
     fn is_tick_step(&self, key: u64) -> bool {
-        self.step_label_is(key, TICK_STEP)
+        self.step_label_is(key, TICK_STEP) || self.step_label_is(key, "Restore recovery copy")
     }
 
     fn step_label_is(&self, key: u64, label: &str) -> bool {
@@ -571,11 +659,13 @@ impl Application {
     fn put_tick_step(&mut self, key: u64, pick: impl Fn(&TickOverrideStep) -> Option<TickSound>) {
         self.tick_overrides.sync_doc(self.opens);
         if self.is_tick_step(key)
-            && let Some(step) = self.tick_overrides.entries.get(&key).copied()
+            && let Some(steps) = self.tick_overrides.entries.get(&key)
             && let Some(doc) = self.document.as_mut()
         {
-            put_tick_sound(&mut doc.file, step.time_ms, pick(&step));
-            put_tick_sound(&mut doc.compile_base, step.time_ms, pick(&step));
+            for step in steps {
+                put_tick_sound(&mut doc.file, step.time_ms, pick(step));
+                put_tick_sound(&mut doc.compile_base, step.time_ms, pick(step));
+            }
             self.bump_view_revision();
         }
     }
@@ -598,6 +688,24 @@ impl Application {
     pub(crate) fn apply_tick_override_redo(&mut self, after_key: u64) {
         self.put_tick_step(after_key, |step| step.after);
         self.put_added_lanes(after_key, true);
+    }
+}
+
+/// Updates slider body `index`'s volume and syncs its slider head (stopping quiet hits at `SAVED_VOLUME_FLOOR`).
+fn sync_slider_body_volume(hits: &mut dawsu_hitsounding::Hitsounds, index: usize, volume: i32, default_mode: bool) {
+    let floor = dawsu_hitsounding::rules::SAVED_VOLUME_FLOOR;
+    hits.set_body_volume(index, volume);
+    let object = hits.bodies()[index].object();
+    if let Some(head) = hits.moments().iter().position(|m| m.place() == Place::SliderNode { object, node: 0 }) {
+        let id = dawsu_hitsounding::MomentId(head);
+        if default_mode {
+            hits.set_volume(id, volume);
+        } else {
+            let quiet: Vec<_> = hits.moment(id).hits().filter(|l| hits.moment(id).hit_volume(l) < floor).cloned().collect();
+            for lane in quiet {
+                hits.set_hit_volume(id, &lane, floor);
+            }
+        }
     }
 }
 

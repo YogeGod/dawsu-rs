@@ -7,11 +7,13 @@
 
 use crate::{Document, Pass};
 use dawsu_foundation::SampleSet;
-use dawsu_hitsounding::tick_render::{TickSound, TickWrite, apply_tick_greenlines, compile_keeping_tick_sounds, find_tick_pair, remove_tick_pair};
+use dawsu_hitsounding::tick_render::{
+    TickSound, TickWrite, apply_tick_greenlines, compile_keeping_tick_sounds, find_tick_pair, remove_tick_pair, tick_pairs_at,
+};
 use dawsu_hitsounding::{Compiled, Hitsounds, Placement, compile};
 use dawsu_osu_format::{LineId, OsuFile, TimingPoint};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Puts the tick sound at `time_ms` in `file` to `sound`: removes dawsu!'s own tick lines there
 /// (never a mapper's) and writes `sound`'s, if any.
@@ -101,6 +103,19 @@ impl TickChange {
     }
 }
 
+pub(crate) fn retain_for_hits(changes: &mut Vec<TickChange>, hits: &Hitsounds) {
+    if changes.is_empty() {
+        return;
+    }
+    let mut times = tick_times(hits);
+    times.sort_by(f64::total_cmp);
+    changes.retain(|change| {
+        let t = change.time_ms();
+        let i = times.partition_point(|&time| time < t - 1.0);
+        times.get(i).is_some_and(|&time| time <= t + 1.0)
+    });
+}
+
 /// The tick sounds `document.compile_base` changed since the file it holds was opened.
 pub(crate) fn tick_changes(document: &Document) -> Vec<TickChange> {
     let base = &document.compile_base;
@@ -130,6 +145,29 @@ pub(crate) fn tick_changes(document: &Document) -> Vec<TickChange> {
     changes
 }
 
+/// The tick sounds `document.file` changed since its last opened or saved bytes on disk.
+/// Uses `tick_pairs_at` instead of `LineId` diffs because `OsuFile::as_written()` preserves
+/// pre-Save `LineId`s on `Document::file`.
+pub(crate) fn unsaved_tick_changes(document: &Document) -> Vec<TickChange> {
+    let file = &document.file;
+    if file.to_bytes() == file.original_bytes() {
+        return Vec::new();
+    }
+    let disk = OsuFile::read(file.original_bytes().to_vec()).file;
+    let times = tick_times(document.composer.hitsounds());
+    let now: BTreeMap<u64, TickSound> = tick_pairs_at(file, &times).into_iter().map(|(t, pair)| (t.to_bits(), pair.sound)).collect();
+    let then: BTreeMap<u64, TickSound> = tick_pairs_at(&disk, &times).into_iter().map(|(t, pair)| (t.to_bits(), pair.sound)).collect();
+    let mut all_bits: BTreeSet<u64> = now.keys().copied().collect();
+    all_bits.extend(then.keys().copied());
+    all_bits
+        .into_iter()
+        .filter_map(|bits| {
+            let sound = now.get(&bits).copied();
+            (sound != then.get(&bits).copied()).then(|| TickChange { time_bits: bits, sound: sound.map(SavedSound::from) })
+        })
+        .collect()
+}
+
 /// Writes `changes` into `file`, as the editor made them.
 pub(crate) fn replay(file: &mut OsuFile, changes: &[TickChange]) {
     for change in changes {
@@ -140,13 +178,17 @@ pub(crate) fn replay(file: &mut OsuFile, changes: &[TickChange]) {
 /// After a recovery copy restored: the compile base becomes `opened` with the tick sounds the
 /// session had changed (`working`), and the difficulty gets the same tick sounds wherever the
 /// last Save (`saved`) or the session changed one.
-pub(crate) fn restore(document: &mut Document, opened: OsuFile, saved: &[TickChange], working: &[TickChange]) {
+pub(crate) fn restore(document: &mut Document, opened: OsuFile, saved: &[TickChange], working: &[TickChange]) -> Vec<crate::slider_body::TickOverrideStep> {
+    let mut changes = Vec::new();
     document.compile_base = opened;
     replay(&mut document.compile_base, working);
     for t in saved.iter().chain(working).map(TickChange::time_ms) {
         let sound = find_tick_pair(&document.compile_base, t).map(|pair| pair.sound);
-        if find_tick_pair(&document.file, t).map(|pair| pair.sound) != sound {
+        let before = find_tick_pair(&document.file, t).map(|pair| pair.sound);
+        if before != sound {
+            changes.push(crate::slider_body::TickOverrideStep { time_ms: t, before, after: sound });
             put_tick_sound(&mut document.file, t, sound);
         }
     }
+    changes
 }

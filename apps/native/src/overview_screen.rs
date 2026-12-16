@@ -101,6 +101,7 @@ pub(crate) struct State {
     folder: Option<String>,
     /// Zoom and scroll (P3-02b SCR-1b).
     pub(crate) view: view::View,
+    row_height: Option<f32>,
     /// The same window as the editor's `timeline::View`, which the editor's ruler, grid, playhead
     /// and cycle code read; it keeps their drags between frames (R-OVX-SHARED-RULER).
     pub(crate) editor_view: crate::timeline::View,
@@ -298,18 +299,31 @@ impl Native {
         if self.app.requested_edit() == Some("filter") {
             self.app.cancel_timeline_edit();
         }
+        let ruler = &self.overview.editor_view;
+        let mut seek = ruler.last_scrub_ms.filter(|_| ruler.ruler_scrubbing);
         let (asked, actions) = egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(crate::theme::palette().canvas))
-            .show(ui, |ui| show(ui, &mut self.app, &mut self.overview, &mut self.follow, jumped_ms))
+            .show(ui, |ui| {
+                crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::OverviewCanvas, ui.max_rect());
+                show(ui, &mut self.app, &mut self.overview, &mut self.follow, jumped_ms)
+            })
             .inner;
         // The editor's ruler actions, applied as the editor applies them (`editor_screen`).
         for action in actions {
             match action {
-                crate::timeline::Action::Seek(ms) => self.app.seek_timeline(ms),
+                crate::timeline::Action::Seek(ms) => {
+                    self.app.seek_timeline(ms);
+                    seek = Some(ms);
+                }
                 crate::timeline::Action::Ruler { gesture, from, to, bypass } => gesture.apply(&mut self.app, from, to, bypass),
                 crate::timeline::Action::TimelineInteract => self.follow.suspend_if_playing(self.app.is_playing()),
                 _ => {}
             }
+        }
+        if !self.overview.editor_view.ruler_scrubbing
+            && let Some(ms) = seek
+        {
+            self.app.notify_outbound_seek(ms);
         }
         match asked.or(keys) {
             Some(Ask::Open { path, ms }) => self.overview_open(path, ms),
@@ -367,8 +381,8 @@ pub(crate) fn show(
     let mut tex = shared.lock().unwrap_or_else(|e| e.into_inner());
     tex.schedule_repaints(&ctx, app);
     let p = crate::theme::palette();
-    let ov = app.mapset_overview().clone();
-    tex.prune(&ov);
+    let ov = app.mapset_overview();
+    tex.prune(ov);
     st.hits.retain(|path| ov.rows.iter().any(|r| &r.path == path));
     volume_lane::retain(&mut st.vol, |path| ov.rows.iter().any(|r| r.path == path));
     let anchor = app.document().map(|d| d.path.clone());
@@ -377,13 +391,12 @@ pub(crate) fn show(
         .iter()
         .find(|r| Some(&r.path) == anchor.as_ref())
         .map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
-    let selected = st.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s));
     let mut ask = None;
     let mut inline = true;
     ui.horizontal(|ui| {
         ui.set_height(32.0);
         ui.add_space(8.0);
-        ask = listen::header(ui, app, &ov.rows, anchor.as_deref(), &anchor_name);
+        ask = listen::header(ui, app, &app.mapset_overview().rows, anchor.as_deref(), &anchor_name);
         ui.add_space(12.0);
         // The editor ribbon's own playhead group: Follow (amber while suspended), Centre, Return
         // on stop, on the shared preferences.
@@ -399,6 +412,7 @@ pub(crate) fn show(
         ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, rows::KIAI);
         ui.label(egui::RichText::new("Kiai").size(11.0).color(p.secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let selected = st.selected.as_ref().and_then(|s| app.mapset_overview().rows.iter().find(|r| &r.path == s));
             let can = selected.is_some_and(openable);
             if ui
                 .add_enabled(can, egui::Button::new("Open in editor"))
@@ -432,6 +446,8 @@ pub(crate) fn show(
         });
     });
     let app: &Application = app;
+    let ov = app.mapset_overview();
+    let selected = st.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s));
     if !inline {
         ui.horizontal(|ui| {
             ui.set_height(28.0);
@@ -473,7 +489,15 @@ pub(crate) fn show(
     let window = st.view.mapping(0.0, lane_w, duration);
     if window.valid() {
         let (start, end) = window.window();
-        if let Some(ms) = follow.sync_and_scroll(app.preferences().follow, app.is_playing(), app.playhead_seek_revision(), start, end - start, playhead) {
+        if let Some(ms) = follow.sync_and_scroll(
+            app.preferences().follow,
+            app.is_playing(),
+            app.playhead_seek_revision(),
+            start,
+            end - start,
+            playhead,
+            app.preferences().key_preset == "osu!",
+        ) {
             st.view.scroll_to_ms(ms, duration);
         }
     }
@@ -482,6 +506,12 @@ pub(crate) fn show(
         st.view.scroll_to_ms(ms - span_ms / 2.0, duration);
     }
     if ui.rect_contains_pointer(lanes) {
+        let vertical = ctx.input(|i| {
+            i.events.iter().find_map(|e| match e {
+                egui::Event::MouseWheel { delta, modifiers, .. } if (modifiers.ctrl || modifiers.command) && modifiers.shift => Some(delta.y + delta.x),
+                _ => None,
+            })
+        });
         let wheel: f32 = ctx.input(|i| {
             i.events
                 .iter()
@@ -495,7 +525,10 @@ pub(crate) fn show(
                 })
                 .sum()
         });
-        if wheel != 0.0 {
+        if let Some(delta) = vertical {
+            st.row_height = Some((st.row_height.unwrap_or(ROW_H) + 12. * delta.signum()).clamp(ROW_H, 192.));
+            ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+        } else if wheel != 0.0 {
             st.view.scroll_by(-wheel, lane_w);
             actions.push(crate::timeline::Action::TimelineInteract);
             ctx.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
@@ -505,6 +538,26 @@ pub(crate) fn show(
     ask = integrity::master_line(ui, app, &ov.rows, stale).or(ask);
     ui.spacing_mut().item_spacing.y = 0.0;
     let ruler = ruler::show(ui, app, &mut st.view, &mut st.editor_view, &mut st.sections, duration);
+    // The empty corner above the lane names stays reachable at narrow widths.
+    let area = Rect::from_min_max(pos2(ruler.ruler_band.left() - HEADER_W + 48., ruler.ruler_band.top()), ruler.ruler_band.left_bottom());
+    let mut height = st.row_height.unwrap_or(ROW_H);
+    {
+        let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        ui.spacing_mut().item_spacing.x = 3.;
+        for (dir, label, icon) in [(-1., "Shorter rows", "−"), (1., "Taller rows", "+")] {
+            let next = (height + 12. * dir).clamp(ROW_H, 192.);
+            let b = ui.add_enabled(next != height, egui::Button::new(icon).min_size(vec2(24., 22.)));
+            b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, b.enabled(), label));
+            if b.on_hover_text(label).clicked() {
+                height = next;
+            }
+        }
+        let reset = ui.button(format!("Rows {height:.0}")).on_hover_text("Reset row height • Ctrl+Shift+wheel to resize");
+        if reset.clicked() {
+            height = ROW_H;
+        }
+    }
+    st.row_height = Some(height);
     ask = ruler.ask.or(ask);
     actions.extend(ruler.actions);
     let rows_top = ui.cursor().top();
@@ -573,7 +626,7 @@ struct RowCx<'a> {
 fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::State, diff: &DiffSummary, is_master: bool) -> Option<Ask> {
     let p = crate::theme::palette();
     // Not focusable: a focused row draws no ring and would block the screen's keys.
-    let (rect, response) = row(ui, ROW_H, &format!("Overview: {}", diff.version), Sense::CLICK);
+    let (rect, response) = row(ui, st.row_height.unwrap_or(ROW_H), &format!("Overview: {}", diff.version), Sense::CLICK);
     let lane = Rect::from_min_max(pos2(rect.left() + HEADER_W, rect.top()), rect.max);
     let m = st.view.mapping(lane.left(), lane.width(), cx.duration);
     let painter = ui.painter_at(rect);
@@ -629,8 +682,8 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
             let inside = paint_region(&lane_painter, lane, &m, region_fill, rim);
             // The editor's grid lines through the row, under the hits.
             crate::grid::paint_lines(&lane_painter, lane, cx.grid, lane.left(), &p);
-            // One crisp mesh per row, painted live (R-OVX-REGIONS fix round).
-            let (mesh, drawn) = rows::row_mesh(tex.marks(diff), inside, &m, ui.ctx().pixels_per_point(), st.view.zoom, rows::guide_color(&p));
+            // Geometry is independent of the live playhead and the integrity overlay.
+            let (mesh, drawn) = tex.mesh(diff, inside, &m, ui.ctx().pixels_per_point(), st.view.zoom, rows::guide_color(&p));
             if !mesh.is_empty() {
                 lane_painter.add(egui::Shape::mesh(mesh));
             }

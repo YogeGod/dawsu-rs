@@ -255,6 +255,10 @@ pub(crate) fn has_pre_revert_backup(data_root: &Path, mapset_folder: &Path) -> b
     !find_pre_revert_backups(data_root, mapset_folder).is_empty()
 }
 
+pub(crate) fn undo_source(data_root: &Path, folder: &Path) -> Option<PathBuf> {
+    find_pre_revert_backups(data_root, folder).pop().map(|(_, path)| path)
+}
+
 /// Inspects the original snapshot against the current mapset folder without modifying anything.
 pub(crate) fn preview(data_root: &Path, mapset_folder: &Path) -> Result<SnapshotPreview, String> {
     let dir = snapshot_dir(data_root, mapset_folder);
@@ -546,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn ledgered_mix_file_is_swept_after_revert() {
+    fn recovery_undo_revert_keeps_the_mix_audio() {
         let scratch = Scratch::new("revert-sweep-mix");
         let data_root = scratch.path("data");
         let folder = scratch.path("mapset");
@@ -574,7 +578,7 @@ mod tests {
         let edited = format!(
             "osu file format v14\r\n\r\n[General]\r\nMode: 0\r\n\r\n[Metadata]\r\nTitle:Sweep\r\nBeatmapID:50\r\nBeatmapSetID:60\r\n\r\n[TimingPoints]\r\n0,500,4,1,0,70,1,0\r\n\r\n[HitObjects]\r\n256,192,1000,1,0,0:0:0:0:{mix_name}\r\n"
         );
-        std::fs::write(&map, edited).unwrap();
+        std::fs::write(&map, &edited).unwrap();
 
         assert_eq!(app.revert_mapset_to_original(&[]).unwrap(), 1);
         let deadline = Instant::now() + Duration::from_secs(10);
@@ -584,7 +588,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(app.error.is_none(), "{:?}", app.error);
-        assert!(!folder.join(&mix_name).exists(), "ledgered mix file must be swept after revert");
-        assert!(ledger.entries().unwrap().is_empty(), "ledger entry should be removed");
+        assert_eq!(std::fs::read(folder.join(&mix_name)).unwrap(), mix_bytes);
+        assert_eq!(ledger.entries().unwrap().len(), 1);
+        assert_eq!(app.undo_mapset_revert().unwrap(), 1);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(std::fs::read(&map).unwrap(), edited.as_bytes());
+        assert_eq!(std::fs::read(folder.join(&mix_name)).unwrap(), mix_bytes);
     }
 }

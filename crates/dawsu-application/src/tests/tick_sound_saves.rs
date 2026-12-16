@@ -127,6 +127,61 @@ fn hit_volumes(app: &Application) -> Vec<i32> {
 }
 
 #[test]
+fn recovery_undo_restores_both_saved_and_unsaved_tick_changes() {
+    let scratch = Scratch::new("recover-tick-undo");
+    let (_, mut app) = open_map(&scratch, "map");
+    app.set_slider_tick_override(0, 1500., Some((SampleSet::Soft, 3))).unwrap();
+    save(&mut app);
+    app.set_slider_tick_override(0, 1500., None).unwrap();
+    app.set_slider_tick_override(0, 2500., Some((SampleSet::Drum, 4))).unwrap();
+    let mut restored = crash_and_restore(&scratch, app);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    restored.command("undo");
+    assert_eq!(restored.slider_tick_override_at(1500.), Some((SampleSet::Soft, 3)));
+    assert_eq!(restored.slider_tick_override_at(2500.), None);
+    restored.command("redo");
+    assert_eq!(restored.slider_tick_override_at(1500.), None);
+    assert_eq!(restored.slider_tick_override_at(2500.), Some((SampleSet::Drum, 4)));
+}
+
+#[test]
+fn recovery_custom_tick_is_staged_and_avoids_sibling_indexes() {
+    let scratch = Scratch::new("recover-tick-import");
+    let (path, mut app) = open_map(&scratch, "map");
+    let root = path.parent().unwrap();
+    fs::write(root.join("Other.osu"), LONG_SLIDER.replace("4,2,1,60", "4,2,2,60")).unwrap();
+    let source = scratch.path("tick.wav");
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+    fs::write(&source, wav).unwrap();
+    let (_, index, name) = app.import_custom_slidertick_sample(0, 1500., SampleSet::Soft, &source).unwrap();
+    assert_ne!(index, 2);
+    assert!(!root.join(&name).exists());
+    save(&mut app);
+    assert_eq!(fs::read(root.join(&name)).unwrap(), wav);
+}
+
+#[test]
+fn recovery_keeps_slider_body_edits_before_and_after_save() {
+    for saved in [false, true] {
+        let scratch = Scratch::new("recover-slider-body");
+        let (_, mut app) = open_map(&scratch, "body");
+        body_volume(&mut app, 80);
+        if saved {
+            save(&mut app);
+            body_volume(&mut app, 35);
+        }
+        let expected = app.document().unwrap().composer.hitsounds().bodies()[0].state();
+        let mut restored = crash_and_restore(&scratch, app);
+        assert!(restored.error.is_none(), "{:?}", restored.error);
+        assert_eq!(restored.document().unwrap().composer.hitsounds().bodies()[0].state(), expected);
+        if saved {
+            restored.command("undo");
+            assert_eq!(restored.slider_body_info(0).unwrap().volume, 80);
+        }
+    }
+}
+
+#[test]
 fn a_recovery_copy_made_after_a_save_restores_with_or_without_a_tick_sound() {
     for tick_before_save in [false, true] {
         let scratch = Scratch::new(if tick_before_save { "tick-recovery-after-save" } else { "tick-recovery-after-save-control" });
@@ -305,4 +360,106 @@ fn undo_and_redo_of_a_tick_sound_on_the_ms_of_a_mappers_kiai_line_across_saves()
     assert_eq!(app.slider_tick_override_at(tick), Some((SampleSet::Drum, 2)));
     save(&mut app);
     assert_eq!(timing_lines(&path), with_tick, "Redo then Save gives the first Save back");
+}
+
+#[test]
+fn recovery_after_deleting_an_owned_circle_keeps_original_ownership() {
+    let scratch = Scratch::new("recovery-hs-ownership");
+    let folder = scratch.path("mapset");
+    std::fs::create_dir(&folder).unwrap();
+    let map = folder.join("test.osu");
+    let original = include_bytes!("../../tests/project-fixture.osu");
+    std::fs::write(&map, original).unwrap();
+    let lane = SampleIdentity::File("voice.wav".into());
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
+    std::fs::write(folder.join("voice.wav"), wav).unwrap();
+
+    let launch = || {
+        let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+        app.project_root = Some(scratch.path("projects"));
+        open(&mut app, map.clone());
+        app
+    };
+    let mut app = launch();
+    app.set_hs_mode(true);
+    // It rounds to the original, also centered circle's file time.
+    app.document.as_mut().unwrap().composer.add(1000.25, lane.clone(), 67, 0.0);
+    save(&mut app);
+    assert_eq!(app.document().unwrap().file.hit_objects().len(), 2);
+    drop(app);
+
+    let erase = |app: &mut Application| {
+        let composer = &mut app.document.as_mut().unwrap().composer;
+        let id = composer.hitsounds().moments().iter().position(|m| m.has_hit(&lane)).unwrap();
+        composer.apply("Erase owned hit", |hits| hits.remove_hit(dawsu_hitsounding::MomentId(id), &lane));
+    };
+    let mut reopened = launch();
+    erase(&mut reopened);
+    save(&mut reopened);
+    assert_eq!(std::fs::read(&map).unwrap(), original);
+    reopened.document.as_mut().unwrap().composer.apply("Later edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 33));
+    reopened.refresh_recovery_edit();
+    let offer = reopened.write_recovery_copy().unwrap().unwrap();
+    drop(reopened);
+    let mut restored = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    restored.project_root = Some(scratch.path("projects"));
+    restored.restore_recovery(&offer.id).unwrap();
+    wait(&mut restored);
+    assert!(restored.error.is_none(), "{:?}", restored.error);
+    assert_eq!(restored.document().unwrap().owned_hs_circles.len(), 1);
+    save(&mut restored);
+    assert_eq!(restored.document().unwrap().file.hit_objects().len(), 1);
+}
+
+#[test]
+fn imported_tick_on_mapper_kiai_line_survives_save_and_sweep() {
+    for clean in [false, true] {
+        let scratch = Scratch::new("tick-import-kiai");
+        let path = scratch.path("map/Map.osu");
+        let root = path.parent().unwrap();
+        fs::create_dir_all(root).unwrap();
+        let map = LONG_SLIDER.replace("0,500,4,2,1,60,1,0\n", "0,500.6,4,2,1,60,1,0\n1501,-50,4,2,1,90,0,1\n");
+        fs::write(&path, map).unwrap();
+        let source = scratch.path("tick.wav");
+        wav(&source, 1234);
+        let mut app = app_in(&scratch);
+        app.project_root = Some(scratch.path("projects"));
+        app.preferences.clean_redundant_greenlines = clean;
+        open(&mut app, path.clone());
+        let tick = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        assert!((tick - 1500.6).abs() < 0.001);
+        let (set, index, name) = app.import_custom_slidertick_sample(0, tick, SampleSet::Drum, &source).unwrap();
+        assert_eq!(name, format!("drum-slidertick{index}.wav"));
+        let doc = app.document().unwrap();
+        assert!(!doc.files.contains(&name));
+        assert!(doc.pending.get(&name).is_some());
+        assert!(app.custom_slidertick_samples().contains(&(set, index, name.clone())));
+        save(&mut app);
+        let doc = app.document().unwrap();
+        assert_eq!(fs::read(root.join(&name)).unwrap(), fs::read(&source).unwrap());
+        assert!(doc.files.contains(&name));
+        assert!(doc.pending.get(&name).is_none());
+        drop(app);
+        let mut reopened = app_in(&scratch);
+        reopened.project_root = Some(scratch.path("projects"));
+        open(&mut reopened, path.clone());
+        reopened.start_sweep(false);
+        assert!(reopened.sweep.is_some());
+        wait(&mut reopened);
+        assert!(reopened.sweep.is_none());
+        assert!(root.join(name).is_file());
+    }
+}
+
+#[test]
+fn check_written_refuses_an_omitted_custom_tick() {
+    let scratch = Scratch::new("tick-omitted");
+    let (path, mut app) = open_map(&scratch, "map");
+    app.set_slider_tick_override(0, 1500., Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    let doc = app.document().unwrap();
+    let editor = ["drum-slidertick2.wav".to_owned()];
+    let check = |writes: &[String]| crate::pending::check_written(&doc.file, path.parent().unwrap(), writes, &editor, &doc.pending);
+    assert_eq!(check(&[]).unwrap_err(), "Save would leave drum-slidertick2.wav out of the mapset while the difficulty plays it. Nothing was saved.");
+    check(&[editor[0].to_ascii_uppercase()]).unwrap();
 }

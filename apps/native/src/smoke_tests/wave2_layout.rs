@@ -171,9 +171,9 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     harness.run_steps(3);
 
     let viewport = harness.ctx.content_rect();
-    let left_insp = harness.state().zones.left_inspector.expect("Left Inspector must render at 1024x640");
+    assert!(harness.state().zones.left_inspector.is_none(), "opening Media temporarily folds the Inspector at 1024");
+    assert!(harness.state().app.preferences().show_inspector, "the requested Inspector is preserved");
     let right_zone = harness.state().zones.right_zone.expect("Right Zone must render at 1024x640");
-    assert_rect_in_viewport(left_insp, viewport, "1024x640 Left Inspector");
     assert_rect_in_viewport(right_zone, viewport, "1024x640 Right Zone");
 
     // Verify all 4 Right Zone tabs + Hide Right Zone fold button fit inside right_zone with zero overlap.
@@ -194,7 +194,7 @@ fn wave2_q1_media_right_to_center_sample_drag_and_cramped_1024x640() {
     let refresh_btn = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Refresh media folder").rect();
     let filters_btn = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Filters").rect();
     assert!(
-        (right_zone.width() - crate::panel_sizes::SIDE.2).abs() <= 2.0 && filters_btn.right() <= right_zone.right() - 2.0,
+        (right_zone.width() - 195.0).abs() <= 2.0 && filters_btn.right() <= right_zone.right() - 2.0,
         "Right Zone width/buttons overflow: right_zone={right_zone:?}, refresh_btn={refresh_btn:?}, filters_btn={filters_btn:?}"
     );
     assert_rect_in_viewport(refresh_btn, right_zone, "1024x640 Media button Refresh media folder");
@@ -422,7 +422,10 @@ fn wave2_q3_decluttered_selection_subsections_scale_undo_and_no_dupes() {
     let combo_rect = harness.get_by_value("Set all").rect();
     if combo_rect.bottom() > left_insp.bottom() - 16.0 {
         super::scroll_at(&mut harness, scroll_pt, -(combo_rect.bottom() - left_insp.bottom() + 48.0));
+        // Let smooth scrolling finish before aiming at the mode picker.
+        harness.run_steps(8);
     }
+    assert_rect_in_viewport(harness.get_by_value("Set all").rect(), left_insp, "Batch Volume mode before click");
     harness.get_by_value("Set all").click();
     harness.run_steps(2);
     harness.get_by_label("Scale %").click();
@@ -470,14 +473,16 @@ fn wave2_q4_compact_toolbar_and_pinned_edges() {
     let scratch = Scratch::new("kittest-wave2-q4-ribbon");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
 
-    // 1. At 1024x640 AND 900x640, Modes stay pinned far left & Compact + 3 Zone switches stay pinned far right.
+    // 1. At both sizes modes stay left. Panel switches stay right on the ribbon or the difficulty row.
     for size in [CRAMPED_SIZE, egui::vec2(900.0, 640.0)] {
         let mut harness = build_persistent_harness(&scratch, size);
         open_copied_map(&mut harness, source.clone());
         let vp = harness.ctx.content_rect();
 
         let hitsounds_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Hitsounds").rect();
-        let compact_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").rect();
+        let separate = size.x < 1000.;
+        let compact_r =
+            harness.get_by_role_and_label(egui::accesskit::Role::Button, if separate { crate::ribbon::MORE_TOOLBAR } else { "Compact toolbar" }).rect();
         let left_insp_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Left Inspector").rect();
         let right_zone_r = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel").rect();
         assert_rect_in_viewport(hitsounds_r, vp, "Pinned left Hitsounds mode");
@@ -485,11 +490,19 @@ fn wave2_q4_compact_toolbar_and_pinned_edges() {
         assert_rect_in_viewport(left_insp_r, vp, "Pinned right Left Inspector toggle");
         assert_rect_in_viewport(right_zone_r, vp, "Pinned right Right Zone toggle");
         assert!(hitsounds_r.left() < 40.0, "Modes well must stay glued far left: {hitsounds_r:?}");
-        assert!(vp.right() - right_zone_r.right() < 40.0, "Zone switches must stay glued far right: {right_zone_r:?} in {vp:?}");
-        assert!(compact_r.right() <= left_insp_r.left(), "Compact button sits immediately left of Zone switches");
+        if !separate {
+            assert!(vp.right() - right_zone_r.right() < 40.0, "Zone switches must stay glued far right: {right_zone_r:?} in {vp:?}");
+            assert!(compact_r.right() <= left_insp_r.left(), "Compact button sits immediately left of Zone switches");
 
-        if size.x >= 1024.0 {
             super::assert_label_in_viewport(&harness, "Insert volume presets", "1024x640 full ribbon Vol presets");
+        } else {
+            let mixer = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").rect();
+            assert!(compact_r.bottom() <= left_insp_r.top());
+            assert!(left_insp_r.right() <= right_zone_r.left() && right_zone_r.right() <= mixer.left());
+            assert!(vp.right() - mixer.right() < 40.);
+            harness.get_by_label(crate::ribbon::MORE_TOOLBAR).click();
+            harness.run_steps(3);
+            super::assert_label_in_viewport(&harness, "Compact toolbar", "900x640 toolbar menu");
         }
     }
 

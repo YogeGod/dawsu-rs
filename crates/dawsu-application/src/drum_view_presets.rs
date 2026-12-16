@@ -52,17 +52,21 @@ pub(crate) fn audio_for_rows(rows: &[(String, SampleIdentity)], audio: Vec<DrumA
     (kept, unused)
 }
 
-/// Worker side of Export: reads preset `id`, puts its samples on `map`'s rows and writes `path`.
+/// Worker side of Export: reads preset or Hitsound Pack `id`, puts its samples on `map`'s rows and writes `path`.
 fn export_with_samples(data_root: &Path, mut map: DrumMap, rows: &[(String, SampleIdentity)], id: &str, path: &Path) -> Result<String, String> {
     // A preset over the `.dawsudrum` limits is refused by its reader ("… over 32 MB", "… over 96
     // MB", "at most 64 MB"): say so plainly.
-    let preset = crate::drum_sample_presets::read_preset(data_root, id).map_err(|e| {
-        if e.contains(" over ") || e.contains("at most") {
-            "A sample in this preset is over 32 MB, or its samples are over 64 MB in all. Choose a smaller sample preset.".to_string()
-        } else {
-            e
-        }
-    })?;
+    let preset = if crate::hitsound_pack_presets::is_pack_preset_id(id) {
+        crate::hitsound_pack_presets::read_pack_preset(id)?
+    } else {
+        crate::drum_sample_presets::read_preset(data_root, id).map_err(|e| {
+            if e.contains(" over ") || e.contains("at most") {
+                "A sample in this preset is over 32 MB, or its samples are over 64 MB in all. Choose a smaller sample preset.".to_string()
+            } else {
+                e
+            }
+        })?
+    };
     let (audio, unused) = audio_for_rows(rows, preset.audio);
     if audio.is_empty() {
         return Err("This sample preset has no sample for the drum rows of this map.".into());
@@ -109,6 +113,9 @@ impl DrumView {
         match action {
             PresetAction::Refresh => app.refresh_sample_presets()?,
             PresetAction::Apply { id } => {
+                // Ensure osu! target lanes declared by the active drum map exist in the open map
+                // when applying a preset/pack (e.g. on a fresh blank map using a pack drum map).
+                self.ensure_preset_target_lanes(app, &id);
                 let targets = self.apply_targets(app);
                 app.request_apply_sample_preset(expected_map, &id, targets)?;
             }
@@ -124,6 +131,9 @@ impl DrumView {
                 app.request_preset_write(move |root| crate::drum_sample_presets::save_kit_as_preset(root, &defaults, &name, sources, skipped))?;
             }
             PresetAction::Delete { id } => {
+                if crate::hitsound_pack_presets::is_pack_preset_id(&id) {
+                    return Err("Hitsound packs live in your Sample Library and cannot be deleted here.".into());
+                }
                 let name = app.sample_presets().iter().find(|p| p.id == id).map(|p| p.name.clone());
                 let name = name.ok_or("This sample preset is gone. The list is refreshed.")?;
                 app.request_preset_write(move |root| {
@@ -240,10 +250,58 @@ impl DrumView {
         (sources, skipped)
     }
 
-    /// The sample presets that share at least one slot with the shown drum rows.
+    /// Ensures every osu! slot row in the active drum map that the selected preset/pack supplies
+    /// has a lane in the open difficulty so Apply can load samples even on a fresh blank map.
+    fn ensure_preset_target_lanes(&self, app: &mut Application, id: &str) {
+        let preset_slots: HashSet<SampleIdentity> =
+            app.sample_presets().iter().find(|p| p.id == id).map(|p| p.slots.iter().map(|key| slot_identity(key)).collect()).unwrap_or_default();
+        if preset_slots.is_empty() {
+            return;
+        }
+        let existing: HashSet<SampleIdentity> = self.row_lanes(app).into_iter().map(|r| r.slot).collect();
+        let missing: Vec<SampleIdentity> = self
+            .rows_even_when_off(app)
+            .map(|(map, _)| {
+                map.rows
+                    .iter()
+                    .filter_map(|row| row.slot.as_deref().or(row.lane.as_deref()))
+                    .map(slot_identity)
+                    .filter(|slot| preset_slots.contains(slot) && !existing.contains(slot))
+                    .filter(|slot| matches!(slot, SampleIdentity::Standard { sound: Sound::Hit(_), .. }))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for target in missing {
+            let _ = app.ensure_drum_target_lane(&target);
+        }
+    }
+
+    /// The sample presets and Hitsound Packs that share at least one slot with the active drum
+    /// map's rows (or shown drum lanes). Any pack whose name matches the active drum map is sorted first.
     pub fn fitting_sample_presets(&self, app: &Application) -> Vec<SamplePresetItem> {
-        let slots: HashSet<SampleIdentity> = self.row_lanes(app).into_iter().map(|r| r.slot).collect();
-        app.sample_presets().iter().filter(|p| p.slots.iter().any(|key| slots.contains(&slot_identity(key)))).cloned().collect()
+        let mut slots: HashSet<SampleIdentity> = self.row_lanes(app).into_iter().map(|r| r.slot).collect();
+        let active_name = self.rows_even_when_off(app).map(|(map, _)| {
+            for row in &map.rows {
+                if let Some(key) = row.slot.as_deref().or(row.lane.as_deref()) {
+                    slots.insert(slot_identity(key));
+                }
+            }
+            map.name.clone()
+        });
+        let mut out: Vec<SamplePresetItem> =
+            app.sample_presets().iter().filter(|p| p.slots.iter().any(|key| slots.contains(&slot_identity(key)))).cloned().collect();
+        if let Some(map_name) = active_name.as_deref() {
+            out.sort_by(|a, b| {
+                let a_match = crate::hitsound_pack_presets::pack_matches_drum_map_name(&a.name, map_name);
+                let b_match = crate::hitsound_pack_presets::pack_matches_drum_map_name(&b.name, map_name);
+                // Order: (1) name-matched Hitsound Pack first, (2) user's saved presets, (3) other packs.
+                b_match
+                    .cmp(&a_match)
+                    .then_with(|| crate::hitsound_pack_presets::is_pack_preset_id(&a.id).cmp(&crate::hitsound_pack_presets::is_pack_preset_id(&b.id)))
+                    .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+            });
+        }
+        out
     }
 
     /// Reads drum file `path` on the worker, keeping its samples as a sample preset;

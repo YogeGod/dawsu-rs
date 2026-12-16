@@ -168,19 +168,11 @@ fn grip(ui: &mut egui::Ui, key: &str, label: &str, group: Rect, gap: f32, compac
     if active {
         ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
     }
-    // The dotted line: always shown (dim), the accent while hovered or dragged.
-    let ink = if active {
-        p.accent
-    } else if compact {
-        p.muted.gamma_multiply(0.7)
-    } else {
-        p.muted
-    };
+    // Keep the resize target independent of its thin divider.
+    let ink = if active { p.accent } else { p.bar_divider() };
     let (top, bottom) = (group.top() + 7.0, group.bottom() - 7.0);
-    let mut y = top;
-    while y <= bottom {
-        ui.painter().circle_filled(Pos2::new(x, y), 1.0, ink);
-        y += 4.0;
+    if active || !compact || gap >= 8. {
+        ui.painter().vline(x, top..=bottom, egui::Stroke::new(1., ink));
     }
 }
 

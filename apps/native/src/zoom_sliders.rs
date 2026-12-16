@@ -57,7 +57,7 @@ pub enum TimeAsk {
 fn button(ui: &mut Ui, r: Rect, label: &str, icon: Option<&str>, text: &str) -> bool {
     let p = &crate::theme::palette();
     let resp = ui.interact(r, ui.scope_id().with(("zoom-strip", label)), Sense::click());
-    ui.painter().rect_filled(r, crate::theme::RADIUS_SMALL, if resp.hovered() { p.hover } else { p.control });
+    crate::chrome::squircle_filled(ui.painter(), r, crate::theme::CONTROL, if resp.hovered() { p.hover } else { p.control });
     match icon.and_then(|name| crate::chrome::icon(ui.ctx(), name)) {
         Some(t) => {
             ui.painter().image(t.id(), Rect::from_center_size(r.center(), vec2(14.0, 14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), p.text);

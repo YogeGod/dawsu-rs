@@ -21,7 +21,8 @@ fn transport_centered_at_1280_and_1920() {
         harness.run_steps(3);
         let transport = transport_rect(&harness);
         let window_center = harness.ctx.content_rect().center().x;
-        let chip = harness.get_by_label_contains("[Hitsounds]").rect();
+        let chip = harness.get_by_role_and_label(egui::accesskit::Role::Label, "Journey").rect();
+        assert!(harness.query_by_label_contains("[Hitsounds]").is_none(), "{width} px: no difficulty dropdown in top bar");
         assert!(chip.right() <= transport.left(), "{width} px: map name {chip:?} overlaps transport {transport:?}");
         assert!(
             (transport.center().x - window_center).abs() <= 1.0,
@@ -38,17 +39,18 @@ fn transport_centered_at_1280_and_1920() {
 #[test]
 fn long_diff_name_truncates_without_overlap() {
     let scratch = Scratch::new("kittest-fix09-long-name");
-    let name = "An Extremely Long Difficulty Name That Keeps Going On And On";
+    let name = "An Extremely Long Song Title Name That Keeps Going On And On";
     assert_eq!(name.chars().count(), 60);
-    let map = scratch.path(&format!("Artist - Song (Me) [{name}].osu"));
+    let map = scratch.path("Artist - Song (Me) [Hard].osu");
     std::fs::write(&map, format!(
-        "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nTitle:Song\nArtist:Artist\nCreator:Me\nVersion:{name}\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"
+        "osu file format v14\n\n[General]\nMode:0\n\n[Metadata]\nTitle:{name}\nArtist:Artist\nCreator:Me\nVersion:Hard\n\n[TimingPoints]\n0,500,4,1,0,100,1,0\n\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n"
     )).unwrap();
     let mut harness = build_harness_with_size(&scratch, egui::vec2(1920.0, 900.0));
     open_copied_map(&mut harness, map);
     harness.run_steps(3);
     let transport = transport_rect(&harness);
-    let chip = harness.get_by_label(&format!("Song [{name}]")).rect();
+    let chip = harness.get_by_role_and_label(egui::accesskit::Role::Label, name).rect();
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, name).is_none(), "map chip is read-only (no dropdown button)");
     assert!(chip.width() <= 290.0, "map name truncated to the chip's cap, got {}", chip.width());
     assert!(chip.right() <= transport.left(), "map name {chip:?} overlaps transport {transport:?}");
     let export = harness.get_by_label("Export…").rect();

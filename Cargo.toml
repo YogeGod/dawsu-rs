@@ -14,6 +14,7 @@ members = [
     "crates/dawsu-songs",
     "crates/dawsu-media-pool",
     "crates/dawsu-sound-sets",
+    "crates/dawsu-live-sync",
     "crates/dawsu-sample-analysis",
     "crates/dawsu-sample-editor",
     "crates/dawsu-export",
@@ -26,13 +27,14 @@ members = [
 default-members = ["apps/native"]
 
 [workspace.package]
-version = "2.0.0-beta.3"
+version = "2.1.0-beta.1"
 edition = "2024"
 rust-version = "1.100.0"
 license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+dawsu-live-sync = { path = "crates/dawsu-live-sync" }
 cpal = "=0.18.2"
 midir = "0.11"
 ort = { version = "2.0.0-rc.10", default-features = false, features = ["load-dynamic", "std"] }
@@ -58,11 +60,15 @@ lto = "thin"
 codegen-units = 1
 debug = "line-tables-only"
 
-# Owner test builds (tools/make-test-build.ps1): release speed at run time, but no LTO and
-# parallel, incremental codegen, so a rebuild after a small change takes minutes, not an hour.
+# Owner test builds (tools/make-test-build.ps1): fast incremental workspace builds (opt-level = 1,
+# parallel codegen, no LTO) while keeping all third-party crates at full O3 for 60 FPS GPU/audio.
 # Release packages keep [profile.release].
 [profile.testbuild]
 inherits = "release"
+opt-level = 1
 lto = false
-codegen-units = 16
+codegen-units = 256
 incremental = true
+
+[profile.testbuild.package."*"]
+opt-level = 3

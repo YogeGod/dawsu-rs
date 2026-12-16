@@ -4,9 +4,10 @@
 //! `pending-names/<mapset key>/` so no other allocation, here or in another window, takes it.
 //! A Save writes a pending file into the mapset only when the written `.osu` plays it.
 
-use dawsu_foundation::SampleIdentity;
+use dawsu_foundation::{SampleIdentity, SampleSet, SliderSound, Sound};
 use dawsu_foundation::{digest::sha256_hex, safe_write};
-use dawsu_hitsounding::rules::{Plays, Sample, object_samples, played_beatmap_files, read_sample_file_name};
+use dawsu_hitsounding::lazer::control_points::{ControlPoints, offset_for};
+use dawsu_hitsounding::rules::{Answer, PartKind, Plays, answer, object_samples, played_beatmap_files, read_sample_file_name};
 use dawsu_hitsounding::{Hitsounds, LaneSource};
 use dawsu_osu_format::{OsuFile, list_folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -235,19 +236,71 @@ pub(crate) struct PendingSample {
     pub sha256: String,
 }
 
-/// Every sample of every object of `file`, in lazer's order.
-fn samples(file: &OsuFile, folder: &[String]) -> Vec<Sample> {
-    object_samples(file, folder)
+fn custom_tick(name: &str) -> Option<(SampleSet, u32)> {
+    let SampleIdentity::Standard { set, sound: Sound::Slider(SliderSound::Tick), index } = read_sample_file_name(name)? else { return None };
+    (index.get() >= 2).then_some((set, index.get()))
 }
 
 /// The folder files the samples of `file` play.
 pub(crate) fn played_names(file: &OsuFile, folder: &[String]) -> BTreeSet<String> {
-    played_beatmap_files(file, folder)
+    let mut names = played_beatmap_files(file, folder);
+    let ticks: BTreeMap<_, _> = folder.iter().filter_map(|name| Some((custom_tick(name)?, name))).collect();
+    if ticks.is_empty() {
+        return names;
+    }
+    // A tick folded into a mapper's SV/kiai change no longer looks like a tick pair.
+    let cp = ControlPoints::from_file(file);
+    let mut times = Vec::new();
+    if let Answer::Objects(objects) = answer(file, &[]) {
+        for slider in objects.into_iter().filter_map(|o| o.slider) {
+            times.extend(slider.parts.into_iter().filter(|p| p.kind == PartKind::Tick).map(|p| p.time));
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    let mut keep = |set, index| {
+        if let Some(name) = ticks.get(&(set, index)) {
+            names.insert((*name).clone());
+        }
+    };
+    for &t in &times {
+        for sp in [cp.sample_point_at(t), cp.sample_point_at(t.round())].into_iter().flatten().filter(|sp| sp.custom_sample_bank >= 2) {
+            let set = match sp.bank.as_str() {
+                "soft" => SampleSet::Soft,
+                "drum" => SampleSet::Drum,
+                _ => SampleSet::Normal,
+            };
+            keep(set, sp.custom_sample_bank as u32);
+        }
+    }
+    let default_set = match file.general("SampleSet").as_deref() {
+        Some("Soft") => SampleSet::Soft,
+        Some("Drum") => SampleSet::Drum,
+        _ => SampleSet::Normal,
+    };
+    let offset = offset_for(file.format_version());
+    for tp in file.timing_points().iter().filter(|tp| !tp.uninherited() && tp.sample_index().unwrap_or(0) >= 2) {
+        let time = tp.time() + offset;
+        if let Some(pair) = dawsu_hitsounding::tick_render::find_tick_pair(file, time) {
+            keep(pair.sound.sample_set, pair.sound.custom_index);
+        }
+        // Check nearby green lines even when another line wins the control-point lookup.
+        let first = times.partition_point(|&t| t < time - 1.0);
+        if times.get(first).is_some_and(|t| (time - t).abs() <= 1.0) {
+            let set = match tp.sample_set() {
+                Some(2) => SampleSet::Soft,
+                Some(3) => SampleSet::Drum,
+                Some(1) => SampleSet::Normal,
+                _ => default_set,
+            };
+            keep(set, tp.sample_index().unwrap_or(0) as u32);
+        }
+    }
+    names
 }
 
 /// What plays for every sample of every object of `file`, in lazer's order.
 fn plays(file: &OsuFile, folder: &[String]) -> Vec<Plays> {
-    samples(file, folder).into_iter().map(|sample| sample.plays).collect()
+    object_samples(file, folder).into_iter().map(|sample| sample.plays).collect()
 }
 
 /// The pending files the written `file` plays, with their bytes. `planned` are the names the
@@ -258,13 +311,7 @@ pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[St
     }
     let mut folder = listing(root, pending)?;
     folder.extend(planned.iter().cloned());
-    let names: BTreeSet<String> = plays(file, &folder)
-        .into_iter()
-        .filter_map(|plays| match plays {
-            Plays::BeatmapFile(name) => Some(name),
-            Plays::Skin { .. } => None,
-        })
-        .collect();
+    let names = played_names(file, &folder);
     let mut used = Vec::new();
     for name in names {
         let Some(file) = pending.get(&name) else { continue };
@@ -286,7 +333,15 @@ pub(crate) fn used(file: &OsuFile, root: &Path, pending: &Pending, planned: &[St
 pub(crate) fn check_written(file: &OsuFile, root: &Path, writes: &[String], editor: &[String], pending: &Pending) -> Result<(), String> {
     let mut after = list_folder(root).map_err(|e| e.to_string())?;
     after.extend(writes.iter().cloned());
-    let written_samples = samples(file, &after);
+    if editor.iter().any(|name| custom_tick(name).is_some()) {
+        let saved = played_names(file, &after);
+        for name in played_names(file, editor) {
+            if custom_tick(&name).is_some() && !saved.iter().any(|s| s.eq_ignore_ascii_case(&name)) {
+                return Err(format!("Save would leave {name} out of the mapset while the difficulty plays it. Nothing was saved."));
+            }
+        }
+    }
+    let written_samples = object_samples(file, &after);
     let claimed = pending.claimed_names();
     for sample in written_samples.iter().filter(|sample| matches!(sample.plays, Plays::Skin { .. }) && sample.lazer.use_beatmap_samples) {
         for name in sample.lazer.legacy_lookup_names(true) {

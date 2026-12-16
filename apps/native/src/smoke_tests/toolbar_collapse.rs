@@ -20,7 +20,7 @@ fn toolbar_controls(harness: &egui_kittest::Harness<'_, crate::Native>) -> Vec<(
     let mut controls: Vec<(String, egui::Rect)> = [Role::Button, Role::Slider, Role::SpinButton, Role::Label]
         .into_iter()
         .flat_map(|role| harness.query_all(by().role(role)).collect::<Vec<_>>())
-        .filter(|n| n.rect().center().y < HEADER_H + crate::ribbon::RIBBON_HEIGHT)
+        .filter(|n| n.rect().center().y < HEADER_H + crate::ribbon::ribbon_height(harness.state().view.sizes.client_width(&harness.ctx)))
         .map(|n| (n.accesskit_node().label().unwrap_or_default(), n.rect()))
         .collect();
     let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
@@ -37,7 +37,7 @@ fn assert_fits(width: f32, what: &str, controls: &[(String, egui::Rect)]) {
     }
     for (i, (a, ra)) in controls.iter().enumerate() {
         for (b, rb) in &controls[i + 1..] {
-            let same_row = (ra.center().y < HEADER_H) == (rb.center().y < HEADER_H);
+            let same_row = ra.top() + 0.5 < rb.bottom() && rb.top() + 0.5 < ra.bottom();
             let overlap = ra.left() + 0.5 < rb.right() && rb.left() + 0.5 < ra.right();
             assert!(!(same_row && overlap), "{what} {width}: {a:?} {ra:?} lies under {b:?} {rb:?}");
         }
@@ -73,7 +73,7 @@ fn open_at(scratch: &Scratch, size: egui::Vec2, preset: WorkspacePreset, tab: Ta
 
 fn check(preset: WorkspacePreset, tab: Tab) {
     let what = format!("{preset:?} {tab:?}");
-    for width in [1745.0, 1600.0, 1280.0, 1024.0, 800.0] {
+    for width in [1745.0, 1600.0, 1280.0, 1024.0, 960.0, 800.0, 601.0] {
         let scratch = Scratch::new(&format!("kittest-toolbar-collapse-{preset:?}-{tab:?}-{width}"));
         let mut harness = open_at(&scratch, egui::vec2(width, 900.0), preset, tab);
         match tab {
@@ -98,42 +98,23 @@ fn check(preset: WorkspacePreset, tab: Tab) {
     }
 }
 
-/// When the toolbar's `…` menu shows, the labels are already icons and the snap slider is short.
+/// The narrow single row keeps Select as a short label. Other overflow layouts use icons.
 fn assert_menu_comes_last(width: f32, what: &str, controls: &[(String, egui::Rect)]) {
     let in_ribbon = |label: &str| controls.iter().find(|(l, r)| l == label && r.center().y > HEADER_H).map(|(_, r)| *r);
     if in_ribbon(crate::ribbon::MORE_TOOLBAR).is_none() {
         return;
     }
     let select = in_ribbon("Select").expect("Select stays in the toolbar");
-    assert!(select.width() <= 30.0, "{what} {width}: Select is an icon before the menu shows ({select:?})");
-    let snap = in_ribbon("Snap divisor").expect("the snap slider stays in the toolbar");
-    assert!((snap.width() - crate::snap::NARROW_SLIDER_WIDTH).abs() < 0.5, "{what} {width}: the snap slider is short before the menu shows ({snap:?})");
-}
-
-/// The owner's rule: the `Focus | Studio` switch stays in the top bar, right of the transport, at
-/// every width (in a narrow window it only gets shorter), never in a `…` menu. At 800 px on the
-/// Drums tab a click on Focus switches the preset and a click on Studio switches it back.
-#[test]
-fn workspace_switch_stays_in_the_top_bar_at_800() {
-    let scratch = Scratch::new("kittest-toolbar-collapse-switch-800");
-    let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
-    for (click, want) in [("Focus", WorkspacePreset::Focus), ("Studio", WorkspacePreset::Studio)] {
-        for label in ["Focus", "Studio"] {
-            let rect = harness.get_by_role_and_label(egui::accesskit::Role::Button, label).rect();
-            assert!(rect.left() >= 0.0 && rect.right() <= 800.0 && rect.center().y < HEADER_H, "800 Drums: {label:?} {rect:?} is in the top bar");
-            assert!(rect.width() < 30.0, "800 Drums: {label:?} {rect:?} is short (F | S) in a narrow window");
-        }
-        let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
-        let focus = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus").rect();
-        assert!(focus.left() >= transport.right(), "800 Drums: the switch {focus:?} sits right of the transport {transport:?}");
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, click).click();
-        harness.run_steps(10);
-        assert_eq!(harness.state().app.preferences().workspace_preset, want, "800 Drums: {click} switches the preset");
+    if (600.0..crate::ribbon::STACK_WIDTH).contains(&width) {
+        assert_eq!(select.width(), 66., "{what} {width}: Select icon and label");
+    } else if (935.0..1000.).contains(&width) && what.ends_with("Hitsounds") {
+        assert!(select.width() >= 62., "{what} {width}: labelled Select {select:?}");
+    } else {
+        assert!(select.width() <= 30.0, "{what} {width}: Select is an icon before the menu shows ({select:?})");
     }
-    // The `…` menu holds no second switch.
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
-    harness.run_steps(3);
-    assert_eq!(harness.query_all_by_label("Focus").count(), 1, "800 Drums: the … menu holds no Focus | Studio switch");
+    let snap = in_ribbon("Snap divisor").expect("the snap slider stays in the toolbar");
+    let target = if (600.0..crate::ribbon::STACK_WIDTH).contains(&width) { crate::snap::COMPACT_SLIDER_WIDTH } else { crate::snap::NARROW_SLIDER_WIDTH };
+    assert!((snap.width() - target).abs() < 0.5, "{what} {width}: the snap slider is short before the menu shows ({snap:?})");
 }
 
 #[test]
@@ -150,12 +131,118 @@ fn focus_toolbar_fits_every_width() {
     }
 }
 
+#[test]
+fn design_c_panels_overlay_switch_and_restore() {
+    use egui::accesskit::Role::Button;
+    let scratch = Scratch::new("design-c-overlays");
+    let mut h = open_at(&scratch, egui::vec2(1936., 1048.), WorkspacePreset::Studio, Tab::Hitsounds);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.update_preferences(|p| {
+        p.show_browser = true;
+        p.show_inspector = true;
+    });
+    h.state_mut().mixer.open();
+    h.state_mut().app.update_preferences(|p| p.show_controller = true);
+    h.run_steps(12);
+    let grid = |n: &crate::Native| n.view.drop_geom.timeline.right() - n.view.drop_geom.time_left;
+    let hits = super::total_hits(h.state());
+    // The test harness adds an eight-point margin around the client.
+    h.set_size(egui::vec2(617., 948.));
+    h.run_steps(10);
+    assert!(h.state().zones.left_inspector.is_none() && h.state().zones.right_zone.is_none());
+    for (open, left) in [("Left Inspector", true), ("Side Panel", false)] {
+        h.get_by_role_and_label(Button, open).click();
+        h.run_steps(6);
+        let z = h.state().zones;
+        assert_eq!((z.left_inspector.is_some(), z.right_zone.is_some()), (left, !left), "{open}");
+        let r = z.left_inspector.or(z.right_zone).unwrap();
+        assert!(h.ctx.content_rect().contains_rect(r));
+        let mixer = h.state().view.mixer_rect.unwrap();
+        assert!((r.bottom() - mixer.top()).abs() <= 1., "{open} {r:?} overlaps {mixer:?}");
+        h.state_mut().mixer.compact_expanded = true;
+        h.run_steps(4);
+        let n = h.state();
+        let overlay = n.zones.left_inspector.or(n.zones.right_zone).unwrap();
+        assert!((overlay.bottom() - n.view.mixer_rect.unwrap().top()).abs() <= 1.);
+        h.state_mut().mixer.compact_expanded = false;
+        h.run_steps(4);
+        assert!((grid(h.state()) - 461.).abs() <= 1.);
+    }
+    for label in ["History", "Bookmarks", "Difficulty", "Media"] {
+        h.get_by_role_and_label(egui::accesskit::Role::Tab, label).click();
+        h.run_steps(3);
+        assert_eq!(h.state().app.preferences().right_zone_tab, label.to_lowercase());
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().zones.right_zone.is_none());
+    assert!(h.get_by_role_and_label(Button, "Side Panel").is_focused());
+    assert_eq!(super::total_hits(h.state()), hits);
+    h.set_size(egui::vec2(976., 948.));
+    h.run_steps(10);
+    for (open, left, right) in [("Left Inspector", true, false), ("Side Panel", false, true), ("Side Panel", false, false)] {
+        h.get_by_role_and_label(Button, open).click();
+        h.run_steps(6);
+        let z = h.state().zones;
+        assert_eq!((z.left_inspector.is_some(), z.right_zone.is_some()), (left, right));
+        assert!((grid(h.state()) - if left || right { 625. } else { 820. }).abs() <= 1.);
+    }
+    h.set_size(egui::vec2(1936., 1048.));
+    h.run_steps(12);
+    assert!(h.state().app.preferences().show_inspector && h.state().app.preferences().show_browser);
+    assert!((grid(h.state()) - 1138.).abs() <= 1.);
+}
+
+#[test]
+fn design_c_four_layouts_keep_grid_and_controls_stable() {
+    let scratch = Scratch::new("design-c-four-layouts");
+    let mut h = open_at(&scratch, egui::vec2(1936., 1048.), WorkspacePreset::Studio, Tab::Hitsounds);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.update_preferences(|p| {
+        p.show_inspector = true;
+        p.show_browser = true;
+        p.show_controller = true;
+    });
+    h.state_mut().mixer.open();
+    for scale in [1.0, 1.25, 1.5] {
+        h.set_pixels_per_point(scale);
+        // egui rescales the previous frame's rectangle on a zoom change, overriding
+        // any simultaneous resize. Apply the logical client dimensions afterwards.
+        h.step();
+        for (width, height, mixer, grid) in [(1920., 1032., 300., 1138.), (1920., 1032., 420., 1138.), (960., 932., 220., 625.), (601., 932., 160., 461.)] {
+            h.state_mut().view.sizes.mixer = Some(mixer);
+            h.set_size(egui::vec2(width + 16., height + 16.));
+            h.run_steps(12);
+            assert!((h.state().view.sizes.client_width(&h.ctx) - width).abs() <= 0.5, "client width {width} at {scale}x");
+            let controls = toolbar_controls(&h);
+            assert_fits(width + 16., "Design C", &controls);
+            for _ in 0..6 {
+                h.step();
+                let n = h.state();
+                let geom = n.view.drop_geom;
+                assert_eq!(h.ctx.pixels_per_point(), scale);
+                assert!((n.view.sizes.client_width(&h.ctx) - width).abs() <= 0.5);
+                assert!((geom.timeline.right() - geom.time_left - grid).abs() <= 1.);
+                let expected = if width == 601. {
+                    58.
+                } else if width == 960. {
+                    208.
+                } else {
+                    mixer
+                };
+                assert!((n.mixer_rect.unwrap().height() - expected).abs() <= 1.);
+                assert_eq!(controls, toolbar_controls(&h));
+            }
+        }
+    }
+}
+
 /// Narrowing and widening one window gives the same toolbar at each width both ways.
 #[test]
 fn resizing_gives_the_same_toolbar_at_each_width_both_ways() {
     let scratch = Scratch::new("kittest-toolbar-collapse-resize");
     let mut harness = open_at(&scratch, egui::vec2(1745.0, 900.0), WorkspacePreset::Studio, Tab::Drums);
-    let widths = [1745.0, 1280.0, 1024.0, 800.0];
+    let widths = [1745.0, 1280.0, 1024.0, 976.0, 800.0, 617.0];
     let mut down = Vec::new();
     for width in widths {
         harness.set_size(egui::vec2(width, 900.0));
@@ -284,7 +371,7 @@ fn new_vst3_kit_diff_opens_the_instrument_list_in_a_narrow_window() {
 /// width, also at 1024 and 800.
 #[test]
 fn vol_stays_in_the_row_in_a_narrow_window() {
-    for width in [1024.0, 800.0] {
+    for width in [1024.0, 800.0, 601.0] {
         for tab in [Tab::Hitsounds, Tab::Drums] {
             let scratch = Scratch::new(&format!("kittest-toolbar-collapse-vol-{tab:?}-{width}"));
             let harness = open_at(&scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, tab);
@@ -293,7 +380,7 @@ fn vol_stays_in_the_row_in_a_narrow_window() {
                 presets.left() >= 0.0
                     && presets.right() <= width
                     && presets.center().y > HEADER_H
-                    && presets.center().y < HEADER_H + crate::ribbon::RIBBON_HEIGHT,
+                    && presets.center().y < HEADER_H + crate::ribbon::ribbon_height(width),
                 "{tab:?} {width}: Vol presets full & visible in the toolbar row ({presets:?})"
             );
         }
@@ -337,7 +424,7 @@ fn every_hidden_group_is_in_the_menu() {
 fn keysounds_groups_are_reachable_at_800() {
     let scratch = Scratch::new("kittest-toolbar-collapse-keys-800");
     let mut harness = open_at(&scratch, egui::vec2(800.0, 900.0), WorkspacePreset::Studio, Tab::Keysounds);
-    let labels = ["Ghosts", "Event Color", "Object lines", "Audition", "Follow", "Focus", "Studio"];
+    let labels = ["Ghosts", "Event Color", "Object lines", "Audition", "Follow"];
     let in_row: Vec<bool> = labels.iter().map(|l| harness.query_by_label(l).is_some()).collect();
     if let Some(button) = harness.query_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR) {
         button.click();
@@ -347,9 +434,7 @@ fn keysounds_groups_are_reachable_at_800() {
         assert!(was_in_row || harness.query_by_label(label).is_some(), "800 Keysounds: {label:?} is in the row or the … menu");
     }
     assert!(harness.state().keys_mode, "the Keysounds tab is open");
-    harness.get_by_label("Focus").click();
-    harness.run_steps(3);
-    assert_eq!(harness.state().app.preferences().workspace_preset, WorkspacePreset::Focus, "800 Keysounds: Focus switches the preset");
+    assert!(harness.query_by_label("Focus").is_none());
 }
 
 /// The Compact toolbar button flips the preference also at 1024 px, where the narrow window already
@@ -392,36 +477,44 @@ fn fresh_open_and_resize_give_the_same_toolbar() {
     }
 }
 
-/// At 800 px on the Drums tab the Compact toolbar button is in the toolbar's `…` menu: a click there
-/// flips the preference, the toolbar still fits, and a second click flips it back.
+/// At 800 px on the Drums tab the Compact toolbar button either stays in the row or moves into
+/// the `…` menu; either way clicking it flips the preference, the toolbar fits, and a second click
+/// flips it back.
 #[test]
 fn compact_toolbar_in_the_menu_flips_the_preference_at_800() {
-    compact_toolbar_in_the_menu_case(800.0);
+    compact_toolbar_toggle_case(800.0, false);
 }
 
-/// The same below the 800 px minimum the fit sweeps check the top bar at: at 760 px only the
-/// toolbar row is checked.
+/// Below the 800 px minimum the Compact toolbar button moves into the `…` menu (toolbar row only).
 #[test]
 fn compact_toolbar_in_the_menu_flips_the_preference_at_760() {
-    compact_toolbar_in_the_menu_case(760.0);
+    compact_toolbar_toggle_case(760.0, true);
 }
 
-fn compact_toolbar_in_the_menu_case(width: f32) {
+fn compact_toolbar_toggle_case(width: f32, require_in_menu: bool) {
     let scratch = Scratch::new(&format!("kittest-toolbar-collapse-compact-{width}"));
     let mut harness = open_at(&scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, Tab::Drums);
-    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_none(), "{width} Drums: Compact toolbar left the row");
+    let in_row = harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar").is_some();
+    if require_in_menu {
+        assert!(!in_row, "{width} Drums: Compact toolbar left the row");
+    }
     let before = harness.state().app.preferences().compact_toolbar;
     for want in [!before, before] {
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
-        harness.run_steps(3);
-        harness.get_by_label("Compact toolbar").click();
-        harness.run_steps(10);
-        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "{width} Drums: Compact toolbar in the … menu flips the preference");
-        harness.key_press(egui::Key::Escape);
-        harness.run_steps(6);
+        if let Some(btn) = harness.query_by_role_and_label(egui::accesskit::Role::Button, "Compact toolbar") {
+            btn.click();
+            harness.run_steps(10);
+        } else {
+            harness.get_by_role_and_label(egui::accesskit::Role::Button, crate::ribbon::MORE_TOOLBAR).click();
+            harness.run_steps(3);
+            harness.get_by_label("Compact toolbar").click();
+            harness.run_steps(10);
+            harness.key_press(egui::Key::Escape);
+            harness.run_steps(6);
+        }
+        assert_eq!(harness.state().app.preferences().compact_toolbar, want, "{width} Drums: Compact toolbar flips the preference");
         let controls = toolbar_controls(&harness);
         let checked: Vec<_> = if width < 800.0 { controls.into_iter().filter(|(_, r)| r.center().y > HEADER_H).collect() } else { controls };
-        assert_fits(width, &format!("{width} Drums compact toggled from the menu"), &checked);
+        assert_fits(width, &format!("{width} Drums compact toggled"), &checked);
     }
 }
 
@@ -443,20 +536,147 @@ fn labels_collapse_before_anything_moves_to_the_menu() {
     assert_eq!(last.overflow, 5, "the last level moves the most groups");
 }
 
-/// The `Focus | Studio` switch shows full names in a wide window and `F | S` in a narrow one; the
-/// mode in use is the lit half at both sizes, and it never collides with the transport.
 #[test]
-fn the_top_bar_switch_shortens_to_f_s_in_a_narrow_window() {
-    for (width, short) in [(1600.0, false), (800.0, true)] {
-        let scratch = Scratch::new(&format!("kittest-toolbar-collapse-switch-{width}"));
-        let harness = open_at(&scratch, egui::vec2(width, 900.0), WorkspacePreset::Studio, Tab::Hitsounds);
-        let focus = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Focus");
-        let studio = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Studio");
-        assert_eq!(focus.rect().width() < 30.0, short, "{width}: the switch is short ({:?})", focus.rect());
-        assert!(studio.rect().center().y < HEADER_H, "{width}: the switch is in the top bar");
-        assert_eq!(studio.accesskit_node().toggled(), Some(egui::accesskit::Toggled::True), "{width}: Studio is the lit half");
-        assert_eq!(focus.accesskit_node().toggled(), Some(egui::accesskit::Toggled::False), "{width}: Focus is not lit");
-        let transport = crate::top_bar::last_transport_rect(&harness.ctx).expect("transport drawn");
-        assert!(focus.rect().left() >= transport.right(), "{width}: the switch sits right of the transport");
+fn studio_only_transport_meter_opens_time_signatures() {
+    use egui::accesskit::Role::Button;
+    for width in [1920., 960., 601.] {
+        let scratch = Scratch::new(&format!("studio-only-{width}"));
+        let mut h = open_at(&scratch, egui::vec2(width + 16., 948.), WorkspacePreset::Focus, Tab::Hitsounds);
+        for name in ["Focus", "Studio"] {
+            assert!(h.query_by_role_and_label(Button, name).is_none(), "{name} still on the bar at {width}");
+        }
+        h.get_by_role_and_label(Button, "Time signatures").click();
+        h.run_steps(5);
+        assert!(h.query_by_label_contains("Enter one change per line").is_some(), "meter must open its editor at {width}");
     }
+}
+#[test]
+fn design_c_named_actions_and_modes_fit() {
+    use egui::accesskit::Role::Button;
+    let scratch = Scratch::new("design-c-toolbar-labels");
+    let mut h = open_at(&scratch, egui::vec2(1936., 1048.), WorkspacePreset::Studio, Tab::Hitsounds);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+    h.run_steps(6);
+    let stamp = h.state().selection_stamp.clone().expect("selected fixture hits");
+    for width in [1920., 960., 601.] {
+        h.set_size(egui::vec2(width + 16., 948.));
+        h.run_steps(12);
+        let button = |label: &str| h.get_by_role_and_label(Button, label).rect();
+        assert!(button("Save").width() >= 48., "{width}: Save must have a text label");
+        for name in ["Hitsounds", "Drums", "Keysounds"] {
+            let rect = button(name);
+            assert!(rect.width() >= if width < 720. { 22. } else { 55. } && rect.height() >= 28., "{width}: {name} {rect:?}");
+        }
+        if width == 1920. {
+            assert!(button("Live Sync").width() > 50.);
+            assert!(button("Select").height() >= 28.);
+        }
+        if width == 960. {
+            let copy = button(&format!("Copy selection {stamp}"));
+            assert!(copy.right() <= button("Left Inspector").left());
+            assert_eq!(copy.center().y, button("Side Panel").center().y);
+        }
+        if width == 601. {
+            assert_eq!(crate::ribbon::ribbon_height(width), 44.);
+            assert!(button("Hitsounds").width() >= 80. && button("Select").width() >= 55.);
+            assert!((button("Hitsounds").center().y - button("Insert volume presets").center().y).abs() <= 1.);
+            let copy = button(&format!("Copy selection {stamp}"));
+            assert!(copy.right() <= button("Save").left());
+            h.get_by_role_and_label(Button, &format!("Copy selection {stamp}")).click();
+            h.step();
+            assert!(h.output().platform_output.commands.iter().any(|c| matches!(c,egui::OutputCommand::CopyText(t) if t == &stamp)));
+        }
+        assert_fits(width + 16., "Design C names", &toolbar_controls(&h));
+    }
+}
+
+#[test]
+fn narrow_toolbar_keeps_object_snap_and_panel_switches_separate() {
+    use egui::accesskit::Role::Button;
+    for tab in [Tab::Hitsounds, Tab::Drums, Tab::Keysounds] {
+        let scratch = Scratch::new(&format!("design-c-toolbar-objects-{tab:?}"));
+        let mut h = open_at(&scratch, egui::vec2(601., 932.), WorkspacePreset::Studio, tab);
+        h.state_mut().app.set_snap_options(true, 1, 16, dawsu_editor::tempo::SnapMode::Objects);
+        h.run_steps(8);
+        let menu = h.get_by_role_and_label(Button, crate::ribbon::MORE_TOOLBAR).rect();
+        let inspector = h.get_by_role_and_label(Button, "Left Inspector").rect();
+        assert!(menu.bottom() <= inspector.top() || menu.right() <= inspector.left(), "{tab:?}: {menu:?} overlaps {inspector:?}");
+        assert_fits(601., "Objects", &toolbar_controls(&h));
+        h.get_by_role_and_label(Button, "Objects").click();
+        h.run_steps(3);
+        assert!(h.query_by_role_and_label(Button, "Grid").is_some());
+    }
+}
+
+#[test]
+fn design_c_panel_shortcuts_share_the_difficulty_row() {
+    use egui::accesskit::Role::Button;
+    let scratch = Scratch::new("design-c-panel-strip");
+    let mut h = open_at(&scratch, egui::vec2(976., 948.), WorkspacePreset::Studio, Tab::Hitsounds);
+    for width in [960., 601.] {
+        h.set_size(egui::vec2(width + 16., 948.));
+        h.run_steps(8);
+        let top = h.state().view.drop_geom.timeline.top();
+        let mut edge = 0.;
+        for name in ["Left Inspector", "Side Panel", "Difficulty panel", "Volume and Mixer"] {
+            let r = h.get_by_role_and_label(Button, name).rect();
+            assert!(r.top() >= top - 39. && r.bottom() <= top && r.left() >= edge && r.width() >= 66., "{name} {r:?} top {top}");
+            edge = r.right();
+        }
+        h.get_by_role_and_label(Button, "Difficulty panel").click();
+        h.run_steps(6);
+        assert!(h.state().zones.right_zone.is_some());
+        assert_eq!(h.state().app.preferences().right_zone_tab, "difficulty");
+        h.get_by_role_and_label(Button, "Side Panel").click();
+        h.run_steps(6);
+        assert!(h.state().zones.right_zone.is_some());
+        assert_eq!(h.state().app.preferences().right_zone_tab, "media");
+    }
+}
+
+#[test]
+fn design_c_compact_toolbar_spacing() {
+    use egui::accesskit::Role::Button;
+    let scratch = Scratch::new("compact-visual-targets");
+    let mut h = open_at(&scratch, egui::vec2(976., 948.), WorkspacePreset::Studio, Tab::Hitsounds);
+    h.state_mut().app.set_snap_options(true, 1, 16, dawsu_editor::tempo::SnapMode::Grid);
+    for width in [960., 601.] {
+        h.set_size(egui::vec2(width + 16., 948.));
+        h.run_steps(9);
+        let button = |label: &str| h.get_by_role_and_label(Button, label).rect();
+        let select = button("Select");
+        let target = if width == 960. { 329. } else { 153. };
+        assert!((select.left() - 8. - target).abs() <= 16., "{width} Select {select:?}");
+        assert!(select.width() >= 65.);
+        assert!(button("Hitsounds").width() >= 90.);
+        let clip = crate::tour_targets::get(&h.ctx, crate::tour_targets::TourTarget::RibbonCenter).unwrap();
+        let more = button(crate::ribbon::MORE_TOOLBAR);
+        assert!(more.right() <= clip.right() - 1., "{width}: {more:?} clipped by {clip:?}");
+        assert_fits(width + 16., "Studio Hitsounds", &toolbar_controls(&h));
+    }
+}
+
+#[test]
+fn design_c_close_toolbar_popup_without_deselecting_hits() {
+    use egui::accesskit::Role::Button;
+    let scratch = Scratch::new("compact-escape");
+    let mut h = open_at(&scratch, egui::vec2(976., 948.), WorkspacePreset::Studio, Tab::Hitsounds);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+    h.run_steps(5);
+    let count = super::selection_count(h.state());
+    assert!(count > 1);
+    for width in [960., 601.] {
+        h.set_size(egui::vec2(width + 16., 948.));
+        h.run_steps(9);
+        h.get_by_role_and_label(Button, crate::ribbon::MORE_TOOLBAR).click();
+        h.run_steps(4);
+        assert!(egui::Popup::is_any_open(&h.ctx));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(4);
+        assert!(!egui::Popup::is_any_open(&h.ctx));
+        assert_eq!(super::selection_count(h.state()), count);
+    }
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    assert_eq!(super::selection_count(h.state()), 0);
 }

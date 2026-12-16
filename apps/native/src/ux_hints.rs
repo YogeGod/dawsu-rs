@@ -33,16 +33,12 @@ pub fn enabled_hover(id: &str, ctx: &HintContext<'_>) -> Option<String> {
         "revert" => Some("Discards unsaved edits and reloads the last saved .osu file.".into()),
         "revertOriginal" => Some("Restores the mapset from the pre-edit original backup snapshot.".into()),
         "undoRevert" => Some("Restores the files that were replaced by the last mapset revert.".into()),
-        "reloadInOsu" => Some("Saves and asks osu! to reload the beatmap.".into()),
+        "reloadInOsu" => Some("Asks osu! to reload the last saved beatmap. Check for unsaved changes before confirming.".into()),
         "skinSoundsOnly" => Some("Plays default skin sounds, like osu!'s 'Ignore beatmap hitsounds'. Saved files do not change.".into()),
         "toggleStemMonitor" => Some("Flips playback between the full song and the separated drum stem (T).".into()),
         "clearDrumStem" => Some("Unloads the attached drum stem from this session. Cached files stay on disk.".into()),
         "sharedBase" => Some("Edits hitsounds shared across every difficulty in this mapset.".into()),
         "deleteActiveLane" => Some("Removes the active custom sample lane and its hits (Undoable).".into()),
-        "workspaceFocus" => {
-            Some("Simplified Hitsounds toolbar: Select, Draw, Erase, Vol, Audition, and Snap & Grid. All shortcuts and menus stay active.".into())
-        }
-        "workspaceStudio" => Some("Full DAW toolbar with Event Color, Object lines, Playhead controls, and Drum VST3 slot.".into()),
         _ => crate::menus_data::HOVER.iter().find(|(row, _)| *row == id).map(|(_, text)| (*text).to_string()),
     }
 }
@@ -166,8 +162,6 @@ fn has_enabled_hover(id: &str) -> bool {
             | "clearDrumStem"
             | "sharedBase"
             | "deleteActiveLane"
-            | "workspaceFocus"
-            | "workspaceStudio"
     ) || crate::menus_data::HOVER.iter().any(|(row, _)| *row == id)
 }
 

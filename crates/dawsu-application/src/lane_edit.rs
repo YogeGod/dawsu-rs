@@ -8,13 +8,39 @@ use std::{
 };
 
 impl Application {
+    /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
+    /// registers its clip. Returns the new lane.
+    pub(super) fn stage_backing(&mut self, primary_lane: &SampleIdentity, staged: StagedSample) -> Result<SampleIdentity, String> {
+        let d = self.document.as_mut().ok_or("Open a difficulty first.")?;
+        let allow_index_one = matches!(
+            primary_lane,
+            SampleIdentity::Standard { index, .. } if index.get() == 0
+        );
+        let name = crate::layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one)?;
+        let lane = read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
+        // Keep the staged audio available for redo, but never expose its private backing
+        // as a separate row. Once bound it inherits the logical slot's visibility.
+        let new_lane = !d.composer.lanes.contains(&lane);
+        d.pending.add(&name, &staged.bytes)?;
+        self.register_samples(vec![(name, staged.clip)], false);
+        if new_lane {
+            self.document.as_mut().expect("open document").composer.history.update_external(|hits| hits.set_lane_hidden(&lane, true));
+        }
+        Ok(lane)
+    }
+
     pub fn lane_add_candidates(&self) -> Vec<SampleIdentity> {
         let Some(document) = self.document() else {
             return Vec::new();
         };
         let composer = &document.composer;
         let model = composer.hitsounds();
-        composer.lanes.iter().filter(|lane| model.is_lane_hidden(lane) && !model.lane_slots().any(|(_, slot)| slot == *lane)).cloned().collect()
+        composer
+            .lanes
+            .iter()
+            .filter(|lane| !crate::sound_groups::is_slider_identity(lane) && model.is_lane_hidden(lane) && !model.lane_slots().any(|(_, slot)| slot == *lane))
+            .cloned()
+            .collect()
     }
 
     pub fn scan_lane_add_candidates(&self, expected_map: &Path) -> Result<Vec<SampleIdentity>, String> {
@@ -286,6 +312,7 @@ impl Application {
             let before_pos = doc.composer.history.position();
             let before_key = doc.composer.history.evicted().saturating_add(before_pos as u64);
             let is_reorder = before_pos > 0 && doc.composer.history.steps().get(before_pos - 1).copied().is_some_and(is_layout_step);
+            doc.restore_deleted_samples_before_undo(before_pos.saturating_sub(1))?;
             doc.composer.undo();
             if doc.composer.history.position() < before_pos {
                 undo_key = Some(before_key);
@@ -576,7 +603,7 @@ fn fresh_lane_files(document: &Document) -> Result<BTreeMap<SampleIdentity, (usi
             continue;
         };
         let lane = read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
-        if document.composer.hitsounds().lane(&lane).is_some() || safe_child(root, &name).is_err() {
+        if crate::sound_groups::is_slider_identity(&lane) || document.composer.hitsounds().lane(&lane).is_some() || safe_child(root, &name).is_err() {
             continue;
         }
         let choice = candidates.entry(lane).or_insert((rank, name.clone()));

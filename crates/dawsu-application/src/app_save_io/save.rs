@@ -58,6 +58,9 @@ impl Application {
         let review = self.pending_save_review.as_ref()?;
         let plan = &review.plan;
         let mut files = Vec::new();
+        if let Some((path, _)) = &review.keysound {
+            files.push(("Save Keysound project", path.as_path()));
+        }
         if plan.map_changed {
             files.push(("Replace difficulty", plan.path.as_path()));
             files.push(("Backup folder", plan.backups.as_path()));
@@ -89,6 +92,11 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        if self.edit_disputed() {
+            self.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
+            self.bump_view_revision();
+            return;
+        }
         if self.is_stroke_open()
             || !self
                 .document
@@ -96,6 +104,13 @@ impl Application {
                 .is_some_and(|doc| doc.path == review.plan.path && doc.composer.history.version() == review.version && doc.hs_mode == review.hs)
         {
             self.error = Some("The difficulty changed. Review Save again.".into());
+            self.bump_view_revision();
+            return;
+        }
+        if let Some((_, revision)) = &review.keysound
+            && (self.keysound_history.revision != *revision || !self.has_dirty_keysounds())
+        {
+            self.error = Some("The Keysound project changed. Review Save again.".into());
             self.bump_view_revision();
             return;
         }
@@ -139,8 +154,13 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        if self.edit_disputed() {
+            self.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
+            self.bump_view_revision();
+            return;
+        }
         self.remember_vst3_instruments();
-        if self.has_dirty_keysounds() {
+        if !review && self.has_dirty_keysounds() {
             if let Err(err) = keysound_session::save_dawsuks_to(self, None, false) {
                 self.error = Some(err);
                 self.bump_view_revision();
@@ -158,6 +178,10 @@ impl Application {
         let Some(d) = &self.document else {
             return;
         };
+        let keysound = (review && self.has_dirty_keysounds()).then(|| {
+            let path = self.keysound_history.project_path.clone().unwrap_or_else(|| keysound_session::default_dawsuks_path_for(&self.data_root, &d.path));
+            (path, self.keysound_history.revision)
+        });
         let file = d.compile_base.clone();
         let expected = d.file.original_bytes().to_vec();
         let hits = d.composer.hitsounds().clone();
@@ -174,6 +198,8 @@ impl Application {
         });
         let defaults = self.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
+        let beat_divisor_override =
+            self.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
         let pending = d.pending.clone();
         let (send, receive) = mpsc::channel();
         self.jobs = Some(receive);
@@ -205,6 +231,7 @@ impl Application {
                     project: project.as_ref(),
                     review,
                     clean_redundant_greenlines,
+                    beat_divisor_override,
                 },
                 &cancelled,
                 &mut diagnostics,
@@ -223,7 +250,7 @@ impl Application {
                     settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
                     settings
                 });
-                PendingSave { version, hs, plan, project: project.clone(), settings }
+                PendingSave { version, hs, plan, project: project.clone(), settings, keysound }
             });
             let job = if review {
                 JobResult::SaveCheck { version, path, hs, result: result.map(Box::new), diagnostics }
@@ -232,9 +259,16 @@ impl Application {
                     // Every Save that leaves moments out shows the Save hitsounds summary first.
                     Ok(plan) if !plan.plan.left_out.is_empty() => JobResult::SaveCheck { version, path, hs, result: Ok(Box::new(plan)), diagnostics },
                     Ok(plan) => plan.finish(&cancelled),
-                    Err(error) => {
-                        JobResult::Save { version, path, hs_mode: hs, project: project.map(Box::new), settings: None, result: Err(error), diagnostics }
-                    }
+                    Err(error) => JobResult::Save {
+                        version,
+                        path,
+                        hs_mode: hs,
+                        keysound: None,
+                        project: project.map(Box::new),
+                        settings: None,
+                        result: Err(error),
+                        diagnostics,
+                    },
                 }
             };
             let _ = send.send(job);

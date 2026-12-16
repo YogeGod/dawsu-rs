@@ -6,12 +6,13 @@
 
 use eframe::egui;
 
-/// Which of the toolbar's window-width label switches apply (`Insert Vol` / `Vol`, Event Color, Playhead
-/// text at 1680 px; Default hitsounding at 1200 px). A row's fit key holds it, so widths measured
-/// with other labels are measured again (a fresh window and a resized one pick the same level).
+/// Which of the toolbar's window-width label switches apply (Default hitsounding, Object lines,
+/// Keysounds Ghosts/Typing, Event Color, and compact Snap at 1680 px; Playhead text, `Insert Vol`,
+/// and full-width Snap at 2040 px). A row's fit key holds it, so widths measured with other labels
+/// are measured again (a fresh window and a resized one pick the same level).
 pub fn label_band(ctx: &egui::Context) -> u8 {
     let width = ctx.content_rect().width();
-    u8::from(width >= 1200.0) + u8::from(width >= 1680.0)
+    u8::from(width >= 1200.0) + u8::from(width >= 1680.0) + u8::from(width >= 2040.0)
 }
 
 /// The lowest level whose need fits `avail` (an unknown need is tried); the last level otherwise.

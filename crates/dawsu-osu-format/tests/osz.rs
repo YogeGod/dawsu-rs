@@ -116,12 +116,45 @@ fn unsafe_entry_names_are_refused_and_nothing_is_written() {
     let path = s.path("case.osz");
     zip(&path, &[("Audio.mp3", b"a"), ("audio.mp3", b"b")]);
     assert!(matches!(import(&path, &songs), OszImport::UnsafeName(_)), "two names that differ only in case");
+    let path = s.path("legacy-collision.osz");
+    zip(&path, &[("a?b.wav", b"a"), ("a_b.wav", b"b")]);
+    assert!(matches!(import(&path, &songs), OszImport::UnsafeName(_)), "two names that normalize to the same file");
     let path = s.path("link.osz");
     let mut w = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
     w.add_symlink("link.wav", "../../outside.wav", zip::write::SimpleFileOptions::default()).unwrap();
     w.finish().unwrap();
     assert!(matches!(import(&path, &songs), OszImport::UnsafeName(_)), "a symlink entry");
     assert!(songs_entries(&songs).is_empty(), "the Songs folder is left empty");
+}
+
+#[test]
+fn legacy_question_mark_and_unflagged_utf8_entry_names_import_cleanly() {
+    let s = Scratch::new("osz-legacy-names");
+    let songs = s.path("Songs");
+    std::fs::create_dir(&songs).unwrap();
+
+    // 1. Legacy Windows `.osz` with `?` from unmappable ANSI characters in a video filename.
+    let q_archive = s.path("Sennzai.osz");
+    zip(&q_archive, &[("map.osu", b"osu file format v14\r\n"), ("Sennzai - ?video?.mp4", b"mp4")]);
+    let folder = imported(import(&q_archive, &songs));
+    assert_eq!(files(&folder), [("Sennzai - _video_.mp4".to_string(), b"mp4".to_vec()), ("map.osu".to_string(), b"osu file format v14\r\n".to_vec())]);
+
+    // 2. Legacy `.osz` with valid UTF-8 filename bytes but ZIP UTF-8 flag bit 11 (0x0800) cleared.
+    let utf8_archive = s.path("Japanese.osz");
+    let jp_name = "Sennzai - \u{8a18}\u{61b6}.mp4";
+    zip(&utf8_archive, &[("map.osu", b"osu file format v14\r\n"), (jp_name, b"jp")]);
+    let mut raw = std::fs::read(&utf8_archive).unwrap();
+    // Clear bit 11 (0x0800) in local file header (PK\x03\x04 + 6) and central directory header (PK\x01\x02 + 8).
+    for i in 0..raw.len().saturating_sub(10) {
+        if &raw[i..i + 4] == b"PK\x03\x04" {
+            raw[i + 7] &= !0x08;
+        } else if &raw[i..i + 4] == b"PK\x01\x02" {
+            raw[i + 9] &= !0x08;
+        }
+    }
+    std::fs::write(&utf8_archive, raw).unwrap();
+    let jp_folder = imported(import(&utf8_archive, &songs));
+    assert_eq!(files(&jp_folder), [(jp_name.to_string(), b"jp".to_vec()), ("map.osu".to_string(), b"osu file format v14\r\n".to_vec())]);
 }
 
 #[test]

@@ -97,8 +97,8 @@ impl DiamondBatch {
 
 /// The Song row waveform as band bars in one batched `egui::Mesh` (`WaveMipmap` LOD), the fallback
 /// of `paint_song_wave` while its levels build. `gain` is the vertical zoom (0.25x-8x): the
-/// amplitude scales, peaks past the row are cut at its edge. Onset columns (a clear jump over the
-/// column before) are drawn brighter, so attacks read sharp.
+/// amplitude scales, peaks past the row are cut at its edge. Discrete drum transients receive one
+/// crisp instrument-colored vertical line clipped strictly inside `song_row`.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_waveform_lod_gain(
     painter: &Painter,
@@ -121,15 +121,19 @@ pub fn paint_waveform_lod_gain(
     let mid = song_row.center().y;
     let half = song_row.height() / 2.0;
     let height = half * dawsu_application::wave_gain::clamp(gain);
-    let mut prev_height = 0.0f32;
-    let cols = width.ceil() as usize;
+    // Lock waveform sampling columns to integer multiples of `ms_per_px` in song time so scrolling
+    // glides sub-pixel smoothly instead of re-binning and shimmering every frame.
+    let view_audio_start = start_ms - offset_ms;
+    let aligned_start = (view_audio_start / ms_per_px).floor() * ms_per_px;
+    let sub_px = ((aligned_start - view_audio_start) / ms_per_px) as f32;
+    let cols = width.ceil() as usize + 2;
     let mut mesh = Mesh::default();
     mesh.vertices.reserve(cols.saturating_mul(8));
     mesh.indices.reserve(cols.saturating_mul(12));
     let rms_color = Color32::from_white_alpha(51);
 
     for column in 0..cols {
-        let t0 = start_ms + f64::from(column as f32) * ms_per_px - offset_ms;
+        let t0 = aligned_start + column as f64 * ms_per_px;
         if t0 + ms_per_px < 0.0 {
             continue;
         }
@@ -141,28 +145,28 @@ pub fn paint_waveform_lod_gain(
         let Some(mut c) = mipmap.column_range(bins, a, b, height) else {
             continue;
         };
-        let x = time_left + column as f32;
-        let column_height = c.peak_l + c.peak_r;
-        let onset = crate::wave::is_onset(prev_height, column_height);
-        prev_height = column_height;
+        let x = time_left + sub_px + column as f32;
         // Peaks past the row are cut at its edge (the clip rect), so the clip caps sit there too.
         c.peak_l = c.peak_l.min(half);
         c.peak_r = c.peak_r.min(half);
         c.rms_l = c.rms_l.min(half);
         c.rms_r = c.rms_r.min(half);
-        let fill = if onset { onset_colour(c.colour) } else { c.colour };
-        push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), fill);
+        let top = (mid - c.peak_l).max(song_row.top());
+        let bottom = (mid + c.peak_r).min(song_row.bottom());
+        push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.peak_l), egui::vec2(1.0, (c.peak_l + c.peak_r).max(1.0))), c.colour);
         if c.rms_l + c.rms_r >= 1.5 {
             push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, mid - c.rms_l), egui::vec2(1.0, c.rms_l + c.rms_r)), rms_color);
         }
         if c.clipped {
-            push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, (mid - c.peak_l).max(song_row.top())), egui::vec2(1.0, 2.0)), clip_red);
-            push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, (mid + c.peak_r - 2.0).min(song_row.bottom() - 2.0)), egui::vec2(1.0, 2.0)), clip_red);
+            push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, top), egui::vec2(1.0, 2.0)), clip_red);
+            push_quad(&mut mesh, Rect::from_min_size(Pos2::new(x, (bottom - 2.0).max(song_row.top())), egui::vec2(1.0, 2.0)), clip_red);
         }
     }
+    let clipped = painter.with_clip_rect(song_row);
     if !mesh.vertices.is_empty() {
-        painter.with_clip_rect(song_row).add(Shape::mesh(mesh));
+        clipped.add(Shape::mesh(mesh));
     }
+    paint_song_transients(&clipped, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
 }
 
 /// The timeline's cached band mipmap: the bins' address, length and fingerprint, and the mipmap.
@@ -194,7 +198,11 @@ pub fn paint_song_row_wave(
     }
     let key = (bins.as_ptr() as usize, bins.len(), crate::wave::wave_fingerprint(bins));
     if slot.as_ref().is_none_or(|(p, l, fp, _)| (*p, *l, *fp) != key) {
-        *slot = Some((key.0, key.1, key.2, WaveMipmap::build(bins)));
+        let mut mipmap = WaveMipmap::build(bins);
+        if let Some(levels) = app.active_wave_levels() {
+            mipmap.refine_attacks(levels);
+        }
+        *slot = Some((key.0, key.1, key.2, mipmap));
     }
     if let Some((_, _, _, mipmap)) = slot.as_ref() {
         let levels = app.active_wave_levels();
@@ -213,7 +221,6 @@ pub fn paint_song_row_wave(
             clip_red,
             app.wave_gain(),
         );
-        paint_drum_legend(painter, song_row);
     }
 }
 
@@ -243,6 +250,8 @@ pub fn paint_song_wave(
         paint_waveform_lod_gain(painter, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins, mipmap, clip_red, gain);
         return;
     };
+    // Objects can extend beyond the end of the audio. The bands belong to the clip.
+    let duration_ms = levels.duration_ms;
     if duration_ms <= 0.0 || bins.is_empty() || width <= 0.0 {
         return;
     }
@@ -250,45 +259,120 @@ pub fn paint_song_wave(
     let mid = song_row.center().y;
     let half = (song_row.height() / 2.0 - 1.0).max(1.0);
     let bins_per_ms = bins.len() as f64 / duration_ms;
-    let pixels = levels.pixels(start_ms - offset_ms, ms_per_px, width.ceil() as usize);
+    // Anchor sample columns to world-time multiples of `ms_per_px` so scrolling translates the
+    // exact same peaks sub-pixel smoothly without boiling or frame-to-frame choppiness.
+    let view_audio_start = start_ms - offset_ms;
+    let aligned_start = (view_audio_start / ms_per_px).floor() * ms_per_px;
+    let sub_px = ((aligned_start - view_audio_start) / ms_per_px) as f32;
+    let cols = width.ceil() as usize + 2;
+    let pixels = levels.pixels(aligned_start, ms_per_px, cols);
     let (mut xs, mut shown, mut colors) = (Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()), Vec::with_capacity(pixels.len()));
     let mut caps = Mesh::default();
     let fallback = crate::wave::drum_colors()[0];
-    let mut prev_height = 0.0f32;
+    // Keep a quiet overview at rest. Hover reveals the original frequency colours.
+    let detail = painter.ctx().input(|i| i.pointer.hover_pos().is_some_and(|p| song_row.contains(p)));
+    // Keep sample clipping and transient detail available at full contrast on hover.
+    let clip_red = if detail { clip_red } else { clip_red.gamma_multiply(0.52) };
     for (column, px) in pixels.iter().enumerate() {
         let Some(px) = *px else { continue };
-        let t0 = start_ms + column as f64 * ms_per_px - offset_ms;
+        let t0 = aligned_start + column as f64 * ms_per_px;
         let a = ((t0 * bins_per_ms).floor().max(0.0) as usize).min(bins.len() - 1);
         let b = (((t0 + ms_per_px) * bins_per_ms).ceil() as usize).clamp(a + 1, bins.len());
         let band = mipmap.column_range(bins, a, b, half);
-        // The onset follows the peak envelope (the bins), so a steady low tone does not stripe.
-        let height = band.map_or((px.max - px.min) * half, |c| c.peak_l + c.peak_r) * gain;
-        let onset = crate::wave::is_onset(prev_height, height);
-        prev_height = height;
         let colour = band.map_or(fallback, |c| c.colour);
-        let x = time_left + column as f32 + 0.5;
+        let x = time_left + sub_px + column as f32 + 0.5;
+        let top = (mid - (px.max * gain).clamp(-1.0, 1.0) * half).clamp(song_row.top(), song_row.bottom());
+        let bottom = (mid - (px.min * gain).clamp(-1.0, 1.0) * half).clamp(song_row.top(), song_row.bottom());
         if band.is_some_and(|c| c.clipped) {
-            let top = (mid - (px.max * gain).clamp(-1.0, 1.0) * half).max(song_row.top());
-            let bottom = (mid - (px.min * gain).clamp(-1.0, 1.0) * half).min(song_row.bottom());
             push_quad(&mut caps, Rect::from_min_size(Pos2::new(x - 0.5, top), egui::vec2(1.0, 2.0)), clip_red);
-            push_quad(&mut caps, Rect::from_min_size(Pos2::new(x - 0.5, bottom - 2.0), egui::vec2(1.0, 2.0)), clip_red);
+            push_quad(&mut caps, Rect::from_min_size(Pos2::new(x - 0.5, (bottom - 2.0).max(song_row.top())), egui::vec2(1.0, 2.0)), clip_red);
         }
         xs.push(x);
         shown.push(px);
-        colors.push(if onset { onset_colour(colour) } else { colour });
+        colors.push(if detail { colour } else { Color32::from_rgb(83, 159, 165).lerp_to_gamma(colour, 0.12) });
     }
     let painter = painter.with_clip_rect(song_row);
     let edge = crate::theme::palette().text.gamma_multiply(0.55);
     crate::browser::wave_paint::paint_pixels(&painter, mid, half, &xs, &shown, gain, |i| colors[i], edge);
+    let mut markers = painter.clone();
+    if !detail {
+        markers.multiply_opacity(0.25);
+    }
+    paint_song_transients(&markers, song_row, time_left, width, start_ms, ms_per_px, duration_ms, offset_ms, bins.len(), &mipmap.transients, gain);
     if !caps.vertices.is_empty() {
         painter.add(Shape::mesh(caps));
     }
 }
 
-/// An onset column: the drum color 40 % toward white, fully opaque.
-fn onset_colour(colour: Color32) -> Color32 {
-    let lift = |c: u8| (f32::from(c) + (255.0 - f32::from(c)) * 0.4).round() as u8;
-    Color32::from_rgb(lift(colour.r()), lift(colour.g()), lift(colour.b()))
+/// Paints world-time-locked precomputed drum transient lines (`mipmap.transients`) across `song_row`.
+/// Because transients are pinned to fixed song-time `WaveBin` indices, lines glide smoothly at
+/// sub-pixel screen positions during scrolling and never blink, jump, or swap colors.
+#[allow(clippy::too_many_arguments)]
+fn paint_song_transients(
+    painter: &Painter,
+    song_row: Rect,
+    time_left: f32,
+    width: f32,
+    start_ms: f64,
+    ms_per_px: f64,
+    duration_ms: f64,
+    offset_ms: f64,
+    bin_count: usize,
+    transients: &[crate::wave::SongTransient],
+    gain: f32,
+) {
+    if transients.is_empty() || bin_count == 0 || duration_ms <= 0.0 || ms_per_px <= 0.0 || width <= 0.0 {
+        return;
+    }
+    let min_y = song_row.top() + 1.0;
+    let max_y = song_row.bottom() - 1.0;
+    if max_y - min_y < 1.0 {
+        return;
+    }
+    let mid = song_row.center().y;
+    let full_half = (max_y - min_y) * 0.5;
+    let line_half = full_half * dawsu_application::wave_gain::clamp(gain).min(1.0);
+    let top = (mid - line_half).clamp(min_y, max_y);
+    let bottom = (mid + line_half).clamp(top, max_y);
+    if bottom - top < 1.0 {
+        return;
+    }
+    let ms_per_bin = duration_ms / bin_count as f64;
+    // Start 48 px left of the viewport so the 5 px declutter spacing settles before `time_left`.
+    let scan_start_ms = (start_ms - offset_ms) - 48.0 * ms_per_px;
+    let scan_end_ms = (start_ms - offset_ms) + (f64::from(width) + 4.0) * ms_per_px;
+    let at = |t: &crate::wave::SongTransient| (t.bin as f64 + 0.5) * ms_per_bin + t.correction_ms;
+    let start_idx = transients.partition_point(|t| at(t) < scan_start_ms);
+    let end_idx = transients.partition_point(|t| at(t) <= scan_end_ms);
+    if start_idx >= end_idx {
+        return;
+    }
+
+    let visible = &transients[start_idx..end_idx];
+    let mut mesh = Mesh::default();
+    mesh.vertices.reserve(visible.len().saturating_mul(12));
+    mesh.indices.reserve(visible.len().saturating_mul(18));
+    let shadow = Color32::from_black_alpha(150);
+    let min_gap_px = crate::wave::TRANSIENT_COOLDOWN_COLS as f32;
+    let mut last_x = f32::NEG_INFINITY;
+    let right_limit = time_left + width + 3.0;
+    for t in visible {
+        let t_ms = at(t);
+        let x = time_left + ((t_ms + offset_ms - start_ms) / ms_per_px) as f32;
+        if x - last_x < min_gap_px {
+            continue;
+        }
+        last_x = x;
+        if x < time_left - 3.0 || x > right_limit {
+            continue;
+        }
+        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - 2.0, top), Pos2::new(x - 1.0, bottom)), shadow);
+        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x - 1.0, top), Pos2::new(x + 1.0, bottom)), t.color);
+        push_quad(&mut mesh, Rect::from_min_max(Pos2::new(x + 1.0, top), Pos2::new(x + 2.0, bottom)), shadow);
+    }
+    if !mesh.vertices.is_empty() {
+        painter.with_clip_rect(song_row).add(Shape::mesh(mesh));
+    }
 }
 
 /// Ctrl+Alt+wheel over the Song row: the new vertical waveform zoom (one notch is one step, up
@@ -312,12 +396,13 @@ pub fn take_wave_gain_wheel(ui: &egui::Ui, song_row: Rect, gain: f32) -> Option<
     Some(dawsu_application::wave_gain::stepped(gain, notches))
 }
 
-/// Where the legend and `wave_gain_control` sit in the Song row (its top right), or none in a
-/// row too small.
+/// Where the legend and `wave_gain_control` overlay sit at the top-right of the Song row,
+/// or none in a row too small. Never reserves vertical space above the waveform.
 fn wave_gain_strip(song_row: Rect) -> Option<Rect> {
     let (w, h) = (236.0, 18.0);
+    let padding = (song_row.height() - crate::timeline_ux::SONG_H_MIN).clamp(2.0, 4.0);
     (song_row.height() >= 2.0 * h && song_row.width() >= w + 12.0)
-        .then(|| Rect::from_min_size(Pos2::new(song_row.right() - w - 6.0, song_row.top() + 4.0), egui::vec2(w, h)))
+        .then(|| Rect::from_min_size(Pos2::new(song_row.right() - w - 6.0, song_row.top() + padding), egui::vec2(w, h)))
 }
 
 /// Width of the strip's right end with the `-`, value and `+` buttons.
@@ -338,13 +423,18 @@ fn legend_items(strip: Rect) -> [(&'static str, &'static str, Color32, Rect); 3]
     })
 }
 
-/// The drum color legend (Kick, Snare, Hats) at the Song row's top right. It is painted with
-/// the waveform, under the hit circles, and takes no clicks.
-fn paint_drum_legend(painter: &Painter, song_row: Rect) {
+/// The drum color legend (Kick, Snare, Hats) as a crisp translucent overlay pill at the top-right
+/// of the Song row, painted ON TOP OF the full-height waveform. Takes no clicks.
+pub(crate) fn paint_drum_legend(painter: &Painter, song_row: Rect) {
     let Some(strip) = wave_gain_strip(song_row) else { return };
     let p = crate::theme::palette();
-    let legend = Rect::from_min_max(strip.min, Pos2::new(strip.right() - GAIN_BUTTONS_W, strip.bottom()));
-    painter.rect_filled(legend, crate::theme::RADIUS_PANEL, p.canvas.gamma_multiply(0.6));
+    painter.rect(
+        strip,
+        crate::theme::RADIUS_PANEL,
+        Color32::from_rgba_unmultiplied(p.canvas.r(), p.canvas.g(), p.canvas.b(), 204),
+        Stroke::new(1.0, p.border.gamma_multiply(0.75)),
+        egui::StrokeKind::Inside,
+    );
     for (name, _, colour, text) in legend_items(strip) {
         let key = Rect::from_center_size(Pos2::new(text.left() - 7.0, strip.center().y), egui::vec2(8.0, 8.0));
         painter.rect_filled(key, crate::theme::RADIUS_MARK, colour);
@@ -496,9 +586,9 @@ mod tests {
     }
 
     /// The painted rows (top, bottom) of each image column, or none for an empty column.
-    fn column_extents(levels: dawsu_application::WaveLevels, gain: f32) -> Vec<Option<(u32, u32)>> {
+    fn column_extents(gain: f32) -> Vec<Option<(u32, u32)>> {
         let _guard = crate::smoke_tests::warp_snapshot_guard();
-        let bins = loud_bins();
+        let (levels, bins) = click_after_silence();
         let mip = WaveMipmap::build(&bins);
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(400.0, 120.0)).build_ui(move |ui| {
             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("song-wave-test")));
@@ -517,9 +607,18 @@ mod tests {
     }
 
     /// 400 ms at 8 kHz: silence, then a loud 1 kHz tone from 200 ms.
-    fn click_after_silence() -> dawsu_application::WaveLevels {
+    fn click_after_silence() -> (dawsu_application::WaveLevels, Vec<WaveBin>) {
         let samples: Vec<f32> = (0..3_200).map(|i| if i < 1_600 { 0.0 } else { 0.8 * (i as f32 * std::f32::consts::TAU * 1_000.0 / 8_000.0).sin() }).collect();
-        dawsu_application::WaveLevels::from_samples(&samples, 1, 8_000)
+        // The transient overlay needs the same attack time as the rendered levels.
+        let (milliseconds, _) = samples.as_chunks::<8>();
+        let bins = milliseconds
+            .iter()
+            .map(|ms| {
+                let peak = ms.iter().map(|s| s.abs()).fold(0.0, f32::max);
+                WaveBin { peak, true_peak: peak, amp_l: peak, amp_r: peak, mid: peak, ..Default::default() }
+            })
+            .collect();
+        (dawsu_application::WaveLevels::from_samples(&samples, 1, 8_000), bins)
     }
 
     /// The real wgpu render of the Cubase-style song waveform: a flat line through the silence,
@@ -527,7 +626,7 @@ mod tests {
     #[test]
     #[cfg_attr(target_os = "linux", ignore = "the Linux CI runner has no wgpu adapter; runs on Windows (WARP) and macOS")]
     fn render_song_wave_is_flat_before_the_attack_and_zooms() {
-        let cols = column_extents(click_after_silence(), 1.0);
+        let cols = column_extents(1.0);
         for (x, c) in cols.iter().enumerate().take(195) {
             let (top, bottom) = c.unwrap_or_else(|| panic!("column {x} has the flat line"));
             assert!(bottom - top <= 3 && (57..=63).contains(&top), "column {x} is flat: {top}..{bottom}");
@@ -536,7 +635,7 @@ mod tests {
             let (top, bottom) = c.unwrap_or_else(|| panic!("column {x} is painted"));
             assert!(bottom - top >= 80, "column {x} shows the loud tone: {top}..{bottom}");
         }
-        let quarter = column_extents(click_after_silence(), 0.25);
+        let quarter = column_extents(0.25);
         let (top, bottom) = quarter[300].expect("painted");
         assert!((20..=35).contains(&(bottom - top)), "0.25x is a quarter as tall: {top}..{bottom}");
     }
@@ -634,8 +733,124 @@ mod tests {
         }
     }
 
-    /// Only the zoom buttons block the Song row's own clicks: the legend beside them does not, so
-    /// a hit circle under it still takes its click.
+    /// The legend and zoom controls overlay the top-right of `song_row` without reducing the
+    /// waveform's vertical height: waveform geometry spans the entire `song_row` including behind
+    /// the overlay strip.
+    #[test]
+    fn legend_and_zoom_overlay_top_right_without_shrinking_song_row() {
+        let bins: Vec<WaveBin> = (0..200).map(|_| WaveBin { peak: 0.95, true_peak: 0.95, amp_l: 0.95, amp_r: 0.95, low: 1.0, mid: 0.1, high: 0.05 }).collect();
+        let mip = WaveMipmap::build(&bins);
+        for height in [44.0_f32, 84.0, 140.0, 220.0] {
+            let row = Rect::from_min_size(Pos2::new(100.0, 75.0), egui::vec2(500.0, height));
+            let strip = wave_gain_strip(row).expect("overlay strip fits");
+            assert!(row.contains_rect(strip), "overlay strip sits inside song_row at height {height}");
+            assert!(strip.top() < row.top() + 8.0 && strip.right() <= row.right(), "overlay sits at top-right");
+
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 400.0))), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let painter = ui.painter();
+                paint_waveform_lod_gain(painter, row, row.left(), row.width(), 0.0, 1.0, 200.0, 0.0, &bins, &mip, Color32::RED, 1.0);
+            });
+            out.textures_delta.clear();
+            let (mut min_y, mut max_y) = (f32::INFINITY, f32::NEG_INFINITY);
+            for clipped in &out.shapes {
+                if let Shape::Mesh(mesh) = &clipped.shape {
+                    for v in &mesh.vertices {
+                        min_y = min_y.min(v.pos.y);
+                        max_y = max_y.max(v.pos.y);
+                    }
+                }
+            }
+            assert!(min_y < strip.bottom(), "waveform reaches behind the top overlay strip (min_y={min_y}, strip_bottom={})", strip.bottom());
+            assert!(min_y >= row.top() - 0.5 && max_y <= row.bottom() + 0.5, "waveform stays inside full song_row");
+            assert!((max_y - min_y) >= height * 0.9, "waveform spans full song_row height ({min_y}..{max_y} in {height})");
+        }
+    }
+
+    #[test]
+    fn drum_attack_uses_the_fine_waveform_instead_of_the_coarse_bin_centre() {
+        let mut samples = vec![0.; 4800];
+        samples[45 * 48..60 * 48].fill(0.9);
+        let levels = dawsu_application::WaveLevels::from_samples(&samples, 1, 48000);
+        let mut bins = vec![dawsu_application::WaveBin::default(); 10];
+        bins[4].amp_l = 1.;
+        bins[4].low = 1.;
+        let mut map = crate::wave::WaveMipmap::build(&bins);
+        map.refine_attacks(&levels);
+        let t = map.transients[0].bin as f64 * 10. + 5. + map.transients[0].correction_ms;
+        assert!((t - 45.).abs() < 0.5);
+        samples[45 * 48..48 * 48].fill(0.);
+        let levels = dawsu_application::WaveLevels::from_samples(&samples, 1, 48000);
+        map.refine_attacks(&levels);
+        let t = map.transients[0].bin as f64 * 10. + 5. + map.transients[0].correction_ms;
+        assert!((t - 48.).abs() < 0.5, "actual attack 48ms, coarse marker {t}");
+    }
+
+    /// Sharp kick attacks (both from silence and inside a loud compressed mix) render crisp
+    /// full-height 2 px orange transient lines strictly inside `song_row`, while a steady tone
+    /// renders 0 transient lines.
+    #[test]
+    fn transient_lines_render_one_orange_line_per_kick_and_stay_inside_song_row() {
+        let kick = crate::wave::transient_colors()[0];
+        let row = Rect::from_min_size(Pos2::new(20.0, 60.0), egui::vec2(200.0, 84.0));
+        let inspect_kick_lines = |bins: &[WaveBin]| -> Vec<Rect> {
+            let mip = WaveMipmap::build(bins);
+            let ctx = egui::Context::default();
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 400.0))), ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                let painter = ui.painter();
+                paint_waveform_lod_gain(painter, row, row.left(), row.width(), 0.0, 1.0, bins.len() as f64, 0.0, bins, &mip, Color32::RED, 1.0);
+            });
+            out.textures_delta.clear();
+            let mut rects = Vec::new();
+            for clipped in &out.shapes {
+                if let Shape::Mesh(mesh) = &clipped.shape {
+                    assert!(clipped.clip_rect.top() >= row.top() - 0.01 && clipped.clip_rect.bottom() <= row.bottom() + 0.01);
+                    for quad in mesh.vertices.as_chunks::<4>().0 {
+                        if quad.iter().all(|v| v.color == kick) {
+                            let min_x = quad.iter().map(|v| v.pos.x).fold(f32::INFINITY, f32::min);
+                            let max_x = quad.iter().map(|v| v.pos.x).fold(f32::NEG_INFINITY, f32::max);
+                            let min_y = quad.iter().map(|v| v.pos.y).fold(f32::INFINITY, f32::min);
+                            let max_y = quad.iter().map(|v| v.pos.y).fold(f32::NEG_INFINITY, f32::max);
+                            rects.push(Rect::from_min_max(Pos2::new(min_x, min_y), Pos2::new(max_x, max_y)));
+                        }
+                    }
+                }
+            }
+            rects
+        };
+
+        // Single sharp kick attack at column 60 with exponential decay.
+        let kick_bins: Vec<WaveBin> = (0..120)
+            .map(|i| {
+                let amp = if i < 60 { 0.03 } else { 0.92 * 0.85_f32.powi(i - 60) };
+                WaveBin { peak: amp, true_peak: amp, amp_l: amp, amp_r: amp, low: 1.0, mid: 0.1, high: 0.05 }
+            })
+            .collect();
+        let lines = inspect_kick_lines(&kick_bins);
+        assert_eq!(lines.len(), 1, "one sharp kick attack must draw exactly 1 vivid orange transient line");
+        assert!((lines[0].width() - 2.0).abs() < 0.01, "transient line must be 2.0 px wide: {:?}", lines[0]);
+        assert!(lines[0].top() >= row.top() && lines[0].bottom() <= row.bottom(), "transient line must stay strictly inside song_row: {:?}", lines[0]);
+        assert!(lines[0].height() >= row.height() - 3.0, "transient line at 1x gain must span full song_row height: {:?}", lines[0]);
+
+        // Loud continuous mix with two kick bursts still triggers 2 crisp orange transient lines.
+        let mut loud_mix: Vec<WaveBin> =
+            (0..120).map(|_| WaveBin { peak: 0.84, true_peak: 0.84, amp_l: 0.84, amp_r: 0.84, low: 0.18, mid: 0.70, high: 0.22 }).collect();
+        for at in [30usize, 80usize] {
+            loud_mix[at] = WaveBin { peak: 0.93, true_peak: 0.93, amp_l: 0.93, amp_r: 0.93, low: 0.78, mid: 0.68, high: 0.20 };
+            loud_mix[at + 1] = WaveBin { peak: 0.88, true_peak: 0.88, amp_l: 0.88, amp_r: 0.88, low: 0.44, mid: 0.69, high: 0.21 };
+        }
+        let mix_lines = inspect_kick_lines(&loud_mix);
+        assert_eq!(mix_lines.len(), 2, "loud mix with 2 kick bursts must draw 2 orange transient lines: {mix_lines:?}");
+
+        // Steady tone produces 0 transient lines.
+        let steady_bins = vec![WaveBin { peak: 0.8, true_peak: 0.8, amp_l: 0.8, amp_r: 0.8, low: 1.0, mid: 0.1, high: 0.05 }; 120];
+        let steady_lines = inspect_kick_lines(&steady_bins);
+        assert_eq!(steady_lines.len(), 0, "steady tone must draw 0 false transient lines");
+    }
+
+    /// Only the zoom buttons block the Song row's own clicks.
     #[test]
     fn only_the_zoom_buttons_take_the_song_rows_clicks() {
         let row = Rect::from_min_size(Pos2::new(0.0, 0.0), egui::vec2(500.0, 80.0));

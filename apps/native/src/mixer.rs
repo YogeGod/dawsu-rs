@@ -4,23 +4,19 @@
 //! through the same `Application` calls the Tauri `act` actions make; the FX through the
 //! `mixer_fx_*` calls. The helpers are ported from `lib/mixer.js` and `lib/mixerFx.js`.
 
+mod controls;
+mod fader;
 mod fx_menu;
 mod strip_icon;
 mod volume;
 
-use crate::theme::{RADIUS_MARK, RADIUS_SMALL};
 use crate::timeline::Lanes;
+use controls::{CYAN, header, master, rgb, strip};
 use dawsu_application::{Application, MixerFxSnapshot, view::SceneSnapshot};
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Stroke};
+use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke};
 use strip_icon::{StripIcon, draw_strip_icon};
 
-/// The Song strip's teal and the Hitsounds strip's amber (`songColour`, `hitsoundColour`).
-const SONG_COLOUR: &str = "#4fd8d0";
-const HITSOUND_COLOUR: &str = "#f0a040";
-
-/// v3's fader scale: dB at a place from the top (0) to the bottom (1) of the travel.
 const FADER_STOPS: [(f64, f64); 8] = [(6.0, 0.0), (0.0, 0.14), (-5.0, 0.27), (-10.0, 0.4), (-20.0, 0.6), (-30.0, 0.75), (-40.0, 0.85), (-60.0, 1.0)];
-const SCALE_MARKS: [(&str, f64); 8] = [("6", 0.0), ("0", 0.14), ("5", 0.27), ("10", 0.4), ("20", 0.6), ("30", 0.75), ("40", 0.85), ("∞", 1.0)];
 /// The EBU/REAPER-style meter: dB to the bar's fill.
 const METER_STOPS: [(f64, f64); 8] = [(0.0, 1.0), (-6.0, 0.85), (-12.0, 0.70), (-18.0, 0.55), (-24.0, 0.42), (-36.0, 0.24), (-48.0, 0.10), (-60.0, 0.0)];
 
@@ -113,6 +109,7 @@ pub fn fader_reach(min: f64, max: f64) -> (f64, f64) {
 }
 
 /// `stripShades`: a strip's colour, fill (20 % on the strip ground), selected fill (42 %) and edge.
+#[cfg(test)]
 pub fn strip_shades(colour: Option<&str>) -> [String; 4] {
     let strip = crate::colour::lane_shades(colour).strip;
     let mix = |p, base| crate::colour::mix_into_canvas(&strip, p, base);
@@ -176,6 +173,12 @@ pub fn latency_label(samples: f64, sample_rate: f64) -> String {
 #[derive(Default)]
 pub struct Mixer {
     pub open: bool,
+    pub(crate) expanded: bool,
+    pub(crate) compact: bool,
+    pub(crate) compact_expanded: bool,
+    pub(crate) keysounds: bool,
+    selection_token: Option<dawsu_application::ViewStateToken>,
+    selected_rows: std::collections::BTreeSet<usize>,
     /// The spectrum panel beside the master strip.
     pub spectrum: crate::spectrum::Spectrum,
     /// The FX state, read again when the mixer opens and for another map.
@@ -207,9 +210,6 @@ pub(crate) fn estimate_lane_peak(hits_ms: &[f64], gains: &[i32], playhead_ms: f6
 const METER_GREEN: Color32 = Color32::from_rgb(0x34, 0xc7, 0x59);
 const METER_HOT: Color32 = Color32::from_rgb(0xff, 0xd6, 0x0a);
 const METER_CLIP: Color32 = Color32::from_rgb(0xff, 0x45, 0x3a);
-const FADER_CAP: Color32 = Color32::from_rgb(0xcd, 0xcd, 0xcd);
-const FADER_LINE: Color32 = Color32::from_rgb(0x3c, 0x3c, 0x3c);
-const TRACK_BLACK: Color32 = Color32::from_rgb(0x0a, 0x0a, 0x0a);
 
 fn meter_colour(peak: f64) -> Color32 {
     if peak >= 0.98 {
@@ -219,94 +219,6 @@ fn meter_colour(peak: f64) -> Color32 {
     } else {
         METER_GREEN
     }
-}
-
-/// Exact Tauri `Fader.svelte` block: 30 px recessed slot with 22×12 `#cdcdcd` cap, middle right-aligned
-/// 9 px scale marks, and right 11 px stereo L/R meter (`#0a0a0a`, 1 px pad, 1 px gap).
-/// Shift+click resets it to 0 dB.
-fn fader_in_rect(
-    ui: &mut egui::Ui,
-    rect: Rect,
-    (id, name): (impl std::hash::Hash + std::fmt::Debug, &str),
-    gain: f64,
-    (min, max): (f64, f64),
-    (peak_l, peak_r): (f64, f64),
-) -> (Option<f64>, bool) {
-    let p = &crate::theme::palette();
-    let slot = Rect::from_min_max(rect.min, Pos2::new(rect.left() + 30.0, rect.bottom()));
-    let meter = Rect::from_min_max(Pos2::new(rect.right() - 11.0, rect.top()), rect.max);
-    let scale_right = meter.left() - 4.0;
-    let travel = (slot.height() - 12.0).max(1.0);
-    let response = ui.interact(slot, ui.scope_id().with(("mixer-fader", id)), egui::Sense::click_and_drag());
-    response.widget_info(|| egui::WidgetInfo::slider(true, to_db(gain), format!("{name} fader")));
-    if response.hovered() || response.dragged() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-    }
-    let painter = ui.painter_at(rect.expand(2.0));
-    let (top, bottom) = fader_reach(min, max);
-    // Slot background (`rgba(0,0,0,0.4)`) + unreachable reach dimming + 2 px `#0a0a0a` center track.
-    painter.rect_filled(slot, RADIUS_SMALL, Color32::from_black_alpha(102));
-    if top > 0.0 {
-        let r = Rect::from_min_max(Pos2::new(slot.left() + 2.0, slot.top() + 6.0), Pos2::new(slot.right() - 2.0, slot.top() + 6.0 + top as f32 * travel));
-        painter.rect_filled(r, 0.0, Color32::from_black_alpha(115));
-        painter.hline(r.left()..=r.right(), r.bottom(), Stroke::new(1.0, p.muted));
-    }
-    if bottom < 1.0 {
-        let r = Rect::from_min_max(Pos2::new(slot.left() + 2.0, slot.top() + 6.0 + bottom as f32 * travel), Pos2::new(slot.right() - 2.0, slot.bottom() - 6.0));
-        painter.rect_filled(r, 0.0, Color32::from_black_alpha(115));
-        painter.hline(r.left()..=r.right(), r.top(), Stroke::new(1.0, p.muted));
-    }
-    let track = Rect::from_min_max(Pos2::new(slot.center().x - 1.0, slot.top() + 6.0), Pos2::new(slot.center().x + 1.0, slot.bottom() - 6.0));
-    painter.rect_filled(track, RADIUS_MARK, TRACK_BLACK);
-    // 22×12 `#cdcdcd` cap with centered 1 px `#3c3c3c` line and subtle shadow.
-    let cap_y = slot.top() + 6.0 + fader_position(gain) as f32 * travel;
-    let cap = Rect::from_center_size(Pos2::new(slot.center().x, cap_y), egui::vec2(22.0, 12.0));
-    painter.rect_filled(cap.translate(egui::vec2(0.0, 1.0)), RADIUS_MARK, Color32::from_black_alpha(128));
-    painter.rect_filled(cap, RADIUS_MARK, FADER_CAP);
-    painter.hline(cap.left()..=cap.right(), cap.center().y, Stroke::new(1.0, FADER_LINE));
-    // Scale marks: right-aligned 9 px `#98989f` between slot and meter.
-    for (mark, at) in SCALE_MARKS {
-        let y = slot.top() + 6.0 + at as f32 * travel;
-        painter.text(Pos2::new(scale_right, y), Align2::RIGHT_CENTER, mark, FontId::proportional(9.0), p.muted);
-    }
-    // 11 px stereo L/R meter (`#0a0a0a`, 1 px pad, 1 px gap).
-    painter.rect_filled(meter, RADIUS_MARK, TRACK_BLACK);
-    let ch_w = ((meter.width() - 3.0) / 2.0).max(2.0);
-    for (i, peak) in [peak_l, peak_r].into_iter().enumerate() {
-        let ch = Rect::from_min_max(
-            Pos2::new(meter.left() + 1.0 + i as f32 * (ch_w + 1.0), meter.top() + 1.0),
-            Pos2::new(meter.left() + 1.0 + i as f32 * (ch_w + 1.0) + ch_w, meter.bottom() - 1.0),
-        );
-        painter.rect_filled(ch, RADIUS_MARK, Color32::from_white_alpha(10));
-        let fill = meter_pct(peak) as f32 / 100.0;
-        if fill > 0.0 {
-            painter.rect_filled(Rect::from_min_max(Pos2::new(ch.left(), ch.bottom() - fill * ch.height()), ch.max), RADIUS_MARK, meter_colour(peak));
-        }
-    }
-    let mut next = None;
-    if let Some(q) = response.interact_pointer_pos().filter(|_| response.dragged() || response.clicked()) {
-        next = Some(position_gain(f64::from((q.y - slot.top() - 6.0) / travel), min, max));
-    }
-    if response.clicked() && volume::shift_click(ui) {
-        next = Some(volume::unity_gain(min, max));
-    }
-    if response.hovered() {
-        let pressed = ui.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::Key { key, pressed: true, modifiers, .. } => fader_key(*key, *modifiers, gain, min, max),
-                egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.alt && delta.y != 0.0 => {
-                    Some(step_gain(gain, if delta.y > 0.0 { 0.5 } else { -0.5 }, min, max))
-                }
-                _ => None,
-            })
-        });
-        if pressed.is_some() {
-            next = pressed;
-        }
-    }
-    let next = next.filter(|g| (g - gain).abs() >= 0.0005).map(|g| g.clamp(min, max));
-    let committed = response.drag_stopped() || (next.is_some() && !response.dragged());
-    (next, committed)
 }
 
 /// What a strip asked for.
@@ -320,204 +232,8 @@ enum StripAsk {
     Select,
 }
 
-/// One strip after `MixerStrip.svelte`: 84 px wide, full-width 24 px M/S and 24 px FX bars (the
-/// 24 px click target; Tauri drew 20 and 15 px), flex fader with 30 px slot + 11 px stereo meter, 16 px dB boxes, optional sample
-/// subtitle when height allows, 14 px foot with 12×12 per-lane icon, and full-bleed 22 px
-/// color-coded bottom name plate (`#000` ink).
-/// The M/S and FX bars' height: the 24 px click target.
-const STRIP_BUTTON_H: f32 = 24.0;
-
-#[expect(clippy::too_many_arguments, reason = "a strip's parts, as the Tauri MixerStrip props")]
-fn strip(
-    ui: &mut egui::Ui,
-    id: impl std::hash::Hash + Copy + std::fmt::Debug,
-    height: f32,
-    name: &str,
-    subtitle: Option<&str>,
-    foot: (&str, &str),
-    icon: StripIcon,
-    colour: Option<&str>,
-    (muted, solo, selected, quiet): (bool, bool, bool, bool),
-    gain: f64,
-    range: (f64, f64),
-    peak: f64,
-    fx: Option<usize>,
-) -> Vec<StripAsk> {
-    let p = &crate::theme::palette();
-    let mut asks = Vec::new();
-    let [strip_hex, fill_hex, lit_hex, edge_hex] = strip_shades(colour);
-    let strip_col = crate::colour::colour32(&strip_hex, 255);
-    let bg_col = crate::colour::colour32(if selected { &lit_hex } else { &fill_hex }, 255);
-    let border_col = if selected { strip_col } else { crate::colour::colour32(&edge_hex, 255) };
-
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(84.0, height), egui::Sense::hover());
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, RADIUS_SMALL, bg_col);
-
-    let x0 = rect.left() + 5.0;
-    let inner_w = rect.width() - 10.0;
-    let mut y = rect.top() + 5.0;
-
-    // 24 px equal-split M / S row (`gap: 3 px`, `radius: 3 px`).
-    let half_w = (inner_w - 3.0) / 2.0;
-    let ms_idle = Color32::from_black_alpha(128);
-    let ms_edge = Color32::from_white_alpha(36);
-    for (slot_i, (label, on, on_fill, tip, ask)) in
-        [("M", muted, p.accent, format!("Mute {name}"), StripAsk::Mute), ("S", solo, p.warning, format!("Solo {name}"), StripAsk::Solo)].into_iter().enumerate()
-    {
-        let r = Rect::from_min_size(Pos2::new(x0 + slot_i as f32 * (half_w + 3.0), y), egui::vec2(half_w, STRIP_BUTTON_H));
-        let resp = ui.interact(r, ui.scope_id().with(("strip-ms", id, slot_i)), egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, &tip));
-        let resp = resp.on_hover_text(tip);
-        let fill = if on {
-            on_fill
-        } else if resp.hovered() {
-            p.hover
-        } else {
-            ms_idle
-        };
-        let stroke = if on { Stroke::NONE } else { Stroke::new(1.0, ms_edge) };
-        painter.rect(r, RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
-        painter.text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            label,
-            crate::theme::semibold(12.0),
-            if on { if on_fill == p.accent { p.accent_ink } else { Color32::BLACK } } else { p.secondary },
-        );
-        if resp.clicked() {
-            asks.push(ask);
-        }
-    }
-    y += STRIP_BUTTON_H + 4.0;
-
-    // Full-width 24 px FX bar (`radius: 3 px`, `11 px` semibold).
-    if let Some(count) = fx {
-        let r = Rect::from_min_size(Pos2::new(x0, y), egui::vec2(inner_w, STRIP_BUTTON_H));
-        let tip = format!("FX inserts for {name}");
-        let fx_id = ui.scope_id().with(("strip-fx", id));
-        let fx_open = fx_menu::is_open(ui.ctx(), fx_id);
-        let resp = ui.interact(r, fx_id, egui::Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, fx_open, &tip));
-        let resp = if fx_open { resp } else { resp.on_hover_text(tip) };
-        let fill = if fx_open {
-            p.accent
-        } else if resp.hovered() {
-            p.hover
-        } else {
-            ms_idle
-        };
-        let stroke = if fx_open { Stroke::NONE } else { Stroke::new(1.0, ms_edge) };
-        let ink = if fx_open {
-            p.accent_ink
-        } else if count > 0 {
-            p.accent_text_on(p.hover)
-        } else {
-            p.secondary
-        };
-        painter.rect(r, RADIUS_SMALL, fill, stroke, egui::StrokeKind::Inside);
-        let label = if count > 0 { format!("FX {count}") } else { "FX".into() };
-        painter.text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(11.0), ink);
-        asks.push(StripAsk::Fx(resp));
-        y += STRIP_BUTTON_H + 4.0;
-    }
-
-    // Dimmed 16 px pan placeholder when height allows (matches `MixerStrip.svelte` `.box.pan.off`).
-    if height >= 245.0 {
-        let pan_r = Rect::from_min_size(Pos2::new(x0, y), egui::vec2(inner_w, 16.0));
-        painter.rect_filled(pan_r, RADIUS_SMALL, Color32::from_black_alpha(52));
-        y += 20.0;
-    }
-
-    // Bottom-up fixed rows: 22 px full-bleed name plate, 14 px foot metadata, optional sample
-    // filename subtitle when space allows, and 16 px dB boxes.
-    let plate = Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - 22.0), rect.max);
-    let plate_fill = if quiet { p.disabled } else { strip_col };
-    painter.rect_filled(plate, egui::CornerRadius { nw: 0, ne: 0, sw: RADIUS_SMALL, se: RADIUS_SMALL }, plate_fill);
-    let mut name_job = egui::text::LayoutJob::simple_singleline(name.to_string(), crate::theme::semibold(11.0), Color32::BLACK);
-    name_job.wrap = egui::text::TextWrapping::truncate_at_width((plate.width() - 12.0).max(10.0));
-    let name_g = ui.fonts_mut(|f| f.layout_job(name_job));
-    painter.galley(Pos2::new(plate.left() + 6.0, plate.center().y - name_g.size().y / 2.0), name_g, Color32::BLACK);
-    let is_lane = matches!(icon, StripIcon::Lane(_));
-    let plate_tip = match (is_lane, subtitle) {
-        (true, Some(sample)) => format!("{name}\n{sample}\nClick to select lane"),
-        (true, None) => format!("{name}\nClick to select lane"),
-        (false, _) => name.to_string(),
-    };
-    if ui.interact(plate, ui.scope_id().with(("strip-select", id)), egui::Sense::click()).on_hover_text(plate_tip).clicked() {
-        asks.push(StripAsk::Select);
-    }
-
-    // 14 px foot metadata (`12×12` per-lane icon + set name left, lane number right).
-    let foot_r = Rect::from_min_max(Pos2::new(x0 + 2.0, plate.top() - 4.0 - 14.0), Pos2::new(rect.right() - 7.0, plate.top() - 4.0));
-    let icon_r = Rect::from_min_size(Pos2::new(foot_r.left(), foot_r.center().y - 6.0), egui::vec2(12.0, 12.0));
-    draw_strip_icon(&painter, icon_r, icon, strip_col);
-    let set_short = foot.0.trim_end_matches(" · skin");
-    if !set_short.is_empty() {
-        let mut set_job = egui::text::LayoutJob::simple_singleline(set_short.to_string(), crate::theme::semibold(10.0), p.secondary);
-        set_job.wrap = egui::text::TextWrapping::truncate_at_width((foot_r.width() - 28.0).max(8.0));
-        let set_g = ui.fonts_mut(|f| f.layout_job(set_job));
-        painter.galley(Pos2::new(icon_r.right() + 3.0, foot_r.center().y - set_g.size().y / 2.0), set_g, p.secondary);
-    }
-    if !foot.1.is_empty() {
-        painter.text(Pos2::new(foot_r.right(), foot_r.center().y), Align2::RIGHT_CENTER, foot.1, crate::theme::semibold(10.0), p.secondary);
-    }
-    if !foot.0.is_empty() || subtitle.is_some() {
-        let foot_tip = match (foot.0.is_empty(), subtitle) {
-            (false, Some(sample)) => format!("{}\n{sample}", foot.0),
-            (false, None) => foot.0.to_string(),
-            (true, Some(sample)) => sample.to_string(),
-            (true, None) => String::new(),
-        };
-        ui.interact(foot_r, ui.scope_id().with(("strip-foot", id)), egui::Sense::hover()).on_hover_text(foot_tip);
-    }
-
-    // Optional muted sample filename subtitle when the strip is tall enough.
-    let box_bottom = if let Some(sample) = subtitle.filter(|_| height >= 230.0) {
-        let sub_r = Rect::from_min_max(Pos2::new(x0 + 2.0, foot_r.top() - 2.0 - 11.0), Pos2::new(rect.right() - 7.0, foot_r.top() - 2.0));
-        let mut sub_job = egui::text::LayoutJob::simple_singleline(sample.to_string(), FontId::proportional(9.5), p.muted);
-        sub_job.wrap = egui::text::TextWrapping::truncate_at_width(sub_r.width().max(8.0));
-        let sub_g = ui.fonts_mut(|f| f.layout_job(sub_job));
-        painter.galley(Pos2::new(sub_r.left(), sub_r.center().y - sub_g.size().y / 2.0), sub_g, p.muted);
-        ui.interact(sub_r, ui.scope_id().with(("strip-sub", id)), egui::Sense::hover()).on_hover_text(sample);
-        sub_r.top() - 3.0
-    } else {
-        foot_r.top() - 4.0
-    };
-
-    // 16 px dB readout boxes (left: gain dB, right: peak dB or muted "−∞" when silent).
-    let box_y = box_bottom - 16.0;
-    let level_r = Rect::from_min_size(Pos2::new(x0, box_y), egui::vec2(half_w, 16.0));
-    let peak_r = Rect::from_min_size(Pos2::new(x0 + half_w + 3.0, box_y), egui::vec2(half_w, 16.0));
-    if let Some(typed) = volume::readout(ui, level_r, ui.scope_id().with(("strip-db", id)), name, gain, range, 10.0) {
-        asks.push(StripAsk::Gain(typed));
-        asks.push(StripAsk::CommitGain);
-    }
-    let has_peak = peak.is_finite() && peak > 0.001;
-    painter.rect_filled(peak_r, RADIUS_SMALL, Color32::from_black_alpha(if has_peak { 115 } else { 52 }));
-    painter.text(peak_r.center(), Align2::CENTER_CENTER, peak_text(peak), FontId::proportional(10.0), if has_peak { p.text } else { p.muted });
-
-    // Fader fills the remaining vertical space cleanly between top bars and dB boxes (40 px at
-    // least, which still clears the dB boxes on the shortest 166 px strip).
-    let fader_bottom = (box_y - 4.0).max(y + 40.0);
-    let fader_rect = Rect::from_min_max(Pos2::new(x0, y), Pos2::new(x0 + inner_w, fader_bottom));
-    let (next, committed) = fader_in_rect(ui, fader_rect, (id, name), gain, range, (peak, peak));
-    if let Some(next) = next {
-        asks.push(StripAsk::Gain(next));
-    }
-    if committed {
-        asks.push(StripAsk::CommitGain);
-    }
-
-    // 1 px inset border drawn last so it crisply frames the strip and plate.
-    painter.rect_stroke(rect, RADIUS_SMALL, Stroke::new(1.0, border_col), egui::StrokeKind::Inside);
-    asks
-}
-
-/// The Mixer tab: `#0e0e10` container, `12 px` padding, `2 px`-spaced `84 px` strips, optional FX
-/// wrapper bar and Spectrum panel, and pinned `180 px` Master output card on the right.
+/// The controller owns the outer bounds. Only the channel bank scrolls horizontally.
 pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, mixer: &mut Mixer) {
-    let p = &crate::theme::palette();
     let prefs = app.preferences().clone();
     let (master_peak, song_peak, hitsound_peak) = app.audio_peaks();
     let (master_l, master_r, phase_corr) = match app.audio_telemetry() {
@@ -539,318 +255,219 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     }
     let fx_count = |mixer: &Mixer, key: &str| mixer.fx.as_ref().and_then(|f| f.strips.get(key)).map_or(0, Vec::len);
 
-    egui::Frame::new().fill(p.canvas).inner_margin(12).show(ui, |ui| {
-        let inner_h = ui.available_height().max(180.0);
-        // The 180 px Master card stays pinned in view. With the Spectrum open, the room left beside
-        // it is shared: the spectrum takes what 160 px of strips leave (120..=320 px), shrinking
-        // further when even that does not fit; the strips scroll in what remains, or step aside
-        // when not one 84 px strip fits.
-        let avail = ui.available_width();
-        let room = (avail - 180.0 - 12.0 - 16.0 - 12.0).max(0.0);
-        let beside_strips = (room - 160.0).clamp(120.0, 320.0);
-        let spectrum_w = if room - beside_strips >= 84.0 { beside_strips } else { room.clamp(40.0, 320.0) }.floor();
-        // Under 40 px there is no spectrum to read: the panel stays shut so the Master card fits.
-        let show_spectrum = mixer.spectrum.open && room >= 40.0;
-        let right_w = 180.0 + if show_spectrum { spectrum_w + 16.0 + 12.0 } else { 0.0 };
-        let strips_w = (avail - right_w - 12.0).max(0.0);
-
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 12.0;
-
-            // Scrollable channel strips (`gap: 2 px`) with a visible solid horizontal scrollbar.
-            // Too narrow for even one strip (the Spectrum is open): the strips step aside.
-            if strips_w >= 84.0 {
-                ui.allocate_ui_with_layout(egui::vec2(strips_w, inner_h), egui::Layout::left_to_right(egui::Align::Min), |ui| {
-                    let mut scroll = egui::style::ScrollStyle::solid();
-                    scroll.bar_width = 8.0;
-                    scroll.bar_inner_margin = 4.0;
-                    scroll.bar_outer_margin = 0.0;
-                    ui.spacing_mut().scroll = scroll;
-                    egui::ScrollArea::horizontal()
-                        .id_salt("mixer-strips")
-                        .max_width(strips_w)
-                        .max_height(inner_h)
-                        .auto_shrink([false, false])
-                        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                        .show(ui, |ui| {
-                            ui.horizontal_top(|ui| {
-                                ui.spacing_mut().item_spacing.x = 2.0;
-                                let strip_h = (inner_h - 14.0).max(164.0);
-                                for ask in strip(
-                                    ui,
-                                    "song",
-                                    strip_h,
-                                    "Song",
-                                    None,
-                                    ("", ""),
-                                    StripIcon::Song,
-                                    Some(SONG_COLOUR),
-                                    (prefs.song_muted, app.song_solo(), false, prefs.song_muted || (app.hitsounds_solo() && !app.song_solo())),
-                                    f64::from(prefs.song_gain),
-                                    (0.0, 1.0),
-                                    f64::from(song_peak),
-                                    Some(fx_count(mixer, "song")),
-                                ) {
-                                    match ask {
-                                        StripAsk::Gain(g) => {
-                                            app.update_preferences(|p| p.song_gain = g.clamp(0.0, 1.0) as f32);
-                                            app.gains_changed();
-                                        }
-                                        StripAsk::CommitGain => app.save_preferences(),
-                                        StripAsk::Mute => {
-                                            app.update_preferences(|p| p.song_muted = !p.song_muted);
-                                            app.gains_changed();
-                                            app.save_preferences();
-                                        }
-                                        StripAsk::Solo => app.set_song_solo(!app.song_solo()),
-                                        StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "song", "Song"),
-                                        StripAsk::Select => {}
-                                    }
-                                }
-                                for ask in strip(
-                                    ui,
-                                    "hitsounds",
-                                    strip_h,
-                                    "Hitsounds",
-                                    None,
-                                    ("", ""),
-                                    StripIcon::Hitsounds,
-                                    Some(HITSOUND_COLOUR),
-                                    (prefs.hitsounds_muted, app.hitsounds_solo(), false, prefs.hitsounds_muted || (app.song_solo() && !app.hitsounds_solo())),
-                                    f64::from(prefs.hitsound_gain),
-                                    (0.0, 2.0),
-                                    f64::from(hitsound_peak),
-                                    Some(fx_count(mixer, "hitsounds")),
-                                ) {
-                                    match ask {
-                                        StripAsk::Gain(g) => {
-                                            app.update_preferences(|p| p.hitsound_gain = g.clamp(0.0, 2.0) as f32);
-                                            app.gains_changed();
-                                        }
-                                        StripAsk::CommitGain => app.save_preferences(),
-                                        StripAsk::Mute => {
-                                            app.update_preferences(|p| p.hitsounds_muted = !p.hitsounds_muted);
-                                            app.gains_changed();
-                                            app.save_preferences();
-                                        }
-                                        StripAsk::Solo => app.set_hitsounds_solo(!app.hitsounds_solo()),
-                                        StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "hitsounds", "Hitsounds"),
-                                        StripAsk::Select => {}
-                                    }
-                                }
-                                let any_solo = lanes.rows.iter().any(|r| r.solo);
-                                let playhead_ms = app.visual_position_ms();
-                                let bus_gain = if prefs.hitsounds_muted { 0.0 } else { f64::from(prefs.hitsound_gain) };
-                                let mut number = 0;
-                                for header in &lanes.header {
-                                    let crate::lanes::HeaderRow::Lane(index) = header else { continue };
-                                    let row = &lanes.rows[*index];
-                                    number += 1;
-                                    if row.hits_ms.is_empty() {
-                                        continue;
-                                    }
-                                    let lane = scene.and_then(|s| s.lanes.get(row.scene_row));
-                                    let gain = lane.map_or(1.0, |l| l.gain);
-                                    let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));
-                                    let quiet = row.muted || (any_solo && !row.solo);
-                                    let peak = if playing && !quiet { estimate_lane_peak(&row.hits_ms, &row.gains, playhead_ms, gain, bus_gain) } else { 0.0 };
-                                    let selected = row.members.contains(&app.active_lane());
-                                    let count = key.as_deref().map(|k| fx_count(mixer, k));
-                                    let icon = StripIcon::Lane(row.icon);
-                                    for ask in strip(
-                                        ui,
-                                        row.scene_row,
-                                        strip_h,
-                                        &row.name,
-                                        row.caption.as_deref(),
-                                        (&row.set, &number.to_string()),
-                                        icon,
-                                        row.colour.as_deref(),
-                                        (row.muted, row.solo, selected, quiet),
-                                        gain,
-                                        (0.0, 2.0),
-                                        peak,
-                                        count,
-                                    ) {
-                                        match ask {
-                                            StripAsk::Gain(g) => dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32),
-                                            StripAsk::CommitGain => {}
-                                            StripAsk::Mute | StripAsk::Solo => {
-                                                let lanes: Vec<_> =
-                                                    row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
-                                                let clicked = lanes.first().cloned();
-                                                dawsu_application::presentation::mix_lanes(
-                                                    app,
-                                                    lanes,
-                                                    if matches!(ask, StripAsk::Mute) { "mute" } else { "solo" },
-                                                    clicked,
-                                                );
-                                            }
-                                            StripAsk::Fx(button) => {
-                                                if let Some(k) = &key {
-                                                    fx_menu::show(&button, app, mixer, k, &row.name);
-                                                }
-                                            }
-                                            StripAsk::Select => app.set_active_lane(row.scene_row),
-                                        }
-                                    }
-                                }
-                            });
-                        });
-                });
+    let full = ui.available_rect_before_wrap();
+    ui.shrink_clip_rect(full);
+    ui.painter().rect_filled(full, 0, rgb(0x141519));
+    let shallow = full.height() < 160.;
+    let wide = full.width() >= 900. && full.height() >= 280.;
+    let compact = !wide && !shallow;
+    let active = lanes.rows.iter().find(|row| row.members.contains(&app.active_lane())).map(|r| r.name.as_str());
+    // Rebuild only when the scene changes, never scan every hit on a playback frame.
+    let token = app.view_state_token().without_transport();
+    if mixer.selection_token != Some(token) {
+        mixer.selected_rows = lanes.rows.iter().filter(|row| row.selected.contains(&true)).map(|r| r.scene_row).collect();
+        mixer.selection_token = Some(token);
+    }
+    if full.height() < 90. {
+        controls::mini_mixer(ui, full, mixer, app, scene, lanes, [master_l, master_r]);
+        return;
+    }
+    let count = scene.and_then(|s| s.selection.as_ref()).map_or(0, |sel| sel.count);
+    let mut selection = String::new();
+    if count > 0 {
+        selection = format!("{count} {}", if count == 1 { "hit" } else { "hits" });
+        if mixer.selected_rows.len() == 1 {
+            if let Some(row) = lanes.rows.iter().find(|r| mixer.selected_rows.contains(&r.scene_row)) {
+                selection.push_str(" on ");
+                selection.push_str(&row.name);
             }
-
-            if show_spectrum {
-                egui::Frame::new().fill(p.panel).corner_radius(RADIUS_SMALL).stroke(Stroke::new(1.0, p.border)).inner_margin(8).show(ui, |ui| {
-                    ui.vertical(|ui| {
-                        ui.set_width(spectrum_w);
-                        ui.set_min_height((inner_h - 16.0).max(160.0));
-                        ui.set_max_height((inner_h - 16.0).max(160.0));
-                        mixer.spectrum.show(ui, app);
-                    });
-                });
-            }
-
-            // Pinned 180 px Master output card (`Mixer.svelte` `.master`).
-            let master_fx_count = fx_count(mixer, "master");
-            let mut want_spectrum = false;
-            egui::Frame::new().fill(p.panel).corner_radius(RADIUS_SMALL).stroke(Stroke::new(1.0, p.border)).inner_margin(12).show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(156.0);
-                    ui.set_height((inner_h - 24.0).max(160.0));
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    ui.label(RichText::new("Master output").size(12.0).family(crate::theme::semi_family()).color(p.text));
-                    let dev = app.device_name().to_string();
-                    if !dev.is_empty() {
-                        let mut job = egui::text::LayoutJob::simple_singleline(dev.clone(), FontId::proportional(11.5), p.secondary);
-                        job.wrap = egui::text::TextWrapping::truncate_at_width(156.0);
-                        let g = ui.fonts_mut(|f| f.layout_job(job));
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(156.0, g.size().y), egui::Sense::hover());
-                        ui.painter().galley(r.min, g, p.secondary);
-                        resp.on_hover_text(dev);
-                    }
-                    ui.add_space(4.0);
-                    let body_h = ui.available_height().clamp(120.0, 165.0);
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-                        let (fader_r, _) = ui.allocate_exact_size(egui::vec2(65.0, body_h.min(150.0)), egui::Sense::hover());
-                        let (next, committed) =
-                            fader_in_rect(ui, fader_r, ("master", "Master"), f64::from(prefs.master_gain), (0.2, 1.0), (master_l, master_r));
-                        if let Some(next) = next {
-                            app.update_preferences(|p| p.master_gain = next.clamp(0.2, 1.0) as f32);
-                            app.gains_changed();
-                        }
-                        if committed {
-                            app.save_preferences();
-                        }
-                        ui.vertical(|ui| {
-                            ui.set_width(81.0);
-                            ui.spacing_mut().item_spacing.y = 4.0;
-                            let draw_box = |ui: &mut egui::Ui, text: String, dimmed: bool| {
-                                let (r, _) = ui.allocate_exact_size(egui::vec2(81.0, 18.0), egui::Sense::hover());
-                                ui.painter().rect_filled(r, RADIUS_SMALL, Color32::from_black_alpha(if dimmed { 52 } else { 115 }));
-                                if !text.is_empty() {
-                                    ui.painter().text(
-                                        r.center(),
-                                        Align2::CENTER_CENTER,
-                                        text,
-                                        FontId::proportional(11.0),
-                                        if dimmed { p.muted } else { p.text },
-                                    );
-                                }
-                            };
-                            ui.label(RichText::new("Level").size(11.0).color(p.muted));
-                            let (level_r, _) = ui.allocate_exact_size(egui::vec2(81.0, 18.0), egui::Sense::hover());
-                            let level_id = ui.scope_id().with("master-db");
-                            if let Some(typed) = volume::readout(ui, level_r, level_id, "Master", f64::from(prefs.master_gain), (0.2, 1.0), 11.0) {
-                                app.update_preferences(|p| p.master_gain = typed.clamp(0.2, 1.0) as f32);
-                                app.gains_changed();
-                                app.save_preferences();
-                            }
-                            ui.label(RichText::new("Peak").size(11.0).color(p.muted));
-                            let has_peak = master_peak.is_finite() && master_peak > 0.001;
-                            draw_box(ui, peak_text(f64::from(master_peak)), !has_peak);
-
-                            // Stereo peak bars (2× 4 px, gap 3 px).
-                            ui.add_space(2.0);
-                            for pk in [master_l, master_r] {
-                                let (r, _) = ui.allocate_exact_size(egui::vec2(81.0, 4.0), egui::Sense::hover());
-                                ui.painter().rect_filled(r, RADIUS_MARK, Color32::from_black_alpha(115));
-                                let frac = meter_pct(pk) as f32 / 100.0;
-                                if frac > 0.0 {
-                                    ui.painter().rect_filled(
-                                        Rect::from_min_size(r.min, egui::vec2(r.width() * frac, r.height())),
-                                        RADIUS_MARK,
-                                        meter_colour(pk),
-                                    );
-                                }
-                            }
-                            // Phase correlation bar (4 px, center tick + 4×6 indicator).
-                            ui.add_space(2.0);
-                            let (pr, _) = ui.allocate_exact_size(egui::vec2(81.0, 6.0), egui::Sense::hover());
-                            let bar = Rect::from_min_size(Pos2::new(pr.left(), pr.top() + 1.0), egui::vec2(pr.width(), 4.0));
-                            ui.painter().rect_filled(bar, RADIUS_MARK, Color32::from_black_alpha(if phase_corr.is_some() { 115 } else { 52 }));
-                            ui.painter().vline(bar.center().x, bar.top()..=bar.bottom(), Stroke::new(1.0, Color32::from_white_alpha(41)));
-                            let frac = phase_corr.map_or(0.5, |c| ((c.clamp(-1.0, 1.0) + 1.0) * 0.5) as f32);
-                            let dot_x = bar.left() + frac * bar.width();
-                            let dot_col = if phase_corr.is_some_and(|c| c < 0.0) {
-                                METER_CLIP
-                            } else if phase_corr.is_some() {
-                                METER_GREEN
-                            } else {
-                                METER_GREEN.gamma_multiply(0.45)
-                            };
-                            ui.painter().rect_filled(Rect::from_center_size(Pos2::new(dot_x, bar.center().y), egui::vec2(4.0, 6.0)), RADIUS_MARK, dot_col);
-
-                            // Bottom 20 px FX / Spectrum tool buttons (sized so "Spectrum" never clips).
-                            ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 3.0;
-                                let fx_w = if master_fx_count > 0 { 30.0 } else { 26.0 };
-                                let spec_w = 81.0 - 3.0 - fx_w;
-                                let fx_label = if master_fx_count > 0 { format!("FX {master_fx_count}") } else { "FX".into() };
-                                let master_fx_id = ui.scope_id().with("master-fx");
-                                let master_fx_open = fx_menu::is_open(ui.ctx(), master_fx_id);
-                                let tool_btn = |ui: &mut egui::Ui, id: egui::Id, w: f32, label: &str, active: bool, accent_text: bool, tip: &str| {
-                                    let (r, _) = ui.allocate_exact_size(egui::vec2(w, 20.0), egui::Sense::hover());
-                                    let resp = ui.interact(r, id, egui::Sense::click());
-                                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, tip));
-                                    let fill = if active {
-                                        p.accent
-                                    } else if resp.hovered() {
-                                        p.hover
-                                    } else {
-                                        p.control
-                                    };
-                                    let ink = if active {
-                                        p.accent_ink
-                                    } else if accent_text {
-                                        p.accent_text_on(fill)
-                                    } else {
-                                        p.secondary
-                                    };
-                                    ui.painter().rect_filled(r, RADIUS_SMALL, fill);
-                                    ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::theme::semibold(9.5), ink);
-                                    if active { resp } else { resp.on_hover_text(tip) }
-                                };
-                                let fx_button = tool_btn(ui, master_fx_id, fx_w, &fx_label, master_fx_open, master_fx_count > 0, "FX inserts for Master");
-                                fx_menu::show(&fx_button, app, mixer, "master", "Master");
-                                let spec_id = ui.scope_id().with("master-spectrum");
-                                if tool_btn(ui, spec_id, spec_w, "Spectrum", mixer.spectrum.open, false, "The master output's spectrum and pitch").clicked() {
-                                    want_spectrum = true;
-                                }
-                            });
-                        });
-                    });
-                });
+        } else if mixer.selected_rows.len() > 1 {
+            selection.push_str(&format!(" on {} lanes", mixer.selected_rows.len()));
+        }
+    }
+    let head =
+        if shallow { Rect::from_min_size(full.min, egui::vec2(96., full.height())) } else { Rect::from_min_size(full.min, egui::vec2(full.width(), 39.)) };
+    header(ui, head, mixer, active, &selection, shallow);
+    let left = if shallow { head.right() + 4. } else { full.left() + 8. };
+    let top = if shallow { full.top() } else { head.bottom() + 1. };
+    let master_w = if wide {
+        178.
+    } else if shallow {
+        126.
+    } else {
+        108.
+    };
+    let master_rect = Rect::from_min_max(egui::pos2(full.right() - master_w, top), egui::pos2(full.right(), if shallow { top + 94. } else { full.bottom() }));
+    let mut right = master_rect.left() - 8.;
+    if mixer.spectrum.open {
+        let w = (right - left).clamp(0., 328.);
+        let spec = Rect::from_min_max(egui::pos2(right - w, top), egui::pos2(right, full.bottom())).shrink(3.);
+        right -= w + 6.;
+        if spec.width() >= 40. {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(spec).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+                ui.shrink_clip_rect(spec);
+                egui::ScrollArea::vertical().id_salt("mixer-spectrum-scroll").auto_shrink([false, false]).show(ui, |ui| mixer.spectrum.show(ui, app));
             });
-            if want_spectrum {
-                mixer.spectrum.toggle(app);
-            }
+        }
+    }
+    let strips = Rect::from_min_max(egui::pos2(left, top + if shallow { 0. } else { 5. }), egui::pos2(right, full.bottom()));
+    let pitch = if shallow {
+        120.
+    } else if wide {
+        99.
+    } else {
+        80.
+    };
+    let visible = (strips.width() / pitch).floor().max(1.);
+    let strip_size =
+        egui::vec2(((strips.width() + 4.) / visible - 4.).min(pitch + 6.), if shallow { 94. } else { strips.height() - if compact { 8. } else { 4. } });
+    if strips.width() >= 76. {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(strips).layout(egui::Layout::top_down(egui::Align::Min)), |ui| {
+            ui.shrink_clip_rect(strips);
+            let mut scroll = egui::style::ScrollStyle::solid();
+            scroll.bar_width = if compact { 7. } else { 4. };
+            scroll.bar_inner_margin = 0.;
+            scroll.bar_outer_margin = 0.;
+            ui.spacing_mut().scroll = scroll;
+            egui::ScrollArea::horizontal().id_salt("mixer-strips").max_width(strips.width()).max_height(strips.height()).auto_shrink([false, false]).show(
+                ui,
+                |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.;
+                        for ask in strip(
+                            ui,
+                            "song",
+                            strip_size,
+                            "Song",
+                            None,
+                            ("", ""),
+                            StripIcon::Song,
+                            None,
+                            (prefs.song_muted, app.song_solo(), false, prefs.song_muted || (app.hitsounds_solo() && !app.song_solo()), false),
+                            f64::from(prefs.song_gain),
+                            (0.0, 1.0),
+                            f64::from(song_peak),
+                            Some(fx_count(mixer, "song")),
+                        ) {
+                            match ask {
+                                StripAsk::Gain(g) => {
+                                    app.update_preferences(|p| p.song_gain = g.clamp(0.0, 1.0) as f32);
+                                    app.gains_changed();
+                                }
+                                StripAsk::CommitGain => app.save_preferences(),
+                                StripAsk::Mute => {
+                                    app.update_preferences(|p| p.song_muted = !p.song_muted);
+                                    app.gains_changed();
+                                    app.save_preferences();
+                                }
+                                StripAsk::Solo => app.set_song_solo(!app.song_solo()),
+                                StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "song", "Song"),
+                                StripAsk::Select => {}
+                            }
+                        }
+                        for ask in strip(
+                            ui,
+                            "hitsounds",
+                            strip_size,
+                            "Hitsounds",
+                            None,
+                            ("", ""),
+                            StripIcon::Hitsounds,
+                            None,
+                            (prefs.hitsounds_muted, app.hitsounds_solo(), false, prefs.hitsounds_muted || (app.song_solo() && !app.hitsounds_solo()), false),
+                            f64::from(prefs.hitsound_gain),
+                            (0.0, 2.0),
+                            f64::from(hitsound_peak),
+                            Some(fx_count(mixer, "hitsounds")),
+                        ) {
+                            match ask {
+                                StripAsk::Gain(g) => {
+                                    app.update_preferences(|p| p.hitsound_gain = g.clamp(0.0, 2.0) as f32);
+                                    app.gains_changed();
+                                }
+                                StripAsk::CommitGain => app.save_preferences(),
+                                StripAsk::Mute => {
+                                    app.update_preferences(|p| p.hitsounds_muted = !p.hitsounds_muted);
+                                    app.gains_changed();
+                                    app.save_preferences();
+                                }
+                                StripAsk::Solo => app.set_hitsounds_solo(!app.hitsounds_solo()),
+                                StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "hitsounds", "Hitsounds"),
+                                StripAsk::Select => {}
+                            }
+                        }
+                        let any_solo = lanes.rows.iter().any(|r| r.solo);
+                        let playhead_ms = app.visual_position_ms();
+                        let bus_gain = if prefs.hitsounds_muted { 0.0 } else { f64::from(prefs.hitsound_gain) };
+                        // One lane fits beside the two buses on the shallow shelf. Lead with the
+                        // selected hits' lane while keeping the other lanes reachable by scrolling.
+                        let rows = lanes
+                            .header
+                            .iter()
+                            .filter_map(|header| match header {
+                                crate::lanes::HeaderRow::Lane(index) => Some(&lanes.rows[*index]),
+                                _ => None,
+                            })
+                            .enumerate();
+                        let first =
+                            if shallow { rows.clone().find(|(_, row)| !row.hits_ms.is_empty() && mixer.selected_rows.contains(&row.scene_row)) } else { None };
+                        for (index, row) in first.into_iter().chain(rows.filter(|(i, _)| Some(*i) != first.map(|(n, _)| n))) {
+                            let number = index + 1;
+                            if row.hits_ms.is_empty() {
+                                continue;
+                            }
+                            let lane = scene.and_then(|s| s.lanes.get(row.scene_row));
+                            let gain = lane.map_or(1.0, |l| l.gain);
+                            let key = lane.and_then(|l| strip_fx_key(&l.fx_key, &l.colour_key, &l.source_key));
+                            let quiet = row.muted || (any_solo && !row.solo);
+                            let peak = if playing && !quiet { estimate_lane_peak(&row.hits_ms, &row.gains, playhead_ms, gain, bus_gain) } else { 0.0 };
+                            let selected = row.members.contains(&app.active_lane());
+                            let count = key.as_deref().map(|k| fx_count(mixer, k));
+                            let icon = StripIcon::Lane(row.icon);
+                            for ask in strip(
+                                ui,
+                                row.scene_row,
+                                strip_size,
+                                &row.name,
+                                row.caption.as_deref(),
+                                (&row.set, &number.to_string()),
+                                icon,
+                                row.colour.as_deref(),
+                                (row.muted, row.solo, selected, quiet, mixer.selected_rows.contains(&row.scene_row)),
+                                gain,
+                                (0.0, 2.0),
+                                peak,
+                                count,
+                            ) {
+                                match ask {
+                                    StripAsk::Gain(g) => dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32),
+                                    StripAsk::CommitGain => {}
+                                    StripAsk::Mute | StripAsk::Solo => {
+                                        let lanes: Vec<_> = row.keys.iter().filter_map(|k| dawsu_application::presentation::lane_by_key(app, k).ok()).collect();
+                                        let clicked = lanes.first().cloned();
+                                        dawsu_application::presentation::mix_lanes(
+                                            app,
+                                            lanes,
+                                            if matches!(ask, StripAsk::Mute) { "mute" } else { "solo" },
+                                            clicked,
+                                        );
+                                    }
+                                    StripAsk::Fx(button) => {
+                                        if let Some(k) = &key {
+                                            fx_menu::show(&button, app, mixer, k, &row.name);
+                                        }
+                                    }
+                                    StripAsk::Select => app.set_active_lane(row.scene_row),
+                                }
+                            }
+                        }
+                    });
+                },
+            );
         });
-    });
+    }
+    master(ui, master_rect, app, mixer, [master_l, master_r], f64::from(master_peak), phase_corr);
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -974,7 +591,21 @@ mod tests {
         use egui_kittest::kittest::Queryable;
         let mut harness = egui_kittest::Harness::builder().with_size(egui::vec2(120.0, 200.0)).with_step_dt(1.0 / 60.0).allow_missing_glyphs().build_ui(|ui| {
             crate::theme::apply(ui.ctx());
-            strip(ui, "lane", 166.0, "Kick", None, ("", ""), StripIcon::Hitsounds, None, (false, false, false, false), 1.0, (0.0, 2.0), 0.0, Some(0));
+            strip(
+                ui,
+                "lane",
+                egui::vec2(84., 166.),
+                "Kick",
+                None,
+                ("", ""),
+                StripIcon::Hitsounds,
+                None,
+                (false, false, false, false, false),
+                1.0,
+                (0.0, 2.0),
+                0.0,
+                Some(0),
+            );
         });
         harness.run();
         for label in ["Mute Kick", "Solo Kick", "FX inserts for Kick"] {

@@ -12,6 +12,7 @@ pub struct FollowState {
     pub centre: bool,
     last_seek_revision: u64,
     pending_centre_snap: bool,
+    last_live_sync_center_bits: Option<u64>,
 }
 
 impl FollowState {
@@ -23,12 +24,43 @@ impl FollowState {
     pub fn reset_for_map(&mut self, seek_revision: u64) {
         self.last_seek_revision = seek_revision;
         self.pending_centre_snap = false;
+        self.last_live_sync_center_bits = None;
+    }
+
+    /// Centers the timeline on `playhead_ms` while Live Sync actively locks transport with
+    /// `osu!stable`, without touching saved `mode`/`centre` preferences or fighting ruler/cycle drags.
+    pub fn sync_center_for_live_sync(
+        &mut self,
+        active: bool,
+        interacting: bool,
+        seek_revision: u64,
+        playhead_ms: f64,
+        width_ms: f64,
+        zoomed: bool,
+    ) -> Option<f64> {
+        if !active {
+            self.last_live_sync_center_bits = None;
+            return None;
+        }
+        // Keep seek revision current so turning Live Sync off never triggers a stale explicit jump.
+        self.last_seek_revision = seek_revision;
+        if interacting || width_ms <= 0.0 || !playhead_ms.is_finite() {
+            return None;
+        }
+        let prev = self.last_live_sync_center_bits.map(f64::from_bits);
+        let moved = prev.is_none_or(|p| (playhead_ms - p).abs() > 1e-4);
+        if moved || zoomed {
+            self.last_live_sync_center_bits = Some(playhead_ms.to_bits());
+            return Some(playhead_ms - width_ms * 0.5);
+        }
+        None
     }
 
     /// Reconciles `FollowMode` with preferences & playback state, then returns any new
     /// `scroll_ms` (`view.start_ms`). `FollowMode::Off` never writes `scroll_ms` during playback;
     /// deliberate out-of-view navigation commands (`Go to Start`, bookmarks, `Go to Time`)
     /// reveal their target only when `seek_revision` advances.
+    #[expect(clippy::too_many_arguments, reason = "pure state-machine reconciliation over live timeline viewport")]
     pub fn sync_and_scroll(
         &mut self,
         follow_pref: bool,
@@ -37,6 +69,7 @@ impl FollowState {
         current_scroll_ms: f64,
         width_ms: f64,
         playhead_ms: f64,
+        keep_centered_on_seek: bool,
     ) -> Option<f64> {
         let style = self.style();
         self.mode = self.mode.sync(follow_pref, style).on_playback_state(playing, style);
@@ -51,11 +84,16 @@ impl FollowState {
             return Some(scroll);
         }
 
-        if explicit_jump && width_ms > 0.0 && (playhead_ms < current_scroll_ms || playhead_ms > current_scroll_ms + width_ms) {
-            return Some(match self.mode {
-                FollowMode::Active(FollowStyle::StationaryCursor) => playhead_ms - width_ms * 0.5,
-                _ => playhead_ms - width_ms * 0.1,
-            });
+        if explicit_jump && width_ms > 0.0 {
+            if keep_centered_on_seek && self.mode == FollowMode::Active(FollowStyle::StationaryCursor) {
+                return Some(playhead_ms - width_ms * 0.5);
+            }
+            if playhead_ms < current_scroll_ms || playhead_ms > current_scroll_ms + width_ms {
+                return Some(match self.mode {
+                    FollowMode::Active(FollowStyle::StationaryCursor) => playhead_ms - width_ms * 0.5,
+                    _ => playhead_ms - width_ms * 0.1,
+                });
+            }
         }
         None
     }
@@ -220,5 +258,16 @@ pub fn detect_timeline_canvas_press(ui: &egui::Ui, hovered: bool, timeline_rect:
         && pointer_on_background(ui.ctx(), p)
     {
         actions.push(Action::TimelineInteract);
+    }
+}
+
+/// Applies a horizontal timeline zoom, anchoring on the centered playhead whenever Follow + Center
+/// (`view.center_on_playhead`) is active so zooming never shifts the playhead off-center.
+pub fn zoom_timeline(view: &mut View, anchor_x: f32, width: f32, playhead_ms: f64, factor: f64, zoom_cap: f64) {
+    if view.center_on_playhead {
+        view.zoom_at(width * 0.5, factor, zoom_cap);
+        view.start_ms = playhead_ms - f64::from(width) * view.ms_per_px * 0.5;
+    } else {
+        view.zoom_at(anchor_x, factor, zoom_cap);
     }
 }

@@ -1,6 +1,6 @@
 //! Decluttered Selection Inspector split into 2 Cubase collapsible sub-sections (Wave 2, `W2-Q3`):
 //! 1. **`Selection · N hits`** (`id: "selection-core"`, open by default) — core hit metadata,
-//!    Start + Move, Volume + inline Audition + `−5`/`+5` + osu! gradient slider, Soft/Normal/Drum
+//!    Start + Move, Volume + inline Audition + `−5`/`+5` + osu! volume slider, Soft/Normal/Drum
 //!    and W/F/C pills, action row (`Quantize… | Repeat… | Dup | Delete`), and conditional Slider
 //!    body sounds editor (`"Apply body"`).
 //! 2. **`Batch Volume & Scale`** (`id: "selection-batch-volume"`, collapsed by default) — shown
@@ -10,13 +10,13 @@
 
 use crate::dock::{Dock, Section};
 use crate::inspector::{button, field_row, osu_volume_to_midi_velocity, sample_set_pills, summary, velocity_tier, volume_slider_value};
-use crate::inspector_chrome::{SectionHeaderSpec, cubase_section, volume_gradient_slider};
+use crate::inspector_chrome::{SectionHeaderSpec, cubase_section, hit_volume_slider};
 use crate::theme;
 use crate::timeline::Lanes;
 use crate::transport::clock;
 use dawsu_application::{Application, SelectionVolumeScope, TimelineEdit, view::SceneSnapshot};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
-use eframe::egui::{self, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, vec2};
+use eframe::egui::{self, CornerRadius, RichText, Sense, Stroke, vec2};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
@@ -137,6 +137,7 @@ pub struct SelectionState {
     pub(crate) vol_key: Option<SliderKey>,
     pub(crate) change_volume: ChangeVolumeState,
     pub(crate) slider_body_vol_draft: Option<(usize, i32)>,
+    pub(crate) slider_multi_vol_draft: Option<i32>,
 }
 
 /// Tauri `parseClock`: reads an osu! editor timestamp (`01:45.263` or `01:45:263`) or plain milliseconds.
@@ -307,6 +308,7 @@ pub fn show(
     scene: &SceneSnapshot,
     lanes: &Lanes,
     state: &mut SelectionState,
+    selected_slider_bodies: &[usize],
     drums: bool,
     path: &Option<PathBuf>,
     mut dock: Option<&mut Dock>,
@@ -316,20 +318,23 @@ pub fn show(
     let selection = scene.selection.as_ref().filter(|s| s.count > 0);
     let scope_mode = VolumeScopeMode::from_backend(app.selection_volume_scope_str());
 
-    let core_title = match selection {
-        Some(sel) if sel.count == 1 => "Selection · 1 hit".to_string(),
-        Some(sel) => format!("Selection · {} hits", sel.count),
-        None => "Selection".to_string(),
+    let core_title = match (selection, selected_slider_bodies.len()) {
+        (Some(sel), _) if sel.count == 1 => "Selection · 1 hit".to_string(),
+        (Some(sel), _) => format!("Selection · {} hits", sel.count),
+        (None, 0) => "Selection".to_string(),
+        (None, 1) => "Selection · 1 slider".to_string(),
+        (None, n) => format!("Selection · {n} sliders"),
     };
 
+    let count_title = selection.map(|s| if s.count == 1 { "1 hit selected".to_owned() } else { format!("{} hits selected", s.count) });
     // 1. Core Selection section (open by default, dockable as Section::Selection).
     cubase_section(
         ui,
         SectionHeaderSpec {
             id: "selection-core",
-            title: &core_title,
-            a11y_label: None,
-            icon: Some("Sliders"),
+            title: count_title.as_deref().unwrap_or(&core_title),
+            a11y_label: selection.map(|_| core_title.as_str()),
+            icon: None,
             default_open: true,
             dock: dock.is_some().then_some(Section::Selection),
         },
@@ -340,18 +345,35 @@ pub fn show(
                 state.start_key = None;
                 state.slider_draft = None;
                 state.slider_key = None;
-                state.slider_body_vol_draft = None;
-                ui.label(RichText::new("Nothing selected").size(12.0).color(p.secondary));
+                if selected_slider_bodies.is_empty() {
+                    state.slider_body_vol_draft = None;
+                    state.slider_multi_vol_draft = None;
+                    ui.label(RichText::new("Nothing selected").size(12.0).color(p.secondary));
+                } else {
+                    show_slider_body_section(ui, app, None, selected_slider_bodies, state, busy);
+                }
                 return;
             };
 
+            // On short windows leave room for both action rows above the first fold.
+            let short = ui.ctx().content_rect().height() < 740.;
+            // The dock and narrow overlay both use the compact controls, even when a scrollbar appears.
+            let slim = !short
+                && (ui.available_width() < 180. || (ui.ctx().content_rect().width() < crate::panel_sizes::MIN_DOCK_WIDTH && ui.available_width() < 216.));
+            let spacious = crate::inspector_chrome::roomy(ui);
+            if short {
+                ui.spacing_mut().item_spacing.y = 1.;
+            } else if spacious {
+                ui.spacing_mut().item_spacing.y = 9.;
+            }
             let sounds = selected_sounds(lanes);
             let meta = if sounds.is_empty() { format!("On object: {}", selection.object) } else { format!("{sounds} · {}", selection.object) };
-            ui.add(egui::Label::new(RichText::new(&meta).size(11.5).color(p.secondary)).truncate()).on_hover_text(meta);
-            if let Some(playback) = selection.playback_summary.as_ref() {
-                crate::inspector_playback_summary::show_playback_summary(ui, playback);
-            }
+            let title = if sounds.is_empty() { &meta } else { sounds.strip_suffix(" (Normal)").unwrap_or(&sounds) };
+            ui.add(egui::Label::new(RichText::new(title).font(theme::semibold(16.)).color(p.text)).truncate()).on_hover_text(meta);
 
+            if !short {
+                ui.add_space(if spacious { 17. } else { 12. });
+            }
             // Start timestamp + Move.
             let start_key = (path.clone(), selection.start.to_bits());
             if state.start_key.as_ref() != Some(&start_key) {
@@ -362,13 +384,14 @@ pub fn show(
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let start_lbl = ui.label(RichText::new("Start").size(12.0).color(p.secondary));
                 let text = state.start.get_or_insert_with(|| clock(selection.start));
+                let field_width = (ui.available_width() - if slim { 10. } else { 64. }).clamp(88., 156.);
                 let edit = ui
-                    .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(88.0).font(egui::TextStyle::Monospace).hint_text("00:00.000"))
+                    .add_enabled(!busy, egui::TextEdit::singleline(text).desired_width(field_width).font(egui::TextStyle::Monospace).hint_text("00:00.000"))
                     .labelled_by(start_lbl.id)
                     .on_hover_text("Start, as 01:45.263 or in milliseconds.\nEnter: shift all · Ctrl+Enter: set all");
                 let enter = !busy && edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                 let escape = edit.lost_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-                let move_clicked = button(ui, !busy, "Move").clicked();
+                let move_clicked = !slim && button(ui, !busy, "Move").clicked();
                 // A single-line field ends only on plain Enter, so Ctrl/Cmd+Enter is read here (P2-04).
                 if !busy && edit.has_focus() && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter)) {
                     edit.surrender_focus();
@@ -390,8 +413,35 @@ pub fn show(
                 }
             });
 
-            // Volume row: readout (+ MIDI velocity in Drums), inline Audition, −5 / +5, and gradient slider.
-            if let Some((lo, hi)) = selected_volume_range(lanes) {
+            let volume_controls = |ui: &mut egui::Ui, app: &mut Application, state: &mut SelectionState, key: SliderKey, label: egui::Id| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    if state.slider_draft.is_some() {
+                        ui.monospace(format_volume_readout(key.range.0, key.range.1, state.slider_draft));
+                    } else {
+                        ui.monospace("%");
+                        volume_entry(ui, app, lanes, scope_mode, state, key, busy, label);
+                    }
+                    if compact_text_btn(ui, !busy, "+5", "Increase volume by 5%").clicked() {
+                        if scope_mode == VolumeScopeMode::SelectedLanes {
+                            apply_volume_scope(app, lanes, scope_mode);
+                        }
+                        app.selection_volume(5, true);
+                    }
+                    if compact_text_btn(ui, !busy, "−5", "Decrease volume by 5%").clicked() {
+                        if scope_mode == VolumeScopeMode::SelectedLanes {
+                            apply_volume_scope(app, lanes, scope_mode);
+                        }
+                        app.selection_volume(-5, true);
+                    }
+                    if compact_icon_btn(ui, !busy, "Play", "Audition selected hits").clicked() {
+                        app.audition_selection();
+                    }
+                });
+            };
+            // Volume row: readout (+ MIDI velocity in Drums), inline Audition, −5 / +5, and volume slider.
+            let volume_range = selected_volume_range(lanes);
+            if let Some((lo, hi)) = volume_range {
                 let key = SliderKey { count: selection.count, start_bits: selection.start.to_bits(), range: (lo, hi) };
                 if state.slider_key != Some(key) {
                     state.slider_key = Some(key);
@@ -399,36 +449,33 @@ pub fn show(
                 }
                 let slider_val = state.slider_draft.unwrap_or_else(|| volume_slider_value(lo, hi));
                 let shown = format_volume_readout(lo, hi, state.slider_draft);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 4.0;
-                    let vol_lbl = ui.label(RichText::new("Vol").size(12.0).color(p.secondary));
-                    volume_entry(ui, app, lanes, scope_mode, state, key, busy, vol_lbl.id);
-                    if drums {
-                        let velocity = osu_volume_to_midi_velocity(slider_val);
-                        ui.monospace(format!("{shown} · V{velocity}")).on_hover_text(format!("MIDI velocity {velocity} ({})", velocity_tier(velocity)));
-                    } else {
-                        ui.monospace(&shown);
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 3.0;
-                        if compact_text_btn(ui, !busy, "+5", "Increase volume by 5%").clicked() {
-                            if scope_mode == VolumeScopeMode::SelectedLanes {
-                                apply_volume_scope(app, lanes, scope_mode);
-                            }
-                            app.selection_volume(5, true);
+                let inline = spacious && !slim && !drums && ui.available_width() >= 208.;
+                let label = ui
+                    .horizontal(|ui| {
+                        let title = RichText::new("Hit volume").size(12.0).color(p.secondary);
+                        let label = if inline { ui.add_sized(vec2(60., 24.), egui::Label::new(title).halign(egui::Align::Min)) } else { ui.label(title) };
+                        if inline {
+                            volume_controls(ui, app, state, key, label.id);
+                        } else {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if drums {
+                                    let velocity = osu_volume_to_midi_velocity(slider_val);
+                                    ui.monospace(format!("{shown} · V{velocity}"))
+                                        .on_hover_text(format!("MIDI velocity {velocity} ({})", velocity_tier(velocity)));
+                                } else {
+                                    ui.label(RichText::new(&shown).font(egui::FontId::monospace(12.)).color(p.text));
+                                }
+                            });
                         }
-                        if compact_text_btn(ui, !busy, "−5", "Decrease volume by 5%").clicked() {
-                            if scope_mode == VolumeScopeMode::SelectedLanes {
-                                apply_volume_scope(app, lanes, scope_mode);
-                            }
-                            app.selection_volume(-5, true);
-                        }
-                        if compact_icon_btn(ui, !busy, "Play", "Audition selected hits").clicked() {
-                            app.audition_selection();
-                        }
-                    });
-                });
-                let ev = volume_gradient_slider(ui, "sel-vol-gradient", !busy, slider_val, "Selection volume");
+                        label.id
+                    })
+                    .inner;
+                if inline && lo != hi {
+                    ui.monospace(shown);
+                } else if !inline && !slim {
+                    ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
+                }
+                let ev = hit_volume_slider(ui, "sel-vol-gradient", !busy, slider_val, "Selection volume");
                 if ev.dragging {
                     state.slider_draft = Some(ev.value);
                 }
@@ -438,66 +485,89 @@ pub fn show(
                 }
             }
 
-            // Sample set pills (Soft / Normal / Drum) + Additions (W / F / C), wrapped safely inside 264 px.
-            ui.horizontal_wrapped(|ui| {
+            // Separate, aligned rows for the sample set and the three additions.
+            let slot = vec2((ui.available_width() - 6.) / 3., if short { 20. } else { 30. });
+            ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = vec2(3.0, 3.0);
                 for (pill, set) in
                     sample_set_pills(selection.sample_set, selection.has_custom_file).into_iter().zip([SampleSet::Soft, SampleSet::Normal, SampleSet::Drum])
                 {
                     let text = if pill.mixed { format!("{}*", pill.label) } else { pill.label.to_string() };
                     let btn = ui
-                        .add_enabled(!busy && !pill.disabled, egui::Button::selectable(pill.active, RichText::new(text).size(11.5)))
+                        .add_enabled(
+                            !busy && !pill.disabled,
+                            egui::Button::selectable(pill.active, RichText::new(text).size(11.5))
+                                .fill(if pill.active { p.selected } else { p.control })
+                                .min_size(slot),
+                        )
                         .on_hover_text(&pill.title)
                         .on_disabled_hover_text(&pill.title);
                     if btn.clicked() {
                         app.set_selection_sample_set(set);
                     }
                 }
-                if let Some(additions) = &selection.additions {
+            });
+            if let Some(additions) = &selection.additions {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.;
                     for (label, title, state_str, sound) in [
                         ("W", "Whistle", additions.whistle, Hitsound::Whistle),
                         ("F", "Finish", additions.finish, Hitsound::Finish),
                         ("C", "Clap", additions.clap, Hitsound::Clap),
                     ] {
                         let text = if state_str == "mixed" { format!("{label}*") } else { label.to_string() };
-                        if ui.add_enabled(!busy, egui::Button::selectable(state_str == "on", RichText::new(text).size(11.5))).on_hover_text(title).clicked() {
+                        let ink = if state_str == "on" { p.hit_selection_text(p.selected) } else { p.secondary };
+                        if ui
+                            .add_enabled(
+                                !busy,
+                                egui::Button::selectable(state_str == "on", RichText::new(text).size(11.5).color(ink))
+                                    .fill(if state_str == "on" { p.control.lerp_to_gamma(ink, 0.12) } else { p.control })
+                                    .min_size(slot),
+                            )
+                            .on_hover_text(title)
+                            .clicked()
+                        {
                             app.toggle_selection_addition(sound);
                         }
                     }
-                }
-            });
+                });
+            }
+
+            if let Some(playback) = selection.playback_summary.as_ref() {
+                crate::inspector_playback_summary::show_playback_summary(ui, playback);
+            }
 
             // Subtle divider + core selection actions: Quantize… | Repeat… | Dup | Delete.
             let (sep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
             ui.painter().rect_filled(sep, CornerRadius::ZERO, p.border);
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
+                ui.spacing_mut().item_spacing = if short { vec2(3., 2.) } else { vec2(4., 4.) };
                 if button(ui, !busy, "Quantize…").clicked() {
                     app.command("quantizeDialog");
                 }
                 if button(ui, !busy, "Repeat…").clicked() {
                     app.command("repeat");
                 }
-                let dup_btn = button(ui, !busy, "Dup");
-                dup_btn.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, "Duplicate"));
-                if dup_btn.on_hover_text("Duplicate selected hits (Ctrl+D)").clicked() {
-                    app.command("duplicate");
-                }
-                if compact_icon_btn(ui, !busy, "Trash2", "Delete").clicked() {
-                    app.command("delete");
+                if slim {
+                    let more = button(ui, !busy, "…");
+                    more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, !busy, "More selection actions"));
+                    egui::Popup::menu(&more.on_hover_text("Volume, audition, duplicate or delete"))
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.set_width(178.);
+                            if let Some(key) = state.slider_key.filter(|_| volume_range.is_some()) {
+                                let label = ui.label("Hit volume").id;
+                                ui.horizontal(|ui| volume_controls(ui, app, state, key, label));
+                            }
+                            ui.horizontal(|ui| selection_commands(ui, app, busy));
+                        });
+                } else {
+                    selection_commands(ui, app, busy);
                 }
             });
 
-            // Conditional Slider body sounds editor (shared instant controls with Song-bar popover).
-            if let Some(body) = selection.slider_body.as_ref()
-                && let Some(info) = app.slider_body_info(body.index)
-            {
-                ui.add_space(2.0);
-                summary(ui, RichText::new("Slider body sounds").size(12.0).family(theme::semi_family()).color(p.secondary));
-                crate::slider_popover::show_controls(ui, app, &info, &mut state.slider_body_vol_draft, busy);
-            } else {
-                state.slider_body_vol_draft = None;
-            }
+            // Conditional Slider body sounds editor (single or multi-slider group controls).
+            show_slider_body_section(ui, app, selection.slider_body.as_ref().map(|b| b.index), selected_slider_bodies, state, busy);
         },
     );
 
@@ -585,6 +655,37 @@ pub fn show(
     }
 }
 
+/// Renders single- or multi-slider body sound controls inside the Selection section.
+fn show_slider_body_section(
+    ui: &mut egui::Ui,
+    app: &mut Application,
+    selection_body: Option<usize>,
+    selected_slider_bodies: &[usize],
+    state: &mut SelectionState,
+    busy: bool,
+) {
+    let p = theme::palette();
+    if selected_slider_bodies.len() > 1 {
+        state.slider_body_vol_draft = None;
+        ui.add_space(2.0);
+        summary(
+            ui,
+            RichText::new(format!("Slider body sounds ({} sliders)", selected_slider_bodies.len())).size(12.0).family(theme::semi_family()).color(p.secondary),
+        );
+        crate::slider_popover::show_multi_controls(ui, app, selected_slider_bodies, &mut state.slider_multi_vol_draft, busy);
+    } else if let Some(idx) = selected_slider_bodies.first().copied().or(selection_body)
+        && let Some(info) = app.slider_body_info(idx)
+    {
+        state.slider_multi_vol_draft = None;
+        ui.add_space(2.0);
+        summary(ui, RichText::new("Slider body sounds").size(12.0).family(theme::semi_family()).color(p.secondary));
+        crate::slider_popover::show_controls(ui, app, &info, &mut state.slider_body_vol_draft, busy);
+    } else {
+        state.slider_body_vol_draft = None;
+        state.slider_multi_vol_draft = None;
+    }
+}
+
 /// Formats the Selection `Vol` readout, reflecting live slider draft values while dragging.
 fn format_volume_readout(lo: i32, hi: i32, draft: Option<i32>) -> String {
     match draft {
@@ -609,6 +710,16 @@ fn compact_text_btn(ui: &mut egui::Ui, enabled: bool, text: &str, tip: &str) -> 
     .on_hover_text(tip)
 }
 
+fn selection_commands(ui: &mut egui::Ui, app: &mut Application, busy: bool) {
+    let dup_btn = if egui::containers::menu::is_in_menu(ui) { button(ui, !busy, "Duplicate") } else { compact_icon_btn(ui, !busy, "Duplicate", "Duplicate") };
+    if dup_btn.on_hover_text("Duplicate selected hits (Ctrl+D)").clicked() {
+        app.command("duplicate");
+    }
+    if compact_icon_btn(ui, !busy, "Trash2", "Delete").clicked() {
+        app.command("delete");
+    }
+}
+
 fn compact_icon_btn(ui: &mut egui::Ui, enabled: bool, icon_name: &str, label: &str) -> egui::Response {
     let p = theme::palette();
     let sense = if enabled { Sense::click() } else { Sense::hover() };
@@ -621,17 +732,14 @@ fn compact_icon_btn(ui: &mut egui::Ui, enabled: bool, icon_name: &str, label: &s
         p.control
     };
     ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    if let Some(tex) = crate::chrome::icon(ui.ctx(), icon_name) {
-        let icon_r = Rect::from_center_size(rect.center(), vec2(12.0, 12.0));
-        let tint = if !enabled {
-            p.disabled
-        } else if resp.hovered() {
-            p.text
-        } else {
-            p.secondary
-        };
-        ui.painter().image(tex.id(), icon_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), tint);
-    }
+    let tint = if !enabled {
+        p.disabled
+    } else if resp.hovered() {
+        p.text
+    } else {
+        p.secondary
+    };
+    crate::chrome::draw(ui, icon_name, rect.center(), 14., tint);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp.on_hover_text(label)
 }

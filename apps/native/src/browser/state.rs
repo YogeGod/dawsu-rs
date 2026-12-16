@@ -315,6 +315,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
         // The rows for the new entries land with them; a query still running on the old ones is dropped.
         state.query_cache = Some(QueryCache { key: QueryKey { source_gen: state.source_gen, ..job.query_key }, _fp_hold: job.fp, result, tags: job.tags });
         state.jobs.query = None;
+        super::actions::sync_primary(app, state, place.root.as_deref());
         #[cfg(test)]
         {
             state.cache_rebuilds = state.cache_rebuilds.saturating_add(1);
@@ -343,6 +344,7 @@ pub(crate) fn refresh(ctx: &eframe::egui::Context, app: &mut Application, scene:
                 query_browser(source.entries.as_slice(), &source.facets, &state.query, &state.filters, &job.tags, job.fp.as_deref(), now_ms)
             });
             state.query_cache = Some(QueryCache { key: job.key, _fp_hold: job.fp, result, tags: job.tags });
+            super::actions::sync_primary(app, state, place.root.as_deref());
             #[cfg(test)]
             {
                 state.cache_rebuilds = state.cache_rebuilds.saturating_add(1);
@@ -374,12 +376,14 @@ fn build_location_entries(
         for (sample, row) in super::mapset_samples(scene) {
             lane_rows.insert(sample.clone(), row);
             if !entries.iter().any(|e| e.rel_path == sample) {
-                // Merge unsaved `document.pending` samples staged in RAM before Save.
-                let clip = app.document().and_then(|d| d.composer.lanes.get(row)).and_then(|id| app.lane_clip(id));
+                // Merge unsaved `document.pending` samples staged in RAM before Save, never
+                // resurrecting files already deleted from disk and removed from loaded samples.
+                let Some(clip) = app.document().and_then(|d| d.composer.lanes.get(row)).and_then(|id| app.lane_clip(id)) else {
+                    continue;
+                };
                 let file_name = sample.rsplit('/').next().unwrap_or(&sample).to_string();
                 let codec = AudioCodec::from_path(Path::new(&sample)).unwrap_or(AudioCodec::Wav);
-                let (duration_ms, sample_rate, channels) =
-                    clip.map_or((0.0, 0, 0), |c| (c.duration_ms(), c.sample_rate, u16::try_from(c.channels).unwrap_or(u16::MAX)));
+                let (duration_ms, sample_rate, channels) = (clip.duration_ms(), clip.sample_rate, u16::try_from(clip.channels).unwrap_or(u16::MAX));
                 entries.push(MediaSampleEntry {
                     rel_path: sample,
                     file_name,

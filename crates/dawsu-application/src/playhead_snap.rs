@@ -73,8 +73,8 @@ impl Application {
     }
 
     pub(crate) fn grid_seek_steps(&mut self, direction: i32, count: u8) {
-        let time = SongTime::from_ms(self.position_ms());
-        let playing = self.is_playing();
+        let time = SongTime::from_ms(self.sync_preview_ms().unwrap_or_else(|| self.position_ms()));
+        let playing = self.is_playing() || self.live_sync_is_playing() || self.playing_seek();
         if let Some(d) = self.document.as_ref() {
             let composer = &d.composer;
             let target_ms = if playing {
@@ -86,10 +86,13 @@ impl Application {
                 let running_mult = 1.0 + (250.0 / beat_len).floor();
                 let delta = beat_len * f64::from(count) * (bpm / 120.0) * running_mult;
                 time.ms() + delta * f64::from(direction.signum())
+            } else if composer.snap_mode == SnapMode::Objects {
+                step_object_times(composer.object_times(), time.ms(), direction, count)
+                    .unwrap_or_else(|| (0..count).fold(time, |at, _| composer.tempo.grid_step(at, direction, composer.spacing)).ms())
             } else {
                 (0..count).fold(time, |at, _| composer.tempo.grid_step(at, direction, composer.spacing)).ms()
             };
-            self.seek(target_ms);
+            self.seek_from_grid(target_ms);
         }
     }
 
@@ -119,6 +122,14 @@ impl Application {
     /// publishing an out-of-view jump event (preventing viewport yanks near the 90–100% edge).
     pub fn seek_timeline(&mut self, ms: f64) {
         self.set_playback_position(ms);
+        // The native ruler commits only on release. During a drag, stale leader ticks
+        // and any queued wheel jump must not pull the pointer back to the old time.
+        if self.live_sync.is_transport_synced(&self.preferences) && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional {
+            self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
+            self.live_sync.pending_outbound_uri = None;
+            self.cancel_seek_resume(dawsu_audio::monotonic_now_ns());
+            self.live_sync.clock_lock.suppress_inbound(dawsu_audio::monotonic_now_ns(), dawsu_live_sync::OUTBOUND_ECHO_SUPPRESS_NS);
+        }
     }
 
     /// Internal cursor positioning shared by audio-device switches, song-decode completion,
@@ -145,6 +156,40 @@ impl Application {
             self.playback_start = (self.playback_start + delta_ms).clamp(0.0, self.duration_ms());
         }
     }
+}
+
+/// Steps `count` distinct beatmap object timestamps forward (`direction > 0`) or backward
+/// (`direction < 0`) from `current_ms` using sorted `Composer::object_times()`.
+///
+/// Uses a `0.05 ms` tolerance so sample-quantized audio positions near an object timestamp advance
+/// cleanly to the next/previous object rather than stalling on the same object, while keeping
+/// objects separated by 1 ms distinct. Never moves opposite to `direction` at the endpoints.
+fn step_object_times(objects: &[SongTime], current_ms: f64, direction: i32, count: u8) -> Option<f64> {
+    const OBJECT_STEP_EPS_MS: f64 = 0.05;
+    if objects.is_empty() || direction == 0 || count == 0 || !current_ms.is_finite() {
+        return None;
+    }
+    let mut at = current_ms;
+    if direction > 0 {
+        for _ in 0..count {
+            let idx = objects.partition_point(|t| t.ms() <= at + OBJECT_STEP_EPS_MS);
+            if let Some(next) = objects.get(idx) {
+                at = next.ms();
+            } else {
+                break;
+            }
+        }
+    } else {
+        for _ in 0..count {
+            let idx = objects.partition_point(|t| t.ms() < at - OBJECT_STEP_EPS_MS);
+            if idx > 0 {
+                at = objects[idx - 1].ms();
+            } else {
+                break;
+            }
+        }
+    }
+    Some(at)
 }
 
 #[cfg(test)]
@@ -266,5 +311,50 @@ ApproachRate:9
         app.command("start");
         assert_eq!(app.position_ms(), 0.0);
         assert_eq!(app.playhead_seek_revision(), rev_after_bookmark + 1);
+    }
+
+    #[test]
+    fn grid_seek_steps_snaps_to_objects_when_objects_mode_selected() {
+        let scratch = Scratch::new("fix04-objects-scroll-snap");
+        let (mut app, _) = open_tempo_change_map(&scratch);
+        // Objects in open_tempo_change_map are at 1000, 1500, 2600, 4400 ms.
+        app.set_snap_options(true, 1, 4, SnapMode::Objects);
+        app.seek(0.0);
+
+        // Single-step forward walks strictly from object to object.
+        app.command("seekForward");
+        assert_eq!(app.position_ms(), 1000.0);
+        app.command("seekForward");
+        assert_eq!(app.position_ms(), 1500.0);
+        app.command("seekForward");
+        assert_eq!(app.position_ms(), 2600.0);
+        app.command("seekForward");
+        assert_eq!(app.position_ms(), 4400.0);
+        // Past the last object: stays at the last object rather than jumping backward or off-object.
+        app.command("seekForward");
+        assert_eq!(app.position_ms(), 4400.0);
+
+        // Single-step backward walks strictly backward through objects, including from sub-sample drift.
+        app.seek(2600.02);
+        app.command("seekBack");
+        assert_eq!(app.position_ms(), 1500.0);
+        app.command("seekBack");
+        assert_eq!(app.position_ms(), 1000.0);
+        // At first object: stays on first object rather than moving forward.
+        app.command("seekBack");
+        assert_eq!(app.position_ms(), 1000.0);
+
+        // Far seek (Shift+Wheel / Shift+Arrow) jumps up to 4 objects and clamps at ends.
+        app.seek(0.0);
+        app.command("seekForwardFar");
+        assert_eq!(app.position_ms(), 4400.0);
+        app.command("seekBackFar");
+        assert_eq!(app.position_ms(), 1000.0);
+
+        // Switching back to Grid mode restores beat-grid stepping (125 ms at 120 BPM, 1/4 snap).
+        app.set_snap_options(true, 1, 4, SnapMode::Grid);
+        app.seek(1000.0);
+        app.command("seekForward");
+        assert_eq!(app.position_ms(), 1125.0);
     }
 }

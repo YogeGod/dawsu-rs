@@ -128,6 +128,11 @@ fn tint(colour: Color32, alpha: f32) -> Color32 {
 }
 
 impl Skin {
+    #[cfg(test)]
+    pub(crate) fn argon_for_tests() -> Self {
+        Self { id: Some("argon".into()), ..Self::default() }
+    }
+
     /// The Skin picker: the built-in skins and the osu! skin folders found, or one browsed for.
     /// Returns the newly selected skin ID when the user changes it.
     pub fn picker(&mut self, ui: &mut egui::Ui, app: &dawsu_application::Application) -> Option<String> {

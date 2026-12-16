@@ -136,7 +136,7 @@ fn legend_bands_match_overview_colour() {
 }
 
 /// At every zoom each row is one mesh holding one mark per visible hit per lane row, the mark's
-/// left edge on the hit's time (snapped to the pixel).
+/// centre on the hit's time (snapped to the pixel).
 #[test]
 fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
     let scratch = Scratch::new("overview-zoom-quads");
@@ -161,10 +161,10 @@ fn zoom_draws_one_mesh_per_row_with_the_visible_hits() {
         assert_eq!(harness.state().overview.drawn_hits, expected);
         assert!(expected > 0, "the view at {zoom}x shows hits");
         let ppp = harness.ctx.pixels_per_point();
-        let lefts: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.left()).collect();
+        let centres: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.center().x).collect();
         for (ms, _) in hits_of(&harness, "Hard").into_iter().filter(|(ms, _)| start <= *ms && *ms <= end) {
             let x = (m.x_of(ms) * ppp).round() / ppp;
-            assert!(lefts.iter().any(|l| (l - x).abs() < 1e-3), "mark of {ms} ms starts at its time ({x}) at {zoom}x: {lefts:?}");
+            assert!(centres.iter().any(|l| (l - x).abs() < 1e-3), "diamond of {ms} ms is centred at its time ({x}) at {zoom}x: {centres:?}");
         }
     }
 }
@@ -183,7 +183,7 @@ fn zoom_8x_keeps_hits_within_2px_of_their_time() {
     set_view(&mut harness, 8.0, 950.0);
     let d = duration(&harness);
     let scroll = harness.state().overview.view.scroll;
-    let marks: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.left()).collect();
+    let marks: Vec<f32> = marks_in(&harness, row_rect(&harness, "Hard")).iter().map(|r| r.center().x).collect();
     let mut checked = 0;
     for (ms, _) in hits_of(&harness, "Hard") {
         let x = lane_rect.left() as f64 + (ms / d - scroll) * 8.0 * 1024.0;
@@ -192,7 +192,7 @@ fn zoom_8x_keeps_hits_within_2px_of_their_time() {
         }
         checked += 1;
         let nearest = marks.iter().map(|l| (f64::from(*l) - x).abs()).fold(f64::MAX, f64::min);
-        assert!(nearest <= 2.0, "mark of {ms} ms starts {nearest} px from its time");
+        assert!(nearest <= 2.0, "diamond of {ms} ms is centred {nearest} px from its time");
     }
     assert!(checked >= 2, "the 8x view shows at least two hits ({checked})");
 }
@@ -474,7 +474,11 @@ fn overview_header_has_the_editors_follow_toggle() {
     assert!(!shows(&harness, 4000.0), "held after the manual scroll");
     let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").rect();
     let warning = theme::palette().warning;
-    let amber = shapes(&harness).iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == warning && button.contains(r.rect.center())));
+    let amber = shapes(&harness).iter().any(|s| match s {
+        egui::Shape::Rect(r) => r.fill == warning && button.contains(r.rect.center()),
+        egui::Shape::Path(p) => p.fill == warning && button.contains(p.visual_bounding_rect().center()),
+        _ => false,
+    });
     assert!(amber, "the suspended Follow button is amber");
     assert!(follow_pref(&harness), "suspending keeps the preference");
     // A click resumes following and the playhead comes back into view.

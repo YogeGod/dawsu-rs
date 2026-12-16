@@ -26,6 +26,7 @@ pub enum TrackHeaderAsk {
 struct ActiveLaneInfo {
     scene_row: usize,
     title: String,
+    set: String,
     colour: Option<String>,
     member_colour_keys: Vec<String>,
     muted: bool,
@@ -40,11 +41,11 @@ fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: 
     let scene_lane = scene.and_then(|s| s.lanes.get(active));
     if let Some(row) = lanes.rows.iter().find(|r| r.members.contains(&active)) {
         let set_short = row.set.split(" · ").next().unwrap_or(&row.set);
-        let title = if set_short.is_empty() { row.name.clone() } else { format!("{} ({set_short})", row.name) };
         let gain = scene.and_then(|s| s.lanes.get(row.scene_row)).or(scene_lane).map_or(1.0, |l| l.gain as f32);
         return Some(ActiveLaneInfo {
             scene_row: row.scene_row,
-            title,
+            title: row.name.clone(),
+            set: set_short.to_owned(),
             colour: row.colour.clone(),
             member_colour_keys: row.member_colour_keys.clone(),
             muted: row.muted,
@@ -59,6 +60,7 @@ fn resolve_active_lane(app: &Application, scene: Option<&SceneSnapshot>, lanes: 
     Some(ActiveLaneInfo {
         scene_row: active,
         title: lane.name.clone(),
+        set: String::new(),
         colour,
         member_colour_keys: vec![lane.colour_key.clone()],
         muted: lane.muted,
@@ -83,7 +85,13 @@ pub fn show(
 
     egui::Frame::new().fill(p.chrome).corner_radius(crate::theme::CONTROL).inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
         ui.set_width((ui.available_width()).max(120.0));
-        ui.spacing_mut().item_spacing.y = 5.0;
+        ui.spacing_mut().item_spacing.y = if ui.ctx().content_rect().height() < 740. {
+            2.
+        } else if mode == InspectorMode::Hitsounds && crate::inspector_chrome::roomy(ui) {
+            10.
+        } else {
+            5.
+        };
         match mode {
             InspectorMode::Keysounds => show_keysounds_header(ui, app, roll),
             InspectorMode::Hitsounds => {
@@ -94,7 +102,9 @@ pub fn show(
             }
         }
     });
-    ui.add_space(6.0);
+    if ui.ctx().content_rect().height() >= 740. {
+        ui.add_space(6.0);
+    }
     ask
 }
 
@@ -106,10 +116,25 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
     let selection_count = scene.and_then(|s| s.selection.as_ref()).map_or(0, |s| s.count);
     let mut ask = None;
 
-    // Row 1: colour dot + active lane name + Track presets menu button.
+    // The pinned lane is the assignment target, even when other lanes have selected hits.
+    ui.horizontal(|ui| {
+        let ink = p.accent_text_on(p.chrome);
+        let (r, _) = ui.allocate_exact_size(vec2(15., 15.), egui::Sense::hover());
+        if let Some(icon) = crate::chrome::icon(ui.ctx(), "Crosshair") {
+            ui.painter().image(icon.id(), r, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)), ink);
+        }
+        ui.label(RichText::new("Active lane").font(theme::semibold(12.5)).color(ink));
+        if let Some(i) = &info
+            && !i.set.is_empty()
+        {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(&i.set).size(11.).color(p.muted)).truncate());
+            });
+        }
+    });
     let dot_col = info.as_ref().and_then(|i| i.colour.as_deref()).map_or(p.accent, |hex| crate::colour::colour32(hex, 255));
     let title = info.as_ref().map_or("No active lane", |i| i.title.as_str());
-    let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
+    let presets_btn = header_title_row(ui, dot_col, title, "Track presets", 17.0);
     egui::Popup::menu(&presets_btn).show(|ui| {
         crate::theme::menu(ui);
         ui.set_min_width(188.0);
@@ -177,7 +202,9 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         {
             mix_track_keys(app, &i.keys, "solo");
         }
-        if compact_toggle_chip(ui, !busy && has_lane, false, p.accent, "Aud", vec2(28.0, 20.0), "Audition active lane", "Audition active lane sample").clicked()
+        if ui.available_width() >= 134.
+            && compact_toggle_chip(ui, !busy && has_lane, false, p.accent, "Aud", vec2(28.0, 20.0), "Audition active lane", "Audition active lane sample")
+                .clicked()
             && let Some(ref i) = info
             && let Some(lane) = app.document().and_then(|d| d.composer.lanes.get(i.scene_row).cloned())
         {
@@ -185,7 +212,7 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
         }
 
         let readout_w = 36.0;
-        let slider_w = (ui.available_width() - readout_w - 4.0).max(48.0);
+        let slider_w = (ui.available_width() - readout_w - 4.0).max(28.0);
         let ev = ui.allocate_ui(vec2(slider_w, 20.0), |ui| cyan_slider_f32(ui, "track-gain-slider", !busy && has_lane, gain, 0.0..=2.0, "Track gain")).inner;
         if let Some(ref i) = info
             && (ev.dragging || ev.committed)
@@ -214,7 +241,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
     let mut pick: KsPick = ui.ctx().data(|d| d.get_temp(pick_id)).unwrap_or_default();
     pick.poll(ui.ctx(), app, roll);
 
-    let presets_btn = header_title_row(ui, dot_col, title, "Track presets");
+    let presets_btn = header_title_row(ui, dot_col, title, "Track presets", 12.0);
     if let Some(status) = pick.status() {
         ui.label(RichText::new(status).size(11.0).color(p.secondary));
     }
@@ -388,7 +415,7 @@ impl KsPick {
     }
 }
 
-fn header_title_row(ui: &mut egui::Ui, dot_col: Color32, title: &str, presets_tip: &str) -> egui::Response {
+fn header_title_row(ui: &mut egui::Ui, dot_col: Color32, title: &str, presets_tip: &str, size: f32) -> egui::Response {
     let p = theme::palette();
     let avail = ui.available_width().max(100.0);
     let (row_rect, _) = ui.allocate_exact_size(vec2(avail, 22.0), Sense::hover());
@@ -401,15 +428,22 @@ fn header_title_row(ui: &mut egui::Ui, dot_col: Color32, title: &str, presets_ti
     if btn_resp.hovered() {
         ui.painter().rect_filled(btn_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), p.hover);
     }
-    if let Some(tex) = crate::chrome::icon(ui.ctx(), "Settings") {
-        let icon_r = Rect::from_center_size(btn_rect.center(), vec2(12.0, 12.0));
+    if let Some(tex) = crate::chrome::icon(ui.ctx(), "Sliders") {
+        let icon_r = Rect::from_center_size(btn_rect.center(), vec2(15.0, 15.0));
         ui.painter().image(tex.id(), icon_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), if btn_resp.hovered() { p.text } else { p.secondary });
     }
     btn_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, presets_tip));
 
     let text_left = row_rect.left() + 14.0;
     let text_budget = (btn_rect.left() - text_left - 4.0).max(24.0);
-    let mut job = egui::text::LayoutJob::simple_singleline(title.to_string(), theme::semibold(12.0), p.text);
+    let name = ui.interact(
+        Rect::from_min_size(Pos2::new(text_left, row_rect.top()), vec2(text_budget, row_rect.height())),
+        ui.scope_id().with("active-track-name"),
+        Sense::hover(),
+    );
+    name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, title));
+    name.on_hover_text(title);
+    let mut job = egui::text::LayoutJob::simple_singleline(title.to_string(), theme::semibold(size), p.text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_budget);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     ui.painter().galley(Pos2::new(text_left, row_rect.center().y - galley.size().y * 0.5), galley, p.text);

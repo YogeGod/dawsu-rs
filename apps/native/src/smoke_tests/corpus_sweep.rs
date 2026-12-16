@@ -207,10 +207,16 @@ fn corpus_sweep_ui_journeys_on_ranked_maps() {
         harness.run_steps(2);
         assert!(!harness.state().prefs.open, "[{hint}] Esc must close Preferences");
 
-        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+        harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Mixer").click();
         harness.run_steps(3);
         assert!(harness.state().mixer_rect.is_some(), "[{hint}] Mixer drawer must paint");
         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+        harness.run_steps(2);
+        assert!(!harness.state().app.preferences().show_controller && harness.state().mixer_rect.is_none(), "[{hint}] Volume and Mixer button hides drawer");
+        harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+        harness.run_steps(3);
+        assert!(harness.state().mixer_rect.is_some(), "[{hint}] Volume and Mixer button restores remembered Mixer tab");
+        harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Volume").click();
         harness.run_steps(2);
 
         harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();

@@ -421,8 +421,9 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     let first_header_top = harness.state().view.header_rects.iter().map(|(_, r)| r.top()).fold(f32::INFINITY, f32::min);
     let row_h = harness.state().app.row_height();
     let guide_h = crate::timeline_guide::height(&harness.state().app, false);
+    let slider_h = crate::slider_lanes::height(&harness.state().app, false);
     let lanes_top = harness.state().view.drop_geom.outer.top();
-    let splitter_y = lanes_top - guide_h;
+    let splitter_y = lanes_top - guide_h - slider_h;
     let splitter_x = harness.state().view.drop_geom.time_left + 120.0;
     assert!(splitter_y > 0.0 && first_header_top >= lanes_top - 1.0);
 
@@ -456,7 +457,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     );
 
     // Drag far up -> must clamp to 44 px minimum (40 px shorter than default 84 px).
-    let up_start = egui::pos2(splitter_x, after_grow - guide_h);
+    let up_start = egui::pos2(splitter_x, after_grow - guide_h - slider_h);
     let up_end = egui::pos2(splitter_x, splitter_y - 200.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(up_start));
     harness.step();
@@ -480,7 +481,7 @@ fn wave1_item4_song_bar_resizable_clamped_and_persisted() {
     assert!((after_min - (lanes_top - 40.0)).abs() <= 4.0, "Song bar must clamp to 44 px minimum (lanes top ~{}, got {after_min})", lanes_top - 40.0);
 
     // Drag far down -> must clamp to 220 px maximum (+136 px over default 84 px).
-    let dn_start = egui::pos2(splitter_x, after_min - guide_h);
+    let dn_start = egui::pos2(splitter_x, after_min - guide_h - slider_h);
     let dn_end = egui::pos2(splitter_x, splitter_y + 400.0);
     harness.input_mut().events.push(egui::Event::PointerMoved(dn_start));
     harness.input_mut().events.push(egui::Event::PointerButton {
@@ -546,12 +547,13 @@ fn wave1_item9_return_to_playback_blinking_anchor_playhead() {
     };
 
     let off = render_shapes(false, true, false, 0.05);
-    assert_eq!(off.len(), 1, "disabled Return-to-Playback renders only the moving playhead");
+    assert_eq!(off.len(), 2, "disabled Return-to-Playback renders the moving line and its triangle");
+    assert!(matches!(&off[1].shape,egui::Shape::Path(path) if path.points.len()==3));
 
     let on_bright = render_shapes(true, true, false, 0.05);
     let on_dim = render_shapes(true, true, false, 0.40);
     let on_reduced = render_shapes(true, true, true, 0.40);
-    assert_eq!(on_bright.len(), 3, "enabled Return-to-Playback renders anchor line, top diamond, and moving playhead");
+    assert_eq!(on_bright.len(), 4, "enabled Return-to-Playback adds an anchor line and a diamond to the moving playhead");
     assert_ne!(on_bright[0].shape, on_dim[0].shape, "playing anchor must blink at ~1.5 Hz between bright and dim phases");
     assert_eq!(on_bright[0].shape, on_reduced[0].shape, "reduced_motion must keep anchor steady at full brightness even in the dim phase");
 

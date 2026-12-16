@@ -9,6 +9,7 @@ use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke};
 
 pub(crate) mod corner;
 pub(crate) mod header_layout;
+mod song_row;
 #[cfg(test)]
 mod ux_smoke;
 mod velocity_hints;
@@ -30,6 +31,7 @@ pub struct View {
     pub last_row: Option<i32>,
     /// The Mixer tab is open in the bottom panel, in the volume (or velocity) lane's place.
     pub mixer: bool,
+    pub mixer_expanded: bool,
     /// Where the docked Mixer occupies the bottom split's canvas (above Overview), set by `show`.
     pub mixer_rect: Option<Rect>,
     /// The snap group the wheel steps through (Tauri keeps it beside the snap slider).
@@ -77,9 +79,14 @@ pub struct View {
     /// Latches after one retry repaint on a degenerate (`<= 1 px`) viewport rect to avoid a spin loop.
     pub(crate) zero_rect_retried: bool,
     /// Zoom in/out steps (G/H, View menu, palette) still to apply, like the corner − / + buttons.
+    /// Cached per-frame flag: true while Follow + Center (`StationaryCursor`) is active so zoom anchors on the centered playhead.
+    pub(crate) center_on_playhead: bool,
     pub(crate) zoom_steps: i32,
-    /// Per-window UI state for the collapsible `SliderSamples` drawer above `Song · objects`.
+    /// Per-window UI state for the collapsible `SliderSamples` drawer below `Song · objects`.
     pub(crate) slider_lanes: crate::slider_lanes::SliderLanesState,
+    /// Point-level song-object selection (`(object_index, time_ms.round() as i64)`) so clicking a
+    /// specific slider head/repeat/tail highlights only that circle in yellow.
+    pub selected_song_points: std::collections::BTreeSet<(usize, i64)>,
     /// Per-revision derived render caches (volume bars, overview bins/dots, object radii).
     pub(crate) cache: RenderCache,
     /// Placement pops and the drag follow of hit diamonds (`hit_motion`), and the resizable panel sizes.
@@ -111,6 +118,7 @@ impl Default for View {
             press_at: None,
             last_row: None,
             mixer: false,
+            mixer_expanded: false,
             mixer_rect: None,
             snap_group: None,
             row_scroll: 0.0,
@@ -134,8 +142,10 @@ impl Default for View {
             ruler_axis: Default::default(),
             cycle_drag: None,
             zero_rect_retried: false,
+            center_on_playhead: false,
             zoom_steps: 0,
             slider_lanes: Default::default(),
+            selected_song_points: Default::default(),
             cache: RenderCache::default(),
             motion: Default::default(),
             sizes: Default::default(),
@@ -398,8 +408,9 @@ pub fn drum_lanes_with(scene: &SceneSnapshot, drums: &[DrumRowSnapshot], options
             set: String::new(),
             member_colour_keys: members.iter().map(|&m| all[m].colour_key.clone()).collect(),
             // The drum row's own color, else its kind's standard color: the Drums view ignores the
-            // osu! lane color (owner decision R-DRUM-KIT-COLORS-r3).
-            colour: drum.color.clone().or_else(|| drum.standard_color.clone()),
+            // osu! lane color (owner decision R-DRUM-KIT-COLORS-r3). Non-drum "Other lanes" keep
+            // their own osu! lane color so Ctrl+Alt+wheel stays visible on them too.
+            colour: if drum.drum_row_index.is_some() { drum.color.clone().or_else(|| drum.standard_color.clone()) } else { lane.colour.clone() },
             muted: members.iter().all(|&m| all[m].muted),
             solo: members.iter().any(|&m| all[m].solo),
             keys: members.iter().map(|&m| all[m].key.clone()).collect(),
@@ -755,7 +766,7 @@ pub enum Action {
         object: usize,
         shift: bool,
     },
-    /// Expand or collapse the `SliderSamples` drawer above `Song · objects`.
+    /// Expand or collapse the `SliderSamples` drawer below `Song · objects`.
     ToggleSliderSamplesDrawer,
     /// Toggle/cycle a slider's `sliderslide` bar (`Alt+Click` Draw / `Double-click` Select).
     ToggleSliderSlideLane {
@@ -766,6 +777,15 @@ pub enum Action {
     ToggleSliderWhistleLane {
         body_index: usize,
         set: dawsu_foundation::SampleSet,
+    },
+    SetSliderSlideBatch {
+        bodies: Vec<usize>,
+        set: dawsu_foundation::SampleSet,
+    },
+    SetSliderWhistleBatch {
+        bodies: Vec<usize>,
+        whistle: bool,
+        set: Option<dawsu_foundation::SampleSet>,
     },
     /// A Browser sample let go on a lane row (its scene row).
     DropSample {
@@ -860,6 +880,16 @@ pub enum Action {
     Colour {
         keys: Vec<String>,
         colour: Option<String>,
+    },
+    /// Ctrl+Alt+wheel on a sample-set folder header: cycles the folder tint, or clears it.
+    SetFolderColor {
+        group: String,
+        colour: Option<String>,
+    },
+    /// Ctrl+Alt+wheel on an unassigned Drums view row: cycles its instrument colour by `step`.
+    CycleDrumRowColor {
+        row_index: usize,
+        step: i32,
     },
     /// Alt/Opt-click on a lane's color bar or header: opens the Cubase 8x2 Track Color popover.
     OpenTrackColor {
@@ -995,13 +1025,9 @@ pub fn overview_colour(volume: i32) -> egui::Color32 {
     }
 }
 
-/// The lane header column's width: Tauri's `--lane-default-width`, 18 % of the window between
-/// 170 and 250 px.
-pub fn header_width(window_width: f32) -> f32 {
-    (window_width * 0.18).clamp(170.0, 250.0)
-}
+pub(crate) use crate::panel_sizes::header_width;
 pub(crate) const RULER_H: f32 = 40.0;
-const OVERVIEW_H: f32 = 45.0;
+pub(crate) const OVERVIEW_H: f32 = 45.0;
 /// How much of the view one wheel notch pans (FIX-05: 15-20%).
 const PAN_PER_NOTCH: f32 = 0.175;
 /// How far left of the song start the view may scroll.
@@ -1025,7 +1051,9 @@ pub fn show(
     let p = &crate::theme::palette();
     view.mixer_rect = None;
     let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-    if rect.width() <= 1.0 || rect.height() <= 1.0 {
+    #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
+    let HEADER_W = header_width(view.sizes.client_width(ui.ctx()));
+    if rect.width() <= HEADER_W || rect.height() <= 1.0 {
         let minimized = ui.ctx().input(|i| i.viewport().minimized == Some(true));
         if !minimized && !view.zero_rect_retried {
             view.zero_rect_retried = true;
@@ -1034,8 +1062,6 @@ pub fn show(
         return Vec::new();
     }
     view.zero_rect_retried = false;
-    #[expect(non_snake_case, reason = "was a constant; the column now follows the window as Tauri's does")]
-    let HEADER_W = header_width(ui.ctx().content_rect().width());
     #[expect(non_snake_case, reason = "was a constant; the lanes now take the editor's lane height")]
     let ROW_H = app.row_height();
     let time_left = rect.left() + HEADER_W;
@@ -1043,21 +1069,29 @@ pub fn show(
     let mut actions = Vec::new();
     let guide_h = crate::timeline_guide::height(app, keys.is_some());
     let slider_drawer_h = crate::slider_lanes::height(app, keys.is_some());
-    let song_top = rect.top() + RULER_H + slider_drawer_h;
-    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H + slider_drawer_h, guide_h, OVERVIEW_H);
+    let song_top = rect.top() + RULER_H;
+    let prev_song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
     let song_splitter_active =
         crate::timeline_ux::update_song_bar_splitter(ui, song_top, song_top + prev_song_h, rect.left(), rect.right(), view, &mut actions);
-    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H + slider_drawer_h, guide_h, OVERVIEW_H);
+    let song_h = crate::timeline_ux::effective_song_height(view.song_height, rect.height(), RULER_H, slider_drawer_h + guide_h, OVERVIEW_H);
     // The overview row's right end holds the time-zoom strip (P2-02 S3).
     let overview =
         Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - OVERVIEW_H), Pos2::new(rect.right() - crate::zoom_sliders::STRIP_W, rect.bottom()));
-    let max_lower = (rect.height() - RULER_H - slider_drawer_h - song_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
-    let lower_h = if !app.preferences().show_controller { 0.0 } else { view.sizes.lower_height(view.mixer, rect.height()).min(max_lower) };
-    let volume_lane = Rect::from_min_max(Pos2::new(rect.left() + HEADER_W, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
+    let max_lower = (rect.height() - RULER_H - song_h - slider_drawer_h - guide_h - OVERVIEW_H - 40.0).max(0.0);
+    let lower_h = if app.preferences().show_controller {
+        view.sizes.lower_height(view.mixer, view.mixer_expanded, rect.height(), view.sizes.client_width(ui.ctx())).min(max_lower)
+    } else {
+        0.0
+    };
+    // The full mixer includes the lane header area for drawing and input routing.
+    let lower_left = if view.mixer { rect.left() } else { time_left };
+    let volume_lane = Rect::from_min_max(Pos2::new(lower_left, overview.top() - lower_h), Pos2::new(rect.right(), overview.top()));
     let lower_grip = crate::panel_sizes::lower_grip(ui, app, view, rect, volume_lane.top(), lower_h);
     let main = Rect::from_min_max(rect.min, Pos2::new(rect.right(), volume_lane.top()));
     let song_row = Rect::from_min_max(Pos2::new(time_left, song_top), Pos2::new(main.right(), song_top + song_h));
-    let lanes = Rect::from_min_max(Pos2::new(time_left, song_row.bottom() + guide_h), main.max);
+    let slider_drawer_rect = Rect::from_min_max(Pos2::new(rect.left(), song_row.bottom()), Pos2::new(main.right(), song_row.bottom() + slider_drawer_h));
+    let lanes = Rect::from_min_max(Pos2::new(time_left, slider_drawer_rect.bottom() + guide_h), main.max);
+    crate::tour_targets::record_timeline(ui.ctx(), rect, time_left, song_top, song_row, slider_drawer_rect, lanes, volume_lane, overview);
     let width = main.right() - time_left;
     let zoom_cap = View::zoom_out_cap(song.duration_ms, width);
     if let Some(g) = crate::timeline_paint::take_wave_gain_wheel(ui, song_row, app.wave_gain()) {
@@ -1076,7 +1110,7 @@ pub fn show(
         // One wheel notch is one step: read the raw wheel events, not the (possibly smoothed) zoom.
         let notch = ui.input(|i| {
             i.events.iter().find_map(|e| match e {
-                egui::Event::MouseWheel { delta, modifiers, .. } if modifiers.command && delta.y != 0.0 => Some(delta.y),
+                egui::Event::MouseWheel { delta, modifiers, .. } if (modifiers.ctrl || modifiers.command) && delta.y != 0.0 => Some(delta.y),
                 _ => None,
             })
         });
@@ -1089,7 +1123,7 @@ pub fn show(
                     _ => None,
                 })
             });
-            header_wheel = hover.zip(alt_step).map(|(p, step)| (p.y, step));
+            header_wheel = hover.filter(|p| p.y >= lanes.top() && p.y < lanes.bottom()).zip(alt_step).map(|(p, step)| (p.y, step));
             // A plain wheel over the lane names scrolls the rows, as over the lanes (Tauri's column scrolls).
             if notch.is_none() && keys.is_none() {
                 let dy: f32 = ui.input(|i| {
@@ -1131,7 +1165,7 @@ pub fn show(
             // Over the keysound roll the plain wheel and Ctrl+Shift+wheel are the roll's.
             let roll_owns = keys.is_some() && ((!ctrl && !mods.shift && !mods.alt) || (ctrl && mods.shift));
             if (dx != 0.0 || dy != 0.0) && !roll_owns {
-                let osu = app.preferences().key_preset == "osu!";
+                let osu = app.preferences().key_preset == "osu!" || app.live_sync_osu_scroll_active();
                 // A trackpad swipe is never purely horizontal: its dominant axis decides.
                 let horizontal = dx.abs() > dy.abs();
                 let [rows, snap, zoom_time, pan, seek] = crate::status::wheel_intent(osu, ctrl, mods.shift, mods.alt, horizontal, true);
@@ -1153,8 +1187,7 @@ pub fn show(
                     }
                 } else if zoom_time {
                     let x = ui.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| p.x - time_left);
-                    // Tauri: zoom *= exp(-deltaY * 0.003), a notch being ~100 px there and 40 here.
-                    view.zoom_at(x, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
+                    crate::follow_ui::zoom_timeline(view, x, width, playhead_ms, (-f64::from(dy) * 0.0075).exp(), zoom_cap);
                 } else if pan {
                     view.start_ms -= f64::from(if horizontal { pan_px.x } else { pan_px.y }) * view.ms_per_px;
                 } else if seek {
@@ -1185,14 +1218,13 @@ pub fn show(
     }
     crate::follow_ui::detect_timeline_canvas_press(ui, response.hovered(), rect, time_left, &mut actions);
     let roll_dragging = keys.as_ref().is_some_and(|k| k.roll.has_active_stroke());
-    let slider_drawer_rect = Rect::from_min_max(Pos2::new(rect.left(), rect.top() + RULER_H), Pos2::new(main.right(), song_top));
     let over_slider_drawer = !view.ruler_scrubbing
         && slider_drawer_h > 0.5
         && ui.input(|i| i.pointer.interact_pos().or(i.pointer.hover_pos())).is_some_and(|p| slider_drawer_rect.contains(p));
-    // A press on the Song row's legend and zoom control is the control's, not a scrub start.
-    let over_wave_control =
-        !view.ruler_scrubbing && view.show_waveform && !app.active_waveform().is_empty() && crate::timeline_paint::over_wave_gain_control(ui, song_row);
+    let wave_controls = view.show_waveform && !app.active_waveform().is_empty();
+    let over_wave_control = !view.ruler_scrubbing && wave_controls && crate::timeline_paint::over_wave_gain_control(ui, song_row);
     let allow_song_click = !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy() && !over_wave_control;
+    crate::song_objects_ui::sync_selected_song_points(view, app);
     let song_obj_clicked =
         keys.is_none() && crate::song_objects_ui::hit_test_song_object_click(ui, song_row, time_left, main.right(), view, song, allow_song_click, &mut actions);
     let ruler_blocked = song_splitter_active
@@ -1513,8 +1545,12 @@ pub fn show(
     // Timeline bands themed from `theme::palette()`.
     let ruler_band = Rect::from_min_max(Pos2::new(time_left, main.top()), Pos2::new(main.right(), main.top() + RULER_H));
     painter.rect_filled(ruler_band, 0.0, p.ruler);
-    crate::slider_lanes::show(ui, &painter, app, view, slider_drawer_rect, time_left, &mut actions);
     painter.rect_filled(song_row, 0.0, crate::timeline_ux::blend(p.canvas, p.teal, 0.08));
+    let pre_drawer_actions = actions.len();
+    crate::slider_lanes::show(ui, &painter, app, view, slider_drawer_rect, time_left, &mut actions);
+    if song_splitter_active {
+        actions.truncate(pre_drawer_actions);
+    }
     // Rows across the timeline: active lane, striped canvas/alternate_row, folder group, border divider.
     if keys.is_none() {
         let rows_painter = painter.with_clip_rect(lanes);
@@ -1527,12 +1563,13 @@ pub fn show(
             }
             let fill = match header_row {
                 HeaderRow::Folder { .. } => p.group,
-                HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) || lanes_data.rows[*lane].selected.iter().any(|&s| s) => p.active_row,
+                HeaderRow::Lane(lane) if lanes_data.rows[*lane].members.contains(&active) => p.active_row.lerp_to_gamma(p.accent, 0.06),
+                HeaderRow::Lane(lane) if lanes_data.rows[*lane].selected.iter().any(|&s| s) => p.active_row,
                 _ if i % 2 == 1 => p.alternate_row,
                 _ => p.grid_bg,
             };
             rows_painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, fill);
-            rows_painter.hline(time_left..=main.right(), top + ROW_H - 0.5, Stroke::new(1.0, p.border));
+            rows_painter.hline(time_left..=main.right(), top + ROW_H - 0.5, Stroke::new(1.0, p.border.gamma_multiply(0.65)));
         }
     }
     // The timing grid over the lanes and ruler, driven by the active colour scheme's grid tokens.
@@ -1540,7 +1577,7 @@ pub fn show(
         let (start, end, zoom) = (view.start_ms, view.ms_of(width), 1.0 / view.ms_per_px);
         let marks = crate::grid::lane_marks(&spec, start, end, zoom);
         if keys.is_none() {
-            crate::grid::paint_lines(&painter, lanes, &marks, time_left, p);
+            crate::grid::paint_lines(&painter, lanes, &marks, time_left, &crate::grid::editor_palette(p));
         }
         crate::cycle_ruler::paint_ruler(&painter, ruler_band, &spec, start, end, zoom, time_left, p);
         marks
@@ -1567,7 +1604,7 @@ pub fn show(
         &painter,
         app,
         view,
-        Rect::from_min_max(Pos2::new(rect.left(), song_row.bottom()), Pos2::new(main.right(), lanes.top())),
+        Rect::from_min_max(Pos2::new(rect.left(), slider_drawer_rect.bottom()), Pos2::new(main.right(), lanes.top())),
         time_left,
         song_splitter_active,
         &mut actions,
@@ -1575,7 +1612,10 @@ pub fn show(
     // The waveform: Cubase-style min/max/RMS in drum colors, shifted by the audio offset.
     let (x_span, show) = ((time_left, width), view.show_waveform);
     let view_span = (view.start_ms, view.ms_per_px, song.duration_ms);
-    crate::timeline_paint::paint_song_row_wave(&painter, song_row, x_span, view_span, show, app, &mut view.cache.wave_mipmap, p.error);
+    // Reserve the tick strip even on hover so the waveform does not move.
+    let mut wave_band = song_row;
+    wave_band.min.y += 12_f32.min(song_row.height() * 0.3);
+    crate::timeline_paint::paint_song_row_wave(&painter, wave_band, x_span, view_span, show, app, &mut view.cache.wave_mipmap, p.error);
     // While the song decodes the row has no waveform yet: it says so (UX review M4).
     if app.is_song_loading() {
         let at = Rect::from_center_size(Pos2::new((time_left + song_row.right()) / 2.0, song_row.center().y), egui::vec2(200.0, 20.0));
@@ -1593,113 +1633,8 @@ pub fn show(
             row_painter.vline(time_left + mark.x.round() + 0.5, song_row.y_range(), Stroke::new(1.0, grid_col));
         }
     }
-    // The objects (Tauri `drawGameplay` without a skin): slider tracks in their combo colour's shade
-    // with a white edge, spinners as a white bar, then each circle and slider node in its combo
-    // colour with a 2 px white ring, and the combo number on a head the next object leaves in view.
-    {
-        let object_y = song_row.center().y;
-        let diameter = crate::timeline_ux::song_object_diameter(song_row.height());
-        let obj_scale = diameter / crate::wave::OBJECT_SIZE;
-        let ring_w = (2.0 * obj_scale).clamp(1.5, 3.5);
-        let reach = diameter / 2.0 + ring_w * 0.5;
-        let spin_half = (2.5 * obj_scale).clamp(2.0, 6.0);
-        let objects_painter = painter.with_clip_rect(song_row);
-        let colour_of = |object: usize| song.colours.get(object).copied().unwrap_or(crate::wave::OBJECT_WHITE);
-        let reach_ms = f64::from(reach) * view.ms_per_px;
-        let (view_lo, view_hi) = (view.start_ms - reach_ms, view.ms_of(main.right() - time_left) + reach_ms);
-        let spans = crate::song_cull::span_range(|i| song.gameplay_spans[i].1, song.gameplay_spans.len(), song.max_span_ms, view_lo, view_hi);
-        for &(kind, start, end, object) in &song.gameplay_spans[spans.clone()] {
-            let (left, right) = (time_left + view.x_of(start), time_left + view.x_of(end));
-            if right < time_left - reach || left > main.right() + reach {
-                continue;
-            }
-            if kind == "slider" {
-                let track = diameter * 0.66;
-                let r = Rect::from_min_max(Pos2::new(left, object_y - track / 2.0), Pos2::new(right, object_y + track / 2.0));
-                objects_painter.rect_filled(r, crate::theme::radius_round(r), crate::wave::track_shade(colour_of(object)));
-                let inner = r.shrink(ring_w * 0.5);
-                objects_painter.rect_stroke(
-                    inner,
-                    crate::theme::radius_round(inner),
-                    Stroke::new(ring_w, egui::Color32::from_white_alpha(217)),
-                    egui::StrokeKind::Middle,
-                );
-            } else {
-                objects_painter.rect_filled(
-                    Rect::from_min_max(
-                        Pos2::new(left.max(time_left), object_y - spin_half),
-                        Pos2::new(right.min(main.right()).max(left.max(time_left) + 1.0), object_y + spin_half),
-                    ),
-                    0.0,
-                    crate::wave::OBJECT_WHITE,
-                );
-            }
-        }
-        crate::slider_popover::paint_song_slider_ticks_and_hit_test(
-            ui,
-            &objects_painter,
-            song_row,
-            time_left,
-            view,
-            song,
-            spans.clone(),
-            object_y,
-            diameter,
-            !song_splitter_active && !view.ruler_scrubbing && !view.pressing && !app.is_busy(),
-            &mut actions,
-        );
-        let (doc_gen, pts_len, pts_fp, diam_bits) =
-            (app.document_generation(), song.points.len(), crate::wave::points_fingerprint(&song.points), diameter.to_bits());
-        if !view.cache.node_radii.as_ref().is_some_and(|(g, l, fp, d, _)| (*g, *l, *fp, *d) == (doc_gen, pts_len, pts_fp, diam_bits)) {
-            view.cache.node_radii = Some((doc_gen, pts_len, pts_fp, diam_bits, crate::wave::node_radii(&song.points, diameter)));
-        }
-        let radii = &view.cache.node_radii.as_ref().expect("populated above").4;
-        let digit = (diameter * 0.47).round().max(8.0);
-        let shown = crate::song_cull::point_range(|i| song.points[i].1, song.points.len(), view_lo, view_hi);
-        for (at, &(_, time, object)) in song.points.iter().enumerate().take(shown.end).skip(shown.start) {
-            let x = time_left + view.x_of(time);
-            if x < time_left - reach || x > main.right() + reach {
-                continue;
-            }
-            // Later objects draw on top: one under 2 px from the next is hidden by it.
-            let next = song.points.get(at + 1).map(|n| (time_left + view.x_of(n.1), radii[at + 1].0));
-            if next.is_some_and(|(nx, _)| nx - x < 2.0) {
-                continue;
-            }
-            let (radius, head) = radii[at];
-            let number = song.combos.get(object).copied().unwrap_or(0);
-            let covered = next.is_some_and(|(nx, nr)| nx - nr < x + digit / 3.0);
-            let shown_combo = if head && number > 0 && !covered { number } else { 0 };
-            if !skin.piece(&objects_painter, Pos2::new(x, object_y), radius, colour_of(object), 1.0, shown_combo) {
-                objects_painter.circle(Pos2::new(x, object_y), radius, colour_of(object), Stroke::new(ring_w, egui::Color32::WHITE));
-                if shown_combo > 0 {
-                    // Laid out once, painted 5 times (P2-05): the JS strokes the digits 3 px in black at
-                    // 55 %; four scaled offsets stand in for it, then the white fill.
-                    let galley = ui.fonts_mut(|f| f.layout_no_wrap(shown_combo.to_string(), crate::theme::semibold(digit), egui::Color32::WHITE));
-                    let at = Pos2::new(x, object_y) - galley.size() / 2.0;
-                    let outline = obj_scale.clamp(1.0, 2.0);
-                    for (dx, dy) in [(-outline, 0.0), (outline, 0.0), (0.0, -outline), (0.0, outline)] {
-                        objects_painter.galley_with_override_text_color(at + egui::vec2(dx, dy), galley.clone(), egui::Color32::from_black_alpha(140));
-                    }
-                    objects_painter.galley(at, galley, egui::Color32::WHITE);
-                }
-            }
-        }
-        crate::song_objects_ui::paint_selected_song_objects(
-            &painter,
-            &objects_painter,
-            song_row,
-            lanes,
-            time_left,
-            main.right(),
-            view,
-            app,
-            song,
-            radii,
-            shown,
-            spans,
-        );
-    }
+    song_row::paint(ui, &painter, app, song, view, skin, song_row, lanes, time_left, wave_controls, song_splitter_active, &mut actions);
+    crate::cycle_ruler::paint_song_locators(ui, &painter, song_row, app, view, time_left, p);
 
     let reduced_motion = app.preferences().reduced_motion || ui.style().animation_time == 0.0;
     if let Some(keys) = keys.as_mut() {
@@ -1724,7 +1659,7 @@ pub fn show(
             objects: &objects,
             snap: keys.snap,
             playhead_ms,
-            playing: app.is_playing(),
+            playing: app.transport_playing(),
             reduced_motion,
             draw_key: keys.draw_key,
             roll_tool: keys.roll.tool,
@@ -1783,7 +1718,8 @@ pub fn show(
     let mut custom_vol_bars: Vec<(f32, f32, f32, i32)> = Vec::new();
     let mut merge_underlines: Vec<(f32, f32, f32, f32)> = Vec::new();
     let merge_overlay = view.cache.set_merges.as_ref().filter(|(_, on, _)| *on).map(|c| &c.2);
-    let hit_lighting = crate::hit_paint::HitLighting { playhead_ms, playing: app.is_playing(), reduced_motion };
+    let hit_lighting = crate::hit_paint::HitLighting { playhead_ms, playing: app.transport_playing(), reduced_motion };
+    let mut selection_ink = None;
     // Rows partly scrolled off are drawn, clipped to the lanes (header column included), so they
     // never paint or take clicks over the song row, the ruler or the volume lane.
     let rows_clip = Rect::from_min_max(Pos2::new(rect.left(), lanes.top()), lanes.max);
@@ -1805,6 +1741,10 @@ pub fn show(
         let row = match header_row {
             HeaderRow::Folder { group, count } => {
                 crate::folder_dnd::paint_folder_header(ui, &painter, rect.left(), time_left, top, ROW_H, lanes_data, group, *count, &mut actions);
+                crate::folder_dnd::paint_folder_timeline_lane(&painter, time_left, main.right(), top, ROW_H, lanes_data, group);
+                if let Some(colour) = crate::folder_dnd::cycled_folder_color(header_wheel, top, ROW_H, lanes_data, group) {
+                    actions.push(Action::SetFolderColor { group: group.clone(), colour });
+                }
                 continue;
             }
             HeaderRow::Divider => {
@@ -1812,15 +1752,10 @@ pub fn show(
                 continue;
             }
             HeaderRow::Drum { name, index } => {
-                // A drum with no lane yet: its name, greyed; a click opens Drum Map Setup.
-                let band = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H));
-                painter.text(Pos2::new(rect.left() + 12.0, mid), Align2::LEFT_CENTER, format!("{name} · Unassigned"), FontId::proportional(13.0), p.muted);
-                if ui
-                    .interact(band, ui.scope_id().with(("drum-row", i)), Sense::click())
-                    .on_hover_text(format!("{name} · Unassigned. Click to set it up"))
-                    .clicked()
+                if let Some((row_index, step)) =
+                    header_layout::paint_unassigned_drum_header(ui, &painter, rect.left(), time_left, top, ROW_H, i, name, *index, header_wheel, &mut actions)
                 {
-                    actions.push(Action::DrumSetup(*index));
+                    actions.push(Action::CycleDrumRowColor { row_index, step });
                 }
                 continue;
             }
@@ -1832,7 +1767,9 @@ pub fn show(
         // The header in the lane's shades (grey until the mapper picks a colour, ADR 0068), lit when
         // active or holding selected hits, with its colour strip; drawn first, so buttons stay on top.
         let shades = crate::colour::lane_shades(row.colour.as_deref());
-        let active = row.members.contains(&app.active_lane()) || row.selected.iter().any(|&s| s);
+        let active_lane = row.members.contains(&app.active_lane());
+        let selected_hits = row.selected.iter().any(|&s| s);
+        let active = active_lane || selected_hits;
         let header_rect = Rect::from_min_max(Pos2::new(rect.left(), top), Pos2::new(time_left, top + ROW_H - 1.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|h| header_rect.contains(h));
         view.header_rects.push((lane_index, header_rect));
@@ -1846,9 +1783,10 @@ pub fn show(
         {
             actions.push(Action::LaneMenu { row: lane_index, at });
         }
-        painter.rect_filled(
-            header_rect,
-            0.0,
+        let header_fill = if active && row.colour.is_none() {
+            let tint = if active_lane { p.accent } else { *selection_ink.get_or_insert_with(|| p.hit_selection_text(p.selected)) };
+            p.panel.lerp_to_gamma(tint, if hovered { 0.23 } else { 0.14 })
+        } else {
             crate::colour::colour32(
                 if active {
                     &shades.selected
@@ -1858,8 +1796,9 @@ pub fn show(
                     &shades.header
                 },
                 255,
-            ),
-        );
+            )
+        };
+        painter.rect_filled(header_rect, 0.0, header_fill);
         // A selected lane's header acts on every selected lane (P2-04 S2): colour, M/S and remove.
         let row_picked = row.members.iter().any(|m| picked_rows.contains(m));
         let colour_keys = if row_picked { crate::lane_select::picked_colour_keys(lanes_data, &picked_rows) } else { row.member_colour_keys.clone() };
@@ -1870,19 +1809,17 @@ pub fn show(
         // (a numbered layer aside) the tile with the lane's kind: a target for a skin sound, a file.
         let strip = crate::colour::colour32(&shades.strip, 255);
         if row.group.is_some() {
-            painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(4.0, header_rect.height())), 0.0, if active { p.accent } else { strip });
+            painter.rect_filled(Rect::from_min_size(header_rect.min, egui::vec2(4.0, header_rect.height())), 0.0, if active_lane { p.accent } else { strip });
+        }
+        if selected_hits {
+            let ink = *selection_ink.get_or_insert_with(|| p.hit_selection_text(p.selected));
+            painter.vline(header_rect.right() - 1.5, header_rect.y_range(), Stroke::new(3., ink));
         }
         let number = lanes_data.header[..i].iter().filter(|h| matches!(h, HeaderRow::Lane(_))).count() + 1;
-        // Declutter (owner, 2026-12-13): the number shows on hover or when the lane is active or picked.
+        // Keep track numbers aligned across the compact and wide headers.
         let num = Rect::from_min_size(Pos2::new(rect.left() + 6.0, top), egui::vec2(24.0, header_rect.height()));
         let reveal = hovered || active || row_picked;
-        painter.text(
-            num.center(),
-            Align2::CENTER_CENTER,
-            number.to_string(),
-            crate::theme::semibold(11.),
-            if reveal { p.secondary } else { egui::Color32::TRANSPARENT },
-        );
+        painter.text(num.center(), Align2::CENTER_CENTER, number.to_string(), FontId::monospace(11.), if reveal { p.secondary } else { p.muted });
         let num_resp = ui.interact(num, ui.scope_id().with(("lane-strip", row.scene_row)), Sense::click());
         num_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Track color strip {number} {}", row.name)));
         let num_resp = num_resp.on_hover_text("Alt-click to choose lane color, Ctrl+Alt+wheel to cycle it\nDouble-click to hear the sample");
@@ -1905,20 +1842,19 @@ pub fn show(
                 });
             }
         }
-        // Every lane and sample layer shows its kind; additions get a "+" badge (owner, 2026-12-12).
-        let tile = crate::lanes::lane_tile_rect(rect.left(), mid, ROW_H, row.layer);
-        let tile_ink = if row.layer { strip.gamma_multiply(0.8) } else { strip };
-        crate::lanes::paint_lane_tile(&painter, tile, row.icon, crate::colour::colour32(&shades.tile, 255), tile_ink);
-        if let Some(tip) = crate::lanes::lane_tile_tip(row.icon) {
-            ui.interact(tile, ui.scope_id().with(("lane-tile", row.scene_row)), Sense::hover()).on_hover_text(tip);
+        // Compact headers give the tile's space to the lane number and M/S.
+        if HEADER_W >= 170.0 {
+            let tile = crate::lanes::lane_tile_rect(rect.left(), mid, ROW_H, row.layer);
+            let tile_ink = if row.layer { strip.gamma_multiply(0.8) } else { strip };
+            crate::lanes::paint_lane_tile(&painter, tile, row.icon, crate::colour::colour32(&shades.tile, 255), tile_ink);
+            if let Some(tip) = crate::lanes::lane_tile_tip(row.icon) {
+                ui.interact(tile, ui.scope_id().with(("lane-tile", row.scene_row)), Sense::hover()).on_hover_text(tip);
+            }
         }
-        // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3).
-        if let Some(colour) = &row.colour {
-            painter.rect_filled(
-                Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)),
-                0.0,
-                crate::colour::colour32(colour, if active { 0x29 } else { 0x14 }),
-            );
+        // The row across the timeline takes the picked colour at 8 %, 16 % when active (v3),
+        // or a softer tint inherited from its coloured sample-set folder when uncoloured.
+        if let Some(tint) = crate::folder_dnd::resolved_lane_timeline_tint(row.colour.as_deref(), row.group, lanes_data, active) {
+            painter.rect_filled(Rect::from_min_max(Pos2::new(time_left, top), Pos2::new(main.right(), top + ROW_H)), 0.0, tint);
             object_lines(top, top + ROW_H);
         }
         if let Some((_, step)) = header_wheel.filter(|(y, _)| (top..top + ROW_H).contains(y)) {
@@ -1932,7 +1868,7 @@ pub fn show(
         if let (Some(span), Some(merges)) = (merge_layout.merge_badge, row_merges.as_ref()) {
             crate::timeline_merges::paint_header_badge(ui, &painter, span, mid, row, merges, playhead_ms, &mut actions);
         }
-        let side = header_layout::mute_solo_side(ROW_H);
+        let side = header_layout::mute_solo_side(ROW_H).min(if HEADER_W < 170.0 { 18.0 } else { 24.0 });
         if header_layout::mute_solo(ui, Pos2::new(slots.mute, mid), side, "M", row.muted, p.accent, &format!("Mute {}", row.name), row.scene_row) {
             actions.push(if row.members.len() == 1 {
                 Action::HeaderMix { row: row.scene_row, mute: true }
@@ -1981,11 +1917,14 @@ pub fn show(
         // The name gives way to the buttons at the header's end (hidden when View › Lane names is off).
         // One line (declutter, owner 2026-12-13): the sample file name is in the name's tooltip.
         if app.preferences().lane_names {
-            let ink = if row.muted { p.muted } else { p.text };
-            let mut job = egui::text::LayoutJob::simple_singleline(row.name.clone(), crate::theme::semibold(13.0), ink);
-            job.wrap = egui::text::TextWrapping::truncate_at_width((name_rect.width() - 6.0).max(8.0));
-            let galley = ui.fonts_mut(|f| f.layout_job(job));
-            ui.painter_at(name_rect).galley(Pos2::new(name_left + 4.0, mid - galley.size().y / 2.0), galley, ink);
+            let ink = if row.muted {
+                p.muted
+            } else if active_lane {
+                p.accent_text_on(header_fill)
+            } else {
+                p.text
+            };
+            header_layout::paint_name(ui, name_rect, &row.name, ink, HEADER_W < 170.);
         }
         crate::hit_paint::paint_row_hits(
             &mut diamond_batch,
@@ -2102,8 +2041,10 @@ pub fn show(
             painter.rect_filled(volume_lane, 0.0, p.canvas);
         }
         painter.hline(rect.left()..=rect.right(), volume_lane.top() + 0.5, crate::panel_sizes::edge_stroke(lower_grip, p));
-        painter.vline(time_left - 0.5, volume_lane.top()..=volume_lane.bottom(), Stroke::new(1.0, p.border));
-        volume_line::show_panel_header(ui, &painter, app, view, keys.as_ref(), rect.left(), HEADER_W, volume_lane, line_mode, &mut actions);
+        if !view.mixer {
+            painter.vline(time_left - 0.5, volume_lane.top()..=volume_lane.bottom(), Stroke::new(1.0, p.border));
+            volume_line::show_panel_header(ui, &painter, app, view, keys.as_ref(), rect.left(), HEADER_W, volume_lane, line_mode, &mut actions);
+        }
         if !view.mixer && keys.is_none() {
             // Tauri's guides: 100, 50 and 0 in #2b2b30, 75 and 25 fainter, each numbered under its line in
             // 10 px #a3a3a3 (0 above it).
@@ -2248,7 +2189,7 @@ pub fn show(
     match asked {
         Some(crate::zoom_sliders::TimeAsk::Factor(factor)) => {
             let at = view.x_of(playhead_ms);
-            view.zoom_at(if (0.0..=width).contains(&at) { at } else { width / 2.0 }, factor, zoom_cap);
+            crate::follow_ui::zoom_timeline(view, if (0.0..=width).contains(&at) { at } else { width / 2.0 }, width, playhead_ms, factor, zoom_cap);
         }
         Some(crate::zoom_sliders::TimeAsk::Fit) => actions.push(Action::Fit),
         None => {}
@@ -2291,11 +2232,13 @@ pub fn show(
         crate::timeline_ux::paint_tool_cursor_badge(ui.ctx(), hover, eff, alt && app.tool() != dawsu_editor::tools::ToolKind::Draw, p);
     }
 
-    if view.show_waveform
-        && !app.active_waveform().is_empty()
-        && let Some(g) = crate::timeline_paint::wave_gain_control(ui, song_row, app.wave_gain())
-    {
-        actions.push(Action::WaveGain(g));
+    if wave_controls {
+        if ui.input(|i| i.pointer.hover_pos().is_some_and(|p| song_row.contains(p))) {
+            crate::timeline_paint::paint_drum_legend(&painter, song_row);
+        }
+        if let Some(g) = crate::timeline_paint::wave_gain_control(ui, song_row, app.wave_gain()) {
+            actions.push(Action::WaveGain(g));
+        }
     }
     crate::timeline_ux::paint_song_bar_splitter(&painter, song_row.bottom(), rect.left(), rect.right(), song_splitter_active, p);
     crate::timeline_ux::paint_playheads(
@@ -2306,7 +2249,7 @@ pub fn show(
         playhead_ms,
         app.return_position_ms(),
         app.preferences().return_on_stop,
-        app.is_playing(),
+        app.transport_playing(),
         reduced_motion,
         ui.input(|i| i.time),
         p,

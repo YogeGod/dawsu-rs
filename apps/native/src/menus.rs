@@ -5,7 +5,7 @@
 
 use crate::menus_data::{MENUS, Row};
 use crate::ux_hints::{self, HintContext};
-use dawsu_application::{Application, WorkspacePreset};
+use dawsu_application::Application;
 use eframe::egui;
 
 /// What a menu asks of the app beyond running a command.
@@ -30,6 +30,7 @@ pub const WINDOWS: [&str; 36] = [
     "startScreen",
     "export",
     "quickStart",
+    "extendedTour",
     "audioOutput",
     "keysounds",
     "drumMap",
@@ -44,7 +45,6 @@ pub const WINDOWS: [&str; 36] = [
     "importMidi",
     "sharedBase",
     "addLane",
-    "timeSignatures",
     "fit",
     "deleteActiveLane",
     "openKeysoundProject",
@@ -60,10 +60,11 @@ pub const WINDOWS: [&str; 36] = [
 ];
 
 /// The rows that work with no difficulty open (`enabled: "idle"` in Tauri `commands.js`, plus `quickStart`).
-const WITHOUT_MAP: [&str; 13] = [
+const WITHOUT_MAP: [&str; 12] = [
     "preferences",
     "folders",
     "quickStart",
+    "extendedTour",
     "openFromOsu",
     "openCrashLogs",
     "helpWiki",
@@ -72,8 +73,6 @@ const WITHOUT_MAP: [&str; 13] = [
     "audioOutput",
     "importOsz",
     "shortcuts",
-    "workspaceFocus",
-    "workspaceStudio",
 ];
 
 /// Rows whose Tauri `enabled` rule is `"document"` (need a map and no running job; stay on in Keysounds mode and mid-stroke).
@@ -94,7 +93,7 @@ const DOCUMENT_ROWS: [&str; 13] = [
 ];
 
 /// Rows that stay enabled in Keysounds mode under the default `"edit"` rule (Tauri `keysoundsSafe` in `commands.js`).
-const KEYSOUNDS_SAFE: [&str; 32] = [
+const KEYSOUNDS_SAFE: [&str; 30] = [
     "sampleBrowser",
     "openFolder",
     "save",
@@ -121,8 +120,6 @@ const KEYSOUNDS_SAFE: [&str; 32] = [
     "compactToolbar",
     "songWaveform",
     "objectLines",
-    "workspaceFocus",
-    "workspaceStudio",
     "zoomIn",
     "zoomOut",
     "fit",
@@ -362,11 +359,10 @@ const OVERVIEW_ON: &[&str] = &[
     "soundFirst",
     "objectLines",
     "usedOnly",
-    "workspaceFocus",
-    "workspaceStudio",
     "viewSettings",
     // Help
     "quickStart",
+    "extendedTour",
     "shortcuts",
     "helpWiki",
     "helpFaq",
@@ -482,16 +478,6 @@ fn render_rows(
                     ui.close();
                 }
             }
-            Row::Item { id: id @ ("workspaceFocus" | "workspaceStudio"), label, .. } => {
-                let allow = enabled(id, has_map, &checks.rules);
-                let target = if id == "workspaceFocus" { WorkspacePreset::Focus } else { WorkspacePreset::Studio };
-                let selected = app.preferences().workspace_preset == target;
-                let resp = ux_hints::attach(ui.add_enabled(allow, egui::RadioButton::new(selected, label)), id, allow, hints);
-                if resp.clicked() {
-                    app.set_workspace_preset(target);
-                    ui.close();
-                }
-            }
             Row::Item { id, label, command: None } if WINDOWS.contains(&id) => {
                 let allow = enabled(id, has_map, &checks.rules);
                 let mut button = egui::Button::new(label);
@@ -535,11 +521,11 @@ fn render_rows(
             Row::Item { id, label, command: None } if toggle(app, id).is_some() => {
                 let forced = id == "objectLines" && crate::grid::object_lines_forced(app);
                 let allow = enabled(id, has_map, &checks.rules) && !forced;
-                let mut on = toggle(app, id).unwrap_or(false);
+                let mut on = crate::panel_sizes::compact_visible(ui.ctx(), id).or_else(|| toggle(app, id)).unwrap_or(false);
                 let checkbox = ui.add_enabled(allow, egui::Checkbox::new(&mut on, label));
                 let row =
                     if forced { checkbox.on_disabled_hover_text(crate::grid::OBJECT_LINES_FORCED_TIP) } else { ux_hints::attach(checkbox, id, allow, hints) };
-                if row.clicked() {
+                if row.clicked() && !crate::panel_sizes::toggle_compact(ui.ctx(), id, Some(row.id)) {
                     set_toggle(app, id, on);
                 }
             }
@@ -811,10 +797,9 @@ mod tests {
             "soundFirst",
             "objectLines",
             "usedOnly",
-            "workspaceFocus",
-            "workspaceStudio",
             "viewSettings",
             "quickStart",
+            "extendedTour",
             "shortcuts",
             "helpWiki",
             "helpFaq",
@@ -839,8 +824,7 @@ mod tests {
             assert_eq!(on, allowed.contains(&id), "{id} on the Overview");
             assert_eq!(overview_allows(id), allowed.contains(&id), "{id} handler guard");
         }
-        for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "timeSignatures", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"]
-        {
+        for id in ["importMidi", "importManiaHitsounds", "copyHitsounds", "generate", "addBookmark", "addLane", "tapRecord", "undo", "paste"] {
             assert!(!enabled(id, true, &Rules { overview: true, ..most }), "{id} edits the map");
         }
     }

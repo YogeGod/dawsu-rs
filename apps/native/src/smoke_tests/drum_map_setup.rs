@@ -993,3 +993,170 @@ fn vst3_pack_dialog_sample_editor_edits_and_propagates_settings() {
     harness.run_steps(2);
     assert!((harness.state().drum_ui.pack.as_ref().unwrap().rows[second_idx].gain_db - 0.0).abs() < 1e-6);
 }
+
+fn send_header_wheel(harness: &mut egui_kittest::Harness<'_, crate::Native>, pt: egui::Pos2, delta_y: f32, modifiers: egui::Modifiers) {
+    harness.input_mut().events.push(egui::Event::PointerMoved(pt));
+    harness.step();
+    harness.input_mut().events.push(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, delta_y),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers,
+    });
+    harness.run_steps(3);
+}
+
+#[test]
+fn ctrl_alt_wheel_on_folder_header_cycles_and_persists_folder_color() {
+    let scratch = Scratch::new("kittest-folder-header-wheel-color");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Folder Wheel Color (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    settle_jobs(&mut harness, "after opening the map");
+
+    let (slot, group) = harness
+        .state()
+        .lanes
+        .header
+        .iter()
+        .enumerate()
+        .find_map(|(i, h)| match h {
+            crate::lanes::HeaderRow::Folder { group, .. } => Some((i, group.clone())),
+            _ => None,
+        })
+        .expect("a sample-set folder header");
+    let geom = harness.state().view.drop_geom;
+    let folder_pt = egui::pos2(geom.outer.left() + 60.0, geom.rows_top + (slot as f32 + 0.5) * geom.row_h);
+    let swatches = crate::colour::palette();
+    let ctrl_alt_raw = egui::Modifiers::CTRL.plus(egui::Modifiers::ALT);
+    let ctrl_cmd_alt = egui::Modifiers::CTRL.plus(egui::Modifiers::COMMAND).plus(egui::Modifiers::ALT);
+
+    assert_eq!(harness.state().lanes.folder_colours.get(&group), None, "folder starts uncolored");
+
+    // Scroll down twice (testing raw CTRL+ALT as well as CTRL+COMMAND+ALT): None -> swatch[0] -> swatch[1].
+    send_header_wheel(&mut harness, folder_pt, -1.0, ctrl_alt_raw);
+    assert_eq!(harness.state().app.error(), None);
+    assert_eq!(harness.state().lanes.folder_colours.get(&group).map(String::as_str), Some(swatches[0].as_str()));
+
+    send_header_wheel(&mut harness, folder_pt, -1.0, ctrl_cmd_alt);
+    assert_eq!(harness.state().app.error(), None);
+    assert_eq!(harness.state().lanes.folder_colours.get(&group).map(String::as_str), Some(swatches[1].as_str()));
+    let persisted = harness.state().app.document().and_then(|d| d.lane_layout()).and_then(|l| l.folder_colours.get(&group)).cloned();
+    assert_eq!(persisted.as_deref(), Some(swatches[1].as_str()), "folder colour persists in lane layout");
+
+    // Scroll up twice: swatch[1] -> swatch[0] -> None, then up once more wraps to last swatch.
+    send_header_wheel(&mut harness, folder_pt, 1.0, ctrl_alt_raw);
+    assert_eq!(harness.state().lanes.folder_colours.get(&group).map(String::as_str), Some(swatches[0].as_str()));
+
+    send_header_wheel(&mut harness, folder_pt, 1.0, ctrl_alt_raw);
+    assert_eq!(harness.state().lanes.folder_colours.get(&group), None, "scrolling up from first swatch clears folder colour");
+
+    send_header_wheel(&mut harness, folder_pt, 1.0, ctrl_alt_raw);
+    assert_eq!(harness.state().lanes.folder_colours.get(&group).map(String::as_str), Some(swatches[swatches.len() - 1].as_str()));
+}
+
+#[test]
+fn ctrl_alt_wheel_in_drums_tab_cycles_assigned_and_unassigned_rows_both_directions() {
+    use dawsu_application::drum_view::DrumMapAction;
+    let scratch = Scratch::new("kittest-drums-tab-wheel-both");
+    let map_path = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Drums Wheel Both (Tests) [Test].osu");
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map_path);
+    harness.get_by_label("Drums").click();
+    harness.run_steps(3);
+    settle_jobs(&mut harness, "after entering Drums tab");
+
+    // Load a fresh built-in drum map (lives in mapsets, not yet promoted to per_diff).
+    {
+        let native = harness.state_mut();
+        let doc = native.app.document().unwrap().path.clone();
+        native
+            .drums
+            .apply_action_and_sync(&mut native.app, &doc, DrumMapAction::LoadBuiltin { name: dawsu_hitsounding::drums::DEFAULT_OSU_KIT_NAME.into() })
+            .unwrap();
+    }
+    harness.run_steps(3);
+    let swatches = crate::colour::palette();
+    let ctrl_alt_raw = egui::Modifiers::CTRL.plus(egui::Modifiers::ALT);
+
+    // 1. Assigned drum lane on fresh built-in map: cycle down twice, up twice (back to standard_color), and up to last swatch.
+    let (assigned_name, standard_color) = harness
+        .state()
+        .drum_view
+        .as_ref()
+        .unwrap()
+        .rows
+        .iter()
+        .find(|r| r.assigned && r.color.is_none())
+        .map(|r| (r.name.clone(), r.standard_color.clone()))
+        .expect("an assigned drum row on the fresh built-in map");
+    let lane_idx = harness.state().lanes.rows.iter().position(|l| l.name == assigned_name).expect("assigned drum lane");
+    let header_rect = harness.state().view.header_rects.iter().find(|(i, _)| *i == lane_idx).expect("assigned drum header rect").1;
+    let assigned_own = |n: &crate::Native| n.drum_view.as_ref().unwrap().rows.iter().find(|r| r.name == assigned_name).and_then(|r| r.color.clone());
+    let assigned_shown = |n: &crate::Native| n.lanes.rows.iter().find(|l| l.name == assigned_name).and_then(|l| l.colour.clone());
+
+    assert_eq!(assigned_own(harness.state()), None);
+    assert_eq!(assigned_shown(harness.state()).as_deref(), Some(standard_color.as_str()));
+
+    send_header_wheel(&mut harness, header_rect.center(), -1.0, ctrl_alt_raw);
+    assert_eq!(harness.state().app.error(), None);
+    assert_eq!(assigned_own(harness.state()).as_deref(), Some(swatches[0].as_str()));
+    assert_eq!(assigned_shown(harness.state()).as_deref(), Some(swatches[0].as_str()));
+
+    send_header_wheel(&mut harness, header_rect.center(), -1.0, ctrl_alt_raw);
+    assert_eq!(assigned_own(harness.state()).as_deref(), Some(swatches[1].as_str()));
+    assert_eq!(assigned_shown(harness.state()).as_deref(), Some(swatches[1].as_str()));
+
+    send_header_wheel(&mut harness, header_rect.center(), 1.0, ctrl_alt_raw);
+    assert_eq!(assigned_own(harness.state()).as_deref(), Some(swatches[0].as_str()));
+
+    send_header_wheel(&mut harness, header_rect.center(), 1.0, ctrl_alt_raw);
+    assert_eq!(assigned_own(harness.state()), None, "scrolling up from first swatch restores standard color");
+    assert_eq!(assigned_shown(harness.state()).as_deref(), Some(standard_color.as_str()));
+
+    send_header_wheel(&mut harness, header_rect.center(), 1.0, ctrl_alt_raw);
+    assert_eq!(assigned_own(harness.state()).as_deref(), Some(swatches[swatches.len() - 1].as_str()));
+
+    // 2. Unassigned HeaderRow::Drum row: show unassigned rows, add one, scroll into view if needed, then cycle down twice and up once.
+    {
+        let native = harness.state_mut();
+        let doc = native.app.document().unwrap().path.clone();
+        native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::SetHideUnassigned { on: false }).unwrap();
+        native.drums.apply_action_and_sync(&mut native.app, &doc, DrumMapAction::AddRow).unwrap();
+    }
+    harness.run_steps(3);
+    let (unassigned_slot, unassigned_idx) = harness
+        .state()
+        .lanes
+        .header
+        .iter()
+        .enumerate()
+        .find_map(|(slot, h)| match h {
+            crate::lanes::HeaderRow::Drum { index: Some(idx), .. } => Some((slot, *idx)),
+            _ => None,
+        })
+        .expect("an unassigned HeaderRow::Drum row");
+    let geom = harness.state().view.drop_geom;
+    let raw_y = geom.rows_top + (unassigned_slot as f32 + 0.5) * geom.row_h;
+    if raw_y >= geom.outer.bottom() {
+        harness.state_mut().view.row_scroll += (raw_y - geom.outer.bottom()) + geom.row_h * 2.0;
+        harness.run_steps(2);
+    }
+    let geom = harness.state().view.drop_geom;
+    let unassigned_pt = egui::pos2(geom.outer.left() + 60.0, geom.rows_top + (unassigned_slot as f32 + 0.5) * geom.row_h);
+    assert!(geom.outer.contains(unassigned_pt), "unassigned row must be visible at {unassigned_pt:?} inside {:?}", geom.outer);
+    let unassigned_own = |n: &crate::Native| n.drum_view.as_ref().unwrap().rows.get(unassigned_idx).and_then(|r| r.color.clone());
+
+    assert_eq!(unassigned_own(harness.state()), None);
+    send_header_wheel(&mut harness, unassigned_pt, -1.0, ctrl_alt_raw);
+    assert_eq!(harness.state().app.error(), None);
+    assert_eq!(unassigned_own(harness.state()).as_deref(), Some(swatches[0].as_str()));
+
+    send_header_wheel(&mut harness, unassigned_pt, -1.0, ctrl_alt_raw);
+    assert_eq!(unassigned_own(harness.state()).as_deref(), Some(swatches[1].as_str()));
+
+    send_header_wheel(&mut harness, unassigned_pt, 1.0, ctrl_alt_raw);
+    assert_eq!(unassigned_own(harness.state()).as_deref(), Some(swatches[0].as_str()));
+    assert!(harness.state().app.saved_drum_map().0.is_some_and(|json| json.contains(swatches[0].as_str())), "unassigned drum row colour persists in session");
+}

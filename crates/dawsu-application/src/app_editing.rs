@@ -364,6 +364,10 @@ impl Application {
         let mut jump = None;
         if let Some(document) = self.document.as_mut() {
             let from = document.composer.history.position();
+            if let Err(err) = document.restore_deleted_samples_before_undo(position) {
+                self.set_error(Some(err));
+                return;
+            }
             document.composer.history.go_to(position);
             let to = document.composer.history.position();
             document.composer.selected.clear();
@@ -390,7 +394,9 @@ impl Application {
         let Some(document) = &self.document else { return };
         let composer = &document.composer;
         let hits = composer.hitsounds();
-        let visible = |lane: &SampleIdentity| !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, logical)| logical == lane);
+        let visible = |lane: &SampleIdentity| {
+            !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, logical)| logical == lane) && !crate::sound_groups::is_slider_identity(lane)
+        };
         let wanted = slot.as_ref().map(|slot| hits.lane_slots().find_map(|(source, logical)| (logical == slot).then_some(source)).unwrap_or(slot));
         self.active_lane = wanted
             .and_then(|wanted| composer.lanes.iter().position(|lane| lane == wanted && visible(lane)))
@@ -411,8 +417,14 @@ impl Application {
     }
     pub fn set_snap(&mut self, enabled: bool, division: u32) {
         if let Some(d) = self.document.as_mut() {
+            let prev = d.composer.spacing;
+            let next = SnapSpacing::fraction(division.max(1)).unwrap();
+            let mode = d.composer.snap_mode;
             d.composer.snap_enabled = enabled;
-            d.composer.spacing = SnapSpacing::fraction(division.max(1)).unwrap();
+            d.composer.spacing = next;
+            if enabled && next != prev && mode != dawsu_editor::tempo::SnapMode::Objects {
+                self.on_live_sync_snap_changed(1, division.max(1));
+            }
             self.bump_view_revision();
         }
     }
@@ -425,13 +437,19 @@ impl Application {
     }
     pub fn set_snap_options(&mut self, enabled: bool, beats: u32, divisions: u32, mode: dawsu_editor::tempo::SnapMode) {
         if let Some(d) = self.document.as_mut() {
+            let prev = d.composer.spacing;
+            let mut spacing_changed = false;
             match SnapSpacing::new(beats, divisions) {
                 Ok(spacing) => {
                     d.composer.snap_enabled = enabled;
                     d.composer.spacing = spacing;
                     d.composer.snap_mode = mode;
+                    spacing_changed = spacing != prev;
                 }
                 Err(error) => self.error = Some(refusals::snap(beats, divisions, error)),
+            }
+            if enabled && spacing_changed && mode != dawsu_editor::tempo::SnapMode::Objects {
+                self.on_live_sync_snap_changed(beats, divisions);
             }
             self.bump_view_revision();
         }
@@ -809,21 +827,6 @@ impl Application {
             return Err("Slider body samples are read-only here.".into());
         }
         Ok(member_lanes)
-    }
-
-    /// Claims a mapset name for `staged` beside `primary_lane`, keeps its bytes pending and
-    /// registers its clip. Returns the new lane.
-    fn stage_backing(&mut self, primary_lane: &SampleIdentity, staged: crate::lane_edit::StagedSample) -> Result<SampleIdentity, String> {
-        let d = self.document.as_ref().ok_or("Open a difficulty first.")?;
-        let allow_index_one = matches!(
-            primary_lane,
-            SampleIdentity::Standard { index, .. } if index.get() == 0
-        );
-        let name = layers::create_backing(d, primary_lane, &staged.ext, &staged.bytes, allow_index_one)?;
-        let lane = dawsu_hitsounding::rules::read_sample_file_name(&name).unwrap_or_else(|| SampleIdentity::File(name.clone()));
-        self.document.as_mut().expect("open document").pending.add(&name, &staged.bytes)?;
-        self.register_samples(vec![(name, staged.clip)], false);
-        Ok(lane)
     }
 
     /// Moves the hits of `member_lanes` onto `replacement` in one composer step, hiding the

@@ -1,0 +1,31 @@
+{
+  "header": {
+    "result_format_version": 2,
+    "input": "audio-oracle/vorbis.ogg",
+    "input_sha256": "10d555be3e4272d64834fbffbb6504f4f66b20be688c1e08b686055d71c1d74a",
+    "lazer_version": "2026.1026.0\u002Bb94ee4d835d65683d027ae8f47a3e61fa4899ad4",
+    "bass_version": "2.4.17.48",
+    "mp3_oldgaps": 1
+  },
+  "sample_rate": 44100,
+  "channels": 2,
+  "decoded_frames": 8820,
+  "first_frame_above": [
+    {
+      "threshold": 0,
+      "frame": 2048
+    },
+    {
+      "threshold": 0.0001,
+      "frame": 2068
+    },
+    {
+      "threshold": 0.001,
+      "frame": 2080
+    },
+    {
+      "threshold": 0.01,
+      "frame": 2206
+    }
+  ]
+}

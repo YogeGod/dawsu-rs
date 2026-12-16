@@ -163,7 +163,7 @@ impl Application {
                     self.forget_unneeded_pending(keep);
                     let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));
                     let restored_id = match (loaded.recovery, checkpoint.as_mut()) {
-                        (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint)),
+                        (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint, &mut self.tick_overrides, self.opens + 1)),
                         _ => None,
                     };
                     self.document = Some(loaded.document);
@@ -186,6 +186,7 @@ impl Application {
                     self.external_osu_changed = false;
                     self.sample_watch = sample_watch::Watch::default();
                     self.osu_watch.reset_for(&path);
+                    self.live_sync.on_document_changed(&self.preferences, self.document.as_ref());
                     self.request_shared_base_scan(crate::base_layer::DEFAULT_LENIENCY_MS);
                     if let Some(d) = self.document.as_mut() {
                         d.composer.protect_normals = self.preferences.protect_hitnormals;
@@ -451,7 +452,7 @@ impl Application {
                 JobResult::ExportOsz { target, result } => {
                     self.finish_export_osz(target, result);
                 }
-                JobResult::Save { version, path, hs_mode, settings, project, result, diagnostics } => {
+                JobResult::Save { version, path, keysound, hs_mode, settings, project, result, diagnostics } => {
                     let project = project.map(|p| *p);
                     let settings = settings.map(|s| *s);
                     self.output_problems = diagnostics;
@@ -461,6 +462,12 @@ impl Application {
                     match result {
                         Ok(report) => {
                             let report = *report;
+                            let keysound_error = keysound.and_then(|(path, revision)| {
+                                if self.keysound_history.revision != revision || !self.has_dirty_keysounds() {
+                                    return Some("The Keysound project changed. Review Save again.".to_string());
+                                }
+                                crate::keysound_session::save_dawsuks_to(self, Some(path), false).err()
+                            });
                             let mut archive_error = None;
                             // A recovery copy keeps the whole compile input, loose hits included, as
                             // the state Undo returns to.
@@ -481,12 +488,22 @@ impl Application {
                                 self.drop_autosave();
                             }
                             if let Some(d) = self.document.as_mut().filter(|d| d.path == path) {
+                                let saved_div = report.file.value("Editor", "BeatDivisor").as_deref().and_then(crate::live_sync_ops::parse_osu_beat_divisor);
+                                if self.live_sync.pending_beat_divisor.is_some() && self.live_sync.pending_beat_divisor == saved_div {
+                                    self.live_sync.pending_beat_divisor = None;
+                                }
                                 d.file = report.file;
+                                d.last_synced_sha256 = dawsu_foundation::digest::sha256_hex(d.file.original_bytes());
                                 self.osu_watch.reset_for(&d.path);
                                 self.external_osu_changed = false;
                                 self.document_generation += 1;
                                 self.export.clear();
                                 d.written = last_written(&compiled, hs_mode);
+                                let next = mixed.clone().unwrap_or_else(|| d.written.clone());
+                                if self.preferences.live_sync_enabled && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional {
+                                    d.delivery.saved(&d.sync_base, &next);
+                                }
+                                d.sync_base = next;
                                 d.left_out = report.left_out;
                                 // The difficulty is written, even when a step below returns early.
                                 self.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
@@ -498,15 +515,18 @@ impl Application {
                                     }
                                 }
                             }
-                            let with_archive_error = |error: String| match &archive_error {
-                                Some(archive) => {
-                                    format!("{error}\nCould not archive the recovery copy: {archive}")
+                            let with_save_warnings = |mut error: String| {
+                                if let Some(reason) = &keysound_error {
+                                    error.push_str(&format!("\nKeysound project was not saved: {reason}"));
                                 }
-                                None => error,
+                                if let Some(archive) = &archive_error {
+                                    error.push_str(&format!("\nCould not archive the recovery copy: {archive}"));
+                                }
+                                error
                             };
                             let current = self.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version);
                             if let Some(error) = report.gain_recovery_warning {
-                                self.error = Some(with_archive_error(error));
+                                self.error = Some(with_save_warnings(error));
                                 self.status = format!("Difficulty saved. {}", report.unfinished_record);
                                 return;
                             }
@@ -516,13 +536,13 @@ impl Application {
                                 settings.unwritten = project.settings.unwritten.clone();
                                 settings.sound_sets = project.settings.sound_sets.clone();
                                 if let Err(error) = project.save(settings) {
-                                    self.error = Some(with_archive_error(format!("Saving session settings: {error}")));
+                                    self.error = Some(with_save_warnings(format!("Saving session settings: {error}")));
                                     self.status = "Difficulty saved. Session settings could not be saved.".into();
                                     return;
                                 }
                             }
-                            if let Some(error) = &archive_error {
-                                self.error = Some(format!("Difficulty saved. Could not archive the recovery copy: {error}"));
+                            if archive_error.is_some() || keysound_error.is_some() {
+                                self.error = Some(with_save_warnings("Difficulty saved.".into()));
                             }
                             // The files dawsu! made that nothing plays now leave the mapset, in a job.
                             self.start_sweep(false);
@@ -541,7 +561,9 @@ impl Application {
                             let left_out = document.left_out.len();
                             let cleaned = report.cleaned_greenlines;
                             let added = report.added_greenlines;
-                            self.status = if archive_error.is_some() {
+                            self.status = if keysound_error.is_some() {
+                                "Difficulty saved. Keysound project was not saved.".into()
+                            } else if archive_error.is_some() {
                                 "Difficulty saved. Recovery copy is still pending.".into()
                             } else {
                                 let plural = |n: usize| if n == 1 { "" } else { "s" };
@@ -566,13 +588,18 @@ impl Application {
                                 }
                                 if parts.is_empty() { "Saved with backup".into() } else { format!("Saved with backup. {}", parts.join(" ")) }
                             };
-                            if let Some(path) = self.pending_open.take() {
+                            if let Some(path) = self.pending_open.take()
+                                && keysound_error.is_none()
+                            {
                                 self.open_now(OpenSource::Map(path));
+                            } else {
+                                self.on_live_sync_save_finished(&path, true, version);
                             }
                         }
                         Err(e) => {
                             self.error = Some(e);
                             self.status = "Save did not complete; edits kept".into();
+                            self.on_live_sync_save_finished(&path, false, version);
                         }
                     }
                 }
@@ -580,6 +607,7 @@ impl Application {
         }
         self.poll_sample_folder();
         self.poll_osu_watch();
+        self.poll_live_sync();
         if !self.is_stroke_open()
             && self
                 .document

@@ -1,0 +1,251 @@
+use crate::Application;
+use dawsu_hitsounding::{Hitsounds, MomentId};
+use dawsu_live_sync::{MomentHitsSnapshot, SyncConflict, ThreeWayMergeResult};
+use std::collections::{HashMap, HashSet};
+
+/// Document-scoped evidence only. A disk write is never proof of a stable reload.
+#[derive(Default)]
+pub(crate) struct Delivery {
+    pub(super) unconfirmed: bool,
+    auto_request: bool,
+    auto_confirm: bool,
+    pending: Option<(u64, std::time::Instant)>,
+    sending: Option<(u64, std::sync::Arc<()>)>,
+    requested: bool,
+    pub(crate) protected: HashSet<MomentId>,
+    pub(crate) observed: HashMap<MomentId, MomentHitsSnapshot>,
+    pub(crate) body_conflicts: HashMap<usize, dawsu_hitsounding::BodyState>,
+    pub(crate) protected_bodies: HashSet<usize>,
+    pub(crate) observed_bodies: HashMap<usize, dawsu_hitsounding::BodyState>,
+}
+
+impl Delivery {
+    pub(crate) fn saved(&mut self, previous: &Hitsounds, next: &Hitsounds) {
+        self.unconfirmed = true;
+        self.requested = false;
+        self.pending = None;
+        self.sending = None;
+        for (i, b) in next.bodies().iter().enumerate() {
+            if previous.bodies().get(i).is_none_or(|old| old.start() != b.start() || old.state() != b.state()) {
+                self.protected_bodies.insert(i);
+            }
+        }
+        for (i, m) in next.moments().iter().enumerate() {
+            if previous.moments().get(i).is_none_or(|old| old.time() != m.time() || MomentHitsSnapshot::from_moment(old) != MomentHitsSnapshot::from_moment(m))
+            {
+                self.protected.insert(MomentId(i));
+            }
+        }
+    }
+
+    /// Reanchor uses incoming body order. Never guess which of two sliders
+    /// should inherit a local change, or drop one that no longer has a target.
+    pub(super) fn guard_bodies(&mut self, current: &Hitsounds, incoming: &Hitsounds) -> Option<Vec<(usize, dawsu_hitsounding::BodyState)>> {
+        let mut by_start = HashMap::new();
+        for (i, b) in incoming.bodies().iter().enumerate() {
+            by_start.entry(b.start().ms().to_bits()).and_modify(|slot| *slot = None).or_insert(Some(i));
+        }
+        let mut retained = Vec::new();
+        let mut protected = HashSet::new();
+        let mut conflicts = HashMap::new();
+        for (i, body) in current.bodies().iter().enumerate() {
+            let saved = self.protected_bodies.contains(&i);
+            if !saved && !body.is_changed() {
+                continue;
+            }
+            let j = (*by_start.get(&body.start().ms().to_bits())?)?;
+            let other = &incoming.bodies()[j];
+            if saved {
+                protected.insert(j);
+            }
+            if other.state() != body.state() && (saved || other.state() != body.decompiled_state()) {
+                conflicts.insert(j, other.state());
+                retained.push((j, body.state()));
+            }
+        }
+        self.protected_bodies = protected;
+        self.observed_bodies.clear();
+        self.body_conflicts = conflicts;
+        Some(retained)
+    }
+
+    pub(super) fn guard_disk(&mut self, current: &Hitsounds, plan: &mut ThreeWayMergeResult) {
+        plan.external_edits.retain(|edit| {
+            if !self.protected.contains(&edit.moment_id) {
+                return true;
+            }
+            let local = MomentHitsSnapshot::from_moment(current.moment(edit.moment_id));
+            if local == edit.snapshot {
+                return true;
+            }
+            plan.conflicts.push(SyncConflict {
+                moment_id: edit.moment_id,
+                time_ms: edit.time_ms,
+                place_kind: edit.place_kind,
+                summary: "Stable may have saved an older version of this hit.".into(),
+                local_hits: local,
+                incoming_hits: edit.snapshot.clone(),
+            });
+            false
+        });
+        plan.deleted_clean_moments.retain(|id| {
+            if !self.protected.contains(id) {
+                return true;
+            }
+            plan.orphaned_moments.push(*id);
+            plan.orphaned_count += 1;
+            false
+        });
+        self.observed.clear();
+    }
+}
+
+impl Application {
+    /// Opt in only for this open difficulty. Never inherit consent from the old reminder.
+    pub fn live_reload_on_return(&self) -> bool {
+        self.document.as_ref().is_some_and(|doc| doc.delivery.auto_request)
+    }
+
+    pub fn set_live_reload_on_return(&mut self, enabled: bool) {
+        if let Some(doc) = self.document.as_mut() {
+            doc.delivery.auto_request = enabled;
+            doc.delivery.auto_confirm = false;
+            doc.delivery.pending = None;
+            doc.delivery.sending = None;
+            self.live_sync.bump_coarse_revision();
+            self.bump_view_revision();
+        }
+    }
+
+    pub fn live_confirm_reload(&self) -> bool {
+        self.document.as_ref().is_some_and(|doc| doc.delivery.auto_request && doc.delivery.auto_confirm)
+    }
+    pub fn set_live_confirm_reload(&mut self, enabled: bool) {
+        if let Some(doc) = self.document.as_mut() {
+            doc.delivery.auto_confirm = enabled && doc.delivery.auto_request;
+            if !enabled {
+                doc.delivery.sending = None;
+            }
+            self.live_sync.bump_coarse_revision();
+            self.bump_view_revision();
+        }
+    }
+
+    fn same_stable_editor(&self) -> bool {
+        self.preferences.live_sync_enabled
+            && self.preferences.live_sync_auto_push_edits
+            && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional
+            && self.live_sync.status == dawsu_live_sync::LiveSyncStatus::Synced
+            && self.live_sync.latest_snapshot.as_ref().is_some_and(|s| {
+                s.in_editor
+                    && s.client == dawsu_live_sync::TosuClientKind::Stable
+                    && s.resolved_path.is_some()
+                    && self.document.as_ref().is_some_and(|doc| super::snapshot_matches_document(doc, s))
+            })
+    }
+
+    pub(super) fn arm_saved_reload(&mut self) {
+        if self.live_reload_on_return()
+            && self.same_stable_editor()
+            && let Some(doc) = self.document.as_mut()
+            && !crate::practice::is_practice_mapset_path(&doc.path)
+        {
+            doc.delivery.pending = Some((doc.composer.history.version(), std::time::Instant::now()));
+        }
+    }
+
+    pub(super) fn finish_saved_reload(&mut self, success: bool) {
+        if let Some(doc) = self.document.as_mut()
+            && doc.delivery.sending.take().is_some()
+        {
+            doc.delivery.requested = success;
+            self.live_sync.bump_coarse_revision();
+            self.bump_view_revision();
+        }
+    }
+
+    pub(super) fn poll_saved_reload(&mut self) {
+        let Some(doc) = self.document.as_ref() else { return };
+        if let Some((version, _)) = &doc.delivery.sending {
+            if !self.same_stable_editor()
+                || *version != doc.composer.history.version()
+                || self.is_playing()
+                || !self.confirmed_stable_pause(dawsu_audio::monotonic_now_ns())
+                || self.external_osu_changed
+                || self.is_stroke_open()
+                || self.live_sync.pending_play_toggle.is_some()
+                || self.live_sync.pending_outbound_uri.is_some()
+                || !self.live_sync.pending_live_hitsound_deltas.is_empty()
+            {
+                self.finish_saved_reload(false);
+            }
+            return;
+        }
+        let Some((version, start)) = doc.delivery.pending else { return };
+        if !self.same_stable_editor()
+            || version != doc.composer.history.version()
+            || doc.composer.history.is_dirty()
+            || start.elapsed().as_secs() >= 60
+            || self.edit_disputed()
+            || self.external_osu_changed
+            || !self.live_sync.pending_live_hitsound_deltas.is_empty()
+        {
+            self.document.as_mut().unwrap().delivery.pending = None;
+            self.live_sync.bump_coarse_revision();
+            self.bump_view_revision();
+            return;
+        }
+        if self.busy || self.is_stroke_open() || self.live_sync.parse_job.is_some() || self.transport_busy_for_reload() || self.is_isolated_live_sync_root() {
+            return;
+        }
+        let Some(hwnd) = crate::osu_link::focused_editor(&doc.path) else { return };
+        let id = crate::osu_link::SavedMapIdentity::from_document(doc);
+        let path = doc.path.clone();
+        let hash = doc.last_synced_sha256.clone();
+        let token = std::sync::Arc::new(());
+        let weak = std::sync::Arc::downgrade(&token);
+        let delivery = &mut self.document.as_mut().unwrap().delivery;
+        let auto_confirm = delivery.auto_confirm;
+        delivery.sending = Some((version, token));
+        delivery.pending = None;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.live_sync.outbound_job = Some(rx);
+        self.live_sync.outbound_job_is_reload = true;
+        self.live_sync.bump_coarse_revision();
+        self.bump_view_revision();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::osu_link::request_saved_reload(&path, &hash, &id, hwnd, &weak, auto_confirm));
+        });
+    }
+
+    pub(crate) fn delivery_status(&self) -> Option<&'static str> {
+        let doc = self.document.as_ref()?;
+        if self.edit_disputed() {
+            Some("Resolve conflicting hits before saving.")
+        } else if self.live_sync.auto_push_due.is_some() {
+            Some("Save pending. Waiting for both editors to pause.")
+        } else if doc.delivery.pending.is_some() {
+            Some("Saved. Switch to the paused stable editor to request reload.")
+        } else if doc.delivery.sending.is_some() {
+            Some("Requesting reload in stable…")
+        } else if doc.delivery.unconfirmed && !doc.delivery.observed.is_empty() {
+            Some("Stable reported sound flags. Other fields remain unverified.")
+        } else if doc.delivery.requested && doc.delivery.auto_confirm {
+            Some("Confirmation sent. Waiting for sound flags from stable.")
+        } else if doc.delivery.requested {
+            Some("Reload requested. Check stable for a prompt. Loading unconfirmed.")
+        } else if doc.delivery.unconfirmed {
+            Some("Saved to disk. Reload manually in stable after checking unsaved work.")
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn edit_disputed(&self) -> bool {
+        self.dispute_count() != 0
+    }
+
+    pub(crate) fn dispute_count(&self) -> usize {
+        self.live_sync.pending_conflicts.len() + self.document.as_ref().map_or(0, |d| d.delivery.body_conflicts.len())
+    }
+}

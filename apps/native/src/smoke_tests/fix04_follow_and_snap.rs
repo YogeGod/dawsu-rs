@@ -238,19 +238,17 @@ fn press_during_playback_suspends_follow_and_stop_resumes() {
     });
     out.textures_delta.clear();
     let amber = crate::theme::palette().warning;
-    let has_amber_follow = out.shapes.iter().any(|cs| match &cs.shape {
+    let shape_fill_rect = |s: &egui::Shape| match s {
+        egui::Shape::Rect(r) => Some((r.fill, r.rect)),
+        egui::Shape::Path(p) => Some((p.fill, p.visual_bounding_rect())),
+        _ => None,
+    };
+    let has_amber_follow = out.shapes.iter().any(|cs| {
         // The lit fill sits 2 px inside the 26 px button (owner, 2026-12-13: a lit button never grows).
-        egui::Shape::Rect(r) => r.fill == amber && r.rect.intersects(follow_rect) && (r.rect.width() - 22.0).abs() < 1.5,
-        _ => false,
+        shape_fill_rect(&cs.shape).is_some_and(|(fill, rect)| fill == amber && rect.intersects(follow_rect) && (rect.width() - 22.0).abs() < 1.5)
     });
-    let ambers: Vec<egui::Rect> = out
-        .shapes
-        .iter()
-        .filter_map(|cs| match &cs.shape {
-            egui::Shape::Rect(r) if r.fill == amber => Some(r.rect),
-            _ => None,
-        })
-        .collect();
+    let ambers: Vec<egui::Rect> =
+        out.shapes.iter().filter_map(|cs| shape_fill_rect(&cs.shape).and_then(|(fill, rect)| (fill == amber).then_some(rect))).collect();
     assert!(has_amber_follow, "Suspended Follow button must paint with amber warning fill ({amber:?}) inside {follow_rect:?}: {ambers:?}");
 
     // 5. While Suspended, advancing playback never writes view.start_ms.
@@ -360,4 +358,86 @@ fn centre_follow_near_song_start_stays_active_when_view_clamps() {
     harness.run_steps(3);
     assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor), "the view clamp near the song start must not suspend Follow");
     assert!(harness.state().view.start_ms >= -1000.0);
+}
+
+#[test]
+fn osu_preset_follow_and_center_stay_locked_through_editing_zoom_and_seek() {
+    let scratch = Scratch::new("fix04-osu-center-lock");
+    let map = write_tempo_shift_map(&scratch, 5000);
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, map);
+    harness.run_steps(2);
+
+    {
+        let native = harness.state_mut();
+        native.app.choose_key_preset("osu!");
+        native.view.ms_per_px = 4.0;
+        native.app.seek_timeline(5000.0);
+        native.app.set_simulated_playing_for_tests(Some(false));
+    }
+    harness.run_steps(2);
+
+    // Enable Follow + Center -> Active(StationaryCursor) centered on 5000 ms.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Follow").click();
+    harness.run_steps(1);
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Center").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor));
+
+    let assert_centered = |h: &egui_kittest::Harness<'_, crate::Native>, label: &str| {
+        let g = h.state().view.drop_geom;
+        let w = (g.timeline.right() - g.time_left).max(1.0);
+        let ph = h.state().app.visual_position_ms();
+        let expected_start = ph - f64::from(w) * h.state().view.ms_per_px * 0.5;
+        let got = h.state().view.start_ms;
+        assert!((got - expected_start).abs() < 2.0, "{label}: playhead {ph} ms not centered (start_ms={got}, expected={expected_start})");
+        assert_eq!(h.state().follow.mode, FollowMode::Active(FollowStyle::StationaryCursor), "{label}: Follow + Center must stay active");
+    };
+    assert_centered(&harness, "after enabling Follow + Center");
+
+    // 1. Paused wheel seek in osu! preset keeps playhead centered.
+    harness.state_mut().app.command("seekForward");
+    harness.run_steps(2);
+    assert_centered(&harness, "after paused seekForward");
+
+    // 2. Off-center Alt+Wheel zoom in osu! preset keeps playhead centered and active.
+    let lane_rect = harness.state().view.header_rects[0].1;
+    let off_center_pt = Pos2::new(lane_rect.right() + 60.0, lane_rect.center().y);
+    let before_ms_per_px = harness.state().view.ms_per_px;
+    harness.input_mut().events.push(Event::PointerMoved(off_center_pt));
+    harness.input_mut().events.push(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, 2.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::ALT,
+    });
+    harness.run_steps(2);
+    assert!(harness.state().view.ms_per_px < before_ms_per_px, "Alt+Wheel must zoom in under osu! preset");
+    assert_centered(&harness, "after off-center Alt+Wheel zoom while paused");
+
+    // 3. Start playback, edit/click on the timeline canvas AND zoom while playing -> Follow + Center stay locked!
+    harness.key_press(egui::Key::Space);
+    harness.step();
+    assert!(harness.state().app.is_playing());
+    harness.state_mut().app.advance_simulated_playback_for_tests(300.0);
+    harness.run_steps(2);
+
+    let edit_pt = Pos2::new(lane_rect.right() + 180.0, lane_rect.center().y);
+    harness.input_mut().events.push(Event::PointerMoved(edit_pt));
+    harness.input_mut().events.push(Event::PointerButton { pos: edit_pt, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+    harness.input_mut().events.push(Event::PointerButton { pos: edit_pt, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+    harness.run_steps(2);
+    assert_centered(&harness, "after editing click during playback in osu! preset");
+
+    harness.input_mut().events.push(Event::PointerMoved(off_center_pt));
+    harness.input_mut().events.push(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0.0, -2.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::ALT,
+    });
+    harness.run_steps(2);
+    assert_centered(&harness, "after Alt+Wheel zoom during playback in osu! preset");
 }

@@ -147,6 +147,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
     let mut asks = Vec::new();
 
     crate::chrome::well(ui, 32.0, |ui| {
+        ui.spacing_mut().button_padding.x = 5.0;
         let p = crate::theme::palette();
         let ink = if has_external { p.accent_text_on(p.selected) } else { p.text };
         let fill = if has_external { p.selected } else { Color32::TRANSPARENT };
@@ -156,7 +157,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
                 None => egui::Button::new(RichText::new("🎹").size(11.0).color(ink)).min_size(vec2(24.0, 26.0)),
             }
         } else {
-            let short = truncate_chars(&full_name, 18);
+            let short = truncate_chars(&full_name, 14);
             let text = RichText::new(format!("{short} ▾")).size(12.0).color(ink);
             match crate::chrome::icon(ui.ctx(), "Piano") {
                 Some(t) => egui::Button::image_and_text(egui::Image::new((t.id(), vec2(13.0, 13.0))).tint(ink), text).min_size(vec2(0.0, 26.0)),
@@ -178,7 +179,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
         if !compact {
             let edit = ui
                 .add_enabled_ui(loaded_vst3, |ui| {
-                    crate::chrome::icon_button(ui, "EditInstrument", vec2(31.0, 26.0), 13.0, Color32::TRANSPARENT, p.selected, false, p.text)
+                    crate::chrome::icon_button(ui, "EditInstrument", vec2(26.0, 26.0), 13.0, Color32::TRANSPARENT, p.selected, false, p.text)
                 })
                 .inner;
             edit.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, loaded_vst3, "Open plugin editor"));
@@ -196,17 +197,10 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
             }
         }
 
-        let inst_btn = if compact {
-            egui::Button::new(RichText::new("▾").size(11.0).color(p.text))
-                .fill(Color32::TRANSPARENT)
-                .corner_radius(crate::theme::RADIUS_SMALL)
-                .min_size(vec2(18.0, 26.0))
-        } else {
-            egui::Button::new(RichText::new("Instrument ▾").size(12.0).color(p.text))
-                .fill(Color32::TRANSPARENT)
-                .corner_radius(crate::theme::RADIUS_SMALL)
-                .min_size(vec2(0.0, 26.0))
-        };
+        let inst_btn = egui::Button::new(RichText::new("▾").size(if compact { 11.0 } else { 12.0 }).color(p.text))
+            .fill(Color32::TRANSPARENT)
+            .corner_radius(crate::theme::RADIUS_SMALL)
+            .min_size(vec2(if compact { 18.0 } else { 20.0 }, 26.0));
         let any_notes = summary.as_ref().is_some_and(|s| s.tracks.iter().any(|t| t.note_count > 0));
         let dirty = summary.as_ref().is_some_and(|s| s.dirty);
         let (inst_resp, _) = egui::containers::menu::MenuButton::from_button(inst_btn).ui(ui, |ui| {

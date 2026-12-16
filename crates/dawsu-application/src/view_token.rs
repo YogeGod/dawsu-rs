@@ -35,6 +35,7 @@ pub struct ViewStateToken {
     dirty: bool,
     mixer_fx_revision: u64,
     keysound_history_revision: u64,
+    live_sync_revision: u64,
 }
 
 impl ViewStateToken {
@@ -82,6 +83,7 @@ impl Application {
             dirty: self.is_dirty(),
             mixer_fx_revision: self.mixer_fx_revision(),
             keysound_history_revision: self.keysound_history.revision,
+            live_sync_revision: self.live_sync.coarse_revision(),
         }
     }
 }

@@ -8,13 +8,16 @@
 use std::path::{Path, PathBuf};
 
 /// Calls whose radius argument is checked, with the argument's index.
-const CALLS: [(&str, usize); 8] = [
+const CALLS: [(&str, usize); 11] = [
     ("rect_filled(", 1),
     ("rect_stroke(", 1),
     (".rect(", 1),
     ("RectShape::filled(", 1),
     ("RectShape::stroke(", 1),
     ("RectShape::new(", 1),
+    ("squircle(", 2),
+    ("squircle_filled(", 2),
+    ("squircle_stroke(", 2),
     ("corner_radius(", 0),
     ("CornerRadius::same(", 0),
 ];
@@ -147,9 +150,9 @@ fn every_corner_radius_comes_from_the_theme() {
 
 #[test]
 fn the_scan_finds_literal_radii_in_one_and_many_lines() {
-    let text = "p.rect_filled(r, 4.0, c);\np.rect(\n    r,\n    6,\n    f,\n    s,\n    k,\n);\nf.corner_radius(8);\nCornerRadius::same(3);\nCornerRadius { nw: 0, ne: 5, sw: 0, se: 0 };\np.rect_filled(t, if small { 4.0 } else { 6.0 }, f);\np.rect_stroke(r, corner + 2.0, s, k);\n";
+    let text = "p.rect_filled(r, 4.0, c);\np.rect(\n    r,\n    6,\n    f,\n    s,\n    k,\n);\nf.corner_radius(8);\nCornerRadius::same(3);\nCornerRadius { nw: 0, ne: 5, sw: 0, se: 0 };\np.rect_filled(t, if small { 4.0 } else { 6.0 }, f);\np.rect_stroke(r, corner + 2.0, s, k);\nsquircle_filled(p, r, CornerRadius::same(7), f);\nsquircle(p, r, 9, f, s);\n";
     let found: Vec<String> = literal_radii(text).into_iter().map(|(_, a)| a).collect();
-    assert_eq!(found, ["4.0", "if small { 4.0 } else { 6.0 }", "corner + 2.0", "6", "8", "3", "ne: 5"]);
-    let fine = "p.rect_filled(r, 0.0, c);\np.rect_filled(r, theme::RADIUS_SMALL, c);\nCornerRadius::same(radius);\nf.corner_radius(CornerRadius { nw: r, ne: r, sw: 0, se: 0 });\nfn rect_filled(r: Rect, radius: u8) {}\np.rect_filled(r, theme::radius_round(halo), c);\np.rect_filled(r, x.0, c);\n";
+    assert_eq!(found, ["4.0", "if small { 4.0 } else { 6.0 }", "corner + 2.0", "6", "9", "CornerRadius::same(7)", "8", "3", "7", "ne: 5"]);
+    let fine = "p.rect_filled(r, 0.0, c);\np.rect_filled(r, theme::RADIUS_SMALL, c);\nsquircle_filled(p, r, theme::CONTROL, c);\nCornerRadius::same(radius);\nf.corner_radius(CornerRadius { nw: r, ne: r, sw: 0, se: 0 });\nfn rect_filled(r: Rect, radius: u8) {}\np.rect_filled(r, theme::radius_round(halo), c);\np.rect_filled(r, x.0, c);\n";
     assert!(literal_radii(fine).is_empty(), "{:?}", literal_radii(fine));
 }

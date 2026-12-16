@@ -54,15 +54,13 @@ pub fn accent_bar_rect(pill_rect: Rect, compact: bool) -> Rect {
 
 /// Whether the compact inline Kit icon sits inside the `Drums` pill.
 ///
-/// Shown whenever a map is open and not in Keysounds mode if either `Drums` is active (Focus or
-/// Studio) or a Drum VST3 is loaded in `Studio` mode on `Hitsounds`. Hidden in `Focus` Hitsounds so
-/// the Focus toolbar stays minimal at `1024 px`.
-pub fn should_show_inline_kit(open: bool, drums_on: bool, keys: bool, preset: WorkspacePreset, has_drum_vst: bool) -> bool {
-    open && !keys && (drums_on || (!preset.is_focus() && has_drum_vst))
+/// Show the kit in Drums and when a loaded drum instrument is available in Hitsounds.
+pub fn should_show_inline_kit(open: bool, drums_on: bool, keys: bool, _preset: WorkspacePreset, has_drum_vst: bool) -> bool {
+    open && !keys && (drums_on || has_drum_vst)
 }
 
-const PILL_H: f32 = 26.0;
-const ICON_PX: f32 = 13.0;
+const PILL_H: f32 = 28.0;
+const ICON_PX: f32 = 14.0;
 const KIT_SIDE: f32 = 18.0;
 const KIT_ICON_PX: f32 = 11.0;
 
@@ -70,6 +68,11 @@ fn paint_pill_frame(ui: &egui::Ui, rect: Rect, mode: Mode, on: bool, hovered: bo
     let pal = crate::theme::palette();
     let mode_pal = mode.palette();
     let painter = ui.painter_at(rect.expand(1.0));
+    if on && mode == Mode::Hitsounds && pal == crate::theme::DARK {
+        crate::chrome::squircle(&painter, rect, crate::theme::CONTROL, Color32::from_rgb(65, 38, 47), Stroke::new(1., Color32::from_rgb(112, 64, 85)));
+        painter.rect_filled(accent_bar_rect(rect, compact), CornerRadius::same(crate::theme::RADIUS_MARK), mode_pal.accent);
+        return;
+    }
     let fill = if on {
         active_fill(mode_pal.accent)
     } else if hovered && open {
@@ -88,10 +91,12 @@ fn mode_ink(mode: Mode, on: bool, open: bool) -> Color32 {
     let pal = crate::theme::palette();
     if !open {
         pal.disabled
+    } else if on && mode == Mode::Hitsounds && pal == crate::theme::DARK {
+        Color32::from_rgb(255, 121, 158)
     } else if on {
         mode.palette().text
     } else {
-        pal.text
+        pal.secondary
     }
 }
 
@@ -109,13 +114,34 @@ fn paint_mode_content(ui: &egui::Ui, rect: Rect, icon_name: &str, pad_l: f32, ga
 
 fn standard_mode_pill(ui: &mut egui::Ui, mode: Mode, icon_name: &str, text: &str, on: bool, open: bool, compact: bool) -> egui::Response {
     let ink = mode_ink(mode, on, open);
-    let font = if on { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) };
+    let font = if on { crate::theme::semibold(13.0) } else { FontId::proportional(13.0) };
     let galley = (!compact && !text.is_empty()).then(|| ui.painter().layout_no_wrap(text.to_string(), font, ink));
-    let pad_l = 9.0;
-    let width = if compact { 25.0 } else { pad_l * 2.0 + ICON_PX + 6.0 + galley.as_ref().map_or(0.0, |g| g.size().x) };
+    let pad_l = if ui.ctx().content_rect().width() >= 1680. {
+        16.
+    } else if crate::strip::separate_panel_row(ui.ctx()) {
+        // Give the three named tabs equal breathing room as the full row becomes available.
+        8. + ((ui.ctx().content_rect().width() - 950.) / 2.).clamp(0., 5.)
+    } else {
+        9.
+    };
+    let named = compact && on && matches!(mode, Mode::Hitsounds) && crate::ribbon::small_row(ui) && ui.ctx().content_rect().width() >= 600.;
+    let width = if named {
+        90.
+    } else if compact && crate::ribbon::small_row(ui) {
+        22.
+    } else if compact {
+        25.0
+    } else {
+        pad_l * 2.0 + ICON_PX + 6.0 + galley.as_ref().map_or(0.0, |g| g.size().x)
+    };
     let (rect, response) = ui.allocate_exact_size(vec2(width, PILL_H), if open { Sense::click() } else { Sense::hover() });
     paint_pill_frame(ui, rect, mode, on, response.hovered(), open, compact);
-    paint_mode_content(ui, rect, icon_name, pad_l, galley, ink);
+    if named {
+        crate::chrome::draw(ui, icon_name, rect.left_center() + vec2(13., 0.), 15., ink);
+        ui.painter().text(rect.center() + vec2(9., 0.), egui::Align2::CENTER_CENTER, text, crate::theme::semibold(12.5), ink);
+    } else {
+        paint_mode_content(ui, rect, icon_name, pad_l, galley, ink);
+    }
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, open, on, text));
     response
 }
@@ -135,7 +161,7 @@ fn drums_with_inline_kit(
     let pal = crate::theme::palette();
     let mode_pal = Mode::Drums.palette();
     let ink = mode_ink(Mode::Drums, drums_on, open);
-    let font = if drums_on { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) };
+    let font = if drums_on { crate::theme::semibold(13.0) } else { FontId::proportional(13.0) };
     let galley = (!compact).then(|| ui.painter().layout_no_wrap("Drums".to_string(), font, ink));
 
     let pad_l = if compact { 6.0 } else { 9.0 };
@@ -336,7 +362,7 @@ mod tests {
     fn inline_kit_visibility_respects_focus_studio_and_vst_presence() {
         assert!(!should_show_inline_kit(false, false, false, WorkspacePreset::Studio, true), "no map open");
         assert!(!should_show_inline_kit(true, false, true, WorkspacePreset::Studio, true), "hidden in Keysounds");
-        assert!(!should_show_inline_kit(true, false, false, WorkspacePreset::Focus, true), "hidden in Focus Hitsounds even with VST");
+        assert!(should_show_inline_kit(true, false, false, WorkspacePreset::Focus, true), "legacy profiles also get Studio controls");
         assert!(should_show_inline_kit(true, false, false, WorkspacePreset::Studio, true), "shown in Studio Hitsounds when Drum VST loaded");
         assert!(should_show_inline_kit(true, true, false, WorkspacePreset::Focus, false), "shown in Focus Drums");
         assert!(should_show_inline_kit(true, true, false, WorkspacePreset::Studio, false), "shown in Studio Drums");

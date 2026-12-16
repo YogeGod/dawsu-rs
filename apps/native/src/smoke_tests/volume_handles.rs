@@ -506,7 +506,7 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
     }
     assert_eq!(harness.state().scene.as_ref().unwrap().snap_mode, "grid");
 
-    // 2. Select tool double-click-and-drag on empty lane inserts hits at 35% volume in 1 undo step.
+    // 2. A quick second press followed by a drag selects, even inside the double-click window.
     let (lane_y, tl) = {
         let s = harness.state();
         let (_, r) = s.view.header_rects[0];
@@ -553,14 +553,12 @@ fn cubase_drum_editor_insert_vol_presets_and_select_double_click_drag() {
 
     double_click_drag(&mut harness, start_pos, end_pos);
 
-    assert!(
-        total_hits(harness.state()) >= hits_before + 2,
-        "Select double-click-and-drag on empty lane must repeat-insert hits (before={hits_before}, after={})",
-        total_hits(harness.state())
-    );
+    assert_eq!(total_hits(harness.state()), hits_before, "Select must not paint notes during a drag");
+    double_click_drag(&mut harness, start_pos, start_pos);
+    assert_eq!(total_hits(harness.state()), hits_before + 1, "A stationary double-click still inserts one hit");
     let new_vols = moment_volumes(harness.state());
     assert_eq!(*new_vols.last().unwrap(), 35, "Newly inserted hit must use toolbar Insert Vol (35%): {new_vols:?}");
-    // Single Ctrl+Z reverts the entire double-click paint drag.
+    // Single Ctrl+Z reverts the insertion.
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(2);
     assert_eq!(total_hits(harness.state()), hits_before);

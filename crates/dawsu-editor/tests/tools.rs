@@ -256,7 +256,35 @@ fn esc_during_a_select_drag_restores_the_positions() {
 }
 
 #[test]
-fn select_double_click_and_drag_inserts_on_empty_and_wipes_on_existing_hit() {
+fn select_double_click_inserts_once_but_dragging_from_empty_space_selects() {
+    let mut f = Fake::new(&[(1125.0, 3)]);
+    let mut tb = tool(ToolKind::Select, &mut f);
+    let double = with(p(1010.0, 3), |e| e.click_count = 2);
+    tb.down(&mut f, double);
+    tb.moved(&mut f, p(1250.0, 3));
+    assert!(matches!(f.preview, ToolPreview::Marquee { .. }));
+    tb.up(&mut f, p(1250.0, 3));
+    assert_eq!(f.selection.items(), &HashSet::from([0]));
+    assert_eq!(f.hits(), vec![(1125.0, 3)]);
+    assert!(f.history.steps().is_empty());
+
+    // A fast drag can deliver its first movement on release, or return to its starting point.
+    tb.down(&mut f, double);
+    tb.up(&mut f, p(1250.0, 3));
+    tb.down(&mut f, double);
+    tb.moved(&mut f, p(1250.0, 3));
+    tb.up(&mut f, double);
+    assert!(f.history.steps().is_empty());
+
+    tb.down(&mut f, double);
+    assert_eq!(f.hits(), vec![(1125.0, 3)]);
+    tb.up(&mut f, p(1010.0, 3));
+    assert_eq!(f.hits(), vec![(1000.0, 3), (1125.0, 3)]);
+    assert_eq!(f.history.steps(), vec!["Draw"]);
+}
+
+#[test]
+fn select_double_click_and_drag_wipes_on_existing_hit() {
     let mut f = Fake::new(&[(500.0, 0), (625.0, 0), (2000.0, 0)]);
     let mut tb = tool(ToolKind::Select, &mut f);
     let double = |ms, row| with(p(ms, row), |e| e.click_count = 2);
@@ -268,13 +296,6 @@ fn select_double_click_and_drag_inserts_on_empty_and_wipes_on_existing_hit() {
     tb.up(&mut f, p(630.0, 0));
     assert_eq!(f.hits(), vec![(2000.0, 0)]);
     assert_eq!(f.history.steps(), vec!["Erase"]);
-
-    // Double-click-and-drag on empty space inserts and repeat-paints along snapped steps in 1 undo step.
-    tb.down(&mut f, double(1010.0, 3));
-    tb.moved(&mut f, p(1250.0, 3));
-    tb.up(&mut f, p(1250.0, 3));
-    assert_eq!(f.hits(), vec![(1000.0, 3), (1125.0, 3), (1250.0, 3), (2000.0, 0)]);
-    assert_eq!(f.history.steps(), vec!["Erase", "Draw"]);
 }
 
 #[test]

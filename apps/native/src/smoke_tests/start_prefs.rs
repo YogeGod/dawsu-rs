@@ -37,7 +37,7 @@ fn preferences_every_tab_toggles_and_resets_on_scratch_data() {
     click_first(&mut harness, "Clean redundant greenlines on Save & Export");
     assert_ne!(harness.state().app.preferences().clean_redundant_greenlines, clean);
     let reload = harness.state().app.preferences().reload_osu_after_save;
-    click_first(&mut harness, "Reload osu! editor after Save");
+    click_first(&mut harness, "Remind me to reload osu! after Save");
     assert_ne!(harness.state().app.preferences().reload_osu_after_save, reload);
     let on_top = harness.state().app.preferences().vst3_always_on_top;
     harness.get_by_label("Keep plugin windows always on top").scroll_to_me();
