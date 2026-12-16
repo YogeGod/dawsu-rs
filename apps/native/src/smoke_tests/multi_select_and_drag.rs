@@ -236,6 +236,12 @@ fn media_browser_ctrl_shift_multi_select_imports_and_drags_multiple_samples() {
     click_at(&mut harness, pos_c, CTRL);
     assert_eq!(harness.state().browser.selected_keys().len(), 2, "Ctrl+click must select two samples");
 
+    // The loading notice changes the footer height. Let the selected preview
+    // settle before kittest records the button coordinates for its click.
+    step_until(&mut harness, Duration::from_secs(5), |n| {
+        n.app.media_preview_snapshot().is_some_and(|s| Some(s.key.as_str()) == n.browser.selected_key() && !s.loading)
+    });
+    harness.run_steps(2);
     // Click "Import selected (2)" -> adds both lanes in one undo step.
     let lanes_before = harness.state().lanes.rows.len();
     harness.get_by_label("Import selected (2)").click();
