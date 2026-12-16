@@ -1,8 +1,8 @@
 //! Lockstep Cycle, Song Object selection sync, Beat Snap Divisor sync, and unified outbound URI
 //! dispatch for `osu!stable` Editor Live Sync.
 
-use crate::live_sync_merge::expected_window_title_for_doc;
 use crate::Application;
+use crate::live_sync_merge::expected_window_title_for_doc;
 use dawsu_editor::tempo::SnapSpacing;
 use dawsu_live_sync::{
     LiveSyncStatus, MAX_OSU_EDIT_SELECTION_COMBOS, OUTBOUND_ECHO_SUPPRESS_NS, OUTBOUND_PLAY_SUPPRESS_NS, SyncAudioRouting, SyncDirection, TransportState,
@@ -86,11 +86,7 @@ impl Application {
     /// `dawsu-audio` never wraps independently against `osu!stable`; restored immediately when Sync
     /// turns off or enters `EditsOnly`.
     pub(crate) fn effective_audio_cycle(&self) -> Option<(f64, f64)> {
-        if self.live_sync.is_transport_synced(&self.preferences) {
-            None
-        } else {
-            self.cycle.then_some((self.locator_left, self.locator_right))
-        }
+        if self.live_sync.is_transport_synced(&self.preferences) { None } else { self.cycle.then_some((self.locator_left, self.locator_right)) }
     }
 
     /// Re-synchronizes `dawsu-audio`'s Cycle range with the current Live Sync transport state.
@@ -218,11 +214,7 @@ impl Application {
             }
         }
 
-        if matched == picked {
-            Some((earliest_ms, target_combos))
-        } else {
-            Some((earliest_ms, Vec::new()))
-        }
+        if matched == picked { Some((earliest_ms, target_combos)) } else { Some((earliest_ms, Vec::new())) }
     }
 
     /// Forwards a committed `dawsu!` seek to `osu!stable` via `osu://edit/MM:SS:mmm` when Live Sync
@@ -284,12 +276,8 @@ impl Application {
             return;
         }
         if !immediate || self.live_sync.outbound_job.is_some() {
-            self.live_sync.pending_outbound_uri = Some(PendingOutboundUri {
-                ms,
-                combos,
-                queued_at: Instant::now(),
-                delay: if immediate { Duration::ZERO } else { OUTBOUND_COALESCE_DELAY },
-            });
+            self.live_sync.pending_outbound_uri =
+                Some(PendingOutboundUri { ms, combos, queued_at: Instant::now(), delay: if immediate { Duration::ZERO } else { OUTBOUND_COALESCE_DELAY } });
             return;
         }
         self.live_sync.pending_outbound_uri = None;
@@ -313,20 +301,11 @@ impl Application {
                 && !self.is_stroke_open()
                 && !self.live_sync.clock_lock.is_suppressed(now_ns)
             {
-                self.live_sync.pending_outbound_uri = Some(PendingOutboundUri {
-                    ms: self.position_ms(),
-                    combos: Vec::new(),
-                    queued_at: Instant::now(),
-                    delay: OUTBOUND_COALESCE_DELAY,
-                });
+                self.live_sync.pending_outbound_uri =
+                    Some(PendingOutboundUri { ms: self.position_ms(), combos: Vec::new(), queued_at: Instant::now(), delay: OUTBOUND_COALESCE_DELAY });
             }
         }
-        let ready = self
-            .live_sync
-            .pending_outbound_uri
-            .as_ref()
-            .is_some_and(|p| p.queued_at.elapsed() >= p.delay)
-            && self.live_sync.outbound_job.is_none();
+        let ready = self.live_sync.pending_outbound_uri.as_ref().is_some_and(|p| p.queued_at.elapsed() >= p.delay) && self.live_sync.outbound_job.is_none();
         if ready && let Some(pending) = self.live_sync.pending_outbound_uri.take() {
             self.dispatch_outbound_uri(pending.ms, pending.combos, true);
         }
@@ -364,8 +343,7 @@ impl Application {
         self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_PLAY_SUPPRESS_NS);
         let seek_ms = if now_playing {
             let dawsu_pos = self.position_ms();
-            let leader_pos =
-                self.live_sync.clock_lock.leader_song_ms(now_ns).or_else(|| self.live_sync.latest_snapshot.as_ref().and_then(|s| s.live_time_ms));
+            let leader_pos = self.live_sync.clock_lock.leader_song_ms(now_ns).or_else(|| self.live_sync.latest_snapshot.as_ref().and_then(|s| s.live_time_ms));
             leader_pos.is_none_or(|t| (dawsu_pos - t).abs() > 40.0).then_some(dawsu_pos)
         } else {
             None

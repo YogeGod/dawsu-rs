@@ -346,11 +346,7 @@ mod win {
                     let mut len = path_buf.len() as u32;
                     // SAFETY: `handle.0` has `PROCESS_QUERY_INFORMATION`; `path_buf` has `len` elements.
                     let path_ok = unsafe { QueryFullProcessImageNameW(handle.0, 0, path_buf.as_mut_ptr(), &mut len) } != 0;
-                    let exe_path = if path_ok {
-                        PathBuf::from(OsString::from_wide(&path_buf[..len as usize]))
-                    } else {
-                        PathBuf::new()
-                    };
+                    let exe_path = if path_ok { PathBuf::from(OsString::from_wide(&path_buf[..len as usize])) } else { PathBuf::new() };
                     let lower = exe_path.to_string_lossy().to_ascii_lowercase();
                     let mut is_wow64: i32 = 0;
                     // SAFETY: `handle.0` has `PROCESS_QUERY_INFORMATION`.
@@ -508,11 +504,7 @@ mod win {
         }
 
         let beatmap_ptr = read_beatmap_ptr(handle, addrs);
-        let live_beat_divisor = if status == OSU_STATE_EDIT {
-            editor_win::read_live_beat_divisor(handle, editor_slots, beatmap_ptr)
-        } else {
-            None
-        };
+        let live_beat_divisor = if status == OSU_STATE_EDIT { editor_win::read_live_beat_divisor(handle, editor_slots, beatmap_ptr) } else { None };
         let (artist, title, version, beatmap_file) = if beatmap_ptr >= 0x10000 {
             let artist = read_u32(handle, beatmap_ptr + 0x18).and_then(|p| read_csharp_string(handle, p));
             let title = read_u32(handle, beatmap_ptr + 0x24).and_then(|p| read_csharp_string(handle, p));
@@ -665,9 +657,8 @@ mod win {
                             }
                         }
 
-                        let is_actively_playing = status == OSU_STATE_EDIT
-                            && !sent_stationary_pause_tick
-                            && last_change_at.is_some_and(|t| now.duration_since(t) < pause_hold);
+                        let is_actively_playing =
+                            status == OSU_STATE_EDIT && !sent_stationary_pause_tick && last_change_at.is_some_and(|t| now.duration_since(t) < pause_hold);
                         let bm_ptr_now = if status == OSU_STATE_EDIT { read_beatmap_ptr(handle.0, &addrs) } else { 0 };
                         let bm_ptr_changed = bm_ptr_now >= 0x10000 && bm_ptr_now != last_beatmap_ptr;
                         if bm_ptr_changed {
@@ -696,21 +687,16 @@ mod win {
                             last_editor_slot_scan = Some(now);
                         }
 
-                        let effective_objects_interval = if is_actively_playing {
-                            adaptive_live_objects_interval.max(Duration::from_millis(250))
-                        } else {
-                            adaptive_live_objects_interval
-                        };
+                        let effective_objects_interval =
+                            if is_actively_playing { adaptive_live_objects_interval.max(Duration::from_millis(250)) } else { adaptive_live_objects_interval };
                         let live_objects_due = status == OSU_STATE_EDIT
                             && bm_ptr_now >= 0x10000
                             && editor_slots.hom_static_slot.is_some()
                             && last_live_objects_at.is_none_or(|t| t.elapsed() >= effective_objects_interval);
-                        let divisor_changed = live_objects_due
-                            && editor_slots.editor_static_slot.is_some()
-                            && {
-                                let div = editor_win::read_live_beat_divisor(handle.0, &editor_slots, bm_ptr_now);
-                                div.is_some() && last_snap_key.as_ref().is_none_or(|(_, _, d)| *d != div)
-                            };
+                        let divisor_changed = live_objects_due && editor_slots.editor_static_slot.is_some() && {
+                            let div = editor_win::read_live_beat_divisor(handle.0, &editor_slots, bm_ptr_now);
+                            div.is_some() && last_snap_key.as_ref().is_none_or(|(_, _, d)| *d != div)
+                        };
 
                         if snap_due || status_changed || bm_ptr_changed || divisor_changed {
                             last_snap_at = Some(now);
@@ -755,12 +741,7 @@ mod win {
                             {
                                 let diff = live_tracker.ingest(bm_key, objects);
                                 if !diff.is_empty() {
-                                    send_control(
-                                        &tx,
-                                        wake.as_ref(),
-                                        &stop,
-                                        DirectEvent::LiveEditorDiff { diff: Box::new(diff), received_at: now },
-                                    );
+                                    send_control(&tx, wake.as_ref(), &stop, DirectEvent::LiveEditorDiff { diff: Box::new(diff), received_at: now });
                                 }
                             }
                         }
@@ -793,8 +774,8 @@ mod win {
         #[test]
         #[ignore]
         fn live_probe_running_osu_stable_readonly() {
-            use crate::editor_mem::win as editor_win;
             use crate::editor_mem::LiveEditorTracker;
+            use crate::editor_mem::win as editor_win;
 
             let FoundOsu::Stable { handle, exe_path } = find_osu_process() else {
                 panic!("osu!stable is not currently running");

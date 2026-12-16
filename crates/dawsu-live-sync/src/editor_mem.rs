@@ -737,10 +737,7 @@ mod tests {
             sample_set: 2,
             addition_set: 0,
             selected: false,
-            edge_sounds: vec![
-                LiveEdgeSound { sound_type: 2, sample_set: 2, addition_set: 0 },
-                LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 },
-            ],
+            edge_sounds: vec![LiveEdgeSound { sound_type: 2, sample_set: 2, addition_set: 0 }, LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 }],
         };
         assert!(tracker.ingest("map.osu", vec![slider.clone()]).is_empty());
 

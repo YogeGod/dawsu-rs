@@ -357,8 +357,8 @@ impl ClockLock {
                     // On slower poll rates (e.g. `tosu` default `POLL_RATE = 150 ms`), a single
                     // clean advancing tick (>= 80 ms wall time within ±6% of a standard osu! rate)
                     // starts playback immediately without false-triggering on paused beat scrolls.
-                    let ready_to_start = (self.advance_streak >= 2 && span_ok)
-                        || (dt_song_ms >= 25.0 && dt_wall_ms >= 80.0 && is_near_standard_rate(implied_rate));
+                    let ready_to_start =
+                        (self.advance_streak >= 2 && span_ok) || (dt_song_ms >= 25.0 && dt_wall_ms >= 80.0 && is_near_standard_rate(implied_rate));
                     if ready_to_start {
                         let initial_rate = self.estimate_startup_rate();
                         self.rate = initial_rate;

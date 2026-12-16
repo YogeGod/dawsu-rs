@@ -614,9 +614,8 @@ impl Application {
                 }
                 LiveSyncEvent::LiveEditorDiff { diff, source, .. } => {
                     let active_bm = self.live_sync.latest_snapshot.as_ref().and_then(|s| s.beatmap_file.as_deref());
-                    let bm_matches = active_bm.is_some_and(|bm| {
-                        if cfg!(windows) { bm.eq_ignore_ascii_case(&diff.beatmap_file) } else { bm == diff.beatmap_file }
-                    });
+                    let bm_matches =
+                        active_bm.is_some_and(|bm| if cfg!(windows) { bm.eq_ignore_ascii_case(&diff.beatmap_file) } else { bm == diff.beatmap_file });
                     if source == self.live_sync.active_source && bm_matches {
                         let diff = *diff;
                         self.live_sync.pending_live_hitsound_deltas.extend(diff.hitsound_deltas);

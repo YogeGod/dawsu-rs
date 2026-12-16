@@ -422,7 +422,22 @@ pub(crate) fn prepare_save(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PreparedSave, String> {
-    let PrepareSaveInput { file, hits, written, expected, path, backups, hs, owned, defaults, pending, project, review, clean_redundant_greenlines, beat_divisor_override } = input;
+    let PrepareSaveInput {
+        file,
+        hits,
+        written,
+        expected,
+        path,
+        backups,
+        hs,
+        owned,
+        defaults,
+        pending,
+        project,
+        review,
+        clean_redundant_greenlines,
+        beat_divisor_override,
+    } = input;
     let root = path.parent().ok_or("Missing mapset folder")?;
     let inputs = if review {
         let defaults_list = crate::pending::sample_folder(defaults);

@@ -29,7 +29,15 @@ impl FollowState {
 
     /// Centers the timeline on `playhead_ms` while Live Sync actively locks transport with
     /// `osu!stable`, without touching saved `mode`/`centre` preferences or fighting ruler/cycle drags.
-    pub fn sync_center_for_live_sync(&mut self, active: bool, interacting: bool, seek_revision: u64, playhead_ms: f64, width_ms: f64, zoomed: bool) -> Option<f64> {
+    pub fn sync_center_for_live_sync(
+        &mut self,
+        active: bool,
+        interacting: bool,
+        seek_revision: u64,
+        playhead_ms: f64,
+        width_ms: f64,
+        zoomed: bool,
+    ) -> Option<f64> {
         if !active {
             self.last_live_sync_center_bits = None;
             return None;

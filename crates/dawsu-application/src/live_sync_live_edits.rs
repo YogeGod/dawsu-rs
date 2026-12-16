@@ -406,9 +406,8 @@ impl Application {
             }
             // Suppress inbound selection mirrors while an outbound `dawsu! -> osu!` URI is in flight
             // or inside its echo-suppression window so local clicks never flicker back.
-            let outbound_busy = self.live_sync.outbound_job.is_some()
-                || self.live_sync.pending_outbound_uri.is_some()
-                || self.live_sync.clock_lock.is_suppressed(now_ns);
+            let outbound_busy =
+                self.live_sync.outbound_job.is_some() || self.live_sync.pending_outbound_uri.is_some() || self.live_sync.clock_lock.is_suppressed(now_ns);
             if !outbound_busy {
                 self.apply_live_osu_selection(&sel);
             }
@@ -708,20 +707,53 @@ SliderTickRate: 1
 
         // Toggle Clap ON then OFF in one queued batch -> must be a clean no-op, NOT stuck ON!
         let toggle_on_off = vec![
-            LiveObjectHitsoundDelta { start_time_ms: 1000, end_time_ms: 1000, kind: LiveObjectKind::Circle, sound_type: 10, sample_set: 0, addition_set: 0, edge_sounds: Vec::new() },
-            LiveObjectHitsoundDelta { start_time_ms: 1000, end_time_ms: 1000, kind: LiveObjectKind::Circle, sound_type: 2, sample_set: 0, addition_set: 0, edge_sounds: Vec::new() },
+            LiveObjectHitsoundDelta {
+                start_time_ms: 1000,
+                end_time_ms: 1000,
+                kind: LiveObjectKind::Circle,
+                sound_type: 10,
+                sample_set: 0,
+                addition_set: 0,
+                edge_sounds: Vec::new(),
+            },
+            LiveObjectHitsoundDelta {
+                start_time_ms: 1000,
+                end_time_ms: 1000,
+                kind: LiveObjectKind::Circle,
+                sound_type: 2,
+                sample_set: 0,
+                addition_set: 0,
+                edge_sounds: Vec::new(),
+            },
         ];
         assert!(!app.apply_live_osu_hitsound_deltas(&toggle_on_off));
 
         // Bank cycle Normal(1) -> Soft(2) -> Drum(3) in one batch -> must land ONLY on Drum, never dual hitnormals!
         let bank_cycle = vec![
-            LiveObjectHitsoundDelta { start_time_ms: 1000, end_time_ms: 1000, kind: LiveObjectKind::Circle, sound_type: 2, sample_set: 1, addition_set: 0, edge_sounds: Vec::new() },
-            LiveObjectHitsoundDelta { start_time_ms: 1000, end_time_ms: 1000, kind: LiveObjectKind::Circle, sound_type: 2, sample_set: 3, addition_set: 0, edge_sounds: Vec::new() },
+            LiveObjectHitsoundDelta {
+                start_time_ms: 1000,
+                end_time_ms: 1000,
+                kind: LiveObjectKind::Circle,
+                sound_type: 2,
+                sample_set: 1,
+                addition_set: 0,
+                edge_sounds: Vec::new(),
+            },
+            LiveObjectHitsoundDelta {
+                start_time_ms: 1000,
+                end_time_ms: 1000,
+                kind: LiveObjectKind::Circle,
+                sound_type: 2,
+                sample_set: 3,
+                addition_set: 0,
+                edge_sounds: Vec::new(),
+            },
         ];
         assert!(app.apply_live_osu_hitsound_deltas(&bank_cycle));
         let hits = app.document().unwrap().composer.hitsounds();
         let circle = hits.find_moment_by_time_and_kind(1000.0, PlaceKind::Circle, 1.5).unwrap();
-        let normals: Vec<_> = hits.moment(circle).hits().filter(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).collect();
+        let normals: Vec<_> =
+            hits.moment(circle).hits().filter(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Normal), .. })).collect();
         assert_eq!(normals, vec![&hit(SampleSet::Drum, Hitsound::Normal)]);
     }
 
@@ -889,12 +921,8 @@ SliderTickRate: 1
             edge_sounds: Vec::new(),
         });
         app.live_sync.connected_v2 = true;
-        app.live_sync.latest_snapshot = Some(TosuSnapshot {
-            client: TosuClientKind::Stable,
-            in_editor: true,
-            resolved_path: Some(map),
-            ..TosuSnapshot::default()
-        });
+        app.live_sync.latest_snapshot =
+            Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: true, resolved_path: Some(map), ..TosuSnapshot::default() });
         assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
         assert_eq!(app.live_sync.status, LiveSyncStatus::Synced);
         assert!(app.live_sync.pending_live_hitsound_deltas.is_empty(), "entering Synced must purge stale cross-map deltas");
@@ -959,10 +987,7 @@ SliderTickRate: 1
             sound_type: 0,
             sample_set: 0,
             addition_set: 0,
-            edge_sounds: vec![
-                LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 },
-                LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 },
-            ],
+            edge_sounds: vec![LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 }, LiveEdgeSound { sound_type: 0, sample_set: 0, addition_set: 0 }],
         });
         app.flush_live_sync_editor_diffs(50_000_000);
         let head = app.document().unwrap().composer.hitsounds().find_moment_by_time_and_kind(2000.0, PlaceKind::SliderNode(0), 1.5).unwrap();
@@ -998,12 +1023,8 @@ SliderTickRate: 1
             edge_sounds: Vec::new(),
         });
 
-        app.live_sync.latest_snapshot = Some(TosuSnapshot {
-            client: TosuClientKind::Stable,
-            in_editor: true,
-            resolved_path: Some(map.clone()),
-            ..TosuSnapshot::default()
-        });
+        app.live_sync.latest_snapshot =
+            Some(TosuSnapshot { client: TosuClientKind::Stable, in_editor: true, resolved_path: Some(map.clone()), ..TosuSnapshot::default() });
         assert!(app.live_sync.recompute_status(&app.preferences, app.document.as_ref()));
         assert_eq!(app.live_sync.status, LiveSyncStatus::Synced);
         assert!(app.live_sync.pending_live_hitsound_deltas.is_empty(), "MapMismatch -> Synced must purge stale diffs");

@@ -252,9 +252,7 @@ fn status_section(ui: &mut egui::Ui, app: &mut Application, view: &LiveSyncView)
             if view.direct_reader_available {
                 ui.label(RichText::new("Waiting for osu!stable…").small().strong().color(p.secondary));
                 ui.label(
-                    RichText::new("Reading osu!stable directly at 120 Hz (no tosu required). Open your beatmap in osu!stable's editor.")
-                        .small()
-                        .color(p.muted),
+                    RichText::new("Reading osu!stable directly at 120 Hz (no tosu required). Open your beatmap in osu!stable's editor.").small().color(p.muted),
                 );
             } else {
                 ui.label(RichText::new("Waiting for tosu fallback…").small().strong().color(p.secondary));

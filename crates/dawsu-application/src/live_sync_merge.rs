@@ -108,8 +108,8 @@ impl Application {
                 });
             }
             if !plan.has_conflicts() {
-                let matches_disk = doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed())
-                    && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
+                let matches_disk =
+                    doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed()) && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
                 if was_clean || matches_disk {
                     doc.composer.history.mark_clean();
                 }
@@ -227,10 +227,9 @@ impl Application {
             return;
         }
         let hits_due = dirty
-            && self
-                .live_sync
-                .auto_push_due
-                .is_some_and(|(due_version, since)| due_version == version && self.live_sync.auto_push_last_failed_version != Some(version) && since.elapsed() >= AUTO_PUSH_DEBOUNCE);
+            && self.live_sync.auto_push_due.is_some_and(|(due_version, since)| {
+                due_version == version && self.live_sync.auto_push_last_failed_version != Some(version) && since.elapsed() >= AUTO_PUSH_DEBOUNCE
+            });
         let divisor_due = self
             .live_sync
             .beat_divisor_push_due

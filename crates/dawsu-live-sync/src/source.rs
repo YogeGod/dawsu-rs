@@ -64,7 +64,14 @@ impl LiveSyncSource {
         } else {
             (None, None)
         };
-        Self { direct, direct_rx, tosu, direct_attached: false, active_source: if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu }, port }
+        Self {
+            direct,
+            direct_rx,
+            tosu,
+            direct_attached: false,
+            active_source: if enable_direct && cfg!(windows) { TelemetrySource::Direct } else { TelemetrySource::Tosu },
+            port,
+        }
     }
 
     pub fn port(&self) -> u16 {
@@ -110,11 +117,7 @@ impl LiveSyncSource {
                 DirectEvent::LazerDetected => {
                     if !self.direct_attached {
                         let snap = TosuSnapshot { client: TosuClientKind::Lazer, ..TosuSnapshot::default() };
-                        return Some(LiveSyncEvent::V2Snapshot {
-                            snapshot: Box::new(snap),
-                            received_at: Instant::now(),
-                            source: TelemetrySource::Direct,
-                        });
+                        return Some(LiveSyncEvent::V2Snapshot { snapshot: Box::new(snap), received_at: Instant::now(), source: TelemetrySource::Direct });
                     }
                 }
                 DirectEvent::Snapshot { snapshot, received_at } => {
@@ -222,7 +225,9 @@ mod tests {
         assert_eq!(src.active_source(), TelemetrySource::Direct);
 
         tx.send(DirectEvent::PreciseTick { current_time_ms: 1234.0, received_at: now }).unwrap();
-        assert!(matches!(src.try_recv(), Some(LiveSyncEvent::PreciseTick { current_time_ms, source: TelemetrySource::Direct, .. }) if (current_time_ms - 1234.0).abs() < 1e-6));
+        assert!(
+            matches!(src.try_recv(), Some(LiveSyncEvent::PreciseTick { current_time_ms, source: TelemetrySource::Direct, .. }) if (current_time_ms - 1234.0).abs() < 1e-6)
+        );
 
         tx.send(DirectEvent::LiveEditorDiff { diff: Box::default(), received_at: now }).unwrap();
         assert!(matches!(src.try_recv(), Some(LiveSyncEvent::LiveEditorDiff { source: TelemetrySource::Direct, .. })));

@@ -134,8 +134,7 @@ impl OsuWindowSystem for Win32Windows {
             let fg = win32::GetForegroundWindow();
             let fg_tid = if fg != 0 { win32::GetWindowThreadProcessId(fg, core::ptr::null_mut()) } else { 0 };
             let tgt_tid = win32::GetWindowThreadProcessId(hwnd, core::ptr::null_mut());
-            let _g1 = (fg_tid != 0 && fg_tid != cur_tid && win32::AttachThreadInput(cur_tid, fg_tid, 1) != 0)
-                .then(|| ThreadInputGuard(cur_tid, fg_tid));
+            let _g1 = (fg_tid != 0 && fg_tid != cur_tid && win32::AttachThreadInput(cur_tid, fg_tid, 1) != 0).then(|| ThreadInputGuard(cur_tid, fg_tid));
             let _g2 = (tgt_tid != 0 && tgt_tid != cur_tid && tgt_tid != fg_tid && win32::AttachThreadInput(cur_tid, tgt_tid, 1) != 0)
                 .then(|| ThreadInputGuard(cur_tid, tgt_tid));
             win32::BringWindowToTop(hwnd);

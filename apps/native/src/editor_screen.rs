@@ -157,14 +157,9 @@ impl Native {
             let live_sync_interacting = self.view.ruler_scrubbing || self.view.cycle_drag.is_some();
             let seek_rev = self.app.playhead_seek_revision();
             if live_sync_scroll {
-                if let Some(scroll) = self.follow.sync_center_for_live_sync(
-                    true,
-                    live_sync_interacting,
-                    seek_rev,
-                    playhead,
-                    f64::from(width_px) * self.view.ms_per_px,
-                    false,
-                ) {
+                if let Some(scroll) =
+                    self.follow.sync_center_for_live_sync(true, live_sync_interacting, seek_rev, playhead, f64::from(width_px) * self.view.ms_per_px, false)
+                {
                     self.view.start_ms = scroll;
                     self.view.clamp_start(self.song.duration_ms, width_px);
                 }
