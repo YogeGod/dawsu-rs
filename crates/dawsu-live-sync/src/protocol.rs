@@ -398,15 +398,15 @@ mod tests {
         std::fs::write(&outside_osu, b"osu file format v14\n").unwrap();
 
         // Valid relative and absolute paths inside Songs/ are accepted.
-        let rel_ok = validate_songs_beatmap_path(&songs, r"100 Test Song\diff.osu");
+        let rel_ok = validate_songs_beatmap_path(&songs, &inside_osu.strip_prefix(&songs).unwrap().to_string_lossy());
         assert!(rel_ok.is_some());
         let abs_ok = validate_songs_beatmap_path(&songs, &inside_osu.to_string_lossy());
         assert_eq!(rel_ok, abs_ok);
 
         // Traversal outside Songs/, absolute outside Songs/, and non-.osu files are rejected.
-        assert!(validate_songs_beatmap_path(&songs, r"..\escape.osu").is_none());
+        assert!(validate_songs_beatmap_path(&songs, &Path::new("..").join("escape.osu").to_string_lossy()).is_none());
         assert!(validate_songs_beatmap_path(&songs, &outside_osu.to_string_lossy()).is_none());
-        assert!(validate_songs_beatmap_path(&songs, r"100 Test Song\notes.txt").is_none());
+        assert!(validate_songs_beatmap_path(&songs, &inside_txt.strip_prefix(&songs).unwrap().to_string_lossy()).is_none());
         assert!(validate_songs_beatmap_path(&songs, "100 Test Song/diff.osu\0.wav").is_none());
 
         let _ = std::fs::remove_dir_all(&root);
