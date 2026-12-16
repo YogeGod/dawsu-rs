@@ -508,8 +508,8 @@ impl Application {
         self.bump_view_revision();
     }
     pub fn cycle_changed(&mut self) {
+        self.sync_live_sync_audio_cycle();
         if let Some(a) = &self.audio {
-            a.cycle(self.effective_audio_cycle());
             a.offset(self.song_offset);
         }
         self.bump_view_revision();

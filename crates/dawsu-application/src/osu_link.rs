@@ -457,6 +457,7 @@ fn reload_osu_editor_with_focus(saved_path: &Path, identity: &SavedMapIdentity, 
 
     #[cfg(windows)]
     {
+        live_outbound::cancel_seek_focus_watch();
         reload_stable_with_options(&mut Win32Windows, identity, restore_focus)
     }
 
@@ -598,6 +599,9 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
     if let Some(refused) = recheck_osu_window(sys, hwnd, id, "Nothing was sent.") {
         return refused;
     }
+    if restore_focus && sys.user_holding_mouse() {
+        return reload_result("focus_blocked", "Skipped auto-reload while dragging in osu!stable. Press Ctrl+L in osu! when ready.");
+    }
     {
         let ctrl = CtrlGuard::press(sys);
         for _ in 0..10 {
@@ -609,6 +613,9 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
             }
             if foreground != hwnd {
                 return reload_result("focus_blocked", "osu! lost focus during the reload. Switch to osu! and press Ctrl+L to reload.");
+            }
+            if restore_focus && ctrl.0.user_holding_mouse() {
+                return reload_result("focus_blocked", "Stopped auto-reload while dragging in osu!stable. Enter was not sent.");
             }
             ctrl.0.key(VK_L, false);
             ctrl.0.key(VK_L, true);
@@ -629,6 +636,9 @@ fn reload_stable_with_options<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIden
     let revert_prompt = foreground != hwnd && sys.is_dialog_of(foreground, hwnd);
     if !revert_prompt && let Some(refused) = recheck_osu_window(sys, hwnd, id, "Ctrl+L was sent, Enter was not.") {
         return refused;
+    }
+    if restore_focus && sys.user_holding_mouse() {
+        return reload_result("focus_blocked", "Stopped auto-reload while dragging in osu!stable. Enter was not sent.");
     }
     sys.key(VK_RETURN, false);
     sys.key(VK_RETURN, true);
@@ -823,6 +833,7 @@ mod tests {
         /// osu!stable's editor answers Ctrl+L with its own "Revert file to last saved state?" dialog.
         revert_dialog_after_l: bool,
         holding_mouse: bool,
+        drag_at_sleep_ms: Option<u64>,
         switching_input: bool,
         other_is_third_app: bool,
         other_minimized: bool,
@@ -857,7 +868,10 @@ mod tests {
             self.foreground = hwnd;
             true
         }
-        fn sleep_ms(&mut self, _ms: u64) {
+        fn sleep_ms(&mut self, ms: u64) {
+            if self.drag_at_sleep_ms == Some(ms) {
+                self.holding_mouse = true;
+            }
             if let Some((foreground, title)) = self.at_first_sleep.take() {
                 self.foreground = foreground;
                 if let Some(title) = title {
@@ -914,6 +928,20 @@ mod tests {
         let res = reload_stable_with_options(&mut sys, &identity("Artist", "Song", "Insane"), true);
         assert_eq!(res.status, "reloaded_stable", "{}", res.message);
         assert_eq!(sys.foreground, OTHER);
+    }
+
+    #[test]
+    fn osu_link_reload_rechecks_drags_after_focus_and_before_confirming() {
+        for delay in [20, 10] {
+            let mut sys = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+            sys.drag_at_sleep_ms = Some(delay);
+            let res = reload_stable_with_options(&mut sys, &identity("Artist", "Song", "Insane"), true);
+            assert_eq!(res.status, "focus_blocked");
+            assert_eq!(sys.count(VK_RETURN, false), 0);
+            if delay == 20 {
+                assert!(sys.keys.is_empty());
+            }
+        }
     }
 
     #[test]

@@ -390,9 +390,10 @@ impl Application {
             return;
         }
 
-        let reload_suppressed = (self.live_sync.outbound_job.is_some() && self.live_sync.outbound_job_is_reload)
-            || self.live_sync.reload_suppress_until_ns.is_some_and(|until| now_ns < until);
-        if reload_suppressed {
+        if self.live_sync.outbound_job.is_some() && self.live_sync.outbound_job_is_reload {
+            return;
+        }
+        if self.live_sync.reload_suppress_until_ns.is_some_and(|until| now_ns < until) {
             self.live_sync.pending_live_hitsound_deltas.clear();
         } else if !self.live_sync.pending_live_hitsound_deltas.is_empty() {
             let deltas = std::mem::take(&mut self.live_sync.pending_live_hitsound_deltas);
@@ -796,6 +797,42 @@ SliderTickRate: 1
 
         assert_eq!(app.live_sync_view().pending_conflict_count, 0);
         assert!(!app.is_dirty(), "converged live edit + Ctrl+S must leave dawsu! clean so auto_switch_diff keeps working");
+    }
+
+    #[test]
+    fn reload_waits_for_outcome_before_discarding_live_edits() {
+        for success in [false, true] {
+            let scratch = Scratch::new("live-sync-reload-result");
+            let map = scratch.path("Reload.osu");
+            std::fs::write(&map, LIVE_EDIT_MAP).unwrap();
+            let mut app = Application::headless_with_projects(scratch.path("data"));
+            app.request_open(map);
+            wait_idle(&mut app);
+            app.preferences.live_sync_enabled = true;
+            app.live_sync.set_test_synced(false);
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.live_sync.outbound_job = Some(rx);
+            app.live_sync.outbound_job_is_reload = true;
+            app.live_sync.pending_live_hitsound_deltas.push(LiveObjectHitsoundDelta {
+                start_time_ms: 1000,
+                end_time_ms: 1000,
+                kind: LiveObjectKind::Circle,
+                sound_type: 10,
+                sample_set: 0,
+                addition_set: 0,
+                edge_sounds: Vec::new(),
+            });
+            app.flush_live_sync_editor_diffs(0);
+            assert_eq!(app.live_sync.pending_live_hitsound_deltas.len(), 1);
+            assert!(!app.is_dirty());
+            tx.send(if success { Ok(()) } else { Err("focus blocked".into()) }).unwrap();
+            app.poll_live_sync_outbound();
+            app.flush_live_sync_editor_diffs(dawsu_audio::monotonic_now_ns());
+            assert_eq!(app.live_sync.reload_suppress_until_ns.is_some(), success);
+            assert!(app.live_sync.pending_live_hitsound_deltas.is_empty());
+            assert_eq!(app.is_dirty(), !success);
+            assert!(app.live_sync.auto_push_due.is_none());
+        }
     }
 
     #[test]

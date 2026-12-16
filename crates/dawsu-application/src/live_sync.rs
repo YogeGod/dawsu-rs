@@ -72,7 +72,8 @@ pub(crate) struct LiveSyncHandle {
     last_precise_tick_ns: Option<i64>,
     pub(crate) last_observed_seek_rev: u64,
     pub(crate) pending_outbound_uri: Option<PendingOutboundUri>,
-    pub(crate) last_cycle_wrap_ns: Option<i64>,
+    pub(crate) pending_play_toggle: Option<bool>,
+    pub(crate) cycle_triggered: bool,
     pub(crate) pending_beat_divisor: Option<u32>,
     pub(crate) beat_divisor_push_due: Option<(u32, Instant)>,
     pub(crate) last_snapshot_beat_divisor: Option<u32>,
@@ -116,7 +117,8 @@ impl Default for LiveSyncHandle {
             last_precise_tick_ns: None,
             last_observed_seek_rev: 0,
             pending_outbound_uri: None,
-            last_cycle_wrap_ns: None,
+            pending_play_toggle: None,
+            cycle_triggered: false,
             pending_beat_divisor: None,
             beat_divisor_push_due: None,
             last_snapshot_beat_divisor: None,
@@ -201,14 +203,12 @@ impl LiveSyncHandle {
         self.parse_job = None;
         self.last_drift_ms = 0.0;
         self.last_auto_switch_path = None;
-        self.pending_outbound_uri = None;
-        self.last_cycle_wrap_ns = None;
+        self.clear_pending_transport();
         self.pending_beat_divisor = None;
         self.beat_divisor_push_due = None;
         self.last_snapshot_beat_divisor = None;
         self.pending_live_hitsound_deltas.clear();
         self.pending_live_selection = None;
-        self.reload_suppress_until_ns = None;
         self.last_observed_edit_version = doc.map(|d| d.composer.history.version());
         self.auto_push_due = None;
         self.auto_push_last_failed_version = None;
@@ -228,13 +228,22 @@ impl LiveSyncHandle {
             if left_synced {
                 self.clock_lock.reset();
                 self.last_drift_ms = 0.0;
-                self.pending_outbound_uri = None;
+                self.clear_pending_transport();
             }
             self.bump_coarse_revision();
             true
         } else {
             false
         }
+    }
+
+    fn clear_pending_transport(&mut self) {
+        self.pending_outbound_uri = None;
+        self.pending_play_toggle = None;
+        self.cycle_triggered = false;
+        // A late worker result must never suppress edits on the next difficulty.
+        self.outbound_job_is_reload = false;
+        self.reload_suppress_until_ns = None;
     }
 
     pub(crate) fn set_test_synced_inner(&mut self, playing: bool) {
@@ -346,14 +355,12 @@ impl Application {
             self.live_sync.tosu_not_found = false;
             self.live_sync.tosu_launch_attempted = false;
             self.live_sync.last_observed_seek_rev = self.playhead_seek_revision;
-            self.live_sync.pending_outbound_uri = None;
-            self.live_sync.last_cycle_wrap_ns = None;
+            self.live_sync.clear_pending_transport();
             self.live_sync.pending_beat_divisor = None;
             self.live_sync.beat_divisor_push_due = None;
             self.live_sync.last_snapshot_beat_divisor = None;
             self.live_sync.pending_live_hitsound_deltas.clear();
             self.live_sync.pending_live_selection = None;
-            self.live_sync.reload_suppress_until_ns = None;
             self.live_sync.last_observed_edit_version = self.document.as_ref().map(|d| d.composer.history.version());
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
@@ -376,14 +383,12 @@ impl Application {
             self.live_sync.connected_v2 = false;
             self.live_sync.connected_precise = false;
             self.live_sync.last_precise_tick_ns = None;
-            self.live_sync.pending_outbound_uri = None;
-            self.live_sync.last_cycle_wrap_ns = None;
+            self.live_sync.clear_pending_transport();
             self.live_sync.pending_beat_divisor = None;
             self.live_sync.beat_divisor_push_due = None;
             self.live_sync.last_snapshot_beat_divisor = None;
             self.live_sync.pending_live_hitsound_deltas.clear();
             self.live_sync.pending_live_selection = None;
-            self.live_sync.reload_suppress_until_ns = None;
             self.live_sync.auto_push_due = None;
             self.live_sync.auto_push_last_failed_version = None;
             self.live_sync.latest_snapshot = None;
@@ -655,10 +660,7 @@ impl Application {
             samples.sort_by_key(|(ns, _)| *ns);
             let offset_ms = f64::from(self.preferences.live_sync_offset_ms);
             for (arrival_ns, live_ms) in samples {
-                let step = self.live_sync.clock_lock.ingest_sample(arrival_ns, live_ms);
-                for action in step.actions {
-                    self.apply_live_sync_action(action, offset_ms);
-                }
+                self.ingest_live_sync_sample(arrival_ns, live_ms, offset_ms);
             }
 
             let now_ns = dawsu_audio::monotonic_now_ns();
@@ -686,6 +688,11 @@ impl Application {
                 self.apply_live_sync_action(action, 0.0);
             }
 
+            if self.live_sync.outbound_job.is_none()
+                && let Some(playing) = self.live_sync.pending_play_toggle.take()
+            {
+                self.notify_outbound_play_toggle(playing);
+            }
             self.poll_live_sync_cycle(now_ns);
             self.flush_pending_outbound_uri(now_ns);
         } else if (self.live_sync.last_applied_rate_ratio - 1.0).abs() > 1e-4 {

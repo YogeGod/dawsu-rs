@@ -117,6 +117,7 @@ pub struct ClockLock {
     rate_window: VecDeque<(i64, f64)>,
     suppress_until_ns: Option<i64>,
     awaiting_seek_target_ms: Option<f64>,
+    parked_for_cycle: bool,
     last_hard_seek_ns: Option<i64>,
     observed_tick_ns: Option<i64>,
     last_drift_ms: f64,
@@ -145,6 +146,7 @@ impl ClockLock {
             rate_window: VecDeque::with_capacity(64),
             suppress_until_ns: None,
             awaiting_seek_target_ms: None,
+            parked_for_cycle: false,
             last_hard_seek_ns: None,
             observed_tick_ns: None,
             last_drift_ms: 0.0,
@@ -166,6 +168,7 @@ impl ClockLock {
         self.rate_window.clear();
         self.suppress_until_ns = None;
         self.awaiting_seek_target_ms = None;
+        self.parked_for_cycle = false;
         self.last_hard_seek_ns = None;
         self.observed_tick_ns = None;
         self.last_drift_ms = 0.0;
@@ -176,6 +179,7 @@ impl ClockLock {
         let until = now_ns.saturating_add(duration_ns.max(0));
         self.suppress_until_ns = Some(self.suppress_until_ns.map_or(until, |prev| prev.max(until)));
         self.awaiting_seek_target_ms = None;
+        self.parked_for_cycle = false;
         self.pll_initialized = false;
         self.advance_streak = 0;
         self.stationary_since_ns = None;
@@ -188,6 +192,7 @@ impl ClockLock {
         self.suppress_inbound(now_ns, duration_ns);
         let safe_target = target_ms.is_finite().then(|| target_ms.max(0.0));
         self.awaiting_seek_target_ms = safe_target;
+        self.parked_for_cycle = rearm_from_paused;
         if rearm_from_paused {
             self.transport = TransportState::Paused;
             self.anchor_song_ms = safe_target.unwrap_or(0.0);
@@ -252,8 +257,11 @@ impl ClockLock {
                     (Some(prev_ns), Some(prev_live)) => {
                         let dt_wall_ms = (arrival_ns - prev_ns).max(0) as f64 * 1e-6;
                         let jumped_back = live_ms < prev_live - 5.0;
-                        let jumped_fwd = (live_ms - prev_live) > (dt_wall_ms * 1.5 + 35.0);
-                        let paused_jumped = self.transport == TransportState::Paused && (prev_live - target).abs() > 80.0;
+                        // Cycle parks the follower, but the leader may still be playing through
+                        // the edge of the landing window. Require a discontinuity in that case.
+                        let slack_ms = if self.parked_for_cycle { 15.0 } else { 35.0 };
+                        let jumped_fwd = (live_ms - prev_live) > (dt_wall_ms * 1.5 + slack_ms);
+                        let paused_jumped = !self.parked_for_cycle && self.transport == TransportState::Paused && (prev_live - target).abs() > 80.0;
                         jumped_back || jumped_fwd || paused_jumped
                     }
                     _ => true,
@@ -270,6 +278,7 @@ impl ClockLock {
             // Outbound seek/cycle wrap landed early: lift suppression immediately and re-seed cleanly.
             self.suppress_until_ns = None;
             self.awaiting_seek_target_ms = None;
+            self.parked_for_cycle = false;
             if self.transport == TransportState::Playing {
                 let landed_ms = live_ms.max(0.0);
                 self.init_pll(arrival_ns as f64 * 1e-9, landed_ms, self.rate);
@@ -283,6 +292,12 @@ impl ClockLock {
             self.last_raw_live_ms = None;
         }
         if self.suppress_until_ns.is_some() {
+            // A missing seek must not leave the follower parked at the requested position
+            // when the leader is stationary and will never emit another position change.
+            if self.parked_for_cycle {
+                actions.push(SyncAction::HardSeek { target_ms: live_ms.max(0.0) });
+                self.parked_for_cycle = false;
+            }
             // Suppression window just ended; discard pre-suppression raw anchor so first frame re-seeds cleanly.
             self.suppress_until_ns = None;
             self.awaiting_seek_target_ms = None;
@@ -755,6 +770,33 @@ mod tests {
         let last_ns = 19 * 8_000_000;
         assert_eq!(lock.check_stale_pause(last_ns + 50_000_000), None);
         assert!(lock.check_stale_pause(last_ns + 95_000_000).is_some());
+    }
+
+    #[test]
+    fn cycle_skip_requires_a_jump_even_when_continuous_ticks_enter_the_landing_window() {
+        let mut clock = ClockLock::new();
+        for ms in (0..=96).step_by(8) {
+            clock.ingest_sample(ms * 1_000_000, 900.0 + ms as f64);
+        }
+        clock.await_outbound_seek(96_000_000, 1_100.0, 500_000_000, true);
+        for ms in (104..=144).step_by(8) {
+            let step = clock.ingest_sample(ms * 1_000_000, 900.0 + ms as f64);
+            assert!(step.actions.is_empty());
+            assert!(clock.is_suppressed(ms * 1_000_000), "false landing at {} ms", 900 + ms);
+        }
+        clock.ingest_sample(152_000_000, 1_100.0);
+        assert!(!clock.is_suppressed(152_000_000));
+    }
+
+    #[test]
+    fn cycle_timeout_recovers_the_actual_position_even_if_osu_stays_paused() {
+        let mut clock = ClockLock::new();
+        clock.ingest_sample(0, 2_995.0);
+        clock.await_outbound_seek(0, 1_000.0, 500_000_000, true);
+        clock.ingest_sample(100_000_000, 3_010.0);
+        let expired = clock.ingest_sample(500_000_000, 3_010.0);
+        assert_eq!(expired.actions, [SyncAction::HardSeek { target_ms: 3_010.0 }]);
+        assert!(clock.ingest_sample(508_000_000, 3_010.0).actions.is_empty());
     }
 
     #[test]

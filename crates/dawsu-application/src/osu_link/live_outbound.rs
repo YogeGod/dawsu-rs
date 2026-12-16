@@ -5,6 +5,18 @@
 
 use super::{OsuWindowSystem, normalize_title_part, strip_osu_window_prefix};
 use std::path::Path;
+#[cfg(windows)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// Foreground focus is shared by all windows. A newer command supersedes any older
+// seek watcher, especially while Play or Reload needs osu! in the foreground.
+#[cfg(windows)]
+static FOCUS_GENERATION: AtomicUsize = AtomicUsize::new(0);
+
+#[cfg(windows)]
+pub(super) fn cancel_seek_focus_watch() {
+    FOCUS_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
 
 #[cfg_attr(not(windows), allow(dead_code))]
 const VK_SPACE: u16 = 0x20;
@@ -57,6 +69,7 @@ fn send_osu_edit_seek_inner(ms: f64, combos: &[u32], osu_exe: Option<&Path>, res
 pub(crate) fn send_osu_play_pause_at(expected_map_title: &str, seek_ms: Option<f64>, osu_exe: Option<&Path>) -> Result<(), String> {
     #[cfg(windows)]
     {
+        cancel_seek_focus_watch();
         if let Some(ms) = seek_ms {
             let _ = send_osu_edit_seek_inner(ms, &[], osu_exe, false);
             std::thread::sleep(std::time::Duration::from_millis(50));
@@ -85,33 +98,44 @@ fn spawn_osu_edit_uri(exe: &Path, uri: &str, restore_focus: bool) -> Result<(), 
     let mut win = super::Win32Windows;
     let prev_fg = if restore_focus { win.foreground() } else { 0 };
     let prev_is_osu = prev_fg != 0 && win.title(prev_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some());
-    let mut child = std::process::Command::new(exe).arg(uri).spawn().map_err(|err| format!("Sending seek to osu!stable failed ({err})."))?;
+    let child = std::process::Command::new(exe).arg(uri).spawn().map_err(|err| format!("Sending seek to osu!stable failed ({err})."))?;
     if restore_focus && prev_fg != 0 && !prev_is_osu && win.is_own_window(prev_fg) && !win.is_window_minimized(prev_fg) {
-        // Watch up to 450 ms (ending 60 ms after the helper `osu!.exe` exits) so slow IPC pops
-        // never steal focus from `dawsu!`, while aborting immediately if the user switches apps,
-        // minimizes `dawsu!`, clicks/Alt-Tabs, or if a single restore attempt fails.
-        let started = std::time::Instant::now();
-        let mut child_exited_at: Option<std::time::Instant> = None;
-        while started.elapsed() < std::time::Duration::from_millis(450) {
-            std::thread::sleep(std::time::Duration::from_millis(10));
-            if child_exited_at.is_none() && matches!(child.try_wait(), Ok(Some(_))) {
-                child_exited_at = Some(std::time::Instant::now());
-            }
-            let cur_fg = win.foreground();
-            if cur_fg != prev_fg {
-                let cur_is_osu = cur_fg != 0 && win.title(cur_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some());
-                if !cur_is_osu || win.user_switching_input() || win.is_window_minimized(prev_fg) {
-                    break;
-                }
-                let _ = win.bring_forward(prev_fg);
-                break;
-            }
-            if child_exited_at.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(60)) {
-                break;
-            }
-        }
+        // The command is already sent. Do not hold up the next Cycle or Space for this watch.
+        let generation = FOCUS_GENERATION.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let _ = std::thread::Builder::new().name("osu-seek-focus".into()).spawn(move || watch_seek_focus(child, prev_fg, generation));
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn watch_seek_focus(mut child: std::process::Child, prev_fg: isize, generation: usize) {
+    let mut win = super::Win32Windows;
+    // Watch up to 450 ms (ending 60 ms after the helper `osu!.exe` exits) so slow IPC pops
+    // never steal focus from `dawsu!`, while aborting immediately if the user switches apps,
+    // minimizes `dawsu!`, clicks/Alt-Tabs, or if a single restore attempt fails.
+    let started = std::time::Instant::now();
+    let mut child_exited_at: Option<std::time::Instant> = None;
+    while started.elapsed() < std::time::Duration::from_millis(450) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        if FOCUS_GENERATION.load(Ordering::Relaxed) != generation {
+            break;
+        }
+        if child_exited_at.is_none() && matches!(child.try_wait(), Ok(Some(_))) {
+            child_exited_at = Some(std::time::Instant::now());
+        }
+        let cur_fg = win.foreground();
+        if cur_fg != prev_fg {
+            let cur_is_osu = cur_fg != 0 && win.title(cur_fg).is_some_and(|t| strip_osu_window_prefix(&t).is_some());
+            if !cur_is_osu || win.user_switching_input() || win.is_window_minimized(prev_fg) {
+                break;
+            }
+            let _ = win.bring_forward(prev_fg);
+            break;
+        }
+        if child_exited_at.is_some_and(|t| t.elapsed() >= std::time::Duration::from_millis(60)) {
+            break;
+        }
+    }
 }
 
 /// Matches an `osu!stable` window title against `expected_map_title` (either `"Title [Diff]"` or

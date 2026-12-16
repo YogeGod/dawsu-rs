@@ -280,11 +280,7 @@ impl Application {
         let path = saved_path.to_path_buf();
         let now_ns = dawsu_audio::monotonic_now_ns();
         self.live_sync.clock_lock.suppress_inbound(now_ns, OUTBOUND_PLAY_SUPPRESS_NS);
-        // Suppress Stage 2B live diffs during `Ctrl+L` reload and re-prime the direct reader so
-        // reloaded/mixed `.osu` state becomes the fresh baseline instead of echoing back.
-        self.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(1_800_000_000));
-        self.live_sync.pending_live_hitsound_deltas.clear();
-        self.live_sync.request_live_reprime();
+        // Keep edits queued until the worker confirms it actually sent the reload.
         let (tx, rx) = mpsc::channel();
         self.live_sync.outbound_job = Some(rx);
         self.live_sync.outbound_job_is_reload = true;
@@ -315,7 +311,7 @@ impl Application {
             _ => None,
         };
         if let Some(res) = result {
-            if was_reload {
+            if was_reload && res.is_ok() {
                 let now_ns = dawsu_audio::monotonic_now_ns();
                 self.live_sync.reload_suppress_until_ns = Some(now_ns.saturating_add(900_000_000));
                 self.live_sync.pending_live_hitsound_deltas.clear();
