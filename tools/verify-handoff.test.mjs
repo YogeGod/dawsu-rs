@@ -398,7 +398,7 @@ test("the test-build refusal survives colored PowerShell continuation lines", ()
 // way release.yml runs it (-SkipBuild). Nothing is written in the real repo.
 function packageRelease(shell, exeBytes, packName) {
   const dir = mkdtempSync(join(tmpdir(), "dawsu-package-release-"));
-  for (const rel of ["tools/package-release.ps1", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml"]) {
+  for (const rel of ["tools/package-release.ps1", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml", "LICENSE", "README.md", "THIRD-PARTY-NOTICES.md"]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     cpSync(join(repoRoot, rel), join(dir, rel));
   }
