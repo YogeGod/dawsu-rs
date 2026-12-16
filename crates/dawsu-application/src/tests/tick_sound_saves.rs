@@ -410,3 +410,56 @@ fn recovery_after_deleting_an_owned_circle_keeps_original_ownership() {
     save(&mut restored);
     assert_eq!(restored.document().unwrap().file.hit_objects().len(), 1);
 }
+
+#[test]
+fn imported_tick_on_mapper_kiai_line_survives_save_and_sweep() {
+    for clean in [false, true] {
+        let scratch = Scratch::new("tick-import-kiai");
+        let path = scratch.path("map/Map.osu");
+        let root = path.parent().unwrap();
+        fs::create_dir_all(root).unwrap();
+        let map = LONG_SLIDER.replace("0,500,4,2,1,60,1,0\n", "0,500.6,4,2,1,60,1,0\n1501,-50,4,2,1,90,0,1\n");
+        fs::write(&path, map).unwrap();
+        let source = scratch.path("tick.wav");
+        wav(&source, 1234);
+        let mut app = app_in(&scratch);
+        app.project_root = Some(scratch.path("projects"));
+        app.preferences.clean_redundant_greenlines = clean;
+        open(&mut app, path.clone());
+        let tick = app.slider_body_info(0).unwrap().tick_times_ms[0];
+        assert!((tick - 1500.6).abs() < 0.001);
+        let (set, index, name) = app.import_custom_slidertick_sample(0, tick, SampleSet::Drum, &source).unwrap();
+        assert_eq!(name, format!("drum-slidertick{index}.wav"));
+        let doc = app.document().unwrap();
+        assert!(!doc.files.contains(&name));
+        assert!(doc.pending.get(&name).is_some());
+        assert!(app.custom_slidertick_samples().contains(&(set, index, name.clone())));
+        save(&mut app);
+        let doc = app.document().unwrap();
+        assert_eq!(fs::read(root.join(&name)).unwrap(), fs::read(&source).unwrap());
+        assert!(doc.files.contains(&name));
+        assert!(doc.pending.get(&name).is_none());
+        drop(app);
+        let mut reopened = app_in(&scratch);
+        reopened.project_root = Some(scratch.path("projects"));
+        open(&mut reopened, path.clone());
+        reopened.start_sweep(false);
+        assert!(reopened.sweep.is_some());
+        wait(&mut reopened);
+        assert!(reopened.sweep.is_none());
+        assert!(root.join(name).is_file());
+    }
+}
+
+#[test]
+fn check_written_refuses_an_omitted_custom_tick() {
+    let scratch = Scratch::new("tick-omitted");
+    let (path, mut app) = open_map(&scratch, "map");
+    app.set_slider_tick_override(0, 1500., Some((SampleSet::Drum, 2))).unwrap();
+    save(&mut app);
+    let doc = app.document().unwrap();
+    let editor = ["drum-slidertick2.wav".to_owned()];
+    let check = |writes: &[String]| crate::pending::check_written(&doc.file, path.parent().unwrap(), writes, &editor, &doc.pending);
+    assert_eq!(check(&[]).unwrap_err(), "Save would leave drum-slidertick2.wav out of the mapset while the difficulty plays it. Nothing was saved.");
+    check(&[editor[0].to_ascii_uppercase()]).unwrap();
+}

@@ -292,6 +292,7 @@ impl PendingSave {
         let (path, diagnostics) = (self.plan.path.clone(), mix_notes::problems(&self.plan.mix_files.staged, &self.plan.out, &self.plan.path));
         let result = self.plan.apply(self.project.as_mut(), cancel);
         JobResult::Save {
+            keysound: self.keysound,
             version: self.version,
             path,
             hs_mode: self.hs,
@@ -330,6 +331,7 @@ enum JobResult {
         result: Result<dawsu_audio_instruments::HostSession<dawsu_audio_instruments::ProcessTransport>, String>,
     },
     Save {
+        keysound: Option<(PathBuf, u64)>,
         version: u64,
         path: PathBuf,
         hs_mode: bool,

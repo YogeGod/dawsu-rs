@@ -33,6 +33,31 @@ pub(crate) enum DiskParseOutcome {
     TransientError,
 }
 
+// Line IDs belong to one parse. Match each owned circle to at most one disk
+// circle, preferring identical bytes when several share a timestamp.
+fn reanchor_owned_circles(doc: &mut Document, disk: &OsuFile) {
+    use std::collections::BTreeMap;
+    if doc.owned_hs_circles.is_empty() {
+        return;
+    }
+    let centered = |obj: &dawsu_osu_format::HitObject| obj.x() == 256.0 && obj.y() == 192.0 && matches!(obj.kind(), dawsu_osu_format::ObjectKind::Circle);
+    let mut candidates = BTreeMap::<i64, Vec<_>>::new();
+    for obj in disk.hit_objects().iter().filter(|o| centered(o)) {
+        candidates.entry(obj.time().round() as i64).or_default().push(obj.line());
+    }
+    let old_lines: BTreeMap<_, _> = doc.compile_base.lines().map(|line| (line.id(), line.content())).collect();
+    let new_lines: BTreeMap<_, _> = disk.lines().map(|line| (line.id(), line.content())).collect();
+    let owned = std::mem::take(&mut doc.owned_hs_circles);
+    for obj in doc.compile_base.hit_objects().iter().filter(|o| owned.contains(&o.line()) && centered(o)) {
+        if let Some(lines) = candidates.get_mut(&(obj.time().round() as i64))
+            && !lines.is_empty()
+        {
+            let at = lines.iter().position(|id| new_lines.get(id) == old_lines.get(&obj.line())).unwrap_or(0);
+            doc.owned_hs_circles.insert(lines.remove(at));
+        }
+    }
+}
+
 impl Application {
     /// Spawns a lightweight background read + SHA-256 check + `.osu` decompile for Live Sync.
     /// Transient file locks or mid-write partial `.osu` files return `TransientError` so the
@@ -106,6 +131,8 @@ impl Application {
                 return;
             };
             doc.delivery.guard_disk(doc.composer.hitsounds(), &mut plan);
+            let mut local_tick_changes = crate::tick_sounds::tick_changes(doc);
+            crate::tick_sounds::retain_for_hits(&mut local_tick_changes, &parsed.hits);
             let was_clean = !doc.composer.history.is_dirty();
 
             // Reanchor every history snapshot first so Undo/Redo always target parsed.file's LineIds.
@@ -127,7 +154,7 @@ impl Application {
             if !plan.has_conflicts() && doc.delivery.body_conflicts.is_empty() {
                 let matches_disk =
                     doc.composer.hitsounds().moments().iter().all(|m| !m.is_changed()) && doc.composer.hitsounds().bodies().iter().all(|b| !b.is_changed());
-                if (was_clean && plan.orphaned_count == 0) || matches_disk {
+                if local_tick_changes.is_empty() && ((was_clean && plan.orphaned_count == 0) || matches_disk) {
                     doc.composer.history.mark_clean();
                 }
             }
@@ -155,13 +182,16 @@ impl Application {
                 doc.bookmarks = crate::bookmarks::import(&parsed.file);
             }
 
+            reanchor_owned_circles(doc, &parsed.file);
             doc.file = parsed.file.clone();
             doc.compile_base = parsed.file;
+            // Keep the existing Undo keys: this merge changes generation, not opens.
+            crate::tick_sounds::replay(&mut doc.file, &local_tick_changes);
+            crate::tick_sounds::replay(&mut doc.compile_base, &local_tick_changes);
             doc.written = parsed.hits.clone();
             doc.sync_base = parsed.hits;
             doc.last_synced_sha256 = parsed.sha256;
             doc.files = parsed.files;
-            doc.owned_hs_circles.clear();
             doc.left_out.clear();
 
             (plan, doc.path.clone(), changed_beat_divisor)
@@ -471,15 +501,18 @@ fn parse_disk_osu_worker(generation: u64, path: PathBuf, last_sha: &str, pending
     let Some(root) = path.parent() else {
         return DiskParseOutcome::TransientError;
     };
-    let Ok(files) = crate::pending::listing(root, pending) else {
+    let Ok(disk_files) = dawsu_osu_format::list_folder(root) else {
         return DiskParseOutcome::TransientError;
     };
-    let hits = match decompile(&read.file, &files, &|| false, &mut |_, _| {}) {
+    let Ok(decompile_files) = crate::pending::listing(root, pending) else {
+        return DiskParseOutcome::TransientError;
+    };
+    let hits = match decompile(&read.file, &decompile_files, &|| false, &mut |_, _| {}) {
         Decompiled::Done(h) => h,
         _ => return DiskParseOutcome::TransientError,
     };
     let recovery_order = std::sync::Arc::new(hits.moments().iter().enumerate().map(|(i, m)| (m.place(), i)).collect());
-    DiskParseOutcome::Parsed(Box::new(ParsedDiskOsu { generation, path, sha256, file: read.file, hits, recovery_order, files }))
+    DiskParseOutcome::Parsed(Box::new(ParsedDiskOsu { generation, path, sha256, file: read.file, hits, recovery_order, files: disk_files }))
 }
 
 #[cfg(test)]
@@ -545,6 +578,101 @@ SliderTickRate: 1
 
     fn hit(sound: Hitsound) -> SampleIdentity {
         SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) }
+    }
+
+    fn review_conflict(during_review: bool) {
+        let scratch = Scratch::new("review-conflict");
+        let mut app = pending_fixture(&scratch);
+        app.preferences.live_sync_auto_push_edits = false;
+        let target = scratch.path("song.dawsuks");
+        app.keysound_history.project_path = Some(target.clone());
+        crate::keysound_session::handle(&mut app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
+        if during_review {
+            app.review_save();
+            wait_idle(&mut app);
+            assert!(app.save_review_pending(), "{:?}", app.error);
+        }
+        app.apply_live_osu_hitsound_deltas(&[dawsu_live_sync::LiveObjectHitsoundDelta {
+            start_time_ms: 1000,
+            end_time_ms: 1000,
+            kind: dawsu_live_sync::LiveObjectKind::Circle,
+            sound_type: 2,
+            sample_set: 0,
+            addition_set: 0,
+            edge_sounds: vec![],
+        }]);
+        assert!(app.edit_disputed());
+        if during_review {
+            app.answer_save_review(true);
+        } else {
+            app.review_save();
+        }
+        wait_idle(&mut app);
+        assert_eq!(std::fs::read_to_string(&app.document().unwrap().path).unwrap(), BASE_MAP);
+        assert!(!target.exists() && app.has_dirty_keysounds());
+        assert!(!app.save_review_pending() && app.error().is_some_and(|e| e.contains("conflicts")));
+    }
+
+    #[test]
+    fn beta21_conflict_before_review() {
+        review_conflict(false);
+    }
+
+    #[test]
+    fn beta21_conflict_during_review() {
+        review_conflict(true);
+    }
+
+    fn merged_slider(scratch: &Scratch) -> Application {
+        let map = scratch.path("slider.osu");
+        let text = BASE_MAP.replace("256,192,2000,1,0,0:0:0:0:", "100,100,2000,2,0,L|660:100,1,560,0|0,0:0|0:0,0:0:0:0:");
+        std::fs::write(&map, &text).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        wait_idle(&mut app);
+        app.set_slider_tick_override(0, 2500., Some((SampleSet::Soft, 3))).unwrap();
+        let doc = app.document.as_mut().unwrap();
+        doc.owned_hs_circles.insert(doc.compile_base.hit_objects()[0].line());
+        doc.pending.add("pending.wav", b"sample").unwrap();
+        std::fs::write(&map, text.replace("[HitObjects]", "\n[HitObjects]")).unwrap();
+        let super::DiskParseOutcome::Parsed(parsed) =
+            super::parse_disk_osu_worker(app.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+        else {
+            panic!()
+        };
+        app.apply_live_sync_disk_merge(*parsed);
+        app
+    }
+
+    #[test]
+    fn beta21_merge_keeps_tick_until_undo() {
+        let scratch = Scratch::new("merge-tick");
+        let mut app = merged_slider(&scratch);
+        assert_eq!(app.slider_tick_override_at(2500.), Some((SampleSet::Soft, 3)));
+        assert!(app.is_dirty());
+        assert_eq!(crate::tick_sounds::tick_changes(app.document().unwrap()).len(), 1);
+        app.command("undo");
+        assert_eq!(app.slider_tick_override_at(2500.), None);
+        assert!(!app.is_dirty());
+        app.command("redo");
+        assert_eq!(app.slider_tick_override_at(2500.), Some((SampleSet::Soft, 3)));
+    }
+
+    #[test]
+    fn beta21_merge_reanchors_owned_circle() {
+        let scratch = Scratch::new("merge-circle");
+        let app = merged_slider(&scratch);
+        let doc = app.document().unwrap();
+        assert_eq!(doc.owned_hs_circles, [doc.compile_base.hit_objects()[0].line()].into_iter().collect());
+    }
+
+    #[test]
+    fn beta21_merge_keeps_pending_out_of_disk_files() {
+        let scratch = Scratch::new("merge-files");
+        let app = merged_slider(&scratch);
+        let doc = app.document().unwrap();
+        assert!(doc.pending.get("pending.wav").is_some());
+        assert!(!doc.files.iter().any(|name| name == "pending.wav"));
     }
 
     fn wait_idle(app: &mut Application) {

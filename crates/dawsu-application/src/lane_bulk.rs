@@ -6,7 +6,13 @@
 use crate::Application;
 use crate::lane_edit::lane_label;
 use dawsu_foundation::SampleIdentity;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub(crate) struct DeletedSample {
+    pub target: PathBuf,
+    pub backup: crate::pending::PendingFile,
+    pub was_ledgered: bool,
+}
 
 impl Application {
     /// The lanes a header action on `clicked` applies to.
@@ -286,7 +292,11 @@ impl Application {
                         continue;
                     }
                     if !matched_lanes.is_empty() {
-                        disk_undo.push((canonical.clone(), crate::pending::PendingFile { name: norm.clone(), sha256, path: backup }));
+                        disk_undo.push(DeletedSample {
+                            target: canonical.clone(),
+                            backup: crate::pending::PendingFile { name: norm.clone(), sha256, path: backup },
+                            was_ledgered: false,
+                        });
                     }
                     if self.sample_file.as_ref().is_some_and(|(p, _, _)| p == &canonical) {
                         self.sample_file = None;
@@ -337,7 +347,13 @@ impl Application {
 
         if !deleted_names.is_empty()
             && let Some(ledger) = self.document.as_ref().and_then(|d| d.pending.ledger())
+            && let Ok(entries) = ledger.entries()
         {
+            for deleted in &mut disk_undo {
+                // A replacement with the same name does not belong to dawsu!.
+                deleted.was_ledgered =
+                    entries.iter().any(|entry| entry.name.eq_ignore_ascii_case(&deleted.backup.name) && entry.sha256 == deleted.backup.sha256);
+            }
             let _ = ledger.remove(&deleted_names);
         }
 
@@ -389,7 +405,7 @@ impl crate::Document {
                 continue;
             }
             let Some(files) = self.deleted_samples.get(&(history.evicted() + index as u64 + 1)) else { continue };
-            for (target, backup) in files {
+            for DeletedSample { target, backup, was_ledgered } in files {
                 let name = &backup.name;
                 let folder = self.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
                 let parent = target.parent().ok_or("Missing sample folder")?;
@@ -410,6 +426,9 @@ impl crate::Document {
                         dawsu_foundation::safe_write::create(target, &bytes).map_err(|e| format!("Restoring {name}: {e}"))?;
                     }
                     Err(err) => return Err(format!("Checking {name}: {err}")),
+                }
+                if *was_ledgered && let Some(ledger) = self.pending.ledger() {
+                    ledger.add(&[crate::pending::PendingSample { name: name.clone(), sha256: backup.sha256.clone() }])?;
                 }
                 self.pending.release_matching(name, &backup.sha256);
                 if !self.files.iter().any(|f| f.eq_ignore_ascii_case(name)) {

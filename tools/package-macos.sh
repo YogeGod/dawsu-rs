@@ -208,9 +208,11 @@ if [ ! -s "$APP_DIR/Contents/Resources/AppIcon.icns" ]; then
 fi
 
 for doc in LICENSE README.md PRIVACY.md THIRD-PARTY-NOTICES.md; do
-  if [ -f "$REPO_ROOT/$doc" ]; then
-    cp "$REPO_ROOT/$doc" "$STAGE_DIR/$doc"
+  if [ ! -f "$REPO_ROOT/$doc" ]; then
+    echo "Missing required release file: $doc" >&2
+    exit 1
   fi
+  cp "$REPO_ROOT/$doc" "$STAGE_DIR/$doc"
 done
 
 if command -v codesign >/dev/null 2>&1; then

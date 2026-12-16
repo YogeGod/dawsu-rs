@@ -200,7 +200,8 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
     let play_block = play_reason(snapshot);
     let lane_block =
         footer.blocked.or_else(|| target.is_none().then_some(if footer.slider { "Slider body is read-only." } else { "Choose an editable lane." }));
-    let reason = lane_block.or(footer.selected_is_flac.then_some("FLAC converts to WAV.")).or(play_block);
+    let play_notice = play_block.filter(|&msg| msg != "Loading preview…");
+    let reason = lane_block.or(footer.selected_is_flac.then_some("FLAC converts to WAV.")).or(play_notice);
     let height = footer.wave_h + 91. + assign_h + if inline { 0. } else { 38. } + if reason.is_some() { 24. } else { 0. } + 40.;
     ui.allocate_ui_with_layout(egui::vec2(w, height), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
@@ -236,7 +237,9 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
             let (wave_rect, wave_resp) =
                 ui.allocate_exact_size(egui::vec2(ui.available_width(), footer.wave_h), if play_block.is_none() { Sense::click() } else { Sense::hover() });
             let inner = wave_rect.shrink(1.);
-            if let Some(error) = snapshot.and_then(|s| s.error.as_deref()) {
+            if snapshot.is_some_and(|s| s.loading) {
+                ui.painter().text(inner.center(), egui::Align2::CENTER_CENTER, "Loading…", FontId::proportional(12.), p.muted);
+            } else if let Some(error) = snapshot.and_then(|s| s.error.as_deref()) {
                 wave_resp.on_hover_text(error);
                 ui.painter().hline(inner.x_range(), inner.center().y, Stroke::new(1., p.border));
             } else if play_block.is_some() {
@@ -386,6 +389,49 @@ pub fn show(ui: &mut egui::Ui, snapshot: Option<&MediaPreviewSnapshot>, footer: 
 mod tests {
     use super::*;
     use dawsu_application::media_pool::AudioCodec;
+
+    #[test]
+    fn loading_preview_keeps_assign_and_import_in_place() {
+        use egui_kittest::{Harness, kittest::Queryable};
+
+        let button_rows = |loading| {
+            let harness = Harness::builder().with_context_setup(crate::theme::apply).build_ui(move |ui| {
+                let snapshot = MediaPreviewSnapshot {
+                    key: "kick.wav".into(),
+                    label: "kick.wav".into(),
+                    outline: None,
+                    wave: None,
+                    metadata: None,
+                    loading,
+                    playing: false,
+                    position_ms: 0.,
+                    duration_ms: if loading { 0. } else { 420. },
+                    error: None,
+                };
+                let footer = PreviewFooterState {
+                    auto_play: false,
+                    similar_active: false,
+                    selected_count: 2,
+                    selected_is_flac: false,
+                    file: Some("kick.wav"),
+                    short: String::new(),
+                    target: Some("Kick".into()),
+                    blocked: None,
+                    slider: false,
+                    secondary: "Import selected (2)".into(),
+                    can_delete_mapset: false,
+                    auto_fit_pack: false,
+                    trim_to_attack: false,
+                    favorite: None,
+                    wave_h: 48.,
+                    notes: vec![],
+                };
+                show(ui, Some(&snapshot), footer);
+            });
+            ["Assign to Kick", "Import selected (2)"].map(|label| harness.get_by_label(label).rect().y_range())
+        };
+        assert_eq!(button_rows(true), button_rows(false));
+    }
 
     #[test]
     fn formats_preview_metadata_for_pcm_and_lossy() {

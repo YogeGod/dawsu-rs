@@ -91,7 +91,7 @@ impl Drop for DirectOsuReader {
 }
 
 #[cfg(windows)]
-mod win {
+pub(crate) mod win {
     use super::DirectEvent;
     use crate::aob::{AobPattern, MAX_CSHARP_STRING_CHARS, decode_csharp_string, resolve_songs_folder, scan_chunked_region};
     use crate::clock_lock::PAUSE_HYSTERESIS_NS;
@@ -125,7 +125,7 @@ mod win {
     const EXEC_MASK: u32 = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
     const BLOCKED_MASK: u32 = PAGE_NOACCESS | PAGE_GUARD | PAGE_NOCACHE;
 
-    const WOW64_MAX_ADDR: usize = u32::MAX as usize;
+    pub(crate) const WOW64_MAX_ADDR: usize = u32::MAX as usize;
     const CHUNK_BYTES: usize = 1024 * 1024;
     const MAX_REGION_BYTES: usize = 64 * 1024 * 1024;
     const MAX_TOTAL_SCAN_BYTES: usize = 512 * 1024 * 1024;
@@ -273,8 +273,23 @@ mod win {
         ok != 0 && code == STILL_ACTIVE
     }
 
-    fn read_bytes(handle: isize, addr: usize, dst: &mut [u8]) -> usize {
-        if addr < 0x10000 || dst.is_empty() {
+    pub(crate) fn query_region(handle: isize, addr: usize) -> Option<(usize, usize, bool)> {
+        let mut mbi = MemoryBasicInformation::default();
+        let mbi_size = core::mem::size_of::<MemoryBasicInformation>();
+        // SAFETY: `handle` has PROCESS_QUERY_INFORMATION and `mbi` is a writable buffer of `mbi_size` bytes.
+        let ret = unsafe { VirtualQueryEx(handle, addr as *const core::ffi::c_void, &mut mbi, mbi_size) };
+        if ret == 0 || mbi.region_size == 0 {
+            return None;
+        }
+        let readable_exec = mbi.state == MEM_COMMIT && (mbi.protect & EXEC_MASK) != 0 && (mbi.protect & BLOCKED_MASK) == 0;
+        Some((mbi.base_address, mbi.region_size, readable_exec))
+    }
+
+    pub(crate) fn read_bytes(handle: isize, addr: usize, dst: &mut [u8]) -> usize {
+        if addr < 0x10000 || dst.is_empty() || addr > WOW64_MAX_ADDR {
+            return 0;
+        }
+        if addr.checked_add(dst.len()).is_none_or(|end| end.saturating_sub(1) > WOW64_MAX_ADDR) {
             return 0;
         }
         let mut got: usize = 0;
@@ -283,12 +298,12 @@ mod win {
         if ok != 0 { got } else { 0 }
     }
 
-    fn read_u32(handle: isize, addr: usize) -> Option<u32> {
+    pub(crate) fn read_u32(handle: isize, addr: usize) -> Option<u32> {
         let mut buf = [0u8; 4];
         (read_bytes(handle, addr, &mut buf) == 4).then(|| u32::from_le_bytes(buf))
     }
 
-    fn read_i32(handle: isize, addr: usize) -> Option<i32> {
+    pub(crate) fn read_i32(handle: isize, addr: usize) -> Option<i32> {
         read_u32(handle, addr).map(|v| v as i32)
     }
 
@@ -382,29 +397,23 @@ mod win {
         let mut addr = 0usize;
         let mut total_scanned = 0usize;
         let mut scratch = Vec::new();
-        let mut mbi = MemoryBasicInformation::default();
-        let mbi_size = core::mem::size_of::<MemoryBasicInformation>();
-
         while addr < WOW64_MAX_ADDR && total_scanned < MAX_TOTAL_SCAN_BYTES && !stop.load(Ordering::Acquire) {
-            // SAFETY: `handle` has `PROCESS_QUERY_INFORMATION`; `mbi` is sized to `mbi_size`.
-            let ret = unsafe { VirtualQueryEx(handle, addr as *const core::ffi::c_void, &mut mbi, mbi_size) };
-            if ret == 0 || mbi.region_size == 0 {
+            let Some((base_address, region_size, readable_exec)) = query_region(handle, addr) else {
                 break;
-            }
-            let Some(next) = mbi.base_address.checked_add(mbi.region_size) else {
+            };
+            let Some(next) = base_address.checked_add(region_size) else {
                 break;
             };
             if next <= addr {
                 break;
             }
 
-            let readable_exec = mbi.state == MEM_COMMIT && (mbi.protect & EXEC_MASK) != 0 && (mbi.protect & BLOCKED_MASK) == 0;
-            if readable_exec && mbi.region_size <= MAX_REGION_BYTES {
+            if readable_exec && region_size <= MAX_REGION_BYTES {
                 let remaining = MAX_TOTAL_SCAN_BYTES.saturating_sub(total_scanned);
-                let scan_len = mbi.region_size.min(remaining);
+                let scan_len = region_size.min(remaining);
                 total_scanned = total_scanned.saturating_add(scan_len);
                 scan_chunked_region(
-                    mbi.base_address,
+                    base_address,
                     scan_len,
                     CHUNK_BYTES,
                     max_pat.saturating_sub(1),
@@ -771,6 +780,22 @@ mod win {
                 }
                 assert!(at > threshold && at - step <= threshold, "poll={step:?}, confirmation={at:?}");
             }
+        }
+
+        #[test]
+        fn read_bytes_rejects_addresses_outside_wow64() {
+            // The current-process pseudo-handle lets a missing guard read real local data.
+            let mut dst = [0; 4];
+            assert_eq!(read_bytes(-1, 0xffff, &mut dst), 0);
+            assert_eq!(read_bytes(-1, WOW64_MAX_ADDR - 1, &mut dst), 0);
+            #[cfg(target_pointer_width = "64")]
+            {
+                static SOURCE: [u8; 4] = *b"test";
+                let addr = SOURCE.as_ptr() as usize;
+                let addr = addr.max(WOW64_MAX_ADDR + 1);
+                assert_eq!(read_bytes(-1, addr, &mut dst), 0);
+            }
+            assert_eq!(dst, [0; 4]);
         }
 
         #[test]

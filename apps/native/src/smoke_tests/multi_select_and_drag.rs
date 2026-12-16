@@ -236,8 +236,7 @@ fn media_browser_ctrl_shift_multi_select_imports_and_drags_multiple_samples() {
     click_at(&mut harness, pos_c, CTRL);
     assert_eq!(harness.state().browser.selected_keys().len(), 2, "Ctrl+click must select two samples");
 
-    // The loading notice changes the footer height. Let the selected preview
-    // settle before kittest records the button coordinates for its click.
+    // Wait for the selected preview so the import starts from a known state.
     step_until(&mut harness, Duration::from_secs(5), |n| {
         n.app.media_preview_snapshot().is_some_and(|s| Some(s.key.as_str()) == n.browser.selected_key() && !s.loading)
     });
@@ -247,7 +246,13 @@ fn media_browser_ctrl_shift_multi_select_imports_and_drags_multiple_samples() {
     harness.get_by_label("Import selected (2)").click();
     harness.run_steps(3);
     wait_imports(&mut harness);
-    assert_eq!(harness.state().lanes.rows.len(), lanes_before + 2, "Import selected (2) must add both samples as lanes");
+    assert_eq!(
+        harness.state().lanes.rows.len(),
+        lanes_before + 2,
+        "Import selected (2) must add both samples as lanes. error={:?}, status={}",
+        harness.state().app.error(),
+        harness.state().app.status()
+    );
     harness.key_press_modifiers(CTRL, egui::Key::Z);
     harness.run_steps(3);
     assert_eq!(harness.state().lanes.rows.len(), lanes_before, "single Undo must remove both imported lanes");

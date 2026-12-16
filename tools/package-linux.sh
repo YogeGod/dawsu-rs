@@ -183,9 +183,11 @@ EOF
 chmod 755 "$STAGE_DIR/install-desktop.sh"
 
 for doc in LICENSE README.md PRIVACY.md THIRD-PARTY-NOTICES.md; do
-  if [ -f "$REPO_ROOT/$doc" ]; then
-    cp "$REPO_ROOT/$doc" "$STAGE_DIR/$doc"
+  if [ ! -f "$REPO_ROOT/$doc" ]; then
+    echo "Missing required release file: $doc" >&2
+    exit 1
   fi
+  cp "$REPO_ROOT/$doc" "$STAGE_DIR/$doc"
 done
 
 ARCHIVE_PATH="$OUT_DIR/${PKG_STEM}.tar.gz"

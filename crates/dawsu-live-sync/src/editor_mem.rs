@@ -201,23 +201,12 @@ pub fn validate_osu_sample_set(raw: i32) -> Option<i32> {
 pub(crate) mod win {
     use super::{LiveEdgeSound, LiveHitObject, LiveObjectKind, valid_osu_beat_divisor, validate_osu_sample_set};
     use crate::aob::{AobPattern, scan_chunked_region};
+    use crate::stable_reader::win::{WOW64_MAX_ADDR, query_region, read_bytes, read_i32, read_u32};
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    const WOW64_MAX_ADDR: usize = u32::MAX as usize;
     const CHUNK_BYTES: usize = 1024 * 1024;
     const MAX_REGION_BYTES: usize = 64 * 1024 * 1024;
     const MAX_TOTAL_SCAN_BYTES: usize = 512 * 1024 * 1024;
-
-    const MEM_COMMIT: u32 = 0x1000;
-    const PAGE_NOACCESS: u32 = 0x01;
-    const PAGE_EXECUTE: u32 = 0x10;
-    const PAGE_EXECUTE_READ: u32 = 0x20;
-    const PAGE_EXECUTE_READWRITE: u32 = 0x40;
-    const PAGE_EXECUTE_WRITECOPY: u32 = 0x80;
-    const PAGE_GUARD: u32 = 0x100;
-    const PAGE_NOCACHE: u32 = 0x200;
-    const EXEC_MASK: u32 = PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
-    const BLOCKED_MASK: u32 = PAGE_NOACCESS | PAGE_GUARD | PAGE_NOCACHE;
 
     const MAX_LIVE_OBJECTS: usize = 30_000;
     const MAX_LIVE_ARRAY_LEN: usize = 60_000;
@@ -250,36 +239,6 @@ pub(crate) mod win {
     const OFF_OBJ_EDGE_SAMPLE_SETS: usize = 0xE4;
     const OFF_OBJ_EDGE_ADDITION_SETS: usize = 0xE8;
 
-    #[repr(C)]
-    #[derive(Default)]
-    struct MemoryBasicInformation {
-        base_address: usize,
-        allocation_base: usize,
-        allocation_protect: u32,
-        #[cfg(target_pointer_width = "64")]
-        partition_id: u16,
-        #[cfg(target_pointer_width = "64")]
-        _pad1: u16,
-        region_size: usize,
-        state: u32,
-        protect: u32,
-        type_: u32,
-        #[cfg(target_pointer_width = "64")]
-        _pad2: u32,
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn VirtualQueryEx(h_process: isize, lp_address: *const core::ffi::c_void, lp_buffer: *mut MemoryBasicInformation, dw_length: usize) -> usize;
-        fn ReadProcessMemory(
-            h_process: isize,
-            lp_base_address: *const core::ffi::c_void,
-            lp_buffer: *mut core::ffi::c_void,
-            n_size: usize,
-            lp_number_of_bytes_read: *mut usize,
-        ) -> i32;
-    }
-
     /// Optional Stage 2B static pointer slots discovered in JIT executable regions.
     #[derive(Debug, Clone, Copy, Default)]
     pub(crate) struct EditorMemSlots {
@@ -302,28 +261,6 @@ pub(crate) mod win {
         }
         let off32 = u32::try_from(off).ok()?;
         base.checked_add(off32).map(|a| a as usize)
-    }
-
-    fn read_bytes(handle: isize, addr: usize, dst: &mut [u8]) -> usize {
-        if addr < 0x10000 || dst.is_empty() || addr > WOW64_MAX_ADDR {
-            return 0;
-        }
-        if addr.checked_add(dst.len()).is_none_or(|end| end.saturating_sub(1) > WOW64_MAX_ADDR) {
-            return 0;
-        }
-        let mut got: usize = 0;
-        // SAFETY: `handle` is opened read-only (`PROCESS_VM_READ`); `dst` is valid writable memory.
-        let ok = unsafe { ReadProcessMemory(handle, addr as *const core::ffi::c_void, dst.as_mut_ptr().cast(), dst.len(), &mut got) };
-        if ok != 0 { got } else { 0 }
-    }
-
-    fn read_u32(handle: isize, addr: usize) -> Option<u32> {
-        let mut buf = [0u8; 4];
-        (read_bytes(handle, addr, &mut buf) == 4).then(|| u32::from_le_bytes(buf))
-    }
-
-    fn read_i32(handle: isize, addr: usize) -> Option<i32> {
-        read_u32(handle, addr).map(|v| v as i32)
     }
 
     fn read_i32_le(buf: &[u8], off: usize) -> i32 {
@@ -373,29 +310,23 @@ pub(crate) mod win {
         let mut addr = 0usize;
         let mut total_scanned = 0usize;
         let mut scratch = Vec::new();
-        let mut mbi = MemoryBasicInformation::default();
-        let mbi_size = core::mem::size_of::<MemoryBasicInformation>();
-
         while addr < WOW64_MAX_ADDR && total_scanned < MAX_TOTAL_SCAN_BYTES && !stop.load(Ordering::Acquire) {
-            // SAFETY: `handle` has `PROCESS_QUERY_INFORMATION`; `mbi` is sized to `mbi_size`.
-            let ret = unsafe { VirtualQueryEx(handle, addr as *const core::ffi::c_void, &mut mbi, mbi_size) };
-            if ret == 0 || mbi.region_size == 0 {
+            let Some((base_address, region_size, readable_exec)) = query_region(handle, addr) else {
                 break;
-            }
-            let Some(next) = mbi.base_address.checked_add(mbi.region_size) else {
+            };
+            let Some(next) = base_address.checked_add(region_size) else {
                 break;
             };
             if next <= addr {
                 break;
             }
 
-            let readable_exec = mbi.state == MEM_COMMIT && (mbi.protect & EXEC_MASK) != 0 && (mbi.protect & BLOCKED_MASK) == 0;
-            if readable_exec && mbi.region_size <= MAX_REGION_BYTES {
+            if readable_exec && region_size <= MAX_REGION_BYTES {
                 let remaining = MAX_TOTAL_SCAN_BYTES.saturating_sub(total_scanned);
-                let scan_len = mbi.region_size.min(remaining);
+                let scan_len = region_size.min(remaining);
                 total_scanned = total_scanned.saturating_add(scan_len);
                 scan_chunked_region(
-                    mbi.base_address,
+                    base_address,
                     scan_len,
                     CHUNK_BYTES,
                     max_pat.saturating_sub(1),
@@ -664,12 +595,6 @@ pub(crate) mod win {
     #[cfg(test)]
     mod tests {
         use super::*;
-
-        #[test]
-        fn editor_mem_mbi_matches_win32_abi_size() {
-            let expected = if cfg!(target_pointer_width = "64") { 48 } else { 28 };
-            assert_eq!(core::mem::size_of::<MemoryBasicInformation>(), expected);
-        }
 
         #[test]
         fn ptr_add_rejects_low_addresses_and_u32_overflow() {

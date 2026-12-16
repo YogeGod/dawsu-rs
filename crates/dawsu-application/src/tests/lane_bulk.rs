@@ -188,10 +188,16 @@ fn beta_remaining_delete_undo_restores_sample_for_save() {
     let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
     open(&mut app, path);
     let path = app.document().unwrap().path.clone();
+    let ledger = app.document().unwrap().pending.ledger().unwrap();
+    let entry = crate::pending::PendingSample { name: "voice.wav".into(), sha256: dawsu_foundation::digest::sha256_hex(&bytes) };
+    ledger.add(std::slice::from_ref(&entry)).unwrap();
     let lane = SampleIdentity::File("voice.wav".into());
     app.delete_mapset_samples(&path, &["voice.wav".into()]).unwrap();
     assert!(!sample.exists());
+    assert!(ledger.entries().unwrap().is_empty());
     app.command("undo");
+    assert_eq!(std::fs::read(&sample).unwrap(), bytes);
+    assert_eq!(ledger.entries().unwrap(), [entry]);
     assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&lane));
     assert!(app.lane_clip(&lane).is_some(), "undo must restore playable audio");
     app.save();
@@ -212,14 +218,56 @@ fn beta_remaining_delete_undo_restores_sample_for_save() {
     assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&lane));
 }
 
+fn edit_review_projects(app: &mut Application, target: &std::path::Path) {
+    app.keysound_history.project_path = Some(target.to_path_buf());
+    crate::keysound_session::handle(app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
+    app.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
+}
+
+#[test]
+fn beta21_review_keysound_failure_keeps_saved_map() {
+    let mut fx = fixture("review-keysound-collision");
+    let app = &mut fx.app;
+    let target = fx.scratch.path("song.dawsuks");
+    edit_review_projects(app, &target);
+    let path = app.document().unwrap().path.clone();
+    let before = std::fs::read(&path).unwrap();
+    app.review_save();
+    wait(app);
+    assert!(app.save_review_pending());
+    std::fs::write(&target, "another project").unwrap();
+    app.answer_save_review(true);
+    wait(app);
+    assert_ne!(std::fs::read(path).unwrap(), before);
+    assert_eq!(std::fs::read_to_string(target).unwrap(), "another project");
+    assert!(app.has_dirty_keysounds() && !app.document().unwrap().composer.history.is_dirty());
+    assert!(app.error().is_some_and(|error| error.contains("Difficulty saved")));
+}
+
+#[test]
+fn beta21_review_failed_map_write_keeps_keysounds_unsaved() {
+    let mut fx = fixture("review-failed-map");
+    let app = &mut fx.app;
+    let target = fx.scratch.path("song.dawsuks");
+    edit_review_projects(app, &target);
+    app.review_save();
+    wait(app);
+    assert!(app.save_review_pending());
+    let path = app.document().unwrap().path.clone();
+    std::fs::write(&path, "changed externally").unwrap();
+    app.answer_save_review(true);
+    wait(app);
+    assert!(app.error.is_some());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "changed externally");
+    assert!(!target.exists() && app.has_dirty_keysounds());
+}
+
 #[test]
 fn beta_remaining_review_keysounds_waits_for_confirmation() {
     let mut fx = fixture("review-keysounds");
     let app = &mut fx.app;
     let target = fx.scratch.path("song.dawsuks");
-    app.keysound_history.project_path = Some(target.clone());
-    crate::keysound_session::handle(app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
-    app.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
+    edit_review_projects(app, &target);
     assert!(app.has_dirty_keysounds());
     app.review_save();
     wait(app);

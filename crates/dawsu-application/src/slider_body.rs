@@ -438,20 +438,20 @@ impl Application {
         Ok(())
     }
 
-    /// Lists custom `<set>-slidertick<N>` sample files (`N >= 2`) present in the mapset folder.
+    /// Lists custom `<set>-slidertick<N>` sample files (`N >= 2`) on disk or pending Save.
     pub fn custom_slidertick_samples(&self) -> Vec<(SampleSet, u32, String)> {
         let Some(doc) = self.document() else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for name in &doc.files {
+        for name in doc.files.iter().map(String::as_str).chain(doc.pending.files().map(|f| f.name.as_str())) {
             let lower = name.to_ascii_lowercase();
             let stem = lower.rsplit_once('.').map_or(lower.as_str(), |(s, _)| s);
             let parsed = [("normal-slidertick", SampleSet::Normal), ("soft-slidertick", SampleSet::Soft), ("drum-slidertick", SampleSet::Drum)]
                 .into_iter()
                 .find_map(|(prefix, set)| stem.strip_prefix(prefix).and_then(|n| n.parse::<u32>().ok()).filter(|&n| n >= 2).map(|n| (set, n)));
             if let Some((set, idx)) = parsed {
-                out.push((set, idx, name.clone()));
+                out.push((set, idx, name.to_owned()));
             }
         }
         out.sort_by_key(|a| (a.0 as u8, a.1));
@@ -539,11 +539,6 @@ impl Application {
         let filename = format!("{slug}-slidertick{idx}.{ext}");
         let doc = self.document.as_mut().expect("checked above");
         doc.pending.add(&filename, &bytes)?;
-        if !doc.files.iter().any(|f| f.eq_ignore_ascii_case(&filename)) {
-            doc.files.push(filename.clone());
-            doc.files.sort();
-            doc.files.dedup();
-        }
         doc.composer.history.update_external(|hits| hits.add_folder_samples(std::slice::from_ref(&filename)));
         self.samples.insert(SampleIdentity::File(filename.clone()), clip);
         self.set_slider_tick_override(body_index, time_ms, Some((set, idx)))?;

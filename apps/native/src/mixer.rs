@@ -300,7 +300,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
     let master_rect = Rect::from_min_max(egui::pos2(full.right() - master_w, top), egui::pos2(full.right(), if shallow { top + 94. } else { full.bottom() }));
     let mut right = master_rect.left() - 8.;
     if mixer.spectrum.open {
-        let w = (right - left).min(328.);
+        let w = (right - left).clamp(0., 328.);
         let spec = Rect::from_min_max(egui::pos2(right - w, top), egui::pos2(right, full.bottom())).shrink(3.);
         right -= w + 6.;
         if spec.width() >= 40. {

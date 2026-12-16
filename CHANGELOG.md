@@ -4,12 +4,25 @@
 
 ## Unreleased
 
-### 2.1.0-beta.1 preview
+Nothing yet.
 
-- The editor now adapts to narrow windows. Switch between Media and Inspector over the timeline, or expand the mixer for longer faders.
-- Media shows which lane will receive a sample. Preview a file, assign it to the active lane, or add a lane without replacing the active sample.
-- Experimental Live Sync on Windows follows playback and hitsound edits in osu!stable. Try it on a copy. Check for unsaved changes in stable before confirming a reload. osu!lazer is unsupported.
-- Updated the guided tours for the new toolbar and editing modes.
+## 2.1.0-beta.1 (2026-12-16)
+
+### Added
+
+- Experimental Live Sync on Windows follows playback and hitsound edits in osu!stable. Try it on a copy of your map. Check for unsaved changes in stable before confirming a reload. osu!lazer is unsupported.
+
+### Changed
+
+- The Design C layout adapts to narrow windows. Switch between Media and Inspector over the timeline, or expand the Mixer for longer faders.
+- Media shows which lane will receive a sample. Assign it to that lane or add a new lane without replacing the current sample.
+- The guided tours now cover the new toolbar and editing modes.
+- Windows, macOS and Linux packaging now checks for the license, README, privacy policy and third-party notices.
+
+### Fixed
+
+- Save now checks reused mixes against the edited hits. Recovery keeps slider body edits and restores undo history for custom slider ticks.
+- Assign and Import stay in place while a preview loads. The Mixer handles very narrow windows when the spectrum is open.
 
 ## 2.0.0-beta.4 (2026-12-15)
 

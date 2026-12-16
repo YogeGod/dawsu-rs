@@ -92,6 +92,11 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        if self.edit_disputed() {
+            self.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
+            self.bump_view_revision();
+            return;
+        }
         if self.is_stroke_open()
             || !self
                 .document
@@ -102,17 +107,12 @@ impl Application {
             self.bump_view_revision();
             return;
         }
-        if let Some((path, revision)) = &review.keysound {
-            if self.keysound_history.revision != *revision || !self.has_dirty_keysounds() {
-                self.error = Some("The Keysound project changed. Review Save again.".into());
-                self.bump_view_revision();
-                return;
-            }
-            if let Err(err) = keysound_session::save_dawsuks_to(self, Some(path.clone()), false) {
-                self.error = Some(err);
-                self.bump_view_revision();
-                return;
-            }
+        if let Some((_, revision)) = &review.keysound
+            && (self.keysound_history.revision != *revision || !self.has_dirty_keysounds())
+        {
+            self.error = Some("The Keysound project changed. Review Save again.".into());
+            self.bump_view_revision();
+            return;
         }
         let (send, receive) = mpsc::channel();
         self.jobs = Some(receive);
@@ -154,7 +154,7 @@ impl Application {
             self.bump_view_revision();
             return;
         }
-        if !review && self.edit_disputed() {
+        if self.edit_disputed() {
             self.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
             self.bump_view_revision();
             return;
@@ -259,9 +259,16 @@ impl Application {
                     // Every Save that leaves moments out shows the Save hitsounds summary first.
                     Ok(plan) if !plan.plan.left_out.is_empty() => JobResult::SaveCheck { version, path, hs, result: Ok(Box::new(plan)), diagnostics },
                     Ok(plan) => plan.finish(&cancelled),
-                    Err(error) => {
-                        JobResult::Save { version, path, hs_mode: hs, project: project.map(Box::new), settings: None, result: Err(error), diagnostics }
-                    }
+                    Err(error) => JobResult::Save {
+                        version,
+                        path,
+                        hs_mode: hs,
+                        keysound: None,
+                        project: project.map(Box::new),
+                        settings: None,
+                        result: Err(error),
+                        diagnostics,
+                    },
                 }
             };
             let _ = send.send(job);

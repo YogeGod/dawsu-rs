@@ -53,7 +53,7 @@ pub struct Document {
     pub(crate) bookmarks: BookmarkList,
     pub(crate) bookmark_override: bool,
     pub(crate) lane_layout: Option<LaneLayout>,
-    pub(crate) deleted_samples: std::collections::BTreeMap<u64, Vec<(PathBuf, pending::PendingFile)>>,
+    pub(crate) deleted_samples: std::collections::BTreeMap<u64, Vec<crate::lane_bulk::DeletedSample>>,
     pub(crate) lane_order_history: std::collections::BTreeMap<u64, (crate::lane_edit::LayoutOrders, crate::lane_edit::LayoutOrders)>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
