@@ -94,7 +94,7 @@ impl crate::Native {
             m > 0.001 || s > 0.001 || h > 0.001
         };
         let state = crate::repaint::RepaintState {
-            playing: self.app.is_playing(),
+            playing: self.app.is_playing() || self.app.live_sync_is_playing(),
             recording: self.app.midi_recorder.armed,
             meters_live: peaks,
             stroke: self.stroke,
@@ -103,6 +103,7 @@ impl crate::Native {
             midi_connected: self.app.midi_recorder.listener.is_connected(),
             background_jobs: self.app.has_active_background_jobs(),
             osu_link: self.osu_link_rx.is_some(),
+            live_sync_enabled: self.app.preferences().live_sync_enabled,
             spectrum_open: self.view.mixer && self.mixer.spectrum.open,
             document_open: self.app.document().is_some(),
         };

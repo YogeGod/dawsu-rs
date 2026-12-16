@@ -5,7 +5,66 @@ use std::fs::OpenOptions;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+#[cfg(windows)]
+mod confirm;
+mod live_outbound;
+pub(crate) fn focused_editor(path: &Path) -> Option<isize> {
+    #[cfg(windows)]
+    {
+        let mut sys = Win32Windows;
+        let hwnd = sys.foreground();
+        if hwnd == 0 || sys.is_own_window(hwnd) || sys.reload_input_busy() {
+            return None;
+        }
+        let title = sys.title(hwnd)?;
+        strip_osu_window_prefix(&title)?.eq_ignore_ascii_case(path.file_name()?.to_str()?).then_some(hwnd)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+pub(crate) fn request_saved_reload(
+    path: &Path,
+    hash: &str,
+    id: &SavedMapIdentity,
+    hwnd: isize,
+    token: &std::sync::Weak<()>,
+    auto_confirm: bool,
+) -> Result<(), String> {
+    let bytes = fs::read(path).map_err(|_| "Cannot verify saved map.")?;
+    if dawsu_foundation::digest::sha256_hex(&bytes) != hash || focused_editor(path) != Some(hwnd) {
+        return Err("File or focus changed. Reload skipped.".into());
+    }
+    #[cfg(windows)]
+    {
+        let result = request_reload(&mut Win32Windows, id, Some((hwnd, token)));
+        if result.status != "reloaded_stable" {
+            return Err(result.message);
+        }
+        if auto_confirm {
+            confirm::confirm(hwnd, path, hash, token)?;
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (id, token, auto_confirm);
+        Err("Only available on Windows.".into())
+    }
+}
 mod running_osu;
+pub(crate) mod tosu_launch;
+#[cfg(windows)]
+mod win32_window;
+
+pub(crate) use live_outbound::{send_osu_edit_seek, send_osu_play_pause_at};
+#[cfg(windows)]
+use win32_window::Win32Windows;
+#[cfg(all(windows, test))]
+use win32_window::WinInput;
 
 /// Finds the beatmap currently open in an osu! client:
 /// 1. un!stable / Mapping Tools IPC (`\\.\pipe\mtipc`, Windows)
@@ -426,9 +485,8 @@ pub fn window_title_matches_identity(window_title: &str, id: &SavedMapIdentity) 
 /// Asks a running osu! client to reload `saved_path`:
 /// - For osu!lazer `File → Edit externally` mounts, reminds the mapper to click Finish in osu!lazer
 ///   (lazer's `ExternalEditOperation` has no external IPC to trigger Finish).
-/// - On Windows, finds the one visible osu!stable window whose title names `identity` and sends
-///   the v3.1.4 `OsuKeys.cs` reload sequence (bring forward, Ctrl+L × 10, Enter), checking the
-///   foreground window and its title again before any key and before Enter.
+/// - On Windows, an explicit reload request sends Ctrl+L once to the matching
+///   editor. The user decides whether to revert. The result only reports dispatch.
 /// - On macOS/Linux, returns a clear cross-platform message without failing.
 pub fn reload_osu_editor(saved_path: &Path, identity: &SavedMapIdentity) -> OsuReloadResult {
     if is_lazer_external_edit_path(saved_path) {
@@ -437,6 +495,7 @@ pub fn reload_osu_editor(saved_path: &Path, identity: &SavedMapIdentity) -> OsuR
 
     #[cfg(windows)]
     {
+        live_outbound::cancel_seek_focus_watch();
         reload_stable_with(&mut Win32Windows, identity)
     }
 
@@ -445,7 +504,7 @@ pub fn reload_osu_editor(saved_path: &Path, identity: &SavedMapIdentity) -> OsuR
         let _ = identity;
         reload_result(
             "unsupported_platform",
-            "Automatic editor reload is only available for osu!stable on Windows. In osu!lazer, use File → Edit externally and click Finish.",
+            "Editor reload is only available for osu!stable on Windows. In osu!lazer, use File → Edit externally and click Finish.",
         )
     }
 }
@@ -454,7 +513,7 @@ pub fn reload_osu_editor(saved_path: &Path, identity: &SavedMapIdentity) -> OsuR
 const VK_CONTROL: u16 = 0x11;
 #[cfg_attr(not(windows), allow(dead_code))]
 const VK_L: u16 = 0x4C;
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(test)]
 const VK_RETURN: u16 = 0x0D;
 
 /// The window reads and key sends the osu!stable reload needs, so tests can fake them.
@@ -463,13 +522,34 @@ trait OsuWindowSystem {
     /// Visible top-level windows with their titles.
     fn windows(&mut self) -> Vec<(isize, String)>;
     fn foreground(&mut self) -> isize;
+    fn responsive(&mut self, hwnd: isize) -> bool;
     fn title(&mut self, hwnd: isize) -> Option<String>;
     /// Restores a minimised window and asks to bring it forward; false when refused.
     fn bring_forward(&mut self, hwnd: isize) -> bool;
     fn sleep_ms(&mut self, ms: u64);
     fn key(&mut self, vk: u16, up: bool);
-    /// True when `dialog` is a standard dialog box owned by `owner` (osu!'s own prompts).
-    fn is_dialog_of(&mut self, _dialog: isize, _owner: isize) -> bool {
+    /// Windows acceptance only. The editor must still confirm the resulting state.
+    fn key_accepted(&mut self, vk: u16, up: bool) -> bool {
+        self.key(vk, up);
+        true
+    }
+    /// True when `hwnd` is minimized (`IsIconic`).
+    fn is_window_minimized(&mut self, _hwnd: isize) -> bool {
+        false
+    }
+    /// True when `hwnd` belongs to the current `dawsu!` process.
+    fn is_own_window(&mut self, _hwnd: isize) -> bool {
+        true
+    }
+    /// True while the user is holding a mouse button (e.g. dragging inside osu!stable).
+    fn user_holding_mouse(&mut self) -> bool {
+        false
+    }
+    fn reload_input_busy(&mut self) -> bool {
+        self.user_switching_input()
+    }
+    /// True while the user is actively clicking or Alt-Tabbing between windows.
+    fn user_switching_input(&mut self) -> bool {
         false
     }
 }
@@ -481,10 +561,11 @@ struct CtrlGuard<'a, S: OsuWindowSystem>(&'a mut S);
 
 #[cfg_attr(not(windows), allow(dead_code))]
 impl<'a, S: OsuWindowSystem> CtrlGuard<'a, S> {
-    fn press(sys: &'a mut S) -> Self {
-        let guard = Self(sys);
-        guard.0.key(VK_CONTROL, false);
-        guard
+    fn press(sys: &'a mut S) -> Option<Self> {
+        if !sys.key_accepted(VK_CONTROL, false) {
+            return None;
+        }
+        Some(Self(sys))
     }
 }
 
@@ -508,10 +589,13 @@ fn recheck_osu_window<S: OsuWindowSystem>(sys: &mut S, hwnd: isize, id: &SavedMa
     Some(reload_result("title_mismatch", format!("osu! has another map open: {shown}. {unsent}")))
 }
 
-/// Faithful port of v3.1.4 `OsuKeys.cs`: brings osu!stable forward, presses Ctrl+L repeatedly
-/// (osu! reads hardware scan codes and may drop the first keystroke), then confirms with Enter.
+/// Explicit requests can focus stable. Automatic requests require it to already have focus.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) -> OsuReloadResult {
+    request_reload(sys, id, None)
+}
+
+fn request_reload<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity, automatic: Option<(isize, &std::sync::Weak<()>)>) -> OsuReloadResult {
     let matching: Vec<isize> =
         sys.windows().into_iter().filter(|(hwnd, title)| *hwnd != 0 && window_title_matches_identity(title, id)).map(|(hwnd, _)| hwnd).collect();
     let hwnd = match matching.as_slice() {
@@ -523,171 +607,61 @@ fn reload_stable_with<S: OsuWindowSystem>(sys: &mut S, id: &SavedMapIdentity) ->
             return reload_result("ambiguous", "More than one osu! window shows this difficulty. Switch to the right one and press Ctrl+L. Nothing was sent.");
         }
     };
-    if sys.foreground() != hwnd && !sys.bring_forward(hwnd) {
+    let prev_fg = sys.foreground();
+    if let Some((expected, _)) = automatic
+        && (hwnd != expected || prev_fg != hwnd || sys.reload_input_busy())
+    {
+        return reload_result("focus_blocked", "Reload skipped because focus or input changed.");
+    }
+    if prev_fg != hwnd && (prev_fg == 0 || !sys.is_own_window(prev_fg)) {
+        return reload_result("focus_blocked", "Another app is active. Nothing was sent.");
+    }
+    if sys.user_holding_mouse() {
+        return reload_result("focus_blocked", "Finish dragging before reloading. Nothing was sent.");
+    }
+    if !sys.responsive(hwnd) {
+        return reload_result("focus_blocked", "osu!stable did not respond. Reload skipped.");
+    }
+    if prev_fg != hwnd && !sys.bring_forward(hwnd) {
         return reload_result("focus_blocked", "Could not bring osu! forward. Switch to osu! and press Ctrl+L to reload. Nothing was sent.");
     }
-    sys.sleep_ms(300);
+    // A foreground change precedes stable polling keyboard input again.
+    sys.sleep_ms(if automatic.is_some() { 180 } else { 300 });
     if let Some(refused) = recheck_osu_window(sys, hwnd, id, "Nothing was sent.") {
         return refused;
     }
+    if sys.user_holding_mouse() {
+        return reload_result("focus_blocked", "Finish dragging before reloading. Nothing was sent.");
+    }
     {
-        let ctrl = CtrlGuard::press(sys);
-        for _ in 0..10 {
-            let foreground = ctrl.0.foreground();
-            // osu!stable's editor answers Ctrl+L with its own "Revert file to last saved state?"
-            // dialog: that is the prompt the Enter below answers, not lost focus.
-            if foreground != hwnd && ctrl.0.is_dialog_of(foreground, hwnd) {
-                break;
-            }
-            if foreground != hwnd {
-                return reload_result("focus_blocked", "osu! lost focus during the reload. Switch to osu! and press Ctrl+L to reload.");
-            }
-            ctrl.0.key(VK_L, false);
-            ctrl.0.key(VK_L, true);
+        if let Some((_, token)) = automatic
+            && (token.strong_count() == 0 || sys.reload_input_busy())
+        {
+            return reload_result("focus_blocked", "Reload cancelled because the editing session changed.");
+        }
+        let Some(ctrl) = CtrlGuard::press(sys) else {
+            return reload_result("focus_blocked", "Windows rejected Ctrl. Reload skipped.");
+        };
+        // stable polls the keyboard. Give Ctrl and the chord separate frames,
+        // as for Space, and always release both keys even if focus changes.
+        ctrl.0.sleep_ms(24);
+        if ctrl.0.foreground() != hwnd
+            || ctrl.0.user_switching_input()
+            || ctrl.0.user_holding_mouse()
+            || automatic.is_some_and(|(_, token)| token.strong_count() == 0)
+        {
+            return reload_result("focus_blocked", "Input changed. Reload skipped.");
+        }
+        let down = ctrl.0.key_accepted(VK_L, false);
+        if down {
+            ctrl.0.sleep_ms(60);
+        }
+        let up = ctrl.0.key_accepted(VK_L, true);
+        if !down || !up {
+            return reload_result("focus_blocked", "Windows did not accept the full shortcut. Check osu! before retrying.");
         }
     }
-    sys.sleep_ms(100);
-    let foreground = sys.foreground();
-    let revert_prompt = foreground != hwnd && sys.is_dialog_of(foreground, hwnd);
-    if !revert_prompt && let Some(refused) = recheck_osu_window(sys, hwnd, id, "Ctrl+L was sent, Enter was not.") {
-        return refused;
-    }
-    sys.key(VK_RETURN, false);
-    sys.key(VK_RETURN, true);
-    reload_result("reloaded_stable", "Sent Ctrl+L to osu! to reload the saved difficulty.")
-}
-
-#[cfg(windows)]
-#[repr(C)]
-struct WinKeybdInput {
-    w_vk: u16,
-    w_scan: u16,
-    dw_flags: u32,
-    time: u32,
-    dw_extra_info: usize,
-}
-
-#[cfg(windows)]
-#[repr(C)]
-struct WinMouseInputPadding {
-    dx: i32,
-    dy: i32,
-    mouse_data: u32,
-    dw_flags: u32,
-    time: u32,
-    dw_extra_info: usize,
-}
-
-#[cfg(windows)]
-#[repr(C)]
-union WinInputUnion {
-    ki: std::mem::ManuallyDrop<WinKeybdInput>,
-    _mi: std::mem::ManuallyDrop<WinMouseInputPadding>,
-}
-
-#[cfg(windows)]
-#[repr(C)]
-struct WinInput {
-    r#type: u32,
-    u: WinInputUnion,
-}
-
-#[cfg(windows)]
-mod win32 {
-    use super::WinInput;
-
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        pub fn EnumWindows(cb: unsafe extern "system" fn(isize, isize) -> i32, lparam: isize) -> i32;
-        pub fn GetWindowTextW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
-        pub fn IsWindowVisible(hwnd: isize) -> i32;
-        pub fn GetForegroundWindow() -> isize;
-        pub fn SetForegroundWindow(hwnd: isize) -> i32;
-        pub fn IsIconic(hwnd: isize) -> i32;
-        pub fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
-        pub fn MapVirtualKeyW(code: u32, map_type: u32) -> u32;
-        pub fn SendInput(count: u32, inputs: *const WinInput, size: i32) -> u32;
-        pub fn GetWindow(hwnd: isize, cmd: u32) -> isize;
-        pub fn GetClassNameW(hwnd: isize, buf: *mut u16, max: i32) -> i32;
-    }
-
-    pub fn window_text(hwnd: isize) -> Option<String> {
-        let mut buf = [0u16; 512];
-        let len = unsafe { GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32) };
-        (len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
-    }
-}
-
-#[cfg(windows)]
-struct Win32Windows;
-
-#[cfg(windows)]
-impl OsuWindowSystem for Win32Windows {
-    fn windows(&mut self) -> Vec<(isize, String)> {
-        // Only collects; matching runs in safe Rust after EnumWindows returns.
-        unsafe extern "system" fn collect(hwnd: isize, lparam: isize) -> i32 {
-            unsafe {
-                if win32::IsWindowVisible(hwnd) != 0
-                    && let Some(title) = win32::window_text(hwnd)
-                {
-                    (*(lparam as *mut Vec<(isize, String)>)).push((hwnd, title));
-                }
-            }
-            1
-        }
-        let mut found: Vec<(isize, String)> = Vec::new();
-        unsafe {
-            win32::EnumWindows(collect, (&mut found as *mut Vec<(isize, String)>) as isize);
-        }
-        found
-    }
-
-    fn foreground(&mut self) -> isize {
-        unsafe { win32::GetForegroundWindow() }
-    }
-
-    fn title(&mut self, hwnd: isize) -> Option<String> {
-        win32::window_text(hwnd)
-    }
-
-    fn bring_forward(&mut self, hwnd: isize) -> bool {
-        const SW_RESTORE: i32 = 9;
-        unsafe {
-            if win32::IsIconic(hwnd) != 0 {
-                win32::ShowWindow(hwnd, SW_RESTORE);
-            }
-            win32::SetForegroundWindow(hwnd) != 0
-        }
-    }
-
-    fn sleep_ms(&mut self, ms: u64) {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-    }
-
-    fn is_dialog_of(&mut self, dialog: isize, owner: isize) -> bool {
-        const GW_OWNER: u32 = 4;
-        let mut class = [0u16; 16];
-        let len = unsafe { win32::GetClassNameW(dialog, class.as_mut_ptr(), class.len() as i32) };
-        // "#32770" is the standard dialog box class osu!stable's MessageBox prompts use.
-        len > 0 && String::from_utf16_lossy(&class[..len as usize]) == "#32770" && unsafe { win32::GetWindow(dialog, GW_OWNER) } == owner
-    }
-
-    fn key(&mut self, vk: u16, up: bool) {
-        use std::mem::{ManuallyDrop, size_of};
-        const KEYEVENTF_KEYUP: u32 = 0x0002;
-        const INPUT_KEYBOARD: u32 = 1;
-        unsafe {
-            let scan = win32::MapVirtualKeyW(u32::from(vk), 0) as u16;
-            let input = WinInput {
-                r#type: INPUT_KEYBOARD,
-                u: WinInputUnion {
-                    ki: ManuallyDrop::new(WinKeybdInput { w_vk: vk, w_scan: scan, dw_flags: if up { KEYEVENTF_KEYUP } else { 0 }, time: 0, dw_extra_info: 0 }),
-                },
-            };
-            win32::SendInput(1, &input, size_of::<WinInput>() as i32);
-        }
-        std::thread::sleep(std::time::Duration::from_millis(1));
-    }
+    reload_result("reloaded_stable", "Sent Ctrl+L once. Review any unsaved changes in osu! before confirming.")
 }
 
 #[cfg(test)]
@@ -869,7 +843,15 @@ mod tests {
         panic_on_l: bool,
         /// osu!stable's editor answers Ctrl+L with its own "Revert file to last saved state?" dialog.
         revert_dialog_after_l: bool,
+        stalled: bool,
+        holding_mouse: bool,
+        drag_at_sleep_ms: Option<u64>,
+        switching_input: bool,
+        other_is_third_app: bool,
+        other_minimized: bool,
         keys: Vec<(u16, bool)>,
+        elapsed: u64,
+        times: Vec<u64>,
     }
 
     const OSU_DIALOG: isize = 13;
@@ -884,6 +866,9 @@ mod tests {
     }
 
     impl OsuWindowSystem for FakeWindows {
+        fn responsive(&mut self, _: isize) -> bool {
+            !self.stalled
+        }
         fn windows(&mut self) -> Vec<(isize, String)> {
             self.windows.clone()
         }
@@ -900,7 +885,11 @@ mod tests {
             self.foreground = hwnd;
             true
         }
-        fn sleep_ms(&mut self, _ms: u64) {
+        fn sleep_ms(&mut self, ms: u64) {
+            self.elapsed += ms;
+            if self.drag_at_sleep_ms == Some(ms) {
+                self.holding_mouse = true;
+            }
             if let Some((foreground, title)) = self.at_first_sleep.take() {
                 self.foreground = foreground;
                 if let Some(title) = title {
@@ -913,6 +902,7 @@ mod tests {
             if self.panic_on_l && vk == VK_L {
                 panic!("SendInput failed");
             }
+            self.times.push(self.elapsed);
             self.keys.push((vk, up));
             if self.lose_focus_after_keys.is_some_and(|n| self.keys.len() >= n) {
                 self.foreground = OTHER;
@@ -921,34 +911,92 @@ mod tests {
                 self.foreground = OSU_DIALOG;
             }
         }
-        fn is_dialog_of(&mut self, dialog: isize, owner: isize) -> bool {
-            self.revert_dialog_after_l && dialog == OSU_DIALOG && owner == OSU
+        fn is_window_minimized(&mut self, hwnd: isize) -> bool {
+            self.other_minimized && hwnd == OTHER
+        }
+        fn is_own_window(&mut self, hwnd: isize) -> bool {
+            !(self.other_is_third_app && hwnd == OTHER)
+        }
+        fn user_holding_mouse(&mut self) -> bool {
+            self.holding_mouse
+        }
+        fn user_switching_input(&mut self) -> bool {
+            self.holding_mouse || self.switching_input
         }
     }
 
     #[test]
-    fn osu_link_reload_answers_the_osu_editor_s_own_revert_dialog_with_enter() {
-        // In osu!stable Ctrl+L opens a separate "Revert file to last saved state?" dialog window.
-        // The reload took that for focus loss and stopped: "Ctrl+L was sent, Enter was not."
+    fn osu_link_reload_skips_stalled_editor_before_focus_or_keys() {
         let mut sys = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
-        sys.revert_dialog_after_l = true;
+        sys.stalled = true;
         let res = reload_stable_with(&mut sys, &identity("Artist", "Song", "Insane"));
-        assert_eq!(res.status, "reloaded_stable", "{}", res.message);
-        assert_eq!(sys.count(VK_RETURN, false), 1);
-        assert_eq!(sys.count(VK_CONTROL, true), 1);
+        assert_eq!(res.status, "focus_blocked");
+        assert_eq!(sys.foreground, OTHER);
+        assert!(sys.keys.is_empty());
     }
 
     #[test]
-    fn osu_link_reload_sends_ctrl_l_ten_times_then_enter_to_the_matching_window() {
-        let mut sys = FakeWindows::with_osu("osu!  - Artist - Song [Insane]");
-        let res = reload_stable_with(&mut sys, &identity("Artist", "Song", "Insane"));
-        assert_eq!(res.status, "reloaded_stable");
-        let mut expected = vec![(VK_CONTROL, false)];
-        for _ in 0..10 {
-            expected.extend([(VK_L, false), (VK_L, true)]);
+    fn automatic_reload_spans_editor_input_frames() {
+        let mut sys = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+        sys.foreground = OSU;
+        let token = std::sync::Arc::new(());
+        request_reload(&mut sys, &identity("Artist", "Song", "Insane"), Some((OSU, &std::sync::Arc::downgrade(&token))));
+        assert_eq!(sys.keys, [(VK_CONTROL, false), (VK_L, false), (VK_L, true), (VK_CONTROL, true)]);
+        assert!(sys.times[0] >= 100 && sys.times[1] - sys.times[0] >= 16 && sys.times[2] - sys.times[1] >= 40, "{:?}", sys.times);
+    }
+
+    #[test]
+    fn automatic_reload_never_focuses_or_confirms() {
+        let id = identity("Artist", "Song", "Insane");
+        let token = std::sync::Arc::new(());
+        let weak = std::sync::Arc::downgrade(&token);
+        let mut sys = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+        request_reload(&mut sys, &id, Some((OSU, &weak)));
+        assert_eq!(sys.foreground, OTHER);
+        assert!(sys.keys.is_empty());
+        sys.foreground = OSU;
+        sys.switching_input = true;
+        request_reload(&mut sys, &id, Some((OSU, &weak)));
+        assert!(sys.keys.is_empty());
+        sys.switching_input = false;
+        sys.at_first_sleep = Some((OTHER, None));
+        request_reload(&mut sys, &id, Some((OSU, &weak)));
+        assert!(sys.keys.is_empty());
+        sys.foreground = OSU;
+        request_reload(&mut sys, &id, Some((OSU, &weak)));
+        assert_eq!(sys.count(VK_L, false), 1);
+        assert_eq!(sys.count(VK_RETURN, false), 0);
+        drop(token);
+        request_reload(&mut sys, &id, Some((OSU, &weak)));
+        assert_eq!(sys.count(VK_L, false), 1);
+    }
+
+    #[test]
+    fn osu_link_reload_requests_once_and_leaves_confirmation_to_the_user() {
+        for dialog in [true, false] {
+            let mut sys = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+            sys.revert_dialog_after_l = dialog;
+            let res = reload_stable_with(&mut sys, &identity("Artist", "Song", "Insane"));
+            assert_eq!(res.status, "reloaded_stable");
+            assert_eq!(sys.keys, vec![(VK_CONTROL, false), (VK_L, false), (VK_L, true), (VK_CONTROL, true)]);
+            assert_eq!(sys.foreground, if dialog { OSU_DIALOG } else { OSU });
         }
-        expected.extend([(VK_CONTROL, true), (VK_RETURN, false), (VK_RETURN, true)]);
-        assert_eq!(sys.keys, expected);
+    }
+
+    #[test]
+    fn osu_link_reload_respects_drag_and_focus_changes() {
+        for (start_drag, during_focus, third_app) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let mut sys = FakeWindows::with_osu("osu!  - Artist - Song (Mapper) [Insane].osu");
+            sys.holding_mouse = start_drag;
+            sys.drag_at_sleep_ms = during_focus.then_some(300);
+            sys.other_is_third_app = third_app;
+            let res = reload_stable_with(&mut sys, &identity("Artist", "Song", "Insane"));
+            assert_eq!(res.status, "focus_blocked");
+            assert!(sys.keys.is_empty());
+            if third_app {
+                assert_eq!(sys.foreground, OTHER);
+            }
+        }
     }
 
     #[test]
@@ -996,7 +1044,7 @@ mod tests {
     #[test]
     fn osu_link_reload_releases_ctrl_and_skips_enter_when_focus_is_lost_mid_sequence() {
         let mut sys = FakeWindows::with_osu("osu!  - Artist - Song [Insane]");
-        sys.lose_focus_after_keys = Some(4);
+        sys.lose_focus_after_keys = Some(1);
         let res = reload_stable_with(&mut sys, &identity("Artist", "Song", "Insane"));
         assert_eq!(res.status, "focus_blocked");
         assert_eq!(sys.count(VK_CONTROL, false), 1);

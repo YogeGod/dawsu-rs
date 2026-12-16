@@ -163,7 +163,7 @@ impl Application {
                     self.forget_unneeded_pending(keep);
                     let mut checkpoint = (!is_practice || loaded.recovery.is_some()).then(|| recovery::Checkpoint::new(&loaded.document));
                     let restored_id = match (loaded.recovery, checkpoint.as_mut()) {
-                        (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint)),
+                        (Some(copy), Some(checkpoint)) => Some(copy.resume(checkpoint, &mut self.tick_overrides, self.opens + 1)),
                         _ => None,
                     };
                     self.document = Some(loaded.document);
@@ -186,6 +186,7 @@ impl Application {
                     self.external_osu_changed = false;
                     self.sample_watch = sample_watch::Watch::default();
                     self.osu_watch.reset_for(&path);
+                    self.live_sync.on_document_changed(&self.preferences, self.document.as_ref());
                     self.request_shared_base_scan(crate::base_layer::DEFAULT_LENIENCY_MS);
                     if let Some(d) = self.document.as_mut() {
                         d.composer.protect_normals = self.preferences.protect_hitnormals;
@@ -481,12 +482,22 @@ impl Application {
                                 self.drop_autosave();
                             }
                             if let Some(d) = self.document.as_mut().filter(|d| d.path == path) {
+                                let saved_div = report.file.value("Editor", "BeatDivisor").as_deref().and_then(crate::live_sync_ops::parse_osu_beat_divisor);
+                                if self.live_sync.pending_beat_divisor.is_some() && self.live_sync.pending_beat_divisor == saved_div {
+                                    self.live_sync.pending_beat_divisor = None;
+                                }
                                 d.file = report.file;
+                                d.last_synced_sha256 = dawsu_foundation::digest::sha256_hex(d.file.original_bytes());
                                 self.osu_watch.reset_for(&d.path);
                                 self.external_osu_changed = false;
                                 self.document_generation += 1;
                                 self.export.clear();
                                 d.written = last_written(&compiled, hs_mode);
+                                let next = mixed.clone().unwrap_or_else(|| d.written.clone());
+                                if self.preferences.live_sync_enabled && self.preferences.live_sync_direction == dawsu_live_sync::SyncDirection::Bidirectional {
+                                    d.delivery.saved(&d.sync_base, &next);
+                                }
+                                d.sync_base = next;
                                 d.left_out = report.left_out;
                                 // The difficulty is written, even when a step below returns early.
                                 self.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
@@ -568,11 +579,14 @@ impl Application {
                             };
                             if let Some(path) = self.pending_open.take() {
                                 self.open_now(OpenSource::Map(path));
+                            } else {
+                                self.on_live_sync_save_finished(&path, true, version);
                             }
                         }
                         Err(e) => {
                             self.error = Some(e);
                             self.status = "Save did not complete; edits kept".into();
+                            self.on_live_sync_save_finished(&path, false, version);
                         }
                     }
                 }
@@ -580,6 +594,7 @@ impl Application {
         }
         self.poll_sample_folder();
         self.poll_osu_watch();
+        self.poll_live_sync();
         if !self.is_stroke_open()
             && self
                 .document

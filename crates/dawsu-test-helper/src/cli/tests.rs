@@ -211,7 +211,17 @@ fn tokens_css_embeds_the_app_fonts_and_writes_a_file_not_stdout() {
     assert_eq!(missing.code, EXIT_ERROR);
     assert!(missing.err.contains("open the helper"), "{}", missing.err);
 
-    let json = serde_json::to_string(&crate::tokens::tests::sample()).unwrap();
+    let mut tokens = crate::tokens::tests::sample();
+    let mut face = tokens.fonts[0].clone();
+    tokens.fonts[0].role = "fallback".into();
+    face.family = "Lato".into();
+    face.file = "Lato-Regular.ttf".into();
+    face.weights = vec![400, 500];
+    tokens.fonts.push(face.clone());
+    face.file = "Lato-Semibold.ttf".into();
+    face.weights = vec![600, 700, 800, 900];
+    tokens.fonts.push(face);
+    let json = serde_json::to_string(&tokens).unwrap();
     std::fs::write(dirs.root().join(crate::tokens::TOKENS_FILE), json).unwrap();
     let r = cli(&dirs, &["tokens-css"], "");
     assert_eq!(r.code, EXIT_OK, "{}", r.err);
@@ -220,7 +230,9 @@ fn tokens_css_embeds_the_app_fonts_and_writes_a_file_not_stdout() {
     assert!(r.out.contains(crate::tokens::CSS_FILE), "{}", r.out);
     let css = std::fs::read_to_string(&path).unwrap();
     // A TrueType file starts with 00 01 00 00, which is "AAEAAA" in base64.
-    assert_eq!(css.matches("url(data:font/ttf;base64,AAEAAA").count(), 2, "Inter and Roboto Mono, the app's own files");
+    assert_eq!(css.matches("url(data:font/ttf;base64,AAEAAA").count(), 4);
+    assert!(css.contains("--dawsu-font-ui: \"Lato\", \"Inter\", sans-serif;"));
+    assert!(css.contains("font-weight: 400 500;") && css.contains("font-weight: 600 900;"));
     assert!(css.contains("--dawsu-canvas: #0e0e10;"));
     assert!(crate::tokens::find_network_url(&css).is_none());
 

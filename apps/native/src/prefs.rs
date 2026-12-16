@@ -697,14 +697,11 @@ fn general(ui: &mut egui::Ui, app: &mut Application) {
     );
     let mut reload = app.preferences().reload_osu_after_save;
     let was_reload = reload;
-    crate::chrome::switch_row(ui, &mut reload, "Reload osu! editor after Save", true);
+    crate::chrome::switch_row(ui, &mut reload, "Remind me to reload osu! after Save", true);
     if reload != was_reload {
         app.set_reload_osu_after_save(reload);
     }
-    caption(
-        ui,
-        "On Windows, brings osu!stable forward and sends Ctrl+L when the open difficulty matches. For osu!lazer external edits, reminds you to click Finish.",
-    );
+    caption(ui, "Shows a reminder after saving. Reload manually in osu!stable with Ctrl+L only after checking for unsaved changes.");
     let mut top = app.preferences().vst3_always_on_top;
     if crate::chrome::switch_row(ui, &mut top, "Keep plugin windows always on top", true).changed() {
         app.set_vst3_always_on_top(top);
@@ -934,7 +931,6 @@ fn editor_view(ui: &mut egui::Ui, app: &mut Application) {
         app.update_preferences(|p| p.open_mapset_in_overview = in_overview);
         app.save_preferences();
     }
-    crate::workspace_preset::prefs_section(ui, app);
 }
 
 /// `scanSummary`: what a VST3 scan found, in one line.

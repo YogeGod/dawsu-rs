@@ -15,6 +15,7 @@ use crate::output::registered_asio_devices;
 use crate::output::{OutputBackend, OutputDevice, OutputStream, UNSUPPORTED_SAMPLE_FORMAT, buffer_request, stream, validate_buffer_ms};
 use crate::ring::{SpscConsumer, SpscProducer};
 use crate::stream_render::{CMD_RING_CAPACITY, Command, RETIRE_FX_CAPACITY, RETIRE_LIVE_CAPACITY, Retired, SpectrumTap, build_render_parts};
+use crate::stretcher::clamp_sync_rate_ratio;
 use crate::telemetry::{AudioTelemetry, AudioTelemetryHandle, LISTEN_PROGRESS_IDLE, pack_listen_progress, unpack_f32_pair, unpack_listen_progress};
 #[cfg(windows)]
 use crate::wasapi_low_latency;
@@ -307,10 +308,16 @@ impl AudioEngine {
     }
 
     fn send_command(&self, cmd: Command, critical: bool) {
+        if self.native_stream_finished() {
+            return;
+        }
         send_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, cmd, critical);
     }
 
     fn send_sequenced_command(&self, build: impl Fn(u64) -> Command, on_commit: impl FnOnce()) -> bool {
+        if self.native_stream_finished() {
+            return false;
+        }
         send_sequenced_command_with_retry(&self.cmd_tx, &self.retired_live_sources, &self.retired_fx_graphs, &self.telemetry.command_seq, build, on_commit)
     }
 
@@ -396,6 +403,9 @@ impl AudioEngine {
 
     /// Plays `clip` starting at `start_frame` with optional looping; `None` stops Listen.
     pub fn listen_from(&self, clip: Option<Arc<AudioClip>>, start_frame: f64, looping: bool) {
+        if self.native_stream_finished() {
+            return;
+        }
         let (clamped_start, initial) = match &clip {
             Some(c) => {
                 let len = c.samples.len() / c.channels.max(1);
@@ -468,6 +478,13 @@ impl AudioEngine {
         self.send_command(Command::KeepPitch(enabled), true);
     }
 
+    /// Sets the Live Sync micro-rate trim ratio (`SYNC_RATE_MIN..=SYNC_RATE_MAX`, default `1.0`).
+    /// Non-finite inputs sanitize to `1.0`. Adjusts playback clock smoothly without resetting
+    /// the audio DLL or jumping ringing hitsound voices.
+    pub fn set_sync_rate_ratio(&self, ratio: f64) {
+        self.send_command(Command::SyncRateRatio(clamp_sync_rate_ratio(ratio)), false);
+    }
+
     pub fn peaks(&self) -> (f32, f32, f32) {
         let master = f32::from_bits(self.telemetry.peak.load(Ordering::Relaxed));
         let packed = self.telemetry.bus_peaks.load(Ordering::Relaxed);
@@ -509,13 +526,16 @@ impl AudioEngine {
     }
 
     pub fn is_playing(&self) -> bool {
+        !self.native_stream_finished() && self.telemetry.playing.load(Ordering::Relaxed)
+    }
+
+    // Once a Windows render thread exits, nobody can drain its command queue.
+    fn native_stream_finished(&self) -> bool {
         #[cfg(windows)]
-        if let OutputStream::Native { _stream: stream } = &self._stream
-            && stream.thread.as_ref().is_some_and(|thread| thread.is_finished())
-        {
-            return false;
+        if let OutputStream::Native { _stream: stream } = &self._stream {
+            return stream.thread.as_ref().is_some_and(|thread| thread.is_finished());
         }
-        self.telemetry.playing.load(Ordering::Relaxed)
+        false
     }
 
     pub fn telemetry_handle(&self) -> AudioTelemetryHandle {
@@ -532,6 +552,15 @@ impl AudioEngine {
 
     pub fn clock_snapshot(&self) -> Option<ClockSnapshot> {
         self.clock_slot.load()
+    }
+
+    /// Returns the estimated currently audible song position (ms) at `now_ns` (from
+    /// [`crate::monotonic_now_ns`]) by interpolating [`Self::clock_snapshot`] and subtracting
+    /// [`Self::output_latency_ms`] scaled by the snapshot's effective playback speed while
+    /// playing (matching [`Self::visual_position_ms`]).
+    pub fn audible_song_ms(&self, now_ns: i64) -> Option<f64> {
+        let snap = self.clock_snapshot()?;
+        Some(snap.audible_song_ms(now_ns, self.output_latency_ms()))
     }
 }
 

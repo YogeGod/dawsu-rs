@@ -1,13 +1,179 @@
 //! The Base and difficulty strip above the timeline (Tauri `BaseDiffStrip.svelte`): Base, then a
 //! tab per difficulty of the mapset (the open one outlined in the accent; a click opens another),
 //! and Capture, Apply and Apply all (while the Shared Base is on) and Base Studio… at the right
-//! end. 33 px on the panel colour.
+//! end. 33 px on `strip_bg()` with a crisp 1 px bottom border.
 //!
 //! Not here yet: the per-difficulty matched counts on the tabs, which read the Base file.
 
 use dawsu_application::view::SceneSnapshot;
 use eframe::egui::{self, Color32, CornerRadius, FontId, Sense, Stroke, vec2};
 use std::path::PathBuf;
+
+pub(crate) const HEIGHT: f32 = 33.;
+
+pub(crate) fn separate_panel_row(ctx: &egui::Context) -> bool {
+    (360.0..1000.).contains(&ctx.content_rect().width()) && crate::panel_sizes::compact_visible(ctx, "browser").is_some()
+}
+
+/// At single-dock sizes the panel switches belong above the docks themselves.
+pub(crate) fn compact(
+    ui: &mut egui::Ui,
+    app: &mut dawsu_application::Application,
+    scene: &SceneSnapshot,
+    browser: &mut crate::browser::Browser,
+    stamp: Option<&str>,
+) -> (Option<Ask>, bool) {
+    let p = crate::theme::palette();
+    let mut ask = None;
+    let mut mixer = false;
+    egui::Panel::top("difficulty-panel-row").exact_size(38.).frame(egui::Frame::new().fill(p.strip_bg())).show(ui, |ui| {
+        let bar = ui.max_rect();
+        let small = bar.width() < 580.;
+        let panel_width = if small { 136. } else { 356. };
+        let split = bar.right() - panel_width;
+        let left = bar.with_max_x(split);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(left), |ui| {
+            ui.shrink_clip_rect(left);
+            ui.horizontal_centered(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.;
+                let name = label(&scene.path);
+                let width = left.width().clamp(0., 118.);
+                let (r, resp) = ui.allocate_exact_size(vec2(width, 36.), Sense::click());
+                let mut job = egui::text::LayoutJob::simple_singleline(name.clone(), crate::theme::semibold(13.), p.text);
+                job.wrap = egui::text::TextWrapping::truncate_at_width((width - 36.).max(1.));
+                let g = ui.fonts_mut(|f| f.layout_job(job));
+                ui.painter().galley(r.left_center() + vec2(12., -g.size().y / 2.), g, p.text);
+                crate::chrome::draw(ui, "ChevronDown", r.right_center() - vec2(14., 0.), 14., p.accent);
+                ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(2., p.accent));
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Switch difficulty"));
+                egui::Popup::menu(&resp.on_hover_text(name)).show(|ui| {
+                    crate::theme::menu(ui);
+                    ui.add_enabled_ui(!app.is_busy(), |ui| {
+                        egui::ScrollArea::vertical().max_height(240.).show(ui, |ui| {
+                            for path in &scene.difficulties {
+                                let active = *path == scene.path;
+                                if ui.selectable_label(active, label(path)).clicked() && !active {
+                                    ask = Some(Ask::Open(path.clone()));
+                                }
+                            }
+                        });
+                        ui.separator();
+                        if ui.button("Base Studio…").clicked() {
+                            ask = Some(Ask::Studio);
+                        }
+                        if ui.button("Capture").clicked() {
+                            ask = Some(Ask::Capture);
+                        }
+                        if app.shared_base_enabled() {
+                            if ui.button("Apply").clicked() {
+                                ask = Some(Ask::Apply);
+                            }
+                            if ui.button("Apply all").clicked() {
+                                ask = Some(Ask::ApplyAll);
+                            }
+                        }
+                    });
+                });
+                if ui.ctx().content_rect().width() >= crate::ribbon::STACK_WIDTH {
+                    let reserve = if scene.selection.is_some() { 162. } else { 0. };
+                    for path in scene.difficulties.iter().filter(|path| **path != scene.path) {
+                        let title = label(path);
+                        let size = ui.painter().layout_no_wrap(title.clone(), egui::FontId::proportional(11.), p.text).size();
+                        if size.x + 26. + reserve > ui.available_width() {
+                            break;
+                        }
+                        if tab(ui, &title, false, false, &title) && !app.is_busy() {
+                            ask = Some(Ask::Open(path.clone()));
+                        }
+                    }
+                    if let Some(sel) = &scene.selection {
+                        let area = left.with_min_x(left.right() - reserve);
+                        let time = crate::transport::clock(sel.start);
+                        let t = ui.painter().text(area.right_center() - vec2(10., 0.), egui::Align2::RIGHT_CENTER, time, egui::FontId::monospace(12.), p.text);
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            format!("{} {}", sel.count, if sel.count == 1 { "hit" } else { "hits" }),
+                            crate::theme::semibold(12.),
+                            p.accent,
+                        );
+                        job.wrap = egui::text::TextWrapping::truncate_at_width((t.left() - area.left() - 12.).max(1.));
+                        let title = ui.fonts_mut(|f| f.layout_job(job));
+                        ui.painter().galley(t.left_center() - vec2(title.size().x + 8., title.size().y / 2.), title, p.accent);
+                        if let Some(stamp) = stamp {
+                            let resp = ui.interact(area, ui.scope_id().with("strip-copy-selection"), Sense::click());
+                            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Copy selection {stamp}")));
+                            if resp.has_focus() {
+                                ui.painter().rect_stroke(area.shrink(2.), crate::theme::RADIUS_SMALL, Stroke::new(1., p.focus), egui::StrokeKind::Inside);
+                            }
+                            if resp.on_hover_text(format!("Copy {stamp}")).clicked() {
+                                crate::transport::copy_selection(ui.ctx(), stamp);
+                            }
+                        }
+                    }
+                } else if left.width() >= 195.
+                    && let Some(text) = dawsu_application::presentation::musical_position_text(app, app.position_ms())
+                    && let Some(bpm) = text.split(" · ").nth(1)
+                {
+                    ui.label(egui::RichText::new(bpm.replace(".0 BPM", " BPM")).size(12.).color(p.secondary));
+                }
+            });
+        });
+        let right = bar.with_min_x(split);
+        crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::BaseDiffStrip, left);
+        crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::RibbonPanels, right);
+        let shown = crate::panel_sizes::compact_visible(ui.ctx(), "browser") == Some(true);
+        let tab = app.preferences().right_zone_tab.as_str();
+        let targets = [
+            ("Inspector", "Left Inspector", "PanelLeft", crate::panel_sizes::compact_visible(ui.ctx(), "inspector") == Some(true), 96.),
+            ("Media", "Side Panel", "AudioWaveform", shown && tab == "media", 82.),
+            ("Difficulty", "Difficulty panel", "Layers", shown && tab == "difficulty", 97.),
+            ("Mixer", "Volume and Mixer", "Sliders", app.preferences().show_controller, 80.),
+        ];
+        let mut x = split;
+        for (index, (title, label, icon, on, w)) in targets.into_iter().enumerate() {
+            let w = if small { 34. } else { w };
+            let r = egui::Rect::from_center_size(egui::pos2(x + w / 2., bar.center().y), vec2(w - 4., 28.));
+            x += w;
+            let resp = ui.interact(r, ui.scope_id().with(label), Sense::click());
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, label));
+            let (fill, edge) = crate::ribbon::active_face(&p);
+            if on || resp.hovered() {
+                crate::chrome::squircle(ui.painter(), r, crate::theme::CONTROL, if on { fill } else { p.hover }, if on { edge } else { Stroke::NONE });
+            }
+            let ink = if on { p.accent } else { p.text };
+            crate::chrome::draw(ui, icon, if small { r.center() } else { r.left_center() + vec2(14., 0.) }, 15., ink);
+            if !small {
+                ui.painter().text(r.center() + vec2(10., 0.), egui::Align2::CENTER_CENTER, title, crate::theme::semibold(12.5), ink);
+            }
+            let id = resp.id;
+            if resp.on_hover_text(title).clicked() {
+                match index {
+                    0 => {
+                        crate::panel_sizes::toggle_compact(ui.ctx(), "inspector", Some(id));
+                    }
+                    3 => mixer = true,
+                    _ => {
+                        if !shown || on {
+                            crate::panel_sizes::toggle_compact(ui.ctx(), "browser", Some(id));
+                        }
+                        let target = if index == 1 { "media" } else { "difficulty" };
+                        if app.preferences().right_zone_tab != target {
+                            if target != "media" {
+                                if !browser.window_open {
+                                    app.cancel_media_preview();
+                                }
+                                browser.row_focused = false;
+                            }
+                            app.update_preferences(|p| p.right_zone_tab = target.into());
+                            app.save_preferences();
+                        }
+                    }
+                }
+            }
+        }
+        ui.painter().hline(bar.x_range(), bar.bottom() - 0.5, Stroke::new(1., p.strip_border()));
+    });
+    (ask, mixer)
+}
 
 pub enum Ask {
     Open(PathBuf),
@@ -35,19 +201,16 @@ fn tab(ui: &mut egui::Ui, text: &str, active: bool, dot: bool, tip: &str) -> boo
     let lead = if dot { 15.0 } else { 9.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(lead + g.size().x + 9.0, 28.0), Sense::click());
     let fill = if active {
-        Color32::from_rgba_unmultiplied(88, 166, 255, 36)
+        crate::ribbon::active_face(&p).0
     } else if response.hovered() {
         p.hover
     } else {
         Color32::TRANSPARENT
     };
-    ui.painter().rect(
-        rect,
-        CornerRadius::same(crate::theme::RADIUS_SMALL),
-        fill,
-        Stroke::new(1.0, if active { p.accent } else { Color32::TRANSPARENT }),
-        egui::StrokeKind::Inside,
-    );
+    ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, Stroke::NONE, egui::StrokeKind::Inside);
+    if active {
+        ui.painter().hline(rect.x_range(), rect.bottom(), Stroke::new(2., p.accent));
+    }
     if dot {
         ui.painter().circle_filled(egui::pos2(rect.left() + 12.0, rect.center().y), 3.0, p.secondary);
     }
@@ -62,8 +225,8 @@ pub(crate) fn matched_counts(diffs: &[dawsu_application::DiffProjectionTab]) -> 
 pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool, matched: &std::collections::HashMap<PathBuf, usize>) -> Option<Ask> {
     let p = crate::theme::palette();
     let mut ask = None;
-    egui::Frame::new().fill(p.panel).inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 3 }).show(ui, |ui| {
-        ui.set_height(28.0);
+    let frame_resp = egui::Frame::new().fill(p.strip_bg()).inner_margin(egui::Margin { left: 10, right: 10, top: 2, bottom: 3 }).show(ui, |ui| {
+        ui.set_height(HEIGHT - 5.);
         ui.add_enabled_ui(!busy, |ui| {
             ui.horizontal_centered(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -93,8 +256,8 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let button = |text: &str| {
                         egui::Button::new(egui::RichText::new(text).size(11.0).color(p.text))
-                            .fill(p.panel)
-                            .stroke(Stroke::new(1.0, p.border))
+                            .fill(p.toolbar_bg())
+                            .stroke(Stroke::new(1.0, p.bar_divider()))
                             .corner_radius(crate::theme::RADIUS_SMALL)
                             .min_size(vec2(0.0, 28.0))
                     };
@@ -116,6 +279,10 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
             });
         });
     });
+    let sr = frame_resp.response.rect;
+    crate::tour_targets::record(ui.ctx(), crate::tour_targets::TourTarget::BaseDiffStrip, sr);
+    let y = sr.bottom() - 0.5;
+    ui.painter().line_segment([egui::pos2(sr.left(), y), egui::pos2(sr.right(), y)], Stroke::new(1.0, p.strip_border()));
     ask
 }
 

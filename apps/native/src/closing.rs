@@ -81,7 +81,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         m.footer(|ui| {
             // Right to left, as the other dialogs: Cancel | Quit without saving | Save.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if beatmap && crate::chrome::primary_button(ui, "Save", true).clicked() {
+                if crate::chrome::primary_button(ui, "Save", true).clicked() {
                     answer = Some("save");
                 }
                 if crate::chrome::danger_button(ui, "Quit without saving", false, true).clicked() {
@@ -108,6 +108,7 @@ pub fn guard(ctx: &egui::Context, app: &mut Application, state: &mut Closing, up
         Some("save") => {
             state.asking = false;
             state.pending_close_after_save = true;
+            app.clear_error();
             app.save();
         }
         Some(_) => {

@@ -365,6 +365,10 @@ fn transport_rects(h: &Harness<'_, Native>) -> (Vec<egui::Rect>, Vec<egui::Rect>
         .iter()
         .filter_map(|s| match s {
             egui::Shape::Rect(r) if (r.fill == p.selected || r.fill == p.hover) && transport.intersects(r.rect) && r.rect.top() < 60.0 => Some(r.rect),
+            egui::Shape::Path(path) if (path.fill == p.selected || path.fill == p.hover) => {
+                let r = path.visual_bounding_rect();
+                (transport.intersects(r) && r.top() < 60.0).then_some(r)
+            }
             _ => None,
         })
         .collect();
@@ -417,12 +421,78 @@ fn transport_buttons_keep_their_rects_when_lit_or_hovered() {
     pointer(&mut h, egui::pos2(stop.center().x, 600.0), Some(false));
 }
 
+/// Transport buttons align vertically with the transport readout, the outer transport bar, and the
+/// rest of the top bar, and a single connected outer border stroke wraps both the buttons well and
+/// the readout well.
+#[test]
+fn transport_buttons_align_vertically_with_readout_and_outer_capsule() {
+    fn flatten(shape: &egui::Shape, out: &mut Vec<egui::Shape>) {
+        match shape {
+            egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
+            other => out.push(other.clone()),
+        }
+    }
+    let scratch = Scratch::new("redesign-transport-align-outline");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.run_steps(3);
+
+    let transport = crate::top_bar::last_transport_rect(&h.ctx).expect("transport drawn");
+    let (buttons, _) = transport_rects(&h);
+    assert!(buttons.len() >= 6, "transport buttons drawn: {buttons:?}");
+    let readout = h.get_by_role_and_label(egui::accesskit::Role::Button, "00:00.000").rect();
+    let export = h.get_by_role_and_label(egui::accesskit::Role::Button, "Export…").rect();
+
+    for (idx, btn) in buttons.iter().enumerate() {
+        assert!(
+            (btn.center().y - readout.center().y).abs() <= 1.0,
+            "transport button[{idx}] center.y ({}) must match readout center.y ({})",
+            btn.center().y,
+            readout.center().y
+        );
+        assert!(
+            (btn.center().y - transport.center().y).abs() <= 1.0,
+            "transport button[{idx}] center.y ({}) must match outer bar center.y ({})",
+            btn.center().y,
+            transport.center().y
+        );
+    }
+    assert!(
+        (transport.center().y - export.center().y).abs() <= 1.0,
+        "transport bar center.y ({}) must align vertically with top bar Export… ({})",
+        transport.center().y,
+        export.center().y
+    );
+
+    let p = crate::theme::palette();
+    let mut shapes = Vec::new();
+    for clipped in &h.output().shapes {
+        flatten(&clipped.shape, &mut shapes);
+    }
+    let first_btn = buttons[0];
+    let has_connected_outline = shapes.iter().any(|s| match s {
+        egui::Shape::Rect(r) => r.stroke.width >= 0.5 && r.stroke.color == p.border && r.rect.contains_rect(first_btn) && r.rect.contains_rect(readout),
+        egui::Shape::Path(path) => {
+            let r = path.visual_bounding_rect();
+            path.stroke.width >= 0.5 && path.stroke.color == egui::epaint::ColorMode::Solid(p.border) && r.contains_rect(first_btn) && r.contains_rect(readout)
+        }
+        _ => false,
+    });
+    assert!(
+        has_connected_outline,
+        "a single outer border stroke ({:?}) must wrap both transport buttons ({first_btn:?}) and readout ({readout:?}) inside {transport:?}",
+        p.border
+    );
+}
+
 /// Every filled rect the frame paints.
 fn painted_fills(h: &Harness<'_, Native>) -> Vec<(egui::Rect, egui::Color32)> {
     fn flatten(shape: &egui::Shape, out: &mut Vec<(egui::Rect, egui::Color32)>) {
         match shape {
             egui::Shape::Vec(list) => list.iter().for_each(|s| flatten(s, out)),
             egui::Shape::Rect(r) if r.fill.a() > 0 => out.push((r.rect, r.fill)),
+            egui::Shape::Path(p) if p.fill.a() > 0 => out.push((p.visual_bounding_rect(), p.fill)),
             _ => {}
         }
     }
@@ -444,7 +514,7 @@ fn toggles_and_pills_stay_inside_their_rect_when_hovered_or_pressed() {
     open_copied_map(&mut h, source);
     h.state_mut().app.set_snap_options(true, 1, 4, SnapMode::Grid);
     h.run_steps(6);
-    let labels = ["Focus", "Studio", "Snap mode", "Compact toolbar", "Left Inspector", "Volume and Mixer", "Side Panel", "Follow"];
+    let labels = ["Time signatures", "Hitsounds", "Snap mode", "Compact toolbar", "Left Inspector", "Volume and Mixer", "Side Panel", "Follow"];
     let mut checked = 0;
     for label in labels {
         let Some(node) = h.query_all_by_label(label).find(|n| n.rect().top() < 100.0) else { continue };
@@ -506,21 +576,23 @@ fn a_lost_grip_release_never_drags_with_the_button_up() {
     assert_ne!(h.state().scene.as_ref().unwrap().divisor, 4, "the slider picks a divisor after a lost grip release");
 }
 
-/// Declutter: the six speed buttons in the status bar are one Speed menu; each speed is still one
-/// click away.
+/// Inline playback speed buttons in the status bar set playback speed directly (no dropdown menu).
 #[test]
 fn the_status_bar_speed_menu_sets_the_playback_speed() {
     let scratch = Scratch::new("redesign-speed-menu");
     let (source, _) = copy_synthetic_multi_diff(&scratch);
     let mut h = build_harness(&scratch);
     open_copied_map(&mut h, source);
-    assert!(h.query_by_label("50%").is_none(), "the speeds are not six buttons any more");
-    h.get_by_label("Speed 100%").click();
+    assert!(h.query_by_label("Speed 100%").is_none(), "no Speed dropdown menu");
+    for label in ["25%", "50%", "75%", "100%", "125%", "150%"] {
+        assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, label).is_some(), "inline speed button {label} is visible");
+    }
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "50%").click();
     h.run_steps(3);
-    h.get_by_label("50%").click();
+    assert_eq!(h.state().app.playback_speed(), 0.5, "50% inline button sets playback speed directly");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "125%").click();
     h.run_steps(3);
-    assert_eq!(h.state().app.playback_speed(), 0.5, "50% from the Speed menu");
-    assert!(h.query_by_label("Speed 50%").is_some(), "the menu button names the speed in use");
+    assert_eq!(h.state().app.playback_speed(), 1.25, "125% inline button sets playback speed directly");
 }
 
 /// The owner's dead snap slider, red before the grip fix: with the owner's narrowed groups and a
@@ -583,4 +655,49 @@ fn a_lost_grip_release_never_blocks_the_snap_slider() {
         }
     }
     assert!(fails.is_empty(), "the slider after a lost grip release: {fails:?}");
+}
+
+/// Slider-body lanes (`sliderslide`, `sliderwhistle`, `slidertick`) belong to the dedicated
+/// `Slider sounds` drawer below `Song · objects`, never the main Hitsounds editing lane list.
+#[test]
+fn slider_body_lanes_are_excluded_from_hitsounds_lane_list() {
+    let scratch = Scratch::new("redesign-no-slider-lanes-in-hitsounds");
+    let map = scratch.path("SliderFilter.osu");
+    let raw = concat!(
+        "osu file format v14\r\n",
+        "[General]\r\nMode:0\r\n",
+        "[Metadata]\r\nTitle:SliderFilter\r\nArtist:Test\r\nVersion:Hard\r\n",
+        "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+        "[TimingPoints]\r\n0,500,4,2,1,60,1,0\r\n",
+        "[HitObjects]\r\n",
+        "256,192,500,1,0,0:0:0:0:\r\n",
+        "100,100,1000,2,2,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\r\n",
+    );
+    std::fs::write(&map, raw).unwrap();
+    let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
+    for name in ["soft-sliderslide.wav", "soft-sliderwhistle.wav", "soft-slidertick.wav", "drum-slidertick2.wav", "soft-hitclap.wav"] {
+        std::fs::write(scratch.path(name), wav).unwrap();
+    }
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, map);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.run_steps(2);
+
+    let s = h.state();
+    assert!(!s.lanes.rows.is_empty(), "regular hitsound lanes must remain visible");
+    for row in &s.lanes.rows {
+        assert!(!row.source_key.contains("sound: Slider("), "slider-body lane {:?} must not appear in Hitsounds rows", row.default_name);
+        assert!(
+            !matches!(row.icon, crate::lanes::LaneIcon::Slide | crate::lanes::LaneIcon::Tick),
+            "slider-body icon {:?} must not appear in Hitsounds rows ({:?})",
+            row.icon,
+            row.default_name
+        );
+        assert!(!row.default_name.contains("slider"), "slider lane {:?} must not appear in Hitsounds rows", row.default_name);
+    }
+    for sound in ["hitnormal", "hitwhistle", "hitfinish", "hitclap"] {
+        assert!(s.lanes.rows.iter().any(|r| r.default_name.contains(sound)), "regular {sound} lane must stay visible in Hitsounds");
+    }
+    assert_eq!(s.lanes.hidden_skin, 0, "excluded slider-body lanes must not trigger a phantom Show default lanes button");
+    assert_eq!(s.app.slider_bodies_summary().len(), 1, "slider body must remain intact for the Slider sounds drawer and playback");
 }

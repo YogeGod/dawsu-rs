@@ -1,0 +1,101 @@
+//! Capture in the disk order used by recovery, leaving live editing IDs unchanged.
+use super::{DiskOrder, Hitsounds, Sample, WorkingApplied, WorkingHits, WorkingMoment, WorkingPlacement};
+
+use super::{SampleSet, SetValue};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Bank(#[serde(with = "SetValue")] SampleSet);
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct SavedBody {
+    index: usize,
+    start_bits: u64,
+    set: Option<Bank>,
+    volume: i32,
+    whistle: bool,
+    whistle_set: Option<Bank>,
+    whistle_lane: Sample,
+}
+
+impl SavedBody {
+    pub(super) fn restore(&self, hits: &mut Hitsounds) -> Result<(), String> {
+        if hits.bodies().get(self.index).is_none_or(|b| b.start().ms().to_bits() != self.start_bits) {
+            return Err("The recovered slider does not match the difficulty.".into());
+        }
+        hits.set_body_state(
+            self.index,
+            dawsu_hitsounding::BodyState {
+                set: self.set.as_ref().map(|b| b.0),
+                volume: self.volume,
+                whistle: self.whistle,
+                whistle_set: self.whistle_set.as_ref().map(|b| b.0),
+                whistle_lane: self.whistle_lane.0.clone(),
+            },
+        );
+        Ok(())
+    }
+}
+
+impl WorkingHits {
+    pub(super) fn capture(hits: &Hitsounds, disk_order: &DiskOrder) -> Self {
+        // Reanchoring appends new objects and leaves orphans in their old slots.
+        // Serialize in decompile order, including ties, then keep loose hits in edit order.
+        let mut order: Vec<_> = (0..hits.moments().len()).collect();
+        if !disk_order.is_empty() {
+            order.sort_by_key(|&i| disk_order.get(&hits.moments()[i].place()).copied().unwrap_or(usize::MAX));
+        }
+        let mut saved_index = vec![0; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            saved_index[old] = new;
+        }
+        Self {
+            bodies: hits
+                .bodies()
+                .iter()
+                .enumerate()
+                .filter(|(_, body)| body.is_changed())
+                .map(|(index, body)| {
+                    let state = body.state();
+                    SavedBody {
+                        index,
+                        start_bits: body.start().ms().to_bits(),
+                        set: state.set.map(Bank),
+                        volume: state.volume,
+                        whistle: state.whistle,
+                        whistle_set: state.whistle_set.map(Bank),
+                        whistle_lane: Sample(state.whistle_lane),
+                    }
+                })
+                .collect(),
+            lanes: hits.lanes().iter().map(|lane| Sample(lane.identity.clone())).collect(),
+            moments: order
+                .into_iter()
+                .map(|i| {
+                    let moment = &hits.moments()[i];
+                    let volume = moment.volume();
+                    let volumes: Vec<i32> = moment.hits().map(|lane| moment.hit_volume(lane)).collect();
+                    let hit_volumes = if volumes.iter().any(|&v| v != volume) { volumes } else { Vec::new() };
+                    WorkingMoment { time_bits: moment.time().ms().to_bits(), volume, hits: moment.hits().cloned().map(Sample).collect(), hit_volumes }
+                })
+                .collect(),
+            placements: hits
+                .placements()
+                .iter()
+                .map(|p| WorkingPlacement {
+                    id: p.id,
+                    set_id: p.set_id.clone(),
+                    set_digest: p.set_digest.clone(),
+                    accepted_digest: p.accepted_digest.clone(),
+                    moment: saved_index[p.moment.0],
+                    gain: p.gain,
+                    applied: p
+                        .applied
+                        .iter()
+                        .map(|a| WorkingApplied { member_id: a.member_id.clone(), lane: Sample(a.lane.clone()), volume: a.volume, added: a.added })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}

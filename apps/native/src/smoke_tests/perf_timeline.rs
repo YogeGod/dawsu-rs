@@ -35,6 +35,9 @@ fn setup(name: &str, length_ms: u32, step_ms: u32) -> (Scratch, H) {
     let scratch = Scratch::new(name);
     let map = write_dense_map(&scratch, length_ms, step_ms);
     let mut harness = build_harness(&scratch);
+    // Measure the default circles. A saved skin can replace each one with several
+    // sprites halfway through a frame when its background load finishes.
+    harness.state_mut().preview.skin = crate::skin::Skin::argon_for_tests();
     open_copied_map(&mut harness, map);
     harness.state_mut().app.reset_fresh_open_for_tests();
     harness.run_steps(3);

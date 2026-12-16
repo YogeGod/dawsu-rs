@@ -6,7 +6,7 @@ use super::{
     copy_synthetic_multi_diff, open_copied_map, replace_focused_text, selection_count, total_hits,
 };
 use eframe::egui;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use std::time::Instant;
 
 #[test]
@@ -98,11 +98,11 @@ fn menus_and_workspace_mode_switching_with_start_screen_shortcut_gating() {
     assert!(!harness.state().keys_mode);
     assert!(!harness.state().mixer.open);
 
-    // 1. Toggle Mixer drawer on via real Header button, verify visible strips + Mute toggle,
-    //    then close via View -> Volume and Mixer menu.
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+    // 1. Switch bottom drawer to the Mixer tab, verify visible strips + Mute toggle,
+    //    close via View -> Volume and Mixer menu, then toggle back on and off via toolbar button.
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Mixer").click();
     harness.run_steps(3);
-    assert!(harness.state().mixer.open, "Header Mixer button must open Mixer drawer");
+    assert!(harness.state().mixer.open, "Mixer tab must open Mixer view inside the drawer");
     assert!(harness.state().mixer_rect.is_some(), "Mixer drawer must paint a non-empty rect");
     assert!(harness.query_by_label("Master output").is_some());
 
@@ -117,13 +117,13 @@ fn menus_and_workspace_mode_switching_with_start_screen_shortcut_gating() {
     click_menu_item(&mut harness, "View", "Volume and Mixer");
     assert!(!harness.state().view.mixer && !harness.state().app.preferences().show_controller, "View -> Volume and Mixer must hide the Volume and Mixer panel");
     assert!(harness.state().mixer_rect.is_none());
-    // Re-enable Volume and Mixer via Header button, then close Mixer tab cleanly via Header button.
+    // Re-enable Volume and Mixer via toolbar button (restoring Mixer tab), then hide the drawer via toolbar button.
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(3);
-    assert!(harness.state().view.mixer && harness.state().mixer_rect.is_some());
+    assert!(harness.state().app.preferences().show_controller && harness.state().view.mixer && harness.state().mixer_rect.is_some());
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(2);
-    assert!(!harness.state().mixer.open && harness.state().mixer_rect.is_none());
+    assert!(!harness.state().app.preferences().show_controller && !harness.state().view.mixer && harness.state().mixer_rect.is_none());
 
     // 2. Switch to Keysounds piano roll via real mode pill, verify visible Keysounds markers,
     //    then switch back to Hitsounds via the Hitsounds mode pill.
@@ -295,7 +295,7 @@ fn phase3_palette_prefs_mixer_and_keysounds_fit_cramped_viewport() {
     harness.run_steps(2);
 
     // 3. Mixer drawer at 1024x640.
-    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Mixer").click();
     harness.run_steps(3);
     let mixer_rect = harness.state().mixer_rect.expect("Mixer rect must be painted at 1024x640");
     assert_rect_in_viewport(mixer_rect, viewport, "Mixer drawer (1024x640)");
@@ -304,6 +304,7 @@ fn phase3_palette_prefs_mixer_and_keysounds_fit_cramped_viewport() {
     assert_rect_in_viewport(mute_rect, viewport, "Mixer Mute Song (1024x640)");
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
     harness.run_steps(2);
+    assert!(!harness.state().app.preferences().show_controller && harness.state().mixer_rect.is_none());
 
     // 4. Keysounds mode at 1024x640.
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Keysounds").click();
@@ -376,4 +377,53 @@ fn menus_have_no_pattern_stamp() {
     let scratch = dawsu_test_support::Scratch::new("no-pattern-stamp");
     let app = dawsu_application::Application::with_data_root(scratch.path("data"));
     assert!(!app.shortcuts().into_iter().any(|(id, _, _)| id == "patternStamp"), "patternStamp command must be gone");
+}
+
+#[test]
+fn volume_and_mixer_drawer_toggle_hides_drawer_and_remembers_active_tab() {
+    let scratch = Scratch::new("kittest-volume-mixer-drawer-toggle");
+    let (source, _target) = copy_synthetic_multi_diff(&scratch);
+
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    let drawer_toggled =
+        |h: &egui_kittest::Harness<'_, crate::Native>| h.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").accesskit_node().toggled();
+
+    // Initial state: bottom drawer visible on the Volume tab.
+    assert!(harness.state().app.preferences().show_controller, "drawer starts visible");
+    assert!(!harness.state().mixer.open && !harness.state().view.mixer, "drawer starts on Volume tab");
+    assert_eq!(drawer_toggled(&harness), Some(egui::accesskit::Toggled::True), "toolbar button is lit while drawer is visible");
+
+    // (a) On Volume tab: toggling off hides the whole drawer; toggling back on restores Volume tab.
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+    harness.run_steps(3);
+    assert!(!harness.state().app.preferences().show_controller, "toggling off from Volume hides the drawer");
+    assert!(!harness.state().view.mixer && !harness.state().mixer.open && harness.state().mixer_rect.is_none());
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Tab, "Volume").is_none(), "Volume tab is gone while drawer is hidden");
+    assert_eq!(drawer_toggled(&harness), Some(egui::accesskit::Toggled::False));
+
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.preferences().show_controller, "toggling back on re-opens the drawer");
+    assert!(!harness.state().mixer.open && !harness.state().view.mixer && harness.state().mixer_rect.is_none(), "Volume tab is restored");
+    assert!(harness.query_by_role_and_label(egui::accesskit::Role::Tab, "Volume").is_some(), "Volume tab renders again");
+    assert_eq!(drawer_toggled(&harness), Some(egui::accesskit::Toggled::True));
+
+    // (b) Switch to Mixer tab: toggling off hides the whole drawer while remembering Mixer; toggling back on restores Mixer.
+    harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Mixer").click();
+    harness.run_steps(3);
+    assert!(harness.state().mixer.open && harness.state().view.mixer && harness.state().mixer_rect.is_some());
+
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+    harness.run_steps(3);
+    assert!(!harness.state().app.preferences().show_controller, "toggling off from Mixer hides the drawer");
+    assert!(!harness.state().view.mixer && harness.state().mixer_rect.is_none(), "Mixer is no longer painted while drawer is hidden");
+    assert!(harness.state().mixer.open, "active Mixer tab stays remembered while drawer is hidden");
+    assert_eq!(drawer_toggled(&harness), Some(egui::accesskit::Toggled::False));
+
+    harness.get_by_role_and_label(egui::accesskit::Role::Button, "Volume and Mixer").click();
+    harness.run_steps(3);
+    assert!(harness.state().app.preferences().show_controller, "toggling back on re-opens the drawer");
+    assert!(harness.state().mixer.open && harness.state().view.mixer && harness.state().mixer_rect.is_some(), "Mixer tab is restored");
+    assert_eq!(drawer_toggled(&harness), Some(egui::accesskit::Toggled::True));
 }

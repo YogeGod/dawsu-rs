@@ -9,6 +9,18 @@ use std::convert::Infallible;
 pub const MAX_PAINT_STROKE_STEPS: usize = 512;
 
 impl Composer {
+    pub(super) fn collect_object_times(hits: &dawsu_hitsounding::Hitsounds) -> Vec<SongTime> {
+        let mut times: Vec<_> = hits.moments().iter().filter(|m| m.place() != dawsu_hitsounding::Place::NoObject).map(|m| m.time()).collect();
+        times.sort_by(|a, b| a.ms().total_cmp(&b.ms()));
+        times.dedup();
+        times
+    }
+
+    /// Refresh the snap targets after all history states have been reanchored to a new map.
+    pub fn refresh_object_times(&mut self) {
+        self.object_times = Self::collect_object_times(self.hitsounds());
+    }
+
     /// Computes every snapped step between `start_ms` and `end_ms` (inclusive of
     /// both endpoints, in drag order), respecting snap on/off, `snap_mode`
     /// (`Grid`, `GridRelative`, `Objects`), timing sections, and beat divisor.

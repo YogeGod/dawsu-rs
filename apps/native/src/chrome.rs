@@ -43,6 +43,71 @@ pub fn app_icon(ctx: &egui::Context) -> Option<egui::TextureHandle> {
     Some(texture)
 }
 
+/// Paints a filled and/or inside-stroked continuous-corner squircle (superellipse corners).
+pub fn squircle(painter: &egui::Painter, rect: egui::Rect, radius: CornerRadius, fill: Color32, stroke: egui::Stroke) {
+    let has_stroke = stroke.width > 0.0 && stroke.color != Color32::TRANSPARENT;
+    if fill == Color32::TRANSPARENT && !has_stroke {
+        return;
+    }
+    let inset = if has_stroke { stroke.width * 0.5 } else { 0.0 };
+    let inner = rect.shrink(inset);
+    if !inner.is_positive() {
+        return;
+    }
+    let points = squircle_points(inner, radius, inset);
+    painter.add(egui::epaint::PathShape::convex_polygon(points, fill, if has_stroke { stroke } else { egui::Stroke::NONE }));
+}
+
+/// Paints a filled squircle.
+pub fn squircle_filled(painter: &egui::Painter, rect: egui::Rect, radius: CornerRadius, fill: Color32) {
+    squircle(painter, rect, radius, fill, egui::Stroke::NONE);
+}
+
+/// Paints an inside-stroked squircle outline.
+pub fn squircle_stroke(painter: &egui::Painter, rect: egui::Rect, radius: CornerRadius, stroke: egui::Stroke) {
+    squircle(painter, rect, radius, Color32::TRANSPARENT, stroke);
+}
+
+/// Clockwise polygon vertices for a continuous-corner squircle inside `rect`.
+fn squircle_points(rect: egui::Rect, radius: CornerRadius, inset: f32) -> Vec<egui::Pos2> {
+    const EXP: f32 = 2.0 / 3.6;
+    const EXTENT: f32 = 1.55;
+    const SEGMENTS: usize = 8;
+    let max_e = (rect.width() * 0.5).min(rect.height() * 0.5);
+    let corner_e = |r: u8| -> f32 { if r == 0 { 0.0 } else { ((f32::from(r) - inset).max(0.0) * EXTENT).min(max_e) } };
+    let mut pts = Vec::with_capacity(4 * (SEGMENTS + 1));
+    let mut push = |p: egui::Pos2| {
+        if pts.last().is_none_or(|prev: &egui::Pos2| prev.distance_sq(p) > 1e-4) {
+            pts.push(p);
+        }
+    };
+    let add_corner = |push: &mut dyn FnMut(egui::Pos2), e: f32, sharp: egui::Pos2, pivot: egui::Pos2, map: &dyn Fn(f32, f32) -> egui::Pos2| {
+        if e <= 0.05 {
+            push(sharp);
+            return;
+        }
+        for i in 0..=SEGMENTS {
+            let theta = std::f32::consts::FRAC_PI_2 * (i as f32 / SEGMENTS as f32);
+            let s = theta.sin().max(0.0).powf(EXP) * e;
+            let c = theta.cos().max(0.0).powf(EXP) * e;
+            let off = map(c, s);
+            push(egui::pos2(pivot.x + off.x, pivot.y + off.y));
+        }
+    };
+    let ne = corner_e(radius.ne);
+    add_corner(&mut push, ne, rect.right_top(), egui::pos2(rect.right() - ne, rect.top() + ne), &|c, s| egui::pos2(s, -c));
+    let se = corner_e(radius.se);
+    add_corner(&mut push, se, rect.right_bottom(), egui::pos2(rect.right() - se, rect.bottom() - se), &|c, s| egui::pos2(c, s));
+    let sw = corner_e(radius.sw);
+    add_corner(&mut push, sw, rect.left_bottom(), egui::pos2(rect.left() + sw, rect.bottom() - sw), &|c, s| egui::pos2(-s, c));
+    let nw = corner_e(radius.nw);
+    add_corner(&mut push, nw, rect.left_top(), egui::pos2(rect.left() + nw, rect.top() + nw), &|c, s| egui::pos2(-c, -s));
+    if pts.len() > 2 && pts.first().unwrap().distance_sq(*pts.last().unwrap()) <= 1e-4 {
+        pts.pop();
+    }
+    pts
+}
+
 /// Paints a crisp dashed rounded-ish rectangle outline (used for dropzone and empty-state boxes).
 pub fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stroke, dash: f32, gap: f32) {
     let step = (dash + gap).max(2.0);
@@ -66,6 +131,9 @@ pub fn dashed_rect(painter: &egui::Painter, rect: egui::Rect, stroke: egui::Stro
     draw_edge(r.right_bottom(), r.left_bottom());
     draw_edge(r.left_bottom(), r.left_top());
 }
+
+mod glyph;
+pub(crate) use glyph::draw;
 
 /// An icon by its Tauri name (`Play`, `MousePointer2`), loaded once per egui Context.
 pub fn icon(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
@@ -99,14 +167,18 @@ pub fn well<R>(ui: &mut egui::Ui, height: f32, add: impl FnOnce(&mut egui::Ui) -
 /// Tauri's toggle switch (an `input[type=checkbox]` styled as a switch): 28 × 16, grey off, the
 /// light accent on, with a white knob.
 pub fn switch(ui: &mut egui::Ui, on: bool) -> egui::Response {
-    let p = crate::theme::palette();
     let (rect, response) = ui.allocate_exact_size(vec2(28.0, 16.0), Sense::click());
-    let fill = if on { p.accent } else { p.selected };
-    ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
-    let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
-    ui.painter().circle_filled(egui::pos2(x, rect.center().y), 6.0, Color32::WHITE);
+    paint_switch(ui.painter(), rect, on, true);
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), on, ""));
     response
+}
+
+pub(crate) fn paint_switch(painter: &egui::Painter, rect: egui::Rect, on: bool, enabled: bool) {
+    let p = crate::theme::palette();
+    let fill = if on { p.accent } else { p.selected };
+    painter.rect_filled(rect, crate::theme::radius_round(rect), if enabled { fill } else { fill.gamma_multiply(0.45) });
+    let x = if on { rect.right() - 8.0 } else { rect.left() + 8.0 };
+    painter.circle_filled(egui::pos2(x, rect.center().y), 6.0, if enabled { Color32::WHITE } else { p.muted });
 }
 
 /// A 1 × 24 px divider (Tauri `.header-divider`).
@@ -172,21 +244,18 @@ pub fn pill_compact(ui: &mut egui::Ui, p: Pill<'_>, icon_only: bool) -> egui::Re
         Color32::TRANSPARENT
     };
     let painter = ui.painter_at(rect.expand(1.0));
-    painter.rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+    squircle_filled(&painter, rect, crate::theme::CONTROL, fill);
     if p.on && p.accent_border {
-        painter.rect_stroke(
+        squircle_stroke(
+            &painter,
             rect,
-            CornerRadius::same(crate::theme::RADIUS_SMALL),
+            crate::theme::CONTROL,
             egui::Stroke::new(1.0, Color32::from_rgba_unmultiplied(pal.accent.r(), pal.accent.g(), pal.accent.b(), 115)),
-            egui::StrokeKind::Inside,
         );
     }
     let mut x = if compact { rect.center().x - icon_w / 2.0 } else { rect.left() + pad };
-    if let Some(name) = p.icon
-        && let Some(tex) = icon(ui.ctx(), name)
-    {
-        let r = egui::Rect::from_min_size(egui::pos2(x, rect.center().y - icon_w / 2.0), Vec2::splat(icon_w));
-        painter.image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), ink);
+    if let Some(name) = p.icon {
+        draw(ui, name, egui::pos2(x + icon_w / 2., rect.center().y), icon_w, ink);
         x += icon_w + gap;
     }
     if p.text == "▾" {
@@ -230,7 +299,7 @@ pub fn icon_button_radius(
     // Every state keeps the button's own rect (owner, 2026-12-13: a lit transport button stood out
     // past the well): the base fill takes `radius`, and lit or hovered only adds a fill inset 2 px
     // inside it, with the small radius. No stroke, no expansion.
-    ui.painter().rect_filled(rect, radius, fill);
+    squircle_filled(ui.painter(), rect, radius, fill);
     let lit = if on {
         Some(on_fill)
     } else if response.hovered() && enabled {
@@ -239,12 +308,9 @@ pub fn icon_button_radius(
         None
     };
     if let Some(lit) = lit {
-        ui.painter().rect_filled(rect.shrink(2.0), crate::theme::RADIUS_SMALL, lit);
+        squircle_filled(ui.painter(), rect.shrink(2.0), crate::theme::CONTROL, lit);
     }
-    if let Some(tex) = icon(ui.ctx(), name) {
-        let r = egui::Rect::from_center_size(rect.center(), Vec2::splat(icon_size));
-        ui.painter().image(tex.id(), r, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), if enabled { ink } else { pal.disabled });
-    }
+    draw(ui, name, rect.center(), icon_size, if enabled { ink } else { pal.disabled });
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, on, ""));
     response
 }
@@ -283,7 +349,7 @@ pub fn close_button(ui: &mut egui::Ui) -> egui::Response {
     let p = crate::theme::palette();
     let (rect, resp) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::click());
     if resp.hovered() {
-        ui.painter().rect_filled(rect, crate::theme::CONTROL, p.hover);
+        squircle_filled(ui.painter(), rect, crate::theme::CONTROL, p.hover);
     }
     let ink = if resp.hovered() { Color32::WHITE } else { p.muted };
     let c = rect.center();
@@ -451,7 +517,7 @@ pub fn primary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::Re
     } else {
         p.accent
     };
-    ui.painter().rect_filled(rect, crate::theme::CONTROL, fill);
+    squircle_filled(ui.painter(), rect, crate::theme::CONTROL, fill);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
@@ -472,7 +538,7 @@ pub fn secondary_button(ui: &mut egui::Ui, label: &str, enabled: bool) -> egui::
         p.control
     };
     let stroke = egui::Stroke::new(1.0, if enabled && resp.hovered() { p.muted } else { p.border });
-    ui.painter().rect(rect, crate::theme::CONTROL, fill, stroke, egui::StrokeKind::Inside);
+    squircle(ui.painter(), rect, crate::theme::CONTROL, fill, stroke);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
@@ -503,7 +569,7 @@ pub fn danger_button(ui: &mut egui::Ui, label: &str, solid: bool, enabled: bool)
     let (rect, resp) =
         ui.allocate_exact_size(vec2((g.size().x + 24.0).max(64.0), crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() });
     let bg = if enabled && resp.hovered() { if solid { solid_hover } else { p.error.gamma_multiply(0.14) } } else { fill };
-    ui.painter().rect(rect, crate::theme::CONTROL, bg, stroke, egui::StrokeKind::Inside);
+    squircle(ui.painter(), rect, crate::theme::CONTROL, bg, stroke);
     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
     resp
@@ -522,7 +588,7 @@ pub fn nav_item(ui: &mut egui::Ui, width: f32, active: bool, label: &str) -> egu
     };
     let painter = ui.painter();
     if fill != Color32::TRANSPARENT {
-        painter.rect_filled(rect, crate::theme::CONTROL, fill);
+        squircle_filled(painter, rect, crate::theme::CONTROL, fill);
     }
     if active {
         let bar = egui::Rect::from_min_max(egui::pos2(rect.left() + 1.0, rect.top() + 6.0), egui::pos2(rect.left() + 4.0, rect.bottom() - 6.0));
@@ -574,7 +640,7 @@ pub fn segmented_tabs<T: Copy + PartialEq>(ui: &mut egui::Ui, current: &mut T, i
                         Color32::TRANSPARENT
                     };
                     if fill != Color32::TRANSPARENT {
-                        ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+                        squircle_filled(ui.painter(), rect, crate::theme::CONTROL, fill);
                     }
                     ui.painter().galley(egui::pos2(rect.center().x - g.size().x * 0.5, rect.center().y - g.size().y * 0.5), g, ink);
                     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, label));
@@ -621,6 +687,50 @@ pub fn switch_row(ui: &mut egui::Ui, on: &mut bool, label: &str, enabled: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn squircle_buttons_stay_inside_rect_and_are_convex() {
+        let rect = egui::Rect::from_min_size(egui::pos2(10.0, 20.0), vec2(100.0, 30.0));
+        let left_only = CornerRadius { nw: crate::theme::RADIUS_SMALL, ne: 0, sw: crate::theme::RADIUS_SMALL, se: 0 };
+        let right_only = CornerRadius { nw: 0, ne: crate::theme::RADIUS_SMALL, sw: 0, se: crate::theme::RADIUS_SMALL };
+        for (radius, inset, min_pts) in [(crate::theme::CONTROL, 0.0, 16), (crate::theme::CONTROL, 0.5, 16), (left_only, 0.0, 10), (right_only, 0.0, 10)] {
+            let inner = rect.shrink(inset);
+            let pts = squircle_points(inner, radius, inset);
+            assert!(pts.len() >= min_pts, "rounded squircle has smooth corners: {}", pts.len());
+            let bounds = egui::Rect::from_points(&pts);
+            assert!((bounds.left() - inner.left()).abs() < 0.01);
+            assert!((bounds.right() - inner.right()).abs() < 0.01);
+            assert!((bounds.top() - inner.top()).abs() < 0.01);
+            assert!((bounds.bottom() - inner.bottom()).abs() < 0.01);
+            // Clockwise winding in screen coordinates (+x right, +y down): every cross product >= 0.
+            for i in 0..pts.len() {
+                let a = pts[i];
+                let b = pts[(i + 1) % pts.len()];
+                let c = pts[(i + 2) % pts.len()];
+                let cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+                assert!(cross >= -1e-4, "squircle must be convex at vertex {i}: cross={cross}");
+            }
+        }
+    }
+
+    #[test]
+    fn switch_tracks_have_round_ends_in_both_states() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            switch(ui, false);
+            switch(ui, true);
+        });
+        out.textures_delta.clear();
+        let tracks: Vec<_> = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.size() == vec2(28.0, 16.0) => Some(r.corner_radius),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tracks, [CornerRadius::from(8u8); 2]);
+    }
 
     /// A solid danger button's label reads at 4.5:1 on its fill and its hover fill, for the
     /// built-in error colors and a custom Reverse Cycle color at brightness 0.05 to 1.0.

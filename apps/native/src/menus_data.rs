@@ -201,19 +201,11 @@ pub const MENUS: [(&str, &[Row]); 6] = [
                     Row::Item { id: "shorterLanes", label: "Shorter lanes", command: Some("rowsOut") },
                 ],
             },
-            Row::Submenu {
-                label: "Workspace",
-                rows: &[
-                    Row::Item { id: "workspaceFocus", label: "Focus mode", command: None },
-                    Row::Item { id: "workspaceStudio", label: "Studio mode", command: None },
-                ],
-            },
             Row::Separator,
             Row::Item { id: "zoomIn", label: "Zoom in", command: Some("zoomIn") },
             Row::Item { id: "zoomOut", label: "Zoom out", command: Some("zoomOut") },
             Row::Item { id: "fit", label: "Fit difficulty", command: None },
             Row::Separator,
-            Row::Item { id: "timeSignatures", label: "Time signatures…", command: None },
             Row::Item { id: "drumMap", label: "Open drum map…", command: None },
             Row::Item { id: "editLayout", label: "Edit layout…", command: None },
             Row::Item { id: "viewSettings", label: "View settings…", command: None },
@@ -223,6 +215,7 @@ pub const MENUS: [(&str, &[Row]); 6] = [
         "Help",
         &[
             Row::Item { id: "quickStart", label: "Quick start tour", command: None },
+            Row::Item { id: "extendedTour", label: "Extended deep-dive tour", command: None },
             Row::Item { id: "shortcuts", label: "Shortcuts", command: Some("help") },
             Row::Separator,
             Row::Item { id: "helpWiki", label: "Wiki", command: None },

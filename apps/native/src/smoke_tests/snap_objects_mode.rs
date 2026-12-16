@@ -59,7 +59,7 @@ fn objects_mode_paints_only_object_lines_in_the_lanes() {
     let _palette = super::palette_lock();
     let (_scratch, mut harness) = opened("kittest-snap-objects-paint");
     harness.state_mut().app.update_preferences(|p| p.object_lines = false);
-    let p = crate::theme::palette();
+    let p = crate::grid::editor_palette(&crate::theme::palette());
     let grid = |h: &egui_kittest::Harness<'_, crate::Native>| [p.grid_bar, p.grid_beat, p.grid_sub].into_iter().map(|c| lane_lines(h, c)).sum::<usize>();
     let object = crate::grid::object_line_colour(&p);
 
@@ -140,7 +140,7 @@ fn objects_mode_grays_out_the_grid_snap_controls() {
     for label in ["Beat", "Divisor", "Triplets"] {
         assert!(disabled(&harness, label), "Objects mode: {label} is shown but grayed out");
     }
-    assert!(!disabled(&harness, "Time signatures…"), "Time signatures… stays usable in Objects mode");
+    assert!(harness.query_by_label("Time signatures…").is_none());
 
     set_mode(&mut harness, SnapMode::Grid);
     for label in ["Beat", "Divisor", "Triplets", "Snap divisor"] {
@@ -218,4 +218,41 @@ fn objects_mode_keeps_the_divisor_on_the_snap_wheel_and_grays_out_its_readout() 
     assert!(disabled(&harness, "Snap 1/4"), "Objects mode: the divisor readout is grayed out");
     set_mode(&mut harness, SnapMode::Grid);
     assert!(!disabled(&harness, "Snap 1/4"), "Grid mode: the divisor readout is normal");
+}
+
+/// Objects mode: mouse-wheel playhead scrolling snaps strictly from hit object to hit object.
+#[test]
+fn objects_mode_playhead_wheel_scroll_snaps_between_objects() {
+    let (_scratch, mut harness) = opened("kittest-snap-objects-playhead-wheel");
+    harness.state_mut().app.update_preferences(|p| p.key_preset = "osu!".into());
+    set_mode(&mut harness, SnapMode::Objects);
+    let targets: Vec<f64> = harness.state().app.document().expect("a difficulty is open").composer.object_times().iter().map(|t| t.ms()).collect();
+    assert!(targets.len() >= 3, "fixture needs multiple hit objects: {targets:?}");
+
+    harness.state_mut().app.seek(targets[0]);
+    harness.run_steps(2);
+
+    let scroll = |harness: &mut egui_kittest::Harness<'_, crate::Native>, dy: f32| {
+        let t = harness.state().view.drop_geom.timeline;
+        let pt = egui::pos2((harness.state().view.drop_geom.time_left + t.right()) / 2.0, t.top() + t.height() * 0.6);
+        harness.input_mut().events.push(egui::Event::PointerMoved(pt));
+        harness.step();
+        harness.input_mut().events.push(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, dy),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run_steps(2);
+        harness.state().app.position_ms()
+    };
+
+    // Wheel down (`dy < 0`) seeks forward to the next object, then the following one, then wheel up returns.
+    let second = scroll(&mut harness, -1.0);
+    assert!((second - targets[1]).abs() < 0.05, "first wheel down lands on second object {}, got {second}", targets[1]);
+    let third = scroll(&mut harness, -1.0);
+    assert!((third - targets[2]).abs() < 0.05, "second wheel down lands on third object {}, got {third}", targets[2]);
+    let back = scroll(&mut harness, 1.0);
+    assert!((back - targets[1]).abs() < 0.05, "wheel up returns to second object {}, got {back}", targets[1]);
 }

@@ -17,6 +17,10 @@ pub(crate) const ADD_LANE: &str = "Add lane";
 /// The two buttons' rects, right-aligned in `corner`: (Lane options, Add lane).
 pub(crate) fn button_rects(corner: Rect) -> (Rect, Rect) {
     let h = (corner.height() - 12.0).clamp(20.0, 26.0);
+    if corner.width() < 180. {
+        let add = Rect::from_min_size(Pos2::new(corner.right() - 60., corner.center().y - h / 2.), vec2(25., h));
+        return (add.translate(vec2(30., 0.)), add);
+    }
     let add = Rect::from_min_size(Pos2::new(corner.right() - 8.0 - 76.0, corner.center().y - h / 2.0), vec2(76.0, h));
     // Lane options gives up a few px of its chevron room in a narrow lane column (about 190 px at 1024).
     let w = (corner.width() - 8.0 - 76.0 - 4.0 - 4.0).clamp(86.0, 100.0);
@@ -30,7 +34,7 @@ pub(crate) fn show(ui: &mut egui::Ui, painter: &egui::Painter, corner: Rect, lan
     let p = theme::palette();
     painter.rect_filled(corner, 0.0, p.ruler);
     let (options, add) = button_rects(corner);
-    let title_room = if lanes { options.left() - corner.left() } else { corner.width() };
+    let title_room = if lanes { options.left().min(add.left()) - corner.left() } else { corner.width() };
     if title_room > 54.0 {
         painter.text(Pos2::new(corner.left() + 12.0, corner.center().y), Align2::LEFT_CENTER, "Lanes", theme::semibold(12.5), p.secondary);
     }
@@ -43,9 +47,17 @@ pub(crate) fn show(ui: &mut egui::Ui, painter: &egui::Painter, corner: Rect, lan
         let resp = ui.interact(rect, ui.scope_id().with(("timeline-corner", text)), egui::Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, text));
         painter.rect_filled(rect, theme::RADIUS_SMALL, if resp.hovered() { p.selected } else { p.control });
-        let center = if menu { rect.center() - vec2(6.0, 0.0) } else { rect.center() };
-        painter.text(center, Align2::CENTER_CENTER, text, theme::semibold(12.0), p.text);
-        if menu {
+        let compact = rect.width() < 40.;
+        let center = if menu && !compact { rect.center() - vec2(6.0, 0.0) } else { rect.center() };
+        let title = if !compact {
+            text
+        } else if menu {
+            "…"
+        } else {
+            "+"
+        };
+        painter.text(center, Align2::CENTER_CENTER, title, theme::semibold(if compact { 16. } else { 12. }), p.text);
+        if menu && !compact {
             crate::chrome::chevron(painter, Pos2::new(rect.right() - 9.0, rect.center().y + 1.0), true, p.secondary);
         }
         resp.on_hover_text(tip).clicked()

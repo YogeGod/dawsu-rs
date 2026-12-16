@@ -48,14 +48,34 @@ pub(crate) fn moves_turn() -> std::sync::MutexGuard<'static, ()> {
 #[allow(clippy::disallowed_methods)]
 pub(crate) fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
     let files = list_folder(root).map_err(|e| e.to_string())?;
-    let read = layers::read_beatmap_files(root, &files)?;
+    sample_uses(root, &files, &files)
+}
+
+// Undo Revert reopens the backed-up maps against the live sample folder.
+// Protect their playback dependencies in both preview and automatic cleanup.
+fn sweep_uses(data_root: &Path, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
+    // Only persisted files count here. Propagate listing errors to abort cleanup.
+    let disk_only = pending::Pending::default();
+    let files = pending::listing(root, &disk_only)?;
+    let (mut names, mut indexes) = sample_uses(root, &files, &files)?;
+    if let Some(backup) = crate::original_snapshot::undo_source(data_root, root) {
+        let maps = pending::listing(&backup, &disk_only)?;
+        let (saved_names, saved_indexes) = sample_uses(&backup, &maps, &files)?;
+        names.extend(saved_names);
+        indexes.extend(saved_indexes);
+    }
+    Ok((names, indexes))
+}
+
+fn sample_uses(root: &Path, files: &[String], samples: &[String]) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
+    let read = layers::read_beatmap_files(root, files)?;
     let (_, mut used) = layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read)))?;
     let is_difficulty = |name: &str| Path::new(name).extension().is_some_and(|e| e.eq_ignore_ascii_case("osu"));
     let mut other_modes = Vec::new();
     for (name, read) in read.iter().filter(|(name, _)| is_difficulty(name)) {
         let mode = read.file.general("Mode").and_then(|mode| mode.trim().parse::<i32>().ok()).unwrap_or(0);
         if mode == 0 {
-            used.extend(pending::played_names(&read.file, &files).into_iter().map(|name| name.to_ascii_lowercase()));
+            used.extend(pending::played_names(&read.file, samples).into_iter().map(|name| name.to_ascii_lowercase()));
         } else {
             other_modes.push((name.as_str(), read));
         }
@@ -240,7 +260,7 @@ pub(crate) fn run(mut request: Request) -> Outcome {
     entries.extend(old_mixes(&root).into_iter().filter(|mix| !listed.contains(&mix.name.to_ascii_lowercase())));
     if !entries.is_empty() {
         let stamps = map_stamps(&root);
-        match folder_uses(&root).and_then(|uses| Ok((uses, recovery::copies_play(&request.data_root, &root)?))) {
+        match sweep_uses(&request.data_root, &root).and_then(|uses| Ok((uses, recovery::copies_play(&request.data_root, &root)?))) {
             // A difficulty or recovery copy that can't be read leaves everything where it is.
             Err(error) => outcome.problem = Some(format!("No unused sample files were removed. {error}")),
             Ok(((used, other_mode_indexes), copies)) => {
@@ -430,7 +450,7 @@ pub fn run_plan_sweep(snapshot: SweepDryRunSnapshot) -> Result<Vec<UnusedSampleC
     if entries.is_empty() {
         return Ok(Vec::new());
     }
-    let (used, other_mode_indexes) = folder_uses(&snapshot.root)?;
+    let (used, other_mode_indexes) = sweep_uses(&snapshot.data_root, &snapshot.root)?;
     let copies = recovery::copies_play(&snapshot.data_root, &snapshot.root)?;
     let projects = project_texts(snapshot.project_root.as_deref(), &snapshot.root, Some(&snapshot.open_path));
     let mut candidates = Vec::new();

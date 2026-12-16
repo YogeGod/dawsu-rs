@@ -2,7 +2,7 @@
 //! derived dynamically from [`crate::theme::palette()`]:
 //! - Full-width elevated collapsible section bars ([`cubase_section`]) with stable persistence IDs
 //!   and integrated [`crate::dock::Dock`] drag initiation (no floating `⠿` grip overlap).
-//! - Single-undo-step custom sliders ([`volume_gradient_slider`], [`cyan_slider_f32`],
+//! - Single-undo-step custom sliders ([`hit_volume_slider`], [`cyan_slider_f32`],
 //!   [`cyan_slider_u8`]) with zero-width NaN guards, AccessKit `Role::Slider`, and keyboard steps.
 
 use crate::dock::{Dock, Section};
@@ -55,6 +55,11 @@ pub struct SectionHeaderSpec<'a> {
     pub dock: Option<Section>,
 }
 
+/// Leave space for the expanded Batch Volume controls on shorter desktop windows.
+pub(crate) fn roomy(ui: &egui::Ui) -> bool {
+    ui.ctx().content_rect().height() >= 920.
+}
+
 /// Renders a high-contrast full-width Cubase Inspector section bar + optional bordered body card.
 ///
 /// Open state is keyed strictly on `("inspector-section", spec.id)` so dynamic titles like
@@ -68,7 +73,9 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     let section_top = ui.cursor().top();
     let bar_w = ui.available_width().max(80.0);
     let sense = if spec.dock.is_some() { Sense::click_and_drag() } else { Sense::click() };
-    let (bar_rect, resp) = ui.allocate_exact_size(vec2(bar_w, theme::BUTTON_H), sense);
+    let selected = spec.id == "selection-core" && spec.a11y_label.is_some();
+    let tall = selected && crate::inspector_chrome::roomy(ui);
+    let (bar_rect, resp) = ui.allocate_exact_size(vec2(bar_w, if tall { 34. } else { theme::BUTTON_H }), sense);
 
     let fill = if open {
         if resp.hovered() { p.hover } else { p.control }
@@ -77,15 +84,25 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     } else {
         p.chrome
     };
-    ui.painter().rect_filled(bar_rect, theme::CONTROL, fill);
+    let accent = if selected { p.hit_selection_text(fill) } else { p.accent };
+    let fill = if selected && !resp.hovered() { p.panel.lerp_to_gamma(accent, 0.10) } else { fill };
+    // Keep the selected sound and hit count on one tinted card.
+    let mut card = bar_rect;
+    if selected && open {
+        card.max.y += if ui.ctx().content_rect().height() < 740. { 27. } else { 36. };
+    }
+    ui.painter().rect_filled(card, theme::CONTROL, fill);
     if open {
-        ui.painter().vline(bar_rect.left() + 1., bar_rect.top() + 6. ..=bar_rect.bottom() - 6., Stroke::new(2., p.accent));
+        ui.painter().vline(bar_rect.left() + 1., bar_rect.top() + 6. ..=card.bottom() - 6., Stroke::new(if selected { 3. } else { 2. }, accent));
     }
 
     // Left chevron indicator.
     let chev_name = if open { "ChevronDown" } else { "ChevronRight" };
-    let chev_tint = if open { p.accent } else { p.secondary };
-    if let Some(tex) = crate::chrome::icon(ui.ctx(), chev_name) {
+    let chev_tint = if open { accent } else { p.secondary };
+    if selected && open && !resp.hovered() {
+        let c = bar_rect.left_center() + vec2(13., 0.);
+        ui.painter().add(egui::Shape::convex_polygon(vec![c - vec2(0., 5.), c + vec2(5., 0.), c + vec2(0., 5.), c - vec2(5., 0.)], accent, Stroke::NONE));
+    } else if let Some(tex) = crate::chrome::icon(ui.ctx(), chev_name) {
         let chev_r = Rect::from_center_size(Pos2::new(bar_rect.left() + 13.0, bar_rect.center().y), vec2(12.0, 12.0));
         ui.painter().image(tex.id(), chev_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), chev_tint);
     }
@@ -95,7 +112,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
         && let Some(tex) = crate::chrome::icon(ui.ctx(), icon_name)
     {
         let icon_r = Rect::from_center_size(Pos2::new(bar_rect.right() - 14.0, bar_rect.center().y), vec2(13.0, 13.0));
-        let icon_tint = if open { p.accent } else { p.muted };
+        let icon_tint = if open { accent } else { p.muted };
         ui.painter().image(tex.id(), icon_r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), icon_tint);
         26.0
     } else {
@@ -105,7 +122,13 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     // Sentence-case title truncated cleanly clear of right icon.
     let text_left = bar_rect.left() + 24.0;
     let text_budget = (bar_rect.right() - right_reserve - text_left).max(16.0);
-    let title_color = if open || resp.hovered() { p.text } else { p.secondary };
+    let title_color = if selected {
+        accent
+    } else if open || resp.hovered() {
+        p.text
+    } else {
+        p.secondary
+    };
     let mut job = egui::text::LayoutJob::simple_singleline(spec.title.to_string(), theme::semibold(12.0), title_color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_budget);
     let galley = ui.fonts_mut(|f| f.layout_job(job));
@@ -124,7 +147,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
     }
 
     if open {
-        ui.add_space(3.0);
+        ui.add_space(if selected { 0. } else { 3. });
         // No box inside the panel (declutter, owner 2026-12-13): the section header is the separator.
         egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 8, top: 4, bottom: 8 }).show(ui, |ui| {
             ui.set_width((bar_w - 16.0).max(80.0));
@@ -170,7 +193,7 @@ fn custom_slider(
     numeric_value: f64,
     label: &str,
     step_frac: f32,
-    volume_gradient: bool,
+    hit_volume: bool,
 ) -> SliderEvent<f32> {
     let p = theme::palette();
     let width = ui.available_width().max(48.0);
@@ -238,23 +261,10 @@ fn custom_slider(
 
     // Active track fill.
     let thumb_x = track_left + next_frac * track_w;
-    if volume_gradient {
-        let segments = 16usize;
-        let seg_w = track_w / segments as f32;
-        for idx in 0..segments {
-            let x0 = track_left + idx as f32 * seg_w;
-            let x1 = (x0 + seg_w + 0.5).min(track_rect.right());
-            let mid_frac = (idx as f32 + 0.5) / segments as f32;
-            let vol = (5.0 + mid_frac * 95.0).round() as i32;
-            let base = theme::volume_colour(vol);
-            let col = if x0 <= thumb_x { if enabled { base } else { base.gamma_multiply(0.45) } } else { base.gamma_multiply(0.22) };
-            let seg_r = Rect::from_min_max(Pos2::new(x0, track_rect.top()), Pos2::new(x1, track_rect.bottom()));
-            ui.painter().rect_filled(seg_r, CornerRadius::ZERO, col);
-        }
-        ui.painter().rect_stroke(track_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
-    } else if thumb_x > track_left {
+    let accent = if hit_volume { p.hit_selection_text(p.control) } else { p.accent };
+    if thumb_x > track_left {
         let fill_rect = Rect::from_min_max(track_rect.min, Pos2::new(thumb_x, track_rect.bottom()));
-        let fill_col = if enabled { p.accent } else { p.muted };
+        let fill_col = if enabled { accent } else { p.muted };
         ui.painter().rect_filled(fill_rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill_col);
     }
 
@@ -266,7 +276,7 @@ fn custom_slider(
     } else if dragging {
         p.text
     } else {
-        p.accent
+        accent
     };
     ui.painter().circle(thumb_center, thumb_r, thumb_fill, Stroke::new(1.2, p.canvas));
 
@@ -275,8 +285,8 @@ fn custom_slider(
     SliderEvent { value: next_frac, dragging, committed }
 }
 
-/// osu! blue->purple->red gradient slider (`5..=100%`) with single-undo-step commit semantics.
-pub fn volume_gradient_slider(ui: &mut egui::Ui, id_salt: &str, enabled: bool, value: i32, label: &str) -> SliderEvent<i32> {
+/// Selection-pink hit volume slider (`5..=100%`) with single-undo-step commit semantics.
+pub fn hit_volume_slider(ui: &mut egui::Ui, id_salt: &str, enabled: bool, value: i32, label: &str) -> SliderEvent<i32> {
     let clamped = value.clamp(5, 100);
     let frac = (clamped - 5) as f32 / 95.0;
     let ev = custom_slider(ui, id_salt, enabled, frac, f64::from(clamped), label, 5.0 / 95.0, true);
@@ -341,7 +351,11 @@ pub fn compact_toggle_chip(
         p.secondary
     };
     ui.painter().rect(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill, stroke, egui::StrokeKind::Inside);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::semibold(11.0), ink);
+    if text == "Aud" {
+        crate::chrome::draw(ui, "Audition", rect.center(), 14., ink);
+    } else {
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::semibold(11.0), ink);
+    }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, enabled, active, a11y_label));
     resp.on_hover_text(tooltip)
 }

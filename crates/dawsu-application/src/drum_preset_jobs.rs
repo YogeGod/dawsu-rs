@@ -82,10 +82,20 @@ pub(crate) fn lane_slot_identity(lane: &SampleIdentity) -> SampleIdentity {
     }
 }
 
-/// Worker side of Apply: reads the preset and decodes every sample in it, refusing the whole
-/// preset when one fails, then pairs each target with the sample for its slot.
+fn list_all_presets(data_root: &Path, media_folders: &[PathBuf]) -> Vec<SamplePresetItem> {
+    let mut items = drum_sample_presets::list(data_root);
+    items.extend(crate::hitsound_pack_presets::list_pack_presets(data_root, media_folders));
+    items
+}
+
+/// Worker side of Apply: reads the preset (or Hitsound Pack folder) and decodes every sample in it,
+/// refusing the whole preset when one fails, then pairs each target with the sample for its slot.
 fn stage_preset(data_root: &Path, id: &str, targets: Vec<ApplyTarget>) -> Result<StagedRows, String> {
-    let preset = drum_sample_presets::read_preset(data_root, id)?;
+    let preset = if crate::hitsound_pack_presets::is_pack_preset_id(id) {
+        crate::hitsound_pack_presets::read_pack_preset(id)?
+    } else {
+        drum_sample_presets::read_preset(data_root, id)?
+    };
     let mut staged = Vec::with_capacity(preset.audio.len());
     for audio in preset.audio {
         let slot = audio.slot.rsplit('|').next().unwrap_or(&audio.slot).to_owned();
@@ -180,10 +190,11 @@ impl Application {
         self.async_jobs.drum_presets.result.take()
     }
 
-    /// Lists the sample presets on the worker.
+    /// Lists the sample presets and discovered Hitsound Packs on the worker.
     pub fn refresh_sample_presets(&mut self) -> Result<(), String> {
         let data_root = self.data_root.clone();
-        self.spawn_preset_job(move || Done::Refresh(drum_sample_presets::list(&data_root)))
+        let media_folders: Vec<PathBuf> = self.preferences.hitsound_library.iter().cloned().collect();
+        self.spawn_preset_job(move || Done::Refresh(list_all_presets(&data_root, &media_folders)))
     }
 
     /// Reads and decodes preset `id` on the worker for the drum rows in `targets`; the result is
@@ -206,10 +217,11 @@ impl Application {
     /// Reads drum file `path` on the worker, keeping its samples as a preset; `DrumView` takes
     /// the map with [`Self::take_finished_drum_import`].
     pub(crate) fn request_drum_import(&mut self, expected_map: &Path, path: &Path, into_library: bool) -> Result<(), String> {
-        let (data_root, expected_map, path) = (self.data_root.clone(), expected_map.to_path_buf(), path.to_path_buf());
+        let (data_root, media_folders, expected_map, path) =
+            (self.data_root.clone(), self.preferences.hitsound_library.iter().cloned().collect::<Vec<_>>(), expected_map.to_path_buf(), path.to_path_buf());
         self.spawn_preset_job(move || {
             let result = drum_sample_presets::import_drum_file(&data_root, &path);
-            let presets = drum_sample_presets::list(&data_root);
+            let presets = list_all_presets(&data_root, &media_folders);
             Done::Import(FinishedImport { expected_map, path, into_library, result }, presets)
         })
     }
@@ -218,9 +230,10 @@ impl Application {
     /// its status line is [`Self::take_sample_preset_result`].
     pub(crate) fn request_preset_write(&mut self, job: impl FnOnce(&Path) -> Result<String, String> + Send + 'static) -> Result<(), String> {
         let data_root = self.data_root.clone();
+        let media_folders: Vec<PathBuf> = self.preferences.hitsound_library.iter().cloned().collect();
         self.spawn_preset_job(move || {
             let result = job(&data_root);
-            Done::Write(result, drum_sample_presets::list(&data_root))
+            Done::Write(result, list_all_presets(&data_root, &media_folders))
         })
     }
 

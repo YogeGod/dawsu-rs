@@ -232,6 +232,7 @@ impl Application {
         self.checkpoint = None;
         self.osu_watch.clear();
         self.external_osu_changed = false;
+        self.live_sync.on_document_changed(&self.preferences, None);
         self.tap_recording_armed = false;
         self.tap_recorded_hits.clear();
         self.selection_volume_scope = crate::SelectionVolumeScope::SelectedHits;
@@ -292,6 +293,7 @@ impl Application {
         self.checkpoint = None;
         self.osu_watch.clear();
         self.external_osu_changed = false;
+        self.live_sync.on_document_changed(&self.preferences, None);
         self.tap_recording_armed = false;
         self.tap_recorded_hits.clear();
         self.selection_volume_scope = crate::SelectionVolumeScope::SelectedHits;

@@ -85,13 +85,7 @@ impl Native {
             }
             Ok(OsuLinkDone::Reload(res)) => {
                 self.osu_link_rx = None;
-                let tone = if res.status.starts_with("reloaded") {
-                    "success"
-                } else if res.status == "lazer_external_edit" {
-                    "info"
-                } else {
-                    "warning"
-                };
+                let tone = if matches!(res.status, "reloaded_stable" | "lazer_external_edit") { "info" } else { "warning" };
                 toasts::show(toasts::Input { tone, title: "Reload in osu!".into(), body: res.message, ..Default::default() });
             }
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {

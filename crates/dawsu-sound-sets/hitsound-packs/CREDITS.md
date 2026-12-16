@@ -1,9 +1,11 @@
 # Hitsound pack presets: credits
 
 These presets say which file of a hitsound pack goes on which osu! sample, and give each file a
-drum's name in a drum map. **They hold no audio.** Download each pack from its author's link below.
-None of these packs states a licence, so dawsu! does not copy, bundle or share their files. If you
-share a map that uses them, credit the pack's author.
+drum's name in a drum map. **The maps hold no audio.** Windows installers may offer separate
+audio packs with permission. Open the dawsu! pack shortcuts in Start, or use the author's link
+below. Press F3 and choose **+ Add Folder** to browse the samples in dawsu!.
+Use **Drum Map Setup → Load** to open a matching `.dawsudrum` file.
+Credit the pack's author when sharing a map. No general redistribution licence is stated.
 
 A preset only names samples. It never places a hit (osu! Ranking Criteria).
 

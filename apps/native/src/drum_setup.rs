@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 pub(crate) mod drum_defaults;
 #[path = "drum_setup_presets.rs"]
 pub(crate) mod drum_setup_presets;
+#[path = "drum_setup_slots.rs"]
+pub(crate) mod drum_setup_slots;
 
 const PITCH_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -109,6 +111,12 @@ pub struct SetupState {
     pub row_rects: Vec<Rect>,
     /// Last-painted leading grip handle rects (in screen coordinates) for `egui_kittest`.
     pub grip_rects: Vec<Rect>,
+    /// Last-painted color swatch rects (in screen coordinates) for hover/Ctrl+Alt+Scroll color cycling.
+    pub color_rects: Vec<Rect>,
+    /// Multi-selected row indices for group editing (`Click`, `Ctrl+Click`, `Shift+Click`).
+    pub selected_rows: std::collections::BTreeSet<usize>,
+    /// Anchor row index for `Shift+Click` range selection.
+    pub selection_anchor: Option<usize>,
     /// "Show MIDI columns" (P2-02 S5): In note, Out note and Channel. Off by default, session only.
     pub show_midi_columns: bool,
     /// The "Sample presets" section (issue #129).
@@ -125,7 +133,7 @@ pub struct SetupState {
 }
 
 impl SetupState {
-    pub fn sync_revision(&mut self, rev: u64) {
+    pub fn sync_revision(&mut self, rev: u64, row_count: usize) {
         if self.rev != rev {
             self.drag_from = None;
             self.inote_edits.clear();
@@ -136,7 +144,27 @@ impl SetupState {
             self.confirm_auto_detect = None;
             self.rev = rev;
         }
+        self.selected_rows.retain(|&i| i < row_count);
+        if self.selection_anchor.is_some_and(|a| a >= row_count) {
+            self.selection_anchor = None;
+        }
     }
+}
+
+/// Computes `(modal_width, modal_max_height, body_height)` for the Drum Map Setup dialog.
+pub(crate) fn setup_modal_dimensions(screen: egui::Vec2) -> (f32, f32, f32) {
+    let width = 1200.0f32.min((screen.x - 32.0).max(620.0));
+    let max_height = 920.0f32.min((screen.y - 36.0).max(400.0));
+    let body_h = (max_height - 124.0).max(260.0);
+    (width, max_height, body_h)
+}
+
+/// Computes the vertical scroll height for the left-pane `Drum maps` list (`body_h` = modal body height).
+/// Reserve 320 px for controls at 720p and above. On shorter windows the outer pane
+/// scrolls so the maps list can keep 240 px and the presets remain reachable.
+pub(crate) fn maps_list_height(body_h: f32) -> f32 {
+    let generous = (body_h * 0.58).round();
+    generous.min(body_h - 320.0).max(240.0)
 }
 
 /// Renders the Cubase 2-pane Drum Map Setup modal when `state.setup` is true.
@@ -177,11 +205,10 @@ pub fn show_setup_window(
         state.setup = false;
         return;
     };
-    state.setup_ui.sync_revision(drums.revision());
+    state.setup_ui.sync_revision(drums.revision(), view.rows.len());
 
     let screen = ctx.content_rect();
-    let width = 1040.0f32.min((screen.width() - 32.0).max(620.0));
-    let max_height = 640.0f32.min((screen.height() - 36.0).max(400.0));
+    let (width, max_height, body_h) = setup_modal_dimensions(screen.size());
     let mut open = true;
     // Escape or a click outside closes only a child dialog drawn on top of Drum Map Setup.
     let child_open = state.setup_ui.defaults.open || state.pack.is_some() || state.rebuild.is_open();
@@ -190,7 +217,6 @@ pub fn show_setup_window(
 
     crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
         m.body(|ui| {
-            let body_h = (max_height - 124.0).max(260.0);
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.0;
                 left_maps_pane(ui, app, drums, view, state, body_h);
@@ -199,6 +225,9 @@ pub fn show_setup_window(
         });
         let mut close_now = false;
         m.footer(|ui| {
+            output_selector(ui, app, state);
+            ui.add_space(6.0);
+            drum_defaults::open_button(ui, &mut state.setup_ui.defaults);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if crate::chrome::primary_button(ui, "Done", true).clicked() {
                     close_now = true;
@@ -221,7 +250,7 @@ pub fn show_setup_window(
 
 fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView, view: &DrumViewSnapshot, state: &mut DrumUi, height: f32) {
     let p = crate::theme::palette();
-    let pane_w = 194.0;
+    let pane_w = 256.0;
     egui::Frame::new().fill(p.panel).stroke(Stroke::new(1.0, p.border)).corner_radius(RADIUS_PANEL).inner_margin(8).show(ui, |ui| {
         ui.set_width(pane_w - 16.0);
         ui.set_min_height((height - 16.0).max(220.0));
@@ -229,15 +258,22 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
         // under the footer on a short window.
         egui::ScrollArea::vertical().id_salt("drum-setup-left-pane").max_height((height - 16.0).max(220.0)).auto_shrink([false, true]).show(ui, |ui| {
             ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
                 ui.label(RichText::new("Drum maps").size(12.5).color(p.secondary).strong());
-                ui.add_space(6.0);
+                ui.add_space(2.0);
 
-                // Room below for the buttons, the samples picker, Output and the Sample presets section.
-                let list_h = (height - 344.0).max(110.0);
+                let list_h = maps_list_height(height);
                 egui::ScrollArea::vertical().id_salt("drum-setup-maps-list").max_height(list_h).auto_shrink([false, false]).show(ui, |ui| {
                     let mut showed_builtin_divider = false;
+                    let mut showed_pack_divider = false;
                     for item in &view.maps {
-                        if item.builtin && !showed_builtin_divider && view.maps.iter().any(|m| !m.builtin) {
+                        if item.pack && !showed_pack_divider {
+                            if view.maps.iter().any(|m| !m.pack) {
+                                ui.add_space(6.0);
+                            }
+                            ui.label(RichText::new("Pack drum maps").size(10.5).color(p.muted));
+                            showed_pack_divider = true;
+                        } else if item.builtin && !item.pack && !showed_builtin_divider && view.maps.iter().any(|m| !m.builtin) {
                             ui.add_space(4.0);
                             ui.label(RichText::new("Built-in presets").size(10.5).color(p.muted));
                             showed_builtin_divider = true;
@@ -260,29 +296,31 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                             if item.active { crate::theme::semibold(12.0) } else { FontId::proportional(12.0) },
                             ink,
                         );
-                        job.wrap = egui::text::TextWrapping::truncate_at_width((row_w - 14.0).max(20.0));
+                        let max_text_w = (row_w - 14.0).max(20.0);
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(max_text_w);
                         let galley = ui.fonts_mut(|f| f.layout_job(job));
+                        let truncated = galley.size().x >= (max_text_w - 2.0);
                         ui.painter().galley(Pos2::new(rect.left() + 8.0, rect.center().y - galley.size().y * 0.5), galley, ink);
+                        let resp = if truncated { resp.on_hover_text(&item.name) } else { resp };
                         if resp.clicked() && !item.active {
                             act(app, drums, DrumMapAction::SelectMap { id: item.id.clone() });
                         }
                     }
                 });
 
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    if sidebar_btn(ui, "+ New Map", 86.0, true, false).clicked() {
-                        act(app, drums, DrumMapAction::NewMap);
-                    }
-                    if sidebar_btn(ui, "Copy", 84.0, true, false).clicked() {
-                        act(app, drums, DrumMapAction::CopyActiveMap);
-                    }
-                });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
-                    if sidebar_btn(ui, "Load", 68.0, true, false).clicked()
+                    if sidebar_btn(ui, "+ New Map", 116.0, true, false).clicked() {
+                        act(app, drums, DrumMapAction::NewMap);
+                    }
+                    if sidebar_btn(ui, "Copy", 116.0, true, false).clicked() {
+                        act(app, drums, DrumMapAction::CopyActiveMap);
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if sidebar_btn(ui, "Load", 96.0, true, false).clicked()
                         && let Some(map) = app.document().map(|d| d.path.clone())
                         && let Some(file) = rfd::FileDialog::new().set_title("Load drum map").add_filter("Drum maps", &["dawsudrum", "drm", "nka"]).pick_file()
                     {
@@ -290,36 +328,29 @@ fn left_maps_pane(ui: &mut egui::Ui, app: &mut Application, drums: &mut DrumView
                         let result = drums.request_import(app, &map, &file, true);
                         report(app, result);
                     }
-                    if sidebar_btn(ui, "Save", 68.0, true, false).clicked() {
+                    if sidebar_btn(ui, "Save", 96.0, true, false).clicked() {
                         let result = export_active(app, drums, &view.name, &mut state.setup_ui);
                         report(app, result);
                     }
                     let active_is_custom = view.maps.iter().any(|m| m.active && !m.builtin);
-                    let rm = sidebar_btn(ui, "🗑", 26.0, active_is_custom, true);
+                    let rm = sidebar_btn(ui, "🗑", 32.0, active_is_custom, true);
                     rm.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, active_is_custom, "Remove drum map"));
-                    if rm.on_hover_text(if active_is_custom { "Remove selected custom drum map" } else { "Built-in presets cannot be removed" }).clicked() {
+                    if rm
+                        .on_hover_text(if active_is_custom { "Remove selected custom drum map" } else { "Built-in and pack presets cannot be removed" })
+                        .clicked()
+                    {
                         // Removing deletes the map's file from disk: ask first (UX review H1).
                         let name = view.maps.iter().find(|m| m.active).map_or_else(|| view.name.clone(), |m| m.name.clone());
                         state.setup_ui.confirm_remove = Some((view.active_id.clone(), name));
                     }
                 });
                 confirm_remove(ui, app, drums, &mut state.setup_ui);
-                ui.add_space(4.0);
                 drum_setup_presets::export_samples_picker(ui, app, drums, &mut state.setup_ui.presets);
 
-                ui.add_space(10.0);
-                ui.separator();
-                ui.add_space(6.0);
-                output_selector(ui, app, state);
-
-                ui.add_space(6.0);
-                ui.separator();
                 ui.add_space(4.0);
+                ui.separator();
+                ui.add_space(2.0);
                 drum_setup_presets::presets_section(ui, app, drums, &mut state.setup_ui.presets, &mut state.pack);
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(4.0);
-                drum_defaults::open_button(ui, &mut state.setup_ui.defaults);
             });
         });
     });
@@ -412,57 +443,54 @@ fn output_selector(ui: &mut egui::Ui, app: &mut Application, state: &mut DrumUi)
     } else {
         crate::drums::LANE_SAMPLES.to_string()
     };
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("Output").size(11.5).color(p.muted));
-        egui::ComboBox::from_id_salt("drum-setup-output").selected_text(active_label).width(118.0).truncate().show_ui(ui, |ui| {
-            if !state.scanning {
-                poll_scan(app, state);
+    ui.label(RichText::new("Output").size(11.5).color(p.muted));
+    egui::ComboBox::from_id_salt("drum-setup-output").selected_text(active_label).width(164.0).truncate().show_ui(ui, |ui| {
+        if !state.scanning {
+            poll_scan(app, state);
+        }
+        let plugins = state.scanned_plugins().to_vec();
+        let query = if plugins.is_empty() { String::new() } else { crate::list_filter::chip(ui, "drum-setup-output-filter", "Type to filter instruments…") };
+        let bank_on = !loading && !live.as_ref().is_some_and(|l| l.3);
+        let show_lane_samples = query.is_empty() || crate::drums::LANE_SAMPLES.to_lowercase().contains(&query.to_lowercase());
+        if show_lane_samples && ui.selectable_label(bank_on, crate::drums::LANE_SAMPLES).clicked() && live.is_some() {
+            app.set_drum_vst_enabled(false);
+        }
+        if !plugins.is_empty() {
+            let matches = crate::list_filter::filter_indices(&plugins, &query, |c| c.name.clone());
+            if !matches.is_empty() {
+                ui.separator();
+                ui.label(RichText::new("VST3 instruments").weak().small());
+            } else if !show_lane_samples {
+                crate::list_filter::empty_notice(ui, &query);
             }
-            let plugins = state.scanned_plugins().to_vec();
-            let query =
-                if plugins.is_empty() { String::new() } else { crate::list_filter::chip(ui, "drum-setup-output-filter", "Type to filter instruments…") };
-            let bank_on = !loading && !live.as_ref().is_some_and(|l| l.3);
-            let show_lane_samples = query.is_empty() || crate::drums::LANE_SAMPLES.to_lowercase().contains(&query.to_lowercase());
-            if show_lane_samples && ui.selectable_label(bank_on, crate::drums::LANE_SAMPLES).clicked() && live.is_some() {
-                app.set_drum_vst_enabled(false);
-            }
-            if !plugins.is_empty() {
-                let matches = crate::list_filter::filter_indices(&plugins, &query, |c| c.name.clone());
-                if !matches.is_empty() {
-                    ui.separator();
-                    ui.label(RichText::new("VST3 instruments").weak().small());
-                } else if !show_lane_samples {
-                    crate::list_filter::empty_notice(ui, &query);
-                }
-                for idx in matches {
-                    let choice = &plugins[idx];
-                    let choice_path = choice.path.to_string_lossy();
-                    let on = live.as_ref().is_some_and(|l| l.3 && is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
-                    if ui.selectable_label(on, &choice.name).clicked() {
-                        let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
-                        if same {
-                            app.set_drum_vst_enabled(true);
-                        } else {
-                            // Non-blocking async load (M1: never block 60 Hz UI thread), the
-                            // same load path as the instrument slot's; `drums::windows` reports it.
-                            state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), None);
-                        }
+            for idx in matches {
+                let choice = &plugins[idx];
+                let choice_path = choice.path.to_string_lossy();
+                let on = live.as_ref().is_some_and(|l| l.3 && is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                if ui.selectable_label(on, &choice.name).clicked() {
+                    let same = live.as_ref().is_some_and(|l| is_same_drum_vst(&l.1, &l.2, &choice.uid, &choice_path));
+                    if same {
+                        app.set_drum_vst_enabled(true);
+                    } else {
+                        // Non-blocking async load (M1: never block 60 Hz UI thread), the
+                        // same load path as the instrument slot's; `drums::windows` reports it.
+                        state.load.start(app, choice.path.clone(), Some(choice.uid.clone()), None);
                     }
                 }
             }
-            ui.separator();
-            if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" })).clicked() {
-                app.spawn_vst3_scan(false);
-                state.scanning = true;
-            }
-            // Reads only the chosen plug-in; the library scan above is not needed first.
-            if ui.add_enabled(reading.is_none(), egui::Button::new("Load VST3 file…")).clicked()
-                && let Some(path) = pick_vst3_file()
-                && let Err(error) = app.spawn_vst3_pick(&path, Vst3PickFor::DrumKit)
-            {
-                app.set_error(Some(error));
-            }
-        });
+        }
+        ui.separator();
+        if ui.add_enabled(!state.scanning, egui::Button::new(if state.scanning { "Scanning…" } else { "Scan VST3…" })).clicked() {
+            app.spawn_vst3_scan(false);
+            state.scanning = true;
+        }
+        // Reads only the chosen plug-in; the library scan above is not needed first.
+        if ui.add_enabled(reading.is_none(), egui::Button::new("Load VST3 file…")).clicked()
+            && let Some(path) = pick_vst3_file()
+            && let Err(error) = app.spawn_vst3_pick(&path, Vst3PickFor::DrumKit)
+        {
+            app.set_error(Some(error));
+        }
     });
 }
 
@@ -836,5 +864,44 @@ mod tests {
         assert_eq!(harness.state().app.vst3.scanned_plugins()[0].path, picked, "the inner file maps to its bundle");
         assert!(!harness.state().drum_ui.scanning, "no library scan ran");
         assert!(harness.state().drum_ui.scanned_plugins().iter().any(|c| c.name == "Picked Kit"), "the Output list shows it");
+    }
+
+    #[test]
+    fn drum_map_setup_scroll_room_is_generous_on_900p_and_1080p() {
+        let (_w_cramped, _h_cramped, body_cramped) = setup_modal_dimensions(egui::vec2(1024.0, 640.0));
+        assert!(maps_list_height(body_cramped) >= 240.0, "even on 640p, maps list stays comfortably scrollable");
+
+        let (_, _, body_720) = setup_modal_dimensions(egui::vec2(1280.0, 720.0));
+        assert!(body_720 - maps_list_height(body_720) >= 320.0, "keep room for the preset controls at 720p");
+
+        let (w_900, _h_900, body_900) = setup_modal_dimensions(egui::vec2(1600.0, 900.0));
+        let list_900 = maps_list_height(body_900);
+        assert!(w_900 >= 1180.0, "wide modal on 1600x900, got {w_900}");
+        assert!(list_900 >= 260.0, "maps list scroll height on 900p must be >= 260 px, got {list_900}");
+
+        let (_w_1080, _h_1080, body_1080) = setup_modal_dimensions(egui::vec2(1920.0, 1080.0));
+        let list_1080 = maps_list_height(body_1080);
+        assert!(list_1080 >= 360.0, "maps list scroll height on 1080p must be >= 360 px, got {list_1080}");
+    }
+
+    #[test]
+    fn kittest_drum_map_setup_lists_and_selects_pack_drum_maps() {
+        use crate::smoke_tests::settle_jobs;
+        use dawsu_test_support::Scratch;
+        use egui_kittest::kittest::{NodeT, Queryable};
+
+        let scratch = Scratch::new("kittest-drum-map-pack-list");
+        let mut harness = open_setup(&scratch, "dawsu! - Pack Drum Maps (Tests) [Test].osu");
+        assert!(harness.query_by_label("Pack drum maps").is_some(), "sidebar shows Pack drum maps section");
+        assert!(harness.query_by_label("midorijeon [BASIC] Metal").is_some(), "community pack drum map is listed");
+
+        settle_jobs(&mut harness, "before selecting pack drum map");
+        harness.get_by_label("midorijeon [BASIC] Metal").click_accesskit();
+        harness.run_steps(3);
+        let view = harness.state().drum_view.as_ref().unwrap();
+        assert_eq!(view.name, "midorijeon [BASIC] Metal");
+        assert!(!view.rows.is_empty(), "selected pack drum map loads its rows");
+        assert!(harness.get_by_label("Remove drum map").accesskit_node().is_disabled(), "Remove button stays disabled for pack drum maps");
+        assert!(harness.state().app.error().is_none());
     }
 }

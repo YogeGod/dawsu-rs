@@ -289,13 +289,15 @@ fn checklist(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
 
 /// The app's fonts (`apps/native/assets/fonts/`, as `theme::apply` embeds them), for the
 /// `@font-face` rules of `tokens-css`.
-const FONTS: [(&str, &[u8]); 2] = [
+const FONTS: [(&str, &[u8]); 4] = [
+    ("Lato-Regular.ttf", include_bytes!("../../../apps/native/assets/fonts/Lato-Regular.ttf")),
+    ("Lato-Semibold.ttf", include_bytes!("../../../apps/native/assets/fonts/Lato-Semibold.ttf")),
     ("Inter-Variable.ttf", include_bytes!("../../../apps/native/assets/fonts/Inter-Variable.ttf")),
     ("RobotoMono-Regular.ttf", include_bytes!("../../../apps/native/assets/fonts/RobotoMono-Regular.ttf")),
 ];
 
 /// `tokens-css`: `design-tokens.json` (written by the test build) to `dawsu-tokens.css`. The CSS
-/// holds the fonts as base64 (about 1.2 MB), so it goes to a file, never to stdout.
+/// holds the fonts as base64 (about 3 MB), so it goes to a file, never to stdout.
 fn tokens_css(dirs: &HelperDirs, args: &Args, out: &mut dyn Write) -> CliResult {
     use crate::tokens::{CSS_FILE, TOKENS_FILE, read_tokens};
     let source = dirs.root().join(TOKENS_FILE);

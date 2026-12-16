@@ -57,6 +57,7 @@ mod lane_menu;
 mod lane_select;
 mod lanes;
 mod list_filter;
+mod live_sync_ui;
 mod menu_requests;
 mod menus;
 mod menus_data;
@@ -112,6 +113,8 @@ mod toasts;
 mod toolbar_groups;
 mod tools;
 mod top_bar;
+mod tour_catalog;
+mod tour_targets;
 mod transport;
 mod ux_hints;
 mod volume_bubble;
@@ -157,6 +160,8 @@ pub fn run_app() -> eframe::Result {
             // has no quit key.
             cc.egui_ctx.options_mut(|o| o.quit_shortcuts.clear());
             debug_drawer::bind_main_window_hwnd(cc, &mut app);
+            let wake_ctx = cc.egui_ctx.clone();
+            app.set_live_sync_wake(std::sync::Arc::new(move || wake_ctx.request_repaint()));
             gpu_memory::bind(cc);
             Ok(Box::new(Native::new(app, update_state, initial_zoom)))
         }),
@@ -174,6 +179,7 @@ pub struct Native {
     lanes: timeline::Lanes,
     song: timeline::Song,
     rows_for: Option<PathBuf>,
+    song_generation: u64,
     transport: transport::Transport,
     pub(crate) follow: follow_ui::FollowState,
     token: Option<dawsu_application::ViewStateToken>,
@@ -252,7 +258,7 @@ pub struct Native {
     generate: prompts::GenerateDialog,
     /// File › Export .osz… confirmation & post-save export handoff.
     pub(crate) export_osz: prompts::ExportOszDialog,
-    /// View › Time signatures….
+    /// Transport time signature editor.
     time_sig: time_sig::TimeSignatures,
     /// Quantize…, Repeat…, Edit range… and Scale by volume….
     edit_dialog: edit_dialogs::EditDialog,
@@ -318,6 +324,7 @@ impl Native {
             lanes: timeline::Lanes::default(),
             song: timeline::Song::default(),
             rows_for: None,
+            song_generation: 0,
             transport: transport::Transport::default(),
             follow: follow_ui::FollowState::default(),
             token: None,
@@ -454,15 +461,9 @@ impl Native {
 
     /// Fits the whole difficulty across the visible timeline width (Left Inspector and Right Zone).
     fn fit_timeline(&mut self, ctx: &egui::Context) {
-        let total = ctx.content_rect().width();
+        let total = self.view.sizes.client_width(ctx);
         let prefs = self.app.preferences();
-        let width = f64::from(
-            total
-                - timeline::header_width(total)
-                - if prefs.show_inspector { self.view.sizes.side_widths(total).0 } else { 0.0 }
-                - if prefs.show_browser { self.view.sizes.side_widths(total).1 } else { 0.0 },
-        )
-        .max(200.0);
+        let width = f64::from(self.view.sizes.workspace(total, prefs.show_inspector, prefs.show_browser).grid);
         self.view.start_ms = 0.0;
         self.view.ms_per_px = self.app.duration_ms().max(1000.0) / width;
     }
@@ -590,6 +591,7 @@ impl Native {
             perf_probe::probe!("app.poll");
             self.app.poll();
         }
+        tour_targets::begin_frame(&ctx);
         self.prefs.poll_updates(&ctx);
         let linking = self.osu_link_rx.is_some();
         self.poll_osu_link(&ctx);
@@ -610,6 +612,7 @@ impl Native {
             self.drum_rev = self.drums.revision();
             self.scene = dawsu_application::view::snapshot_native_scene(&self.app);
             self.selection_stamp = dawsu_application::presentation::selection_timestamp(&self.app);
+            self.transport.selection_summary = self.scene.as_ref().and_then(|s| s.selection.as_ref()).map(|s| (s.count, s.start));
             // The drum rows decorate the scene as the Tauri `DrumView::decorate` does.
             let keys: Vec<(String, String)> =
                 self.scene.as_ref().map(|s| s.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect()).unwrap_or_default();
@@ -654,18 +657,23 @@ impl Native {
         }
         self.token = Some(scene_token);
         let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
-        let saved_now = self.writes.frame(announce::View {
+        self.writes.frame(announce::View {
             status: self.app.status().to_string(),
             error: self.app.error().is_some(),
             dirty: self.app.is_dirty(),
             has_map: self.app.document().is_some(),
             lazer,
+            remind_reload: self.app.preferences().reload_osu_after_save,
         });
-        if saved_now && self.app.preferences().reload_osu_after_save {
-            self.spawn_osu_reload();
+        // Live Sync can replace objects without changing the map path or waveform.
+        // Keep the viewport and selection intact on a same-path refresh.
+        let generation = self.app.document_generation();
+        if path != self.rows_for || self.song_generation != generation || self.song.peaks.len() != self.app.active_waveform().len() {
+            self.song = timeline::song(&self.app);
+            self.song_generation = generation;
+            self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
         }
         if path != self.rows_for {
-            self.song = timeline::song(&self.app);
             self.rows_for = path.clone();
             // Open where the hits start, not at 0:00 (Pan's first object is at 0:29.582).
             let first = self.lanes.rows.iter().filter_map(|r| r.hits_ms.first().copied()).fold(f64::INFINITY, f64::min);
@@ -689,7 +697,6 @@ impl Native {
                 self.token = None;
             }
             ctx.request_repaint();
-            self.inspector.objects = self.song.points.iter().map(|p| p.1).collect();
         }
         self.overview_frame(self.app.document().is_none() || self.start.home);
         let editor = self.overview.is_editor();
@@ -705,10 +712,6 @@ impl Native {
         self.inspector.mode = inspector::InspectorMode::from_flags(self.keys_mode, self.drum_view.as_ref().is_some_and(|v| v.enabled));
         // Hitsounds/Drums Musical Typing ends when Keysounds mode starts (it has its own).
         self.musical_typing &= !self.keys_mode;
-        // The waveform arrives after the map opens: refresh the song row when it does.
-        if self.song.peaks.len() != self.app.active_waveform().len() {
-            self.song = timeline::song(&self.app);
-        }
         let other_modal = self.drum_ui.modal()
             || stems::modal(&self.stem_window)
             || bounce::modal(&self.kit_bounce, &self.key_bounce)
@@ -729,8 +732,19 @@ impl Native {
             || self.drum_vst.open
             || self.shared_base.modal()
             || !self.app.sound_set_prompts().is_empty()
+            || self.quick.is_open()
             || closing
             || self.prompt_open;
+        // A popup or the field losing focus owns Escape before the overlay and editor shortcuts.
+        let text_focus = egui::Id::unique("editor-text-focus");
+        let widget_escape = ctx.input(|i| i.key_pressed(egui::Key::Escape))
+            && (egui::Popup::is_any_open(&ctx) || ctx.data(|d| d.get_temp::<bool>(text_focus).unwrap_or_default()));
+        self.view.sizes.prepare(
+            ui,
+            &self.app,
+            editor && !self.start.home,
+            other_modal || self.palette.is_open() || self.tool_picker.is_some() || widget_escape,
+        );
         if !pending_audio_drop.is_empty() && !other_modal && !self.palette.is_open() && !self.app.is_stroke_open() {
             let drop_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
             if drop_pos.is_none_or(|p| ctx.layer_id_at(p).is_none_or(|l| l.order == egui::Order::Background)) {
@@ -766,6 +780,7 @@ impl Native {
         }
         let sample_editor_keys = !other_modal && !self.palette.is_open() && sample_editor::handle_keyboard(&ctx, &mut self.app, &mut self.sample_editor_ui);
         let keys_open = self.app.document().is_some()
+            && !widget_escape
             && !sample_editor_keys
             && !transport::typing(&self.transport)
             && !self.palette.is_open()
@@ -1003,6 +1018,15 @@ impl Native {
                 {
                     self.app.set_error(Some(error));
                 }
+                // When editing inside Slider sounds, Ctrl+A selects only slider sounds (not hitsounds).
+                if !over_graph
+                    && !browser_keys
+                    && !self.app.is_stroke_open()
+                    && self.view.slider_lanes.is_editing_sliders(&self.app, &ctx)
+                    && ctx.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::A))
+                {
+                    self.view.slider_lanes.select_all(&self.app);
+                }
                 // Set again by their parts this frame when they still have the keyboard.
                 let mark_keys = problems::take_mark_focused();
                 let presses = ctx.input(|i| input::collect_editor_chords(&i.events, over_graph, browser_keys, mark_keys, over_mixer, &taken));
@@ -1136,9 +1160,10 @@ impl Native {
         let mut header_right = header::Right::default();
         let mut open_palette_from_bar = false;
         let mut go_home = false;
+        let narrow = editor && ui.available_width() < ribbon::STACK_WIDTH;
         let asked = egui::Panel::top("menu")
             .exact_size(52.0)
-            .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(16, 0)))
+            .frame(egui::Frame::new().fill(chrome_fill).inner_margin(egui::Margin::symmetric(if narrow { 6 } else { 16 }, 0)))
             .show(ui, |ui| {
                 let bar_rect = ui.max_rect();
                 let header_level = top_bar::header_fit_level(ui.ctx(), editor, editor && !self.keys_mode, bar_rect.width());
@@ -1147,19 +1172,22 @@ impl Native {
                         if header::brand(ui, !showing_start, header_level >= 2) {
                             go_home = true;
                         }
-                        ui.add_space(12.0);
-                        chrome::divider(ui);
-                        ui.add_space(12.0);
+                        if !narrow {
+                            ui.add_space(12.0);
+                            chrome::divider(ui);
+                            ui.add_space(12.0);
+                        }
                         let asked = top_bar::menus_row(ui, &mut self.app, menu_checks, (!showing_start).then(|| bar_rect.center().x));
                         if !showing_start {
-                            ui.add_space(12.0);
-                            let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
-                            let flex_left = ui.cursor().left();
-                            header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
-                            if top_bar::search_button(ui, search_mode) {
-                                open_palette_from_bar = true;
+                            let mut flex_w = 0.;
+                            if !narrow {
+                                ui.add_space(12.0);
+                                let (chip_max, search_mode) = top_bar::chip_and_search(ui, bar_rect.center().x, editor);
+                                let flex_left = ui.cursor().left();
+                                header::map_chip(ui, &mut self.app, self.scene.as_ref(), chip_max);
+                                open_palette_from_bar = top_bar::search_button(ui, search_mode);
+                                flex_w = ui.cursor().left() - flex_left;
                             }
-                            let flex_w = ui.cursor().left() - flex_left;
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 header_right = header::right(ui, &mut self.app, editor, editor && !self.keys_mode, header_level, selection_time.as_deref());
                                 ui.add_space(8.0);
@@ -1178,8 +1206,8 @@ impl Native {
                                     });
                                 }
                                 // After the transport is drawn, so its width is this pass's at this step.
-                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width());
-                                header::workspace_switch(ui, &mut self.app, header_right.switch_slot);
+                                let right_w = (bar_rect.right() - transport_slot.right()).max(0.0);
+                                top_bar::record_header_fit(ui.ctx(), header_level, transport_slot.width(), flex_w, bar_rect.width(), right_w);
                             });
                         }
                         asked
@@ -1243,6 +1271,7 @@ impl Native {
                 Some(menus::Ask::Window("startScreen")) => self.start.home = true,
                 Some(menus::Ask::Window("export")) => self.export.open = true,
                 Some(menus::Ask::Window("quickStart")) => self.quick.open(),
+                Some(menus::Ask::Window("extendedTour")) => self.quick.open_extended(),
                 Some(menus::Ask::Window("audioOutput")) => self.prefs.show_tab("audio"),
                 Some(menus::Ask::Window("keysounds")) => self.keys_mode = true,
                 Some(menus::Ask::Window("drumMap")) => self.drum_ui.setup = true,
@@ -1284,7 +1313,6 @@ impl Native {
                 Some(menus::Ask::Window("importMidi")) => self.midi_import.open(&self.app, &self.drums),
                 Some(menus::Ask::Window("sharedBase")) => self.shared_base.show_window(),
                 Some(menus::Ask::Window("addLane")) => self.add_lane.open(&mut self.app),
-                Some(menus::Ask::Window("timeSignatures")) => self.time_sig.open(&self.app),
                 Some(menus::Ask::Window("usedOnly")) => {
                     self.lane_options.used = if self.lane_options.used.is_some() { None } else { self.scene.as_ref().map(popovers::used_keys) };
                     self.token = None;
@@ -1404,6 +1432,8 @@ impl Native {
             self.show_editor(ui, &ctx, &path, other_modal);
             picker_opened_by_editor = !picker_before && self.tool_picker.is_some();
         }
+        let editing_text = ctx.text_edit_focused();
+        ctx.data_mut(|d| d.insert_temp(text_focus, editing_text));
 
         if self.keys_mode || other_modal || self.palette.is_open() || !self.overview.is_editor() {
             self.lane_menu.open = None;
@@ -1504,8 +1534,8 @@ impl Native {
         self.shared_base.show(&ctx, &mut self.app, &lane_names);
         let draw = dawsu_editor::tools::ToolKind::Draw.command().id;
         let draw_key = self.app.shortcuts().into_iter().find(|(id, _, _)| *id == draw).and_then(|s| s.2.first().cloned());
-        if let Some(ask) = quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick) {
-            self.apply_quick_start_ask(&ctx, ask);
+        if let Some(transition) = quick_start::show(&ctx, &self.app, self.start.home, draw_key.as_deref(), &mut self.quick) {
+            self.apply_tour_transition(&ctx, transition);
         }
         bounce::keys_window(&ctx, &mut self.app, &mut self.roll, &mut self.key_bounce);
         let app_requested_picker = self.app.take_tool_picker_request();

@@ -1,6 +1,6 @@
 # First Project
 
-[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · **First Project** · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
+[← README](../../README.md) &nbsp;|&nbsp; [Setting Up](Setting-Up.md) · [Guided Tour](Guided-Tour.md) · **First Project** · [Shared Base & Export](Shared-Base-and-Export.md) · [Drums, Stems & Keysounds](Drums-Stems-and-Keysounds.md) · [FAQ](FAQ.md) · [Reporting Bugs](Reporting-Bugs.md)
 
 This walkthrough takes you through a complete hitsounding session in **dawsu!**, from opening a mapset to balancing volumes, auditing your spread, and saving safely.
 
@@ -22,7 +22,7 @@ This walkthrough takes you through a complete hitsounding session in **dawsu!**,
 | **Or edit a difficulty directly** | Opens an existing osu!standard difficulty with **Objects** snap and its existing sample lanes. |
 
 > [!TIP]
-> Need a quick refresher inside the editor? Open **Help → Quick start tour** anytime for the 5-step walkthrough.
+> Need a quick refresher on every button and panel? Read the [24-Step Guided Tour](Guided-Tour.md) or the [32-Step Extended Deep-Dive Tour](Extended-Tour.md), or open **Help → Quick start tour** / **Help → Extended deep-dive tour** anytime inside the editor.
 
 ---
 
@@ -49,10 +49,10 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 
 - **Draw hits:** Pick **Draw** (<kbd>3</kbd> in DAW-like keys, <kbd>2</kbd> in osu! editor controls, or hold <kbd>Alt</kbd> while using **Select**) and click or drag across a lane to snap hits onto the grid or objects.
 - **More tools (`▾`):** Switch among **Select**, **Draw**, **Erase**, **Mute**, **Grab**, **Range**, and **Ramp**.
-- **Tap hits live:** Arm **Playback → Tap record (A–L / Numpad 1–9)** (or the round Record button in the transport bar), press <kbd>Space</kbd> to play, and tap <kbd>A</kbd>–<kbd>L</kbd> to hit visible lanes 1–9 (<kbd>;</kbd> taps lane 10). Click Record again to commit the take as a single <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo step.
+- **Tap hits live:** Arm **Playback → Tap record (A–;)** (or the round Record button in the transport bar), press <kbd>Space</kbd> to play, and tap <kbd>A</kbd>–<kbd>L</kbd> to hit visible lanes 1–9 (<kbd>;</kbd> taps lane 10). Click Record again to commit the take as a single <kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo step.
 - **Sound sets:** Save a reusable pattern with **Edit → Save selection as sound set…**, drop it elsewhere with **Edit → Place sound set…**, and inspect or adjust placed sets via **Edit → Sound set placement…**.
 - **Manage lanes & samples:**
-  - Open the **Side Panel** on the right (**View → Side Panel**, or the **Side Panel** button in the top bar). Its **Media** tab browses the **Mapset Folder** or your **Hitsound Library** (with **Name | Folder | Length** columns and filters). Click a sample to preview it, click **Select** to assign it to the active lane or **+ Import** to add a new lane, or drag it straight onto a lane.
+  - Open **View → Side Panel** and choose **Media**, or click **Media** on narrow screens. Browse the **Mapset Folder** or your **Hitsound Library**. Click a sample to preview it. Use **Assign to** followed by the lane name to replace that lane’s sample, or **Add lane** to create a new lane. You can also drag a sample onto a lane.
   - Select multiple lanes with Click, <kbd>Ctrl</kbd>+click, or <kbd>Shift</kbd>+click to mute, solo, color, or remove them together.
   - Right-click any lane header (or press <kbd>Shift</kbd>+<kbd>F10</kbd>) to **Rename…**, **Replace sample…**, set **Lane color…**, **Add numbered layer**, **Clone as next numbered variant**, **Alternate selected hits with next lane**, or **Delete lane…**.
   - Filter to only lanes with hits via **View → Used lanes only**, or collapse numbered variations under their base lane with **View → Collapse sample layers**.
@@ -75,7 +75,7 @@ Every sample file in your mapset appears as a timeline lane grouped under `Norma
 
 - **Byte-identical saves:** Press <kbd>Ctrl</kbd>+<kbd>S</kbd> (**File → Save**) anytime. **dawsu!** rewrites only what you edited, leaves every other line byte-identical, and stores backups outside your mapset folder in `%LOCALAPPDATA%\dawsu-rs`.
 - **Full mapset rollback:** To restore an entire mapset to how it was when dawsu! first opened it, use **File → Revert mapset to original…** (and **File → Undo revert** if you change your mind).
-- **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the header dropdown or the **Base** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) for a read-only bird's-eye view of every difficulty colored by star rating, with its hitsounds drawn inside. Click any row to listen, and double-click (or press <kbd>Enter</kbd>) to open it in the editor.
+- **Switch difficulties & Mapset Overview (<kbd>F2</kbd>):** Switch diffs via the **Base & Difficulty** strip above the timeline, or press <kbd>F2</kbd> (**View → Overview**) for a read-only bird's-eye view of every difficulty colored by star rating, with its hitsounds drawn inside. Click any row to listen, and double-click (or press <kbd>Enter</kbd>) to open it in the editor.
 
 ---
 

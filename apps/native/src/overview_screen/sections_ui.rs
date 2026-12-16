@@ -28,6 +28,7 @@ pub(crate) const TOOLTIP: &str = "Click to show this section · Double-click to 
 #[derive(Debug, Default)]
 pub(crate) struct Cache {
     token: Option<ViewStateToken>,
+    document_generation: u64,
     sections: Vec<Section>,
     /// The section the last single click picked: a double-click cycles it, because that click's
     /// scroll may have moved another section under the pointer.
@@ -43,9 +44,14 @@ impl Cache {
     fn refresh(&mut self, app: &Application) {
         let token = app.view_state_token();
         if self.token != Some(token) {
+            let sections = app.overview_sections();
+            // A background job can finish between clicks without changing the song or its sections.
+            if self.clicked.is_some() && (self.document_generation != app.document_generation() || self.sections != sections) {
+                self.clicked = None;
+            }
             self.token = Some(token);
-            self.sections = app.overview_sections();
-            self.clicked = None;
+            self.document_generation = app.document_generation();
+            self.sections = sections;
         }
     }
 }

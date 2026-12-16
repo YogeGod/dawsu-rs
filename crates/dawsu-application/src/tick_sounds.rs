@@ -140,13 +140,17 @@ pub(crate) fn replay(file: &mut OsuFile, changes: &[TickChange]) {
 /// After a recovery copy restored: the compile base becomes `opened` with the tick sounds the
 /// session had changed (`working`), and the difficulty gets the same tick sounds wherever the
 /// last Save (`saved`) or the session changed one.
-pub(crate) fn restore(document: &mut Document, opened: OsuFile, saved: &[TickChange], working: &[TickChange]) {
+pub(crate) fn restore(document: &mut Document, opened: OsuFile, saved: &[TickChange], working: &[TickChange]) -> Vec<crate::slider_body::TickOverrideStep> {
+    let mut changes = Vec::new();
     document.compile_base = opened;
     replay(&mut document.compile_base, working);
     for t in saved.iter().chain(working).map(TickChange::time_ms) {
         let sound = find_tick_pair(&document.compile_base, t).map(|pair| pair.sound);
-        if find_tick_pair(&document.file, t).map(|pair| pair.sound) != sound {
+        let before = find_tick_pair(&document.file, t).map(|pair| pair.sound);
+        if before != sound {
+            changes.push(crate::slider_body::TickOverrideStep { time_ms: t, before, after: sound });
             put_tick_sound(&mut document.file, t, sound);
         }
     }
+    changes
 }

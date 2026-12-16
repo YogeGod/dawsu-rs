@@ -211,6 +211,7 @@ impl ExportOszDialog {
                 let suggested = app.suggested_osz_filename().unwrap_or_else(|| "beatmap.osz".into());
                 if let Some(target) = pick_export_osz_file(&suggested) {
                     self.pending_after_save = Some((self.source.clone(), target));
+                    app.clear_error();
                     app.save();
                     self.advance_pending(ctx, app);
                 }

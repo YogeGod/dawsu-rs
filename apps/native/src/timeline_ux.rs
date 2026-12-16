@@ -134,15 +134,15 @@ pub fn paint_song_bar_splitter(painter: &egui::Painter, song_bottom: f32, left: 
 pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Application, view: &mut View, song_head: Rect, actions: &mut Vec<Action>) {
     let p = &crate::theme::palette();
     let head_painter = painter.with_clip_rect(song_head);
-    let song_bg = blend(p.canvas, p.teal, 0.08);
+    let song_bg = p.chrome;
     head_painter.rect_filled(song_head, 0.0, song_bg);
     let strip = Rect::from_min_size(song_head.min, egui::vec2(24.0, song_head.height()));
-    head_painter.rect_filled(strip, 0.0, p.teal);
+    head_painter.rect_filled(strip.with_max_x(strip.left() + 3.), 0.0, p.teal);
     for (x, top, bottom) in [(2.0, 10.0, 13.0), (6.0, 6.0, 17.0), (10.0, 3.0, 21.0), (14.0, 8.0, 15.0), (18.0, 5.0, 18.0), (22.0, 10.0, 13.0)] {
         let at = |v: f32| v * 14.0 / 24.0;
-        let left = strip.center().x - 7.0;
-        let top_y = strip.center().y - 7.0;
-        head_painter.line_segment([Pos2::new(left + at(x), top_y + at(top)), Pos2::new(left + at(x), top_y + at(bottom))], Stroke::new(1.5, song_bg));
+        let left = strip.center().x - 1.;
+        let top_y = if song_head.height() < 68. { song_head.top() + 4. } else { song_head.center().y - 23. };
+        head_painter.line_segment([Pos2::new(left + at(x), top_y + at(top)), Pos2::new(left + at(x), top_y + at(bottom))], Stroke::new(1.5, p.teal));
     }
     let compact = song_head.height() < 68.0;
     let title_y = if compact { song_head.top() + 11.0 } else { (song_head.center().y - 16.0).max(song_head.top() + 18.0) };
@@ -171,12 +171,13 @@ pub fn paint_song_header(ui: &mut egui::Ui, painter: &egui::Painter, app: &Appli
 
     let song_muted = app.preferences().song_muted;
     let small = |ui: &mut egui::Ui, x: f32, w: f32, text: &str, on: bool, enabled: bool, tip: &str| {
+        let x = if song_head.width() < 146.0 { x - 6.0 } else { x };
         let r = Rect::from_min_size(Pos2::new(song_head.left() + x, btn_y), egui::vec2(w, btn_h));
         let response = ui.interact(r, ui.scope_id().with(("song-tool", text)), if enabled { Sense::click() } else { Sense::hover() });
-        let fill = if on { p.teal } else { Color32::from_black_alpha(89) };
+        let fill = if on { crate::ribbon::active_face(p).0 } else { p.control };
         head_painter.rect_filled(r, crate::theme::RADIUS_SMALL, fill);
         let ink = if on {
-            Color32::BLACK
+            p.accent
         } else if enabled {
             p.secondary
         } else {
@@ -323,12 +324,12 @@ fn paint_song_stem_control(
         let drums_resp = ui.interact(drums_rect, ui.scope_id().with("song-stem-drums-setup"), Sense::click());
         drums_resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
 
-        head_painter.rect_filled(pill, crate::theme::RADIUS_SMALL, Color32::from_black_alpha(89));
-        head_painter.rect_filled(song_rect, crate::theme::RADIUS_SMALL, p.selected);
+        crate::chrome::squircle_filled(head_painter, pill, crate::theme::CONTROL, Color32::from_black_alpha(89));
+        crate::chrome::squircle_filled(head_painter, song_rect, crate::theme::CONTROL, p.selected);
         if drums_resp.hovered() {
-            head_painter.rect_filled(drums_rect, crate::theme::RADIUS_SMALL, p.hover);
+            crate::chrome::squircle_filled(head_painter, drums_rect, crate::theme::CONTROL, p.hover);
         }
-        head_painter.rect_stroke(pill, crate::theme::RADIUS_SMALL, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        crate::chrome::squircle_stroke(head_painter, pill, crate::theme::CONTROL, Stroke::new(1.0, p.border));
         head_painter.text(song_rect.center(), Align2::CENTER_CENTER, "Song", font.clone(), p.text);
         head_painter.text(drums_rect.center(), Align2::CENTER_CENTER, "Drums", font, if drums_resp.hovered() { p.text } else { p.secondary });
         song_resp.on_hover_text("Playing full song — click Drums to separate or attach a drum stem");
@@ -337,7 +338,7 @@ fn paint_song_stem_control(
         let resp = ui.interact(pill, ui.scope_id().with("song-stem-setup"), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Drum stem options"));
         let fill = if resp.hovered() { p.hover } else { Color32::from_black_alpha(89) };
-        head_painter.rect(pill, crate::theme::RADIUS_SMALL, fill, Stroke::new(1.0, p.border), egui::StrokeKind::Inside);
+        crate::chrome::squircle(head_painter, pill, crate::theme::CONTROL, fill, Stroke::new(1.0, p.border));
         head_painter.text(pill.center(), Align2::CENTER_CENTER, "+ Stem", font, if resp.hovered() { p.text } else { p.secondary });
         resp.on_hover_text("Separate or attach a drum stem")
     };
@@ -375,6 +376,10 @@ pub fn return_anchor_alpha(return_on_stop: bool, playing: bool, reduced_motion: 
     Some(if phase < 0.5 { 1.0 } else { 0.18 })
 }
 
+pub(crate) fn playhead_ink(p: &Palette) -> Color32 {
+    if p.playhead == crate::theme::DARK.playhead { Color32::from_rgb(239, 240, 246) } else { p.playhead }
+}
+
 /// Paints the stationary Return-to-Playback anchor playhead (when enabled) and the moving playhead.
 #[expect(clippy::too_many_arguments, reason = "renders both playhead layers from timeline geometry")]
 pub fn paint_playheads(
@@ -392,7 +397,7 @@ pub fn paint_playheads(
 ) {
     if let Some(alpha) = return_anchor_alpha(return_on_stop, playing, reduced_motion, time_sec) {
         let ax = time_left + view.x_of(anchor_ms);
-        if (time_left..=main.right()).contains(&ax) {
+        if (time_left..=main.right()).contains(&ax) && (ax - time_left - view.x_of(playhead_ms)).abs() > 1. {
             let line_col = p.accent.gamma_multiply(alpha * 0.85);
             let cap_col = p.accent.gamma_multiply(alpha);
             painter.line_segment([Pos2::new(ax, main.top()), Pos2::new(ax, main.bottom())], Stroke::new(1.5, line_col));
@@ -404,7 +409,10 @@ pub fn paint_playheads(
     }
     let px = time_left + view.x_of(playhead_ms);
     if (time_left..=main.right()).contains(&px) {
-        painter.line_segment([Pos2::new(px, main.top()), Pos2::new(px, main.bottom())], Stroke::new(1.5, p.playhead));
+        let y = main.top() + 7.;
+        let ink = playhead_ink(p);
+        painter.line_segment([Pos2::new(px, y), Pos2::new(px, main.bottom())], Stroke::new(1.5, ink));
+        painter.add(Shape::convex_polygon(vec![Pos2::new(px - 5., y), Pos2::new(px + 5., y), Pos2::new(px, y + 8.)], ink, Stroke::NONE));
     }
 }
 
@@ -554,6 +562,8 @@ pub fn overview_viewport_rect(strip: Rect, start_ms: f64, end_ms: f64, duration_
 
 /// Paints the Objects overview strip with strict clipping inside `band`/`strip` so diamonds,
 /// viewport box, and playhead never bleed into the header/Diffs cell or outside the strip.
+/// The header cell's `"Objects overview"` label and diagnostics controls are painted by
+/// `diagnostics::show` so they share the header width cleanly without overflowing into `strip`.
 #[expect(clippy::too_many_arguments, reason = "renders cached overview bins/dots and clamped viewport frame")]
 pub fn paint_overview_strip(
     painter: &egui::Painter,
@@ -571,14 +581,6 @@ pub fn paint_overview_strip(
 ) {
     painter.rect_filled(overview, 0.0, p.overview);
     painter.hline(overview.x_range(), overview.top(), Stroke::new(1.0, p.border));
-    let label_clip = Rect::from_min_max(overview.min, Pos2::new((overview.left() + 138.0).min(time_left), overview.bottom()));
-    painter.with_clip_rect(label_clip).text(
-        Pos2::new(overview.left() + 3.0, overview.center().y),
-        Align2::LEFT_CENTER,
-        "Objects overview",
-        egui::FontId::proportional(11.0),
-        p.secondary,
-    );
     let strip = Rect::from_min_max(Pos2::new(time_left, overview.top() + 4.0), Pos2::new(overview.right() - 8.0, overview.bottom() - 4.0));
     if duration_ms <= 0.0 || strip.width() <= 0.0 {
         return;

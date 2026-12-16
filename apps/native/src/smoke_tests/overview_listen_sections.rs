@@ -217,7 +217,10 @@ fn double_click_cycles_the_section_first_clicked_even_when_the_scroll_moves_it()
     let (mut harness, _) = open_with(&scratch, |t| t.replace("[Metadata]", "[Editor]\nBookmarks: 1000,1300\n\n[Metadata]"));
     zoom_in(&mut harness);
     let at = strip_at(&harness, 1100.0);
-    click_at(&mut harness, at, 2);
+    click_at(&mut harness, at, 1);
+    // A worker can invalidate the view between the two clicks without changing the sections.
+    harness.state_mut().app.set_song_loading_for_test(true);
+    click_at(&mut harness, at, 1);
     assert_eq!(cycle(&harness), (1000.0, 1300.0, true), "the cycle is the section under the first click");
 }
 
@@ -421,13 +424,11 @@ fn drag_on(harness: &mut Harness<'_, Native>, from: egui::Pos2, to: egui::Pos2) 
 
 /// The cycle strip's filled range (the editor's `paint_cycle_band` while cycle is on) inside `area`.
 fn cycle_fills(harness: &Harness<'_, Native>, area: egui::Rect) -> Vec<egui::Rect> {
-    let fill = theme::palette().cycle.gamma_multiply(0.75);
+    let fill = crate::cycle_ruler::loop_ink(&theme::palette());
     shapes(harness)
         .iter()
         .filter_map(|s| match s {
-            egui::Shape::Rect(r) if r.fill == fill && area.contains(r.rect.center()) && (r.rect.height() - crate::cycle_ruler::CYCLE_BAND_H).abs() < 0.5 => {
-                Some(r.rect)
-            }
+            egui::Shape::Rect(r) if r.fill == fill && area.contains(r.rect.center()) && (r.rect.height() - 6.0).abs() < 0.5 => Some(r.rect),
             _ => None,
         })
         .collect()
@@ -463,16 +464,14 @@ fn playhead_is_the_editors_from_the_ruler_through_the_rows() {
     let ruler_rect = harness.get_by_label(ruler::LABEL).rect();
     let easy = row_rect(&harness, "Easy");
     let m = harness.state().overview.view.mapping(ruler_rect.left() + HEADER_W, ruler_rect.width() - HEADER_W, harness.state().app.duration_ms());
-    let heads = vlines(&harness, theme::palette().playhead, 1.5);
+    let ink = crate::timeline_ux::playhead_ink(&theme::palette());
+    let heads = vlines(&harness, ink, 1.5);
     assert_eq!(heads.len(), 1, "one editor playhead (1.5 px), no per-row 1 px lines: {heads:?}");
     let (x, top, bottom) = heads[0];
     assert!((x - m.x_of(2000.0)).abs() < 0.5, "at the playhead's time: {x}");
-    assert!((top - ruler_rect.top()).abs() < 0.5 && bottom >= easy.bottom() - 0.5, "from the ruler's top through the rows: {heads:?}");
+    assert!((top - ruler_rect.top() - 7.).abs() < 0.5 && bottom >= easy.bottom() - 0.5, "from the marker under the cycle band through the rows: {heads:?}");
     let rows = egui::Rect::from_min_max(egui::pos2(ruler_rect.left() + HEADER_W, ruler_rect.bottom()), easy.max);
-    assert!(
-        vlines(&harness, theme::palette().playhead, 1.0).iter().all(|(x, top, _)| !rows.contains(egui::pos2(*x, *top + 1.0))),
-        "the old 1 px row playhead is gone"
-    );
+    assert!(vlines(&harness, ink, 1.0).iter().all(|(x, top, _)| !rows.contains(egui::pos2(*x, *top + 1.0))), "the old 1 px row playhead is gone");
 }
 
 #[test]

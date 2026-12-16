@@ -67,7 +67,7 @@ fn mode_of(scene: &SceneSnapshot) -> SnapMode {
     }
 }
 
-/// Grid options: object lines, snap, its mode, beats / divisor, Triplets and Time signatures….
+/// Grid options: object lines, snap, its mode, beats / divisor, Triplets.
 pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnapshot, group: crate::snap::Group) {
     let ready = !app.is_busy();
     let mut lines = crate::menus::toggle(app, "objectLines").unwrap_or(false);
@@ -132,10 +132,6 @@ pub fn grid_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     }
     if triplets_row.changed() {
         app.set_snap_options(scene.snap, 1, triplet_divisor(triplets), mode);
-    }
-    if ui.add_enabled(ready, egui::Button::new("Time signatures…")).clicked() {
-        crate::time_sig::request_open();
-        ui.close();
     }
 }
 

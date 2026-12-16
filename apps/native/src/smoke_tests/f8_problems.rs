@@ -1,9 +1,12 @@
 //! P3-01 S5: F8 / Shift+F8 and the status bar's Next problem step through Save's problems.
 
-use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map};
+use super::{build_harness, click_menu_item, copy_synthetic_multi_diff, open_copied_map, settle_jobs};
+use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, Sound};
+use dawsu_hitsounding::index_packing::STANDARD_SILENT_WAV;
 use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::kittest::Queryable;
+use std::fs;
 
 fn position(harness: &egui_kittest::Harness<'_, crate::Native>) -> f64 {
     harness.state().app.position_ms()
@@ -61,4 +64,71 @@ fn f8_does_nothing_while_export_is_open() {
     harness.key_press(egui::Key::F8);
     harness.run_steps(2);
     assert_eq!(position(&harness), 1000.0);
+}
+
+#[test]
+fn design_c_narrow_footer_keeps_save_problems_reachable() {
+    let scratch = Scratch::new("compact-issues");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = super::build_harness_with_size(&scratch, egui::vec2(617., 948.));
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.set_output_problems_for_test(&[1000., 2000.]);
+    h.key_press_modifiers(egui::Modifiers::CTRL, egui::Key::A);
+    h.run_steps(8);
+    let next = h.get_by_label("Next problem");
+    super::assert_rect_in_viewport(next.rect(), h.ctx.content_rect(), "Next problem at 601");
+    next.click();
+    h.run_steps(3);
+    assert_eq!(position(&h), 1000.);
+}
+
+#[test]
+fn written_hit_with_late_finish_is_not_reported_as_unsavable() {
+    let scratch = Scratch::new("save-finish-advisory");
+    let (map, _) = copy_synthetic_multi_diff(&scratch);
+    let source = fs::read_to_string(&map).unwrap();
+    let (header, _) = source.split_once("[HitObjects]").unwrap();
+    fs::write(&map, format!("{header}[HitObjects]\n256,192,2350,1,4,1:0:5:8:\n")).unwrap();
+    fs::write(map.with_file_name("normal-hitnormal5.wav"), STANDARD_SILENT_WAV).unwrap();
+
+    // A quiet lead-in above the silence threshold, then a strong attack at 10 ms.
+    let mut wav = STANDARD_SILENT_WAV.to_vec();
+    let frames = 4410_u32;
+    wav[4..8].copy_from_slice(&(36 + frames * 2).to_le_bytes());
+    wav[40..44].copy_from_slice(&(frames * 2).to_le_bytes());
+    for i in 0..frames {
+        let sample: i16 = if i < 441 { 400 } else { 16000 };
+        wav.extend(sample.to_le_bytes());
+    }
+    fs::write(map.with_file_name("normal-hitfinish5.wav"), wav).unwrap();
+
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, map.clone());
+    let app = &mut h.state_mut().app;
+    let normal = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Normal), index: CustomIndex::new(5) };
+    app.command("selectAll");
+    app.set_selection_lane_scope(Some([normal].into())).unwrap();
+    app.selection_volume(13, false);
+    assert!(app.is_dirty());
+    assert!(app.output_problems().is_empty());
+    app.save();
+    settle_jobs(&mut h, "save the layered circle");
+    h.run_steps(2);
+
+    let app = &h.state().app;
+    assert_eq!(app.error(), None);
+    assert!(!app.is_dirty());
+    assert!(fs::read_to_string(map).unwrap().lines().any(|s| s.starts_with("256,192,2350,1,4,") && s.ends_with(":13:")));
+    let issues = app.output_problems();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].time, 2350.0);
+    assert!(issues[0].message.contains("hitfinish") && issues[0].message.contains("later than the 5 ms"), "{}", issues[0].message);
+    assert!(h.query_by_label_contains("can't be saved").is_none(), "a late Finish was written successfully");
+    h.get_by_label_contains("1 issue to review").hover();
+    h.run_steps(40);
+    assert!(h.query_by_label_contains("later than the 5 ms").is_some(), "the footer tooltip explains the warning");
+    h.get_by_label("Next problem").click();
+    h.run_steps(2);
+    assert_eq!(position(&h), 2350.0);
 }

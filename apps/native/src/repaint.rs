@@ -20,6 +20,7 @@ pub struct RepaintState {
     pub midi_connected: bool,
     pub background_jobs: bool,
     pub osu_link: bool,
+    pub live_sync_enabled: bool,
     pub spectrum_open: bool,
     pub document_open: bool,
 }
@@ -32,6 +33,8 @@ pub fn repaint_policy(s: RepaintState) -> Option<Duration> {
         Some(if s.focused { FRAME_FLOOR } else { ACTIVE })
     } else if s.midi_connected || s.background_jobs || s.osu_link || s.spectrum_open {
         Some(ACTIVE)
+    } else if s.live_sync_enabled {
+        Some(Duration::from_millis(33))
     } else if s.document_open {
         Some(Duration::from_secs(1))
     } else {
@@ -78,6 +81,12 @@ mod tests {
         ] {
             assert_eq!(repaint_policy(s), ms(16), "{s:?}");
         }
+    }
+
+    #[test]
+    fn live_sync_keeps_33ms_cadence_when_idle() {
+        let s = RepaintState { live_sync_enabled: true, document_open: true, ..Default::default() };
+        assert_eq!(repaint_policy(s), ms(33), "Live Sync stays responsive to tosu updates while idle");
     }
 
     #[test]

@@ -176,3 +176,101 @@ fn set_selection_start_lines_up_hits_on_different_lanes_in_one_step() {
     let hits = fx.app.document().unwrap().composer.hitsounds();
     assert!(hits.moments().iter().any(|m| m.time().ms() == 2000.0 && m.has_hit(&normal)), "one undo puts it back");
 }
+
+#[test]
+fn beta_remaining_delete_undo_restores_sample_for_save() {
+    let scratch = Scratch::new("delete-undo-audio");
+    let path = scratch.path("map.osu");
+    let sample = scratch.path("voice.wav");
+    wav(&sample, 3000);
+    let bytes = std::fs::read(&sample).unwrap();
+    std::fs::write(&path, "osu file format v14\n[TimingPoints]\n0,500,4,1,1,80,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:80:voice.wav\n").unwrap();
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    open(&mut app, path);
+    let path = app.document().unwrap().path.clone();
+    let lane = SampleIdentity::File("voice.wav".into());
+    app.delete_mapset_samples(&path, &["voice.wav".into()]).unwrap();
+    assert!(!sample.exists());
+    app.command("undo");
+    assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&lane));
+    assert!(app.lane_clip(&lane).is_some(), "undo must restore playable audio");
+    app.save();
+    wait(&mut app);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_eq!(std::fs::read(&sample).unwrap(), bytes);
+    let pos = app.document().unwrap().composer.history.position();
+    app.delete_mapset_samples(&path, &["voice.wav".into()]).unwrap();
+    wav(&sample, 7000);
+    let replacement = std::fs::read(&sample).unwrap();
+    assert_ne!(replacement, bytes);
+    assert!(app.undo_with_layout().is_err());
+    assert_eq!(std::fs::read(&sample).unwrap(), replacement);
+    assert_eq!(app.document().unwrap().composer.history.position(), pos + 1);
+    std::fs::remove_file(&sample).unwrap();
+    app.go_to_history(pos);
+    assert_eq!(std::fs::read(&sample).unwrap(), bytes);
+    assert!(app.document().unwrap().composer.hitsounds().moments()[0].has_hit(&lane));
+}
+
+#[test]
+fn beta_remaining_review_keysounds_waits_for_confirmation() {
+    let mut fx = fixture("review-keysounds");
+    let app = &mut fx.app;
+    let target = fx.scratch.path("song.dawsuks");
+    app.keysound_history.project_path = Some(target.clone());
+    crate::keysound_session::handle(app, &serde_json::json!({"kind":"add_track","name":"Piano"})).unwrap();
+    app.document.as_mut().unwrap().composer.apply("Edit", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
+    assert!(app.has_dirty_keysounds());
+    app.review_save();
+    wait(app);
+    assert!(!target.exists());
+    assert!(app.save_review_files().unwrap().iter().any(|(_, p)| *p == target));
+    app.answer_save_review(false);
+    assert!(!target.exists() && app.has_dirty_keysounds());
+    app.review_save();
+    wait(app);
+    app.answer_save_review(true);
+    wait(app);
+    assert!(target.exists() && !app.is_dirty(), "{:?}", app.error);
+}
+
+#[test]
+fn beta_remaining_hs_mix_keeps_quiet_circle() {
+    let scratch = Scratch::new("hs-mix-before-quiet");
+    let path = scratch.path("map.osu");
+    std::fs::write(&path, "osu file format v14\n[TimingPoints]\n0,500,4,1,0,80,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:3:\n").unwrap();
+    let mut app = Application::create(Preferences::default(), false, None, None, false, scratch.path("data"));
+    app.project_root = Some(scratch.path("projects"));
+    wav(&scratch.path("a.wav"), 8000);
+    wav(&scratch.path("b.wav"), 4000);
+    open(&mut app, path.clone());
+    app.set_hs_mode(true);
+    let c = &mut app.document.as_mut().unwrap().composer;
+    assert_eq!(c.hitsounds().moments()[0].volume(), 3);
+    c.add(500., SampleIdentity::File("a.wav".into()), 80, 0.);
+    c.add(500.25, SampleIdentity::File("b.wav".into()), 40, 0.);
+    // A changed loose hit at index 1 must not let an unrelated first-pass
+    // change at index 1 become the expected result of read-back verification.
+    let doc = app.document().unwrap();
+    let mut intermediate = doc.compile_base.clone();
+    let circle = intermediate.insert_hit_object("256,192,500,1,0,0:0:0:0:");
+    let altered = String::from_utf8(intermediate.to_bytes()).unwrap().replace("0:0:0:3:", "0:0:0:77:");
+    let altered = dawsu_osu_format::OsuFile::read(altered.into_bytes()).file;
+    let dawsu_hitsounding::Decompiled::Done(target) = dawsu_hitsounding::decompile(&altered, &doc.files, &|| false, &mut |_, _| {}) else { panic!() };
+    let expected = crate::document_verify::build_verify_expected(
+        &doc.compile_base,
+        doc.composer.hitsounds(),
+        true,
+        &[(500, circle)].into_iter().collect(),
+        &Default::default(),
+        Some(&target),
+        &doc.files,
+    )
+    .unwrap();
+    assert_eq!(expected.moments()[1].volume(), 3);
+    app.save();
+    wait(&mut app);
+    assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
+    let result = std::fs::read_to_string(path).unwrap();
+    assert!(result.contains("500,1,0,0:0:2:0:") && result.contains("1000,1,0,0:0:0:3:"), "{result}");
+}

@@ -39,7 +39,7 @@ impl Application {
         let composer = &self.document()?.composer;
         let hits = composer.hitsounds();
         let lane = hits.lane_slots().find_map(|(source, logical)| (logical == slot).then_some(source)).unwrap_or(slot);
-        let visible = !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, logical)| logical == lane);
+        let visible = !hits.is_lane_hidden(lane) && !hits.lane_slots().any(|(_, logical)| logical == lane) && !crate::sound_groups::is_slider_identity(lane);
         (visible && composer.lanes.contains(lane)).then(|| lane.clone())
     }
 

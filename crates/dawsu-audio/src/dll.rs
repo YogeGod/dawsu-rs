@@ -20,6 +20,12 @@ pub fn monotonic_rel_ns(at: Instant) -> i64 {
     }
 }
 
+/// Returns the current monotonic time in signed nanoseconds relative to the process-local epoch.
+/// Performs zero heap allocations once the epoch `OnceLock` is seeded off-thread.
+pub fn monotonic_now_ns() -> i64 {
+    monotonic_rel_ns(Instant::now())
+}
+
 /// Immutable snapshot of the audio callback DLL clock for off-thread MIDI timestamping.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClockSnapshot {
@@ -56,6 +62,20 @@ impl ClockSnapshot {
     /// Converts an `std::time::Instant` into song time (ms) using this DLL snapshot.
     pub fn instant_to_song_ms(&self, at: Instant) -> f64 {
         self.instant_ns_to_song_ms(monotonic_rel_ns(at))
+    }
+
+    /// Converts a monotonic nanosecond timestamp into estimated audible song time (ms),
+    /// subtracting output buffer + PDC latency scaled by effective playback speed while
+    /// playing (matching [`crate::telemetry::AudioTelemetryHandle::visual_position_ms`]).
+    pub fn audible_song_ms(&self, now_ns: i64, output_latency_ms: f64) -> f64 {
+        let rendered_ms = self.instant_ns_to_song_ms(now_ns);
+        if !self.playing {
+            return rendered_ms;
+        }
+        let latency = if output_latency_ms.is_finite() && output_latency_ms > 0.0 { output_latency_ms } else { 0.0 };
+        let speed = if self.speed.is_finite() && self.speed > 0.0 { self.speed } else { 1.0 };
+        let audible = rendered_ms - latency * speed;
+        if audible.is_finite() { audible.max(0.0) } else { 0.0 }
     }
 }
 
@@ -291,5 +311,40 @@ mod tests {
         };
         slot.store(snap);
         assert_eq!(slot.load(), Some(snap));
+    }
+
+    #[test]
+    fn audible_song_ms_subtracts_scaled_output_latency_while_playing_and_monotonic_now_ns_advances() {
+        let t0 = monotonic_now_ns();
+        let t1 = monotonic_now_ns();
+        assert!(t1 >= t0, "monotonic_now_ns must be non-decreasing ({t0} -> {t1})");
+
+        let mut snap = ClockSnapshot {
+            anchor_instant_ns: 100_000_000,
+            anchor_song_ms: 1000.0,
+            anchor_sample: 0,
+            rate: 48_000,
+            speed: 1.5 * 1.02, // 1.53 effective speed
+            filtered_period_s: 512.0 / 48_000.0,
+            period_frames: 512,
+            playing: true,
+            generation: 1,
+        };
+        // 10 ms after anchor: rendered = 1000 + 10 * 1.53 = 1015.3 ms.
+        // With 20 ms output latency: audible = 1015.3 - 20 * 1.53 = 984.7 ms.
+        let audible = snap.audible_song_ms(110_000_000, 20.0);
+        assert!((audible - 984.7).abs() < 1e-6, "got {audible}");
+
+        // Non-finite or negative latency is ignored cleanly.
+        assert!((snap.audible_song_ms(110_000_000, f64::NAN) - 1015.3).abs() < 1e-6);
+        assert!((snap.audible_song_ms(110_000_000, -5.0) - 1015.3).abs() < 1e-6);
+
+        // Near song start, clamps at 0.0.
+        snap.anchor_song_ms = 5.0;
+        assert_eq!(snap.audible_song_ms(100_000_000, 20.0), 0.0);
+
+        // Paused: returns anchor_song_ms directly without latency subtraction.
+        snap.playing = false;
+        assert!((snap.audible_song_ms(110_000_000, 20.0) - 5.0).abs() < 1e-6);
     }
 }

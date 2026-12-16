@@ -11,7 +11,7 @@ use dawsu_foundation::safe_write::BackupPolicy;
 use dawsu_foundation::{SampleIdentity, SongTime, Sound};
 use dawsu_hitsounding::{Compiled, Decompiled, Hitsounds, Placement, SaveProblem, compile, decompile};
 use dawsu_osu_format::{LineId, OsuFile, SaveOutcome, list_folder};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -40,12 +40,20 @@ pub struct Document {
     /// The hits as last written: the final compile input of the last Save, or the hits as opened.
     /// A part Save cannot write as drawn goes back to its state here (F052).
     pub(crate) written: Hitsounds,
+    /// Last on-disk decompiled hitsounds shared with external editors (3-way Live Sync baseline).
+    pub(crate) sync_base: Hitsounds,
+    pub(crate) delivery: crate::live_sync_merge::Delivery,
+    /// External merges preserve editing IDs, while recovery reopens the compile base in disk order.
+    pub(crate) recovery_order: recovery::DiskOrder,
+    /// SHA-256 hex digest of the last `.osu` bytes loaded, saved, or merged (loop prevention).
+    pub(crate) last_synced_sha256: String,
     /// What the last Save left out of the `.osu`, listed while each part still holds it.
     pub(crate) left_out: Vec<roll_back::LeftOut>,
     pub(crate) owned_hs_circles: BTreeSet<LineId>,
     pub(crate) bookmarks: BookmarkList,
     pub(crate) bookmark_override: bool,
     pub(crate) lane_layout: Option<LaneLayout>,
+    pub(crate) deleted_samples: std::collections::BTreeMap<u64, Vec<(PathBuf, pending::PendingFile)>>,
     pub(crate) lane_order_history: std::collections::BTreeMap<u64, (crate::lane_edit::LayoutOrders, crate::lane_edit::LayoutOrders)>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
@@ -93,6 +101,7 @@ impl Document {
             copy.verify_source(&canonical, &bytes)?;
         }
         let path = canonical;
+        let last_synced_sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
         let read = OsuFile::read(bytes);
         if read.file.format_version().is_none() {
             return Err("This is not an osu! difficulty".into());
@@ -131,6 +140,7 @@ impl Document {
             .collect();
         let hs_difficulties = difficulties.iter().filter(|p| crate::desktop_services::is_osu_hs_diff(p)).cloned().collect();
         let written = h.clone();
+        let sync_base = h.clone();
         let mut composer = Composer::new(h).with_inherit_moment_volume();
         composer.tempo = TempoMap::new(sections);
         let bookmarks = bookmarks::import(&read.file);
@@ -139,6 +149,10 @@ impl Document {
             file: read.file,
             compile_base,
             written,
+            sync_base,
+            delivery: Default::default(),
+            recovery_order: Default::default(),
+            last_synced_sha256,
             left_out: Vec::new(),
             owned_hs_circles: BTreeSet::new(),
             bookmarks,
@@ -151,6 +165,7 @@ impl Document {
             hs_mode: false,
             starter_mode: None,
             lane_layout: None,
+            deleted_samples: Default::default(),
             lane_order_history: std::collections::BTreeMap::new(),
             time_signatures: Vec::new(),
             editor_bars: Vec::new(),
@@ -283,6 +298,7 @@ pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_r
             project: None,
             review: false,
             clean_redundant_greenlines,
+            beat_divisor_override: None,
         },
         &|| false,
         &mut Vec::new(),
@@ -396,6 +412,7 @@ pub(crate) struct PrepareSaveInput<'a> {
     pub(crate) project: Option<&'a project::Project>,
     pub(crate) review: bool,
     pub(crate) clean_redundant_greenlines: bool,
+    pub(crate) beat_divisor_override: Option<u32>,
 }
 
 fn gain_recovery_without_project(hits: &Hitsounds, pending: &pending::Pending) -> String {
@@ -412,7 +429,22 @@ pub(crate) fn prepare_save(
     diagnostics: &mut Vec<OutputProblem>,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<PreparedSave, String> {
-    let PrepareSaveInput { file, hits, written, expected, path, backups, hs, owned, defaults, pending, project, review, clean_redundant_greenlines } = input;
+    let PrepareSaveInput {
+        file,
+        hits,
+        written,
+        expected,
+        path,
+        backups,
+        hs,
+        owned,
+        defaults,
+        pending,
+        project,
+        review,
+        clean_redundant_greenlines,
+        beat_divisor_override,
+    } = input;
     let root = path.parent().ok_or("Missing mapset folder")?;
     let inputs = if review {
         let defaults_list = crate::pending::sample_folder(defaults);
@@ -575,6 +607,9 @@ pub(crate) fn prepare_save(
         let replaces = project.settings.sound_sets.as_ref().is_some_and(|old| !old.is_empty());
         (!record.is_empty() || replaces).then_some(record)
     });
+    if let Some(div) = beat_divisor_override {
+        let _ = out.set_value("Editor", "BeatDivisor", &div.to_string());
+    }
     let bytes = out.to_bytes();
     let verify_expected = build_verify_expected(&file, &effective, hs, &circles, &removed_circles, final_mix_target.as_ref(), &editor)?;
     dawsu_hitsounding::verify_compiled_osu(&bytes, &verify_expected, &editor).map_err(|mismatch| mismatch.to_string())?;
@@ -615,83 +650,7 @@ pub(crate) fn prepare_save(
     Ok(plan)
 }
 
-/// Builds the expected hitsound state for read-back verification of a compiled Save output.
-pub(crate) fn build_verify_expected(
-    compile_base: &OsuFile,
-    effective: &Hitsounds,
-    hs: bool,
-    created_circles: &std::collections::BTreeMap<i64, LineId>,
-    removed_circles: &BTreeSet<LineId>,
-    mix_target: Option<&Hitsounds>,
-    folder_files: &[String],
-) -> Result<Hitsounds, String> {
-    let mut base_file = compile_base.clone();
-    let mut created_lines: Vec<(i64, LineId)> = Vec::new();
-    if hs {
-        for &line in removed_circles {
-            base_file.remove_hit_object(line).map_err(|error| format!("Save verification could not model removed circle: {}.", refusals::line(&error)))?;
-        }
-        for &time in created_circles.keys() {
-            let line = base_file.insert_hit_object(&format!("256,192,{time},1,0,0:0:0:0:"));
-            created_lines.push((time, line));
-        }
-    }
-    let mut expected = match decompile(&base_file, folder_files, &|| false, &mut |_, _| {}) {
-        Decompiled::Done(h) => h,
-        other => {
-            return Err(format!("Save verification could not decompile base difficulty: {}", refusals::open(&other)));
-        }
-    };
-    for b in effective.bodies().iter().filter(|b| b.is_changed()) {
-        if let Some(i) = expected.bodies().iter().position(|t| t.object() == b.object()) {
-            expected.set_body_state(i, b.state());
-        }
-    }
-    let by_place: HashMap<dawsu_hitsounding::Place, dawsu_hitsounding::MomentId> =
-        expected.moments().iter().enumerate().map(|(i, m)| (m.place(), dawsu_hitsounding::MomentId(i))).collect();
-    for m in effective.moments().iter().filter(|m| m.is_changed() && m.place() != dawsu_hitsounding::Place::NoObject) {
-        if let Some(&id) = by_place.get(&m.place()) {
-            let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
-            expected.set_moment_state(id, m.volume(), hits);
-        }
-    }
-    if hs && !created_lines.is_empty() {
-        let groups = dawsu_hitsounding::hs::hs_groups(compile_base, effective);
-        for &(time, line) in &created_lines {
-            let Some(members) = groups.get(&time) else { continue };
-            let Some(id) =
-                expected.moments().iter().enumerate().find_map(|(i, m)| {
-                    matches!(m.place(), dawsu_hitsounding::Place::Circle(obj) if obj.line() == line).then_some(dawsu_hitsounding::MomentId(i))
-                })
-            else {
-                continue;
-            };
-            let layers: Vec<(SampleIdentity, i32)> =
-                members.iter().map(|mid| effective.moment(*mid)).flat_map(|m| m.hits().map(|h| (h.clone(), m.hit_volume(h)))).collect();
-            let volumes: BTreeSet<i32> = layers.iter().map(|(_, v)| dawsu_hitsounding::rules::saved_volume(*v)).collect();
-            let lanes: BTreeSet<&SampleIdentity> = layers.iter().map(|(l, _)| l).collect();
-            if !layers.is_empty() && volumes.len() == 1 && lanes.len() == layers.len() {
-                expected.set_moment_state(id, layers[0].1, layers);
-            }
-        }
-    }
-    if let Some(mix_target) = mix_target {
-        if expected.moments().len() != mix_target.moments().len() {
-            return Err(format!(
-                "Save verification stopped before writing: expected {} hit moments, but mix pass had {}.",
-                expected.moments().len(),
-                mix_target.moments().len(),
-            ));
-        }
-        for (i, m) in mix_target.moments().iter().enumerate() {
-            if m.is_changed() || effective.moments().get(i).is_some_and(|em| em.is_changed()) {
-                let hits: Vec<_> = m.hits().map(|lane| (lane.clone(), m.hit_volume(lane))).collect();
-                expected.set_moment_state(dawsu_hitsounding::MomentId(i), m.volume(), hits);
-            }
-        }
-    }
-    Ok(expected)
-}
+pub(crate) use crate::document_verify::build_verify_expected;
 
 /// The status line's words for project records a failed write after the `.osu` write could not keep.
 pub(crate) fn unfinished_record(recovery: bool, left_out: bool, links: bool) -> String {

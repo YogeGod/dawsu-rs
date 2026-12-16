@@ -254,6 +254,9 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
     }
     let mut jump = None;
     let mut focused = None;
+    if rect.width() < 6.0 {
+        return None;
+    }
     for (index, mark) in strip.marks.iter().enumerate() {
         // Save problems are the amber squares (dawsu's output-problem colour), hits with no object the accent.
         let colour = if mark.orphaned { p.accent } else { Color32::from_rgb(0xf5, 0x9e, 0x0b) };

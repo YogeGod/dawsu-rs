@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripVTControlCharacters } from "node:util";
 import {
   FEATURE_OFF_CHECKS,
   NODE_TEST_FILES,
@@ -385,14 +386,19 @@ const windowsShells = process.platform === "win32"
 
 // pwsh 7 wraps an error message over several "     | " lines; join them back into one.
 function unwrapErrorView(text) {
-  return text.replace(/\r?\n\s*\|[ \t]*/g, " ").replace(/[ \t]+/g, " ");
+  return stripVTControlCharacters(text).replace(/\r?\n\s*\|[ \t]*/g, " ").replace(/[ \t]+/g, " ");
 }
+
+test("the test-build refusal survives colored PowerShell continuation lines", () => {
+  const wrapped = "it is a\x1b[0m\r\n\x1b[36;1m   | \x1b[31;1mtest build (DAWSU_TEST_HELPER_MARKER found)\x1b[0m";
+  assert.match(unwrapErrorView(wrapped), PACKAGE_REFUSAL);
+});
 
 // Runs a copy of package-release.ps1 in a scratch repo whose target\release holds `exeBytes`, the
 // way release.yml runs it (-SkipBuild). Nothing is written in the real repo.
-function packageRelease(shell, exeBytes) {
+function packageRelease(shell, exeBytes, packName) {
   const dir = mkdtempSync(join(tmpdir(), "dawsu-package-release-"));
-  for (const rel of ["tools/package-release.ps1", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml"]) {
+  for (const rel of ["tools/package-release.ps1", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml", "LICENSE", "README.md", "THIRD-PARTY-NOTICES.md"]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     cpSync(join(repoRoot, rel), join(dir, rel));
   }
@@ -403,7 +409,14 @@ function packageRelease(shell, exeBytes) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !["CARGO_TARGET_DIR", "PSMODULEPATH"].includes(key.toUpperCase()))
   );
-  const res = spawnSync(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(dir, "tools", "package-release.ps1"), "-SkipBuild", "-SkipInstaller"], {
+  const options = packName ? ["-ApprovedPacksDir", join(dir, "packs")] : ["-SkipInstaller"];
+  if (packName) {
+    const drums = join(dir, "packs", "Drums");
+    mkdirSync(drums, { recursive: true });
+    writeFileSync(join(drums, "CREDITS.md"), "Test pack");
+    writeFileSync(join(drums, packName), "test");
+  }
+  const res = spawnSync(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(dir, "tools", "package-release.ps1"), "-SkipBuild", ...options], {
     env,
     encoding: "utf8",
   });
@@ -419,6 +432,12 @@ function packageRelease(shell, exeBytes) {
 }
 
 for (const shell of windowsShells) {
+  test(`package-release.ps1 rejects excluded audio before staging (${shell})`, () => {
+    const rejected = packageRelease(shell, fakeExe(false), "GGD kick.wav");
+    assert.notEqual(rejected.status, 0, rejected.output);
+    assert.match(rejected.output, /Excluded pack entry/);
+    assert.ok(!rejected.staged && !rejected.zipped);
+  });
   test(`package-release.ps1 -SkipBuild refuses a test-build exe in target\\release (${shell})`, () => {
     const marked = packageRelease(shell, fakeExe(true));
     assert.notEqual(marked.status, 0, marked.output);

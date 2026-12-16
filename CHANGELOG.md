@@ -4,6 +4,41 @@
 
 ## Unreleased
 
+### 2.1.0-beta.1 preview
+
+- The editor now adapts to narrow windows. Switch between Media and Inspector over the timeline, or expand the mixer for longer faders.
+- Media shows which lane will receive a sample. Preview a file, assign it to the active lane, or add a lane without replacing the active sample.
+- Experimental Live Sync on Windows follows playback and hitsound edits in osu!stable. Try it on a copy. Check for unsaved changes in stable before confirming a reload. osu!lazer is unsupported.
+- Updated the guided tours for the new toolbar and editing modes.
+
+## 2.0.0-beta.4 (2026-12-15)
+
+### Added
+- **24-step Guided Tour & 32-step Extended Deep-Dive Tour + matching GitHub tutorials:** First-run users step through an un-skippable 24-card dimmed-spotlight tour covering Hitsounds, Drums, and Keysounds (re-openable anytime via **Help → Quick start tour**). Added a separate skippable 32-step **Extended deep-dive tour** (**Help → Extended deep-dive tour**) organized into 8 chapters covering every screen and workflow, plus matching GitHub tutorials ([Guided-Tour.md](docs/wiki/Guided-Tour.md) and [Extended-Tour.md](docs/wiki/Extended-Tour.md)) and refreshed high-resolution README screenshots.
+- **High-contrast dark surface hierarchy & squircle controls:** Distinct dark tonal hierarchy across the jet-black top bar, elevated dark-charcoal toolbar, Base/Difficulty strip, Inspector cards, timeline canvas, and bottom status bar, paired with smooth squircle buttons and a unified transport bar capsule.
+- **Osu!-ified Slider sounds, multi-select, group editing & Left Inspector:** Aligned timeline beat/bar grid lines and active Cycle region highlights across the `Slider sounds` drawer (moved directly below `Song · objects`), osu!-style rounded stadium slider tracks with circular endcaps, clickable circular tick dots, full multi-selection (`Click`, `Ctrl+Click`, `Shift+Click`, drag marquee, and `Ctrl+A` scoped exclusively to slider sounds when editing them), single-Undo group editing of slide sets and whistles, Left Inspector controls for slider sounds, and removal of redundant slider-body rows from the main Hitsounds lane list.
+- **Drum Map Setup Hitsound Packs, group editing, color scroll & slot grid:** `"Include samples from preset"` now lists installed and library Hitsound Packs alongside saved presets (deduplicated across roots, auto-matching the active drum map's name with a one-click `Load` button); rows support multi-select group editing (`Mute`, `Snap`, `osu! lane`, `Color`), hover-scroll / `Ctrl+Alt+Scroll` color cycling, and the Sample Browser's `Slot (sample set × sound)` grid picker.
+- **Sample Browser whole-pack import, optional Auto-fit & Mapset sample delete:** Filtering to a pack or folder reveals `+ Import pack (N)` / `+ Import folder (N)` with an optional `Auto-fit to current map` toggle (replaces matching osu! slots in place in one Undo step); Mapset view adds safe audio sample deletion with inline confirmation and automatic backup to `removed-samples/`.
+- **Folder lane labels & color tints across the timeline:** Sample-set folders (`Normal`, `Soft`, `Drum`) display their name badge right across the timeline editing lane and tint the folder band and uncolored child lanes when colored.
+- **Color pill `Volume | Lane` toggle:** The top-toolbar Color button stays clickable even with nothing selected so you can switch hit diamonds between Volume-coded colors and actual Lane colors directly from the popover.
+- **Default-on Sample Packs & custom folder choice in Windows Setup:** Community drum maps, default hitsound packs, and drum sample packs are selected by default in Windows Setup with a dedicated wizard page to choose where Sample Packs are installed (zero personal files or proprietary kits included), and auto-register in the Sample Browser and Drum Map Setup even when an osu! Songs folder is already configured.
+- **Audio decode oracle parity suite (`feat/audio-oracle-parity`):** Added synthetic MP3 (Xing/Info-tagged, VBR, untagged) and Ogg Vorbis fixtures with osu!lazer BASS oracle snapshots and an automated `<1 ms` length & onset parity test (`crates/dawsu-audio/tests/oracle.rs`).
+
+### Changed
+- **Top bar & status bar polish:** Removed the redundant top-bar difficulty dropdown (difficulties live in the Base/Difficulty strip), restored inline `25%–150%` playback speed buttons in the status bar, expanded the Drum Map Setup modal with a taller scroll list, and kept Keysounds toolbar buttons expanded in Studio mode.
+- **World-time-locked waveform, improved snare vs. kick detection & high-visibility transients:** Precomputed song-time-locked transients and column-aligned waveform rendering eliminate scroll/zoom choppiness, exclude DC from the low band, improve snare vs. kick classification (both in waveform transient markers and in sample/auto-detect drum classification via tail snare-wire & zero-crossing separation), and draw crisp 2 px full-alpha Kick (orange), Snare (pink), and Hat (blue) lines overlaid strictly on the full-height waveform (song legend moved to a clean top-right overlay).
+- **Docked Media tab stays active when popped out:** Popping out the full wide Sample Browser (`F3`) now keeps the full docked Media browser usable in the side panel alongside a compact `Bring back` bar.
+
+### Fixed
+- **Cycle region strip flicker & Song objects smoothness:** Clamped cycle-bar stroke geometry to the visible viewport and eliminated pixel-floor jitter so the cycle region above the ruler stays rock-steady when zooming or panning, whether active or inactive.
+- **Legacy `.osz` import with non-UTF-8 or `?` entry names:** Prefer valid UTF-8 ZIP filenames even when legacy packers omitted the UTF-8 flag, and sanitize `?` characters while keeping path-traversal checks strict.
+- **Follow + Center stays locked in `osu!` preset during editing, zoom, and seek:** Zooming (`Alt+Wheel`, `G`/`H`, zoom strip) now anchors on the centered playhead without suspending Follow, and editing clicks or paused wheel/arrow seeks under the `osu!` keybinds preset keep the playhead dead-center.
+- **Playhead scroll snaps to objects in `Objects` snap mode:** Mouse-wheel and arrow-key seeking (`seekForward`, `seekBack`, and `Shift` far-seek variants) now step cleanly from hit object to hit object (including slider heads, repeats, tails, and spinner ends) when **Objects** snap is selected instead of stepping on the beat grid.
+- **Objects overview issues bar overflow:** `1058 issues ◀ ▶ Fix` now fits strictly inside the left header cell and never overlaps the Objects overview mini-map.
+- **Track & folder `Ctrl+Alt+Scroll` color cycling:** Works reliably across sample-set folders, Drums view rows, and other lanes.
+- **Slider head/tail highlight & Volume/Mixer toggle:** Clicking a slider head or tail highlights only that circle outline in yellow while snapping the playhead; toggling **Volume and Mixer** now collapses and restores the entire bottom drawer on its last active tab.
+- **Top-bar narrow-window layout stability:** Eliminated a 1-frame transport centering jump when switching between Keysounds and Hitsounds on narrow viewports.
+
 ## 2.0.0-beta.3 (2026-12-11)
 
 ### Added
@@ -39,7 +74,7 @@
 
 ### Added
 - **Multi-platform CI & release packaging (Windows, macOS, Linux):** Multi-platform verification matrix (`checks.yml`) and release automation (`release.yml`) with `tools/package-macos.sh` (`arm64` & `x64` `.app` bundles), `tools/package-linux.sh` (`x64` desktop bundle), pure-Rust Windows `.ico` resource embedding (`apps/native/build.rs`), and the updated musical-note `dawsu!` app icon across OS icons and desktop Chrome. *(Third-party VST3 plugin hosting remains Windows-only for now; macOS/Linux run built-in synth, SoundFonts, samples, and core beatmap workflows.)*
-- **Keysounds Cubase Key Editor workflow:** Sustained held typing notes and growing Tap Recording bars during playback, Scissor split tool on `2` (`Alt`-click repeated cuts) + Pencil draw tool on `3`, Cubase keybinds & mouse gestures, 1024 px ribbon instrument well with `Alt+K` 1-octave scale piano, Shared Base status bar in Keysounds, and **Export to Hitsounds** singular `.wav` staging.
+- **Keysounds Key Editor workflow:** Sustained held typing notes and growing Tap Recording bars during playback, Scissor split tool on `2` (`Alt`-click repeated cuts) + Pencil draw tool on `3`, DAW keybinds & mouse gestures, 1024 px ribbon instrument well with `Alt+K` 1-octave scale piano, Shared Base status bar in Keysounds, and **Export to Hitsounds** singular `.wav` staging.
 - **Volume Controller `Per-note | Line` toggle:** Draw continuous green-line volume curves across the Hitsounds/Drums timeline velocity lane alongside per-hit editing.
 - **Palette C mode tabs & clickable Home logo:** Flat Coral/Amber/Teal mode highlights (`Hitsounds`, `Drums`, `Keysounds`) with a compact inline Kit trigger inside the `Drums` pill, plus clickable top-left musical-note `dawsu!` button returning to the Start screen without dropping unsaved edits.
 - **Playhead hit lighting & Type-to-Filter dropdowns:** Smooth playback highlight pulses on timeline diamonds and piano-roll notes (honoring **Reduce motion**), and zero-click type-to-filter + prefix-first sorting across Mixer **Add effect**, Drum/Keysounds VST3 pickers, SoundFont/Drum presets, Add Lane samples, and Map Preview skins.

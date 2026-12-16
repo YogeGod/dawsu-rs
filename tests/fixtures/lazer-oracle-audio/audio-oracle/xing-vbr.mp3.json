@@ -1,0 +1,31 @@
+{
+  "header": {
+    "result_format_version": 2,
+    "input": "audio-oracle/xing-vbr.mp3",
+    "input_sha256": "2652f5e49960eae5eb1168d3c8cf4149abfd6eb64d2c0ca2285dca325af26777",
+    "lazer_version": "2026.1026.0\u002Bb94ee4d835d65683d027ae8f47a3e61fa4899ad4",
+    "bass_version": "2.4.17.48",
+    "mp3_oldgaps": 1
+  },
+  "sample_rate": 44100,
+  "channels": 2,
+  "decoded_frames": 8820,
+  "first_frame_above": [
+    {
+      "threshold": 0,
+      "frame": 1584
+    },
+    {
+      "threshold": 0.0001,
+      "frame": 2038
+    },
+    {
+      "threshold": 0.001,
+      "frame": 2205
+    },
+    {
+      "threshold": 0.01,
+      "frame": 2207
+    }
+  ]
+}

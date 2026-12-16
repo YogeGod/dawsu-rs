@@ -58,6 +58,9 @@ impl Application {
         let review = self.pending_save_review.as_ref()?;
         let plan = &review.plan;
         let mut files = Vec::new();
+        if let Some((path, _)) = &review.keysound {
+            files.push(("Save Keysound project", path.as_path()));
+        }
         if plan.map_changed {
             files.push(("Replace difficulty", plan.path.as_path()));
             files.push(("Backup folder", plan.backups.as_path()));
@@ -99,6 +102,18 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        if let Some((path, revision)) = &review.keysound {
+            if self.keysound_history.revision != *revision || !self.has_dirty_keysounds() {
+                self.error = Some("The Keysound project changed. Review Save again.".into());
+                self.bump_view_revision();
+                return;
+            }
+            if let Err(err) = keysound_session::save_dawsuks_to(self, Some(path.clone()), false) {
+                self.error = Some(err);
+                self.bump_view_revision();
+                return;
+            }
+        }
         let (send, receive) = mpsc::channel();
         self.jobs = Some(receive);
         self.busy = true;
@@ -139,8 +154,13 @@ impl Application {
             self.bump_view_revision();
             return;
         }
+        if !review && self.edit_disputed() {
+            self.error = Some("Resolve the osu! hitsound conflicts before saving.".into());
+            self.bump_view_revision();
+            return;
+        }
         self.remember_vst3_instruments();
-        if self.has_dirty_keysounds() {
+        if !review && self.has_dirty_keysounds() {
             if let Err(err) = keysound_session::save_dawsuks_to(self, None, false) {
                 self.error = Some(err);
                 self.bump_view_revision();
@@ -158,6 +178,10 @@ impl Application {
         let Some(d) = &self.document else {
             return;
         };
+        let keysound = (review && self.has_dirty_keysounds()).then(|| {
+            let path = self.keysound_history.project_path.clone().unwrap_or_else(|| keysound_session::default_dawsuks_path_for(&self.data_root, &d.path));
+            (path, self.keysound_history.revision)
+        });
         let file = d.compile_base.clone();
         let expected = d.file.original_bytes().to_vec();
         let hits = d.composer.hitsounds().clone();
@@ -174,6 +198,8 @@ impl Application {
         });
         let defaults = self.preferences.default_samples.clone();
         let clean_redundant_greenlines = self.preferences.clean_redundant_greenlines;
+        let beat_divisor_override =
+            self.live_sync.pending_beat_divisor.or_else(|| crate::live_sync_ops::changed_osu_file_beat_divisor(&d.compile_base, &d.file));
         let pending = d.pending.clone();
         let (send, receive) = mpsc::channel();
         self.jobs = Some(receive);
@@ -205,6 +231,7 @@ impl Application {
                     project: project.as_ref(),
                     review,
                     clean_redundant_greenlines,
+                    beat_divisor_override,
                 },
                 &cancelled,
                 &mut diagnostics,
@@ -223,7 +250,7 @@ impl Application {
                     settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
                     settings
                 });
-                PendingSave { version, hs, plan, project: project.clone(), settings }
+                PendingSave { version, hs, plan, project: project.clone(), settings, keysound }
             });
             let job = if review {
                 JobResult::SaveCheck { version, path, hs, result: result.map(Box::new), diagnostics }

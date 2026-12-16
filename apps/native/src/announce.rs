@@ -11,6 +11,7 @@ pub struct View {
     pub has_map: bool,
     /// The open difficulty is osu!lazer's external-edit copy (`isLazerExternalEdit`).
     pub lazer: bool,
+    pub remind_reload: bool,
 }
 
 /// The view seen last and the write message told last.
@@ -45,6 +46,9 @@ pub fn announce(before: &View, after: &View, announced: &mut Option<String>) -> 
     *announced = Some(status.to_string());
     if title == "Saved" && after.lazer {
         return Some(("Saved to osu!lazer", format!("{status} Click Finish in osu!lazer to apply your changes.")));
+    }
+    if title == "Saved" && after.remind_reload {
+        return Some((title, format!("{status} Check for unsaved work in osu! before reloading with Ctrl+L.")));
     }
     Some((title, status.to_string()))
 }
@@ -101,6 +105,17 @@ fn exported_osz(status: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reload_preference_only_adds_a_manual_reminder() {
+        let saved = View { remind_reload: true, ..view("Saved with backup", false) };
+        let (_, body) = announce(&view("", true), &saved, &mut None).unwrap();
+        assert!(body.contains("Ctrl+L"));
+        let lazer = View { lazer: true, ..saved };
+        let (_, body) = announce(&view("", true), &lazer, &mut None).unwrap();
+        assert!(!body.contains("Ctrl+L"));
+        assert!(body.contains("Finish"));
+    }
 
     fn view(status: &str, dirty: bool) -> View {
         View { status: status.into(), dirty, has_map: true, ..View::default() }

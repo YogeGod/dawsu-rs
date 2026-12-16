@@ -14,6 +14,16 @@ fn shown(path: &std::path::Path) -> String {
     crate::prompts::display_path(&path.to_string_lossy())
 }
 
+// The first preview changes the layout above the dry-run header. Let it settle before clicking.
+fn open_export(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
+    click_menu_item(harness, "File", "Export…");
+    step_until(harness, Duration::from_secs(10), |n| {
+        let st = n.app.export_status();
+        !st.running && !st.waiting && st.preview.is_some()
+    });
+    harness.run_steps(3);
+}
+
 fn pick_hitsound_only(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
     harness.get_by(|node| node.role() == egui::accesskit::Role::ComboBox && node.value().as_deref() == Some("Into the mapset")).click();
     harness.run_steps(2);
@@ -31,12 +41,7 @@ fn write_to_comes_first_and_names_the_real_folders_before_and_after_export() {
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    click_menu_item(&mut harness, "File", "Export…");
-    step_until(&mut harness, Duration::from_secs(10), |n| {
-        let st = n.app.export_status();
-        !st.running && !st.waiting && st.preview.is_some()
-    });
-    harness.run_steps(3);
+    open_export(&mut harness);
 
     // Before Export, Into the mapset: the backups folder is on the Write to card.
     let backups = shown(&harness.state().app.backups_folder());
@@ -80,17 +85,15 @@ fn a_failed_export_shows_its_full_message_once_with_a_short_footer_line() {
     assert!(harness.query_by_label(super::write_feedback::EXPORT_FAILED).is_some(), "short footer line");
 }
 
-/// R-UX-EXPORT review: a map dawsu! never wrote to has no sample record; the dry run says there
-/// is nothing to check yet, as a normal state.
+/// R-UX-EXPORT review: the no-record response is a normal state.
 #[test]
-fn a_dry_run_on_a_map_never_written_says_nothing_to_check_yet() {
+fn a_dry_run_without_a_sample_record_says_nothing_to_check_yet() {
     let scratch = Scratch::new("kittest-export-dry-run-no-record");
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    click_menu_item(&mut harness, "File", "Export…");
-    harness.run_steps(3);
-    // The answer `plan_sweep_snapshot` gives when the map has no sample record.
+    open_export(&mut harness);
+    // The copied map already has a ledger handle, so inject the no-record response.
     harness.state_mut().export.dry_run_files = Some(Err(super::write_feedback::DRY_RUN_NO_RECORD.into()));
     harness.get_by_label("Unused files dry-run").scroll_to_me();
     harness.run_steps(2);
@@ -105,8 +108,7 @@ fn a_dry_run_whose_worker_stops_says_it_could_not_check() {
     let (source, _target) = copy_synthetic_multi_diff(&scratch);
     let mut harness = build_harness(&scratch);
     open_copied_map(&mut harness, source);
-    click_menu_item(&mut harness, "File", "Export…");
-    harness.run_steps(3);
+    open_export(&mut harness);
     // A dry run whose worker went away without an answer (its sender dropped).
     let (tx, rx) = std::sync::mpsc::channel();
     drop(tx);

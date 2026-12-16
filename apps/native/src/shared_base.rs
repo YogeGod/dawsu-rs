@@ -882,7 +882,7 @@ mod tests {
     /// back to the default leniency when the window closes.
     #[test]
     fn kittest_the_tab_and_the_window_count_the_same_matches() {
-        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map};
+        use crate::smoke_tests::{build_harness, copy_synthetic_multi_diff, open_copied_map, step_until};
         use egui_kittest::Harness;
         use egui_kittest::kittest::Queryable;
         use std::time::Duration;
@@ -893,6 +893,8 @@ mod tests {
         std::fs::write(&target, moved).unwrap();
         let mut harness = build_harness(&scratch);
         open_copied_map(&mut harness, source);
+        // Both workers can change the view token after the map opens, even on an idle frame.
+        step_until(&mut harness, Duration::from_secs(30), |n| !n.app.is_song_loading() && n.app.has_original_snapshot());
         harness.state_mut().app.shared_base_capture_current().expect("capture the Base");
         harness.state_mut().app.shared_base_set_enabled(true).expect("use the Base");
         harness.state_mut().shared_base.show_window();

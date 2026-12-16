@@ -167,6 +167,34 @@ pub struct Preferences {
     /// The bug & idea helper of beta builds (welcome answer, on/off, developer tools, intro).
     #[serde(default)]
     pub helper: HelperPreferences,
+    /// Enable osu!stable Editor Live Sync via local `tosu` WebSocket and 3-way `.osu` merge.
+    #[serde(default)]
+    pub live_sync_enabled: bool,
+    /// Live Sync transport/edit flow direction (default: `Bidirectional`).
+    #[serde(default = "default_live_sync_direction")]
+    pub live_sync_direction: dawsu_live_sync::SyncDirection,
+    /// Live Sync audio routing policy (default: `SongInOsu`).
+    #[serde(default)]
+    pub live_sync_audio_routing: dawsu_live_sync::SyncAudioRouting,
+    /// Manual static latency calibration offset for Live Sync (`-150.0..=150.0` ms, default `0.0`).
+    #[serde(default)]
+    pub live_sync_offset_ms: f32,
+    /// Forward Play/Pause (`Space`) to osu!stable in Bidirectional Live Sync (default: `true`).
+    #[serde(default = "default_true")]
+    pub live_sync_control_osu_play: bool,
+    /// Automatically save `.osu` and reload `osu!stable` (`Ctrl+L`) ~700 ms after edits settle
+    /// while Live Sync is enabled and Bidirectional (default: `true`).
+    #[serde(default = "default_true")]
+    pub live_sync_auto_push_edits: bool,
+    /// Opt-in: automatically switch to osu!stable's active difficulty when dawsu! has no unsaved edits.
+    #[serde(default)]
+    pub live_sync_auto_switch_diff: bool,
+    /// Loopback TCP port for `tosu` WebSocket telemetry (default `24050`).
+    #[serde(default = "default_live_sync_port")]
+    pub live_sync_port: u16,
+    /// Optional remembered path to `tosu.exe` for automatic launch when Live Sync turns on.
+    #[serde(default)]
+    pub live_sync_tosu_path: Option<PathBuf>,
 }
 
 /// The bug & idea helper's settings. Builds without the helper keep them and never read them.
@@ -237,6 +265,12 @@ fn default_right_zone_tab() -> String {
 fn system_audio_backend(backend: &OutputBackend) -> bool {
     *backend == OutputBackend::System
 }
+fn default_live_sync_direction() -> dawsu_live_sync::SyncDirection {
+    dawsu_live_sync::SyncDirection::Bidirectional
+}
+fn default_live_sync_port() -> u16 {
+    dawsu_live_sync::DEFAULT_TOSU_PORT
+}
 
 impl Preferences {
     pub(crate) fn effective_song_gain(&self) -> f32 {
@@ -253,6 +287,10 @@ impl Preferences {
         self.right_zone_tab = normalize_right_zone_tab(&self.right_zone_tab).into();
         self.custom_media_folders = crate::media_pool::normalize_custom_folders(std::mem::take(&mut self.custom_media_folders));
         self.drum_sound_defaults.retain(|id, value| dawsu_hitsounding::drums::DrumFamily::is_valid_sound_choice(id, value));
+        self.live_sync_offset_ms = if self.live_sync_offset_ms.is_finite() { self.live_sync_offset_ms.clamp(-150.0, 150.0) } else { 0.0 };
+        if self.live_sync_port == 0 {
+            self.live_sync_port = dawsu_live_sync::DEFAULT_TOSU_PORT;
+        }
     }
 }
 
@@ -317,6 +355,15 @@ impl Default for Preferences {
             default_hitsound_mode: false,
             slider_samples_drawer_open: false,
             helper: HelperPreferences::default(),
+            live_sync_enabled: false,
+            live_sync_direction: default_live_sync_direction(),
+            live_sync_audio_routing: dawsu_live_sync::SyncAudioRouting::SongInOsu,
+            live_sync_offset_ms: 0.0,
+            live_sync_control_osu_play: true,
+            live_sync_auto_push_edits: true,
+            live_sync_auto_switch_diff: false,
+            live_sync_port: default_live_sync_port(),
+            live_sync_tosu_path: None,
         }
     }
 }
@@ -427,9 +474,15 @@ impl crate::Application {
     }
 }
 
-/// Probes standard cross-platform osu! Songs locations when `songs_folder` is not yet configured.
+/// Probes standard cross-platform osu! Songs locations when `songs_folder` is not yet configured,
+/// and unconditionally auto-wires any installed sample packs across known app/data directories.
 pub(super) fn detect_songs_folder_if_empty(preferences: &mut Preferences) {
-    detect_songs_folder_with(preferences, default_songs_candidates());
+    detect_startup_folders_with(preferences, default_songs_candidates(), &crate::media_pool::installed_app_dir_candidates());
+}
+
+fn detect_startup_folders_with(preferences: &mut Preferences, songs_candidates: Vec<PathBuf>, pack_candidates: &[PathBuf]) {
+    detect_songs_folder_with(preferences, songs_candidates);
+    crate::media_pool::apply_installed_sample_packs_in(preferences, pack_candidates);
 }
 
 fn detect_songs_folder_with(preferences: &mut Preferences, candidates: Vec<PathBuf>) {
@@ -666,6 +719,40 @@ mod tests {
         pref.songs_folder = custom.clone();
         detect_songs_folder_with(&mut pref, vec![existing]);
         assert_eq!(pref.songs_folder, custom);
+    }
+
+    #[test]
+    fn startup_auto_applies_installed_sample_packs_even_when_songs_folder_is_already_configured() {
+        let fixture = Scratch::new("startup-packs-with-existing-songs");
+        let existing_songs = fixture.path("Songs");
+        let exe_without_packs = fixture.path("test-build");
+        let installed_app = fixture.path("installed-dawsu");
+        let hitsounds = installed_app.join("Sample Packs").join("Hitsounds");
+        let drums = installed_app.join("Sample Packs").join("Drums");
+        std::fs::create_dir_all(&existing_songs).unwrap();
+        std::fs::create_dir_all(&exe_without_packs).unwrap();
+        std::fs::create_dir_all(&hitsounds).unwrap();
+        std::fs::create_dir_all(&drums).unwrap();
+        std::fs::write(hitsounds.join("kick.wav"), b"RIFF").unwrap();
+        std::fs::write(drums.join("snare.wav"), b"RIFF").unwrap();
+
+        let pack_candidates = vec![exe_without_packs, installed_app.clone()];
+
+        // 1. Existing songs_folder + unset hitsound_library -> sets hitsound_library to Sample Packs.
+        let mut pref = Preferences { songs_folder: existing_songs.clone(), ..Preferences::default() };
+        detect_startup_folders_with(&mut pref, vec![fixture.path("OtherSongs")], &pack_candidates);
+        assert_eq!(pref.songs_folder, existing_songs, "existing songs_folder must not be overwritten");
+        assert_eq!(pref.hitsound_library, Some(installed_app.join("Sample Packs")));
+        assert!(pref.custom_media_folders.is_empty());
+
+        // 2. Existing songs_folder + user-chosen hitsound_library -> appends Hitsounds & Drums custom folders.
+        let user_lib = fixture.path("UserLibrary");
+        std::fs::create_dir_all(&user_lib).unwrap();
+        let mut pref2 = Preferences { songs_folder: existing_songs.clone(), hitsound_library: Some(user_lib.clone()), ..Preferences::default() };
+        detect_startup_folders_with(&mut pref2, vec![fixture.path("OtherSongs")], &pack_candidates);
+        assert_eq!(pref2.songs_folder, existing_songs);
+        assert_eq!(pref2.hitsound_library, Some(user_lib));
+        assert_eq!(pref2.custom_media_folders, vec![hitsounds, drums]);
     }
 
     #[test]

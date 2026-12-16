@@ -63,6 +63,33 @@ impl Application {
         }
     }
 
+    /// Replaces the Song Object selection from an inbound `osu!stable` Live Sync update without
+    /// altering playhead position or queuing any outbound URI. Returns `true` if selection changed.
+    pub(crate) fn replace_song_object_selection_silent(&mut self, indices: BTreeSet<usize>) -> bool {
+        if self.busy || self.is_stroke_open() {
+            return false;
+        }
+        let doc_gen = self.document_generation();
+        let total = match self.document.as_ref() {
+            Some(doc) => doc.file.hit_objects().len(),
+            None => return false,
+        };
+        let filtered: BTreeSet<usize> = indices.into_iter().filter(|&i| i < total).collect();
+        self.song_object_selection.sync_doc(doc_gen);
+        if self.song_object_selection.selected == filtered {
+            return false;
+        }
+        if !filtered.is_empty()
+            && let Some(doc) = self.document.as_mut()
+        {
+            doc.composer.selected.clear();
+        }
+        self.song_object_selection.anchor = filtered.iter().next_back().copied();
+        self.song_object_selection.selected = filtered;
+        self.bump_view_revision();
+        true
+    }
+
     /// Selects a Song Object by beatmap object index. With `shift == true`, toggles that object
     /// in the multi-object selection; otherwise replaces selection with just `object_index`.
     /// Clears timeline hit selection so keyboard focus stays unambiguous.

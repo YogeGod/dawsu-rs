@@ -1,0 +1,383 @@
+use super::fader::{fader_in_rect, stereo};
+use super::*;
+
+pub(super) const CYAN: Color32 = rgb(0x66d3ff);
+const PINK: Color32 = rgb(0xff87aa);
+const INK: Color32 = rgb(0xebedf4);
+const SOFT: Color32 = rgb(0xb6b9c5);
+pub(super) const fn rgb(n: u32) -> Color32 {
+    Color32::from_rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+
+fn caption(ui: &egui::Ui, r: Rect, text: &str, size: f32, color: Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), crate::theme::semibold(size), color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(r.width().max(1.));
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    ui.painter_at(r).galley(r.center() - g.size() * 0.5, g, color);
+}
+
+fn button(ui: &mut egui::Ui, r: Rect, id: egui::Id, label: &str, tip: &str, on: bool) -> egui::Response {
+    // Retain the 24-point input target around the tighter painted button.
+    let target = r.expand2(egui::vec2(0., (24. - r.height()).max(0.) / 2.));
+    let resp = ui.interact(target, id, egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, tip));
+    let fx = label.starts_with("FX");
+    let fill = if on {
+        if label == "S" { rgb(0xffc568) } else { CYAN }
+    } else if resp.hovered() {
+        rgb(0x373a43)
+    } else if fx {
+        rgb(0x202126)
+    } else {
+        rgb(0x24252b)
+    };
+    let edge = if fx && !on { Stroke::new(0.85, rgb(0x313239)) } else { Stroke::NONE };
+    ui.painter().rect(r, crate::theme::RADIUS_SMALL, fill, edge, egui::StrokeKind::Inside);
+    caption(
+        ui,
+        r,
+        label,
+        if r.width() < 30. { 10. } else { 11.5 },
+        if on {
+            Color32::BLACK
+        } else if fx && label != "FX" {
+            CYAN
+        } else {
+            INK
+        },
+    );
+    if on && fx { resp } else { resp.on_hover_text(tip) }
+}
+
+fn fx_button(ui: &mut egui::Ui, r: Rect, id: egui::Id, count: usize, name: &str) -> egui::Response {
+    let label = if count > 0 && r.width() >= 30. {
+        format!("FX {count}")
+    } else if count > 0 {
+        "FX•".into()
+    } else {
+        "FX".into()
+    };
+    button(ui, r, id, &label, &format!("FX inserts for {name}"), fx_menu::is_open(ui.ctx(), id))
+}
+
+/// The narrow shelf shows the two buses, selection (or active lane), and pinned Master.
+/// The Mixer tab opens the bank with the full controls without altering desktop sizing.
+pub(super) fn mini_mixer(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, app: &Application, scene: Option<&SceneSnapshot>, lanes: &Lanes, master: [f64; 2]) {
+    let p = ui.painter_at(r);
+    let lane_label = if mixer.keysounds { "Velocity" } else { "Volume" };
+    let tab_w = 92_f32.min(r.width() * 0.22);
+    let half = (r.height() / 2.).min(29.);
+    for (i, label) in ["Mixer", lane_label].into_iter().enumerate() {
+        let area = Rect::from_min_size(r.min + egui::vec2(4., i as f32 * half + 2.), egui::vec2(tab_w - 8., (half - 4.).max(1.)));
+        let resp = ui.interact(area, ui.scope_id().with(("mini-tab", label)), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, i == 0, label));
+        if resp.clicked() {
+            if i == 0 {
+                mixer.compact_expanded = true;
+            } else {
+                mixer.open = false;
+            }
+        }
+        if i == 0 {
+            p.rect_filled(area, crate::theme::RADIUS_SMALL, rgb(0x203643));
+            caption(ui, area, "Mixer  ›", 12.5, CYAN);
+            resp.on_hover_text("Expand mixer");
+        } else {
+            caption(ui, area, label, 12., SOFT);
+        }
+    }
+    let chosen = lanes
+        .rows
+        .iter()
+        .find(|row| mixer.selected_rows.contains(&row.scene_row))
+        .or_else(|| lanes.rows.iter().find(|row| row.members.contains(&app.active_lane())));
+    let (_, song, hits) = app.audio_peaks();
+    let peak = chosen.filter(|row| app.is_playing() && !row.muted).map_or(0., |row| {
+        let gain = scene.and_then(|s| s.lanes.get(row.scene_row)).map_or(1., |l| l.gain);
+        estimate_lane_peak(&row.hits_ms, &row.gains, app.visual_position_ms(), gain, f64::from(app.preferences().hitsound_gain))
+    });
+    let lane = chosen.map_or("Lane", |row| row.name.as_str());
+    let width = (r.width() - tab_w) / 4.;
+    for (i, (name, ink, peaks)) in [
+        ("Song", rgb(0x58d4bd), [f64::from(song); 2]),
+        ("Hitsounds", rgb(0xffc568), [f64::from(hits); 2]),
+        (lane, if mixer.selected_rows.is_empty() { CYAN } else { PINK }, [peak; 2]),
+        ("Master", INK, master),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let x = r.left() + tab_w + width * i as f32;
+        p.vline(x, r.y_range(), Stroke::new(1., rgb(0x303036)));
+        let text = Rect::from_min_size(egui::pos2(x + 4., r.top() + 4.), egui::vec2((width - 8.).max(1.), 21.));
+        caption(ui, text, name, 12.5, ink);
+        let meter = Rect::from_center_size(egui::pos2(x + width / 2., r.center().y + 8.), egui::vec2((width - 20.).clamp(1., 103.), 10.));
+        stereo(&p, meter, peaks, true);
+        let resp = ui.interact(text.union(meter), ui.scope_id().with(("mini-meter", i)), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Open mixer for {name}")));
+        if resp.on_hover_text(format!("{name} · Open mixer")).clicked() {
+            mixer.compact_expanded = true;
+        }
+    }
+}
+
+pub(super) fn header(ui: &mut egui::Ui, r: Rect, mixer: &mut Mixer, active: Option<&str>, selection: &str, shallow: bool) {
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0, rgb(0x1a1b20));
+    p.hline(r.x_range(), r.top(), Stroke::new(1., rgb(0x494b53)));
+    let lane = if mixer.keysounds { "Velocity" } else { "Volume" };
+    for (label, selected) in [(lane, false), ("Mixer", true)] {
+        let tab = if shallow {
+            Rect::from_min_size(r.min + egui::vec2(4., if selected { 4. } else { 34. }), egui::vec2(84., 27.))
+        } else {
+            Rect::from_min_size(r.min + egui::vec2(if selected { 88. } else { 8. }, 6.), egui::vec2(if selected { 89. } else { 80. }, 27.))
+        };
+        let resp = ui.interact(tab, ui.scope_id().with(("mixer-tab", label)), egui::Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, selected, label));
+        if selected {
+            p.rect(tab, crate::theme::RADIUS_SMALL, rgb(0x203643), Stroke::new(0.85, rgb(0x305166)), egui::StrokeKind::Inside);
+            for (i, y) in [5., 9., 4.].into_iter().enumerate() {
+                let x = tab.left() + 11. + i as f32 * 5.;
+                p.vline(x, tab.top() + 7. ..=tab.bottom() - 7., Stroke::new(1.4, CYAN));
+                p.rect_filled(Rect::from_center_size(egui::pos2(x, tab.top() + 6. + y), egui::vec2(4., 4.)), crate::theme::RADIUS_MARK, CYAN);
+            }
+            p.text(tab.center() + egui::vec2(10., 0.), Align2::CENTER_CENTER, label, crate::theme::semibold(12.4), CYAN);
+        } else {
+            if resp.hovered() {
+                p.rect_filled(tab, crate::theme::RADIUS_SMALL, rgb(0x24252b));
+            }
+            caption(ui, tab, label, 12.4, SOFT);
+            if resp.clicked() {
+                mixer.open = false;
+            }
+        }
+    }
+    if shallow {
+        for (y, text, color) in [(62., active.unwrap_or(""), CYAN), (78., selection, PINK)] {
+            if !text.is_empty() {
+                let area = Rect::from_min_size(r.min + egui::vec2(4., y), egui::vec2(88., 16.));
+                caption(ui, area, text, 11., color);
+                ui.interact(area, ui.scope_id().with(("mix-target", color)), egui::Sense::hover()).on_hover_text(text);
+            }
+        }
+        return;
+    }
+    let exp = Rect::from_min_size(egui::pos2(r.right() - 34., r.top() + 5.), egui::vec2(28., 28.));
+    let expanded = if mixer.compact { &mut mixer.compact_expanded } else { &mut mixer.expanded };
+    let label = if *expanded { "Collapse" } else { "Expand" };
+    let resp = ui.interact(exp, ui.scope_id().with("expand-mixer"), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
+    let dy = if *expanded { 2. } else { -2. };
+    let c = exp.center();
+    if resp.hovered() {
+        p.rect_filled(exp, crate::theme::RADIUS_SMALL, rgb(0x313239));
+    }
+    p.add(egui::Shape::line(vec![c + egui::vec2(-5., -dy), c + egui::vec2(0., dy), c + egui::vec2(5., -dy)], Stroke::new(1.6, SOFT)));
+    if resp.on_hover_text(format!("{label} mixer")).clicked() {
+        *expanded = !*expanded;
+    }
+    if r.width() < 290. {
+        return;
+    }
+    p.text(egui::pos2(r.right() - 43., r.center().y), Align2::RIGHT_CENTER, "Gain  /  dB", crate::theme::semibold(12.), SOFT);
+    let room = r.width() - 310.;
+    if room < 60. {
+        return;
+    }
+    p.vline(r.left() + 194., r.top() + 9. ..=r.top() + 30., Stroke::new(1., rgb(0x313239)));
+    let first = (room * 0.4).min(110.);
+    for (offset, width, text, color) in [(0., first, active.unwrap_or(""), CYAN), (first, room - first, selection, PINK)] {
+        if text.is_empty() || width < 26. {
+            continue;
+        }
+        let c = r.min + egui::vec2(216. + offset, 20.);
+        if color == CYAN {
+            p.circle_stroke(c, 4.5, Stroke::new(1.3, color));
+            p.circle_filled(c, 1.5, color);
+        } else {
+            p.add(egui::Shape::convex_polygon(
+                vec![c + egui::vec2(0., -5.), c + egui::vec2(5., 0.), c + egui::vec2(0., 5.), c + egui::vec2(-5., 0.)],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        let area = Rect::from_min_size(c + egui::vec2(12., -12.), egui::vec2(width - 24., 24.));
+        let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), crate::theme::semibold(12.6), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(area.width());
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        p.galley(area.left_center() - egui::vec2(0., g.size().y / 2.), g, color);
+        ui.interact(area, ui.scope_id().with(("mix-target", color)), egui::Sense::hover()).on_hover_text(text);
+    }
+}
+#[expect(clippy::too_many_arguments, reason = "bus and lane strip controls share the same drawing and input")]
+pub(super) fn strip(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash + Copy + std::fmt::Debug,
+    size: egui::Vec2,
+    name: &str,
+    subtitle: Option<&str>,
+    foot: (&str, &str),
+    icon: StripIcon,
+    colour: Option<&str>,
+    (muted, solo, active, quiet, selected): (bool, bool, bool, bool, bool),
+    gain: f64,
+    range: (f64, f64),
+    peak: f64,
+    fx: Option<usize>,
+) -> Vec<StripAsk> {
+    let mut asks = Vec::new();
+    let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if !ui.is_rect_visible(r) {
+        return asks;
+    }
+    let shallow = size.y < 100.;
+    let compact = size.y < 200.;
+    let (bg, accent) = match icon {
+        StripIcon::Song => (rgb(0x192528), rgb(0x58d4bd)),
+        StripIcon::Hitsounds => (rgb(0x27241f), rgb(0xffc568)),
+        _ if active => (rgb(0x192d38), CYAN),
+        _ if selected => (rgb(0x281f29), PINK),
+        _ => (rgb(0x1d1e24), SOFT),
+    };
+    let p = ui.painter_at(r);
+    p.rect_filled(r, crate::theme::RADIUS_SMALL, bg);
+    let stripe = if accent == SOFT { colour.map_or(rgb(0x363940), |c| crate::colour::colour32(c, 255)) } else { accent };
+    p.rect_filled(Rect::from_min_size(r.min + egui::vec2(1., 0.), egui::vec2(size.x - 2., 2.)), crate::theme::RADIUS_MARK, stripe);
+
+    let inset = if compact { 3. } else { 6. };
+    let gap = if compact { 2. } else { 4. };
+    let n = if compact && fx.is_some() { 3. } else { 2. };
+    let w = (size.x - inset * 2. - gap * (n - 1.)) / n;
+    let y = if shallow { r.bottom() - 24. } else { r.top() + 7. };
+    let cell = |i: f32| Rect::from_min_size(egui::pos2(r.left() + inset + i * (w + gap), y), egui::vec2(w, 20.));
+    for (i, label, flag, tip, ask) in [(0., "M", muted, "Mute", StripAsk::Mute), (1., "S", solo, "Solo", StripAsk::Solo)] {
+        if button(ui, cell(i), ui.scope_id().with(("strip-ms", id, label)), label, &format!("{tip} {name}"), flag).clicked() {
+            asks.push(ask);
+        }
+    }
+    if let Some(count) = fx {
+        let rect = if compact { cell(2.) } else { Rect::from_min_size(r.min + egui::vec2(6., 31.5), egui::vec2(size.x - 12., 19.)) };
+        asks.push(StripAsk::Fx(fx_button(ui, rect, ui.scope_id().with(("strip-fx", id)), count, name)));
+    }
+
+    let plate = Rect::from_min_size(egui::pos2(r.left() + 4., if shallow { r.top() + 2. } else { r.bottom() - 24. }), egui::vec2(size.x - 8., 22.));
+    if !shallow {
+        p.hline(plate.x_range(), plate.top(), Stroke::new(1., rgb(0x383940)));
+    }
+    let lane = matches!(icon, StripIcon::Lane(_));
+    let resp = ui.interact(plate, ui.scope_id().with(("strip-select", id)), if lane { egui::Sense::click() } else { egui::Sense::hover() });
+    if lane {
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, format!("Select lane {name}")));
+        if resp.clicked() {
+            asks.push(StripAsk::Select);
+        }
+        if resp.hovered() {
+            p.rect_filled(plate, crate::theme::RADIUS_SMALL, Color32::from_white_alpha(14));
+        }
+    }
+    resp.on_hover_ui(|ui| {
+        ui.horizontal(|ui| {
+            let (icon_r, _) = ui.allocate_exact_size(egui::vec2(14., 14.), egui::Sense::hover());
+            draw_strip_icon(ui.painter(), icon_r, icon, stripe);
+            ui.label(format!("{name}  {} {}", foot.0, foot.1));
+        });
+        if let Some(sample) = subtitle {
+            ui.label(sample);
+        }
+        if lane {
+            ui.label("Click to select lane");
+        }
+    });
+    caption(ui, plate, name, if compact { 11.5 } else { 12.8 }, if quiet { accent.gamma_multiply(0.65) } else { accent });
+    let level = Rect::from_center_size(egui::pos2(r.center().x, if shallow { y - 12. } else { r.bottom() - 36. }), egui::vec2(size.x - 12., 20.));
+    let fader = if shallow {
+        stereo(&p, Rect::from_min_size(r.min + egui::vec2(6., 23.), egui::vec2(size.x - 12., 9.)), [peak; 2], true);
+        Rect::from_min_max(egui::pos2(r.left() + 6., r.top() + 33.), egui::pos2(r.right() - 6., level.top()))
+    } else {
+        let top = r.top() + if compact { 29. } else { 55. };
+        Rect::from_min_max(egui::pos2(r.center().x - 31., top), egui::pos2(r.center().x + 23., level.top() - 2.))
+    };
+    let (next, commit) = fader_in_rect(ui, fader, (id, name), gain, range, [peak; 2], active);
+    let typed = volume::readout(ui, level, ui.scope_id().with(("strip-db", id)), name, gain, range, if compact { 11. } else { 12.5 });
+    if let Some(g) = typed.or(next) {
+        asks.push(StripAsk::Gain(g));
+    }
+    if commit || typed.is_some() {
+        asks.push(StripAsk::CommitGain);
+    }
+    asks
+}
+pub(super) fn master(ui: &mut egui::Ui, r: Rect, app: &mut Application, mixer: &mut Mixer, peaks: [f64; 2], peak: f64, phase: Option<f64>) {
+    let p = ui.painter_at(r);
+    p.rect_filled(r, 0, rgb(0x191a1f));
+    p.vline(r.left(), r.y_range(), Stroke::new(1., rgb(0x313239)));
+    let wide = r.width() > 150. && r.height() >= 235.;
+    let shallow = r.height() < 110.;
+    let area = |x, y, w, h| Rect::from_min_size(r.min + egui::vec2(x, y), egui::vec2(w, h));
+    let label = |ui: &mut egui::Ui, rect: Rect, text: &str, accessible: &str, size: f32| {
+        let resp = ui.interact(rect, ui.scope_id().with(("master-label", accessible)), egui::Sense::hover());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, accessible));
+        p.text(rect.left_center(), Align2::LEFT_CENTER, text, crate::theme::semibold(size), if size >= 12. { INK } else { SOFT });
+    };
+    let gain = f64::from(app.preferences().master_gain);
+    let h = r.height();
+    let w = r.width();
+    let (fader, level) = if wide {
+        label(ui, area(14., 6., 145., 23.), "Master", "Master output", 14.);
+        let device = app.device_name();
+        let dev = area(14., 29., w - 26., 20.);
+        let mut job = egui::text::LayoutJob::simple_singleline(device.to_string(), FontId::proportional(12.), SOFT);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(dev.width());
+        let g = ui.fonts_mut(|f| f.layout_job(job));
+        p.galley(dev.left_center() - egui::vec2(0., g.size().y / 2.), g, SOFT);
+        ui.interact(dev, ui.scope_id().with("master-device"), egui::Sense::hover()).on_hover_text(device);
+        label(ui, area(95., 61., 76., 20.), "Level", "Level", 11.);
+        label(ui, area(95., 111., 76., 20.), "Peak", "Peak", 11.);
+        p.text(r.min + egui::vec2(95., 145.), Align2::LEFT_CENTER, format!("{} dB", peak_text(peak)), FontId::monospace(12.), SOFT);
+        (area(15., 59., 63., h - 108.), area(89., 83., 82., 22.))
+    } else if shallow {
+        label(ui, area(6., 2., 56., 21.), "Master", "Master output", 12.4);
+        label(ui, area(w - 55., 2., 54., 21.), &peak_text(peak), "Peak", 10.);
+        label(ui, area(6., h - 46., 30., 20.), "Level", "Level", 10.);
+        stereo(&p, area(6., 23., w - 12., 9.), peaks, true);
+        (area(6., 33., w - 12., h - 80.), area(38., h - 46., w - 44., 20.))
+    } else {
+        label(ui, area(12., 3., w - 18., 21.), "Master", "Master output", 14.);
+        label(ui, area(5., h - 50., 31., 20.), "Level", "Level", 10.);
+        label(ui, area(w - 46., 3., 46., 21.), &peak_text(peak), "Peak", 10.);
+        (area(15., 26., 63., h - 79.), area(36., h - 50., w - 40., 20.))
+    };
+    let (next, commit) = fader_in_rect(ui, fader, ("master", "Master"), gain, (0.2, 1.), peaks, false);
+    let typed = volume::readout(ui, level, ui.scope_id().with("master-db"), "Master", gain, (0.2, 1.), if wide { 12. } else { 10. });
+    if let Some(g) = typed.or(next) {
+        app.update_preferences(|prefs| prefs.master_gain = g.clamp(0.2, 1.) as f32);
+        app.gains_changed();
+    }
+    if commit || typed.is_some() {
+        app.save_preferences();
+    }
+    let bar = if wide { area(94., h - 69., 72., 4.) } else { area(6., h - 27., w - 12., 2.) };
+    if wide {
+        stereo(&p, area(94., h - 86., 72., 10.), peaks, true);
+    }
+    p.rect_filled(bar, crate::theme::RADIUS_MARK, rgb(0x090a0d));
+    p.vline(bar.center().x, bar.y_range(), Stroke::new(1., SOFT));
+    if let Some(value) = phase {
+        let x = bar.center().x + value.clamp(-1., 1.) as f32 * (bar.width() / 2. - 2.);
+        p.rect_filled(
+            Rect::from_center_size(egui::pos2(x, bar.center().y), egui::vec2(4., 4.)),
+            crate::theme::RADIUS_MARK,
+            if value < 0. { METER_CLIP } else { METER_GREEN },
+        );
+    }
+    let (x, y, fx_w, bh) = if wide { (12., h - 43., 44., 27.) } else { (4., h - 23., 30., 20.) };
+    let count = mixer.fx.as_ref().and_then(|f| f.strips.get("master")).map_or(0, Vec::len);
+    let fx = fx_button(ui, area(x, y, fx_w, bh), ui.scope_id().with("master-fx"), count, "Master");
+    fx_menu::show(&fx, app, mixer, "master", "Master");
+    let sx = x + fx_w + if wide { 6. } else { 3. };
+    if button(ui, area(sx, y, w - sx - x, bh), ui.scope_id().with("master-spectrum"), "Spectrum", "The master output's spectrum and pitch", mixer.spectrum.open)
+        .clicked()
+    {
+        mixer.spectrum.toggle(app);
+    }
+}

@@ -27,9 +27,123 @@ fn opened(name: &str) -> (Scratch, Harness<'static, crate::Native>) {
     (scratch, harness)
 }
 
+#[test]
+fn design_c_mixer_owns_the_wheel_under_the_lane_headers() {
+    let (_scratch, mut h) = opened("mixer-left-wheel");
+    h.state_mut().open_mixer();
+    h.run_steps(6);
+    let point = h.state().mixer_rect.unwrap().left_center() + vec2(48., 0.);
+    assert!(point.x < h.state().view.drop_geom.time_left);
+    let before = (h.state().view.row_scroll, h.state().view.start_ms);
+    for modifier in [Modifiers::NONE, Modifiers::SHIFT] {
+        wheel(&mut h, point, MouseWheelUnit::Line, vec2(0., -1.), modifier);
+        assert_eq!((h.state().view.row_scroll, h.state().view.start_ms), before);
+    }
+}
+
 /// Visible time span of the timeline, in ms.
 fn span_ms(native: &crate::Native) -> f64 {
     f64::from(native.view.drop_geom.timeline.right() - native.view.drop_geom.time_left) * native.view.ms_per_px
+}
+
+#[test]
+fn design_c_grid_tracks_visible_panels_and_fit() {
+    let mut measurements = Vec::new();
+    for (width, left, right, expected) in [
+        (1920.0, true, true, 1138.0),
+        (960.0, true, true, 625.0),
+        (960.0, true, false, 625.0),
+        (960.0, false, true, 625.0),
+        (960.0, false, false, 820.0),
+        (601.0, true, true, 461.0),
+    ] {
+        let scratch = Scratch::new("design-c-grid");
+        // egui_kittest wraps build_ui_state in an extra 8-point margin on each side.
+        let mut h = super::build_harness_with_size(&scratch, vec2(width + 16.0, 932.0));
+        open_copied_map(&mut h, write_tempo_shift_map(&scratch, 1000));
+        h.state_mut().app.update_preferences(|p| {
+            p.show_inspector = left;
+            p.show_browser = right;
+        });
+        h.run_steps(12);
+        let ctx = h.ctx.clone();
+        h.state_mut().fit_timeline(&ctx);
+        let n = h.state();
+        assert_eq!(n.view.sizes.client_width(&ctx), width);
+        let grid = n.view.drop_geom.timeline.right() - n.view.drop_geom.time_left;
+        let fit = n.app.duration_ms().max(1000.0) / n.view.ms_per_px;
+        measurements.push((width, (left, right), grid, fit, expected));
+        assert_eq!((n.app.preferences().show_inspector, n.app.preferences().show_browser), (left, right));
+        if width == 601.0 {
+            assert!(n.zones.left_inspector.is_none() && n.zones.right_zone.is_none());
+            h.set_size(vec2(1936.0, 932.0));
+            h.run_steps(12);
+            let zones = &h.state().zones;
+            assert!((zones.left_inspector.unwrap().width() - 264.0).abs() <= 1.0);
+            assert!((zones.right_zone.unwrap().width() - 268.0).abs() <= 1.0);
+        }
+    }
+    assert!(measurements.iter().all(|&(_, _, grid, fit, expected)| (grid - expected).abs() <= 1.0 && (fit - f64::from(grid)).abs() <= 1.0), "{measurements:?}");
+}
+
+#[test]
+fn design_c_escape_cancels_the_field_before_closing_the_overlay() {
+    let (_s, mut h) = opened("design-c-overlay-escape");
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.set_size(vec2(617., 948.));
+    h.run_steps(10);
+    h.key_press_modifiers(Modifiers::CTRL, egui::Key::A);
+    h.run_steps(3);
+    let count = super::selection_count(h.state());
+    assert!(count > 0);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Left Inspector").click();
+    h.run_steps(6);
+    assert_eq!(h.state().zones.left_inspector.unwrap().width(), 242.);
+    h.get_by_role_and_label(egui::accesskit::Role::TextInput, "Start").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().zones.left_inspector.is_some(), "editing Escape should leave Inspector open");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().zones.left_inspector.is_none());
+    assert_eq!(super::selection_count(h.state()), count);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel").click();
+    h.run_steps(6);
+    assert_eq!(h.state().zones.right_zone.unwrap().width(), 238.);
+}
+
+#[test]
+fn design_c_overlay_owns_click_drag_and_wheel() {
+    let (_s, mut h) = opened("design-c-gestures");
+    h.set_size(vec2(617., 948.));
+    h.run_steps(12);
+    h.state_mut().app.set_tool(dawsu_editor::tools::ToolKind::Draw);
+    let before = super::total_hits(h.state());
+    for label in ["Left Inspector", "Side Panel"] {
+        h.get_by_role_and_label(egui::accesskit::Role::Button, label).click();
+        h.run_steps(6);
+        let n = h.state();
+        let panel = n.zones.left_inspector.or(n.zones.right_zone).unwrap();
+        let geom = n.view.drop_geom;
+        let pt = egui::pos2(panel.right() - 4., n.view.header_rects[0].1.center().y);
+        assert!(pt.x > geom.time_left && geom.timeline.contains(pt) && panel.contains(pt));
+        let start = (n.view.start_ms, n.view.ms_per_px, n.view.row_scroll);
+        wheel(&mut h, pt, MouseWheelUnit::Line, vec2(0., -1.), Modifiers::SHIFT);
+        for button in [PointerButton::Primary, PointerButton::Middle] {
+            h.input_mut().events.push(Event::PointerMoved(pt));
+            h.input_mut().events.push(Event::PointerButton { pos: pt, button, pressed: true, modifiers: Modifiers::NONE });
+            h.step();
+            let to = pt - vec2(48., 0.);
+            h.input_mut().events.push(Event::PointerMoved(to));
+            h.step();
+            h.input_mut().events.push(Event::PointerButton { pos: to, button, pressed: false, modifiers: Modifiers::NONE });
+            h.run_steps(3);
+        }
+        let n = h.state();
+        assert_eq!(start, (n.view.start_ms, n.view.ms_per_px, n.view.row_scroll), "{label}");
+        assert_eq!(before, super::total_hits(n), "{label}");
+    }
 }
 
 /// A point in the middle of the lanes area.

@@ -329,12 +329,11 @@ pub fn in_lane_reorder_zone_with_merge(geom: &LaneDropGeometry, row: &crate::tim
     if row.layer || row.colour_key.is_empty() || x < geom.outer.left() || x >= geom.time_left {
         return false;
     }
-    let rel_x = x - geom.outer.left();
-    if rel_x < 60.0 {
-        return true;
-    }
     // The painter's own layout (UX review L10), so the zone follows controls that give way.
     let slots = crate::timeline::header_layout::header_slots(geom.outer.left(), geom.time_left, row);
+    if x < slots.mute {
+        return true;
+    }
     let name_right = merge_badge.map_or(slots.name_right, |(left, _)| slots.name_right.min(left));
     x >= slots.name_left && x < name_right
 }
@@ -471,7 +470,9 @@ pub fn handle_lane_reorder(
             tip.rect(chip, crate::theme::RADIUS_SMALL, pal.chrome, Stroke::new(1.0, accent), egui::StrokeKind::Inside);
             tip.galley(chip.min + egui::vec2(7.0, 4.0), galley, pal.text);
         }
-        if let Some(target) = &drag.target {
+        if let Some(target) = &drag.target
+            && geom.outer.height() >= 2.0
+        {
             let y = target.line_y.clamp(geom.outer.top() + 1.0, geom.outer.bottom() - 1.0);
             painter.hline(geom.outer.left()..=geom.outer.right(), y, Stroke::new(2.5, accent));
             painter.circle_filled(Pos2::new(geom.outer.left() + 4.0, y), 3.5, accent);

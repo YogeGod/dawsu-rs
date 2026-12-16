@@ -296,7 +296,7 @@ pub fn catalogue() -> CommandCatalog<Application> {
         |app| {
             if let Some(start) = app.document().and_then(selection_start) {
                 app.seek(start);
-                if !app.is_playing() {
+                if !app.transport_playing() {
                     app.play_pause();
                 }
             }
@@ -574,11 +574,11 @@ pub fn catalogue() -> CommandCatalog<Application> {
         &CommandDefinition::new("stop", "Stop playback, or go to start when stopped").keys(&[K::plain(Key::NumPad0)]),
         areas::HS_PLAYBACK,
         |app| {
-            if app.is_playing() {
-                app.stop();
-                app.commit_tap_take();
+            if app.transport_playing() {
+                app.stop_transport();
             } else {
                 app.seek(0.0);
+                app.notify_outbound_seek(0.0);
             }
             Ok(())
         },
@@ -669,7 +669,20 @@ pub fn catalogue() -> CommandCatalog<Application> {
             if locators_to_selection(app) {
                 app.cycle = true;
                 app.cycle_changed();
-                app.play_from(app.locator_left);
+                let start_leader = app.controls_leader_playback() && !app.transport_playing();
+                if start_leader
+                    || (app.live_sync.is_transport_synced(&app.preferences)
+                        && app.preferences.live_sync_audio_routing == dawsu_live_sync::SyncAudioRouting::VisualOnly)
+                {
+                    app.seek(app.locator_left);
+                } else {
+                    app.play_from(app.locator_left);
+                }
+                if start_leader {
+                    app.notify_outbound_play_toggle(true);
+                } else {
+                    app.notify_outbound_seek(app.locator_left);
+                }
             }
             Ok(())
         },

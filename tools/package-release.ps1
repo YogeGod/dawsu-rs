@@ -10,9 +10,15 @@
     4. Invokes Inno Setup (`ISCC.exe`) if installed to produce `dawsu-v<version>-windows-x64-setup.exe`.
     5. Writes `SHA256SUMS.txt` covering every release artifact in the output directory.
 
+.PARAMETER ApprovedPacksDir
+    Optional installer-only input. Supply a reviewed directory containing Hitsounds and/or
+    Drums, each with a CREDITS.md and only audio cleared for distribution. Never point this
+    at an unreviewed sample library. The portable ZIP and updater stay flat.
+
 .EXAMPLE
     pwsh tools/package-release.ps1
     pwsh tools/package-release.ps1 -SkipBuild -Profile debug
+    pwsh tools/package-release.ps1 -ApprovedPacksDir C:\stage\approved-packs
 #>
 [CmdletBinding()]
 param(
@@ -22,7 +28,8 @@ param(
     [string]$OutputDir = "",
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
-    [switch]$RequireVst3Host
+    [switch]$RequireVst3Host,
+    [string]$ApprovedPacksDir = ""
 )
 
 Set-StrictMode -Version Latest
@@ -80,6 +87,41 @@ if (-not $OutputDir) {
 }
 $StageDir = Join-Path $RepoRoot "dist\stage\windows-x64"
 
+# Only enable a checkbox for a populated, explicitly supplied pack group.
+$packDefines = @()
+if ($ApprovedPacksDir) {
+    if ($SkipInstaller) { throw "Approved packs require an installer." }
+    $root = Get-Item -LiteralPath $ApprovedPacksDir -Force
+    if (-not $root.PSIsContainer -or $root.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+        throw "Expected a local directory for approved packs."
+    }
+    foreach ($group in Get-ChildItem -LiteralPath $root.FullName -Force) {
+        if (-not $group.PSIsContainer -or $group.Name -cnotin @("Hitsounds", "Drums") -or
+            $group.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Unexpected pack group: $($group.Name)"
+        }
+        $credits = Join-Path $group.FullName "CREDITS.md"
+        $audio = 0
+        foreach ($item in Get-ChildItem -LiteralPath $group.FullName -Force -Recurse) {
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or
+                $item.Name -match 'GGD|Get[ _-]*Good|Garstka|Gartska|One Kit Wonder') {
+                throw "Excluded pack entry: $($item.FullName)"
+            }
+            if ($item.PSIsContainer -or $item.FullName -eq $credits) { continue }
+            if ($item.Extension -notin @(".wav", ".ogg", ".mp3", ".flac") -or $item.Length -eq 0) {
+                throw "Unexpected pack file: $($item.FullName)"
+            }
+            $audio++
+        }
+        if (-not $audio -or -not (Test-Path -LiteralPath $credits -PathType Leaf) -or
+            [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($credits))) {
+            throw "$($group.Name) requires audio and CREDITS.md."
+        }
+        $packDefines += "/D$($group.Name)Dir=$($group.FullName)"
+    }
+    if (-not $packDefines) { throw "No approved pack groups found." }
+}
+
 Write-Host "==> Packaging dawsu! v$Version ($Profile, native)"
 
 if (-not $SkipBuild) {
@@ -136,9 +178,7 @@ if ($Vst3HostExe) {
 
 foreach ($doc in @("LICENSE", "README.md", "THIRD-PARTY-NOTICES.md")) {
     $docPath = Join-Path $RepoRoot $doc
-    if (Test-Path $docPath) {
-        Copy-Item $docPath (Join-Path $StageDir $doc)
-    }
+    Copy-Item -LiteralPath $docPath -Destination (Join-Path $StageDir $doc)
 }
 
 Assert-FlatStageDir $StageDir
@@ -173,8 +213,10 @@ if (-not $SkipInstaller) {
         $IssPath = Join-Path $RepoRoot "installer\dawsu.iss"
         $NumericVersion = ConvertTo-WindowsNumericVersion $Version
         Write-Host "==> Building Inno Setup installer via $Iscc (numeric version $NumericVersion)"
-        & $Iscc "/DMyAppVersion=$Version" "/DMyAppNumericVersion=$NumericVersion" "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" $IssPath
+        & $Iscc "/DMyAppVersion=$Version" "/DMyAppNumericVersion=$NumericVersion" "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" @packDefines $IssPath
         if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
+    } elseif ($ApprovedPacksDir) {
+        throw "Approved packs require Inno Setup (ISCC.exe)."
     } else {
         Write-Host "==> Inno Setup (ISCC.exe) not found; skipping installer build."
     }

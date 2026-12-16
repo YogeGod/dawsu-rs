@@ -479,11 +479,16 @@ pub fn other_lane_rows(document: &Document, lane_order: &[usize]) -> Vec<usize> 
 /// that rows stand in for.
 pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentity) -> bool) -> (Vec<usize>, HashMap<usize, &'a SampleIdentity>) {
     let c = &document.composer;
+    let is_slider = crate::sound_groups::is_slider_identity;
     if c.default_hitsound_mode {
         let skin = |row: usize| default_mode_skin_lane(&c.lanes[row]);
-        // The 12 skin lanes, then every other lane with hits ("Other lanes in this map"): a user
-        // never sees fewer hits than the map has (build 3 findings 73, 40).
-        let lane_order = (0..c.lanes.len()).filter(|&row| skin(row)).chain((0..c.lanes.len()).filter(|&row| !skin(row) && used(&c.lanes[row]))).collect();
+        // The 12 skin lanes, then every other hit/file lane with hits ("Other lanes in this map"):
+        // a user never sees fewer hits than the map has (build 3 findings 73, 40). Slider-body
+        // lanes belong to the dedicated Slider sounds drawer below Song · objects.
+        let lane_order = (0..c.lanes.len())
+            .filter(|&row| skin(row))
+            .chain((0..c.lanes.len()).filter(|&row| !skin(row) && !is_slider(&c.lanes[row]) && used(&c.lanes[row])))
+            .collect();
         return (lane_order, HashMap::new());
     }
     let model = c.hitsounds();
@@ -502,7 +507,7 @@ pub fn lane_header_rows<'a>(document: &'a Document, used: &dyn Fn(&SampleIdentit
     let lane_order = (0..c.lanes.len())
         .filter(|row| !backing_slots.contains_key(row))
         .map(|row| slot_rows.get(&row).copied().unwrap_or(row))
-        .filter(|&row| !model.is_lane_hidden(&c.lanes[row]))
+        .filter(|&row| !model.is_lane_hidden(&c.lanes[row]) && !is_slider(&c.lanes[row]) && !backing_slots.get(&row).copied().is_some_and(is_slider))
         .collect();
     (lane_order, backing_slots)
 }
@@ -871,5 +876,71 @@ mod hidden_hits_tests {
         assert_eq!(paste_status(PasteReport { added: 2, skipped: 0 }).as_deref(), Some("Pasted 2 hits"));
         assert_eq!(paste_status(PasteReport { added: 1, skipped: 1 }).as_deref(), Some("Pasted 1 hit · 1 already there (kept)"));
         assert_eq!(paste_status(PasteReport { added: 0, skipped: 3 }).as_deref(), Some("Pasted 0 hits · 3 already there (kept)"));
+    }
+
+    #[test]
+    fn slider_body_lanes_are_excluded_from_lane_headers_but_kept_in_composer() {
+        let scratch = Scratch::new("slider-lanes-excluded-headers");
+        let path = scratch.path("slider.osu");
+        let slider_map = concat!(
+            "osu file format v14\r\n",
+            "[General]\r\nMode:0\r\n",
+            "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n",
+            "[TimingPoints]\r\n0,500,4,2,1,70,1,0\r\n",
+            "[HitObjects]\r\n",
+            "256,192,1000,1,0,0:0:0:0:\r\n",
+            "100,100,2000,2,2,L|380:100,1,280,0|0,0:0|0:0,0:0:0:0:\r\n",
+        );
+        std::fs::write(&path, slider_map).unwrap();
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\x00\x40";
+        for name in ["soft-sliderslide.wav", "soft-sliderwhistle.wav", "soft-slidertick.wav", "drum-slidertick2.wav"] {
+            std::fs::write(scratch.path(name), wav).unwrap();
+        }
+        let mut app = Application::headless_persistent(scratch.path("data"));
+        app.request_open(path);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.document().is_some(), "{:?}", app.error);
+
+        let doc_path = app.document().unwrap().path.clone();
+        app.show_default_skin_lanes(&doc_path).unwrap();
+        let slider_rows: Vec<usize> = app
+            .document()
+            .unwrap()
+            .composer
+            .lanes
+            .iter()
+            .enumerate()
+            .filter_map(|(row, lane)| crate::sound_groups::is_slider_identity(lane).then_some(row))
+            .collect();
+        assert!(slider_rows.len() >= 3, "composer must retain sliderslide/sliderwhistle/slidertick for playback & export");
+
+        for default_mode in [false, true] {
+            app.set_default_hitsound_mode(default_mode);
+            let scene = crate::view::snapshot_scene(&app, false).expect("scene");
+            for &row in &slider_rows {
+                assert!(
+                    !scene.lane_order.contains(&row),
+                    "slider lane {:?} must not appear in lane_order (default_mode={default_mode})",
+                    scene.lanes[row].name
+                );
+                assert_eq!(scene.lanes[row].group, None, "slider lane must not count as a hidden skin folder lane");
+                assert_eq!(scene.lanes[row].index, None);
+            }
+            for sound in [Hitsound::Normal, Hitsound::Whistle, Hitsound::Finish, Hitsound::Clap] {
+                let id = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(sound), index: CustomIndex::new(0) };
+                assert!(shown_row(&app, &id).is_some(), "regular hit lane {id:?} must stay visible (default_mode={default_mode})");
+            }
+            let numbers = header_numbers(&app);
+            assert!(numbers.keys().all(|lane| !crate::sound_groups::is_slider_identity(lane)), "header_numbers must exclude slider lanes");
+        }
+
+        std::fs::write(scratch.path("normal-sliderslide3.wav"), wav).unwrap();
+        assert!(app.lane_add_candidates().iter().all(|lane| !crate::sound_groups::is_slider_identity(lane)));
+        assert!(app.scan_lane_add_candidates(&doc_path).unwrap().iter().all(|lane| !crate::sound_groups::is_slider_identity(lane)));
     }
 }

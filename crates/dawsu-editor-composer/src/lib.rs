@@ -14,6 +14,7 @@ mod batch;
 mod colors;
 pub mod default_mode;
 mod lane_edit;
+mod move_selection;
 mod paint;
 mod paste;
 mod sound_sets;
@@ -53,6 +54,7 @@ pub struct Composer {
     pub preview: ToolPreview,
     clipboard: Clipboard<(SampleIdentity, i32, Option<String>)>,
     move_stroke: Option<MoveStroke>,
+    move_selection: move_selection::MoveSelection,
     /// Lanes an edit added only to give its new hits a row; undo drops them again while they
     /// have no hits, redo brings them back (see `paste.rs`).
     edit_lanes: Vec<SampleIdentity>,
@@ -81,9 +83,7 @@ pub fn collapse_uniform_moment_volume(hits: &mut dawsu_hitsounding::Hitsounds, i
 
 impl Composer {
     pub fn new(hitsounds: Hitsounds) -> Self {
-        let mut object_times: Vec<_> = hitsounds.moments().iter().filter(|m| m.place() != dawsu_hitsounding::Place::NoObject).map(|m| m.time()).collect();
-        object_times.sort_by(|a, b| a.ms().total_cmp(&b.ms()));
-        object_times.dedup();
+        let object_times = Self::collect_object_times(&hitsounds);
         let lanes = hitsounds.lanes().iter().map(|l| l.identity.clone()).collect();
         Self {
             history: EditHistory::new(hitsounds),
@@ -108,6 +108,7 @@ impl Composer {
             preview: ToolPreview::None,
             clipboard: Clipboard::new(),
             move_stroke: None,
+            move_selection: Default::default(),
             edit_lanes: Vec::new(),
         }
     }
@@ -134,13 +135,17 @@ impl Composer {
     }
     pub fn undo(&mut self) {
         self.move_stroke = None;
-        self.history.undo();
+        if self.history.undo() {
+            self.move_selection.follow(&self.history, &mut self.selected, false);
+        }
         self.sync_edit_lanes();
         self.prune_selection();
     }
     pub fn redo(&mut self) {
         self.move_stroke = None;
-        self.history.redo();
+        if self.history.redo() {
+            self.move_selection.follow(&self.history, &mut self.selected, true);
+        }
         self.sync_edit_lanes();
         self.prune_selection();
     }
@@ -905,14 +910,20 @@ impl ToolTarget for Composer {
     }
     fn begin(&mut self, label: &str) {
         self.move_stroke = None;
+        if !self.history.is_transaction_open() {
+            self.move_selection.begin(label, &self.selected);
+        }
         self.history.begin(label);
     }
     fn commit(&mut self) {
         self.move_stroke = None;
+        let previous = self.history.position() as u64 + self.history.evicted();
         self.history.commit();
+        self.move_selection.commit(&self.history, previous, &self.selected);
     }
     fn cancel(&mut self) {
         self.move_stroke = None;
+        self.move_selection.cancel();
         self.history.cancel();
         self.prune_selection();
     }
@@ -1129,6 +1140,58 @@ mod tests {
         assert!(!composer.lanes.contains(&whistle2));
         composer.redo();
         assert!(composer.lanes.contains(&whistle2), "redo shows the lane row again");
+    }
+
+    #[test]
+    fn drag_undo_restores_the_selected_hits() {
+        let mut c = empty_composer();
+        let lane = lane_normal();
+        c.add(100., lane.clone(), 95, 5.);
+        c.add(200., lane.clone(), 95, 5.);
+        let original: Vec<_> = (0..2).map(|moment| HitKey { moment, lane: lane.clone() }).collect();
+        c.selected.replace(original.clone());
+        c.begin("Move");
+        c.move_by_in_view(&original, 30., 0, None);
+        c.move_by_in_view(&original, 35., 0, None);
+        c.commit();
+        let moved = c.selected.snapshot();
+        assert_eq!(moved.0.len(), 2);
+        assert_ne!(moved.0, original);
+        c.undo();
+        assert_eq!(c.selected_keys_in_order(), original);
+        c.redo();
+        assert_eq!(c.selected.snapshot(), moved);
+        c.selected.clear();
+        c.undo();
+        assert!(c.selected.is_empty());
+        c.redo();
+        assert!(c.selected.is_empty());
+    }
+
+    #[test]
+    fn drag_undo_respects_later_picks_and_a_replacement_drag() {
+        let mut c = empty_composer();
+        let lane = lane_normal();
+        let first = HitKey { moment: 0, lane: lane.clone() };
+        let other = HitKey { moment: 1, lane: lane.clone() };
+        c.add(100., lane.clone(), 95, 5.);
+        c.add(200., lane, 90, 5.);
+        let drag = |c: &mut Composer, key: &HitKey| {
+            c.selected.replace([key.clone()]);
+            c.begin("Move");
+            c.move_by_in_view(std::slice::from_ref(key), 30., 0, None);
+            c.commit();
+        };
+        drag(&mut c, &first);
+        c.selected.replace([other.clone()]);
+        c.undo();
+        assert_eq!(c.selected.primary(), Some(&other));
+        // New drag reuses both the abandoned history position and destination ID.
+        drag(&mut c, &other);
+        c.undo();
+        assert_eq!(c.selected.primary(), Some(&other));
+        c.redo();
+        assert_eq!(c.selected.primary().unwrap().moment, 2);
     }
 
     #[test]

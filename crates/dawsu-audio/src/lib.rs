@@ -24,7 +24,7 @@ pub mod true_peak;
 mod wasapi_low_latency;
 
 pub use decode::{decode, decode_bytes, decode_prefix, decode_prefix_with_cancel, decode_with_cancel};
-pub use dll::{AudioClockDll, ClockSnapshot, ClockSnapshotSlot, monotonic_rel_ns};
+pub use dll::{AudioClockDll, ClockSnapshot, ClockSnapshotSlot, monotonic_now_ns, monotonic_rel_ns};
 pub use engine::AudioEngine;
 pub use fx_graph::{AudioEffectProcessor, FxInsertSpec, FxStripSpec, MixerFxGraph, STRIP_DRY, STRIP_HITSOUNDS, STRIP_LANE_BASE, STRIP_MASTER, STRIP_SONG};
 pub use mixer::{LiveAudioSource, MASTER_LIMITER_CEILING, Mixer, ScheduledSound};
@@ -35,7 +35,7 @@ pub use ring::{CachePadded, SpscConsumer, SpscProducer, spsc_ring};
 pub use stream_render::SpectrumTap;
 #[doc(hidden)]
 pub use stream_render::{PreparedLoad, RtBenchHarness};
-pub use stretcher::{pitch_time_stretch_clip, stretch};
+pub use stretcher::{SYNC_RATE_MAX, SYNC_RATE_MIN, clamp_sync_rate_ratio, pitch_time_stretch_clip, stretch};
 pub use telemetry::AudioTelemetryHandle;
 pub use true_peak::{bessel_i0, true_peak_4x_interleaved};
 

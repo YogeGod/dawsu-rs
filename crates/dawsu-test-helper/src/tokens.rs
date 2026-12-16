@@ -83,7 +83,7 @@ pub struct FontToken {
     /// The file name in `apps/native/assets/fonts/`.
     pub file: String,
     pub weights: Vec<u16>,
-    /// `proportional` (UI text) or `monospace` (numbers, times).
+    /// `proportional` (UI text) or `monospace` (numbers, times) or `fallback` (symbols).
     pub role: String,
 }
 
@@ -178,8 +178,16 @@ pub fn tokens_css(tokens: &DesignTokens, fonts: &[(&str, &[u8])]) -> Result<Stri
     var("modal-backdrop", &tokens.modal.backdrop.css);
     var("modal-header-height", &format!("{}px", number(tokens.modal.header_height)));
     var("pixels-per-point", &number(tokens.pixels_per_point));
-    let family =
-        |role: &str, generic: &str| tokens.fonts.iter().find(|f| f.role == role).map_or_else(|| generic.to_owned(), |f| format!("\"{}\", {generic}", f.family));
+    let family = |role: &str, generic: &str| {
+        let mut names = Vec::new();
+        for kind in [role, "fallback"] {
+            if let Some(face) = tokens.fonts.iter().find(|f| f.role == kind) {
+                names.push(format!("\"{}\"", face.family));
+            }
+        }
+        names.push(generic.to_owned());
+        names.join(", ")
+    };
     var("font-ui", &family("proportional", "sans-serif"));
     var("font-mono", &family("monospace", "monospace"));
     Ok(format!(

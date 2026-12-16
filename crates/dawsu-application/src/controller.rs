@@ -3,7 +3,7 @@ use dawsu_editor::volume_ramp::{RampShape, ramp};
 use dawsu_editor_composer::Composer;
 use dawsu_foundation::SampleIdentity;
 use dawsu_hitsounding::{Hitsounds, Moment, MomentId};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::convert::Infallible;
 
 pub(super) enum ControllerStroke {
@@ -70,9 +70,13 @@ pub(super) fn stroke_gains(
     lanes.into_iter().map(|lane| (lane.clone(), moment.hit_volume(&lane))).collect()
 }
 
-/// The lanes of the hits selected on moment `id` (a stroke from the selection passes them to `stroke_gains`).
-pub(super) fn selected_lanes(composer: &Composer, id: usize) -> BTreeSet<SampleIdentity> {
-    composer.selected.items().iter().filter(|key| key.moment == id).map(|key| key.lane.clone()).collect()
+/// Group once in ascending moment order for drag, spread and transform.
+pub(super) fn selected_lanes(composer: &Composer) -> BTreeMap<usize, BTreeSet<SampleIdentity>> {
+    let mut groups = BTreeMap::new();
+    for key in composer.selected.items() {
+        groups.entry(key.moment).or_insert_with(BTreeSet::new).insert(key.lane.clone());
+    }
+    groups
 }
 
 impl VolumeBar {
@@ -163,7 +167,7 @@ pub(super) struct VolumeSpread {
 impl VolumeSpread {
     fn new(
         composer: &Composer,
-        targets: Vec<usize>,
+        targets: BTreeMap<usize, BTreeSet<SampleIdentity>>,
         start_y: f64,
         scope: Option<&BTreeSet<SampleIdentity>>,
         active_lane: Option<&SampleIdentity>,
@@ -171,9 +175,9 @@ impl VolumeSpread {
         let hits = composer.hitsounds();
         let bars: Vec<_> = targets
             .into_iter()
-            .filter_map(|index| {
+            .filter_map(|(index, lanes)| {
                 let moment = hits.moments().get(index)?;
-                VolumeBar::new(MomentId(index), moment, scope, active_lane, hits, composer.default_hitsound_mode, &selected_lanes(composer, index))
+                VolumeBar::new(MomentId(index), moment, scope, active_lane, hits, composer.default_hitsound_mode, &lanes)
             })
             .collect();
         let gains = bars.iter().flat_map(|bar| bar.gains.iter().map(|(_, gain)| *gain));
@@ -251,20 +255,19 @@ impl ControllerStroke {
             .min_by(|(_, a), (_, b)| a.total_cmp(b))
             .map(|(id, _)| id)
         {
-            let mut targets: Vec<_> = composer.selected.items().iter().map(|key| key.moment).collect();
-            targets.sort_unstable();
-            targets.dedup();
-            if !targets.contains(&nearest) {
-                targets = vec![nearest];
+            let mut targets = selected_lanes(composer);
+            if !targets.contains_key(&nearest) {
+                targets.clear();
+                targets.insert(nearest, BTreeSet::new());
             }
             if input.mods.ctrl() && targets.len() > 1 {
                 ("Spread volumes", Self::Spread(VolumeSpread::new(composer, targets, input.y, scope, active_lane)?))
             } else {
                 let originals: Vec<_> = targets
                     .into_iter()
-                    .filter_map(|id| {
+                    .filter_map(|(id, lanes)| {
                         let moment = moments.get(id)?;
-                        let bar = VolumeBar::new(MomentId(id), moment, scope, active_lane, hits, default_mode, &selected_lanes(composer, id))?;
+                        let bar = VolumeBar::new(MomentId(id), moment, scope, active_lane, hits, default_mode, &lanes)?;
                         let reference = bar.current_reference(moment);
                         Some((bar, reference))
                     })

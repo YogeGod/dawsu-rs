@@ -109,8 +109,24 @@ impl DrumView {
         Some(kit.preset.rows.get(row)?.color.clone())
     }
 
-    /// The drum rows whose Drums view lanes lie wholly among the lanes with these color keys
-    /// (while the Drums view is on), and the keys left over for the osu! lane color.
+    /// The color currently shown for drum row `row_index` in the open difficulty's active drum map
+    /// (its own color, else its kind's standard color), or `None` when no such active row exists.
+    pub fn row_shown_color(&self, app: &Application, row_index: usize) -> Option<String> {
+        self.active_map(app)?.rows.get(row_index).map(|row| row.shown_color().to_owned())
+    }
+
+    /// Sets or clears drum row `row_index`'s own instrument color (`None`: its standard color) on
+    /// the open difficulty's drum map, promoting a built-in/auto-detected mapset kit to per-diff
+    /// and persisting it.
+    pub fn set_row_color_by_index(&mut self, app: &mut Application, row_index: usize, color: Option<&str>) -> Result<(), String> {
+        let map = app.document().ok_or("Open a difficulty first.")?.path.clone();
+        self.apply_action_and_sync(app, &map, DrumMapAction::SetRowColor { row_index, color: color.map(str::to_string) })
+    }
+
+    /// The drum rows whose Drums view lanes overlap the lanes with these color keys (while the
+    /// Drums view is on), and the keys left over for the osu! lane color. Matching any member key
+    /// ensures merged multi-lane drum rows still resolve to their instrument even when a caller
+    /// passes a single member's color key, without leaking sibling keys into `rest`.
     fn drum_rows_of_colour_keys(&self, app: &Application, scene: &SceneSnapshot, keys: &[String]) -> (Vec<usize>, Vec<String>) {
         let lane_keys: Vec<(String, String)> = scene.lanes.iter().map(|l| (l.key.clone(), l.source_key.clone())).collect();
         let drum_rows = self
@@ -125,7 +141,7 @@ impl DrumView {
             let Some(index) = drum.drum_row_index else { continue };
             let members = if drum.rows.is_empty() { drum.row.into_iter().collect() } else { drum.rows.clone() };
             let colour_keys: HashSet<&str> = members.iter().filter_map(|&m| scene.lanes.get(m)).map(|l| l.colour_key.as_str()).collect();
-            if !colour_keys.is_empty() && colour_keys.is_subset(&wanted) {
+            if !colour_keys.is_empty() && colour_keys.iter().any(|&k| wanted.contains(k)) {
                 rows.push(index);
                 taken.extend(colour_keys);
             }

@@ -1,4 +1,4 @@
-//! View › Time signatures… and Grid ▾'s Time signatures… (Tauri `openTimeSignatures` in
+//! Transport meter (Tauri `openTimeSignatures` in
 //! `editor/dialogs-edit.js`): one change per line ("33 7/8" for 7/8 from bar 33), applied to the
 //! editor ruler (`set_time_signatures`).
 
@@ -16,7 +16,7 @@ thread_local! {
     static ASK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Set by Grid ▾'s button; the window opens on the next frame.
+/// Set by the transport meter; the window opens on the next frame.
 pub fn request_open() {
     #[cfg(not(test))]
     ASK.store(true, Ordering::Relaxed);

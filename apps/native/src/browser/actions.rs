@@ -5,7 +5,7 @@ use super::Browser;
 use super::imports::{self, ImportThen};
 use crate::browser_preview::PreviewAction;
 use crate::browser_table::TableEvent;
-use dawsu_application::media_pool::{AudioFileMetadata, MediaLocation, MediaSampleEntry, resolve_importable_sample, resolve_media_path};
+use dawsu_application::media_pool::{AudioFileMetadata, MediaLocation, MediaSampleEntry, resolve_importable_sample, resolve_location_root, resolve_media_path};
 use dawsu_application::sample_trim::ImportSource;
 use dawsu_application::{Application, view::SceneSnapshot};
 use std::path::Path;
@@ -19,11 +19,46 @@ pub(crate) fn visible_keys(state: &Browser) -> Vec<String> {
 
 /// The selected rows that are on show, in list order (the primary one when none is multi-picked).
 pub(crate) fn selected_visible(state: &Browser) -> Vec<String> {
-    let shown = visible_keys(state);
-    if !state.selected_keys.is_empty() {
-        return shown.into_iter().filter(|k| state.selected_keys.contains(k)).collect();
+    if state.selected_keys.is_empty() && state.selected_key.is_none() {
+        return Vec::new();
     }
-    state.selected_key.iter().filter(|k| shown.contains(k)).cloned().collect()
+    let (Some(source), Some(cache)) = (&state.source, &state.query_cache) else { return Vec::new() };
+    let entries = source.entries.as_slice();
+    let mut keys: std::collections::HashSet<_> = state.selected_keys.iter().collect();
+    if let Some(key) = &state.selected_key {
+        keys.insert(key);
+    }
+    cache
+        .result
+        .rows
+        .iter()
+        .filter_map(|row| {
+            let key = &entries.get(row.entry_index)?.rel_path;
+            keys.contains(key).then(|| key.clone())
+        })
+        .collect()
+}
+
+/// Keep hidden selections for when the filter clears, but never audition or assign a hidden primary.
+pub(crate) fn sync_primary(app: &mut Application, state: &mut Browser, root: Option<&Path>) {
+    let keys = selected_visible(state);
+    state.visible_picks = keys.len();
+    state.missing_pick = keys.is_empty()
+        && !state.selected_keys.is_empty()
+        && state.source.as_ref().is_some_and(|s| !s.entries.as_slice().iter().any(|e| state.selected_keys.contains(&e.rel_path)));
+    let keep = state.selected_key.as_ref().is_some_and(|key| keys.contains(key));
+    let changed = !keep && (state.selected_key.is_some() || !keys.is_empty());
+    if changed {
+        state.selected_key = keys.last().cloned();
+    }
+    state.primary_index = state.selected_key.as_ref().and_then(|k| state.source.as_ref()?.entries.as_slice().iter().position(|e| &e.rel_path == k));
+    if !changed {
+        return;
+    }
+    app.cancel_media_preview();
+    if let Some(entry) = state.primary_index.and_then(|i| state.source.as_ref()?.entries.as_slice().get(i)) {
+        trigger_preview(app, state, root, entry, app.preferences().media_auto_play);
+    }
 }
 
 fn entry_at(state: &Browser, idx: usize) -> Option<MediaSampleEntry> {
@@ -49,6 +84,7 @@ pub(crate) fn handle_table_event(
     let auto_play = app.preferences().media_auto_play;
     match ev {
         TableEvent::Pick { idx, ctrl, shift } => {
+            state.confirm_delete_mapset = None;
             let Some(entry) = entry_at(state, idx) else { return };
             let key = entry.rel_path.clone();
             if shift {
@@ -62,7 +98,8 @@ pub(crate) fn handle_table_event(
                 if let Some(pos) = state.selected_keys.iter().position(|k| k == &key) {
                     state.selected_keys.remove(pos);
                     if state.selected_key.as_deref() == Some(key.as_str()) {
-                        state.selected_key = state.selected_keys.last().cloned();
+                        state.selected_key = None;
+                        app.cancel_media_preview();
                     }
                 } else {
                     if state.selected_keys.is_empty()
@@ -82,15 +119,23 @@ pub(crate) fn handle_table_event(
             }
         }
         TableEvent::MoveFocus(idx) => {
+            state.confirm_delete_mapset = None;
             if let Some(entry) = entry_at(state, idx) {
                 select_one(state, entry.rel_path.clone());
                 trigger_preview(app, state, root, &entry, auto_play);
             }
         }
-        TableEvent::TogglePlay => app.toggle_media_preview_playback(),
+        TableEvent::TogglePlay => {
+            if app.media_preview_snapshot().is_some_and(|s| Some(&s.key) == state.selected_key.as_ref()) {
+                app.toggle_media_preview_playback();
+            }
+        }
         TableEvent::Assign(idx) => {
             if let Some(entry) = entry_at(state, idx) {
-                select_one(state, entry.rel_path.clone());
+                if state.selected_key.as_deref() != Some(&entry.rel_path) {
+                    select_one(state, entry.rel_path.clone());
+                    trigger_preview(app, state, root, &entry, false);
+                }
                 assign_to_active_lane(app, scene, state, &entry.rel_path);
             }
         }
@@ -108,7 +153,23 @@ pub(crate) fn handle_table_event(
                 tags.set_tag(root_key, &keys, &tag, on);
             }
         }
+        TableEvent::DeleteMapset(idx) => {
+            if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || app.document().is_none() {
+                return;
+            }
+            let Some(entry) = entry_at(state, idx) else { return };
+            let keys = if state.selected_keys.contains(&entry.rel_path) {
+                selected_visible(state)
+            } else {
+                select_one(state, entry.rel_path.clone());
+                vec![entry.rel_path]
+            };
+            if !keys.is_empty() {
+                state.confirm_delete_mapset = Some(keys);
+            }
+        }
     }
+    sync_primary(app, state, root);
 }
 
 /// Starts the preview of `entry` (decoded in the background).
@@ -141,7 +202,7 @@ pub(crate) fn import_source(app: &Application, location: &MediaLocation, rel_key
 
 /// Puts `rel_key` on the active lane (Enter, double-click, Select, Assign).
 pub(crate) fn assign_to_active_lane(app: &mut Application, scene: Option<&SceneSnapshot>, state: &mut Browser, rel_key: &str) {
-    if app.is_busy() {
+    if super::edit_block(app).is_some() {
         return;
     }
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
@@ -154,8 +215,7 @@ pub(crate) fn assign_to_active_lane(app: &mut Application, scene: Option<&SceneS
     }
 }
 
-/// Adds `keys` as new lanes (Import).
-pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: &[String]) {
+fn queue_keys(app: &mut Application, state: &mut Browser, keys: &[String], then: ImportThen) {
     let Some(map) = app.document().map(|d| d.path.clone()) else { return };
     let location = state.location.clone();
     let mut sources = Vec::new();
@@ -174,8 +234,37 @@ pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: 
         }
         return;
     }
-    let then = if keys.len() == 1 { ImportThen::AddLane } else { ImportThen::AddLanes { replace: None } };
+    let skipped = keys.len() - sources.len();
     imports::queue(app, state, map, sources, then);
+    if let Some(err) = first_err {
+        app.set_error(Some(format!("Skipped {skipped} of {} samples. {err}", keys.len())));
+    }
+}
+
+/// Adds `keys` as new lanes (or auto-fits multi-selected keys when `state.auto_fit_pack` is on).
+pub(crate) fn import_as_lanes(app: &mut Application, state: &mut Browser, keys: &[String]) {
+    let then = if keys.len() == 1 {
+        ImportThen::AddLane
+    } else if state.auto_fit_pack {
+        ImportThen::AutoFitPack
+    } else {
+        ImportThen::AddLanes { replace: None }
+    };
+    queue_keys(app, state, keys, then);
+}
+
+/// Imports every currently shown row (a filtered pack or folder) as lanes, or auto-fits matching
+/// osu! slots in place when `state.auto_fit_pack` is on.
+pub(crate) fn import_visible_pack(app: &mut Application, state: &mut Browser) {
+    if super::edit_block(app).is_some() {
+        return;
+    }
+    let keys = visible_keys(state);
+    if !(1..=128).contains(&keys.len()) {
+        return;
+    }
+    let then = if state.auto_fit_pack { ImportThen::AutoFitPack } else { ImportThen::AddLanes { replace: None } };
+    queue_keys(app, state, &keys, then);
 }
 
 /// Applies a preview-card action from either view.
@@ -191,8 +280,13 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
             app.update_preferences(|pr| pr.media_trim_to_attack = !pr.media_trim_to_attack);
             app.save_preferences();
         }
+        PreviewAction::ToggleAutoFitPack => {
+            state.auto_fit_pack = !state.auto_fit_pack;
+        }
         PreviewAction::ToggleSimilar => {
-            if let Some(key) = state.selected_key.clone() {
+            if state.query.similar_to.is_some() && state.selected_key.is_none() {
+                state.query.similar_to = None;
+            } else if let Some(key) = state.selected_key.clone() {
                 state.query.similar_to = if state.query.similar_to.as_deref() == Some(&key) { None } else { Some(key) };
             }
         }
@@ -226,5 +320,50 @@ pub(crate) fn handle_preview_action(app: &mut Application, scene: Option<&SceneS
                 tags.toggle_favorite(&root_key, &keys);
             }
         }
+        PreviewAction::DeleteMapset => {
+            if matches!(state.location, MediaLocation::Mapset) && !app.is_busy() && app.document().is_some() {
+                let selected = selected_visible(state);
+                if !selected.is_empty() {
+                    state.confirm_delete_mapset = Some(selected);
+                }
+            }
+        }
+    }
+}
+
+/// Deletes confirmed `keys` from the open mapset folder (Mapset location only), then clears
+/// selection and forces an immediate Mapset list refresh.
+pub(crate) fn confirm_delete_mapset(app: &mut Application, state: &mut Browser, keys: &[String]) {
+    state.confirm_delete_mapset = None;
+    if !matches!(state.location, MediaLocation::Mapset) || app.is_busy() || keys.is_empty() {
+        return;
+    }
+    let Some(map) = app.document().map(|d| d.path.clone()) else { return };
+    match app.delete_mapset_samples(&map, keys) {
+        Ok(_) => {
+            state.selected_key = None;
+            state.selected_keys.clear();
+            state.primary_index = None;
+            state.missing_pick = false;
+            state.visible_picks = 0;
+            state.selection_anchor = None;
+            if let Some(sim) = state.query.similar_to.as_deref()
+                && keys.iter().any(|k| k.eq_ignore_ascii_case(sim))
+            {
+                state.query.similar_to = None;
+            }
+            state.source = None;
+            state.query_cache = None;
+            state.jobs.drop_all();
+            app.cancel_media_preview();
+            let data_root = app.data_root().to_path_buf();
+            if let Ok(root) = resolve_location_root(app, &MediaLocation::Mapset) {
+                let pool = state.services.pool(&data_root);
+                pool.invalidate(&root);
+                pool.ensure_scan(root.clone());
+                state.services.fingerprints(&data_root).invalidate(&root);
+            }
+        }
+        Err(err) => app.set_error(Some(err)),
     }
 }

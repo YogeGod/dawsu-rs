@@ -473,4 +473,44 @@ mod tests {
         assert_eq!(classify_sample_tag("rimshot_tight.wav", None), "Snare");
         assert_eq!(classify_sample_tag("crossstick.wav", None), "Snare");
     }
+
+    #[test]
+    fn fat_sub_heavy_and_deep_snares_classify_as_snare_while_clicky_metal_kick_stays_kick() {
+        // Fat layered rock/metal snare: strong 72 Hz sub thump + 165 Hz shell + sustained wires.
+        let mut rng = Rng(21);
+        let sub_heavy_snare = make_clip(300.0, |t| {
+            let sub = (2.0 * std::f32::consts::PI * 72.0 * t).sin() * (-t / 0.045).exp() * 0.72;
+            let body = (2.0 * std::f32::consts::PI * 165.0 * t).sin() * (-t / 0.055).exp() * 0.45;
+            let wires = rng.next_f32() * (-t / 0.095).exp() * 0.42;
+            sub + body + wires
+        });
+        // Deep low-tuned 125 Hz snare with moderate wire tail.
+        let mut rng2 = Rng(22);
+        let deep_snare = make_clip(280.0, |t| {
+            let body = (2.0 * std::f32::consts::PI * 125.0 * t).sin() * (-t / 0.065).exp() * 0.80;
+            let wires = rng2.next_f32() * (-t / 0.085).exp() * 0.30;
+            body + wires
+        });
+        // Clicky metal kick: short 5 ms beater click at 3.8 kHz + clean 55 Hz sub boom tail.
+        let mut phase = 0.0_f32;
+        let clicky_kick = make_clip(240.0, |t| {
+            let f = 54.0 + 95.0 * (-t / 0.024).exp();
+            phase += 2.0 * std::f32::consts::PI * f / SR as f32;
+            let boom = phase.sin() * (-t / 0.070).exp() * 0.88;
+            let click = (2.0 * std::f32::consts::PI * 3800.0 * t).sin() * (-t / 0.0025).exp() * 0.55;
+            boom + click
+        });
+
+        let lanes = vec![file_lane("soft-hitclap.wav"), file_lane("normal-hitclap.wav"), file_lane("drum-hitnormal.wav")];
+        let mut clips: HashMap<SampleIdentity, Arc<AudioClip>> = HashMap::new();
+        clips.insert(SampleIdentity::File("soft-hitclap.wav".into()), sub_heavy_snare);
+        clips.insert(SampleIdentity::File("normal-hitclap.wav".into()), deep_snare);
+        clips.insert(SampleIdentity::File("drum-hitnormal.wav".into()), clicky_kick);
+
+        let kit = auto_detect_drum_map(&lanes, |id| clips.get(id).cloned());
+        let find = |lane_file: &str| kit.rows.iter().find(|r| r.lane.as_deref() == Some(&format!("BeatmapFile|{lane_file}"))).map(|r| r.name.as_str());
+        assert_eq!(find("soft-hitclap.wav"), Some("Snare"), "sub-heavy snare must not classify as Kick");
+        assert_eq!(find("normal-hitclap.wav"), Some("Snare 2"), "deep low-tuned snare must not classify as Kick");
+        assert_eq!(find("drum-hitnormal.wav"), Some("Kick"), "clicky metal kick must stay Kick");
+    }
 }

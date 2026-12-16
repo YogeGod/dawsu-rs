@@ -2477,7 +2477,13 @@ mod tests {
             std::fs::write(path, b"RIFFmapper").unwrap();
         }
         std::fs::write(map.scratch.path("Sibling.osu"), MAP.replace("DIFF", "Sibling").replace("EVENTS", "Sample,1000,0,\"soft-hitclap5.wav\",80")).unwrap();
-        let mut app = opened(&map.source);
+        // The archive guard watches every .osu below the mapset. Keep the background
+        // snapshot and backups outside it, just as they are for a real Songs folder.
+        let data = Scratch::new("export-takeover-data");
+        let mut app = Application::headless_with_projects(data.path("data"));
+        app.request_open(map.source.clone());
+        wait_main(&mut app);
+        assert!(app.error.is_none(), "{:?}", app.error);
         let options = ExportOptions { targets: vec![map.target.clone()], take_over_samples: true, ..ExportOptions::default() };
         let id = app.request_export_preview(options).unwrap();
         wait_preview(&mut app);

@@ -278,6 +278,131 @@ pub fn show_controls(ui: &mut egui::Ui, app: &mut Application, info: &SliderBody
     });
 }
 
+/// Group-editing controls for 2+ selected sliders in Left Inspector › Selection › Slider body sounds,
+/// applying every change across `body_indices` in a single Undo step.
+pub fn show_multi_controls(ui: &mut egui::Ui, app: &mut Application, body_indices: &[usize], vol_draft: &mut Option<i32>, busy: bool) {
+    let infos: Vec<SliderBodyInfo> = body_indices.iter().filter_map(|&i| app.slider_body_info(i)).collect();
+    if infos.is_empty() {
+        *vol_draft = None;
+        return;
+    }
+    let p = theme::palette();
+
+    // 1. Slide & tick sample set (Normal | Soft | Drum).
+    let first_set = infos[0].set;
+    let mixed_set = infos.iter().any(|b| b.set != first_set);
+    let uniform_set = (!mixed_set).then_some(first_set).flatten();
+    let any_settable = infos.iter().any(|b| b.set.is_some());
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Slide & tick").size(11.5).color(p.secondary));
+        if mixed_set {
+            ui.label(RichText::new("· Mixed").size(10.5).color(p.muted));
+        } else if !any_settable {
+            ui.label(RichText::new("· Current sample").size(10.5).color(p.muted));
+        }
+    });
+    ui.add_space(3.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (set, label, a11y) in [
+            (SampleSet::Normal, "Normal", "Slide & tick Normal"),
+            (SampleSet::Soft, "Soft", "Slide & tick Soft"),
+            (SampleSet::Drum, "Drum", "Slide & tick Drum"),
+        ] {
+            let active = uniform_set == Some(set);
+            if seg_button(ui, !busy && any_settable, active, label, a11y).clicked()
+                && let Err(err) = app.set_slider_bodies_slide_batch(body_indices, set)
+            {
+                app.set_error(Some(err));
+            }
+        }
+    });
+
+    ui.add_space(7.0);
+
+    // 2. Slide whistle switch + whistle sample set (Normal | Soft | Drum).
+    let all_whistle = infos.iter().all(|b| b.whistle);
+    let any_whistle = infos.iter().any(|b| b.whistle);
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Slide whistle").size(11.5).color(p.secondary));
+        if any_whistle && !all_whistle {
+            ui.label(RichText::new("· Mixed").size(10.5).color(p.muted));
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let sw = ui.add_enabled_ui(!busy, |ui| crate::chrome::switch(ui, all_whistle)).inner;
+            sw.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, !busy, all_whistle, "Slide whistle"));
+            if sw.clicked()
+                && let Err(err) = app.set_slider_bodies_whistle_batch(body_indices, !all_whistle, None)
+            {
+                app.set_error(Some(err));
+            }
+        });
+    });
+    ui.add_space(3.0);
+    let eff_w = |b: &SliderBodyInfo| b.whistle_set.or(b.set);
+    let on_whistles: Vec<Option<SampleSet>> = infos.iter().filter(|b| b.whistle).map(eff_w).collect();
+    let uniform_w = match on_whistles.as_slice() {
+        [first, rest @ ..] if rest.iter().all(|s| s == first) => *first,
+        _ => None,
+    };
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (set, label, a11y) in
+            [(SampleSet::Normal, "Normal", "Whistle Normal"), (SampleSet::Soft, "Soft", "Whistle Soft"), (SampleSet::Drum, "Drum", "Whistle Drum")]
+        {
+            let active = uniform_w == Some(set);
+            if seg_button(ui, !busy, active, label, a11y).clicked()
+                && let Err(err) = app.set_slider_bodies_whistle_batch(body_indices, true, Some(set))
+            {
+                app.set_error(Some(err));
+            }
+        }
+    });
+
+    ui.add_space(7.0);
+
+    // 3. Body volume (5%..=100%, live drag draft committed once on release across all selected sliders).
+    let lo = infos.iter().map(|b| b.volume.clamp(5, 100)).min().unwrap_or(100);
+    let hi = infos.iter().map(|b| b.volume.clamp(5, 100)).max().unwrap_or(100);
+    let mut vol = vol_draft.unwrap_or_else(|| if lo == hi { lo } else { (lo + hi) / 2 });
+    let readout = if vol_draft.is_some() || lo == hi { format!("{vol}%") } else { format!("{lo}–{hi}%") };
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Body volume").size(11.5).color(p.secondary));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(RichText::new(readout).size(11.5).monospace().color(p.text));
+        });
+    });
+    let slider_resp = ui.add_enabled(!busy, egui::Slider::new(&mut vol, 5..=100).show_value(false));
+    if slider_resp.dragged() {
+        *vol_draft = Some(vol);
+    }
+    if slider_resp.drag_stopped() || (slider_resp.changed() && !slider_resp.dragged()) {
+        *vol_draft = None;
+        if let Err(err) = app.set_slider_bodies_volume_batch(body_indices, vol) {
+            app.set_error(Some(err));
+        }
+    }
+    ui.label(RichText::new("Changing body volume also updates slider heads.").size(10.0).color(p.muted));
+
+    ui.add_space(6.0);
+    let total_ticks: usize = infos.iter().map(|b| b.tick_times_ms.len()).sum();
+    ui.label(RichText::new(format!("{} sliders · {total_ticks} ticks", infos.len())).size(10.5).color(p.muted));
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if preview_button(ui, !busy, "▶ Slide", &format!("Preview {}", infos[0].slide_label)).clicked()
+            && let Err(err) = app.audition_slider_body(infos[0].index, SliderBodyPreview::Slide)
+        {
+            app.set_error(Some(err));
+        }
+        if preview_button(ui, !busy, "▶ Whistle", &format!("Preview {}", infos[0].whistle_label)).clicked()
+            && let Err(err) = app.audition_slider_body(infos[0].index, SliderBodyPreview::Whistle)
+        {
+            app.set_error(Some(err));
+        }
+    });
+}
+
 fn seg_button(ui: &mut egui::Ui, enabled: bool, active: bool, label: &str, a11y_label: &str) -> egui::Response {
     let p = theme::palette();
     let font = if active { theme::semibold(11.0) } else { FontId::proportional(11.0) };
@@ -309,4 +434,32 @@ fn preview_button(ui: &mut egui::Ui, enabled: bool, label: &str, tip: &str) -> e
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .min_size(vec2(64.0, 22.0));
     ui.add_enabled(enabled, btn).on_hover_text(tip)
+}
+
+/// Right-click context menu for one or multiple selected slider bars in the `Slider sounds` drawer.
+pub(crate) fn bar_context_menu(resp: &egui::Response, body_index: usize, selected: &[usize], actions: &mut Vec<crate::timeline::Action>) {
+    let targets = if selected.len() > 1 && selected.contains(&body_index) { selected.to_vec() } else { vec![body_index] };
+    let scope = if targets.len() > 1 { format!("{} sliders", targets.len()) } else { "slider".to_owned() };
+    resp.context_menu(|ui| {
+        crate::theme::menu(ui);
+        ui.label(RichText::new(format!("Apply to {scope}")).size(11.0).color(theme::palette().muted));
+        ui.separator();
+        for (set, label) in [(SampleSet::Normal, "Slide: Normal"), (SampleSet::Soft, "Slide: Soft"), (SampleSet::Drum, "Slide: Drum")] {
+            if ui.button(label).clicked() {
+                actions.push(crate::timeline::Action::SetSliderSlideBatch { bodies: targets.clone(), set });
+                ui.close();
+            }
+        }
+        ui.separator();
+        for (set, label) in [(SampleSet::Normal, "Whistle: Normal"), (SampleSet::Soft, "Whistle: Soft"), (SampleSet::Drum, "Whistle: Drum")] {
+            if ui.button(label).clicked() {
+                actions.push(crate::timeline::Action::SetSliderWhistleBatch { bodies: targets.clone(), whistle: true, set: Some(set) });
+                ui.close();
+            }
+        }
+        if ui.button("Remove whistle").clicked() {
+            actions.push(crate::timeline::Action::SetSliderWhistleBatch { bodies: targets.clone(), whistle: false, set: None });
+            ui.close();
+        }
+    });
 }

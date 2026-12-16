@@ -16,7 +16,7 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
     let active_filters = state.query.active_filter_count();
     let filter_label = if !state.filters_open && active_filters > 0 { format!("Filters · {active_filters}") } else { "Filters".into() };
     let filter_w = if !state.filters_open && active_filters > 0 { 76.0 } else { 62.0 };
-    let loc_w = (avail - filter_w - 28.0 - 8.0).max(96.0);
+    let loc_w = (avail - filter_w - 28.0 - 8.0).max(60.0);
 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
@@ -30,7 +30,7 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
         let is_custom = matches!(state.location, MediaLocation::Custom { .. });
         let has_doc = app.document().is_some();
 
-        egui::ComboBox::from_id_salt("media-location").width(loc_w).selected_text(RichText::new(loc_label).size(11.5).color(p.text)).show_ui(ui, |ui| {
+        let menu = |ui: &mut egui::Ui| {
             if ui.selectable_label(state.location == MediaLocation::Mapset, "Mapset Folder").clicked() {
                 switch_location = Some(MediaLocation::Mapset);
             }
@@ -62,6 +62,11 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
             {
                 browse_file = true;
             }
+        };
+        // ComboBox::width is a minimum. Give long folder names a real truncation boundary.
+        ui.allocate_ui(egui::vec2(loc_w, 24.0), |ui| {
+            let label = RichText::new(loc_label).size(11.5).color(p.text);
+            egui::ComboBox::from_id_salt("media-location").width(loc_w).truncate().selected_text(label).show_ui(ui, menu);
         });
 
         if let Some(next) = switch_location

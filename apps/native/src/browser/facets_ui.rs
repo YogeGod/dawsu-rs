@@ -375,3 +375,41 @@ pub(crate) fn active_row(ui: &mut egui::Ui, filters: &mut BrowserFilters, facets
         }
     });
 }
+
+pub(crate) const AUTO_FIT_TOOLTIP: &str = "Replace samples in matching osu! slots and add unmatched samples as lanes. Undo once to reverse the batch.";
+
+pub(crate) fn group_label(scope: &str, count: usize, auto: bool) -> String {
+    let verb = if auto { "Auto-fit" } else { "Import" };
+    format!("{verb} {scope} ({count})")
+}
+
+pub(crate) struct PackImportState {
+    pub pack_active: bool,
+    pub folder_active: bool,
+    pub shown: usize,
+    pub blocked: Option<&'static str>,
+}
+
+pub(crate) fn pack_import_strip(ui: &mut egui::Ui, info: PackImportState, auto_fit_pack: &mut bool) -> bool {
+    use crate::browser_preview::{Style, button};
+    if !info.pack_active && !info.folder_active {
+        return false;
+    }
+    let scope = if info.pack_active { "pack" } else { "folder" };
+    let reason = match info.shown {
+        0 => Some("No matching samples."),
+        129.. => Some("Filter to 128 files or fewer."),
+        _ => info.blocked,
+    };
+    if let Some(msg) = reason {
+        ui.colored_label(crate::theme::palette().warning, RichText::new(msg).size(12.));
+        if !(1..=128).contains(&info.shown) {
+            return false;
+        }
+    }
+    let label = group_label(scope, info.shown, *auto_fit_pack);
+    let tip = if *auto_fit_pack { AUTO_FIT_TOOLTIP.to_owned() } else { format!("Add or reveal lanes for all matching files in this {scope}.") };
+    let clicked = button(ui, &label, egui::vec2(ui.available_width(), 30.), Style::Group, reason, &tip).clicked();
+    ui.checkbox(auto_fit_pack, RichText::new("Auto-fit to current map").size(11.)).on_hover_text(AUTO_FIT_TOOLTIP);
+    clicked && reason.is_none()
+}

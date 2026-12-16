@@ -14,6 +14,114 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use std::fs;
 use std::time::{Duration, Instant};
 
+#[test]
+fn design_c_editor_font_coverage_and_readout_widths() {
+    let scratch = Scratch::new("design-c-fonts");
+    let h = build_harness(&scratch);
+    h.ctx.fonts_mut(|f| {
+        let mono = egui::FontId::monospace(18.);
+        for (face, expected) in [
+            (egui::FontId::proportional(13.), "Lato"),
+            (crate::theme::medium(13.), "Lato"),
+            (crate::theme::semibold(13.), "Lato Semibold"),
+            (mono.clone(), "Roboto Mono"),
+        ] {
+            assert_eq!(f.definitions().families[&face.family][0], expected);
+            assert!(f.has_glyphs(&face, "⚠✓−∞…0123456789"));
+        }
+        let width = |f: &mut egui::epaint::text::FontsView<'_>, s: &str| f.layout_no_wrap(s.to_owned(), mono.clone(), egui::Color32::WHITE).size().x;
+        assert_eq!(width(f, "11:11.111"), width(f, "08:58.888"));
+        assert_eq!(width(f, "−11.11"), width(f, "−88.88"));
+    });
+}
+
+#[test]
+fn design_c_inspector_separates_lane_gain_and_hit_volume() {
+    let scratch = Scratch::new("design-c-inspector");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(4);
+    let count = selection_count(h.state());
+    assert!(count > 1);
+    let active = h.state().app.active_lane();
+    let volumes = crate::inspector::selected_volume_range(&h.state().lanes).unwrap();
+    let lane_label = h.get_by_label("Active lane").rect();
+    let start = h.get_by_role_and_label(egui::accesskit::Role::Label, "Start").rect();
+    let volume = h.get_by_role_and_label(egui::accesskit::Role::Label, "Hit volume").rect();
+    let summary = h.get_by_label("What plays here").rect();
+    assert!(lane_label.bottom() < start.top() && start.bottom() < volume.top() && volume.bottom() < summary.top());
+    h.get_by_label("Track presets").click();
+    h.run_steps(3);
+    h.get_by_label("Soft (70%)").click();
+    h.run_steps(4);
+    assert!((h.state().scene.as_ref().unwrap().lanes[active].gain - 0.7).abs() < 0.001);
+    assert_eq!(crate::inspector::selected_volume_range(&h.state().lanes).unwrap(), volumes);
+    assert_eq!(selection_count(h.state()), count);
+    // Narrow Inspector names must stop before the presets button, including multi-byte labels.
+    h.set_size(egui::vec2(976., 948.));
+    h.run_steps(8);
+    let name = "Normal 128 · Très longue piste · αβγδ · дорожка";
+    let lane = h.state_mut().lanes.rows.iter_mut().find(|row| row.members.contains(&active)).unwrap();
+    lane.name = name.into();
+    h.run_steps(2);
+    let title = h.get_by_role_and_label(egui::accesskit::Role::Label, name).rect();
+    let preset = h.get_by_label("Track presets").rect();
+    assert!(title.right() < preset.left());
+    assert_rect_in_viewport(title, h.state().zones.left_inspector.unwrap(), "active lane name");
+    let gain = h.get_by_role_and_label(egui::accesskit::Role::Slider, "Track gain").rect();
+    assert!(gain.width() >= 60., "compact gain needs a usable track, got {gain:?}");
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Move").is_none());
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Duplicate").is_none());
+    h.get_by_label("More selection actions").click();
+    h.run_steps(3);
+    assert!(h.query_by_role_and_label(egui::accesskit::Role::Button, "Duplicate").is_some());
+}
+
+#[test]
+fn design_c_mixer_uses_the_centre_and_restores_the_saved_height() {
+    let scratch = Scratch::new("design-c-mixer-layout");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1936., 1048.));
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().app.update_preferences(|p| {
+        p.show_browser = true;
+        p.show_inspector = true;
+        p.show_controller = true;
+    });
+    h.state_mut().mixer.open();
+    h.state_mut().view.sizes.mixer = Some(300.);
+    for (w, height, expected_w, expected_h) in [(1920., 1032., 1388., 300.), (960., 932., 765., 208.), (601., 932., 601., 58.), (1920., 1032., 1388., 300.)] {
+        h.set_size(egui::vec2(w + 16., height + 16.));
+        h.run_steps(12);
+        let n = h.state();
+        let mixer = n.mixer_rect.unwrap();
+        let timeline = n.view.drop_geom.timeline;
+        assert!((mixer.width() - expected_w).abs() <= 1. && (mixer.height() - expected_h).abs() <= 1., "mixer at {w}: {mixer:?}");
+        assert_eq!(mixer.left(), timeline.left());
+        assert_eq!(mixer.right(), timeline.right());
+        assert_eq!(n.view.sizes.mixer, Some(300.));
+        if w == 1920. {
+            use egui::accesskit::Role;
+            let x = n.view.drop_geom.time_left + n.view.x_of(1000.);
+            let heights =
+                |h: &Harness<'_, crate::Native>| ["Song fader", "Master fader"].map(|name| h.get_by_role_and_label(Role::Slider, name).rect().height());
+            let saved = heights(&h);
+            h.get_by_role_and_label(Role::Button, "Expand").click();
+            h.run_steps(4);
+            assert_eq!(heights(&h), saved.map(|v| v + 120.));
+            assert_eq!(h.state().view.drop_geom.time_left + h.state().view.x_of(1000.), x);
+            h.get_by_role_and_label(Role::Button, "Collapse").click();
+            h.run_steps(4);
+            assert_eq!(h.state().mixer_rect.unwrap(), mixer);
+            assert_eq!(heights(&h), saved);
+        }
+    }
+}
+
 /// Performs a real primary-button click at `pos` on the egui canvas.
 fn click_canvas(harness: &mut Harness<'_, crate::Native>, pos: egui::Pos2) {
     harness.input_mut().events.push(egui::Event::PointerMoved(pos));
@@ -536,4 +644,94 @@ fn workspace_drag_grips_persist_dimensions() {
     check(h.state());
     drop(h);
     check(open().state());
+}
+
+#[test]
+fn design_c_overlay_uses_a_single_action_row_and_keeps_numeric_entry() {
+    use egui::accesskit::Role::{Button, TextInput};
+    let scratch = Scratch::new("inspector-action-row");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(6);
+    let count = selection_count(h.state());
+    assert!(count > 1);
+    h.set_size(egui::vec2(617., 948.));
+    h.run_steps(8);
+    h.get_by_role_and_label(Button, "Left Inspector").click();
+    h.run_steps(8);
+    let overlay = h.state().zones.left_inspector.unwrap();
+    let summary = h.get_by_label("What plays here").rect();
+    assert!((summary.center().y - overlay.top() - 449.).abs() < 22., "summary {summary:?} vs overlay {overlay:?}");
+    let button = |s: &str| h.get_by_role_and_label(Button, s).rect();
+    assert!(h.query_by_role_and_label(Button, "Move").is_none());
+    let start = h.get_by_role_and_label(TextInput, "Start").rect();
+    assert!(start.width() >= 120. && overlay.contains_rect(start));
+    let more = button("More selection actions");
+    for name in ["Quantize…", "Repeat…"] {
+        let r = button(name);
+        assert!(overlay.contains_rect(r) && (r.center().y - more.center().y).abs() <= 1.);
+    }
+    h.get_by_label("More selection actions").click();
+    h.run_steps(5);
+    assert!(h.query_by_role_and_label(TextInput, "Hit volume").is_some());
+    for name in ["Duplicate", "Delete", "Audition selected hits", "−5", "+5"] {
+        assert!(h.query_by_role_and_label(Button, name).is_some(), "{name}");
+    }
+    assert_eq!(selection_count(h.state()), count);
+}
+#[test]
+fn design_c_wide_inspector_puts_numeric_volume_and_steps_on_one_line() {
+    use egui::accesskit::Role::{Button, Label, TextInput};
+    let scratch = Scratch::new("design-c-volume-row");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(1936., 1048.));
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.key_press_modifiers(CTRL, egui::Key::A);
+    h.run_steps(7);
+    let area = h.state().zones.left_inspector.unwrap();
+    let label = h.get_by_role_and_label(Label, "Hit volume").rect();
+    let entry = h.get_by_role_and_label(TextInput, "Hit volume").rect();
+    let plus = h.get_by_role_and_label(Button, "+5").rect();
+    assert!(area.contains_rect(entry) && area.contains_rect(plus));
+    assert!(
+        (entry.center().y - label.center().y).abs() < 2. && (plus.center().y - label.center().y).abs() < 2.,
+        "label {label:?} entry {entry:?} plus {plus:?}"
+    );
+    assert!(entry.left() >= plus.right() && plus.left() > label.right());
+}
+
+#[test]
+fn compact_panel_escape_then_drag_allows_immediate_undo_and_redo() {
+    let scratch = Scratch::new("compact-undo-drag");
+    let (source, _) = copy_synthetic_multi_diff(&scratch);
+    let mut h = build_harness_with_size(&scratch, egui::vec2(617., 948.));
+    open_copied_map(&mut h, source);
+    h.state_mut().app.reset_fresh_open_for_tests();
+    h.state_mut().view.ms_per_px = 4.;
+    h.state_mut().view.start_ms = 0.;
+    h.run_steps(8);
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Side Panel").click();
+    h.run_steps(6);
+    assert!(h.state().zones.right_zone.is_some());
+    h.key_press(egui::Key::Escape);
+    h.run_steps(4);
+    let n = h.state();
+    assert!(n.zones.right_zone.is_none());
+    let (_, r) = n.view.header_rects.iter().find(|(i, _)| n.lanes.rows[*i].hits_ms.contains(&1000.)).unwrap();
+    let from = egui::pos2(r.right() + n.view.x_of(1000.), r.center().y);
+    drag_canvas(&mut h, from, from + egui::vec2(32., 0.));
+    let start = |n: &crate::Native| n.scene.as_ref().unwrap().selection.as_ref().unwrap().start;
+    let moved = start(h.state());
+    assert!(moved > 1000. && h.state().app.is_dirty());
+    h.key_press_modifiers(CTRL, egui::Key::Z);
+    h.run_steps(3);
+    assert!(!h.state().app.is_dirty(), "Ctrl+Z must reach the timeline after a drag");
+    assert_eq!(start(h.state()), 1000.);
+    h.key_press_modifiers(CTRL, egui::Key::Y);
+    h.run_steps(3);
+    assert_eq!(start(h.state()), moved);
 }
