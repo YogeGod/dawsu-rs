@@ -486,6 +486,7 @@ pub(crate) fn expected_window_title_for_doc(doc: &Document) -> String {
     }
 }
 
+#[allow(clippy::disallowed_methods)] // Keeps doc.files strictly on-disk while decompiling with pending samples.
 fn parse_disk_osu_worker(generation: u64, path: PathBuf, last_sha: &str, pending: &crate::pending::Pending) -> DiskParseOutcome {
     let Ok(bytes) = std::fs::read(&path) else {
         return DiskParseOutcome::TransientError;
