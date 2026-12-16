@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 // One-command handoff verifier for dawsu-rs.
 //
-// Usage: node tools/verify-handoff.mjs [--auto] [--ui-only] [--with-everyday] [--nextest] [--help]
+// Usage: node tools/verify-handoff.mjs [--auto] [--ui-only] [--with-everyday] [--nextest | --no-nextest] [--help]
 //
 // Checks (the editor is the native egui app, apps/native, since the W5-3 cutover):
 //   1. Git working tree cleanliness (warns if dirty)
 //   1b. cargo fmt --all -- --check (also runs under --auto when no Rust file changed; skipped with --ui-only)
 //   2. cargo clippy --workspace --all-targets --locked -- -D warnings
-//   3. cargo test --workspace --locked --no-fail-fast (or cargo nextest with --nextest)
+//   3. cargo nextest run --workspace --locked --no-fail-fast (auto-detected; falls back to cargo test or --no-nextest)
 //   4. cargo build -p dawsu-native --locked (the editor binary)
 //   4b. cargo check --workspace --no-default-features --locked, and
 //       cargo check -p dawsu-native --no-default-features --locked (the editor without osu!'s
 //       CC BY-NC default sounds; the workspace check alone still gets them through ui-workbench)
-//   4d. cargo clippy and cargo test (cargo nextest run with --nextest) of dawsu-native and
+//   4d. cargo clippy and cargo nextest run (or cargo test) of dawsu-native and
 //       dawsu-test-helper with --features dawsu-native/test-helper (the GUI Test Helper, test
 //       builds only; the steps above never build it)
 //      Steps 2-4d are skipped with --ui-only, or with --auto when no Rust/Cargo file changed.
@@ -137,7 +137,7 @@ function parseCliArgs(argv) {
     auto: false,
     uiOnly: false,
     withEveryday: false,
-    nextest: false,
+    nextest: null,
     help: false,
   };
   for (const arg of argv) {
@@ -145,10 +145,20 @@ function parseCliArgs(argv) {
     else if (arg === "--ui-only") opts.uiOnly = true;
     else if (arg === "--with-everyday") opts.withEveryday = true;
     else if (arg === "--nextest") opts.nextest = true;
+    else if (arg === "--no-nextest") opts.nextest = false;
     else if (arg === "--help" || arg === "-h") opts.help = true;
     else throw new Error(`Unknown argument: ${arg}`);
   }
   return opts;
+}
+
+export function resolveUseNextest(nextestOpt, hasNextest) {
+  return nextestOpt === null ? Boolean(hasNextest) : Boolean(nextestOpt);
+}
+
+function isNextestInstalled(rustEnv) {
+  const res = spawnSync("cargo", ["nextest", "--version"], { cwd: repo, env: rustEnv, encoding: "utf8" });
+  return res.status === 0;
 }
 
 function printHelp() {
@@ -158,7 +168,8 @@ Options:
   --auto           Run the format check, but skip Clippy, Rust tests, the editor build, the feature-off checks and the GUI Test Helper checks when no Rust/Cargo files changed
   --ui-only        Unconditionally skip the format check, Clippy, Rust tests, the editor build, the feature-off checks, the GUI Test Helper checks and the node tests
   --with-everyday  Report SKIP reminder for manual native checklist (egui_kittest runs in cargo test)
-  --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests
+  --nextest        Use cargo nextest run --workspace --locked --no-fail-fast for Rust tests (auto-detected by default when installed)
+  --no-nextest     Force cargo test instead of cargo nextest run even when nextest is installed
   --help, -h       Show this help and exit`);
 }
 
@@ -360,13 +371,14 @@ function main() {
     }
   };
 
+  const useNextest = resolveUseNextest(opts.nextest, skipRustChecks ? false : isNextestInstalled(rustEnv));
   const clippyLabel = "Clippy lints (cargo clippy --workspace --all-targets --locked -- -D warnings)";
-  const testLabel = opts.nextest
+  const testLabel = useNextest
     ? "Rust tests (cargo nextest run --workspace --locked --no-fail-fast)"
     : "Rust tests (cargo test --workspace --locked --no-fail-fast)";
 
   const buildLabel = "Editor build (cargo build -p dawsu-native --locked)";
-  const helperChecks = featureOnChecks({ nextest: opts.nextest });
+  const helperChecks = featureOnChecks({ nextest: useNextest });
   if (skipRustChecks) {
     section("Rust Clippy, Workspace Tests & Editor Build");
     for (const label of [clippyLabel, testLabel, buildLabel, ...[...FEATURE_OFF_CHECKS, ...helperChecks].map(check => check.label)]) {
@@ -383,7 +395,7 @@ function main() {
         { env: rustEnv }
       )
     );
-    const testArgs = opts.nextest
+    const testArgs = useNextest
       ? ["nextest", "run", "--workspace", "--locked", "--no-fail-fast"]
       : ["test", "--workspace", "--locked", "--no-fail-fast"];
     results.push(runCommand(testLabel, "cargo", testArgs, { env: rustEnv }));

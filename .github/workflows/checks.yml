@@ -29,14 +29,10 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: Tests on Windows
-          - os: ubuntu-latest
-            name: Tests on Linux
-          - os: macos-latest
-            name: Tests on macOS
+      # GitHub's hosted macOS arm64 pool regularly cancels queued PR jobs after 15m. Run Linux +
+      # Windows on every PR, and include macOS on main pushes and manual dispatches (tags build
+      # both macOS arm64 and x64 in release.yml).
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"os":"windows-latest","name":"Tests on Windows"},{"os":"ubuntu-latest","name":"Tests on Linux"}]}' || '{"include":[{"os":"windows-latest","name":"Tests on Windows"},{"os":"ubuntu-latest","name":"Tests on Linux"},{"os":"macos-latest","name":"Tests on macOS"}]}') }}
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"

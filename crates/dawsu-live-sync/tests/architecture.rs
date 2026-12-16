@@ -1,6 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+fn parse_dotted_crate(header: &str, prefix: &str) -> Option<String> {
+    let rest = header.strip_prefix(prefix)?;
+    let crate_name = rest.split('.').next()?.trim().trim_matches('"');
+    (!crate_name.is_empty()).then(|| crate_name.to_owned())
+}
+
 fn production_dependencies(manifest: &str) -> Vec<String> {
     let mut deps = Vec::new();
     let mut in_prod_deps = false;
@@ -10,12 +16,25 @@ fn production_dependencies(manifest: &str) -> Vec<String> {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            let section = &line[1..line.len() - 1].trim();
-            in_prod_deps = *section == "dependencies" || (section.starts_with("target.") && section.ends_with(".dependencies"));
+            let section = line[1..line.len() - 1].trim();
+            in_prod_deps = false;
+            if section == "dependencies" {
+                in_prod_deps = true;
+            } else if let Some(crate_name) = parse_dotted_crate(section, "dependencies.") {
+                deps.push(crate_name);
+            } else if section.starts_with("target.") {
+                if section.ends_with(".dependencies") {
+                    in_prod_deps = true;
+                } else if let Some(idx) = section.find(".dependencies.")
+                    && let Some(crate_name) = parse_dotted_crate(&section[idx..], ".dependencies.")
+                {
+                    deps.push(crate_name);
+                }
+            }
             continue;
         }
         if in_prod_deps && let Some((name, _)) = line.split_once('=') {
-            let key = name.split('.').next().unwrap_or("").trim();
+            let key = name.split('.').next().unwrap_or("").trim().trim_matches('"');
             if !key.is_empty() {
                 deps.push(key.to_owned());
             }
@@ -32,6 +51,40 @@ fn live_sync_uses_only_allowed_production_dependencies() {
             "unexpected dawsu-live-sync dependency: {dependency}",
         );
     }
+}
+
+#[test]
+fn production_dependencies_parses_inline_and_dotted_tables() {
+    let manifest = r#"
+[package]
+name = "example"
+
+[dependencies]
+serde = "1"
+foo.workspace = true
+
+[dependencies.tokio]
+version = "1"
+
+[dependencies.tokio.features]
+sync = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = "0.59"
+
+[target.'cfg(windows)'.dependencies.winapi]
+version = "0.3"
+
+[dev-dependencies]
+tempfile = "3"
+
+[dev-dependencies.insta]
+version = "1"
+
+[target.'cfg(unix)'.dev-dependencies.libc]
+version = "0.2"
+"#;
+    assert_eq!(production_dependencies(manifest), vec!["serde", "foo", "tokio", "tokio", "windows-sys", "winapi"]);
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {

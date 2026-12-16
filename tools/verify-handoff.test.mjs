@@ -15,6 +15,7 @@ import {
   nodeTestLabel,
   parsePorcelainZ,
   resolveTargetDir,
+  resolveUseNextest,
 } from "./verify-handoff.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -112,8 +113,34 @@ test("tools/verify-handoff.mjs --help exits 0 and lists supported flags", () => 
     encoding: "utf8",
   });
   assert.equal(res.status, 0, `expected exit 0, got ${res.status}: ${res.stderr}`);
-  for (const flag of ["--auto", "--ui-only", "--with-everyday", "--nextest"]) {
+  for (const flag of ["--auto", "--ui-only", "--with-everyday", "--nextest", "--no-nextest"]) {
     assert.ok(res.stdout.includes(flag), `expected help output to mention ${flag}`);
+  }
+});
+
+test("resolveUseNextest auto-detects nextest unless overridden", () => {
+  assert.equal(resolveUseNextest(null, true), true);
+  assert.equal(resolveUseNextest(null, false), false);
+  assert.equal(resolveUseNextest(true, false), true);
+  assert.equal(resolveUseNextest(false, true), false);
+});
+
+test("every release packaging script and installer requires the same legal docs", () => {
+  const requiredDocs = ["LICENSE", "PRIVACY.md", "README.md", "THIRD-PARTY-NOTICES.md"];
+  for (const doc of requiredDocs) {
+    assert.ok(existsSync(join(repoRoot, doc)), `missing root legal doc ${doc}`);
+  }
+  const files = [
+    "tools/package-release.ps1",
+    "installer/dawsu.iss",
+    "tools/package-macos.sh",
+    "tools/package-linux.sh",
+  ];
+  for (const rel of files) {
+    const text = readFileSync(join(repoRoot, rel), "utf8");
+    for (const doc of requiredDocs) {
+      assert.ok(text.includes(doc), `${rel} omits required legal doc ${doc}`);
+    }
   }
 });
 
