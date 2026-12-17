@@ -375,8 +375,8 @@ fn slider_answer(
         match e.kind {
             SliderEventType::Head => parts.push(Part { kind: PartKind::Head, time: e.time, samples: resolve(&node(0), folder) }),
             SliderEventType::Tick => {
-                // Stable listening establishes index and volume, not a bank change or boundary offset.
-                let current = match (cp.client, tick_sample.as_ref(), cp.sample_point_at(e.time)) {
+                // Read the ms used by the tick writer. Keep the original event time for playback.
+                let current = match (cp.client, tick_sample.as_ref(), cp.sample_point_at(e.time.round())) {
                     (ClientRules::Stable, Some(sample), Some(p)) => Some(sample.at_tick(p)),
                     _ => None,
                 };

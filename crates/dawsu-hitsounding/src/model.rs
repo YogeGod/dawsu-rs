@@ -226,13 +226,20 @@ pub struct SliderBody {
     pub(crate) decompiled_whistle: (Option<SampleSet>, SampleIdentity),
     pub(crate) whistle: bool,
     pub(crate) ticks: Vec<SongTime>,
-    pub(crate) tick_samples: Vec<(SampleIdentity, Option<i32>)>,
+    pub(crate) tick_samples: Vec<(SampleIdentity, TickOwner)>,
     pub(crate) tick: SampleIdentity,
     /// The set, volume and whistle decompile found, to tell an edited body from an untouched one.
     pub(crate) decompiled: (Option<SampleSet>, i32, bool),
 }
 
 mod slider;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TickOwner {
+    Body,
+    Repeat { node: usize, volume: i32 },
+    Timing(i32),
+}
 
 /// A slider body's editable sound: the set of its slide and ticks, its volume, and its whistle
 /// with the whistle's own set and lane.
