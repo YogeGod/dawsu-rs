@@ -42,6 +42,9 @@ pub struct Checks {
     generation: Option<u64>,
     token: Option<ViewStateToken>,
     live: Option<Receiver<Batch>>,
+    // Dropping the inspector or switching documents releases the worker's only owner.
+    owner: Arc<()>,
+    stopped: bool,
     cache: Cache,
     disk: DiskState,
     probe: Option<Receiver<DiskState>>,
@@ -52,6 +55,15 @@ pub struct Checks {
     result: Option<Arc<Outcome>>,
 }
 impl Checks {
+    pub fn stopped(&self) -> bool {
+        self.stopped
+    }
+
+    pub fn retry(&mut self) {
+        self.stopped = false;
+        self.token = None;
+    }
+
     pub fn checking(&self) -> bool {
         self.live.is_some() || self.probe.is_some()
     }
@@ -65,7 +77,16 @@ impl Checks {
         }
         let doc = app.document()?;
         self.poll_mv();
+        if self.stopped {
+            return self.live_rc_report();
+        }
         let key = app.view_state_token().without_transport();
+        // Cancel a superseded preview, but wait for its channel to close before
+        // spawning another. Rapid edits must not fan out into concurrent mixdowns.
+        if self.live.is_some() && self.token.is_some_and(|old| old != key) {
+            self.owner = Arc::new(());
+            self.token = None;
+        }
         if let Some(rx) = &self.live {
             match rx.try_recv() {
                 Ok((report, cache, disk)) => {
@@ -79,7 +100,10 @@ impl Checks {
                 }
                 Err(TryRecvError::Disconnected) => {
                     self.live = None;
-                    self.token = None
+                    if self.token.is_some() {
+                        self.stopped = true;
+                        return self.live_rc_report();
+                    }
                 }
                 Err(TryRecvError::Empty) => return self.report.clone(),
             }
@@ -127,7 +151,9 @@ impl Checks {
         self.live = Some(rx);
         self.token = Some(key);
         let mut cache = std::mem::take(&mut self.cache);
+        let owner = Arc::downgrade(&self.owner);
         std::thread::spawn(move || {
+            let cancelled = || owner.strong_count() == 0;
             let mut report = Report {
                 practice: crate::practice::is_practice_mapset_path(&path),
                 version: file.value("Metadata", "Version").unwrap_or_default(),
@@ -135,7 +161,13 @@ impl Checks {
             };
             let root = path.parent().unwrap_or(Path::new(""));
             let disk = disk_state(root);
+            if cancelled() {
+                return;
+            }
             let mut rows = scan(root, &path, &file, &hits, &pending, &mut cache);
+            if cancelled() {
+                return;
+            }
             // Use the actual Save planner (never PreparedSave::apply), including headroom,
             // prior mix reuse and green-line placement. Check the serialized result.
             let plan = inputs.map(|(base, written, owned, defaults, project, clean)| {
@@ -156,18 +188,24 @@ impl Checks {
                         clean_redundant_greenlines: clean,
                         beat_divisor_override: None,
                     },
-                    &|| false,
+                    &cancelled,
                     &mut vec![],
                     &mut |_, _| {},
                 )
             });
+            if cancelled() {
+                return;
+            }
             let mut checked = false;
             if let Some(Ok(plan)) = plan {
                 let output = OsuFile::read(plan.out.to_bytes()).file;
-                if let Decompiled::Done(saved) = decompile(&output, &[], &|| false, &mut |_, _| {}) {
+                if let Decompiled::Done(saved) = decompile(&output, &[], &cancelled, &mut |_, _| {}) {
                     report.findings = ranking_criteria::check(&saved, &output, hs);
                     checked = true;
                 }
+            }
+            if cancelled() {
+                return;
             }
             if !checked {
                 report.findings = ranking_criteria::check(&hits, &file, hs);
@@ -191,6 +229,44 @@ impl Checks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn disconnected_check_does_not_restart_on_idle_frames() {
+        let scratch = dawsu_test_support::Scratch::new("rc-worker-stop");
+        let path = scratch.path("map.osu");
+        std::fs::write(&path, "osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,1,80,1,0\n[HitObjects]\n256,192,1000,1,0,1:0:1:0:\n").unwrap();
+        let mut app = Application::headless();
+        app.document = Some(crate::Document::read(&path).unwrap());
+        let (tx, rx) = mpsc::channel();
+        drop(tx);
+        let mut checks = Checks {
+            generation: Some(app.document_generation()),
+            token: Some(app.view_state_token().without_transport()),
+            live: Some(rx),
+            ..Default::default()
+        };
+        for _ in 0..3 {
+            checks.poll(&app);
+            assert!(!checks.checking());
+        }
+        assert!(checks.stopped());
+        checks.retry();
+        assert!(!checks.stopped());
+        let (tx, rx) = mpsc::channel();
+        checks.live = Some(rx);
+        checks.token = Some(app.view_state_token().without_transport());
+        let superseded = Arc::downgrade(&checks.owner);
+        app.bump_view_revision();
+        checks.poll(&app);
+        assert!(superseded.upgrade().is_none());
+        assert!(checks.checking());
+        drop(tx);
+        let previous = Arc::downgrade(&checks.owner);
+        app.document_generation += 1;
+        app.document = None;
+        checks.poll(&app);
+        assert!(previous.upgrade().is_none());
+    }
+
     #[test]
     fn report_reads_only_clone_the_cached_arc() {
         let report = Arc::new(Report::default());

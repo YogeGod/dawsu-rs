@@ -71,7 +71,7 @@ const CAP: usize = 16 * 1024 * 1024;
 struct Connection(TcpStream, Instant);
 impl Connection {
     fn left(&self) -> io::Result<Duration> {
-        self.1.checked_duration_since(Instant::now()).ok_or(io::ErrorKind::TimedOut.into())
+        remaining(self.1)
     }
 }
 impl Read for Connection {
@@ -145,9 +145,11 @@ fn body(mut r: impl BufRead) -> io::Result<Vec<u8>> {
     }
     Ok(out)
 }
-fn request(addr: SocketAddr, data: Option<String>) -> io::Result<Vec<u8>> {
-    let deadline = Instant::now() + Duration::from_secs(if data.is_some() { 150 } else { 3 });
-    let mut c = Connection(TcpStream::connect_timeout(&addr, Duration::from_secs(2))?, deadline);
+fn remaining(deadline: Instant) -> io::Result<Duration> {
+    deadline.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or(io::ErrorKind::TimedOut.into())
+}
+fn request(addr: SocketAddr, data: Option<String>, deadline: Instant) -> io::Result<Vec<u8>> {
+    let mut c = Connection(TcpStream::connect_timeout(&addr, remaining(deadline)?.min(Duration::from_secs(2)))?, deadline);
     let method = if data.is_some() { "POST /beatmap/runChecks" } else { "GET /health" };
     let data = data.unwrap_or_default();
     let wire =
@@ -167,12 +169,13 @@ pub fn verify(folder: &Path, addr: SocketAddr) -> Outcome {
     if !addr.ip().is_loopback() {
         return Outcome::Failed("Only local connections are supported".into());
     }
-    if request(addr, None).is_err() {
+    let start = Instant::now();
+    if request(addr, None, start + Duration::from_secs(3)).is_err() {
         return Outcome::Offline;
     }
     let Some(folder) = folder.to_str() else { return Outcome::Failed("Invalid folder name".into()) };
     let data = json!({"Folder":folder,"IncludeCheckRunDelta":false,"CreateSnapshot":false,"IncludeCheckTimings":false});
-    match request(addr, Some(data.to_string())).map_err(|e| e.to_string()).and_then(|b| parse(&b)) {
+    match request(addr, Some(data.to_string()), start + Duration::from_secs(150)).map_err(|e| e.to_string()).and_then(|b| parse(&b)) {
         Ok(r) => Outcome::Ready(r),
         Err(e) => Outcome::Failed(e),
     }
@@ -221,6 +224,12 @@ mod tests {
     }
     #[test]
     fn framing() {
+        assert_eq!(remaining(Instant::now()).unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(body(&b"HTTP/1.1 302 Found\r\nLocation: /other\r\n\r\n"[..]).is_err());
+        assert_eq!(body(&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2;ext=1\r\nok\r\n0\r\n\r\n"[..]).unwrap(), b"ok");
+        assert!(body(&b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1000001\r\n"[..]).is_err());
+        let eof = (&b"HTTP/1.1 200 OK\r\n\r\n"[..]).chain(io::repeat(0).take(CAP as u64 + 1));
+        assert!(body(BufReader::new(eof)).is_err());
         for s in ["Content-Length: 2\r\n\r\nok", "Transfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n", "\r\nok"] {
             assert_eq!(body(format!("HTTP/1.1 200 OK\r\n{s}").as_bytes()).unwrap(), b"ok")
         }
