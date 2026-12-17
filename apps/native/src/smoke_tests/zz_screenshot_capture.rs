@@ -138,3 +138,35 @@ fn render_keysounds() {
     settle_jobs(&mut h, "keysounds");
     save(&mut h, "keysounds.png");
 }
+
+#[test]
+fn render_sample_editor() {
+    if !enabled() {
+        return;
+    }
+    let _guard = warp_snapshot_guard();
+    let root = DataRoot::create();
+    let mut h = harness(&root);
+    open_practice(&mut h);
+    to_editor(&mut h);
+    h.state_mut().open_mixer();
+    h.run_steps(4);
+    let row = h.state().lanes.rows.iter().find(|r| !r.hits_ms.is_empty() && r.can_replace).map(|r| r.scene_row).unwrap_or(0);
+    h.state_mut().app.open_sample_editor_for_lane(row).expect("open sample editor");
+    let mut recipe = dawsu_application::sample_editor::SampleEditRecipe::default();
+    recipe.comp_enabled = true;
+    recipe.comp_threshold_db = -18.0;
+    recipe.comp_ratio = 4.0;
+    recipe.transient_attack = 0.35;
+    recipe.eq_bands[0].gain_db = 3.5;
+    recipe.eq_bands[2].gain_db = 4.0;
+    recipe.eq_bands[2].q = 1.4;
+    h.state_mut().app.sample_editor_set_recipe(recipe, false);
+    settle_jobs(&mut h, "sample-editor");
+    h.run_steps(4);
+    save(&mut h, "sample-editor.png");
+
+    h.state_mut().sample_editor_ui.tab = crate::sample_editor::SampleEditorTab::Equalizer;
+    h.run_steps(4);
+    save(&mut h, "sample-editor-eq.png");
+}
