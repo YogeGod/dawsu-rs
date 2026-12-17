@@ -103,14 +103,14 @@ pub(super) fn show_panel_header(
                     "Per-note",
                     false,
                     !line_mode,
-                    "Edit individual hit volume bars and per-sound levels\nDrag bar: set volume · Drag across bars: paint ramp · Shift+drag: linear ramp",
+                    "Edit per-object hit volumes inside .osu and per-sound levels\nDrag bar: set volume · Drag across bars: paint ramp · Shift+drag: linear ramp",
                 ),
                 (
                     line_tab,
                     "Line",
                     true,
                     line_mode,
-                    "Edit a continuous volume line across the timeline (uniform volume per moment)\nClick: add · Drag: move · Right-click: delete · Double-click: Step / Ramp",
+                    "Edit green-line volume automation across the timeline (Step = green line, Ramp = green lines across hits)\nClick: add Step · Drag: move · Right-click: delete · Double-click: Step / Ramp",
                 ),
             ] {
                 let resp = ui.interact(tab, ui.scope_id().with(("vol-lane-mode", label)), Sense::click());
@@ -288,7 +288,7 @@ pub(super) fn paint_and_interact_line(
             let mut next = base_env;
             let time_ms = app.snap_volume_line_ms(view.ms_of(at.x - time_left), view.ms_per_px, exact);
             let volume = volume_at(at.y, volume_lane.top(), lane_h).clamp(MIN_VOL, MAX_VOL) as u32;
-            next.upsert(VolumePoint { time_ms, volume, curve: CurveKind::Linear });
+            next.upsert(VolumePoint { time_ms, volume, curve: CurveKind::Step });
             actions.push(Action::ApplyVolumeLine(next));
         }
     } else {
@@ -311,7 +311,7 @@ pub(super) fn paint_and_interact_line(
                 let mut next = base_env;
                 let time_ms = app.snap_volume_line_ms(view.ms_of(at.x - time_left), view.ms_per_px, exact);
                 let volume = volume_at(at.y, volume_lane.top(), lane_h).clamp(MIN_VOL, MAX_VOL) as u32;
-                next.upsert(VolumePoint { time_ms, volume, curve: CurveKind::Linear });
+                next.upsert(VolumePoint { time_ms, volume, curve: CurveKind::Step });
                 actions.push(Action::ApplyVolumeLine(next));
             }
         } else if resp.secondary_clicked()

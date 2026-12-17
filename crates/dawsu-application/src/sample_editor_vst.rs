@@ -600,6 +600,17 @@ impl Application {
                     needs_rerender = true;
                 }
             }
+            if !needs_rerender
+                && !self.sample_editor.ab_original
+                && self.sample_editor_has_open_vst3_editor()
+                && ((self.sample_editor.looping && self.listen_owner == crate::media_preview::ListenOwner::SampleEditor) || self.is_playing())
+            {
+                let due = self.sample_editor.last_live_vst_rerender.is_none_or(|t| t.elapsed() >= std::time::Duration::from_millis(250));
+                if due {
+                    self.sample_editor.last_live_vst_rerender = Some(std::time::Instant::now());
+                    needs_rerender = true;
+                }
+            }
             if needs_rerender {
                 self.schedule_sample_editor_render();
             }

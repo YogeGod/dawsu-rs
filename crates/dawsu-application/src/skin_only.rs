@@ -147,6 +147,9 @@ impl Application {
     // Until app_playback.rs calls it (IDEA-7 wiring line); harmless after, remove it then.
     #[allow(dead_code)]
     pub(crate) fn playback_clip(&self, hits: &Hitsounds, played: &SampleIdentity) -> Option<Arc<AudioClip>> {
+        if let Some(clip) = self.sample_editor_live_lane_clip(hits, played) {
+            return Some(clip.clone());
+        }
         self.listen_clip(hits, &self.samples, played).cloned()
     }
 
@@ -156,7 +159,11 @@ impl Application {
     #[allow(dead_code)]
     pub(crate) fn listen_clip_for_lane(&self, lane: &SampleIdentity) -> Option<&Arc<AudioClip>> {
         let hits = self.document()?.composer.hitsounds();
-        self.listen_clip(hits, &self.samples, &hits.lane(lane)?.plays_as())
+        let played = hits.lane(lane)?.plays_as();
+        if let Some(clip) = self.sample_editor_live_lane_clip(hits, &played) {
+            return Some(clip);
+        }
+        self.listen_clip(hits, &self.samples, &played)
     }
 }
 

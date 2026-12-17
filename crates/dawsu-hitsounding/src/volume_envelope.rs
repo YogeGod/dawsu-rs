@@ -3,8 +3,9 @@
 //! Scaling green-line volumes through a piecewise Linear (ramp) or Step (hold) envelope lets a
 //! mapper shape section dynamics across an entire difficulty without baking extra sample mixes.
 
+use crate::green_line_text::{beat_length_text, meter_and_effects, time_text};
 use crate::lazer::control_points::{ControlPoints, offset_for};
-use dawsu_osu_format::{OsuFile, TimingPoint};
+use dawsu_osu_format::{ObjectKind, OsuFile, TimingPoint};
 use serde::{Deserialize, Serialize};
 
 /// Minimum green-line volume written to `.osu` (matches osu!lazer's 5% floor).
@@ -217,6 +218,107 @@ pub fn apply_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuF
         tp_times.sort_unstable();
         last_written_vol = Some(target_vol);
         changed += 1;
+    }
+
+    (out, changed)
+}
+
+/// Applies `envelope` as **absolute** green-line volumes in `[TimingPoints]` and clears redundant
+/// per-object `hitSample` volumes so objects inherit the green line (Line mode = green lines;
+/// subsequent Per-note edits write per-object volumes inside `[HitObjects]`).
+///
+/// - Each **Step** point places/updates a green line at its timestamp.
+/// - Each sloped **Linear** ramp places/updates green lines at its endpoints and at hit-object
+///   timestamps inside the ramp where the rounded volume changes.
+/// - Existing timing points have their volume updated to `envelope.at(tp_time)` so older green
+///   lines do not override the edited line.
+pub fn apply_absolute_envelope_to_osu(file: &OsuFile, envelope: &VolumeEnvelope) -> (OsuFile, usize) {
+    if envelope.is_empty() {
+        return (file.clone(), 0);
+    }
+
+    let mut out = file.clone();
+    let offset = offset_for(file.format_version());
+    let cp = ControlPoints::from_file(file);
+    let mut changed = 0usize;
+    let target_at = |t_ms: f64| envelope.at(t_ms).round().clamp(f64::from(MIN_ENVELOPE_VOLUME), f64::from(MAX_ENVELOPE_VOLUME)) as i32;
+
+    // 1. Update every existing timing point's volume to match the absolute envelope.
+    let existing_tps: Vec<TimingPoint> = out.timing_points();
+    for tp in &existing_tps {
+        let time_ms = tp.time() + offset;
+        let cur_vol = tp.volume().unwrap_or(100);
+        let want = target_at(time_ms);
+        if want != cur_vol && out.set_field(tp.line(), 5, &want.to_string()).is_ok() {
+            changed += 1;
+        }
+    }
+
+    let mut tp_times: Vec<i64> = existing_tps.iter().map(|tp| (tp.time() + offset).round() as i64).collect();
+    tp_times.sort_unstable();
+    tp_times.dedup();
+
+    // 2. Collect candidate green-line timestamps: every envelope node + hit objects on sloped ramps.
+    let mut candidates: Vec<i64> = envelope.points.iter().map(|p| p.time_ms).collect();
+    for obj in file.hit_objects() {
+        let t = (obj.time() + offset).round() as i64;
+        if is_on_sloped_ramp(envelope, t) {
+            candidates.push(t);
+        }
+    }
+    candidates.sort_unstable();
+    candidates.dedup();
+
+    // 3. Emit green lines where volume changes relative to the active timing point.
+    for t_ms in candidates {
+        if tp_times.binary_search(&t_ms).is_ok() {
+            continue;
+        }
+        let want = target_at(t_ms as f64);
+        let current_cp = ControlPoints::from_file(&out);
+        let active_vol = current_cp.sample_point_at(t_ms as f64).map_or(100, |sp| sp.volume);
+        if active_vol == want {
+            continue;
+        }
+        let sample_pt = cp.sample_point_at(t_ms as f64);
+        let sample_set = sample_pt.map_or(1, |sp| sample_set_code(sp.bank.as_str()).max(1));
+        let sample_index = sample_pt.map_or(0, |sp| sp.custom_sample_bank.max(0));
+        let (meter, effects) = meter_and_effects(&out, offset, t_ms as f64);
+        let beat_length = beat_length_text(&out, offset, t_ms as f64);
+        let raw_time = time_text(t_ms as f64 - offset);
+        let line = format!("{raw_time},{beat_length},{meter},{sample_set},{sample_index},{want},0,{effects}");
+        out.insert_green_line(&line);
+        tp_times.push(t_ms);
+        tp_times.sort_unstable();
+        changed += 1;
+    }
+
+    // 4. Clear per-object hitSample volume overrides to 0 so objects inherit the green line
+    //    (subsequent compile() re-writes per-object volume for any hit that differs from the green line).
+    let objects: Vec<_> = out.hit_objects();
+    for obj in objects {
+        let Some(hs) = obj.hit_sample() else { continue };
+        if hs.volume <= 0 {
+            continue;
+        }
+        let cleared = format!("{}:{}:{}:0:{}", hs.normal_set, hs.addition_set, hs.index, hs.filename.as_deref().unwrap_or(""));
+        let line = obj.line();
+        match obj.kind() {
+            ObjectKind::Circle => {
+                let _ = out.set_field(line, 5, &cleared);
+            }
+            ObjectKind::Spinner { .. } => {
+                let _ = out.set_field(line, 6, &cleared);
+            }
+            ObjectKind::Hold { .. } => {
+                if let Some(text) = out.line_text(line)
+                    && let Some(end_time) = text.split(',').nth(5).and_then(|f| f.split(':').next())
+                {
+                    let _ = out.set_field(line, 5, &format!("{end_time}:{cleared}"));
+                }
+            }
+            ObjectKind::Slider(_) => {}
+        }
     }
 
     (out, changed)

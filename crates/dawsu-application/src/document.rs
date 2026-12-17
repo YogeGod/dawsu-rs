@@ -54,6 +54,7 @@ pub struct Document {
     pub(crate) lane_layout: Option<LaneLayout>,
     pub(crate) deleted_samples: std::collections::BTreeMap<u64, Vec<crate::lane_bulk::DeletedSample>>,
     pub(crate) lane_order_history: std::collections::BTreeMap<u64, (crate::lane_edit::LayoutOrders, crate::lane_edit::LayoutOrders)>,
+    pub(crate) volume_line_envelope: Option<dawsu_hitsounding::volume_envelope::VolumeEnvelope>,
     pub(crate) time_signatures: Vec<EditorTimeSignature>,
     pub(crate) editor_bars: Vec<EditorBarSection>,
     pub(crate) export_settings: Option<ExportSettings>,
@@ -159,6 +160,7 @@ impl Document {
             lane_layout: None,
             deleted_samples: Default::default(),
             lane_order_history: std::collections::BTreeMap::new(),
+            volume_line_envelope: None,
             time_signatures: Vec::new(),
             editor_bars: Vec::new(),
             export_settings: None,
@@ -232,7 +234,7 @@ pub fn save_document(document: &Document, backups: PathBuf) -> Result<SaveReport
 pub fn save_document_with_cleanup(document: &Document, backups: PathBuf, clean_redundant_greenlines: bool) -> Result<SaveReport, String> {
     prepare_save(
         PrepareSaveInput {
-            file: document.compile_base.clone(),
+            file: crate::volume_line::compile_base_for_save(document),
             hits: document.composer.hitsounds(),
             written: &document.written,
             expected: document.file.original_bytes().to_vec(),

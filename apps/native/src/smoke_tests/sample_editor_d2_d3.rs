@@ -58,13 +58,16 @@ fn sample_editor_d2_d3_tabs_dynamics_layer_b_bounce_and_undo() {
     wait_sample_editor_render(&mut harness, "initial sample editor render");
     harness.run_steps(2);
 
-    // 1. Default tab is Channel Strip with left VST3 Inserts rack and bottom Waveform header.
+    // 1. Default tab is Channel Strip with left VST3 Inserts rack, circular rotary knobs, and bottom Waveform header.
     assert!(harness.query_by_label("Inserts (VST3)").is_some(), "Inserts rack should render");
     assert!(harness.query_by_label("Waveform").is_some(), "Bottom Waveform header should render");
     assert!(harness.query_by_label("Pitch & Stretch").is_some(), "Pitch & Stretch strip should render");
     assert!(harness.query_by_label("Env Shaper").is_some(), "Env Shaper strip should render");
     assert!(harness.query_by_label("Compressor").is_some(), "Compressor strip should render");
     assert!(harness.query_by_label("Output & Limiter").is_some(), "Output & Limiter strip should render");
+    for knob_label in ["Pitch", "Fine", "Length", "Attack", "Sustain", "Thresh", "Ratio", "Makeup", "Atk", "Rel", "Gain"] {
+        assert!(harness.query_by_role_and_label(egui::accesskit::Role::Slider, knob_label).is_some(), "Channel Strip rotary knob '{knob_label}' should render");
+    }
 
     // 2. Switch to Equalizer tab and verify PRE + 4 parametric bands render.
     harness.get_by_label("Equalizer").click();

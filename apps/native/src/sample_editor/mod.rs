@@ -5,6 +5,7 @@ mod channel_strip;
 mod eq_ui;
 mod fades_trim;
 mod inserts;
+mod knob;
 mod layer_ui;
 mod waveform;
 
@@ -77,8 +78,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
     let window_id = egui::Id::unique("sample-editor-window");
     let resp = egui::Window::new("Sample Editor")
         .id(window_id)
-        .default_size([960.0, 620.0])
-        .min_size([780.0, 520.0])
+        .default_size([900.0, 580.0])
+        .min_size([620.0, 440.0])
         .resizable(true)
         .collapsible(false)
         .open(&mut open)
