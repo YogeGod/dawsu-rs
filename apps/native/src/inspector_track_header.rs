@@ -263,7 +263,7 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
     egui::Popup::menu(&presets_btn).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         crate::theme::menu(ui);
         ui.set_min_width(188.0);
-        if let Some(ref t) = track
+        if let Some(t) = track
             && t.is_soundfont
             && t.soundfont_presets.len() > 1
         {
@@ -327,12 +327,12 @@ fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Ro
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if compact_toggle_chip(ui, has_track, muted, p.accent, "M", vec2(22.0, 20.0), "Track mute", "Mute active track").clicked()
-            && let Some(ref t) = track
+            && let Some(t) = track
         {
             asks.push(roll::Ask::Send(json!({ "kind": "toggle_mute", "trackId": t.id })));
         }
         if compact_toggle_chip(ui, has_track, solo, p.warning, "S", vec2(22.0, 20.0), "Track solo", "Solo active track").clicked()
-            && let Some(ref t) = track
+            && let Some(t) = track
         {
             asks.push(roll::Ask::Send(json!({ "kind": "toggle_solo", "trackId": t.id })));
         }
