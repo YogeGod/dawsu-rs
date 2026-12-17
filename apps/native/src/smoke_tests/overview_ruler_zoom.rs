@@ -846,3 +846,44 @@ fn bookmarks_are_the_editors_pins_without_labels() {
         assert!(pins.iter().any(|p| (p - x).abs() < 0.01), "pin at {ms} ms: {pins:?}");
     }
 }
+
+#[test]
+fn overview_edit_primary_contrast_in_every_scheme() {
+    use crate::schemes::{ColorConfig, SCHEMES, contrast32, native_palette};
+    struct Restore(egui::Context, crate::theme::Palette);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::theme::set_palette(&self.0, self.1);
+        }
+    }
+
+    let _lock = palette_lock();
+    let scratch = Scratch::new("overview-edit-contrast");
+    let (mut harness, _) = open_with(&scratch, egui::vec2(960.0, 932.0), |t| t);
+    let _restore = Restore(harness.ctx.clone(), crate::theme::palette());
+    for (scheme, _, _) in SCHEMES {
+        let p = native_palette(&ColorConfig { scheme: scheme.into(), ..Default::default() });
+        crate::theme::set_palette(&harness.ctx, p);
+        let button = harness.get_by_label("Open in editor").rect();
+        for (pointer, fill) in [(egui::Pos2::ZERO, p.accent), (button.center(), p.focus)] {
+            harness.input_mut().events.push(egui::Event::PointerMoved(pointer));
+            harness.run_steps(2);
+            let painted = shapes(&harness);
+            assert!(
+                painted.iter().any(|s| matches!(s, egui::Shape::Path(path)
+                if path.fill == fill && egui::Rect::from_points(&path.points).contains(button.center()))),
+                "{scheme}: primary fill {fill:?}"
+            );
+            let ink = painted
+                .iter()
+                .find_map(|s| match s {
+                    egui::Shape::Text(t) if t.galley.text() == "Open in editor" && button.contains(t.pos) => {
+                        Some(t.override_text_color.unwrap_or(t.galley.job.sections[0].format.color))
+                    }
+                    _ => None,
+                })
+                .expect("painted editor action");
+            assert!(contrast32(ink, fill) >= 4.5, "{scheme}: {ink:?} on {fill:?}");
+        }
+    }
+}

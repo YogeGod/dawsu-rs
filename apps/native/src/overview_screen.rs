@@ -7,6 +7,7 @@
 //! time mapping in `view` (P3-02b SCR-1b). The ruler, grid lines, playhead, cycle and follow are
 //! the editor's own (R-OVX-SHARED-RULER).
 
+mod header;
 pub(crate) mod integrity;
 pub(crate) mod listen;
 pub(crate) mod rows;
@@ -386,78 +387,10 @@ pub(crate) fn show(
     st.hits.retain(|path| ov.rows.iter().any(|r| &r.path == path));
     volume_lane::retain(&mut st.vol, |path| ov.rows.iter().any(|r| r.path == path));
     let anchor = app.document().map(|d| d.path.clone());
-    let anchor_name = ov
-        .rows
-        .iter()
-        .find(|r| Some(&r.path) == anchor.as_ref())
-        .map_or_else(|| anchor.as_ref().and_then(|a| a.file_stem()).map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(), |r| r.version.clone());
-    let mut ask = None;
-    let mut inline = true;
-    ui.horizontal(|ui| {
-        ui.set_height(32.0);
-        ui.add_space(8.0);
-        ask = listen::header(ui, app, &app.mapset_overview().rows, anchor.as_deref(), &anchor_name);
-        ui.add_space(12.0);
-        // The editor ribbon's own playhead group: Follow (amber while suspended), Centre, Return
-        // on stop, on the shared preferences.
-        crate::transport::playhead_group_compact(ui, app, follow, true);
-        ui.add_space(12.0);
-        ui.label(egui::RichText::new("Read-only: hits can't be placed here").size(11.0).color(p.muted));
-        for (volume, text) in LEGEND {
-            let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-            ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, crate::timeline::overview_colour(volume));
-            ui.label(egui::RichText::new(text).size(11.0).color(p.secondary));
-        }
-        let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
-        ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, rows::KIAI);
-        ui.label(egui::RichText::new("Kiai").size(11.0).color(p.secondary));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let selected = st.selected.as_ref().and_then(|s| app.mapset_overview().rows.iter().find(|r| &r.path == s));
-            let can = selected.is_some_and(openable);
-            if ui
-                .add_enabled(can, egui::Button::new("Open in editor"))
-                .on_hover_text("Open the selected difficulty in the editor (Enter)")
-                .on_disabled_hover_text(if selected.is_some() {
-                    "This difficulty could not be read, so it can't be opened"
-                } else {
-                    "Select a difficulty first"
-                })
-                .clicked()
-                && let Some(row) = selected
-            {
-                ask = Some(Ask::Open { path: row.path.clone(), ms: app.visual_position_ms() });
-            }
-            let mut zoom = st.view.zoom;
-            ui.spacing_mut().slider_width = 80.0;
-            ui.label(egui::RichText::new(format!("{zoom:.1}×")).size(11.0).color(p.secondary));
-            let slider = ui.add(egui::Slider::new(&mut zoom, view::MIN_ZOOM..=view::MAX_ZOOM).text("Zoom").show_value(false));
-            if slider.changed() {
-                st.view.set_zoom(zoom);
-            }
-            // A focused slider would take Up/Down/Enter from the screen's own keys (§ 8.1 C1).
-            if slider.has_focus() {
-                slider.surrender_focus();
-            }
-            // The volume curve controls stay on this row only when they clear the legend.
-            inline = ui.available_width() >= st.vol_controls_w + ui.spacing().item_spacing.x;
-            if inline && let Some(a) = volume_controls(ui, app, st) {
-                ask = Some(a);
-            }
-        });
-    });
+    let mut ask = header::show(ui, app, st, follow, anchor.as_deref());
     let app: &Application = app;
     let ov = app.mapset_overview();
     let selected = st.selected.as_ref().and_then(|s| ov.rows.iter().find(|r| &r.path == s));
-    if !inline {
-        ui.horizontal(|ui| {
-            ui.set_height(28.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(a) = volume_controls(ui, app, st) {
-                    ask = Some(a);
-                }
-            });
-        });
-    }
     if ov.rows.is_empty() {
         ui.horizontal(|ui| {
             ui.add_space(8.0);
@@ -588,24 +521,6 @@ pub(crate) fn show(
     let rows = Rect::from_min_max(pos2(ruler.ruler_band.left(), rows_top), pos2(ruler.ruler_band.right(), ui.min_rect().bottom()));
     ruler::paint_over(ui, app, &st.editor_view, ruler.ruler_band, rows, playhead);
     (ask, actions)
-}
-
-/// The volume curve controls, right to left: one Undo and Redo pair while any Vol lane is open
-/// (P3-05 S6), then Group, Absolute | Relative and "Write volume curves…" (P3-05 S7). Their width
-/// is kept so a narrow window puts them on a row of their own, never over the legend.
-fn volume_controls(ui: &mut egui::Ui, app: &Application, st: &mut State) -> Option<Ask> {
-    let mut ask = None;
-    st.vol_controls_w = ui
-        .scope(|ui| {
-            if let Some(act) = volume_lane::header_buttons(ui, app.volume_curves(), &mut st.vol) {
-                ask = Some(Ask::Curve(act));
-            }
-            ask = volume_header::show(ui, app, !st.vol.open.is_empty()).map(Ask::Volume).or(ask.take());
-        })
-        .response
-        .rect
-        .width();
-    ask
 }
 
 /// What every row of one frame shares.
