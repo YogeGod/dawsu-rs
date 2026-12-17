@@ -13,7 +13,13 @@ impl SliderBody {
     }
 
     pub fn tick_events(&self) -> impl Iterator<Item = (SongTime, &SampleIdentity, i32)> {
-        self.ticks.iter().copied().zip(&self.tick_samples).map(|(time, (lane, volume))| (time, lane, volume.unwrap_or(self.volume)))
+        self.ticks.iter().copied().zip(&self.tick_samples).map(|(time, (lane, owner))| {
+            let volume = match *owner {
+                TickOwner::Body => self.volume,
+                TickOwner::Repeat { volume, .. } | TickOwner::Timing(volume) => volume,
+            };
+            (time, lane, volume)
+        })
     }
 
     pub fn object(&self) -> ObjectId {

@@ -367,3 +367,103 @@ fn import_check_on_copied_mapsets() {
         }
     }
 }
+
+#[test]
+fn tick_owner_reverse_volume() {
+    check_reverse(true, false, false);
+}
+
+#[test]
+fn tick_owner_reverse_index() {
+    check_reverse(false, true, false);
+}
+
+#[test]
+fn tick_owner_whole_slider() {
+    check_reverse(true, false, true);
+}
+
+fn check_reverse(volume: bool, index: bool, whole: bool) {
+    let file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
+    let folder = ["soft-hitnormal2.wav".into(), "soft-slidertick2.wav".into()];
+    let mut h = dec(&file, &folder);
+    assert_eq!(comp(&file, &h).0.to_bytes(), file.to_bytes());
+    if volume {
+        h.set_volume(MomentId(1), 80);
+    }
+    if index {
+        h.set_moment_state(MomentId(1), 60, [(lane(Hitsound::Normal, 2), 60)]);
+    }
+    if whole {
+        h.set_volume(MomentId(0), 80);
+        h.set_volume(MomentId(2), 80);
+        h.set_body_volume(0, 80);
+    }
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, &folder).unwrap();
+}
+
+#[test]
+fn tick_owner_fractional_render() {
+    use dawsu_hitsounding::tick_render::{SliderEditHistory, TickWrite, apply_tick_greenlines};
+    let file = read(&String::from_utf8(child(0).to_bytes()).unwrap().replace("0,500,", "0,500.6,").into_bytes());
+    let base = dec(&file, &[]);
+    let mut expected = base.clone();
+    let time_ms = base.bodies()[0].ticks()[0].ms();
+    assert_eq!(time_ms.round(), 1501.0);
+    let writes = [TickWrite { time_ms, sample_set: SampleSet::Soft, custom_index: 100, volume: 35 }];
+    SliderEditHistory::default().expect_ticks("diff", &mut expected, &base, &writes);
+    let (out, count) = apply_tick_greenlines(&file, &writes);
+    assert_eq!(count, 1);
+    verify_compiled_osu(&out.to_bytes(), &expected, &[]).unwrap();
+    let lane = expected.bodies()[0].tick_events().next().unwrap().1.clone();
+    let cues = dawsu_hitsounding::cue_list(&dec(&out, &[]), &[], &[lane]);
+    assert_eq!(cues.len(), 1);
+    assert_eq!((cues[0].time().ms(), cues[0].gain()), (time_ms, 0.35));
+}
+
+#[test]
+fn tick_owner_same_ms_restore() {
+    use dawsu_hitsounding::tick_render::{TickWrite, apply_tick_greenlines};
+    let mut file = map(1, 60, "100,100,1000,2,0,L|400:100,1,300");
+    file.insert_green_line("1500,-100,4,2,1,60,0,0");
+    let writes = [TickWrite { time_ms: 1500.0, sample_set: SampleSet::Soft, custom_index: 100, volume: 35 }];
+    let (out, _) = apply_tick_greenlines(&file, &writes);
+    let mut h = dec(&out, &[]);
+    h.set_body_volume(0, 80);
+    assert_eq!(h.bodies()[0].tick_events().map(|(_, _, v)| v).collect::<Vec<_>>(), [35, 80]);
+}
+
+#[test]
+fn tick_owner_mapper_line_on_return_stays_independent() {
+    let mut file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
+    file.insert_green_line("1800,-100,4,2,3,40,0,0");
+    file.insert_green_line("2100,-100,4,2,1,60,0,0");
+    let mut h = dec(&file, &[]);
+    h.set_volume(MomentId(1), 80);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();
+    let corrupted = String::from_utf8(out.to_bytes()).unwrap().replace("2,3,40", "2,4,40");
+    let err = verify_compiled_osu(corrupted.as_bytes(), &h, &[]).unwrap_err();
+    assert_eq!(err.time_ms, Some(h.bodies()[0].ticks()[1].ms()));
+}
+
+#[test]
+fn tick_owner_explicit_render_overrides_repeat_edit() {
+    use dawsu_hitsounding::tick_render::{SliderEditHistory, TickWrite, apply_tick_greenlines};
+    let file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
+    let base = dec(&file, &[]);
+    let mut expected = base.clone();
+    expected.set_volume(MomentId(1), 80);
+    let (compiled, problems) = comp(&file, &expected);
+    assert!(problems.is_empty(), "{problems:?}");
+    let time_ms = base.bodies()[0].ticks()[1].ms();
+    let writes = [TickWrite { time_ms, sample_set: SampleSet::Soft, custom_index: 100, volume: 35 }];
+    SliderEditHistory::default().expect_ticks("diff", &mut expected, &base, &writes);
+    let (out, _) = apply_tick_greenlines(&compiled, &writes);
+    verify_compiled_osu(&out.to_bytes(), &expected, &[]).unwrap();
+    let err = verify_compiled_osu(&compiled.to_bytes(), &expected, &[]).unwrap_err();
+    assert_eq!(err.time_ms, Some(time_ms));
+}

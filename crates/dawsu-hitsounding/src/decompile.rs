@@ -1,7 +1,7 @@
 //! Decompile (hitsound domain Responsibilities 7 and 8): the rules' one answer grouped into lanes,
 //! hits and moments. Blocking, with a cancel check and a progress report (ADR 0035).
 
-use crate::model::{Hitsounds, Lane, LaneSource, Moment, ObjectId, Place, SliderBody};
+use crate::model::{Hitsounds, Lane, LaneSource, Moment, ObjectId, Place, SliderBody, TickOwner};
 use crate::rules::{self, Answer, Kind, PartKind, Plays, Sample};
 use dawsu_foundation::{CustomIndex, Hitsound, SampleIdentity, SampleSet, SliderSound, SongTime, Sound};
 use dawsu_osu_format::OsuFile;
@@ -96,6 +96,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         PartKind::Head => push_moment(&mut lanes, &mut moments, p.time, Place::SliderNode { object: id, node: 0 }, &p.samples),
                         PartKind::Repeat => {
                             node += 1;
+                            inherited = points.sample_point_at(s.node_lookup_times[node]);
                             push_moment(&mut lanes, &mut moments, p.time, Place::SliderNode { object: id, node }, &p.samples);
                         }
                         PartKind::Tick => {
@@ -104,13 +105,16 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                                 ticks.push(SongTime::from_ms(p.time));
                                 // A mapper's line owns its volume, even when equal to the start.
                                 // A custom tick's +5 ms restore resumes the previous owner.
-                                let current = points.sample_point_at(p.time);
-                                // A head/body green line also ends at the first repeat, where
-                                // compile restores the sample the repeat originally read.
-                                let independent = node > 0 || current != inherited;
-                                tick_samples.push((identity(t), independent.then_some(t.lazer.volume)));
-                                if node == 0
-                                    && independent
+                                let current = points.sample_point_at(p.time.round());
+                                let owner = if current != inherited {
+                                    TickOwner::Timing(t.lazer.volume)
+                                } else if node == 0 {
+                                    TickOwner::Body
+                                } else {
+                                    TickOwner::Repeat { node, volume: t.lazer.volume }
+                                };
+                                tick_samples.push((identity(t), owner));
+                                if current != inherited
                                     && let Some(point) = current
                                     && point.custom_sample_bank >= 2
                                     && (point.time - p.time).abs() <= 1.0

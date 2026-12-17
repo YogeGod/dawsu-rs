@@ -3,7 +3,7 @@
 //! hitsound state before any bytes are committed to disk.
 
 use crate::decompile::{Decompiled, decompile};
-use crate::model::{Hitsounds, LaneSource, Moment, ObjectId, Place, SliderBody, legacy_sample};
+use crate::model::{Hitsounds, LaneSource, Moment, ObjectId, Place, SliderBody, TickOwner, legacy_sample};
 use crate::rules::{resolve_one, saved_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
 use dawsu_osu_format::OsuFile;
@@ -219,6 +219,15 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
         });
     }
 
+    // A repeat edit writes the timing line for its span. Only a later mapper line
+    // or an explicit tick write overrides it. Never infer intent from the output.
+    let edited_nodes: HashMap<_, _> = expected_moments
+        .iter()
+        .filter_map(|m| match m.place() {
+            Place::SliderNode { object, node } if node > 0 && m.is_changed() => Some(((object, node), *m)),
+            _ => None,
+        })
+        .collect();
     let expected_bodies = expected.bodies();
     let actual_bodies = actual.bodies();
     for (exp, act) in expected_bodies.iter().zip(actual_bodies.iter()) {
@@ -247,14 +256,28 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
             if (time.ms() - actual_time.ms()).abs() > TIME_EPSILON_MS {
                 return Err(VerificationMismatch { time_ms: Some(time.ms()), detail: format!("slider tick moved to {} ms", actual_time.ms()) });
             }
-            let independent = exp.tick_samples[i].1.is_some();
-            if expected_tick != actual_tick && (independent || !same_body_sound(expected_tick, actual_tick, &actual.folder_files)) {
+            let owner = exp.tick_samples[i].1;
+            let mut expected_tick = expected_tick.clone();
+            let expected_volume = match owner {
+                TickOwner::Body => expected_body_volume(exp),
+                TickOwner::Repeat { node, .. } => edited_nodes.get(&(exp.object(), node)).map_or(volume, |m| {
+                    if let SampleIdentity::Standard { index, .. } = &mut expected_tick
+                        && let Some(SampleIdentity::Standard { index: want, .. }) = m.hits().next()
+                    {
+                        *index = *want;
+                    }
+                    expected_moment_volume(m, &body_volume_overrides)
+                }),
+                TickOwner::Timing(_) => volume,
+            };
+            let expected_tick = &expected_tick;
+            if expected_tick != actual_tick && (owner != TickOwner::Body || !same_body_sound(expected_tick, actual_tick, &actual.folder_files)) {
                 return Err(VerificationMismatch {
                     time_ms: Some(time.ms()),
                     detail: format!("expected slider tick {}, but re-reading produced {}", format_sample(expected_tick), format_sample(actual_tick)),
                 });
             }
-            let expected_volume = if independent { volume } else { expected_body_volume(exp) };
+
             if expected_volume != actual_volume && !(allow_envelope_volume && (5..=100).contains(&actual_volume)) {
                 return Err(VerificationMismatch {
                     time_ms: Some(time.ms()),
