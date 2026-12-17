@@ -140,10 +140,10 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
         roll.refresh(app);
     }
     let summary = roll.summary.clone();
-    let track = summary.as_ref().and_then(Summary::active).cloned();
-    let has_external = track.as_ref().is_some_and(has_external_instrument);
-    let loaded_vst3 = track.as_ref().is_some_and(|t| t.has_vst3);
-    let full_name = clean_instrument_name(track.as_ref());
+    let track = summary.as_deref().and_then(Summary::active);
+    let has_external = track.is_some_and(has_external_instrument);
+    let loaded_vst3 = track.is_some_and(|t| t.has_vst3);
+    let full_name = clean_instrument_name(track);
     let mut asks = Vec::new();
 
     crate::chrome::well(ui, 32.0, |ui| {
@@ -168,7 +168,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
         let stay = egui::containers::menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let menu = egui::containers::menu::MenuButton::from_button(button).config(stay).ui(ui, |ui| {
             if let Some(ref summary) = summary {
-                show_instrument_picker_menu(ui, app, roll, summary, track.as_ref(), "ribbon-ks-instruments", &mut asks);
+                show_instrument_picker_menu(ui, app, roll, summary, track, "ribbon-ks-instruments", &mut asks);
             } else {
                 ui.label(RichText::new("Open a beatmap to choose an instrument.").weak().small());
             }
@@ -216,7 +216,7 @@ pub fn show_instrument_well(ui: &mut egui::Ui, app: &mut Application, roll: &mut
             if ui.button("Load SFZ / SF2…").clicked() {
                 if let Some(path) =
                     rfd::FileDialog::new().set_title("Choose SoundFont or SFZ instrument").add_filter("SoundFont / SFZ", &["sf2", "sfz"]).pick_file()
-                    && let Some(tid) = ensure_active_track_id(app, roll, track.as_ref())
+                    && let Some(tid) = ensure_active_track_id(app, roll, track)
                 {
                     asks.push(Ask::Send(json!({ "kind": "load_soundfont", "trackId": tid, "path": path.to_string_lossy(), "presetIndex": 0 })));
                 }

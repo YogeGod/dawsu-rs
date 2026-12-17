@@ -589,7 +589,7 @@ impl Native {
         let ctx = ui.ctx().clone();
         {
             perf_probe::probe!("app.poll");
-            self.app.poll();
+            announce::poll(&mut self.app);
             if self.app.take_created_difficulty() {
                 self.start.home = false;
             }

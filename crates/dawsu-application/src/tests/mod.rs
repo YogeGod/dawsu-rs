@@ -19,6 +19,7 @@ mod mapset_integrity;
 mod mix_keep;
 mod mix_mastering;
 mod overview_playback;
+mod pointer_drag;
 mod problem_cursor;
 mod project_workflow_a;
 mod project_workflow_b;

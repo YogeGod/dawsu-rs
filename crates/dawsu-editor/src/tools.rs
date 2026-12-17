@@ -314,6 +314,14 @@ impl<I: Clone + Eq + Hash> ToolBox<I> {
         self.stroke.is_some()
     }
 
+    /// Applied displacement of the current selection drag, after snapping.
+    pub fn move_delta(&self) -> Option<(f64, i32)> {
+        match &self.stroke {
+            Some(Stroke::Move { applied_ms, applied_rows, .. }) => Some((*applied_ms, *applied_rows)),
+            _ => None,
+        }
+    }
+
     fn effective_tool(&self, e: &PointerInput) -> ToolKind {
         let tool = match e.surface {
             PointerSurface::ValueLane if e.mods.shift() => ToolKind::Ramp,

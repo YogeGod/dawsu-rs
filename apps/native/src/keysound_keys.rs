@@ -131,7 +131,7 @@ impl roll::Roll {
 
     pub fn select_all_notes(&mut self) {
         self.selected_notes.clear();
-        if let Some(track) = self.summary.as_ref().and_then(keysounds::Summary::active) {
+        if let Some(track) = self.summary.as_deref().and_then(keysounds::Summary::active) {
             for note in &track.notes {
                 self.selected_notes.insert(note.index);
             }
@@ -162,7 +162,7 @@ impl roll::Roll {
     /// Prunes stale selections and cancels active velocity handle drags when the active track or
     /// note count changes (M4).
     pub(crate) fn sync_after_summary(&mut self, summary: &keysounds::Summary) {
-        let prev_notes = self.summary.as_ref().and_then(keysounds::Summary::active).map_or(0, |t| t.notes.len());
+        let prev_notes = self.summary.as_deref().and_then(keysounds::Summary::active).map_or(0, |t| t.notes.len());
         let next_notes = summary.active().map_or(0, |t| t.notes.len());
         if summary.active_track_id != self.last_track_id {
             self.clear_selection();
@@ -186,7 +186,7 @@ fn copy_selected_notes(roll: &mut roll::Roll) -> Vec<usize> {
     if indices.is_empty() {
         return indices;
     }
-    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+    let Some(track) = roll.summary.as_deref().and_then(keysounds::Summary::active) else {
         return Vec::new();
     };
     let mut picked: Vec<&keysounds::Note> = track.notes.iter().filter(|n| indices.contains(&n.index)).collect();
@@ -210,7 +210,7 @@ fn copy_selected_notes(roll: &mut roll::Roll) -> Vec<usize> {
 
 pub(crate) fn select_matching_notes(roll: &mut roll::Roll, placed: &[(f64, u8)]) {
     roll.clear_selection();
-    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+    let Some(track) = roll.summary.as_deref().and_then(keysounds::Summary::active) else {
         return;
     };
     let mut used = std::collections::BTreeSet::new();
@@ -253,7 +253,7 @@ fn duplicate_selected_notes(app: &mut Application, roll: &mut roll::Roll) {
     let Some(track_id) = roll.track_id().filter(|_| !indices.is_empty()) else {
         return;
     };
-    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+    let Some(track) = roll.summary.as_deref().and_then(keysounds::Summary::active) else {
         return;
     };
     let picked: Vec<keysounds::Note> = track.notes.iter().filter(|n| indices.contains(&n.index)).cloned().collect();
@@ -287,7 +287,7 @@ type TargetNotes = (u64, Vec<usize>, Vec<(f64, u8)>);
 
 fn target_notes_preserving_selection(roll: &roll::Roll, fallback_all: bool) -> Option<TargetNotes> {
     let track_id = roll.track_id()?;
-    let track = roll.summary.as_ref().and_then(keysounds::Summary::active)?;
+    let track = roll.summary.as_deref().and_then(keysounds::Summary::active)?;
     let selected = roll.selected_indices();
     let indices: Vec<usize> = if !selected.is_empty() {
         selected
@@ -309,7 +309,7 @@ fn nudge_selected_notes(app: &mut Application, roll: &mut roll::Roll, delta_ms: 
     };
     let placed: Vec<(f64, u8)> = roll
         .summary
-        .as_ref()
+        .as_deref()
         .and_then(keysounds::Summary::active)
         .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| ((n.start_ms + delta_ms).round().max(0.0), n.pitch)).collect())
         .unwrap_or_default();
@@ -324,7 +324,7 @@ fn nudge_selected_edges(app: &mut Application, roll: &mut roll::Roll, delta_star
     };
     let placed: Vec<(f64, u8)> = roll
         .summary
-        .as_ref()
+        .as_deref()
         .and_then(keysounds::Summary::active)
         .map(|t| {
             t.notes
@@ -352,7 +352,7 @@ fn transpose_selected_notes(app: &mut Application, roll: &mut roll::Roll, semito
     };
     let placed: Vec<(f64, u8)> = roll
         .summary
-        .as_ref()
+        .as_deref()
         .and_then(keysounds::Summary::active)
         .map(|t| {
             t.notes
@@ -366,7 +366,7 @@ fn transpose_selected_notes(app: &mut Application, roll: &mut roll::Roll, semito
         select_matching_notes(roll, &placed);
         if app.preferences().audition
             && let Some(first) = placed.first()
-            && let Some(note) = roll.summary.as_ref().and_then(keysounds::Summary::active).and_then(|t| t.notes.iter().find(|n| roll.is_selected(n.index)))
+            && let Some(note) = roll.summary.as_deref().and_then(keysounds::Summary::active).and_then(|t| t.notes.iter().find(|n| roll.is_selected(n.index)))
         {
             roll.preview(app, first.1, note.velocity);
         }
@@ -390,7 +390,7 @@ fn quantize_notes_at_snap(app: &mut Application, roll: &mut roll::Roll, snap: &k
     let had_selection = !roll.selected_indices().is_empty();
     let placed: Vec<(f64, u8)> = roll
         .summary
-        .as_ref()
+        .as_deref()
         .and_then(keysounds::Summary::active)
         .map(|t| t.notes.iter().filter(|n| indices.contains(&n.index)).map(|n| (snap.nearest(n.start_ms), n.pitch)).collect())
         .unwrap_or_default();
@@ -406,7 +406,7 @@ fn split_at_playhead(app: &mut Application, roll: &mut roll::Roll) {
     let split_ms = app.position_ms().round().max(0.0);
     let had_selection = !roll.selected_indices().is_empty();
     let mut pairs: Vec<(f64, u8)> = Vec::new();
-    if let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) {
+    if let Some(track) = roll.summary.as_deref().and_then(keysounds::Summary::active) {
         for n in &track.notes {
             if indices.contains(&n.index) {
                 pairs.push((n.start_ms, n.pitch));
@@ -422,7 +422,7 @@ fn split_at_playhead(app: &mut Application, roll: &mut roll::Roll) {
 }
 
 fn step_note_selection(app: &mut Application, roll: &mut roll::Roll, dir: isize, extend: bool) {
-    let Some(track) = roll.summary.as_ref().and_then(keysounds::Summary::active) else {
+    let Some(track) = roll.summary.as_deref().and_then(keysounds::Summary::active) else {
         return;
     };
     if track.notes.is_empty() {

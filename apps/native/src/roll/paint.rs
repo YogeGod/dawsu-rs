@@ -9,6 +9,11 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke};
 /// Height of the band along the roll's bottom edge that shows where the sustain pedal is held.
 const SUSTAIN_BAND_PX: f32 = 4.0;
 
+pub(super) fn active_notes(summary: Option<&ks::Summary>) -> (Option<&ks::Track>, &[Note]) {
+    let track = summary.and_then(ks::Summary::active);
+    (track, track.map_or(&[], |t| t.notes.as_slice()))
+}
+
 /// How the roll draws a note: grey (Generate never considers it), hollow (left out), filled.
 pub(super) fn note_state(note: &Note) -> u8 {
     if note.muted || note.synced.is_none() {
@@ -128,7 +133,7 @@ pub(super) fn paint_roll(
     }
 
     // 5. Active track's notes (selected/dragged last); live preview for single or multi-note drag/velocity.
-    let shown = |note: &Note| -> Note {
+    let preview = |note: &Note| -> Option<Note> {
         if let Some(Drag::Note { anchor, copy: false, moves, resize_payload, .. }) = &roll.drag {
             if let Some(payload) = resize_payload
                 && *anchor == note.index
@@ -136,14 +141,14 @@ pub(super) fn paint_roll(
             {
                 let mut resized = note.clone();
                 resized.end_ms = end;
-                return resized;
+                return Some(resized);
             }
             if let Some(&(_, new_start, new_pitch)) = moves.iter().find(|&&(idx, _, _)| idx == note.index) {
                 let mut moved = note.clone();
                 moved.end_ms = new_start + (note.end_ms - note.start_ms);
                 moved.start_ms = new_start;
                 moved.pitch = new_pitch;
-                return moved;
+                return Some(moved);
             }
         }
         if let Some(Drag::Velocity { notes: targets, delta, .. }) = &roll.drag
@@ -151,9 +156,9 @@ pub(super) fn paint_roll(
         {
             let mut adj = note.clone();
             adj.velocity = (i32::from(note.velocity) + *delta).clamp(1, 127) as u8;
-            return adj;
+            return Some(adj);
         }
-        note.clone()
+        None
     };
     let erasing: Vec<usize> = match &roll.drag {
         Some(Drag::Erase { indices, .. }) => indices.clone(),
@@ -161,11 +166,12 @@ pub(super) fn paint_roll(
     };
     let mut order: Vec<&Note> = notes.iter().filter(|n| !roll.is_selected(n.index)).collect();
     order.extend(notes.iter().filter(|n| roll.is_selected(n.index)));
-    let track_audible = roll.track_id().is_none_or(|tid| ks::is_track_audible(roll.summary.as_ref(), tid));
+    let track_audible = roll.track_id().is_none_or(|tid| ks::is_track_audible(roll.summary.as_deref(), tid));
     let track_color = track.and_then(|t| t.color.as_deref());
     for note in order {
-        let drawn = shown(note);
-        let Some(b) = rect_of(&drawn) else { continue };
+        let change = preview(note);
+        let drawn = change.as_ref().unwrap_or(note);
+        let Some(b) = rect_of(drawn) else { continue };
         if b.right() < area.left() || b.left() > area.right() || b.bottom() < area.top() || b.top() > area.bottom() {
             continue;
         }

@@ -342,7 +342,7 @@ mod tests {
 
         let blocked = completed_in_order(0, [false, true, false]);
         assert_eq!(blocked.len(), 0);
-        assert_eq!(blocked.collect::<Vec<_>>(), []);
+        assert_eq!(blocked.collect::<Vec<_>>(), Vec::<usize>::new());
     }
 
     #[test]

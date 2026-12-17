@@ -13,6 +13,7 @@ use std::{
 mod batch;
 mod colors;
 pub mod default_mode;
+mod drag_index;
 mod lane_edit;
 mod move_selection;
 mod paint;
@@ -60,7 +61,7 @@ pub struct Composer {
     edit_lanes: Vec<SampleIdentity>,
 }
 
-type MoveStroke = (Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
+type MoveStroke = (drag_index::DragIndex, Hitsounds, Vec<(HitKey, f64, i32, Option<String>)>, f64, i32);
 
 /// Collapses per-hit volume overrides back into the moment's shared volume once every hit on
 /// that moment plays at the same level, keeping standalone `.osu` saves override-free.
@@ -268,95 +269,6 @@ impl Composer {
         ToolTarget::begin(self, "Move hits between lanes");
         self.move_by_in_view(&items, 0.0, delta, Some(visible_rows));
         ToolTarget::commit(self);
-    }
-
-    /// Shared lane/time move implementation supporting raw or explicit visual lane order.
-    pub fn move_by_in_view(&mut self, items: &[HitKey], delta: f64, rows: i32, visible_rows: Option<&[usize]>) {
-        let lanes = self.lanes.clone();
-        if items.is_empty() || lanes.is_empty() {
-            return;
-        }
-        let valid_vis: Option<Vec<usize>> = visible_rows
-            .map(|vis| {
-                let mut seen = HashSet::new();
-                vis.iter().copied().filter(|&r| r < lanes.len() && seen.insert(r)).collect()
-            })
-            .filter(|vis: &Vec<usize>| !vis.is_empty());
-        let primary = self.selected.primary().cloned();
-        if self.move_stroke.is_none() {
-            let base_hits = self.hitsounds().clone();
-            let mut values: Vec<_> = items
-                .iter()
-                .filter_map(|k| {
-                    let moment = base_hits.moments().get(k.moment)?;
-                    if !moment.has_hit(&k.lane) {
-                        return None;
-                    }
-                    Some((k.clone(), moment.time().ms(), moment.hit_volume(&k.lane), moment.hit_color(&k.lane).map(str::to_owned)))
-                })
-                .collect();
-            if values.is_empty() {
-                return;
-            }
-            values.sort_unstable_by(|(a, _, _, _), (b, _, _, _)| {
-                (Some(a) != primary.as_ref(), a.moment, &a.lane).cmp(&(Some(b) != primary.as_ref(), b.moment, &b.lane))
-            });
-            self.move_stroke = Some((base_hits, values, 0.0, 0));
-        }
-        let Some((base_hits, values, total_delta, total_rows)) = self.move_stroke.as_mut() else {
-            return;
-        };
-        *total_delta += delta;
-        *total_rows += rows;
-        let base_snapshot = base_hits.clone();
-        let snapshot_values = values.clone();
-        let applied_delta = *total_delta;
-        let applied_rows = *total_rows;
-        let default_mode = self.default_hitsound_mode;
-        let mut new = Vec::new();
-        let _ = self.history.edit(true, |h| {
-            *h = base_snapshot;
-            for (k, _, _, _) in &snapshot_values {
-                h.remove_hit(MomentId(k.moment), &k.lane);
-            }
-            let mut items = Vec::with_capacity(snapshot_values.len());
-            for (k, t, v, color) in snapshot_values {
-                let lane = if let Some(vis) = valid_vis.as_deref()
-                    && let Some(old_vis) = vis.iter().position(|&r| lanes[r] == k.lane)
-                {
-                    let new_vis = (old_vis as i32 + applied_rows).clamp(0, vis.len() as i32 - 1) as usize;
-                    lanes[vis[new_vis]].clone()
-                } else {
-                    let old = lanes.iter().position(|l| *l == k.lane).unwrap_or(0) as i32;
-                    let mut row = (old + applied_rows).clamp(0, lanes.len() as i32 - 1);
-                    while applied_rows != 0 && h.is_lane_hidden(&lanes[row as usize]) {
-                        let next = row + applied_rows.signum();
-                        if !(0..lanes.len() as i32).contains(&next) {
-                            row = old;
-                            break;
-                        }
-                        row = next;
-                    }
-                    lanes[row as usize].clone()
-                };
-                items.push((destination_at(h, (t + applied_delta).max(0.0), v, 5.0), lane, v, color));
-            }
-            let placed = default_mode::put_back(h, &items, default_mode);
-            new.extend(items.iter().zip(placed).filter_map(|((moment, ..), lane)| Some(HitKey { moment: moment.0, lane: lane? })));
-            Ok::<_, Infallible>(())
-        });
-        if rows != 0 {
-            let mut seen = HashSet::new();
-            for k in &new {
-                if seen.insert(k.lane.clone()) {
-                    self.audition_requests.push(k.lane.clone());
-                }
-            }
-        }
-        self.selected.replace(new);
-        if default_mode {
-            self.prune_selection();
-        }
     }
 
     /// Moves `items` in `visible_rows` order without altering selection and returns the new keys.
@@ -1058,6 +970,60 @@ mod tests {
         let f = OsuFile::read(b"osu file format v14\n[General]\nMode:0\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n".to_vec()).file;
         let Decompiled::Done(h) = decompile(&f, &[], &|| false, &mut |_, _| {}) else { panic!("empty fixture") };
         Composer::new(h)
+    }
+
+    #[test]
+    fn large_drag_matches_linear_destinations() {
+        let mut h = empty_composer().hitsounds().clone();
+        for i in (0..5000).rev() {
+            h.add_moment(SongTime::from_ms(f64::from(i * 20)), 80);
+        }
+        h.add_moment(SongTime::from_ms(10.), 90);
+        h.add_moment(SongTime::from_ms(20.), 90);
+        let mut reference = h.clone();
+        let times = [15., 5., 20., 100010., 100012.].into_iter().chain((0..5000).map(|i| f64::from(i * 20 + 7)));
+        let start = std::time::Instant::now();
+        let expected: Vec<_> = times.clone().map(|t| destination_at(&mut reference, t, 80, 5.)).collect();
+        let linear = start.elapsed();
+        let start = std::time::Instant::now();
+
+        let mut index = drag_index::DragIndex::new(&h);
+        let actual: Vec<_> = times.map(|t| index.destination(&mut h, t, 80)).collect();
+        let indexed = start.elapsed();
+        eprintln!("5000 drag destinations linear {linear:?} indexed {indexed:?}");
+        assert!(indexed < linear / 2);
+        assert_eq!(actual, expected);
+        assert_eq!(h.moments().len(), reference.moments().len());
+    }
+
+    #[test]
+    fn large_drag_keeps_one_step_undo() {
+        let lane = lane_normal();
+        let mut h = empty_composer().hitsounds().clone();
+        for i in 0..5000 {
+            let id = h.add_moment(SongTime::from_ms(f64::from(i * 20)), 80);
+            h.add_hit(id, lane.clone());
+        }
+        let mut composer = Composer::new(h);
+        let keys: Vec<_> = (0..5000).map(|moment| HitKey { moment, lane: lane.clone() }).collect();
+        composer.selected.replace(keys.clone());
+        composer.begin("Move");
+        let start = std::time::Instant::now();
+        composer.move_by_in_view(&keys, 7., 0, None);
+        let first = start.elapsed();
+        let start = std::time::Instant::now();
+        composer.move_by_in_view(&keys, 2., 0, None);
+        eprintln!("5000 selected hits first {first:?}, next {:?}", start.elapsed());
+        composer.commit();
+        assert_eq!(composer.selected.items().len(), 5000);
+        for key in composer.selected.items() {
+            assert_eq!(composer.hitsounds().moments()[key.moment].time().ms() % 20., 9.);
+        }
+        composer.undo();
+        assert_eq!(composer.hitsounds().moments().len(), 5000);
+        assert_eq!(composer.selected_keys_in_order(), keys);
+        composer.redo();
+        assert_eq!(composer.hitsounds().moments().len(), 10000);
     }
 
     fn lane_normal() -> SampleIdentity {
