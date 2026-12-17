@@ -363,6 +363,7 @@ pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
     let rows = cache.result.rows.as_slice();
     if rows.is_empty() {
         let mut clear = false;
+        let mut add_folder = false;
         ui.allocate_ui(egui::vec2(ui.available_width(), budget), |ui| {
             let msg = if place.scanning {
                 format!("Indexing samples… ({})", place.scanned_count)
@@ -376,11 +377,20 @@ pub(crate) fn list(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser
             ui.label(RichText::new(msg).size(11.5).color(p.muted));
             let filtered = state.query.active_filter_count() > 0 || !state.query.search.trim().is_empty() || state.filters.active_count() > 0;
             clear = !place.scanning && !place.fp_scanning && !entries.is_empty() && filtered && ui.button("Clear filters").clicked();
+            if !place.scanning && !place.fp_scanning && entries.is_empty() {
+                add_folder = ui
+                    .button("+ Add sample folder…")
+                    .on_hover_text("Add a folder from your PC (e.g. your hitsound pack library) to browse and preview samples")
+                    .clicked();
+            }
         });
         if clear {
             state.query.reset_filters();
             state.query.search.clear();
             state.filters.clear();
+        }
+        if add_folder {
+            crate::browser_filters::pick_and_add_custom_folder(app, state);
         }
         return None;
     }

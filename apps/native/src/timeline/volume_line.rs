@@ -153,6 +153,28 @@ pub(super) fn show_panel_header(
                         .on_hover_text("Shape for the Ramp tool and Shift+drag");
                 });
             }
+        } else {
+            let flat_rect = Rect::from_min_size(Pos2::new(seg.left(), below_top), egui::vec2(seg.width(), 24.0));
+            if flat_rect.bottom() <= volume_lane.bottom() - 2.0 {
+                let env = app.editor_volume_line();
+                let can_flatten = env.points.len() > 1;
+                let flat_vol = env.points.first().map_or(100, |pt| pt.volume);
+                ui.scope_builder(egui::UiBuilder::new().max_rect(flat_rect), |ui| {
+                    let btn = egui::Button::new(egui::RichText::new("Flatten").size(11.5).color(if can_flatten { p.secondary } else { p.disabled }))
+                        .fill(p.control)
+                        .stroke(Stroke::NONE)
+                        .corner_radius(crate::theme::RADIUS_SMALL)
+                        .min_size(flat_rect.size());
+                    if ui
+                        .add_enabled(can_flatten, btn)
+                        .on_hover_text(format!("Remove all extra volume line nodes and flatten to {flat_vol}% (1 Undo step)"))
+                        .on_disabled_hover_text("Volume line is already flat.")
+                        .clicked()
+                    {
+                        actions.push(Action::ApplyVolumeLine(VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: flat_vol, curve: CurveKind::Step }])));
+                    }
+                });
+            }
         }
         // The Line mode's mouse help is the Line tab's tooltip (declutter, owner 2026-12-13).
     } else if !view.mixer && keys.is_some() {

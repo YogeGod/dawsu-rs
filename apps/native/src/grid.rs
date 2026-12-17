@@ -63,6 +63,25 @@ pub fn object_line_colour(p: &crate::theme::Palette) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, 0x65)
 }
 
+/// Merges overlapping `[px - half_width, px + half_width]` highlight bands so dense problem
+/// markers when zoomed out never compound alpha into an opaque orange wall.
+pub fn merged_problem_bands(mut xs: Vec<f32>, half_width: f32) -> Vec<(f32, f32)> {
+    xs.retain(|x| x.is_finite());
+    xs.sort_by(f32::total_cmp);
+    let mut out: Vec<(f32, f32)> = Vec::with_capacity(xs.len());
+    for x in xs {
+        let (lo, hi) = (x - half_width, x + half_width);
+        if let Some(last) = out.last_mut()
+            && lo <= last.1
+        {
+            last.1 = last.1.max(hi);
+        } else {
+            out.push((lo, hi));
+        }
+    }
+    out
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     /// A snap step between beats, by its reduced divisor (2 for a half beat, 4 for a quarter...).
@@ -378,5 +397,12 @@ mod tests {
             assert!(!result.is_empty() && result.len() <= 80);
             assert!(result.iter().all(|m| m.x.is_finite()));
         }
+    }
+
+    #[test]
+    fn merged_problem_bands_collapses_overlapping_ranges_and_ignores_non_finite() {
+        let bands = merged_problem_bands(vec![100.0, f32::NAN, 104.0, 108.0, 200.0, f32::INFINITY], 4.5);
+        assert_eq!(bands, vec![(95.5, 112.5), (195.5, 204.5)]);
+        assert!(merged_problem_bands(vec![], 4.5).is_empty());
     }
 }

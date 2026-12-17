@@ -1678,7 +1678,7 @@ pub fn show(
         let hi = times.partition_point(|&t| t <= vis_hi_ms).max(lo);
         for &time in &times[lo..hi] {
             let x = (time_left + view.x_of(time)).round();
-            if x >= time_left && x <= main.right() && object_xs.last() != Some(&x) {
+            if x >= time_left && x <= main.right() && object_xs.last().is_none_or(|&prev| x - prev >= 4.0) {
                 object_xs.push(x);
             }
         }
@@ -1704,11 +1704,10 @@ pub fn show(
     if !problem_times.is_empty() {
         let band_fill = egui::Color32::from_rgba_unmultiplied(245, 158, 11, 31);
         let lane_painter = painter.with_clip_rect(lanes);
-        for &t in &problem_times {
-            let px = time_left + view.x_of(t as f64);
-            if px >= time_left - 8.0 && px <= main.right() + 8.0 {
-                lane_painter.rect_filled(Rect::from_min_max(Pos2::new(px - 4.5, lanes.top()), Pos2::new(px + 4.5, lanes.bottom())), 0.0, band_fill);
-            }
+        let visible_xs =
+            problem_times.iter().map(|&t| time_left + view.x_of(t as f64)).filter(|&px| px >= time_left - 8.0 && px <= main.right() + 8.0).collect();
+        for (lo, hi) in crate::grid::merged_problem_bands(visible_xs, 4.5) {
+            lane_painter.rect_filled(Rect::from_min_max(Pos2::new(lo, lanes.top()), Pos2::new(hi, lanes.bottom())), 0.0, band_fill);
         }
     }
     object_lines(lanes.top(), lanes.bottom());
