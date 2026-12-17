@@ -425,14 +425,87 @@ fn tick_owner_fractional_render() {
 
 #[test]
 fn tick_owner_same_ms_restore() {
-    use dawsu_hitsounding::tick_render::{TickWrite, apply_tick_greenlines};
+    check_render_restore(Some(1500), 60);
+}
+
+#[test]
+fn tick_owner_bare_restore() {
+    check_render_restore(None, 80);
+}
+
+#[test]
+fn tick_owner_mapper_before_render() {
+    check_render_restore(Some(1300), 60);
+}
+
+fn check_render_restore(mapper: Option<i32>, next: i32) {
+    use dawsu_hitsounding::tick_render::{TickWrite, apply_tick_greenlines, compile_keeping_tick_sounds};
     let mut file = map(1, 60, "100,100,1000,2,0,L|400:100,1,300");
-    file.insert_green_line("1500,-100,4,2,1,60,0,0");
+    if let Some(time) = mapper {
+        file.insert_green_line(&format!("{time},-100,4,2,1,60,0,0"));
+    }
     let writes = [TickWrite { time_ms: 1500.0, sample_set: SampleSet::Soft, custom_index: 100, volume: 35 }];
     let (out, _) = apply_tick_greenlines(&file, &writes);
     let mut h = dec(&out, &[]);
+    h.set_volume(MomentId(0), 80);
     h.set_body_volume(0, 80);
-    assert_eq!(h.bodies()[0].tick_events().map(|(_, _, v)| v).collect::<Vec<_>>(), [35, 80]);
+    let (saved, problems) = compile_keeping_tick_sounds(&out, &[1500.0, 2000.0], |base| Ok::<_, ()>(comp(base, &h)), |result| Some(&mut result.0)).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&saved.to_bytes(), &h, &[]).unwrap();
+    for hits in [&h, &dec(&saved, &[])] {
+        assert_eq!(hits.bodies()[0].tick_events().map(|(_, _, v)| v).collect::<Vec<_>>(), [35, next]);
+    }
+}
+
+#[test]
+fn tick_owner_body_mapper_reset() {
+    for line in ["1200,-100,4,2,1,60,0,1", "1200,-50,4,2,1,60,0,0", "1200,500,4,2,1,60,1,0", "1500,-100,4,2,1,60,0,0"] {
+        check_body_mapper(&format!("0,500,4,2,1,60,1,0\r\n{line}"));
+    }
+}
+
+#[test]
+fn tick_owner_first_point_after_head() {
+    check_body_mapper("1200,500,4,2,1,60,1,0");
+}
+
+fn check_body_mapper(lines: &str) {
+    let source = map(1, 60, "100,100,1000,2,0,L|300:100,1,200");
+    let file = read(String::from_utf8(source.to_bytes()).unwrap().replace("0,500,4,2,1,60,1,0", lines).as_bytes());
+    let mut h = dec(&file, &[]);
+    h.set_volume(MomentId(0), 80);
+    h.set_body_volume(0, 80);
+    let (saved, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&saved.to_bytes(), &h, &[]).unwrap();
+    assert_eq!(h.bodies()[0].tick_events().next().unwrap().2, 60);
+}
+
+#[test]
+fn tick_owner_repeat_mapper_reset() {
+    for time in [1800, 1715, 1718, 1719, 1720, 1929] {
+        let mut file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200");
+        file.insert_green_line(&format!("{time},-100,4,2,1,60,0,1"));
+        let folder = ["soft-hitnormal2.wav".into(), "soft-slidertick2.wav".into(), "soft-hitclap.wav".into()];
+        let base = dec(&file, &folder);
+        let mut volume = base.clone();
+        volume.set_volume(MomentId(1), 80);
+        let mut index = base.clone();
+        index.set_moment_state(MomentId(1), 60, [(lane(Hitsound::Normal, 2), 60)]);
+        let mut skin = base;
+        skin.add_hit(MomentId(1), lane(Hitsound::Clap, 0));
+        for (h, expected_volume) in [(&volume, if time <= 1719 { 80 } else { 60 }), (&index, 60), (&skin, 60)] {
+            let (out, problems) = comp(&file, h);
+            // At 1719 ms the writer cannot fit another line before the 1719.29 ms lookup.
+            if time == 1719 {
+                assert!(matches!(problems.as_slice(), [SaveProblem { kind: ProblemKind::LookupWindowTaken, .. }]));
+                continue;
+            }
+            assert!(problems.is_empty(), "{time}: {problems:?}");
+            verify_compiled_osu(&out.to_bytes(), h, &folder).unwrap();
+            assert_eq!(dec(&out, &folder).bodies()[0].tick_events().nth(1).unwrap().2, expected_volume);
+        }
+    }
 }
 
 #[test]

@@ -212,7 +212,6 @@ pub struct TickPair {
 pub(crate) fn body_restores(file: &OsuFile, points: &ControlPoints) -> BTreeMap<u64, (f64, f64)> {
     let offset = offset_for(file.format_version());
     let mut restores = BTreeMap::new();
-    let default_volume = file.general("SampleVolume").and_then(|v| dawsu_osu_format::number::parse_int(&v).ok()).unwrap_or(100);
     for window in file.timing_points().windows(3) {
         let [before, tick, after] = window else { unreachable!() };
         if tick.uninherited()
@@ -226,23 +225,11 @@ pub(crate) fn body_restores(file: &OsuFile, points: &ControlPoints) -> BTreeMap<
         {
             continue;
         }
-        let time = before.time() + offset;
-        let prior = if before.time() == tick.time() {
-            // The tick shadows this mapper line in ControlPoints. A redundant
-            // line (e.g. SV-only) resumes the span, a new sample owns later ticks.
-            let Some(previous) = points.sample_point_at(time.next_down()) else { continue };
-            if previous.time >= time
-                || before.sample_set() != previous.raw_bank
-                || before.sample_index().unwrap_or(0) != previous.custom_sample_bank
-                || before.volume().unwrap_or(default_volume).clamp(0, 100) != previous.volume
-            {
-                continue;
-            }
-            previous
-        } else {
-            let Some(point) = points.sample_point_at(time) else { continue };
-            point
-        };
+        // A mapper line underneath the render remains in effect when Save removes the tick.
+        if before.time() == tick.time() {
+            continue;
+        }
+        let Some(prior) = points.sample_point_at(before.time() + offset) else { continue };
         if after.sample_set() == Some(bank_str_to_osu(&prior.bank))
             && after.sample_index() == Some(prior.custom_sample_bank.max(0))
             && after.volume() == Some(prior.volume.clamp(5, 100))

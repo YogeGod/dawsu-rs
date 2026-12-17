@@ -75,6 +75,13 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
     let mut bodies = Vec::new();
     let points = crate::lazer::control_points::ControlPoints::from_file(file);
     let restores = std::cell::LazyCell::new(|| crate::tick_render::body_restores(file, &points));
+    // Compile preserves mapper lines after the node lookup, including SV/kiai lines
+    // whose samples were redundant until the edit. ControlPoints drops those duplicates.
+    let offset = crate::lazer::control_points::offset_for(file.format_version());
+    let mut times: Vec<_> = file.timing_points().into_iter().map(|p| p.time() + offset).collect();
+    times.sort_unstable_by(f64::total_cmp);
+    let through = |time: f64| times.partition_point(|&t| t <= time);
+    const EPS: f64 = 1e-6; // Match compile_green's next timing point boundary.
     let total = objects.len();
     for (done, o) in objects.iter().enumerate() {
         if cancel() {
@@ -90,6 +97,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                 let mut ticks = Vec::new();
                 let mut tick_samples = Vec::new();
                 let mut inherited = o.sample_point.as_ref();
+                let mut span_start = through(o.lookup_time + EPS);
                 let mut tail = o.end_time.unwrap_or(o.start_time);
                 for p in &s.parts {
                     match p.kind {
@@ -97,6 +105,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         PartKind::Repeat => {
                             node += 1;
                             inherited = points.sample_point_at(s.node_lookup_times[node]);
+                            span_start = through(s.node_lookup_times[node] + EPS);
                             push_moment(&mut lanes, &mut moments, p.time, Place::SliderNode { object: id, node }, &p.samples);
                         }
                         PartKind::Tick => {
@@ -106,7 +115,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                                 // A mapper's line owns its volume, even when equal to the start.
                                 // A custom tick's +5 ms restore resumes the previous owner.
                                 let current = points.sample_point_at(p.time.round());
-                                let owner = if current != inherited {
+                                let owner = if current != inherited || through(p.time.round()) > span_start {
                                     TickOwner::Timing(t.lazer.volume)
                                 } else if node == 0 {
                                     TickOwner::Body
@@ -119,9 +128,12 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                                     && point.custom_sample_bank >= 2
                                     && (point.time - p.time).abs() <= 1.0
                                     && let Some(&(prior, after)) = restores.get(&point.time.to_bits())
+                                    // Resume only across the render and its restore, with no mapper lines.
+                                    && through(after) == span_start + 2
                                     && inherited.is_some_and(|p| p.time == prior && p.volume >= 5)
                                 {
                                     inherited = points.sample_point_at(after);
+                                    span_start += 2;
                                 }
                             }
                         }
