@@ -1,7 +1,7 @@
 //! Phase D3 UI controls for two-sample layering (Layer A + Layer B).
 
 use crate::sample_editor::SampleEditorUiState;
-use crate::sample_editor::controls::{apply_recipe_change, track_drag};
+use crate::sample_editor::fades_trim::{apply_recipe_change, track_drag};
 use dawsu_application::Application;
 use dawsu_application::sample_editor::SampleEditorSnapshot;
 use eframe::egui::{self, RichText};

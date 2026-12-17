@@ -229,6 +229,8 @@ enum StripAsk {
     Solo,
     /// The FX button, to hang the strip's FX menu under.
     Fx(egui::Response),
+    /// The "e" button on lane strips to open the Sample Editor for that lane.
+    EditSample,
     Select,
 }
 
@@ -348,6 +350,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             (0.0, 1.0),
                             f64::from(song_peak),
                             Some(fx_count(mixer, "song")),
+                            None,
                         ) {
                             match ask {
                                 StripAsk::Gain(g) => {
@@ -362,7 +365,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 }
                                 StripAsk::Solo => app.set_song_solo(!app.song_solo()),
                                 StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "song", "Song"),
-                                StripAsk::Select => {}
+                                StripAsk::EditSample | StripAsk::Select => {}
                             }
                         }
                         for ask in strip(
@@ -379,6 +382,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             (0.0, 2.0),
                             f64::from(hitsound_peak),
                             Some(fx_count(mixer, "hitsounds")),
+                            None,
                         ) {
                             match ask {
                                 StripAsk::Gain(g) => {
@@ -393,7 +397,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 }
                                 StripAsk::Solo => app.set_hitsounds_solo(!app.hitsounds_solo()),
                                 StripAsk::Fx(button) => fx_menu::show(&button, app, mixer, "hitsounds", "Hitsounds"),
-                                StripAsk::Select => {}
+                                StripAsk::EditSample | StripAsk::Select => {}
                             }
                         }
                         let any_solo = lanes.rows.iter().any(|r| r.solo);
@@ -424,6 +428,9 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                             let selected = row.members.contains(&app.active_lane());
                             let count = key.as_deref().map(|k| fx_count(mixer, k));
                             let icon = StripIcon::Lane(row.icon);
+                            let editing_sample = app
+                                .sample_editor_target_lane()
+                                .is_some_and(|target| app.document().is_some_and(|doc| row.members.iter().any(|&m| doc.composer.lanes.get(m) == Some(target))));
                             for ask in strip(
                                 ui,
                                 row.scene_row,
@@ -438,6 +445,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                 (0.0, 2.0),
                                 peak,
                                 count,
+                                Some(editing_sample),
                             ) {
                                 match ask {
                                     StripAsk::Gain(g) => dawsu_application::presentation::set_row_gain(app, row.scene_row, g as f32),
@@ -455,6 +463,11 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneSnapsh
                                     StripAsk::Fx(button) => {
                                         if let Some(k) = &key {
                                             fx_menu::show(&button, app, mixer, k, &row.name);
+                                        }
+                                    }
+                                    StripAsk::EditSample => {
+                                        if let Err(err) = app.open_sample_editor_for_lane(row.scene_row) {
+                                            app.set_error(Some(err));
                                         }
                                     }
                                     StripAsk::Select => app.set_active_lane(row.scene_row),
@@ -605,6 +618,7 @@ mod tests {
                 (0.0, 2.0),
                 0.0,
                 Some(0),
+                None,
             );
         });
         harness.run();

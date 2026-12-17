@@ -6,7 +6,7 @@ use dawsu_application::Application;
 use dawsu_application::sample_editor::{SampleEditorSnapshot, WaveformSummary};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
-const WAVE_HEIGHT: f32 = 156.0;
+const WAVE_HEIGHT: f32 = 120.0;
 const HANDLE_HIT_WIDTH: f32 = 10.0;
 
 pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
