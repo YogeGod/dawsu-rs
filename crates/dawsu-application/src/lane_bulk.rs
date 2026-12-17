@@ -5,6 +5,7 @@
 
 use crate::Application;
 use crate::lane_edit::lane_label;
+use crate::pending::ownership::{Ownership, try_exclusive, try_mapset};
 use dawsu_foundation::SampleIdentity;
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,8 @@ pub(crate) struct DeletedSample {
     pub target: PathBuf,
     pub backup: crate::pending::PendingFile,
     pub was_ledgered: bool,
+    direct: Option<String>,
+    data: PathBuf,
 }
 
 impl Application {
@@ -204,8 +207,11 @@ impl Application {
             return Err("No samples selected to delete.".into());
         }
 
+        let _guard = try_mapset(&self.data_root, &folder)?;
+        let mut ownership = Ownership::read(&self.data_root, &folder)?;
         let mut disk_undo = Vec::new();
-        let mut removed_lock = None;
+        std::fs::create_dir_all(self.data_root.join("removed-samples")).map_err(|e| e.to_string())?;
+        let removed_lock = try_exclusive(&self.data_root.join("removed-samples.lock"))?;
         let mut deleted = 0usize;
         let mut deleted_names: Vec<String> = Vec::new();
         let mut skipped: Vec<String> = Vec::new();
@@ -272,9 +278,6 @@ impl Application {
                             continue;
                         }
                     };
-                    if removed_lock.is_none() {
-                        removed_lock = Some(crate::pending::removed_samples_lock(&self.data_root)?);
-                    }
                     let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
                     let backup = match crate::pending::keep_removed(&self.data_root, &file_name, &sha256, &bytes) {
                         Ok(path) => path,
@@ -296,6 +299,8 @@ impl Application {
                             target: canonical.clone(),
                             backup: crate::pending::PendingFile { name: norm.clone(), sha256, path: backup },
                             was_ledgered: false,
+                            direct: None,
+                            data: self.data_root.clone(),
                         });
                     }
                     if self.sample_file.as_ref().is_some_and(|(p, _, _)| p == &canonical) {
@@ -314,9 +319,6 @@ impl Application {
                             continue;
                         }
                     };
-                    if removed_lock.is_none() {
-                        removed_lock = Some(crate::pending::removed_samples_lock(&self.data_root)?);
-                    }
                     let sha256 = dawsu_foundation::digest::sha256_hex(&bytes);
                     if let Err(err) = crate::pending::keep_removed(&self.data_root, &file_name, &sha256, &bytes) {
                         skipped.push(format!("{file_name} (backup failed: {err})"));
@@ -345,17 +347,13 @@ impl Application {
 
         drop(removed_lock);
 
-        if !deleted_names.is_empty()
-            && let Some(ledger) = self.document.as_ref().and_then(|d| d.pending.ledger())
-            && let Ok(entries) = ledger.entries()
-        {
-            for deleted in &mut disk_undo {
-                // A replacement with the same name does not belong to dawsu!.
-                deleted.was_ledgered =
-                    entries.iter().any(|entry| entry.name.eq_ignore_ascii_case(&deleted.backup.name) && entry.sha256 == deleted.backup.sha256);
-            }
-            let _ = ledger.remove(&deleted_names);
+        for deleted in &mut disk_undo {
+            let matches = |name: &str, hash: &str| name.eq_ignore_ascii_case(&deleted.backup.name) && hash == deleted.backup.sha256;
+            deleted.was_ledgered = ownership.entries.iter().any(|e| matches(&e.name, &e.sha256));
+            deleted.direct = ownership.manifest.owned_samples.iter().find(|(n, h)| matches(n, h)).map(|(n, _)| n.clone());
         }
+        ownership.forget(&deleted_names);
+        let persisted = ownership.save(&self.data_root, &folder);
 
         if !lanes_to_remove.is_empty() {
             let slot = self.active_lane_slot();
@@ -387,6 +385,7 @@ impl Application {
         }
         self.status = status.clone();
         self.bump_view_revision();
+        persisted?;
         Ok(status)
     }
 }
@@ -405,15 +404,25 @@ impl crate::Document {
                 continue;
             }
             let Some(files) = self.deleted_samples.get(&(history.evicted() + index as u64 + 1)) else { continue };
-            for DeletedSample { target, backup, was_ledgered } in files {
+            let Some(first) = files.first() else { continue };
+            let data = &first.data;
+            let folder = self.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
+            let _guard = try_mapset(data, &folder)?;
+            let mut ownership = Ownership::read(data, &folder)?;
+            for DeletedSample { target, backup, was_ledgered, direct, .. } in files {
                 let name = &backup.name;
-                let folder = self.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
+
                 let parent = target.parent().ok_or("Missing sample folder")?;
                 if !target.starts_with(&folder)
                     || parent.canonicalize().ok().as_deref() != Some(parent)
                     || self.pending.get(name).is_some_and(|p| p.sha256 != backup.sha256)
                 {
                     return Err(format!("Cannot safely restore {name}: its location or contents changed."));
+                }
+                if ownership.entries.iter().any(|e| e.name.eq_ignore_ascii_case(name) && e.sha256 != backup.sha256)
+                    || ownership.manifest.owned_samples.iter().any(|(n, h)| n.eq_ignore_ascii_case(name) && h != &backup.sha256)
+                {
+                    return Err(format!("Undo stopped because ownership changed for {name}."));
                 }
                 match std::fs::symlink_metadata(target) {
                     Ok(meta) if meta.is_file() && std::fs::read(target).is_ok_and(|bytes| dawsu_foundation::digest::sha256_hex(&bytes) == backup.sha256) => {}
@@ -427,14 +436,18 @@ impl crate::Document {
                     }
                     Err(err) => return Err(format!("Checking {name}: {err}")),
                 }
-                if *was_ledgered && let Some(ledger) = self.pending.ledger() {
-                    ledger.add(&[crate::pending::PendingSample { name: name.clone(), sha256: backup.sha256.clone() }])?;
+                if *was_ledgered && !ownership.entries.iter().any(|e| e.name.eq_ignore_ascii_case(name)) {
+                    ownership.entries.push(crate::pending::PendingSample { name: name.clone(), sha256: backup.sha256.clone() });
+                }
+                if let Some(key) = direct {
+                    ownership.manifest.owned_samples.insert(key.clone(), backup.sha256.clone());
                 }
                 self.pending.release_matching(name, &backup.sha256);
                 if !self.files.iter().any(|f| f.eq_ignore_ascii_case(name)) {
                     self.files.push(name.clone());
                 }
             }
+            ownership.save(data, &folder)?;
             self.files.sort();
         }
         Ok(())

@@ -151,7 +151,7 @@ pub(crate) struct Request {
     /// The open difficulty. Its project does not count while it stays open; at close it counts,
     /// but not for the files only an undo state plays.
     open: PathBuf,
-    ledger: pending::Ledger,
+
     pending: pending::Pending,
     /// The files the open difficulty's hits play, lowercased. Empty when closing.
     hit_files: BTreeSet<String>,
@@ -168,7 +168,7 @@ pub(crate) struct Request {
 }
 
 /// A file a hit still plays, kept as a pending file and moved aside. It leaves the mapset only
-/// once the project lists it, on the editor thread; until then a crash leaves it aside, and the
+/// once the project lists it, on the finalization worker; until then a crash leaves it aside, and the
 /// next cleanup or open puts it back.
 pub(crate) struct Moving {
     file: pending::PendingFile,
@@ -182,6 +182,7 @@ pub(crate) struct Outcome {
     root: PathBuf,
     /// Files waiting to leave the mapset as pending files.
     to_pending: Vec<Moving>,
+    finalized: Option<finalize::Finished>,
     /// The job's pending files, whose claims a file that goes back gives up.
     pending: pending::Pending,
     /// Files that left the mapset for `removed-samples`.
@@ -240,6 +241,7 @@ pub(crate) fn run(mut request: Request) -> Outcome {
         closing: request.closing,
         root: request.root.clone(),
         to_pending: Vec::new(),
+        finalized: None,
         pending: pending::Pending::default(),
         removed: Vec::new(),
         problem: None,
@@ -255,17 +257,31 @@ pub(crate) fn run(mut request: Request) -> Outcome {
         }
     };
     let _turn = moves_turn();
-    put_back_stopped_moves(&root);
-    let mut entries = match request.ledger.strict_entries() {
-        Ok(entries) => entries,
+    let mut ownership = match pending::ownership::Ownership::read(&request.data_root, &root) {
+        Ok(o) => o,
         Err(error) => {
             outcome.problem = Some(format!("No unused sample files were removed. {error}"));
-            Vec::new()
+            return outcome;
         }
     };
+    put_back_stopped_moves(&root);
+    let mut entries = ownership.entries.clone();
     let listed: BTreeSet<String> = entries.iter().map(|entry| entry.name.to_ascii_lowercase()).collect();
+    // Older builds removed only one ledger entry. Retire Direct-only
+    // ghosts without turning those records into new deletion candidates.
+    let mut stale = Vec::new();
+    for (name, hash) in &ownership.manifest.owned_samples {
+        if listed.contains(&name.to_ascii_lowercase()) || dawsu_osu_format::check_map_path(name).is_err() {
+            continue;
+        }
+        match safe_child(&root, name) {
+            Ok(path) if std::fs::read(&path).is_ok_and(|bytes| sha256_hex(&bytes) != *hash) => stale.push(name.clone()),
+            Err(_) if matches!(root.join(name).try_exists(), Ok(false)) => stale.push(name.clone()),
+            _ => {}
+        }
+    }
     entries.extend(old_mixes(&root).into_iter().filter(|mix| !listed.contains(&mix.name.to_ascii_lowercase())));
-    if !entries.is_empty() {
+    if !entries.is_empty() || !stale.is_empty() {
         let stamps = map_stamps(&root);
         match sweep_uses(&request.data_root, &root).and_then(|uses| Ok((uses, recovery::copies_play(&request.data_root, &root)?))) {
             // A difficulty or recovery copy that can't be read leaves everything where it is.
@@ -280,7 +296,7 @@ pub(crate) fn run(mut request: Request) -> Outcome {
                     copies,
                     stamps,
                 };
-                let mut dropped = Vec::new();
+                let mut dropped = stale;
                 for entry in entries {
                     match clean_up(&mut request, &mut outcome, &entry, &keep) {
                         Step::Drop => dropped.push(entry.name.clone()),
@@ -289,10 +305,9 @@ pub(crate) fn run(mut request: Request) -> Outcome {
                         Step::Stop => break,
                     }
                 }
-                if let Err(error) = request
-                    .ledger
-                    .remove(&dropped)
-                    .and_then(|_| if dropped.is_empty() { Ok(()) } else { crate::original_snapshot::recovery_set::update_records(&request.data_root, &root) })
+                ownership.forget(&dropped);
+                if !dropped.is_empty()
+                    && let Err(error) = ownership.save(&request.data_root, &root)
                 {
                     outcome.problem = Some(format!("Unused sample files were cleaned up, but their list could not be updated. {error}"));
                 }
@@ -555,7 +570,7 @@ impl Application {
             return None;
         }
         let document = self.document.as_ref()?;
-        let ledger = document.pending.ledger()?;
+        document.pending.ledger()?;
         let root = document.path.parent().map(Path::to_path_buf)?;
         let presence = document.presence.clone().filter(|presence| !presence.others_live())?;
         let hit_files = pending::hit_files(document.composer.hitsounds());
@@ -567,7 +582,7 @@ impl Application {
             data_root: self.data_root.clone(),
             project_root: self.project_root.clone(),
             open: document.path.clone(),
-            ledger,
+
             pending: document.pending.clone(),
             hit_files: if closing { BTreeSet::new() } else { hit_files },
             undo_files,
@@ -603,6 +618,32 @@ impl Application {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
             }
         };
+        if let Some(result) = outcome.as_ref()
+            && result.finalized.is_none()
+            && !result.closing
+        {
+            let served = self.document.as_ref().filter(|d| result.opens == self.opens && d.path.parent() == Some(&result.root));
+            let project = served.and(self.project.as_ref());
+            let missing = served
+                .zip(project)
+                .map(|(doc, project)| {
+                    let listed = project.settings.pending_samples.as_deref().unwrap_or_default();
+                    pending::needed(doc.composer.hitsounds(), &result.pending, &[]).into_iter().filter(|f| !listed.contains(f)).collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            if !result.to_pending.is_empty() || !missing.is_empty() {
+                let data = self.data_root.clone();
+                let mut outcome = outcome.unwrap();
+                let project = project.cloned();
+                let (send, recv) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    finalize::finish(&data, &mut outcome, project, missing);
+                    let _ = send.send(outcome);
+                });
+                self.sweep = Some(recv);
+                return if wait { self.poll_sweep(true) } else { None };
+            }
+        }
         self.sweep = None;
         // A job close or open stopped waiting for no longer keeps `busy` set; another job may.
         let detached = std::mem::take(&mut self.sweep_detached);
@@ -613,13 +654,7 @@ impl Application {
         }
         self.bump_view_revision();
         let Some(outcome) = outcome else {
-            // The job is gone: a file it was moving goes back now, unless another session's may be running.
-            if let Some(document) = &self.document
-                && document.presence.as_ref().is_some_and(|presence| !presence.others_live())
-                && let Some(root) = document.path.parent()
-            {
-                put_back_stopped_moves(root);
-            }
+            // The next locked sweep recovers interrupted moves.
             self.error = Some(
                 "The unused sample cleanup stopped unexpectedly. A file it removed is kept in removed-samples; one it was moving stays in the mapset.".into(),
             );
@@ -630,16 +665,12 @@ impl Application {
     }
 
     fn apply_sweep(&mut self, outcome: Outcome) -> Option<BTreeSet<String>> {
-        let Outcome { closing, root, to_pending, mut pending, removed, problem, keep, opens } = outcome;
+        let Outcome { root, finalized, removed, problem, keep, opens, .. } = outcome;
+        let finalize::Finished { files, project, error } = finalized.unwrap_or_default();
         let same_mapset = |document: &super::Document| document.path.parent() == Some(root.as_path());
         // A failed open keeps the document the job served; a new open or a close does not.
         let served = opens == self.opens;
         let Some(document) = self.document.as_mut().filter(|document| served && same_mapset(document)) else {
-            // Its document is gone: the files waiting to leave stay, and the next Save tries again.
-            for moving in &to_pending {
-                pending.release(&moving.file.name);
-                put_back(&moving.temp, &moving.path);
-            }
             // The mapset, open again meanwhile, no longer has the files that went to removed-samples.
             if let Some(document) = self.document.as_mut().filter(|document| same_mapset(document)) {
                 for file in &removed {
@@ -655,47 +686,20 @@ impl Application {
             document.files.retain(|name| !name.eq_ignore_ascii_case(&file.name));
             document.pending.release_matching(&file.name, &file.sha256);
         }
-        for moving in &to_pending {
-            document.pending.adopt(moving.file.clone());
+        let left = files.len();
+        for file in files {
+            document.files.retain(|n| !n.eq_ignore_ascii_case(&file.name));
+            document.pending.adopt(file);
         }
-        // A pending file a kept hit plays is listed in the project, so reopening plays it. A file
-        // waiting to leave the mapset leaves only once it is listed.
-        let mut listed = true;
-        if !closing && let Some(project) = self.project.as_mut() {
-            let document = self.document.as_ref().expect("open document");
-            let needed = pending::needed(document.composer.hitsounds(), &document.pending, &[]);
-            let already = project.settings.pending_samples.clone().unwrap_or_default();
-            let missing: Vec<_> = needed.into_iter().filter(|file| !already.contains(file)).collect();
-            if !missing.is_empty() {
-                let mut settings = project.settings.clone();
-                settings.pending_samples.get_or_insert_with(Vec::new).extend(missing);
-                if let Err(error) = project.save(settings) {
-                    listed = false;
-                    self.error = Some(format!("The project could not list the new samples its hits play, so they stay in the mapset: {error}"));
-                }
-            }
+        if let Some(project) = project {
+            self.project = Some(project);
         }
-        // Without a project the job moved nothing to pending.
-        let document = self.document.as_mut().expect("open document");
-        let mut left = Vec::new();
-        for moving in to_pending {
-            if listed && std::fs::remove_file(&moving.temp).is_ok() {
-                document.files.retain(|name| !name.eq_ignore_ascii_case(&moving.file.name));
-                left.push(moving.file.name);
-            } else {
-                document.pending.release_matching(&moving.file.name, &moving.file.sha256);
-                put_back(&moving.temp, &moving.path);
-            }
-        }
-        let mut problem = problem;
-        if !left.is_empty()
-            && let Some(Err(error)) = document.pending.ledger().map(|ledger| ledger.remove(&left))
-        {
-            problem.get_or_insert(format!("Unused sample files were cleaned up, but their list could not be updated. {error}"));
+        if let Some(error) = error {
+            self.error = Some(error);
         }
         if let Some(problem) = &problem {
             self.status = format!("{}. {problem}", self.status.trim_end_matches('.'));
-        } else if let Some(removed) = removed_status(left.len() + removed.len()) {
+        } else if let Some(removed) = removed_status(left + removed.len()) {
             self.status = format!("{}. {removed}", self.status.trim_end_matches('.'));
         }
         self.bump_view_revision();
@@ -741,6 +745,7 @@ mod tests {
             closing: true,
             root: PathBuf::from("mapset"),
             to_pending: Vec::new(),
+            finalized: None,
             pending: pending::Pending::default(),
             removed: Vec::new(),
             problem: Some("No unused sample files were removed. The recovery copy x.json could not be read.".into()),
@@ -785,3 +790,7 @@ Sprite,Foreground
         assert_ne!(map_stamps(&root), before);
     }
 }
+
+mod finalize;
+#[cfg(test)]
+mod ownership_tests;

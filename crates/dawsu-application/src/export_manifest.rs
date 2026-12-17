@@ -194,7 +194,10 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
     if crate::export::transaction::fingerprint(&job.data_root, root).as_ref() != Ok(&job.stamp) {
         return failed(MAP_CHANGED);
     }
-    let Ok(mut on_disk) = crate::export::transaction::strict(&job.data_root, root) else { return failed(CLEANUP_UNCHECKED) };
+    let mut ownership = match crate::pending::ownership::Ownership::read(&job.data_root, root) {
+        Ok(o) => o,
+        Err(e) => return failed(&e),
+    };
     let stamps = crate::sweep::map_stamps(root);
     let checked = folder_keeps(&job.data_root, root, &[], &mut job.retained).and_then(|files| {
         let candidates = if job.take_over_samples { takeover_candidates(&files) } else { BTreeSet::new() };
@@ -204,7 +207,7 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
     let before = job.manifest.owned_samples.clone();
     let Ok(canonical) = root.canonicalize() else { return failed(CLEANUP_UNCHECKED) };
     let marker = job.data_root.join("mapset-locks").join(crate::pending::mapset_key(&canonical)).with_extension("journal");
-    let Ok(bytes) = serde_json::to_vec(&("cleanup", root, &job.backups, &on_disk)) else { return failed(CLEANUP_UNCHECKED) };
+    let Ok(bytes) = serde_json::to_vec(&("cleanup", root, &job.backups, &ownership.manifest, &ownership.entries)) else { return failed(CLEANUP_UNCHECKED) };
     if let Err(e) = dawsu_foundation::safe_write::create(&marker, &bytes) {
         return failed(&format!("Export saved. Cannot journal cleanup: {e}"));
     }
@@ -225,15 +228,13 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
     };
     // The commit already saved the write's entries. Only the entries the clean-up dropped are
     // taken out of the record on disk, so one written meanwhile stays; none dropped, no save.
-    let dropped: Vec<&String> = before.keys().filter(|name| !job.manifest.owned_samples.contains_key(*name)).collect();
+    let mut dropped: Vec<String> = before.keys().filter(|name| !job.manifest.owned_samples.contains_key(*name)).cloned().collect();
+    dropped.extend(report.moved_to_removed.iter().cloned());
     let mut report = report;
     let persisted = (|| -> Result<(), String> {
         if !dropped.is_empty() {
-            for name in dropped {
-                on_disk.owned_samples.remove(name);
-            }
-            save_manifest(&job.data_root, root, &on_disk)?;
-            crate::original_snapshot::recovery_set::update_records(&job.data_root, root)?;
+            ownership.forget(&dropped);
+            ownership.save(&job.data_root, root)?;
         }
         fs::remove_file(&marker).map_err(|e| e.to_string())
     })();

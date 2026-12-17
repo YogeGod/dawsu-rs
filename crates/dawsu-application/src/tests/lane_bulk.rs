@@ -190,7 +190,16 @@ fn beta_remaining_delete_undo_restores_sample_for_save() {
     let path = app.document().unwrap().path.clone();
     let ledger = app.document().unwrap().pending.ledger().unwrap();
     let entry = crate::pending::PendingSample { name: "voice.wav".into(), sha256: dawsu_foundation::digest::sha256_hex(&bytes) };
+    // Seed ownership like a real writer, after the first-open snapshot.
+    // Contention is tested separately in sweep::ownership_tests.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !app.has_original_snapshot() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let guard = crate::original_snapshot::lock(&app.data_root, path.parent().unwrap()).unwrap();
     ledger.add(std::slice::from_ref(&entry)).unwrap();
+    drop(guard);
     let lane = SampleIdentity::File("voice.wav".into());
     app.delete_mapset_samples(&path, &["voice.wav".into()]).unwrap();
     assert!(!sample.exists());
