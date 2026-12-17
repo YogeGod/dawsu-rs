@@ -1,19 +1,35 @@
-//! Hold the destination reservation through WAV publication and the editor's generation check.
+//! Reserve the session before dispatch. The writer never waits for a UI response.
 use super::*;
 impl Application {
-    pub fn spawn_keysounds_bounce(&mut self, payload: Value, preview_only: bool) -> Result<(), String> {
-        self.async_jobs.refuse_second_bounce()?;
-        if payload.get("kind").and_then(|v| v.as_str()).is_some_and(crate::keysound_export::is_hitsound_export_kind) {
-            return crate::keysound_export::spawn_keysounds_hitsound_export(self, &payload, preview_only);
+    pub(crate) fn cancel_stale_keysound_write(&self) {
+        if let Some(owner) = &self.async_jobs.keysound_write
+            && (self.document_generation != owner.0 || self.document.as_ref().is_none_or(|d| d.path != owner.1))
+        {
+            self.bounce_cancel.cancel();
         }
+    }
+
+    pub(crate) fn check_keysound_bounce(&mut self, preview_only: bool) -> Result<(), String> {
+        self.async_jobs.refuse_second_bounce()?;
         if !preview_only {
-            if self.busy || self.is_stroke_open() {
+            self.poll_sweep(false);
+            if self.is_mapset_busy()
+                || self.has_disk_write_in_flight()
+                || self.jobs.is_some()
+                || self.export.has_active_work()
+                || self.is_stroke_open()
+                || self.sweep.is_some()
+            {
                 return Err("Finish the current operation before generating keysounds.".into());
             }
-            self.poll_sweep(false);
-            if self.sweep.is_some() {
-                return Err("Wait for the current unused sample cleanup to finish before generating keysounds.".into());
-            }
+        }
+        Ok(())
+    }
+
+    pub fn spawn_keysounds_bounce(&mut self, payload: Value, preview_only: bool) -> Result<(), String> {
+        self.check_keysound_bounce(preview_only)?;
+        if payload.get("kind").and_then(|v| v.as_str()).is_some_and(crate::keysound_export::is_hitsound_export_kind) {
+            return crate::keysound_export::spawn_keysounds_hitsound_export(self, &payload, preview_only);
         }
         let settings = export_settings_from_payload_pub(&payload);
         let apply_batch_norm = resolve_apply_batch_norm_pub(&payload);
@@ -38,6 +54,13 @@ impl Application {
         self.bounce_cancel.reset();
         let cancel = self.bounce_cancel.clone();
         let (send, recv) = mpsc::channel();
+        // A weak permit also expires if the session is dropped without another poll.
+        let permit = if preview_only {
+            std::sync::Weak::new()
+        } else {
+            self.busy = true;
+            Arc::downgrade(self.async_jobs.keysound_write.insert(Arc::new((generation, open_path.clone()))))
+        };
         self.async_jobs.keysounds_bounce = Some(recv);
         self.async_jobs.keysounds_bounce_result = None;
         self.bump_view_revision();
@@ -57,20 +80,18 @@ impl Application {
                         json!({ "name": plan.file_name, "exists": out_path.exists(), "isOpen": crate::keysound_ops::same_file_name(&out_path, &open_path) });
                     Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })
                 } else {
+                    let permitted = || permit.upgrade().is_some() && !cancel.is_cancelled();
+                    if !permitted() {
+                        return Err("Render cancelled.".into());
+                    }
                     let _reservation = crate::original_snapshot::writer(&data, &folder)?;
-                    if crate::original_snapshot::recovery_set::optional(&out_path)? != expected || cancel.is_cancelled() {
+                    if crate::original_snapshot::recovery_set::optional(&out_path)? != expected || !permitted() {
                         return Err("Cancelled or changed Keysounds destination.".into());
                     }
                     let mut plan = plan;
                     let (written_names, guard) =
                         prepare_and_write_wavs_pub(&folder, &backup_root, &mut plan, raw_clips, &pending_taken, ledger.as_ref(), apply_batch_norm)?;
-                    if cancel.is_cancelled() {
-                        drop(guard);
-                        return Err("Render cancelled.".into());
-                    }
-                    let (permit, receive) = mpsc::channel();
-                    send.send(Ok(KeysoundsBounceWorkerDone::Permit(generation, open_path.clone(), permit))).map_err(|_| "Session closed")?;
-                    if !receive.recv().unwrap_or(false) || cancel.is_cancelled() {
+                    if !permitted() {
                         return Err("Render cancelled or difficulty changed.".into());
                     }
                     let backed_up = crate::keysound_session::write_staged(&data, &out_path, &plan, guard, expected.as_deref())?;

@@ -311,6 +311,8 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     Ok(path)
 }
 
+#[cfg(test)]
+mod generation_tests;
 mod staged;
 pub(crate) use staged::{StagedKeysoundGenerate, commit_staged_keysounds, write_staged};
 
@@ -438,6 +440,11 @@ pub(crate) fn summary(app: &mut Application) -> Value {
 
 pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, String> {
     let kind = payload.get("kind").and_then(|v| v.as_str()).unwrap_or("view");
+    match kind {
+        "preview_bounce" | "preview_singular_bounce" => app.check_keysound_bounce(true)?,
+        "generate_keysounds" | "export_keysounds_to_hitsounds" => app.check_keysound_bounce(false)?,
+        _ => {}
+    }
     let track_id = payload.get("trackId").and_then(|v| v.as_u64());
 
     let mutating = crate::keysound_edit::is_edit_action(kind)
@@ -969,77 +976,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             // The caller only wants the sound; building the whole summary per key press is waste.
             return Ok(json!({ "previewed": true }));
         }
-        "generate_keysounds" => {
-            app.bounce_cancel.reset();
-            let cancel = app.bounce_cancel.clone();
-            // Finish any earlier cleanup job before checking and writing mapset files.
-            app.poll_sweep(true);
-            let (open_path, file_name, folder, pending_taken, ledger, mut plan) = {
-                let document = app.document.as_ref().ok_or("Open a difficulty first.")?;
-                let open_path = document.path.clone();
-                let file_name = document.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu").to_string();
-                let folder = document.path.parent().ok_or("Active beatmap has no parent folder.")?.to_path_buf();
-                let settings = export_settings_from_payload(payload);
-                let plan = plan_generate_keysounds(&app.keysounds.document, &document.file, &file_name, &settings);
-                (open_path, file_name, folder, document.pending.taken_names(), document.pending.ledger(), plan)
-            };
-            let _ = file_name;
-            let out_path = folder.join(&plan.file_name);
-            if out_path == open_path {
-                return Err("Cannot overwrite the currently open difficulty with [Keysounds].".into());
-            }
-            let apply_batch_norm = resolve_apply_batch_norm(payload);
-            let raw_clips = render_manifest_clips(app, &plan.manifest, &cancel)?;
-            if cancel.is_cancelled() {
-                return Err("Render cancelled.".into());
-            }
-            // Render and write each manifest sample before writing [Keysounds].osu so no dangling
-            // sample references are ever emitted.
-            let _reservation = crate::original_snapshot::writer(&app.data_root, &folder)?;
-            let (written_names, guard) =
-                prepare_and_write_wavs(&folder, &app.data_root.join("backups"), &mut plan, raw_clips, &pending_taken, ledger.as_ref(), apply_batch_norm)?;
-            let bytes = plan.file.to_bytes();
-            let backed_up = if out_path.exists() {
-                let previous = std::fs::read(&out_path).map_err(|e| e.to_string())?;
-                let policy = BackupPolicy::new(app.data_root.join("backups"), 20);
-                match replace(&out_path, &previous, &bytes, &policy).map_err(|e| e.to_string())? {
-                    dawsu_foundation::safe_write::WriteOutcome::Saved { .. } => true,
-                    dawsu_foundation::safe_write::WriteOutcome::ChangedOnDisk => {
-                        return Err(format!("{} changed on disk during write. Try again.", plan.file_name));
-                    }
-                }
-            } else {
-                safe_write::create(&out_path, &bytes).map_err(|e| e.to_string())?;
-                false
-            };
-            guard.keep();
-            crate::original_snapshot::record_map(&app.data_root, &out_path, !backed_up)?;
-            if let Some(doc) = app.document.as_mut() {
-                doc.add_difficulty(out_path.clone());
-                if !written_names.is_empty() {
-                    doc.files.extend(written_names);
-                    doc.files.sort();
-                    doc.files.dedup();
-                }
-            }
-            let synced_count = plan.sync.synced.len();
-            let unsynced_count = plan.sync.unsynced.len();
-            app.status = format!("Generated {} ({} synced notes, {} manifest samples).", plan.file_name, synced_count, plan.manifest.len());
-            if !app.busy {
-                app.start_sweep(false);
-            }
-            let mut out = summary(app);
-            out["generated"] = json!({
-                "fileName": plan.file_name,
-                "path": out_path.to_string_lossy(),
-                "syncedCount": synced_count,
-                "unsyncedCount": unsynced_count,
-                "manifestCount": plan.manifest.len(),
-                "backedUp": backed_up,
-            });
-            app.bump_view_revision();
-            return Ok(out);
-        }
+        "generate_keysounds" => return staged::generate(app, payload),
         "preview_singular_bounce" | "export_keysounds_to_hitsounds" => {
             return crate::keysound_export::handle_export_action(app, kind, payload);
         }
@@ -1330,6 +1267,10 @@ mod tests {
     }
 
     fn setup_mapset_with_timing(name: &str, timing: &str, hit_objects: &str) -> (Scratch, PathBuf, Application) {
+        setup_fixture(name, timing, hit_objects, Application::with_data_root)
+    }
+
+    pub(super) fn setup_fixture(name: &str, timing: &str, hit_objects: &str, create: fn(PathBuf) -> Application) -> (Scratch, PathBuf, Application) {
         let scratch = Scratch::new(name);
         let map_dir = scratch.path("mapset");
         fs::create_dir_all(&map_dir).unwrap();
@@ -1339,10 +1280,16 @@ mod tests {
         );
         fs::write(&map_path, osu.as_bytes()).unwrap();
 
-        let mut app = Application::with_data_root(scratch.path("data"));
+        let mut app = create(scratch.path("data"));
         app.error = None;
         app.request_open(map_path);
         poll_until_idle(&mut app);
+        // Open launches a separate capture. Synchronous generation now refuses a contended lock.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !app.has_original_snapshot() {
+            assert!(std::time::Instant::now() < deadline, "opening snapshot did not finish");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
         (scratch, map_dir, app)
     }
 

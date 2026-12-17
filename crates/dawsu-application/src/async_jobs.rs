@@ -1,6 +1,7 @@
 //! Non-blocking background job spawners and `Application::poll()` completion handlers
 //! for long-running sidecar, bounce, sound-set, and mixer FX operations.
 
+mod activity;
 mod keysounds;
 use crate::app_drum_vst::{DrumVstBounceOutcome, DrumVstProcessedSample, build_drum_vst_preview_json, decode_and_process_drum_outputs};
 use crate::bounce_plan::BounceAudioFormat;
@@ -54,7 +55,6 @@ type KeysoundsBounceWorkerOutput = Result<KeysoundsBounceWorkerDone, String>;
 
 pub(crate) enum KeysoundsBounceWorkerDone {
     Preview { generation: u64, preview: Value, newly_loaded_sf: Vec<(PathBuf, Arc<SampleInstrument>)> },
-    Permit(u64, PathBuf, mpsc::Sender<bool>),
     Generated(Box<StagedKeysoundGenerate>),
     ExportedHitsounds(Box<crate::keysound_export::StagedHitsoundExport>),
 }
@@ -89,6 +89,7 @@ pub(crate) struct AsyncJobsState {
     drum_vst_bounce_result: Option<Result<DrumVstBounceOutcome, String>>,
     keysounds_vst3_load: Option<mpsc::Receiver<KeysoundsVst3WorkerOutput>>,
     keysounds_vst3_load_result: Option<Result<Value, String>>,
+    keysound_write: Option<Arc<(u64, PathBuf)>>,
     pub(crate) keysounds_bounce: Option<mpsc::Receiver<KeysoundsBounceWorkerOutput>>,
     pub(crate) keysounds_bounce_result: Option<Result<Value, String>>,
     mixer_fx_add: Option<mpsc::Receiver<MixerFxAddWorkerOutput>>,
@@ -502,20 +503,10 @@ impl Application {
             self.bump_view_revision();
         }
 
-        let bounce = self.async_jobs.keysounds_bounce.as_ref().and_then(|rx| match rx.try_recv() {
-            Ok(msg) => Some(Ok(msg)),
-            Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
-            Err(mpsc::TryRecvError::Empty) => None,
-        });
-        if let Some(msg) = bounce {
-            if let Ok(Ok(KeysoundsBounceWorkerDone::Permit(generation, path, permit))) = msg {
-                let _ = permit.send(
-                    self.document_generation == generation && self.document.as_ref().is_some_and(|d| d.path == path) && !self.bounce_cancel.is_cancelled(),
-                );
-
-                return;
+        if let Some(msg) = try_take_channel(&mut self.async_jobs.keysounds_bounce) {
+            if self.async_jobs.keysound_write.take().is_some() {
+                self.busy = false;
             }
-            self.async_jobs.keysounds_bounce = None;
             self.async_jobs.keysounds_bounce_result = Some(match msg {
                 Ok(Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })) => {
                     for (path, inst) in newly_loaded_sf {
@@ -531,7 +522,6 @@ impl Application {
                         Ok(out)
                     }
                 }
-                Ok(Ok(KeysoundsBounceWorkerDone::Permit(..))) => unreachable!(),
                 Ok(Ok(KeysoundsBounceWorkerDone::Generated(stage))) => commit_staged_keysounds(self, *stage),
                 Ok(Ok(KeysoundsBounceWorkerDone::ExportedHitsounds(stage))) => {
                     if self.bounce_cancel.is_cancelled() {
