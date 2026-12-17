@@ -232,7 +232,8 @@ fn show_hitsounds_header(ui: &mut egui::Ui, app: &mut Application, scene: Option
 
 fn show_keysounds_header(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll) {
     let p = theme::palette();
-    let track = roll.summary.as_ref().and_then(|s| s.active()).cloned();
+    let snapshot = roll.summary.clone();
+    let track = snapshot.as_ref().and_then(|s| s.active());
     let has_track = track.is_some();
     let dot_col = if has_track { p.accent } else { p.muted };
     let title = track.as_ref().map_or("No tracks", |t| t.name.as_str());

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 pub(crate) const LISTEN_PROGRESS_IDLE: u64 = u64::MAX;
 
 pub(crate) struct AudioTelemetry {
+    pub(crate) stream: crate::output::StreamHealth,
     pub(crate) position: CachePadded<AtomicU64>,
     pub(crate) playing: CachePadded<AtomicBool>,
     pub(crate) command_seq: CachePadded<AtomicU64>,
@@ -36,6 +37,7 @@ pub(crate) struct AudioTelemetry {
 impl Default for AudioTelemetry {
     fn default() -> Self {
         Self {
+            stream: Default::default(),
             position: CachePadded::default(),
             playing: CachePadded::default(),
             command_seq: CachePadded::default(),
@@ -109,7 +111,7 @@ impl AudioTelemetryHandle {
     }
 
     pub fn is_playing(&self) -> bool {
-        self.0.playing.load(Ordering::Relaxed)
+        self.0.stream.alive() && self.0.playing.load(Ordering::Relaxed)
     }
 
     pub fn listen_progress(&self) -> Option<(f64, f64)> {

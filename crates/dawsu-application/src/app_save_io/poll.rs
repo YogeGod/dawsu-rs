@@ -8,7 +8,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 
 impl Application {
+    pub fn take_audio_disconnect(&mut self) -> bool {
+        std::mem::take(&mut self.async_jobs.audio_disconnected)
+    }
+
     pub fn poll(&mut self) {
+        if self.audio.as_ref().is_some_and(|audio| audio.take_stream_loss()) {
+            self.async_jobs.audio_disconnected = true;
+            self.bump_view_revision();
+        }
         let stroke_open = self.is_stroke_open();
         if !stroke_open {
             // Edits made outside the refreshing entry points still reach the recovery checkpoint.

@@ -799,7 +799,7 @@ mod tests {
         let _ = app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" }));
         roll.refresh(&mut app);
         if let Some(summary) = roll.summary.as_mut()
-            && let Some(t) = summary.tracks.first_mut()
+            && let Some(t) = std::sync::Arc::make_mut(summary).tracks.first_mut()
         {
             t.has_vst3 = true;
             t.instrument = "Super Long Orchestral Kontakt Piano (vst3-1)".to_string();

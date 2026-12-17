@@ -68,7 +68,7 @@ pub(crate) enum Drag {
 /// Keysounds mode's state between frames: the summary, the selected note, the roll's scroll and
 /// row height, its toggles and the gesture under way.
 pub struct Roll {
-    pub summary: Option<Summary>,
+    pub summary: Option<std::sync::Arc<Summary>>,
     pub selected: Option<usize>,
     pub selected_notes: std::collections::BTreeSet<usize>,
     pub clipboard: Vec<crate::keysound_keys::ClipboardNote>,
@@ -285,7 +285,7 @@ impl Roll {
     }
 
     fn notes(&self) -> &[Note] {
-        self.summary.as_ref().and_then(Summary::active).map_or(&[], |t| t.notes.as_slice())
+        self.summary.as_deref().and_then(Summary::active).map_or(&[], |t| t.notes.as_slice())
     }
 
     pub fn active_scale_mask(&self) -> u16 {
@@ -349,7 +349,7 @@ impl Roll {
             Ok(summary) => {
                 self.sustain = sustain;
                 self.sync_after_summary(&summary);
-                self.summary = Some(summary);
+                self.summary = Some(summary.into());
                 true
             }
             Err(error) => {
@@ -515,7 +515,7 @@ impl Roll {
                     moves.into_iter().map(|(idx, start, pitch)| json!({ "noteIndex": idx, "startMs": start, "pitch": pitch })).collect();
                 if self.send(app, json!({ "kind": "move_notes", "trackId": track_id, "moves": moves_json })) {
                     self.clear_selection();
-                    let notes = self.notes().to_vec();
+                    let notes = self.summary.as_deref().and_then(Summary::active).map_or(&[][..], |track| track.notes.as_slice());
                     let mut used = std::collections::BTreeSet::new();
                     for (start_ms, pitch) in targets {
                         if let Some(note) = notes.iter().find(|n| !used.contains(&n.index) && n.pitch == pitch && (n.start_ms - start_ms).abs() < 1.0) {
@@ -708,15 +708,15 @@ pub fn show(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, hovered: bool) ->
     roll.scroll_y = Some(scroll.min(max));
     axis.scroll_y = f64::from(scroll.min(max));
 
-    let notes = roll.notes().to_vec();
-    let track = roll.summary.as_ref().and_then(Summary::active).cloned();
-    let landing = interaction::handle_input(ui, roll, frame, view, &axis, &pitches, max, &notes, hovered, &mut asks);
+    let snapshot = roll.summary.clone();
+    let (track, notes) = paint::active_notes(snapshot.as_deref());
+    let landing = interaction::handle_input(ui, roll, frame, view, &axis, &pitches, max, notes, hovered, &mut asks);
     let painter = ui.painter_at(area.union(frame.side));
-    paint::paint_roll(ui, &painter, roll, frame, view, &axis, &pitches, &notes, track.as_ref(), landing, hovered);
+    paint::paint_roll(ui, &painter, roll, frame, view, &axis, &pitches, notes, track, landing, hovered);
 
     crate::roll_tracks::show_side(ui, roll, frame, &axis, &mut asks);
     if frame.lower.height() > 0.0 {
-        velocity_lane(ui, roll, frame, &notes, hovered, &mut asks);
+        velocity_lane(ui, roll, frame, notes, hovered, &mut asks);
     }
     asks
 }
@@ -819,8 +819,8 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
         (roll.ramp, roll.velocity, roll.vel_paint) = (None, None, None);
     }
     crate::volume_handles::paint_ghosts(&painter, &roll.vel_handles, lane, false, x_of, y_of);
-    let track_audible = roll.track_id().is_none_or(|tid| ks::is_track_audible(roll.summary.as_ref(), tid));
-    let track_color = roll.summary.as_ref().and_then(Summary::active).and_then(|t| t.color.as_deref());
+    let track_audible = roll.track_id().is_none_or(|tid| ks::is_track_audible(roll.summary.as_deref(), tid));
+    let track_color = roll.summary.as_deref().and_then(Summary::active).and_then(|t| t.color.as_deref());
     for note in notes {
         let x = x_of(note.start_ms).round();
         if x < lane.left() || x > lane.right() {
@@ -867,7 +867,7 @@ fn velocity_lane(ui: &mut egui::Ui, roll: &mut Roll, frame: &Frame, notes: &[Not
 pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap_on: bool) {
     let p = &crate::theme::palette();
     let Some(summary) = roll.summary.clone() else { return };
-    let track = summary.active().cloned();
+    let track = summary.active();
     let mut asks = Vec::new();
     let top = ui.cursor().top();
     crate::inspector::collapsing(ui, "Keysounds", true, |ui| {
@@ -893,7 +893,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 });
             }
         });
-        if let Some(t) = &track {
+        if let Some(t) = track {
             crate::inspector::summary(ui, RichText::new(ks::track_caption(Some(t))).size(11.5).color(p.muted));
         }
 
@@ -901,7 +901,7 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         crate::inspector::summary(ui, RichText::new("Track").size(11.0).color(p.muted));
         let choices_len = ribbon_instrument::instrument_choices(&summary).len();
         crate::inspector::field_row(ui, "Instrument", 32.0, |ui| {
-            let loaded = track.as_ref().is_some_and(|t| t.has_vst3);
+            let loaded = track.is_some_and(|t| t.has_vst3);
             // Right-to-left layout inside `field_row`: Edit icon button sits at right edge, piano picker to its left.
             let edit_resp = ui
                 .add_enabled_ui(loaded, |ui| {
@@ -927,12 +927,12 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 .inner
                 .on_hover_text(if loaded { "Open the instrument's window" } else { "Load a VST3 instrument first" });
             if edit_resp.clicked()
-                && let Some(t) = &track
+                && let Some(t) = track
             {
                 asks.push(Ask::Send(json!({ "kind": "open_editor", "trackId": t.id })));
             }
 
-            let name = ribbon_instrument::clean_instrument_name(track.as_ref());
+            let name = ribbon_instrument::clean_instrument_name(track);
             let pick_w = (ui.available_width() - 4.0).clamp(84.0, 130.0);
             let menu = ui
                 .add_enabled_ui(track.is_some(), |ui| {
@@ -965,10 +965,10 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                 .on_hover_text(format!("Track instrument: {name}"));
             egui::Popup::menu(&menu).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
                 crate::theme::menu(ui);
-                ribbon_instrument::show_instrument_picker_menu(ui, app, roll, &summary, track.as_ref(), "track-instruments", &mut asks);
+                ribbon_instrument::show_instrument_picker_menu(ui, app, roll, &summary, track, "track-instruments", &mut asks);
             });
         });
-        if let Some(t) = track.as_ref().filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
+        if let Some(t) = track.filter(|t| t.is_soundfont && t.soundfont_presets.len() > 1) {
             crate::inspector::field_row(ui, "Preset", 30.0, |ui| {
                 let shown = t.soundfont_presets.get(t.soundfont_preset).cloned().unwrap_or_default();
                 egui::ComboBox::from_id_salt("ks-sf-preset").selected_text(shown).width(128.0).truncate().show_ui(ui, |ui| {
@@ -988,8 +988,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
             });
         }
         // Imported sustain pedal: on by default; off lets every note stop at its own end.
-        roll.sustain_off = track.as_ref().and_then(|t| app.keysound_sustain_pedal(t.id)) == Some(false);
-        if let Some(t) = track.as_ref().filter(|_| !roll.sustain.is_empty()) {
+        roll.sustain_off = track.and_then(|t| app.keysound_sustain_pedal(t.id)) == Some(false);
+        if let Some(t) = track.filter(|_| !roll.sustain.is_empty()) {
             let mut on = !roll.sustain_off;
             if ui.checkbox(&mut on, "Use sustain pedal").on_hover_text("Off: each note stops at its own end in playback and the bounce").changed() {
                 // Refresh the summary so the unsaved dot and Edit > Undo update at once.
@@ -1001,12 +1001,12 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
         }
         let delete = RichText::new("Delete track").size(12.0).color(p.error);
         let delete = egui::Button::new(delete).fill(p.control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(0.0, 26.0));
-        if let Some(t) = &track
+        if let Some(t) = track
             && ui.add(delete).clicked()
         {
             asks.push(Ask::Send(json!({ "kind": "delete_track", "trackId": t.id })));
         }
-        let (status, tone) = ks::keysounds_status(&summary, track.as_ref(), choices_len);
+        let (status, tone) = ks::keysounds_status(&summary, track, choices_len);
         if !status.is_empty() {
             crate::inspector::summary(
                 ui,
@@ -1020,8 +1020,8 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
 
         ui.add_space(4.0);
         crate::inspector::summary(ui, RichText::new("Notes").size(11.0).color(p.muted));
-        let notes = track.as_ref().map_or(0, |t| t.notes.len());
-        let id = track.as_ref().map(|t| t.id);
+        let notes = track.map_or(0, |t| t.notes.len());
+        let id = track.map(|t| t.id);
         ui.horizontal_wrapped(|ui| {
             let mut tool = |ui: &mut egui::Ui, enabled: bool, label: &str, hint: &str, payload: Value| {
                 if crate::inspector::button(ui, enabled, label).on_hover_text(hint).clicked() {
@@ -1310,6 +1310,53 @@ fn sustain_spans_of(answer: &Value) -> Vec<(f64, f64)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn large_roll_frame_shares_notes() {
+        use crate::keysounds::{Note, Summary, Track};
+        let notes = (0..5000)
+            .map(|index| Note { index, start_ms: index as f64 * 50., end_ms: index as f64 * 50. + 40., pitch: 65, velocity: 80, ..Default::default() })
+            .collect();
+        let summary = Summary { active_track_id: Some(1), tracks: vec![Track { id: 1, notes, ..Default::default() }], ..Default::default() };
+        let mut roll = super::Roll { summary: Some(summary.into()), ..Default::default() };
+        let ctx = egui::Context::default();
+        let rect = |x, y, w, h| Rect::from_min_size(Pos2::new(x, y), egui::vec2(w, h));
+        let frame = Frame {
+            side: rect(0., 0., 180., 450.),
+            area: rect(180., 0., 1000., 450.),
+            lower: rect(180., 450., 1000., 100.),
+            start_ms: 0.,
+            ms_per_px: 5.,
+            marks: &[],
+            objects: &[],
+            snap: &SnapScene::default(),
+            playhead_ms: 0.,
+            playing: false,
+            reduced_motion: true,
+            draw_key: None,
+            roll_tool: roll.tool,
+            audition: false,
+        };
+        let mut render = || {
+            let input = egui::RawInput { screen_rect: Some(rect(0., 0., 1180., 550.)), ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                assert!(show(ui, &mut roll, &frame, false).is_empty());
+            });
+            output.textures_delta.clear();
+        };
+        render();
+        let begin = std::time::Instant::now();
+        for _ in 0..20 {
+            render();
+        }
+        eprintln!("5000 notes per headless frame {:?}", begin.elapsed() / 20);
+        let start = std::time::Instant::now();
+        for _ in 0..100 {
+            let frame = std::hint::black_box(roll.summary.clone().unwrap());
+            assert!(std::ptr::eq(frame.active().unwrap().notes.as_slice(), roll.notes()));
+        }
+        eprintln!("100 shared roll snapshots {:?}", start.elapsed());
+    }
+
     use super::*;
 
     /// UI text in the roll uses US spelling; the `humanise_notes` command id stays as it is.

@@ -112,6 +112,18 @@ fn exported_osz(status: &str) -> bool {
     status.strip_prefix("Exported ").is_some_and(|rest| rest.to_ascii_lowercase().contains(".osz"))
 }
 
+pub(crate) fn poll(app: &mut Application) {
+    app.poll();
+    if app.take_audio_disconnect() {
+        crate::toasts::show(crate::toasts::Input {
+            tone: "warning",
+            title: "Audio output disconnected".into(),
+            body: "Reconnect your device or choose another device in Settings > Audio output.".into(),
+            ..Default::default()
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

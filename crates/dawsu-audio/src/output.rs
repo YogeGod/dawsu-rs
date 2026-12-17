@@ -3,7 +3,6 @@
 use crate::stream_render::StreamRender;
 use cpal::traits::DeviceTrait;
 use std::sync::Arc;
-#[cfg(windows)]
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -82,6 +81,37 @@ impl Drop for NativeStream {
     }
 }
 
+/// Owned by one stream. Reopening creates fresh telemetry, so late errors
+/// from the previous callback cannot affect its replacement.
+#[derive(Default)]
+pub(crate) struct StreamHealth {
+    lost: AtomicBool,
+    reported: AtomicBool,
+}
+
+impl StreamHealth {
+    fn error(&self, kind: cpal::ErrorKind) {
+        if kind == cpal::ErrorKind::DeviceNotAvailable {
+            self.lost.store(true, Ordering::Release);
+        }
+    }
+
+    #[cfg(any(windows, test))]
+    pub(crate) fn native_exit(&self, stopping: bool) {
+        if !stopping {
+            self.lost.store(true, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn alive(&self) -> bool {
+        !self.lost.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn take_loss(&self) -> bool {
+        !self.alive() && !self.reported.swap(true, Ordering::Relaxed)
+    }
+}
+
 pub(crate) enum OutputStream {
     System {
         _stream: cpal::Stream,
@@ -128,6 +158,7 @@ pub(crate) fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
     telemetry: Arc<crate::telemetry::AudioTelemetry>,
     errors: Arc<AtomicU64>,
 ) -> Result<cpal::Stream, String> {
+    let health = telemetry.clone();
     let sample_rate = config.sample_rate;
     device
         .build_output_stream::<T, _, _>(
@@ -137,7 +168,8 @@ pub(crate) fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
                 telemetry.set_cpal_latency(ts.playback.duration_since(ts.callback), sample_rate);
                 render.fill(out);
             },
-            move |_error| {
+            move |error| {
+                health.stream.error(error.kind());
                 errors.fetch_add(1, Ordering::Relaxed);
             },
             None,
@@ -147,6 +179,24 @@ pub(crate) fn stream<T: cpal::SizedSample + cpal::FromSample<f32>>(
 
 #[cfg(test)]
 mod asio_tests {
+    #[test]
+    fn stream_loss_is_terminal_and_reported_once() {
+        let state = StreamHealth::default();
+        state.error(cpal::ErrorKind::Xrun);
+        state.native_exit(true);
+        assert!(state.alive());
+        state.error(cpal::ErrorKind::DeviceNotAvailable);
+        assert!(!state.alive());
+        assert!(state.take_loss());
+        state.error(cpal::ErrorKind::DeviceNotAvailable);
+        assert!(!state.take_loss());
+        let reopened = StreamHealth::default();
+        assert!(reopened.alive());
+        reopened.native_exit(false);
+        assert!(reopened.take_loss());
+        assert!(!reopened.take_loss());
+    }
+
     use super::*;
     use crate::AudioEngine;
     use serde::Deserialize;

@@ -80,6 +80,7 @@ pub(crate) type KeysoundPreviewMsg = (Option<u64>, Arc<dawsu_audio::AudioClip>, 
 
 #[derive(Default)]
 pub(crate) struct AsyncJobsState {
+    pub(crate) audio_disconnected: bool,
     pub(crate) drum_vst_write_session_on_attach: bool,
     pub(crate) drum_vst_load_result: Option<Result<(), String>>,
     vst3_scan: Option<mpsc::Receiver<Vst3ScanResult>>,
