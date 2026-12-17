@@ -1,7 +1,7 @@
 //! Behavioral reference: Mapset Verifier 7a4c18d by Naxesss and Mapset Verifier contributors (GPL-3.0).
 use super::{Finding, Level};
 use crate::sample_checks::{self, Analysis as Health, SampleHealthIssue as Issue};
-use dawsu_hitsounding::{Decompiled, Hitsounds, LaneSource, decompile, ranking_criteria::breaks};
+use dawsu_hitsounding::{Decompiled, Hitsounds, LaneSource, Place, decompile, ranking_criteria::breaks};
 use dawsu_osu_format::OsuFile;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,6 +26,7 @@ fn stray(name: &str, objects: bool) -> Option<Finding> {
 
 #[derive(Default)]
 struct Usage {
+    active_edge: bool,
     first: f64,
     drain: f64,
     times: Vec<f64>,
@@ -53,28 +54,30 @@ fn collect(uses: &mut Uses, hits: &Hitsounds, file: &OsuFile) {
     let drain = end - first - breaks(file).iter().map(|(a, b)| (b.min(end) - a.max(first)).max(0.)).sum::<f64>();
     let mut local = BTreeMap::<String, Usage>::new();
     let mut seen = BTreeSet::new();
-    let mut record = |obj: dawsu_hitsounding::ObjectId, id: &dawsu_foundation::SampleIdentity, at: f64| {
-        if let Some(LaneSource::File(name)) = hits.lane(id).map(|l| &l.source)
-            && seen.insert((obj, name))
-        {
-            local.entry(name.clone()).or_insert_with(|| Usage { first, drain, times: vec![] }).times.push(at);
+    let mut record = |obj: dawsu_hitsounding::ObjectId, id: &dawsu_foundation::SampleIdentity, at: f64, active_edge: bool| {
+        if let Some(LaneSource::File(name)) = hits.lane(id).map(|l| &l.source) {
+            let usage = local.entry(name.clone()).or_insert_with(|| Usage { first, drain, ..Default::default() });
+            usage.active_edge |= active_edge;
+            if seen.insert((obj, name)) {
+                usage.times.push(at);
+            }
         }
     };
     let starts: BTreeMap<_, _> = objects.iter().map(|o| (o.line(), o.time())).collect();
     for m in hits.moments() {
-        let obj = match m.place() {
-            dawsu_hitsounding::Place::SliderNode { object, .. } | dawsu_hitsounding::Place::Circle(object) | dawsu_hitsounding::Place::SpinnerEnd(object) => {
-                object
-            }
-            _ => continue,
+        let (obj, active_edge) = match m.place() {
+            Place::Circle(object) => (object, true),
+            Place::SliderNode { object, node } => (object, node == 0),
+            Place::SpinnerEnd(object) => (object, false),
+            Place::NoObject => continue,
         };
         for id in m.hits() {
-            record(obj, id, starts.get(&obj.line()).copied().unwrap_or(m.time().ms()));
+            record(obj, id, starts.get(&obj.line()).copied().unwrap_or(m.time().ms()), active_edge);
         }
     }
     for body in hits.bodies() {
         for id in body.playable_lanes() {
-            record(body.object(), &id, body.start().ms());
+            record(body.object(), &id, body.start().ms(), false);
         }
     }
     for usage in local.values_mut() {
@@ -95,8 +98,15 @@ fn health(out: &mut Vec<Finding>, (report, delay): &Health, usage: &[Usage]) {
     use Level::*;
     // MV pin 7a4c18d: CheckHitSoundLength.cs:52, CheckHitSoundFormat.cs:54,
     // CheckSilentHitSounds.cs:49, CheckHitSoundDelay.cs:167-184.
-    for issue in &report.issues {
+    let active = usage.iter().any(|u| u.active_edge);
+    // MV checks at -40 dBFS. Never use this cutoff for editing or auto-fix.
+    let silence = (report.bytes != sample_checks::STANDARD_SILENT_WAV_BYTES
+        && report.peak.is_some_and(|p| p < 0.01)
+        && !report.issues.iter().any(|i| matches!(i, Issue::NonStandardSilence { .. })))
+    .then_some(Issue::NonStandardSilence { bytes: report.bytes });
+    for issue in report.issues.iter().chain(silence.iter()) {
         let (level, local) = match issue {
+            Issue::Mp3ActiveHitsound if !active => continue,
             Issue::TooShort { .. } | Issue::NonStandardSilence { .. } | Issue::Mp3ActiveHitsound => (Problem, false),
             Issue::SilentChannel { .. } | Issue::Unreadable => (Warning, false),
             Issue::StereoImbalance { ratio, .. } => (if usage.iter().any(|u| u.frequent(*ratio)) { Warning } else { Minor }, false),
@@ -110,7 +120,8 @@ fn health(out: &mut Vec<Finding>, (report, delay): &Health, usage: &[Usage]) {
         };
         out.push(Finding { level, time: None, message, dawsu_only: local });
     }
-    if let Some((ms, pure)) = delay
+    if active
+        && let Some((ms, pure)) = delay
         && *ms > 0
     {
         out.push(Finding::new(
@@ -132,24 +143,28 @@ pub(super) fn scan(root: &Path, active: &Path, file: &OsuFile, hits: &Hitsounds,
     let mut rows = vec![];
     // Sibling maps on disk cannot reference this session's uncommitted replacements.
     let listing = crate::pending::listing(root, &Default::default()).unwrap_or_default();
-    for name in listing.iter().filter(|n| n.to_ascii_lowercase().ends_with(".osu")) {
+    if let Some(f) = stray(&file.value("Metadata", "Version").unwrap_or_default(), !file.hit_objects().is_empty()) {
+        rows.push(f);
+    }
+    for name in listing.iter().filter(|n| sibling_candidate(n)) {
+        if active.file_name().is_some_and(|a| a == name.as_str() || (cfg!(windows) && a.to_string_lossy().to_lowercase() == name.to_lowercase())) {
+            continue;
+        }
         let Ok(path) = crate::safe_child(root, name) else { continue };
         let Ok(bytes) = fs::read(&path) else { continue };
         let other = OsuFile::read(bytes).file;
         if let Some(f) = stray(&other.value("Metadata", "Version").unwrap_or_default(), !other.hit_objects().is_empty()) {
             rows.push(f)
         }
-        if path.file_name() != active.file_name() {
-            match decompile(&other, &listing, &|| false, &mut |_, _| {}) {
-                Decompiled::Done(sibling) => collect(&mut uses, &sibling, &other),
-                Decompiled::UnsupportedMode { .. } => rows.push(Finding {
-                    level: Level::Warning,
-                    time: None,
-                    message: format!("Skipped sample checks for {name}. Live checks support osu!standard only."),
-                    dawsu_only: true,
-                }),
-                Decompiled::Cancelled => continue,
-            }
+        match decompile(&other, &listing, &|| false, &mut |_, _| {}) {
+            Decompiled::Done(sibling) => collect(&mut uses, &sibling, &other),
+            Decompiled::UnsupportedMode { .. } => rows.push(Finding {
+                level: Level::Warning,
+                time: None,
+                message: format!("Skipped sample checks for {name}. Live checks support osu!standard only."),
+                dawsu_only: true,
+            }),
+            Decompiled::Cancelled => continue,
         }
     }
     cache.retain(|name, _| uses.contains_key(name));
@@ -178,12 +193,18 @@ pub(super) fn scan(root: &Path, active: &Path, file: &OsuFile, hits: &Hitsounds,
     rows
 }
 
+fn sibling_candidate(name: &str) -> bool {
+    !name.contains('/') && name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("osu"))
+}
+
 pub(super) type DiskState = BTreeMap<String, Stamp>;
 pub(super) fn disk_state(root: &Path) -> DiskState {
     crate::pending::listing(root, &Default::default())
         .unwrap_or_default()
         .into_iter()
-        .filter(|name| name.rsplit_once('.').is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "osu" | "wav" | "ogg" | "mp3")))
+        .filter(|name| {
+            sibling_candidate(name) || name.rsplit_once('.').is_some_and(|(_, ext)| matches!(ext.to_ascii_lowercase().as_str(), "wav" | "ogg" | "mp3"))
+        })
         .filter_map(|name| Some((name.clone(), stamp(&crate::safe_child(root, &name).ok()?)?)))
         .collect()
 }
@@ -191,6 +212,63 @@ pub(super) fn disk_state(root: &Path) -> DiskState {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn only_circle_and_slider_head_trigger_mp3_and_delay() {
+        let file = OsuFile::read(
+            b"osu file format v14\n[TimingPoints]\n0,500,4,1,1,80,1,0\n[HitObjects]\n\
+            256,192,1000,2,0,L|356:192,2,100,0|0|0,1:0|2:0|3:0,1:0:1:0:\n\
+            256,192,3000,8,0,4000,2:0:2:0:\n256,192,5000,1,0,1:0:2:0:\n"
+                .to_vec(),
+        )
+        .file;
+        let names = ["normal-hitnormal", "soft-hitnormal", "drum-hitnormal", "normal-sliderslide", "soft-hitnormal2", "normal-hitnormal2"];
+        let listing: Vec<_> = names.map(|n| format!("{n}.mp3")).into();
+        let Decompiled::Done(hits) = decompile(&file, &listing, &|| false, &mut |_, _| {}) else { panic!() };
+        let mut uses = Uses::new();
+        collect(&mut uses, &hits, &file);
+        for (i, name) in listing.iter().enumerate() {
+            let mut r = sample_checks::inspect_pcm(name, &[0.4; 2400], 48000, 1, 4844, false);
+            r.issues.push(Issue::Mp3ActiveHitsound);
+            let mut rows = vec![];
+            health(&mut rows, &(r, Some((5, 5))), &uses[name]);
+            assert_eq!(rows.len(), if i == 0 || i == 5 { 2 } else { 0 }, "{name}");
+        }
+    }
+    #[test]
+    fn live_silence_cutoff_leaves_editor_audio_alone() {
+        for peak in [0., 0.0099, 0.01] {
+            let r = sample_checks::inspect_pcm("quiet.wav", &[peak; 2400], 48000, 1, 4844, true);
+            assert_eq!(r.is_healthy(), peak != 0.);
+            let mut rows = vec![];
+            health(&mut rows, &(r, None), &[]);
+            assert_eq!(rows.len(), usize::from(peak < 0.01));
+        }
+    }
+    #[test]
+    fn nested_maps_are_not_siblings() {
+        let scratch = dawsu_test_support::Scratch::new("rc-backup");
+        let path = scratch.path("test.osu");
+        let root = path.parent().unwrap();
+        let map = "osu file format v14\n[Metadata]\nVersion:Hard\n[HitObjects]\n256,192,1000,1,0,1:0:1:0:\n";
+        fs::write(&path, map).unwrap();
+        fs::create_dir(root.join("backup")).unwrap();
+        fs::write(root.join("backup/hs.osu"), map.replace("Hard", "Hitsounds")).unwrap();
+        let doc = crate::Document::read(&path).unwrap();
+        assert!(scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new()).is_empty());
+        assert!(!disk_state(root).contains_key("backup/hs.osu"));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn active_map_uses_memory_even_with_different_case() {
+        let scratch = dawsu_test_support::Scratch::new("rc-case");
+        let path = scratch.path("test.osu");
+        let root = path.parent().unwrap();
+        let map = "osu file format v14\n[General]\nMode:0\n[Metadata]\nVersion:Hard\n[HitObjects]\n256,192,1000,1,0,1:0:1:0:\n";
+        fs::write(&path, map).unwrap();
+        let doc = crate::Document::read(&path).unwrap();
+        fs::write(&path, map.replace("Mode:0", "Mode:3")).unwrap();
+        assert!(scan(root, &root.join("TEST.OSU"), &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new()).is_empty());
+    }
     #[test]
     fn unsupported_sibling_reports_partial_sample_coverage() {
         let scratch = dawsu_test_support::Scratch::new("rc-other-mode");
@@ -248,13 +326,13 @@ mod tests {
             let mut r = sample_checks::inspect_pcm("a.wav", &[0.4; 2400], 48000, 1, 4844, true);
             r.issues = vec![issue];
             let mut rows = vec![];
-            health(&mut rows, &(r, None), &[]);
+            health(&mut rows, &(r, None), &[Usage { active_edge: true, ..Default::default() }]);
             assert_eq!((rows[0].level, rows[0].dawsu_only), (level, local));
         }
         for (delay, level) in [((1, 1), Minor), ((4, 4), Minor), ((5, 4), Warning), ((5, 5), Problem)] {
             let r = sample_checks::inspect_pcm("a.wav", &[0.4; 2400], 48000, 1, 4844, true);
             let mut rows = vec![];
-            health(&mut rows, &(r, Some(delay)), &[]);
+            health(&mut rows, &(r, Some(delay)), &[Usage { active_edge: true, ..Default::default() }]);
             assert_eq!(rows[0].level, level);
         }
     }
@@ -274,7 +352,7 @@ mod tests {
         assert!(stray("HS", true).unwrap().dawsu_only);
         assert!(stray("Hard", false).unwrap().dawsu_only);
         assert!(stray("Hard", true).is_none());
-        let mut usage = Usage { first: 0., drain: 200000., times: vec![0.; 6] };
+        let mut usage = Usage { first: 0., drain: 200000., times: vec![0.; 6], active_edge: false };
         assert!(!usage.frequent(2.));
         usage.times.push(0.);
         assert!(usage.frequent(2.));

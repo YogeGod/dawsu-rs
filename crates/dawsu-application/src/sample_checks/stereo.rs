@@ -3,16 +3,18 @@ use super::SampleHealthIssue;
 // MV pin 7a4c18d: AudioPeakAccumulator.cs:19-58, CheckHitSoundImbalance.cs:136-205,
 // CheckHitSoundDelay.cs:138-184. Fractional frames belong to the next millisecond.
 pub(super) fn measure(samples: &[f32], rate: u32, channels: usize) -> (Option<SampleHealthIssue>, Option<(usize, usize)>) {
-    if channels == 0 || rate == 0 {
+    // Below 1 kHz whole milliseconds can contain no frames at all.
+    if channels == 0 || rate < 1000 {
         return (None, None);
     }
     let mut sums = [0f64; 2];
-    let mut strengths = Vec::new();
-    let mut start = 0;
-    let mut ms = 1;
     let frames = samples.len() / channels;
-    while start < frames {
-        let end = ((ms as f64 * (rate as f64 / 1000.)) as usize).min(frames);
+    let frames_per_ms = f64::from(rate) / 1000.;
+    let complete_ms = (frames as f64 / frames_per_ms) as usize;
+    let mut strengths = Vec::with_capacity(complete_ms);
+    let mut start = 0;
+    for ms in 1..=complete_ms {
+        let end = ((ms as f64 * frames_per_ms) as usize).min(frames);
         let mut peak = [0f32; 2];
         for frame in samples[start * channels..end * channels].chunks_exact(channels) {
             for (p, s) in peak.iter_mut().zip(frame) {
@@ -26,14 +28,28 @@ pub(super) fn measure(samples: &[f32], rate: u32, channels: usize) -> (Option<Sa
         }
         strengths.push(peak[0] + peak[1]);
         start = end;
-        ms += 1;
     }
     let max = strengths.iter().copied().fold(0., f32::max);
     if max == 0. {
         return (None, None);
     }
-    let delay = strengths.iter().take_while(|&&p| p < max * 0.5).count();
-    let silent = strengths[..delay].iter().filter(|&&p| p < 0.001).count();
+    // An attack can build over several milliseconds. Count silence only
+    // after the contribution from earlier bins has faded away.
+    let mut strength = 0.;
+    let mut silent = 0;
+    let mut delay = 0;
+    for peak in strengths {
+        strength += peak;
+        if strength >= max * 0.5 {
+            break;
+        }
+        strength *= 0.95;
+        if strength < 0.001 {
+            silent += 1;
+            strength = 0.;
+        }
+        delay += 1;
+    }
     let [l, r] = sums.map(|x| x as f32);
     let ratio = l.max(r) / l.min(r);
     let issue = if channels < 2 {
@@ -50,6 +66,25 @@ pub(super) fn measure(samples: &[f32], rate: u32, channels: usize) -> (Option<Sa
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attack_builds_across_bins() {
+        assert_eq!(measure(&[0.25, 0.25, 0.25, 0.25, 0.25, 1.], 1000, 1).1, Some((2, 0)));
+    }
+    #[test]
+    fn fading_signal_is_not_pure_silence() {
+        assert_eq!(measure(&[0.01, 0., 0., 0., 0., 0., 1.], 1000, 1).1, Some((6, 0)));
+    }
+    #[test]
+    fn partial_bins_do_not_affect_delay_or_balance() {
+        assert_eq!(measure(&[0.1, 0.1, 0., 0., 1., 0.], 2000, 2), (None, Some((0, 0))));
+        let mut pcm = [0.; 45];
+        pcm[44] = 1.;
+        assert_eq!(measure(&pcm, 44100, 1), (None, None));
+    }
+    #[test]
+    fn sub_khz_audio_has_no_ms_measurement() {
+        assert_eq!(measure(&[1.], 1, 1), (None, None));
+    }
     #[test]
     fn peaks_and_delays() {
         assert!(matches!(measure(&[1., 0.5, 0., 0.5], 2000, 2).0, Some(SampleHealthIssue::StereoImbalance { ratio: 2., .. })));
