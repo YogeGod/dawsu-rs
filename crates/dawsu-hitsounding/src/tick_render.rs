@@ -350,36 +350,39 @@ pub fn compile_keeping_tick_sounds<T, E>(
     if pairs.is_empty() {
         return Ok(done);
     }
-    let Some(out) = file(&mut done) else { return Ok(done) };
-    // A stale restore can make the next pair look valid. Follow adjacent raw lines
-    // in time order, stopping at any independent timing point, even a redundant one.
-    let previous: BTreeMap<_, _> = out.timing_points().windows(2).map(|w| (w[1].line(), w[0].line())).collect();
-    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut original = base.timing_points();
+    original.sort_by(|a, b| a.time().total_cmp(&b.time()).then_with(|| b.uninherited().cmp(&a.uninherited())));
     let mut stale_restores = BTreeSet::new();
     let mut stale = Vec::new();
-    for (time, pair) in pairs {
-        let chained = previous.get(&pair.tick).is_some_and(|id| stale_restores.contains(id));
-        if chained || find_tick_pair(out, time).map(|now| (now.sound, now.revert.is_some())) != Some((pair.sound, pair.revert.is_some())) {
-            stale_restores.extend(pair.revert);
-            stale.push((time, pair));
+    // A stale restore can hide the next stale pair, but recompiling can also
+    // restore the tail or repeat before it. Only strip proven mismatches.
+    // Each extra compile removes at least one candidate from consideration.
+    while !pairs.is_empty() {
+        let Some(out) = file(&mut done) else { break };
+        let before = stale.len();
+        pairs.retain(|&(time, pair)| {
+            let fits = find_tick_pair(out, time).map(|now| (now.sound, now.revert.is_some())) == Some((pair.sound, pair.revert.is_some()));
+            if !fits {
+                stale_restores.extend(pair.revert);
+                stale.push((time, pair));
+            }
+            fits
+        });
+        if stale.len() == before {
+            break;
         }
-    }
-    if stale.is_empty() {
-        return Ok(done);
-    }
-    let mut stripped = base.clone();
-    for (_, pair) in &stale {
-        let _ = stripped.remove_green_line(pair.tick);
-        if let Some(revert) = pair.revert {
-            let _ = stripped.remove_green_line(revert);
+        stale.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut stripped = base.clone();
+        for (_, pair) in &stale {
+            let _ = stripped.remove_green_line(pair.tick);
+            if let Some(revert) = pair.revert {
+                let _ = stripped.remove_green_line(revert);
+            }
         }
-    }
-    let mut done = compile(&stripped)?;
-    if let Some(out) = file(&mut done) {
-        // Stripping a rendered pair can expose a 0–4% point where the next node
-        // originally heard the writer's 5% minimum. Keep that minimum only on
-        // newly generated restores still in the removed revert's timing interval.
-        let original = base.timing_points();
+        done = compile(&stripped)?;
+        let Some(out) = file(&mut done) else { break };
+        // Preserve the writer's 5% floor only within a stripped 5% restore's
+        // interval. A later mapper point can legitimately set 0–4%.
         for line in out.timing_points() {
             if line.line() < base.next_line_id() || line.uninherited() || line.volume().is_none_or(|v| v >= 5) {
                 continue;

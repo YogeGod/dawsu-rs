@@ -619,7 +619,7 @@ fn rendered_mapper_breaks_chain() {
 fn check_chain(index: u32, volume: u32, repeat: bool, count: usize, rendered: usize, mapper: bool, index_edit: bool) {
     use dawsu_hitsounding::tick_render::{TickWrite, apply_tick_greenlines, compile_keeping_tick_sounds, find_tick_pair, remove_tick_pair};
     let spans = if repeat { 2 } else { 1 };
-    let length = if count == 3 { 450 } else { 300 };
+    let length = if count == 3 { 450 } else { 140 * count + 20 };
     let mut file = map(index, volume, &format!("100,100,1000,2,0,L|550:100,{spans},{length}"));
     let folder = ["soft-hitnormal2.wav".into(), "soft-slidertick2.wav".into()];
     let times: Vec<_> = dec(&file, &folder).bodies()[0].ticks().iter().map(|t| t.ms()).collect();
@@ -645,7 +645,7 @@ fn check_chain(index: u32, volume: u32, repeat: bool, count: usize, rendered: us
             &times,
             |f| {
                 passes += 1;
-                assert!(passes <= 2);
+                assert!(passes <= 1 + rendered);
                 Ok::<_, ()>(comp(f, h))
             },
             |r| Some(&mut r.0),
@@ -692,4 +692,89 @@ fn check_chain(index: u32, volume: u32, repeat: bool, count: usize, rendered: us
         remove_tick_pair(&mut saved, write.time_ms).unwrap();
         assert_eq!(saved.timing_points().len(), before - 2);
     }
+}
+
+#[test]
+fn rendered_long_chain() {
+    check_chain(1, 60, false, 16, 16, false, false);
+}
+
+fn save_first_body(points: &str, objects: &str) -> OsuFile {
+    save_body_edits(points, objects, |_| {})
+}
+
+fn save_body_edits(points: &str, objects: &str, extra: impl FnOnce(&mut Hitsounds)) -> OsuFile {
+    use dawsu_hitsounding::tick_render::compile_keeping_tick_sounds;
+    let input = String::from_utf8(map(1, 60, objects).to_bytes()).unwrap().replace("0,500,4,2,1,60,1,0", points);
+    let base = read(input.as_bytes());
+    let mut h = dec(&base, &[]);
+    let times: Vec<_> = h.bodies().iter().flat_map(|b| b.ticks().iter().map(|t| t.ms())).collect();
+    h.set_volume(MomentId(0), 80);
+    h.set_body_volume(0, 80);
+    extra(&mut h);
+    let mut passes = 0;
+    let (saved, problems) = compile_keeping_tick_sounds(
+        &base,
+        &times,
+        |f| {
+            passes += 1;
+            Ok::<_, ()>(comp(f, &h))
+        },
+        |r| Some(&mut r.0),
+    )
+    .unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&saved.to_bytes(), &h, &[]).unwrap();
+    assert_eq!(passes, 2);
+    saved
+}
+
+const FIRST: &str = "100,100,1000,2,0,L|400:100,1,300";
+const BOTH: &str = "100,100,1000,2,0,L|400:100,1,300\r\n100,100,5000,2,0,L|400:100,1,300";
+
+#[test]
+fn bounds_downstream_slider() {
+    check_untouched(BOTH, 5500);
+}
+
+#[test]
+fn bounds_return_span() {
+    check_untouched("100,100,1000,2,0,L|400:100,2,300", 2143);
+}
+
+fn check_untouched(objects: &str, time: usize) {
+    let downstream = format!("{time},-100,4,2,101,40,0,0\r\n{},-100,4,2,1,60,0,0", time + 5);
+    let saved = save_first_body(&format!("0,500,4,2,1,60,1,0\r\n1500,-100,4,2,100,35,0,0\r\n1505,-100,4,2,1,60,0,0\r\n{downstream}"), objects);
+    assert!(String::from_utf8(saved.to_bytes()).unwrap().contains(&downstream));
+    let summary = saved.change_summary();
+    assert_eq!((summary.green_lines_removed, summary.green_lines_added), (2, 4));
+}
+
+#[test]
+fn bounds_fractional_mapper_sv() {
+    let downstream = "5500,-100,4,2,101,40,0,0\r\n5501,-50,4,2,1,90,0,0";
+    let saved = save_first_body(&format!("0,500.6,4,2,1,60,1,0\r\n1501,-100.000000,4,2,100,35,0,0\r\n1506,-100.000000,4,2,1,60,0,0\r\n{downstream}"), BOTH);
+    assert!(String::from_utf8(saved.to_bytes()).unwrap().contains(downstream));
+}
+
+const LOW: &str = "0,500,4,2,1,3,1,0\r\n1500,-100,4,2,100,35,0,0\r\n1505,-100,4,2,1,5,0,0";
+
+#[test]
+fn bounds_unsorted_floor() {
+    let saved =
+        save_first_body(&format!("5000,-100,4,2,1,60,0,0\r\n6000,-100,4,2,1,60,0,0\r\n7000,-100,4,2,1,60,0,0\r\n8000,-100,4,2,1,60,0,0\r\n{LOW}"), FIRST);
+    assert!(saved.timing_points().iter().any(|p| p.time().round() == 2071.0 && p.volume() == Some(5)));
+}
+
+#[test]
+fn bounds_unsorted_mapper() {
+    let points = format!("{LOW}\r\n5000,-100,4,2,1,60,0,0\r\n6000,-100,4,2,1,60,0,0\r\n2000,-100,4,2,1,3,0,0");
+    save_first_body(&points, FIRST);
+    // A second edit after the mapper reset forces a new restore at the first tail.
+    let saved = save_body_edits(&points, &format!("{FIRST}\r\n100,100,2050,2,0,L|200:100,1,100"), |h| {
+        let i = h.moments().iter().position(|m| m.time().ms() == 2050.0).unwrap();
+        h.set_volume(MomentId(i), 75);
+        h.set_body_volume(1, 75);
+    });
+    assert!(saved.timing_points().iter().any(|p| p.time().round() == 2071.0 && p.volume() == Some(3)));
 }
