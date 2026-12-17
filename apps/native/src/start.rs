@@ -547,13 +547,6 @@ fn filter_request(start: &Start) -> SongsFilterOptions {
 pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Option<Ask> {
     let p = &crate::theme::palette();
     let busy = app.is_busy();
-    if app.document().is_none()
-        && app.can_undo_revert()
-        && ui.add_enabled(!busy, egui::Button::new("Undo revert")).clicked()
-        && let Err(e) = app.begin_undo_mapset_revert()
-    {
-        app.set_error(Some(e));
-    }
     let now = ui.input(|i| i.time);
     let recent_now = app.preferences().recent.clone();
     start.recent.poll();

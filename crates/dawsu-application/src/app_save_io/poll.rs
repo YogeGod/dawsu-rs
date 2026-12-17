@@ -134,12 +134,18 @@ impl Application {
                         self.finish_restore(path, *result);
                     }
                 }
-                JobResult::Created(generation, result) => {
-                    if self.document_generation == generation {
+                JobResult::Created(generation, request, result) => {
+                    if self.document_generation == generation && Arc::ptr_eq(&request, &self.cancel) {
                         match result {
                             Ok(path) => {
-                                self.created_difficulty = true;
-                                self.request_open(path);
+                                if self.is_mapset_busy() {
+                                    self.status = format!("Created {}. Open it after the current operation finishes.", path.display());
+                                } else {
+                                    self.request_open(path.clone());
+                                    if self.jobs.is_some() || self.pending_open.as_ref() == Some(&path) {
+                                        self.restore.created_path = Some(path);
+                                    }
+                                }
                             }
                             Err(e) => {
                                 self.status = "Creation failed".into();
@@ -172,6 +178,7 @@ impl Application {
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
                     let snap_flag = Arc::new(AtomicBool::new(false));
                     self.has_original_snapshot = snap_flag.clone();
+                    self.created_difficulty = self.restore.created_path.as_ref() == Some(&path);
                     self.restore = Default::default();
                     self.restore.legacy = loaded.undo_legacy == Some(true);
                     self.can_undo_revert = Arc::new(AtomicBool::new(!is_practice && loaded.undo_legacy.is_some()));

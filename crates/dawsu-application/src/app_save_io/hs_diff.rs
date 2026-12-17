@@ -205,7 +205,7 @@ impl Application {
         self.queue_create(self.saved_source()?, None)
     }
     fn queue_create(&mut self, path: PathBuf, starter: Option<project::HsStarterMode>) -> Result<(), String> {
-        if self.is_busy() || self.is_stroke_open() {
+        if self.is_mapset_busy() || self.has_disk_write_in_flight() || self.is_stroke_open() {
             return Err("Finish the current operation first.".into());
         }
         let data = self.data_root.clone();
@@ -223,7 +223,7 @@ impl Application {
                 Some(mode) => Self::create_reference(&data, projects.as_deref(), &path, false, Some(mode), &cancel),
                 None => Self::create_saved(&data, projects.as_deref(), &path, &cancel),
             };
-            let _ = tx.send(crate::JobResult::Created(generation, result));
+            let _ = tx.send(crate::JobResult::Created(generation, cancel, result));
         });
         Ok(())
     }
@@ -325,6 +325,15 @@ mod tests {
             std::fs::write(folder.join(name), WAV).unwrap();
         }
         folder
+    }
+
+    #[test]
+    fn create_rejects_an_in_flight_keysound_write() {
+        let mut app = Application::headless();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        app.async_jobs.keysounds_bounce = Some(rx);
+        assert!(app.begin_create_hitsound_diff("unused.osu".into(), project::HsStarterMode::Default12).is_err());
+        assert!(app.jobs.is_none());
     }
 
     #[test]

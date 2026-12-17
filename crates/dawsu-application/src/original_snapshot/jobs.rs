@@ -3,6 +3,7 @@ use crate::{Application, JobResult, OpenSource};
 
 #[derive(Default)]
 pub(crate) struct RestoreState {
+    pub(crate) created_path: Option<PathBuf>,
     preview: Option<SnapshotPreview>,
     pub(crate) fallback: Option<PathBuf>,
     pub(crate) reopening: bool,
@@ -10,7 +11,7 @@ pub(crate) struct RestoreState {
 }
 pub(crate) enum Completion {
     Preview(SnapshotPreview),
-    Restored(usize, Option<PathBuf>),
+    Restored(usize, Option<PathBuf>, bool),
 }
 enum Request {
     Preview,
@@ -23,6 +24,7 @@ fn run(data: &Path, path: &Path, request: Request) -> Result<Completion, String>
     let _guard = lock(data, folder)?;
     let active = path.file_name().and_then(|n| n.to_str()).map(str::to_owned);
     let mut desired = active.clone();
+    let can_undo = matches!(request, Request::Restore(..));
     let count = match request {
         Request::Undo => {
             let (ts, dir) = find_pre_revert_backups(data, folder).pop().ok_or("No pre-revert backup available")?;
@@ -34,7 +36,7 @@ fn run(data: &Path, path: &Path, request: Request) -> Result<Completion, String>
         other => {
             let mut view = preview(data, folder)?;
             view.active = active.clone();
-            if !view.set_aside.iter().any(|name| Some(name) == active.as_ref()) && path.is_file() {
+            if !view.set_aside.iter().any(|name| active.as_ref().is_some_and(|n| name.eq_ignore_ascii_case(n))) && path.is_file() {
                 view.reopen = active.clone();
             }
             let Request::Restore(include, confirmed) = other else { return Ok(Completion::Preview(view)) };
@@ -50,10 +52,10 @@ fn run(data: &Path, path: &Path, request: Request) -> Result<Completion, String>
     let originals = osu_entries(&snapshot_dir(data, folder)).unwrap_or_default();
     let target = files
         .iter()
-        .find(|(n, _)| Some(n) == desired.as_ref())
+        .find(|(n, _)| desired.as_ref().is_some_and(|name| n.eq_ignore_ascii_case(name)))
         .or_else(|| files.iter().find(|(n, _)| originals.iter().any(|(name, _)| name.eq_ignore_ascii_case(n))))
         .map(|(_, p)| p.clone());
-    Ok(Completion::Restored(count, target))
+    Ok(Completion::Restored(count, target, can_undo))
 }
 impl Application {
     fn queue_restore(&mut self, request: Request) -> Result<(), String> {
@@ -114,10 +116,11 @@ impl Application {
                 self.restore.preview = Some(view);
                 self.status = "Review the original snapshot".into();
             }
-            Ok(Completion::Restored(count, target)) => {
+            Ok(Completion::Restored(count, target, can_undo)) => {
                 self.pending_open = None;
                 self.revert_requested = false;
-                self.restore.fallback = Some(path);
+                self.restore.fallback = can_undo.then_some(path);
+                self.restore.legacy = false;
                 if let Some(target) = target {
                     self.restore.reopening = true;
                     self.start_open(OpenSource::Map(target), false);
@@ -134,7 +137,9 @@ impl Application {
         self.restore.reopening = false;
         self.sweep_after_open = false;
         self.close_without_waiting(false);
-        self.error = Some(format!("{e} The backup is available through Undo revert."));
+        self.document_generation += 1;
+        self.status = "Returned to Start after restoring the mapset.".into();
+        self.error = Some(if self.restore.fallback.is_some() { format!("{e} The backup is available through Undo revert.") } else { e });
     }
 }
 
@@ -171,8 +176,11 @@ mod tests {
         wait(&mut app);
         app.begin_preview_revert().unwrap();
         wait(&mut app);
+        let generation = app.document_generation;
         app.begin_revert_mapset(&[]).unwrap();
         wait(&mut app);
+        assert_ne!(generation, app.document_generation);
+        assert!(!app.status.contains("Reopening"));
         assert!(app.document().is_none() && app.sweep.is_none() && app.can_undo_revert(), "{:?}", app.error);
         assert!(!path.exists());
         app.begin_undo_mapset_revert().unwrap();
@@ -199,9 +207,9 @@ mod tests {
             fs::write(&original, b"modified").unwrap();
             assert!(run(&data, &path, Request::Restore(vec![], view)).is_err());
             let Completion::Preview(view) = run(&data, &path, Request::Preview).unwrap() else { panic!() };
-            assert!(matches!(run(&data,&path,Request::Restore(vec![],view)),Ok(Completion::Restored(_,Some(p))) if p==original));
+            assert!(matches!(run(&data,&path,Request::Restore(vec![],view)),Ok(Completion::Restored(_,Some(p),true)) if p==original));
             assert!(!path.exists());
-            assert!(matches!(run(&data,&original,Request::Undo),Ok(Completion::Restored(_,Some(p))) if p==path));
+            assert!(matches!(run(&data,&original,Request::Undo),Ok(Completion::Restored(_,Some(p),false)) if p==path));
             assert_eq!(fs::read(&path).unwrap(), b"created");
         }
     }

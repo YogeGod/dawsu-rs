@@ -288,7 +288,7 @@ type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collecti
 
 enum JobResult {
     Restore(u64, PathBuf, Box<Result<original_snapshot::Completion, String>>),
-    Created(u64, Result<PathBuf, String>),
+    Created(u64, Arc<AtomicBool>, Result<PathBuf, String>),
     Open(Option<u64>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, String>),
     SongReady {
         generation: u64,
