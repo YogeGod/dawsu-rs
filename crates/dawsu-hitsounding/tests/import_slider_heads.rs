@@ -194,6 +194,7 @@ fn the_read_back_catches_a_tick_file_at_the_head_s_new_index() {
 fn repeats_and_ticks_keep_their_index_and_volume() {
     let file = map(0, 60, "100,100,1000,2,0,L|300:100,2,200");
     let h = imported(&file, &[]);
+    assert_eq!(h.bodies()[0].tick_events().map(|(_, _, v)| v).collect::<Vec<_>>(), [50, 60]);
     let (out, problems) = comp(&file, &h);
     assert!(problems.is_empty(), "{problems:?}");
     verify_compiled_osu(&out.to_bytes(), &h, &[]).unwrap();

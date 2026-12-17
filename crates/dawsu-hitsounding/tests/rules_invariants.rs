@@ -183,3 +183,15 @@ fn stable_tick_changes_reach_cues_but_lazer_keeps_start() {
     assert_eq!(cues.len(), 1);
     assert_eq!((cues[0].time().ms(), cues[0].gain()), (2000.0, 0.4));
 }
+
+#[test]
+fn readback_rejects_an_unplanned_tick_index_or_volume_even_with_skin_fallback() {
+    use dawsu_hitsounding::{Decompiled, decompile, verify_compiled_osu};
+    let slider = "256,192,1000,2,0,L|536:192,1,280";
+    let at_tick = |index, volume| map(&format!("0,500,4,1,1,80,1,0\r\n1500,-100,4,1,{index},{volume},0,0\r\n1505,-100,4,1,1,80,0,0"), slider);
+    let Decompiled::Done(expected) = decompile(&at_tick(100, 40), &[], &|| false, &mut |_, _| {}) else { unreachable!() };
+    for changed in [at_tick(100, 41), at_tick(101, 40)] {
+        let mismatch = verify_compiled_osu(&changed.to_bytes(), &expected, &[]).unwrap_err();
+        assert_eq!(mismatch.time_ms, Some(1500.0));
+    }
+}
