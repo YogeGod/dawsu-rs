@@ -6,6 +6,19 @@
 
 Nothing yet.
 
+## 2.2.0-beta.1 (2026-12-17)
+
+### Added
+
+- **Sample Editor VST3 FX Inserts & Offline Bounce (Windows):** Add up to 8 independent VST3 effect plugins in the Sample Editor's left **Inserts (VST3)** rack, open native plugin GUIs, adjust wet/dry mix, bypass, and reorder. All bounce targets (**Bounce & Replace lane**, **Bounce to new lane**, **Save WAV copy**) bake the VST3 FX chain asynchronously with latency compensation, silence settle/flush, and up to `+4 s` reverb/delay tail capture (`-60 dBFS` trim + 3 ms tail fade).
+- **Built-in 4-Band Parametric EQ & PRE Cut Filters:** New **Equalizer** tab in the Sample Editor featuring a pure-Rust 4-band Parametric EQ (`1 LO`, `2 LMF`, `3 HMF`, `4 HI` with Peak/Bell, Low Shelf, High Shelf, High Pass, Low Pass, and Notch shapes) on an interactive log-frequency curve with draggable nodes and scroll-wheel Q, plus independent `PRE` 12/24 dB/oct High-Pass and Low-Pass filters.
+- **Mixer `"e"` Edit Sample button:** Every lane channel strip in the Mixer now includes an **`e`** button (in normal, shallow, and compact layouts) to open the Sample Editor directly for that lane, highlighted cyan while open.
+
+### Changed
+
+- **Cubase-style Sample Editor Channel Strip, Fades & Trim tab, and bottom Waveform:** Reorganized the Sample Editor into a left **Inserts (VST3)** rack, four center tabs (**Channel Strip** with colored vertical cards for Pitch & Stretch, Env Shaper, Compressor + transfer curve/GR meter, and Output & Limiter; **Equalizer**; **Fades & Trim**; and **Layer B**), and a persistent zoomable **Waveform** analyser at the bottom.
+- **Refreshed v2.2.0 screenshots & documentation:** Added Sample Editor screenshots (`docs/screenshots/sample-editor.png` and `docs/screenshots/sample-editor-eq.png`) and updated `README.md`, `PRIVACY.md`, `docs/FEATURE-COVERAGE.md`, and `docs/wiki/*` to reflect v2.2.0 beta and Windows/macOS/Linux support.
+
 ## 2.1.0-beta.1 (2026-12-16)
 
 ### Added

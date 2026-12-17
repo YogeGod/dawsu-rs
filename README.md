@@ -38,7 +38,7 @@ Put your samples on a real timeline, right under your circles and waveform. Draw
 <br>
 
 > [!NOTE]
-> **2.1 Beta (`v2.1.0-beta.1`) — Windows (x64), macOS (ARM64 & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
+> **2.2 Beta (`v2.2.0-beta.1`) — Windows (x64), macOS (ARM64 & Intel), and Linux (x64), osu!standard diffs** (osu!mania diffs can be imported as keysounds; third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, samples, and all core beatmap workflows). Test on the built-in practice mapset or a copy of your map first, and [report anything odd](docs/wiki/Reporting-Bugs.md).
 
 ---
 
@@ -125,11 +125,18 @@ Every sample in your mapset becomes a lane, grouped into **Normal**, **Soft**, a
 
 ### Built-in Sample Editor
 
-Right-click any sample lane or browser file to open the non-destructive **Sample Editor** without leaving dawsu!.
+Open the non-destructive **Sample Editor** from the Mixer channel's **`e`** button, lane right-click, Inspector, or Media Browser without leaving dawsu!.
 
-- **Trim & Gain:** Trim/crop, fade in/out, normalize, and adjust gain with a live waveform preview and sample-health checks.
-- **Pitch, Tone & Dynamics:** Independent pitch transpose (`-24` to `+24` semitones + cents), pitch-preserving time stretch (`0.25×`–`4.0×`), 12 dB/oct High-Pass and Low-Pass filters, 3-band EQ, Transient Punch shaper (Attack / Sustain), and a single-band Compressor with a live Gain Reduction meter.
-- **Two-Sample Layering (Layer B):** Blend a second audio file from disk or any existing map lane with automatic sample-rate matching, `-100` to `+100 ms` timing offset, polarity invert (`Ø`), independent Mute/Solo, and an aligned waveform overlay.
+<p align="center">
+<img src="docs/screenshots/sample-editor.png" alt="The dawsu! Sample Editor with left VST3 FX Inserts rack, Cubase-style Channel Strip modules, interactive Parametric EQ tab, and bottom Waveform analyser" width="100%">
+<br>
+<sub>Sample Editor: independent VST3 FX Inserts on the left, Channel Strip / Parametric EQ / Fades &amp; Trim / Layer B tabs in the center, and the zoomable Waveform analyser at the bottom.</sub>
+</p>
+
+- **VST3 FX Inserts & Bounce (Windows):** Load up to 8 independent VST3 effect plugins in the left Inserts rack, open their native plugin windows, adjust wet/dry mix, bypass, reorder, and bake the full VST3 FX chain (with latency compensation and up to +4 s reverb/delay tail capture) directly into **Bounce & Replace lane**, **Bounce to new lane**, or **Save WAV copy**.
+- **Channel Strip:** Cubase-style vertical modules for **Pitch & Stretch** (`-24` to `+24` semitones + cents, `0.25×`–`4.0×` time stretch), **Env Shaper** (Attack / Sustain transient designer), **Compressor** (with transfer curve and live Gain Reduction meter), and **Output & Limiter** (Gain, Peak / `-0.3 dBTP` True-Peak Normalize, Safety Limiter).
+- **4-Band Parametric EQ:** Dedicated **Equalizer** tab with an interactive log-frequency response curve, 4 draggable numbered band nodes (`1 LO`, `2 LMF`, `3 HMF`, `4 HI` supporting Bell, Low/High Shelf, High/Low Pass, and Notch + scroll-wheel Q), and independent `PRE` 12/24 dB/oct High-Pass and Low-Pass cut filters.
+- **Fades & Trim + Layer B + Bottom Waveform:** Dedicated **Fades & Trim** tab (trim, zero-crossing snap, remove leading silence, reverse, DC removal, and Linear/Exp/S-Curve fades), **Layer B** two-sample layering (`-100..+100 ms` offset, polarity invert `Ø`, M/S), and a persistent bottom **Waveform** analyser with A/B audition and osu! Ranking Criteria health checks.
 
 ### One set of hitsounds for the whole spread
 

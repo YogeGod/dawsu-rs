@@ -6,17 +6,18 @@ This page walks you through installing **dawsu!**, configuring audio and your os
 
 ---
 
-## 1. Download & Install (Windows)
+## 1. Download & Install
 
-Download the latest Alpha build for **Windows 10 or Windows 11 (64-bit)** from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases). Two packages are published for each release alongside `SHA256SUMS.txt`:
+Download the latest Beta build for **Windows (x64)**, **macOS (ARM64 & Intel)**, or **Linux (x64)** from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases). Packages are published alongside `SHA256SUMS.txt`:
 
 | Package | File | Details |
 | :--- | :--- | :--- |
-| **Setup installer** *(recommended)* | `dawsu-v…-windows-x64-setup.exe` | Installs per-user into `%LOCALAPPDATA%\Programs\dawsu` (no admin rights required). Optionally creates a Desktop shortcut and associates `.osu` and `.osz` files with dawsu!. |
-| **Portable ZIP** | `dawsu-v…-windows-x64-portable.zip` | Extract anywhere and run `dawsu.exe`. Keeps a `portable.marker` file in its folder so in-app updates stay portable. |
+| **Windows Setup installer** *(recommended)* | `dawsu-v…-windows-x64-setup.exe` | Installs per-user into `%LOCALAPPDATA%\Programs\dawsu` (no admin rights required). Optionally creates a Desktop shortcut, installs sample packs, and associates `.osu` and `.osz` files with dawsu!. |
+| **Windows Portable ZIP** | `dawsu-v…-windows-x64-portable.zip` | Extract anywhere and run `dawsu.exe`. Keeps a `portable.marker` file in its folder so in-app updates stay portable. |
+| **macOS / Linux bundles** | `dawsu-v…-macos-*.tar.gz` / `linux-x64.tar.gz` | Native `.app` and Linux bundles (third-party VST3 hosting is Windows-only for now; built-in synth, SoundFonts, samples, and all core beatmap workflows run natively). |
 
 > [!NOTE]
-> **Windows SmartScreen:** Early Alpha builds are not code-signed yet, so Windows may show a *"Windows protected your PC"* prompt on first launch. You can verify the download's SHA-256 checksum against `SHA256SUMS.txt` on the Releases page before clicking **More info → Run anyway**.
+> **Windows SmartScreen:** Beta builds are not code-signed yet, so Windows may show a *"Windows protected your PC"* prompt on first launch. You can verify the download's SHA-256 checksum against `SHA256SUMS.txt` on the Releases page before clicking **More info → Run anyway**.
 
 ---
 
