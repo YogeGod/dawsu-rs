@@ -182,6 +182,9 @@ impl Application {
     /// Closes the difficulty: its pending files no record still lists are forgotten and their
     /// names released, so the numbers free up. Call after `save_session`.
     pub fn close_document(&mut self) {
+        if self.is_mapset_busy() || self.has_disk_write_in_flight() {
+            return;
+        }
         self.remember_vst3_instruments();
         self.cancel_media_preview();
         self.close_sample_editor();
@@ -243,6 +246,9 @@ impl Application {
     /// Closes the difficulty without waiting synchronously for the unused-sample cleanup sweep;
     /// any started sweep runs detached in the background and finishes in [`Self::poll`].
     pub fn close_document_nonblocking(&mut self) {
+        if self.is_mapset_busy() || self.has_disk_write_in_flight() {
+            return;
+        }
         self.close_without_waiting(true);
     }
 

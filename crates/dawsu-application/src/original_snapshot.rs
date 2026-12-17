@@ -13,16 +13,30 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
+    acquire(data, folder, true)
+}
+
+fn acquire(data: &Path, folder: &Path, wait: bool) -> Result<std::fs::File, String> {
     let dir = data.join("mapset-locks");
     std::fs::create_dir_all(&dir).map_err(err)?;
     let path = dir.join(mapset_key(&folder.canonicalize().map_err(err)?));
     let file = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).map_err(err)?;
-    file.lock().map_err(err)?;
+    if wait {
+        file.lock().map_err(err)?;
+    } else {
+        file.try_lock().map_err(err)?;
+    }
     if path.with_extension("journal").try_exists().map_err(err)? {
         return Err(format!("Interrupted mapset change. Recover from {} before writing.", path.with_extension("journal").display()));
     }
     Ok(file)
 }
+pub(crate) fn try_writer(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
+    let guard = acquire(data, folder, false)?;
+    capture_locked(data, folder)?;
+    Ok(guard)
+}
+
 pub(crate) fn writer(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
     let guard = lock(data, folder)?;
     capture_locked(data, folder)?;

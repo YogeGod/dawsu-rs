@@ -1,0 +1,113 @@
+use super::*;
+use dawsu_test_support::Scratch;
+use std::fs;
+
+fn generation_fixture(name: &str) -> (Scratch, PathBuf, Application) {
+    let (scratch, folder, mut app) =
+        super::tests::setup_fixture(name, "0,500,4,1,0,100,1,0", "256,192,1000,1,0,0:0:0:0:\r\n", Application::headless_with_projects);
+    let tid = app.keysounds_add_track("Piano", None);
+    handle(&mut app, &json!({"kind":"add_note","trackId":tid,"startMs":1000.0,"endMs":1200.0,"pitch":60,"velocity":100})).unwrap();
+    (scratch, folder, app)
+}
+
+fn start_generation(name: &str) -> (Scratch, PathBuf, Application) {
+    let (scratch, folder, mut app) = generation_fixture(name);
+    app.spawn_keysounds_bounce(json!({}), false).unwrap();
+    (scratch, folder, app)
+}
+
+#[test]
+fn generation_worker_finishes_without_ui_poll() {
+    let (_scratch, folder, app) = start_generation("generation-independent");
+    let done = app.async_jobs.keysounds_bounce.as_ref().unwrap().recv_timeout(std::time::Duration::from_secs(30)).unwrap().unwrap();
+    assert!(matches!(done, crate::async_jobs::KeysoundsBounceWorkerDone::Generated(_)));
+    assert!(folder.join("Artist - Song (Mapper) [Keysounds].osu").exists());
+}
+
+#[test]
+fn generation_blocks_close_and_competing_writers_until_polled() {
+    let (_scratch, _folder, mut app) = start_generation("generation-busy");
+    assert!(app.is_busy());
+    app.close_document_nonblocking();
+    app.close_document();
+    assert!(app.document().is_some());
+    assert!(handle(&mut app, &json!({"kind":"generate_keysounds"})).is_err());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        app.poll();
+        if let Some(result) = app.take_keysounds_bounce_result() {
+            result.unwrap();
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn generation_stale_or_cancelled_while_locked_publishes_nothing() {
+    for stale in [true, false] {
+        let (_scratch, folder, mut app) = generation_fixture(if stale { "generation-stale" } else { "generation-cancel" });
+        let reservation = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
+        app.spawn_keysounds_bounce(json!({}), false).unwrap();
+        if stale {
+            app.document_generation += 1;
+            app.bump_view_revision();
+        } else {
+            app.bounce_cancel.cancel();
+            assert!(handle(&mut app, &json!({"kind":"preview_bounce"})).is_err());
+            assert!(app.bounce_cancel.is_cancelled());
+        }
+        drop(reservation);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            app.poll();
+            if let Some(result) = app.take_keysounds_bounce_result() {
+                assert!(result.is_err());
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(!app.is_busy());
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
+    }
+}
+
+#[test]
+fn generation_sync_refuses_contended_mapset_without_waiting() {
+    let (_scratch, folder, mut app) = generation_fixture("generation-lock");
+    let reservation = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
+    let (send, receive) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let replied = receive.recv_timeout(std::time::Duration::from_secs(3)).is_ok();
+        drop(reservation);
+        replied
+    });
+    let result = handle(&mut app, &json!({"kind":"generate_keysounds"}));
+    let _ = send.send(());
+    assert!(release.join().unwrap(), "waited for the lock");
+    assert!(result.is_err());
+}
+
+#[test]
+fn generation_refuses_shared_base_apply_in_flight_without_resetting_cancel() {
+    let (_scratch, _folder, mut app) = generation_fixture("generation-owner");
+    let (_send, receive) = std::sync::mpsc::channel();
+    app.async_jobs.shared_base_apply_all = Some(receive);
+    app.bounce_cancel.cancel();
+    assert!(app.spawn_keysounds_bounce(json!({}), false).is_err());
+    assert!(app.bounce_cancel.is_cancelled());
+}
+
+#[test]
+fn generation_sync_rolls_back_if_recording_fails() {
+    let (_scratch, folder, mut app) = generation_fixture("generation-record");
+    let lock = crate::original_snapshot::writer(&app.data_root, &folder).unwrap();
+    fs::write(crate::original_snapshot::snapshot_dir(&app.data_root, &folder).join("created.json"), b"broken").unwrap();
+    drop(lock);
+    assert!(handle(&mut app, &json!({"kind":"generate_keysounds"})).is_err());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+    assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
+}
