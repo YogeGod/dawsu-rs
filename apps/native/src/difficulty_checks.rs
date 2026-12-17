@@ -1,0 +1,89 @@
+use super::*;
+use dawsu_application::rc_audit::{Checks, Level, Outcome};
+use std::time::Duration;
+const LIMIT: usize = 200;
+fn row(ui: &mut egui::Ui, app: &mut Application, level: &str, message: &str, time: Option<f64>) {
+    let color = match level {
+        "Problem" | "Error" => ui.visuals().error_fg_color,
+        "Warning" => ui.visuals().warn_fg_color,
+        _ => ui.visuals().weak_text_color(),
+    };
+    let label = RichText::new(format!("● {level}  {message}")).color(color);
+    if let Some(ms) = time
+        && ui.link(clock(ms)).clicked()
+    {
+        app.seek(ms);
+    }
+    ui.label(label);
+}
+fn remaining(ui: &mut egui::Ui, n: usize) {
+    if n > LIMIT {
+        ui.weak(format!("+{} more", n - LIMIT));
+    }
+}
+pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, state: &mut Checks) {
+    let report = state.poll(app);
+    ui.ctx().request_repaint_after(Duration::from_millis(if state.running() || state.checking() { 250 } else { 3000 }));
+    let Some(report) = report else {
+        ui.weak("Checking Ranking Criteria…");
+        return;
+    };
+    let [p, w, m] = report.counts;
+    egui::CollapsingHeader::new("Ranking Criteria").id_salt(("ranking", app.document_generation())).default_open(p > 0).show(ui, |ui| {
+        for f in report.findings.iter().take(LIMIT) {
+            let name = match f.level {
+                Level::Problem => "Problem",
+                Level::Warning => "Warning",
+                Level::Minor => "Minor",
+            };
+            let label = if f.dawsu_only { "Warning (dawsu! only)" } else { name };
+            row(ui, app, label, &f.message, f.time);
+        }
+        remaining(ui, report.findings.len());
+    });
+    if report.findings.is_empty() {
+        ui.weak("No issues found by live checks");
+    } else {
+        ui.weak(format!("{p} problems · {w} warnings · {m} minor"));
+    }
+    if app.has_dirty_beatmap() {
+        ui.weak("Save first. Mapset Verifier reads the files on disk.");
+    }
+    if ui.add_enabled(!report.practice && !state.running(), egui::Button::new("Verify with Mapset Verifier").wrap()).clicked() {
+        state.verify(app);
+        ui.ctx().request_repaint();
+    }
+    if report.practice {
+        ui.weak("Verification is off for practice maps.");
+    }
+    if state.running() {
+        ui.label("Checking…");
+    }
+    if let Some(outcome) = state.result() {
+        if state.stale(app) {
+            ui.weak("Results are from before your last change. Verify again.");
+            return;
+        }
+        match &*outcome {
+            Outcome::Offline => {
+                ui.label("Mapset Verifier is offline. Open it and try again.");
+            }
+            Outcome::Failed(error) => {
+                ui.label(format!("Verification failed. {error} Please retry."));
+            }
+            Outcome::Ready(r) => {
+                let [p, w, m, e] = r.counts;
+                ui.label(format!("Mapset Verifier · {p} problems · {w} warnings · {m} minor · {e} errors"));
+                let mut group = None;
+                for item in r.rows.iter().take(LIMIT) {
+                    if group != Some(&item.category) {
+                        ui.strong(&item.category);
+                        group = Some(&item.category)
+                    }
+                    row(ui, app, &item.level, &item.message, item.seek(&report.version).map(|t| t as f64));
+                }
+                remaining(ui, r.rows.len());
+            }
+        }
+    }
+}

@@ -149,3 +149,51 @@ fn a_save_writes_the_blank_for_silence_and_never_clips() {
     assert_eq!(saved.composer.hitsounds().moments()[0].volume(), 100, "70 / s is over 100, so the volume caps");
     assert!(app.output_problems().iter().any(|p| p.message.contains("turned down")), "the capped volume is noted");
 }
+
+#[test]
+fn rc_audit_forecasts_the_serialized_mix_without_writing() {
+    let scratch = Scratch::new("rc-mix");
+    let path = scratch.path("a.osu");
+    std::fs::write(&path, MAP).unwrap();
+    for name in ["normal-hitnormal3.wav", "soft-hitnormal3.wav"] {
+        std::fs::write(scratch.path(name), sound(0, 4800, 0.98)).unwrap();
+    }
+    let mut app = Application::headless();
+    app.project_root = Some(scratch.path("sessions"));
+    open(&mut app, path.clone());
+    let layers = [(hitnormal(SampleSet::Normal), 10), (hitnormal(SampleSet::Soft), 9)];
+    app.document.as_mut().unwrap().composer.apply("Hits", |h| h.set_moment_state(dawsu_hitsounding::MomentId(0), 10, layers.iter().cloned()));
+    let mut checks = crate::rc_audit::Checks::default();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let report = loop {
+        if let Some(report) = checks.poll(&app) {
+            break report;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    assert_eq!(std::fs::read(&path).unwrap(), MAP);
+    assert!(!report.findings.iter().any(|f| f.message.contains("estimates")), "{report:?}");
+    let concurrent = std::env::var("T11_MV_ADDR").ok().map(|addr| {
+        let folder = path.parent().unwrap().to_owned();
+        std::thread::spawn(move || dawsu_mv_client::verify(&folder, addr.parse().unwrap()))
+    });
+    app.save_with_backups(scratch.path("backups"));
+    wait_save(&mut app);
+    let doc = Document::read(&path).unwrap();
+    if let Some(worker) = concurrent {
+        assert!(matches!(worker.join().unwrap(), dawsu_mv_client::Outcome::Ready(_)));
+    }
+    let volume = doc.composer.hitsounds().moments()[0].volume();
+    println!("serialized mix {volume}% {report:?}");
+    assert!(volume > 10);
+    let predicted = report.findings.iter().find(|f| f.time == Some(1000.)).map(|f| f.level);
+    assert_eq!(predicted, (volume <= 20).then_some(crate::rc_audit::Level::Minor));
+    if let Ok(addr) = std::env::var("T11_MV_ADDR") {
+        let dawsu_mv_client::Outcome::Ready(result) = dawsu_mv_client::verify(path.parent().unwrap(), addr.parse().unwrap()) else { panic!("MV unavailable") };
+        let levels: Vec<_> =
+            result.rows.iter().filter(|r| r.time_ms == Some(1000) && r.message.contains(&format!("{volume}%"))).map(|r| r.level.as_str()).collect();
+        println!("MV volume levels {levels:?}");
+        if volume <= 20 { assert!(levels.contains(&"Minor")) } else { assert!(levels.is_empty()) }
+    }
+}

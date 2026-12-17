@@ -12,6 +12,7 @@ members = [
     "crates/dawsu-audio-instruments",
     "crates/dawsu-stems",
     "crates/dawsu-songs",
+    "crates/dawsu-mv-client",
     "crates/dawsu-media-pool",
     "crates/dawsu-sound-sets",
     "crates/dawsu-live-sync",

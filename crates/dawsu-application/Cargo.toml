@@ -16,6 +16,7 @@ dawsu-foundation = { path = "../dawsu-foundation" }
 dawsu-export = { path = "../dawsu-export" }
 dawsu-osu-format = { path = "../dawsu-osu-format" }
 dawsu-songs = { path = "../dawsu-songs" }
+dawsu-mv-client = { path = "../dawsu-mv-client" }
 dawsu-media-pool = { path = "../dawsu-media-pool" }
 dawsu-sound-sets = { path = "../dawsu-sound-sets" }
 dawsu-live-sync = { workspace = true }

@@ -4,6 +4,10 @@
 
 dawsu!'s source code is licensed under the GNU General Public License v3.0 or later (`GPL-3.0-or-later`; see [LICENSE](LICENSE)). Some of its code is ported from projects under the MIT Licence and keeps their notices (ADR 0027). When compiled with the default `bundle-osu-defaults` Cargo feature, it also bundles osu!'s default sounds under **CC BY-NC 4.0** (isolated in [assets/osu-defaults-cc-by-nc/](assets/osu-defaults-cc-by-nc/); see the last section). Building with `--no-default-features` excludes those CC BY-NC assets and uses lightweight synthesized fallbacks instead.
 
+## Mapset Verifier
+
+The live hitsound checks and optional local verification protocol follow the behavior of [Mapset Verifier at 7a4c18d](https://github.com/Naxesss/MapsetVerifier/tree/7a4c18d), by Naxesss and Mapset Verifier contributors (GPL-3.0). dawsu! implements its own checks and descriptions. Mapset Verifier runs separately and is not distributed with dawsu!.
+
 ## osu!lazer (ppy/osu)
 
 Ported at commit `131fe72a15581049401a588a13684938d4d0e0c7` (release 2026.1026.0). Short file names are in `crates/dawsu-hitsounding/src/lazer/`; files elsewhere are named by their full path:
