@@ -15,6 +15,22 @@ use dawsu_osu_format::{LineId, OsuFile, TimingPoint};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) fn render(
+    planned: &mut crate::output::PlannedFile,
+    history: &dawsu_hitsounding::tick_render::SliderEditHistory,
+    diff: &str,
+    restored: &Hitsounds,
+    writes: &[TickWrite],
+) -> usize {
+    if let Some(mut expected) = planned.expected_hitsounds().cloned() {
+        history.expect_ticks(diff, &mut expected, restored, writes);
+        planned.set_verify_hitsounds(expected);
+    }
+    let (patched, applied) = apply_tick_greenlines(&planned.file, writes);
+    planned.replace_file(patched);
+    applied
+}
+
 /// Puts the tick sound at `time_ms` in `file` to `sound`: removes dawsu!'s own tick lines there
 /// (never a mapper's) and writes `sound`'s, if any.
 pub(crate) fn put_tick_sound(file: &mut OsuFile, time_ms: f64, sound: Option<TickSound>) {

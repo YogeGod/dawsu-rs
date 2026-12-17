@@ -243,11 +243,22 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
         if exp.ticks().len() != act.ticks().len() {
             return Err(VerificationMismatch { time_ms: Some(exp.start().ms()), detail: "slider tick count changed".into() });
         }
-        for ((time, expected_tick, _), (_, actual_tick, _)) in exp.tick_events().zip(act.tick_events()) {
-            if !same_body_sound(expected_tick, actual_tick, &actual.folder_files) {
+        for (i, ((time, expected_tick, volume), (actual_time, actual_tick, actual_volume))) in exp.tick_events().zip(act.tick_events()).enumerate() {
+            if (time.ms() - actual_time.ms()).abs() > TIME_EPSILON_MS {
+                return Err(VerificationMismatch { time_ms: Some(time.ms()), detail: format!("slider tick moved to {} ms", actual_time.ms()) });
+            }
+            let independent = exp.tick_samples[i].1.is_some();
+            if expected_tick != actual_tick && (independent || !same_body_sound(expected_tick, actual_tick, &actual.folder_files)) {
                 return Err(VerificationMismatch {
                     time_ms: Some(time.ms()),
                     detail: format!("expected slider tick {}, but re-reading produced {}", format_sample(expected_tick), format_sample(actual_tick)),
+                });
+            }
+            let expected_volume = if independent { volume } else { expected_body_volume(exp) };
+            if expected_volume != actual_volume && !(allow_envelope_volume && (5..=100).contains(&actual_volume)) {
+                return Err(VerificationMismatch {
+                    time_ms: Some(time.ms()),
+                    detail: format!("expected slider tick volume {expected_volume}%, but re-reading produced {actual_volume}%"),
                 });
             }
         }

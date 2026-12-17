@@ -854,7 +854,7 @@ impl Application {
 
                     for planned_file in &mut plan.files {
                         let diff_name = planned_file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        let (restored, _) = manifest_history.restore_ticks(&diff_name, &planned_file.file);
+                        let (restored, removed) = manifest_history.restore_ticks(&diff_name, &planned_file.file);
                         planned_file.replace_file(restored);
 
                         let target_hits =
@@ -928,10 +928,8 @@ impl Application {
                                 });
                             }
                         }
-                        if !writes.is_empty() {
-                            let (patched, applied) = dawsu_hitsounding::tick_render::apply_tick_greenlines(&planned_file.file, &writes);
-                            planned_file.replace_file(patched);
-                            total_ticks += applied;
+                        if removed > 0 || !writes.is_empty() {
+                            total_ticks += crate::tick_sounds::render(planned_file, &manifest_history, &diff_name, &target_hits, &writes);
                             plan.tick_writes.insert(diff_name, writes);
                         }
                     }

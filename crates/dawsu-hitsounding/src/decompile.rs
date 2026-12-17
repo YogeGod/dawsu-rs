@@ -74,6 +74,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
     let mut moments = Vec::new();
     let mut bodies = Vec::new();
     let points = crate::lazer::control_points::ControlPoints::from_file(file);
+    let restores = std::cell::LazyCell::new(|| crate::tick_render::body_restores(file, &points));
     let total = objects.len();
     for (done, o) in objects.iter().enumerate() {
         if cancel() {
@@ -88,6 +89,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                 let mut node = 0;
                 let mut ticks = Vec::new();
                 let mut tick_samples = Vec::new();
+                let mut inherited = o.sample_point.as_ref();
                 let mut tail = o.end_time.unwrap_or(o.start_time);
                 for p in &s.parts {
                     match p.kind {
@@ -100,9 +102,23 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                             if let Some(t) = p.samples.first() {
                                 lanes.insert(identity(t), source(&t.plays));
                                 ticks.push(SongTime::from_ms(p.time));
-                                // An intervening line owns its volume even if it equals the start volume.
-                                let independent = points.sample_point_at(p.time) != o.sample_point.as_ref();
+                                // A mapper's line owns its volume, even when equal to the start.
+                                // A custom tick's +5 ms restore resumes the previous owner.
+                                let current = points.sample_point_at(p.time);
+                                // A head/body green line also ends at the first repeat, where
+                                // compile restores the sample the repeat originally read.
+                                let independent = node > 0 || current != inherited;
                                 tick_samples.push((identity(t), independent.then_some(t.lazer.volume)));
+                                if node == 0
+                                    && independent
+                                    && let Some(point) = current
+                                    && point.custom_sample_bank >= 2
+                                    && (point.time - p.time).abs() <= 1.0
+                                    && let Some(&(prior, after)) = restores.get(&point.time.to_bits())
+                                    && inherited.is_some_and(|p| p.time == prior && p.volume >= 5)
+                                {
+                                    inherited = points.sample_point_at(after);
+                                }
                             }
                         }
                         PartKind::Tail => tail = p.time,

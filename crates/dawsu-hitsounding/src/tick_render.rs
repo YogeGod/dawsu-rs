@@ -54,6 +54,29 @@ pub struct SliderEditHistory {
 }
 
 impl SliderEditHistory {
+    /// Project only the exporter-owned tick edits onto the original read-back expectation.
+    /// Stable keeps the slider's bank. The new index and volume come from the render plan,
+    /// never from reading back the patched file.
+    pub fn expect_ticks(&self, diff: &str, expected: &mut crate::Hitsounds, restored: &crate::Hitsounds, writes: &[TickWrite]) {
+        use dawsu_foundation::{CustomIndex, SampleIdentity};
+
+        let by_time: BTreeMap<_, _> = writes.iter().map(|w| (w.time_ms.to_bits(), w)).collect();
+        let previous = self.tick_times_by_diff.get(diff);
+        for (body, base) in expected.bodies.iter_mut().zip(restored.bodies()) {
+            for ((time, sample), original) in body.ticks.iter().zip(&mut body.tick_samples).zip(&base.tick_samples) {
+                let (SampleIdentity::Standard { index, .. }, volume) = sample else { continue };
+                if let Some(write) = by_time.get(&time.ms().to_bits()) {
+                    *index = CustomIndex::new(write.custom_index);
+                    *volume = Some(write.volume);
+                } else if self.tick_indices.contains(&index.get())
+                    && previous.is_none_or(|times| times.is_empty() || times.contains(&(time.ms().round() as i64)))
+                {
+                    *sample = original.clone();
+                }
+            }
+        }
+    }
+
     /// Removes green lines injected by a previous dawsu! tick-render pass on `diff_file`,
     /// preserving every timing point edited or added manually in osu!.
     pub fn restore_ticks(&self, diff_file: &str, file: &OsuFile) -> (OsuFile, usize) {
@@ -182,6 +205,35 @@ pub struct TickPair {
     pub tick: dawsu_osu_format::LineId,
     pub revert: Option<dawsu_osu_format::LineId>,
     pub sound: TickSound,
+}
+
+/// Index the restore lines once for decompile. Calling find_tick_pair per tick would
+/// clone and reparse the whole map for every rendered tick.
+pub(crate) fn body_restores(file: &OsuFile, points: &ControlPoints) -> BTreeMap<u64, (f64, f64)> {
+    let offset = offset_for(file.format_version());
+    let mut restores = BTreeMap::new();
+    for window in file.timing_points().windows(3) {
+        let [before, tick, after] = window else { unreachable!() };
+        if tick.uninherited()
+            || after.uninherited()
+            || tick.sample_index().unwrap_or(0) < 2
+            || (after.time() - tick.time() - TICK_REVERT_MS).abs() > 1.5
+            || !same_velocity(if before.uninherited() { -100.0 } else { before.beat_length() }, tick.beat_length())
+            || !same_velocity(tick.beat_length(), after.beat_length())
+            || before.effects().unwrap_or(0) != tick.effects().unwrap_or(0)
+            || tick.effects().unwrap_or(0) != after.effects().unwrap_or(0)
+        {
+            continue;
+        }
+        let Some(prior) = points.sample_point_at(before.time() + offset) else { continue };
+        if after.sample_set() == Some(bank_str_to_osu(&prior.bank))
+            && after.sample_index() == Some(prior.custom_sample_bank.max(0))
+            && after.volume() == Some(prior.volume.clamp(5, 100))
+        {
+            restores.insert((tick.time() + offset).to_bits(), (prior.time, after.time() + offset));
+        }
+    }
+    restores
 }
 
 /// Finds the tick sound dawsu! wrote at `time_ms`, the inverse of [`apply_tick_greenlines`]: a green
