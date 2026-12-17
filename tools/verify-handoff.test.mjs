@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -492,7 +492,7 @@ test("Windows release selects public feedback only for a validated beta", { skip
 });
 
 test("approved packs require an exact tree, safe paths and pinned hashes", { skip: !windowsShells.includes("pwsh") }, () => {
-  const dir = mkdtempSync(join(tmpdir(), "dawsu-pack-policy-"));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "dawsu-pack-policy-")));
   try {
     mkdirSync(join(dir, "tools"));
     mkdirSync(join(dir, "installer"));
