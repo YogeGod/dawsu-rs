@@ -1,28 +1,24 @@
-//! Floating non-modal Sample Editor window (Phases D1, D2, and D3).
+//! Floating non-modal Sample Editor window: Cubase-style VST3 Inserts rack,
+//! Channel Strip, Interactive 4-Band Parametric EQ, Fades & Trim, Layer B, and bottom Waveform analyser.
 
-mod controls;
+mod channel_strip;
+mod eq_ui;
+mod fades_trim;
+mod inserts;
 mod layer_ui;
-mod tone_dynamics;
 mod waveform;
 
 use dawsu_application::Application;
-use dawsu_application::sample_editor::{SILENT_OUTPUT_CONFIRM_ERR, SampleEditRecipe, SampleEditorSnapshot};
+use dawsu_application::sample_editor::{SampleBounceTarget, SampleEditRecipe, SampleEditorSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, FontId, RichText, Stroke, vec2};
 use std::path::PathBuf;
-
-#[derive(Debug, Clone)]
-pub enum PendingBounce {
-    ReplaceLane,
-    NewLane,
-    SaveWav(PathBuf),
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SampleEditorTab {
     #[default]
-    Cleanup,
-    PitchTone,
-    Dynamics,
+    ChannelStrip,
+    Equalizer,
+    FadesTrim,
     LayerB,
 }
 
@@ -30,8 +26,8 @@ pub enum SampleEditorTab {
 pub struct SampleEditorUiState {
     pub(crate) tab: SampleEditorTab,
     pub(crate) dragging_handle: Option<waveform::TrimHandle>,
+    pub(crate) dragging_eq_band: Option<usize>,
     pub(crate) undo_drag_snapshot: Option<SampleEditRecipe>,
-    pub(crate) silent_confirm: Option<PendingBounce>,
     pub has_focus_or_hover: bool,
 }
 
@@ -40,7 +36,6 @@ pub struct SampleEditorUiState {
 pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditorUiState) -> bool {
     if !app.sample_editor_is_open() {
         state.has_focus_or_hover = false;
-        state.silent_confirm = None;
         return false;
     }
     if !state.has_focus_or_hover {
@@ -61,8 +56,8 @@ pub fn handle_keyboard(ctx: &egui::Context, app: &mut Application, state: &mut S
         }
     }
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
-        if state.silent_confirm.is_some() {
-            state.silent_confirm = None;
+        if app.sample_editor_snapshot().is_some_and(|s| s.pending_silent_bounce.is_some()) {
+            app.sample_editor_cancel_silent_bounce();
         } else {
             app.close_sample_editor();
             state.has_focus_or_hover = false;
@@ -82,8 +77,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
     let window_id = egui::Id::unique("sample-editor-window");
     let resp = egui::Window::new("Sample Editor")
         .id(window_id)
-        .default_size([800.0, 560.0])
-        .min_size([660.0, 480.0])
+        .default_size([960.0, 620.0])
+        .min_size([780.0, 520.0])
         .resizable(true)
         .collapsible(false)
         .open(&mut open)
@@ -97,40 +92,55 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
             }
             let snap = fresh.as_ref().unwrap_or(&snap);
             ui.add_space(6.0);
-            waveform::show(ui, app, snap, state);
+
+            // Middle workspace: Left VST3 Inserts rack + Center Tabbed Strip/EQ/Fades/Layer B
+            ui.horizontal_top(|ui| {
+                inserts::show(ui, app, snap);
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    show_tab_bar(ui, snap, state);
+                    ui.add_space(4.0);
+                    match state.tab {
+                        SampleEditorTab::ChannelStrip => channel_strip::show(ui, app, snap, state),
+                        SampleEditorTab::Equalizer => eq_ui::show(ui, app, snap, state),
+                        SampleEditorTab::FadesTrim => fades_trim::show(ui, app, snap, state),
+                        SampleEditorTab::LayerB => layer_ui::show(ui, app, snap, state),
+                    }
+                });
+            });
+
             ui.add_space(6.0);
-            show_tab_bar(ui, snap, state);
+            ui.separator();
             ui.add_space(4.0);
-            match state.tab {
-                SampleEditorTab::Cleanup => controls::show(ui, app, snap, state),
-                SampleEditorTab::PitchTone => tone_dynamics::show_pitch_tone(ui, app, snap, state),
-                SampleEditorTab::Dynamics => tone_dynamics::show_dynamics(ui, app, snap, state),
-                SampleEditorTab::LayerB => layer_ui::show(ui, app, snap, state),
-            }
+
+            // Bottom Waveform Analyser (visible across all tabs)
+            show_waveform_header(ui, app, snap);
+            ui.add_space(3.0);
+            waveform::show(ui, app, snap, state);
+
             ui.add_space(6.0);
             show_health_strip(ui, snap);
             if let Some(err) = &snap.error {
                 ui.add_space(4.0);
                 ui.label(RichText::new(err).color(crate::theme::palette().error));
             }
-            if state.silent_confirm.is_some() {
+            if let Some(target) = &snap.pending_silent_bounce {
                 ui.add_space(4.0);
-                show_silent_confirm_banner(ui, app, state);
+                show_silent_confirm_banner(ui, app, target.clone());
             }
             ui.add_space(6.0);
-            show_bounce_bar(ui, app, snap, state);
+            show_bounce_bar(ui, app, snap);
         });
 
     let hovered = resp.as_ref().is_some_and(|r| r.response.hovered() || r.response.contains_pointer());
     let focused_top = ctx.top_layer_id() == resp.as_ref().map(|r| r.response.layer_id);
     state.has_focus_or_hover = open && (hovered || focused_top);
 
-    if snap.is_playing || snap.rendering {
+    if snap.is_playing || snap.rendering || snap.vst3_loading || snap.bouncing {
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
 
     if !open {
-        state.silent_confirm = None;
         state.has_focus_or_hover = false;
         app.close_sample_editor();
     }
@@ -151,8 +161,7 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
             app.sample_editor_set_looping(looping);
         }
 
-        // A/B shows only when the recipe or Layer B is edited. Without an edit, B is only the
-        // default render (with its safety limiter), which is no edit to compare against.
+        // A/B shows only when the recipe, Layer B, or VST3 inserts are active.
         if snap.is_dirty {
             ui.separator();
             let ab_label = if snap.ab_original { "A/B: Original" } else { "A/B: Edited" };
@@ -174,7 +183,13 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
         if ui.add_enabled(snap.is_dirty, egui::Button::new("Reset")).on_hover_text("Reset all sample edits").clicked() {
             app.sample_editor_reset();
         }
+    });
+}
 
+fn show_waveform_header(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot) {
+    let p = crate::theme::palette();
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Waveform").strong().size(11.0).color(p.muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let span = (snap.view_end_frac - snap.view_start_frac).max(0.05);
             if ui.small_button("+").on_hover_text("Zoom in waveform").clicked() {
@@ -198,9 +213,9 @@ fn show_toolbar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSna
 
 fn show_tab_bar(ui: &mut egui::Ui, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, SampleEditorTab::Cleanup, "Cleanup");
-        ui.selectable_value(&mut state.tab, SampleEditorTab::PitchTone, "Pitch & Tone");
-        ui.selectable_value(&mut state.tab, SampleEditorTab::Dynamics, "Dynamics");
+        ui.selectable_value(&mut state.tab, SampleEditorTab::ChannelStrip, "Channel Strip");
+        ui.selectable_value(&mut state.tab, SampleEditorTab::Equalizer, "Equalizer");
+        ui.selectable_value(&mut state.tab, SampleEditorTab::FadesTrim, "Fades & Trim");
         let layer_label = match &snap.layer_b_label {
             Some(_) => "Layer B ●",
             None => "Layer B",
@@ -238,6 +253,10 @@ fn show_health_strip(ui: &mut egui::Ui, snap: &SampleEditorSnapshot) {
                     if m.comp_peak_gr_db > 0.1 {
                         pill(ui, &format!("GR -{:.1} dB", m.comp_peak_gr_db), Color32::from_rgb(130, 85, 45));
                     }
+                    let active_vst = snap.vst3_slots.iter().filter(|s| !s.bypassed).count();
+                    if active_vst > 0 {
+                        pill(ui, &format!("VST3 FX: {active_vst}"), Color32::from_rgb(45, 110, 145));
+                    }
                 } else if snap.rendering {
                     ui.label(RichText::new("Rendering preview…").size(11.0).color(p.muted));
                 }
@@ -261,7 +280,7 @@ fn pill(ui: &mut egui::Ui, text: &str, fill: Color32) {
     });
 }
 
-fn show_silent_confirm_banner(ui: &mut egui::Ui, app: &mut Application, state: &mut SampleEditorUiState) {
+fn show_silent_confirm_banner(ui: &mut egui::Ui, app: &mut Application, target: SampleBounceTarget) {
     let p = crate::theme::palette();
     egui::Frame::new()
         .fill(Color32::from_rgba_unmultiplied(160, 105, 30, 45))
@@ -272,56 +291,51 @@ fn show_silent_confirm_banner(ui: &mut egui::Ui, app: &mut Application, state: &
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Output is silent (below -90 dBFS). Bounce standard 44-byte silent WAV?").color(p.text));
                 if ui.button("Confirm silent WAV").clicked()
-                    && let Some(action) = state.silent_confirm.take()
+                    && let Err(err) = app.sample_editor_start_bounce(target, true)
                 {
-                    execute_bounce(app, action, true, state);
+                    app.set_error(Some(err));
                 }
                 if ui.button("Cancel").clicked() {
-                    state.silent_confirm = None;
+                    app.sample_editor_cancel_silent_bounce();
                 }
             });
         });
 }
 
-fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
-    let busy = app.is_busy() || app.is_stroke_open();
+fn show_bounce_bar(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapshot) {
+    let busy = app.is_busy() || app.is_stroke_open() || snap.bouncing;
     ui.horizontal(|ui| {
         let replace_btn = ui
             .add_enabled(snap.can_replace_lane && !busy, egui::Button::new("Bounce & Replace lane").min_size(vec2(150.0, 28.0)))
             .on_disabled_hover_text("Unavailable for slider-body or standalone samples; use Bounce to new lane or Save WAV copy.");
-        if replace_btn.clicked() {
-            execute_bounce(app, PendingBounce::ReplaceLane, false, state);
+        if replace_btn.clicked()
+            && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::ReplaceLane, false)
+        {
+            app.set_error(Some(err));
         }
 
         let new_lane_btn = ui
             .add_enabled(snap.can_bounce_new_lane && !busy, egui::Button::new("Bounce to new lane").min_size(vec2(140.0, 28.0)))
             .on_disabled_hover_text("Open a difficulty to add a bounced lane.");
-        if new_lane_btn.clicked() {
-            execute_bounce(app, PendingBounce::NewLane, false, state);
+        if new_lane_btn.clicked()
+            && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::NewLane, false)
+        {
+            app.set_error(Some(err));
         }
 
         let save_btn = ui.add_enabled(!busy, egui::Button::new("Save WAV copy…").min_size(vec2(120.0, 28.0)));
         if save_btn.clicked()
             && let Some(dest) = pick_save_wav_path(&snap.target_label)
+            && let Err(err) = app.sample_editor_start_bounce(SampleBounceTarget::SaveWav(dest), false)
         {
-            execute_bounce(app, PendingBounce::SaveWav(dest), false, state);
-        }
-    });
-}
-
-fn execute_bounce(app: &mut Application, action: PendingBounce, allow_silent: bool, state: &mut SampleEditorUiState) {
-    let result = match &action {
-        PendingBounce::ReplaceLane => app.sample_editor_bounce_replace_lane(allow_silent).map(|_| ()),
-        PendingBounce::NewLane => app.sample_editor_bounce_to_new_lane(allow_silent).map(|_| ()),
-        PendingBounce::SaveWav(path) => app.sample_editor_bounce_save_wav(path, allow_silent),
-    };
-    if let Err(err) = result {
-        if err == SILENT_OUTPUT_CONFIRM_ERR && !allow_silent {
-            state.silent_confirm = Some(action);
-        } else {
             app.set_error(Some(err));
         }
-    }
+
+        if snap.bouncing {
+            ui.spinner();
+            ui.label(RichText::new("Bouncing with VST3 FX…").size(11.0).color(crate::theme::palette().muted));
+        }
+    });
 }
 
 fn pick_save_wav_path(target_label: &str) -> Option<PathBuf> {
@@ -348,7 +362,7 @@ mod tests {
         let mut app = Application::headless();
         app.open_sample_editor_for_file(&wav).unwrap();
         let mut harness = Harness::builder()
-            .with_size(egui::vec2(900.0, 700.0))
+            .with_size(egui::vec2(1060.0, 760.0))
             .with_step_dt(1.0 / 60.0)
             .allow_missing_glyphs()
             .with_accessibility_check(false)
@@ -357,7 +371,7 @@ mod tests {
                     app.poll();
                     show(&ui.ctx().clone(), app, ui_state);
                 },
-                (app, SampleEditorUiState::default()),
+                (app, SampleEditorUiState { tab: SampleEditorTab::FadesTrim, ..Default::default() }),
             );
         settle(&mut harness);
         harness
@@ -365,7 +379,6 @@ mod tests {
 
     /// Steps frames until the background render is done and two more frames are drawn.
     fn settle(harness: &mut Harness<'static, State>) {
-        // The first step runs a queued click, which may start a render.
         harness.step();
         let deadline = Instant::now() + Duration::from_secs(10);
         while harness.state().0.sample_editor_snapshot().is_none_or(|s| s.rendering || s.metrics.is_none()) {
@@ -394,16 +407,11 @@ mod tests {
         settle(&mut harness);
         assert_eq!(leading_box(&harness), Some(Toggled::True));
 
-        // One frame only: the click runs Undo in the toolbar and the box below shows the old value.
         harness.get_by_role_and_label(Role::Button, "Undo").click();
         harness.step();
         assert_eq!(leading_box(&harness), Some(Toggled::False), "Undo shows the old box value in the same frame");
-        // The toolbar above was drawn before the Undo ran: it asks for a repaint, which enables Redo.
-        // egui repaints after any click anyway, so check that the Sample Editor itself asked. egui
-        // moves a pass's repaint causes to `repaint_causes()` when the next pass begins.
         harness.step();
         let causes = harness.ctx.repaint_causes();
-        // The re-render after Undo may keep asking for frames: stopping at the step cap is fine here.
         let _ = harness.run_ok();
         assert!(causes.iter().any(|c| c.file.contains("sample_editor")), "the Undo frame asks for a repaint of the toolbar: {causes:?}");
         assert!(!harness.get_by_role_and_label(Role::Button, "Redo").accesskit_node().is_disabled(), "Redo is enabled after the repaint");
@@ -422,10 +430,10 @@ mod tests {
     fn nothing_to_trim_shows_for_a_fast_onset_only() {
         let scratch = Scratch::new("native-sample-editor-nothing-to-trim");
         let mut harness = editor_harness(&scratch, &sine(4410));
-        assert!(harness.query_by_label(controls::NOTHING_TO_TRIM).is_none(), "the box is off: no message");
+        assert!(harness.query_by_label(fades_trim::NOTHING_TO_TRIM).is_none(), "the box is off: no message");
         harness.get_by_role_and_label(Role::CheckBox, LEADING).click();
         settle(&mut harness);
-        assert!(harness.query_by_label(controls::NOTHING_TO_TRIM).is_some(), "a fast onset trims nothing: the message shows");
+        assert!(harness.query_by_label(fades_trim::NOTHING_TO_TRIM).is_some(), "a fast onset trims nothing: the message shows");
 
         let scratch = Scratch::new("native-sample-editor-trims-silence");
         let mut late = vec![0.0; 2205];
@@ -433,7 +441,7 @@ mod tests {
         let mut harness = editor_harness(&scratch, &late);
         harness.get_by_role_and_label(Role::CheckBox, LEADING).click();
         settle(&mut harness);
-        assert!(harness.query_by_label(controls::NOTHING_TO_TRIM).is_none(), "50 ms of silence is trimmed: no message");
+        assert!(harness.query_by_label(fades_trim::NOTHING_TO_TRIM).is_none(), "50 ms of silence is trimmed: no message");
     }
 
     #[test]

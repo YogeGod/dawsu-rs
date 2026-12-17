@@ -87,6 +87,107 @@ impl LayerBRecipe {
     }
 }
 
+/// Slope for PRE High-Pass and Low-Pass cut filters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FilterSlope {
+    #[default]
+    Slope12,
+    Slope24,
+}
+
+impl FilterSlope {
+    pub const ALL: [FilterSlope; 2] = [FilterSlope::Slope12, FilterSlope::Slope24];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FilterSlope::Slope12 => "12 dB",
+            FilterSlope::Slope24 => "24 dB",
+        }
+    }
+}
+
+/// Filter shape for a single parametric EQ band.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum EqBandKind {
+    #[default]
+    Peak,
+    LowShelf,
+    HighShelf,
+    HighPass,
+    LowPass,
+    Notch,
+}
+
+impl EqBandKind {
+    pub const ALL: [EqBandKind; 6] =
+        [EqBandKind::Peak, EqBandKind::LowShelf, EqBandKind::HighShelf, EqBandKind::HighPass, EqBandKind::LowPass, EqBandKind::Notch];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            EqBandKind::Peak => "Peak",
+            EqBandKind::LowShelf => "Low Shelf",
+            EqBandKind::HighShelf => "High Shelf",
+            EqBandKind::HighPass => "High Pass",
+            EqBandKind::LowPass => "Low Pass",
+            EqBandKind::Notch => "Notch",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            EqBandKind::Peak => "Bell",
+            EqBandKind::LowShelf => "LS",
+            EqBandKind::HighShelf => "HS",
+            EqBandKind::HighPass => "HP",
+            EqBandKind::LowPass => "LP",
+            EqBandKind::Notch => "Notch",
+        }
+    }
+
+    pub fn uses_gain(self) -> bool {
+        matches!(self, EqBandKind::Peak | EqBandKind::LowShelf | EqBandKind::HighShelf)
+    }
+}
+
+/// Single parametric EQ band.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EqBand {
+    pub enabled: bool,
+    pub kind: EqBandKind,
+    pub freq_hz: f32,
+    pub gain_db: f32,
+    pub q: f32,
+}
+
+impl Default for EqBand {
+    fn default() -> Self {
+        Self { enabled: true, kind: EqBandKind::Peak, freq_hz: 1_000.0, gain_db: 0.0, q: 0.707 }
+    }
+}
+
+impl EqBand {
+    pub fn sanitized(self) -> Self {
+        Self {
+            enabled: self.enabled,
+            kind: self.kind,
+            freq_hz: clamp_finite(self.freq_hz, 20.0, 20_000.0, 1_000.0),
+            gain_db: clamp_finite(self.gain_db, -24.0, 24.0, 0.0),
+            q: clamp_finite(self.q, 0.1, 16.0, 0.707),
+        }
+    }
+}
+
+/// Default 4-band parametric EQ layout matching Cubase's LO / LMF / HMF / HI bands.
+pub fn default_eq_bands() -> [EqBand; 4] {
+    [
+        EqBand { enabled: true, kind: EqBandKind::LowShelf, freq_hz: 100.0, gain_db: 0.0, q: 0.707 },
+        EqBand { enabled: true, kind: EqBandKind::Peak, freq_hz: 500.0, gain_db: 0.0, q: 0.707 },
+        EqBand { enabled: true, kind: EqBandKind::Peak, freq_hz: 2_500.0, gain_db: 0.0, q: 0.707 },
+        EqBand { enabled: true, kind: EqBandKind::HighShelf, freq_hz: 8_000.0, gain_db: 0.0, q: 0.707 },
+    ]
+}
+
 fn clamp_finite(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
     if value.is_finite() { value.clamp(min, max) } else { fallback }
 }
@@ -116,15 +217,15 @@ pub struct SampleEditRecipe {
     pub pitch_cents: f32,
     pub time_stretch: f32,
 
-    // Phase D2 — Filters & 3-Band EQ
-    pub hp_enabled: bool,
-    pub hp_freq_hz: f32,
-    pub lp_enabled: bool,
-    pub lp_freq_hz: f32,
-    pub eq_low_db: f32,
-    pub eq_mid_db: f32,
-    pub eq_mid_freq_hz: f32,
-    pub eq_high_db: f32,
+    // PRE Cut Filters & 4-Band Parametric EQ
+    pub pre_hp_enabled: bool,
+    pub pre_hp_freq_hz: f32,
+    pub pre_hp_slope: FilterSlope,
+    pub pre_lp_enabled: bool,
+    pub pre_lp_freq_hz: f32,
+    pub pre_lp_slope: FilterSlope,
+    pub eq_enabled: bool,
+    pub eq_bands: [EqBand; 4],
 
     // Phase D2 — Transient Punch & Compressor
     pub transient_attack: f32,
@@ -162,14 +263,14 @@ impl Default for SampleEditRecipe {
             pitch_cents: 0.0,
             time_stretch: 1.0,
 
-            hp_enabled: false,
-            hp_freq_hz: 80.0,
-            lp_enabled: false,
-            lp_freq_hz: 16_000.0,
-            eq_low_db: 0.0,
-            eq_mid_db: 0.0,
-            eq_mid_freq_hz: 1_200.0,
-            eq_high_db: 0.0,
+            pre_hp_enabled: false,
+            pre_hp_freq_hz: 80.0,
+            pre_hp_slope: FilterSlope::Slope12,
+            pre_lp_enabled: false,
+            pre_lp_freq_hz: 16_000.0,
+            pre_lp_slope: FilterSlope::Slope12,
+            eq_enabled: true,
+            eq_bands: default_eq_bands(),
 
             transient_attack: 0.0,
             transient_sustain: 0.0,
@@ -208,14 +309,14 @@ impl SampleEditRecipe {
             pitch_cents: clamp_finite(self.pitch_cents, -100.0, 100.0, 0.0),
             time_stretch: clamp_finite(self.time_stretch, 0.25, 4.0, 1.0),
 
-            hp_enabled: self.hp_enabled,
-            hp_freq_hz: clamp_finite(self.hp_freq_hz, 20.0, 2_000.0, 80.0),
-            lp_enabled: self.lp_enabled,
-            lp_freq_hz: clamp_finite(self.lp_freq_hz, 500.0, 20_000.0, 16_000.0),
-            eq_low_db: clamp_finite(self.eq_low_db, -18.0, 18.0, 0.0),
-            eq_mid_db: clamp_finite(self.eq_mid_db, -18.0, 18.0, 0.0),
-            eq_mid_freq_hz: clamp_finite(self.eq_mid_freq_hz, 200.0, 8_000.0, 1_200.0),
-            eq_high_db: clamp_finite(self.eq_high_db, -18.0, 18.0, 0.0),
+            pre_hp_enabled: self.pre_hp_enabled,
+            pre_hp_freq_hz: clamp_finite(self.pre_hp_freq_hz, 20.0, 2_000.0, 80.0),
+            pre_hp_slope: self.pre_hp_slope,
+            pre_lp_enabled: self.pre_lp_enabled,
+            pre_lp_freq_hz: clamp_finite(self.pre_lp_freq_hz, 500.0, 20_000.0, 16_000.0),
+            pre_lp_slope: self.pre_lp_slope,
+            eq_enabled: self.eq_enabled,
+            eq_bands: self.eq_bands.map(EqBand::sanitized),
 
             transient_attack: clamp_finite(self.transient_attack, -1.0, 1.0, 0.0),
             transient_sustain: clamp_finite(self.transient_sustain, -1.0, 1.0, 0.0),

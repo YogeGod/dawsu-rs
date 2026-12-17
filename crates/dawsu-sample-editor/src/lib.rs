@@ -9,11 +9,15 @@ pub mod recipe;
 pub mod resample;
 pub mod waveform;
 
-pub use cleanup::{OSU_SAFE_TRUE_PEAK_DB, RenderedSample, SampleMetrics, db_to_linear, linear_to_db, render_sample, render_sample_with_layer};
+pub use cleanup::{
+    OSU_SAFE_TRUE_PEAK_DB, PreFxSample, RenderedSample, SampleMetrics, db_to_linear, finalize_post_fx, linear_to_db, render_pre_fx, render_sample,
+    render_sample_with_layer,
+};
 pub use dynamics::CompressorMetrics;
+pub use eq::evaluate_eq_response_db;
 pub use layer::LayerBlendResult;
 pub use pitch_time::MAX_STRETCHED_DURATION_SECS;
-pub use recipe::{FadeCurve, LayerBRecipe, NormalizeMode, SampleEditRecipe};
+pub use recipe::{EqBand, EqBandKind, FadeCurve, FilterSlope, LayerBRecipe, NormalizeMode, SampleEditRecipe, default_eq_bands};
 pub use resample::{MAX_DURATION_SECS, MAX_OUTPUT_SAMPLE_RATE, PreparedClip, SampleEditError, resample_kaiser_sinc, sanitize_and_prepare};
 pub use waveform::{WaveformSummary, build_waveform_summary};
 
@@ -142,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn phase_d2_filters_and_three_band_eq_shape_spectrum_and_bypass_cleanly() {
+    fn parametric_eq_and_pre_filters_shape_spectrum_match_curve_and_stay_finite() {
         let low = sine_clip(100.0, 48_000, 9600, 0.5, 2);
         let high = sine_clip(8_000.0, 48_000, 9600, 0.5, 2);
         let mid = sine_clip(1_200.0, 48_000, 9600, 0.5, 2);
@@ -152,26 +156,76 @@ mod tests {
             (slice.iter().map(|&s| s * s).sum::<f32>() / slice.len() as f32).sqrt()
         };
 
-        // High-pass @ 1000 Hz strongly cuts 100 Hz while passing 8 kHz.
-        let hp = SampleEditRecipe { hp_enabled: true, hp_freq_hz: 1_000.0, safety_limiter: false, ..Default::default() };
-        let hp_low = render_sample(&low, &hp).unwrap();
-        let hp_high = render_sample(&high, &hp).unwrap();
-        assert!(rms_interior(&hp_low.clip) < rms_interior(&low) * 0.1, "HP must attenuate 100 Hz");
-        assert!(rms_interior(&hp_high.clip) > rms_interior(&high) * 0.9, "HP must pass 8 kHz");
+        // PRE High-Pass 12 dB & 24 dB @ 1000 Hz strongly cut 100 Hz while passing 8 kHz.
+        let hp12 =
+            SampleEditRecipe { pre_hp_enabled: true, pre_hp_freq_hz: 1_000.0, pre_hp_slope: FilterSlope::Slope12, safety_limiter: false, ..Default::default() };
+        let hp24 = SampleEditRecipe { pre_hp_slope: FilterSlope::Slope24, ..hp12.clone() };
+        let hp12_low = render_sample(&low, &hp12).unwrap();
+        let hp24_low = render_sample(&low, &hp24).unwrap();
+        let hp12_high = render_sample(&high, &hp12).unwrap();
+        assert!(rms_interior(&hp12_low.clip) < rms_interior(&low) * 0.1, "HP12 must attenuate 100 Hz");
+        assert!(rms_interior(&hp24_low.clip) < rms_interior(&hp12_low.clip) * 0.25, "HP24 must attenuate more steeply than HP12");
+        assert!(rms_interior(&hp12_high.clip) > rms_interior(&high) * 0.9, "HP must pass 8 kHz");
 
-        // Low-pass @ 1000 Hz strongly cuts 8 kHz while passing 100 Hz.
-        let lp = SampleEditRecipe { lp_enabled: true, lp_freq_hz: 1_000.0, safety_limiter: false, ..Default::default() };
+        // PRE Low-Pass @ 1000 Hz strongly cuts 8 kHz while passing 100 Hz.
+        let lp = SampleEditRecipe { pre_lp_enabled: true, pre_lp_freq_hz: 1_000.0, safety_limiter: false, ..Default::default() };
         let lp_low = render_sample(&low, &lp).unwrap();
         let lp_high = render_sample(&high, &lp).unwrap();
         assert!(rms_interior(&lp_high.clip) < rms_interior(&high) * 0.1, "LP must attenuate 8 kHz");
         assert!(rms_interior(&lp_low.clip) > rms_interior(&low) * 0.9, "LP must pass 100 Hz");
 
-        // 3-band EQ boosts mid @ 1.2 kHz and cuts high @ 8 kHz.
-        let eq = SampleEditRecipe { eq_mid_db: 6.0, eq_mid_freq_hz: 1_200.0, eq_high_db: -6.0, safety_limiter: false, ..Default::default() };
+        // 4-band Parametric EQ: boost mid Peak @ 1.2 kHz (+6 dB), cut HighShelf @ 8 kHz (-6 dB), verify curve parity.
+        let mut bands = default_eq_bands();
+        bands[1] = EqBand { enabled: true, kind: EqBandKind::Peak, freq_hz: 1_200.0, gain_db: 6.0, q: 1.0 };
+        bands[3] = EqBand { enabled: true, kind: EqBandKind::HighShelf, freq_hz: 8_000.0, gain_db: -6.0, q: 0.707 };
+        let eq = SampleEditRecipe { eq_bands: bands, safety_limiter: false, ..Default::default() };
         let eq_mid = render_sample(&mid, &eq).unwrap();
         let eq_high = render_sample(&high, &eq).unwrap();
-        assert!(rms_interior(&eq_mid.clip) > rms_interior(&mid) * 1.6, "Mid +6 dB should boost 1.2 kHz");
-        assert!(rms_interior(&eq_high.clip) < rms_interior(&high) * 0.7, "High -6 dB should cut 8 kHz");
+        let measured_mid_db = 20.0 * (rms_interior(&eq_mid.clip) / rms_interior(&mid)).log10();
+        let curve = evaluate_eq_response_db(&eq, 48_000, &[1_200.0, 8_000.0]);
+        assert!((measured_mid_db - curve[0]).abs() < 0.5, "measured={measured_mid_db} vs curve={}", curve[0]);
+        assert!(rms_interior(&eq_high.clip) < rms_interior(&high) * 0.75, "HighShelf -6 dB should cut 8 kHz");
+
+        // Notch band at exact center frequency must strongly attenuate and evaluate_eq_response_db must stay finite.
+        let mut notch_bands = default_eq_bands();
+        notch_bands[1] = EqBand { enabled: true, kind: EqBandKind::Notch, freq_hz: 1_200.0, gain_db: 0.0, q: 4.0 };
+        let notch_recipe = SampleEditRecipe { eq_bands: notch_bands, safety_limiter: false, ..Default::default() };
+        let notched = render_sample(&mid, &notch_recipe).unwrap();
+        assert!(rms_interior(&notched.clip) < rms_interior(&mid) * 0.05, "Notch must strongly cut center freq");
+        let notch_db = evaluate_eq_response_db(&notch_recipe, 48_000, &[1_200.0]);
+        assert!(notch_db[0].is_finite() && notch_db[0] < -40.0, "Notch curve must be finite, got {}", notch_db[0]);
+
+        // Extreme Q/gain combinations & degenerate sample rate must stay finite without panicking.
+        let extreme_bands = [
+            EqBand { enabled: true, kind: EqBandKind::LowShelf, freq_hz: 20.0, gain_db: 24.0, q: 16.0 },
+            EqBand { enabled: true, kind: EqBandKind::Peak, freq_hz: 1_000.0, gain_db: -24.0, q: 0.1 },
+            EqBand { enabled: true, kind: EqBandKind::HighShelf, freq_hz: 20_000.0, gain_db: 24.0, q: 16.0 },
+            EqBand { enabled: true, kind: EqBandKind::HighPass, freq_hz: 20.0, gain_db: 0.0, q: 0.1 },
+        ];
+        let extreme = SampleEditRecipe { eq_bands: extreme_bands, safety_limiter: true, ..Default::default() };
+        let res_extreme = render_sample(&mid, &extreme).unwrap();
+        assert!(res_extreme.clip.samples.iter().all(|s| s.is_finite()));
+        let low_sr_curve = evaluate_eq_response_db(&extreme, 1, &[100.0, 1_000.0]);
+        assert!(low_sr_curve.iter().all(|v| v.is_finite()));
+
+        // Exact 0.0 fade endpoints after EQ + Compressor AND bit-identical pre/post split.
+        let mut combo_bands = default_eq_bands();
+        combo_bands[0].gain_db = 6.0;
+        let combo = SampleEditRecipe {
+            eq_bands: combo_bands,
+            comp_enabled: true,
+            comp_threshold_db: -18.0,
+            comp_ratio: 4.0,
+            fade_in_ms: 10.0,
+            fade_out_ms: 10.0,
+            zero_cross_snap: false,
+            ..Default::default()
+        };
+        let whole = render_sample_with_layer(&mid, None, &combo).unwrap();
+        let split = finalize_post_fx(render_pre_fx(&mid, None, &combo).unwrap(), None, &combo);
+        assert_eq!(whole.clip.samples, split.clip.samples, "pre+post split must be bit-identical");
+        assert_eq!(whole.clip.samples[0], 0.0);
+        assert_eq!(*whole.clip.samples.last().unwrap(), 0.0);
     }
 
     #[test]

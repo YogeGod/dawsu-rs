@@ -75,6 +75,20 @@ impl MixerFxSession {
     }
 }
 
+pub(crate) fn available_effects_from(vst3: &Vst3Manager) -> Vec<AvailableEffectView> {
+    vst3.scanned_plugins()
+        .iter()
+        .filter(|info| info.is_effect)
+        .map(|info| AvailableEffectView {
+            name: info.name.clone(),
+            vendor: info.vendor.clone(),
+            uid: Some(info.uid.clone()),
+            path: info.path.clone(),
+            category: if info.is_instrument { "Instrument|Fx".to_string() } else { "Fx".to_string() },
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvailableEffectView {
@@ -706,18 +720,7 @@ impl MixerFxManager {
     }
 
     pub fn snapshot(&self, vst3: &Vst3Manager, sample_rate: u32) -> MixerFxSnapshot {
-        let available_effects = vst3
-            .scanned_plugins()
-            .iter()
-            .filter(|info| info.is_effect)
-            .map(|info| AvailableEffectView {
-                name: info.name.clone(),
-                vendor: info.vendor.clone(),
-                uid: Some(info.uid.clone()),
-                path: info.path.clone(),
-                category: if info.is_instrument { "Instrument|Fx".to_string() } else { "Fx".to_string() },
-            })
-            .collect();
+        let available_effects = available_effects_from(vst3);
 
         let mut strips = BTreeMap::new();
         for (strip_key, slots) in &self.session.strips {

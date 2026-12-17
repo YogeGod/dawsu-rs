@@ -39,6 +39,19 @@ pub struct SampleMetrics {
     pub comp_peak_gr_db: f32,
 }
 
+/// Intermediate output of `render_pre_fx` (Stages 0–9), ready for optional VST3 insert processing
+/// before `finalize_post_fx` (Stages 10–12).
+#[derive(Debug, Clone)]
+pub struct PreFxSample {
+    pub clip: AudioClip,
+    pub layer_b_aligned: Option<AudioClip>,
+    pub was_downsampled: bool,
+    pub was_downmixed: bool,
+    pub trim_start_frame: usize,
+    pub trim_end_frame: usize,
+    pub comp_peak_gr_db: f32,
+}
+
 /// Output of `render_sample` / `render_sample_with_layer`: processed `AudioClip`, measured metrics,
 /// and optional aligned Layer B clip for waveform overlay.
 #[derive(Debug, Clone)]
@@ -53,21 +66,24 @@ pub fn render_sample(source: &AudioClip, recipe: &SampleEditRecipe) -> Result<Re
     render_sample_with_layer(source, None, recipe)
 }
 
-/// Runs the full offline sample editing pipeline with an optional Layer B clip:
+/// Runs the full offline sample editing pipeline with an optional Layer B clip (without external VST3 FX).
+pub fn render_sample_with_layer(source: &AudioClip, layer_b: Option<&AudioClip>, recipe: &SampleEditRecipe) -> Result<RenderedSample, SampleEditError> {
+    let pre = render_pre_fx(source, layer_b, recipe)?;
+    Ok(finalize_post_fx(pre, None, recipe))
+}
+
+/// Runs Stages 0–9 of the offline sample editing pipeline:
 /// 0. Sanitize A (<= 30 s, <= 2 ch, <= 48 kHz Kaiser-sinc)
 /// 1. Leading-silence trim + manual trim + ±5 ms stereo zero-crossing snap
 /// 2. Reverse
 /// 3. Pitch transpose & time stretch (signalsmith-stretch, identity bypass when unchanged)
 /// 4. Layer B blend (Kaiser-sinc rate match, -100..+100 ms offset, gain/invert/mute/solo)
 /// 5. DC offset remove (strictly before fades & EQ)
-/// 6. 12 dB/oct Butterworth HP/LP filters & 3-band RBJ EQ
+/// 6. PRE 12/24 dB/oct HP/LP cut filters & 4-band RBJ Parametric EQ
 /// 7. Dual-envelope transient/punch shaper
 /// 8. Single-band feed-forward compressor (+ peak gain reduction metric)
-/// 9. Fade-In / Fade-Out (exact 0.0 endpoints)
-/// 10. Gain dB + Peak or -0.3 dBTP TruePeak Normalize
-/// 11. Safety True-Peak Limiter (<= -0.3 dBTP)
-/// 12. Final NaN/Inf sanitize + metrics
-pub fn render_sample_with_layer(source: &AudioClip, layer_b: Option<&AudioClip>, recipe: &SampleEditRecipe) -> Result<RenderedSample, SampleEditError> {
+/// 9. Fade-In / Fade-Out (runs after DC/EQ/dynamics so endpoints stay exact 0.0)
+pub fn render_pre_fx(source: &AudioClip, layer_b: Option<&AudioClip>, recipe: &SampleEditRecipe) -> Result<PreFxSample, SampleEditError> {
     let prepared = sanitize_and_prepare(source)?;
     let recipe = recipe.sanitized();
     let sr = prepared.clip.sample_rate;
@@ -134,6 +150,30 @@ pub fn render_sample_with_layer(source: &AudioClip, layer_b: Option<&AudioClip>,
     apply_fade_in(&mut samples, ch, out_frames, fade_in_frames, recipe.fade_in_curve);
     apply_fade_out(&mut samples, ch, out_frames, fade_out_frames, recipe.fade_out_curve);
 
+    Ok(PreFxSample {
+        clip: AudioClip { samples, channels: ch, sample_rate: sr },
+        layer_b_aligned: blended.layer_b_aligned,
+        was_downsampled: prepared.was_downsampled,
+        was_downmixed: prepared.was_downmixed,
+        trim_start_frame: start_frame,
+        trim_end_frame: end_frame,
+        comp_peak_gr_db: comp_metrics.peak_gr_db,
+    })
+}
+
+/// Runs Stages 10–12 (Gain dB, Normalize, Safety True-Peak Limiter, NaN/Inf sanitize, Metrics)
+/// on `processed_clip` (if VST3 FX ran) or `pre.clip`.
+pub fn finalize_post_fx(pre: PreFxSample, processed_clip: Option<AudioClip>, recipe: &SampleEditRecipe) -> RenderedSample {
+    let recipe = recipe.sanitized();
+    let AudioClip { mut samples, channels: ch, sample_rate: sr } = processed_clip.unwrap_or(pre.clip);
+    let ch = ch.max(1);
+    let out_frames = samples.len() / ch;
+    for s in &mut samples {
+        if !s.is_finite() {
+            *s = 0.0;
+        }
+    }
+
     // 10. Gain dB + Peak / TruePeak Normalize.
     if recipe.gain_db.abs() > 1e-4 {
         let gain = db_to_linear(recipe.gain_db);
@@ -199,13 +239,13 @@ pub fn render_sample_with_layer(source: &AudioClip, layer_b: Option<&AudioClip>,
         sample_rate: sr,
         channels: ch,
         is_silent: sp < SILENT_OUTPUT_LINEAR,
-        was_downsampled: prepared.was_downsampled,
-        was_downmixed: prepared.was_downmixed,
-        trim_start_frame: start_frame,
-        trim_end_frame: end_frame,
-        comp_peak_gr_db: comp_metrics.peak_gr_db,
+        was_downsampled: pre.was_downsampled,
+        was_downmixed: pre.was_downmixed,
+        trim_start_frame: pre.trim_start_frame,
+        trim_end_frame: pre.trim_end_frame,
+        comp_peak_gr_db: pre.comp_peak_gr_db,
     };
-    Ok(RenderedSample { clip, metrics, layer_b_aligned: blended.layer_b_aligned })
+    RenderedSample { clip, metrics, layer_b_aligned: pre.layer_b_aligned }
 }
 
 fn compute_trim_bounds(clip: &AudioClip, recipe: &SampleEditRecipe) -> (usize, usize) {

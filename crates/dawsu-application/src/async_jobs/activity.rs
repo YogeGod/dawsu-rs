@@ -14,12 +14,16 @@ impl Application {
             || self.autosave_job.is_some()
             || self.media_preview_has_active_work()
             || self.preview_skin_audio.is_active()
-            || self.sample_editor.is_rendering()
+            || self.sample_editor.has_active_work()
     }
 
     pub fn is_busy(&self) -> bool {
         // Sample preset and shared base apply-all jobs write files: closing and editing must wait for them too.
-        self.busy || self.async_jobs.drum_presets.is_active() || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()
+        self.busy
+            || self.async_jobs.drum_presets.is_active()
+            || self.async_jobs.shared_base_apply_all.is_some()
+            || self.export.cleaning_up()
+            || self.sample_editor.is_bouncing()
     }
     pub(crate) fn is_mapset_busy(&self) -> bool {
         self.busy || self.async_jobs.keysounds_bounce.is_some() || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()

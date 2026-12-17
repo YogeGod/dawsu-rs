@@ -3,7 +3,7 @@
 //! Layer B WAV load + offset -> `Bounce & Replace lane` -> main timeline `Ctrl+Z` Undo.
 
 use super::*;
-use dawsu_application::sample_editor::{LayerBRecipe, SampleEditRecipe};
+use dawsu_application::sample_editor::{LayerBRecipe, SampleEditRecipe, default_eq_bands};
 
 fn wait_sample_editor_render(harness: &mut Harness<'_, Native>, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -58,17 +58,26 @@ fn sample_editor_d2_d3_tabs_dynamics_layer_b_bounce_and_undo() {
     wait_sample_editor_render(&mut harness, "initial sample editor render");
     harness.run_steps(2);
 
-    // 1. Switch to Pitch & Tone tab and verify controls render.
-    harness.get_by_label("Pitch & Tone").click();
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Pitch & Stretch").is_some(), "Pitch & Stretch group should render");
-    assert!(harness.query_by_label("Filters & 3-Band EQ").is_some(), "Filters & 3-Band EQ group should render");
+    // 1. Default tab is Channel Strip with left VST3 Inserts rack and bottom Waveform header.
+    assert!(harness.query_by_label("Inserts (VST3)").is_some(), "Inserts rack should render");
+    assert!(harness.query_by_label("Waveform").is_some(), "Bottom Waveform header should render");
+    assert!(harness.query_by_label("Pitch & Stretch").is_some(), "Pitch & Stretch strip should render");
+    assert!(harness.query_by_label("Env Shaper").is_some(), "Env Shaper strip should render");
+    assert!(harness.query_by_label("Compressor").is_some(), "Compressor strip should render");
+    assert!(harness.query_by_label("Output & Limiter").is_some(), "Output & Limiter strip should render");
 
-    // 2. Switch to Dynamics tab and verify Transient Punch + Compressor controls render.
-    harness.get_by_label("Dynamics").click();
+    // 2. Switch to Equalizer tab and verify PRE + 4 parametric bands render.
+    harness.get_by_label("Equalizer").click();
     harness.run_steps(2);
-    assert!(harness.query_by_label("Transient Punch").is_some(), "Transient Punch group should render");
-    assert!(harness.query_by_label("Compressor").is_some(), "Compressor group should render");
+    assert!(harness.query_by_label("PRE").is_some(), "PRE filter strip should render");
+    assert!(harness.query_by_label("1 LO").is_some(), "Band 1 LO should render");
+    assert!(harness.query_by_label("4 HI").is_some(), "Band 4 HI should render");
+
+    // 2b. Switch to Fades & Trim tab and verify Trim & Cleanup + Fades render.
+    harness.get_by_label("Fades & Trim").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Trim & Cleanup").is_some(), "Trim & Cleanup should render");
+    assert!(harness.query_by_label("Fades").is_some(), "Fades should render");
 
     // 3. Switch to Layer B tab, load Layer B WAV, apply D2 + D3 recipe, verify GR + waveform + bounce.
     harness.get_by_label("Layer B").click();
@@ -77,10 +86,12 @@ fn sample_editor_d2_d3_tabs_dynamics_layer_b_bounce_and_undo() {
 
     harness.state_mut().app.sample_editor_load_layer_b_file(&layer_b_path).unwrap();
     wait_sample_editor_render(&mut harness, "Layer B load render");
+    let mut eq_bands = default_eq_bands();
+    eq_bands[1].gain_db = 3.0;
     harness.state_mut().app.sample_editor_set_recipe(
         SampleEditRecipe {
             pitch_semitones: 3.0,
-            eq_mid_db: 3.0,
+            eq_bands,
             comp_enabled: true,
             comp_threshold_db: -24.0,
             comp_ratio: 6.0,
