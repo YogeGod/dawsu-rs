@@ -164,7 +164,7 @@ impl Checks {
             if cancelled() {
                 return;
             }
-            let mut rows = scan(root, &path, &file, &hits, &pending, &mut cache);
+            let mut rows = scan(root, &path, &file, &hits, &pending, &mut cache, &cancelled);
             if cancelled() {
                 return;
             }
