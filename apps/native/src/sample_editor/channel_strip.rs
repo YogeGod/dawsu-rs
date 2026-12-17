@@ -24,7 +24,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     ui.columns(4, |cols| {
         // Module 1: Pitch & Stretch
         module_frame(&mut cols[0], COL_PITCH, "Pitch & Stretch", None, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let st = RotaryKnob::new(&mut recipe.pitch_semitones, -24.0..=24.0, "Pitch")
                     .suffix(" st")
                     .decimals(1)
@@ -70,7 +70,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             draw_transient_preview(ui, recipe.transient_attack, recipe.transient_sustain);
             ui.add_space(4.0);
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let mut atk_pct = recipe.transient_attack * 100.0;
                 let atk =
                     RotaryKnob::new(&mut atk_pct, -100.0..=100.0, "Attack").suffix("%").decimals(0).default_value(0.0).bipolar(true).color(COL_ENV).show(ui);
@@ -107,7 +107,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             ui.add_space(4.0);
 
             ui.add_enabled_ui(comp_was_on, |ui| {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let thr = RotaryKnob::new(&mut recipe.comp_threshold_db, -48.0..=0.0, "Thresh")
                         .suffix(" dB")
                         .decimals(1)
@@ -125,7 +125,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                 });
 
                 ui.add_space(2.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     let atk = RotaryKnob::new(&mut recipe.comp_attack_ms, 0.5..=100.0, "Atk")
                         .suffix(" ms")
                         .decimals(1)
@@ -153,7 +153,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
         // Module 4: Output & Limiter
         module_frame(&mut cols[3], COL_OUT, "Output & Limiter", None, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let gain = RotaryKnob::new(&mut recipe.gain_db, -24.0..=24.0, "Gain")
                     .suffix(" dB")
                     .decimals(1)

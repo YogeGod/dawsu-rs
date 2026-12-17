@@ -67,15 +67,17 @@ impl Application {
             if diffs.is_empty() {
                 return Err("This folder contains no .osu difficulty files.".into());
             }
-            // Prefer an osu!standard (mode 0) difficulty as the timing reference when picking from a folder.
+            // Prefer an osu!standard (mode 0) difficulty, then osu!catch (mode 2), as the timing reference.
+            let mode_of = |p: &PathBuf| {
+                std::fs::read(p)
+                    .ok()
+                    .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file)
+                    .map(|f| f.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0))
+            };
             let chosen = diffs
                 .iter()
-                .find(|p| {
-                    std::fs::read(p)
-                        .ok()
-                        .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file)
-                        .is_some_and(|f| f.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0) == 0)
-                })
+                .find(|p| mode_of(p) == Some(0))
+                .or_else(|| diffs.iter().find(|p| mode_of(p) == Some(2)))
                 .cloned()
                 .unwrap_or_else(|| diffs[0].clone());
             (sibling_path.to_path_buf(), chosen)

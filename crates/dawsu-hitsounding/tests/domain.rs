@@ -86,6 +86,7 @@ fn taiko_and_mania_maps_give_unsupported_mode() {
 #[test]
 fn catch_map_decompiles_without_sliderslide_and_compiles_round_trip() {
     let file = read(&save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu"));
+    assert!(dawsu_hitsounding::playfield::playfield(&file).is_none(), "catch diffs must not produce an osu!standard map preview playfield");
     let h = dec(&file);
     assert!(!h.moments().is_empty(), "catch fruits/juice nodes/bananas produce moments");
     assert!(h.bodies().is_empty(), "catch juice streams must not create sliderslide bodies");

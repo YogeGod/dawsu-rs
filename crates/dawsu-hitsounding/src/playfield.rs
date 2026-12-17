@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use crate::lazer::slider_path::{self, FIRST_LAZER_VERSION, SliderGeometry};
 use crate::lazer::vector::Vector2;
 use crate::rules::{self, Answer, Kind};
-use dawsu_osu_format::number::{MAX_PARSE_VALUE, parse_float};
+use dawsu_osu_format::number::{MAX_PARSE_VALUE, parse_float, parse_int};
 use dawsu_osu_format::{LineId, ObjectKind, OsuFile};
 
 /// `OsuHitObject.OBJECT_RADIUS`.
@@ -84,6 +84,10 @@ impl PlayfieldObject {
 
 /// The playfield for `file`, or `None` for a taiko, catch or mania difficulty.
 pub fn playfield(file: &OsuFile) -> Option<Playfield> {
+    let mode = file.general("Mode").and_then(|m| parse_int(&m).ok()).unwrap_or(0);
+    if mode != 0 {
+        return None;
+    }
     let Answer::Objects(answers) = rules::answer(file, &[]) else { return None };
     let version = file.format_version().unwrap_or(LATEST_VERSION);
     let hit_objects = file.hit_objects();

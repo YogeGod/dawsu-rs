@@ -301,7 +301,7 @@ impl Application {
         if !needs_edit && normalized == before_env {
             return true;
         }
-        let _ = doc.composer.history.apply(label, needs_edit, |hits| {
+        let _ = doc.composer.history.apply(label, true, |hits| {
             if needs_edit {
                 for &(idx, target) in &body_targets {
                     if hits.bodies()[idx].volume() != target {
@@ -537,6 +537,7 @@ mod tests {
         assert!(app.apply_editor_volume_line(with_mid.clone(), "Volume line"));
         assert_eq!(app.editor_volume_line().points, with_mid.points);
         assert!(app.document().unwrap().composer.history.can_undo(), "adding a volume point must record an undo step even when hit volumes are unchanged");
+        assert!(app.document().unwrap().composer.history.is_dirty(), "adding a volume point between hits must mark the document dirty for Save");
 
         // 2. Move the 3000ms point down to 40%.
         let mut with_drop = with_mid.clone();
