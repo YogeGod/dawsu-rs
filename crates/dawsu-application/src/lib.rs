@@ -79,6 +79,7 @@ pub mod output;
 mod pending;
 mod playhead_snap;
 pub mod practice;
+pub mod rc_audit;
 pub mod presentation;
 pub mod preview_diff;
 mod preview_skin_audio;

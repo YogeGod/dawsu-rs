@@ -782,3 +782,4 @@ pub(crate) fn wait_imports(harness: &mut Harness<'_, Native>) {
     step_until(harness, Duration::from_secs(10), |n| n.browser.pending_imports.is_empty());
     harness.run_steps(2);
 }
+mod ranking_checks;

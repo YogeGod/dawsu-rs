@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 
 mod format_rules;
+pub(crate) mod stereo;
 pub use format_rules::MAX_SAMPLE_RATE_HZ;
 
 /// osu! Ranking Criteria minimum length for non-silent hitsound samples.
@@ -34,20 +35,39 @@ const MAX_TRUE_PEAK_LINEAR: f32 = 0.966_050_86;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum SampleHealthIssue {
+    StereoImbalance {
+        ratio: f32,
+        louder: &'static str,
+    },
+    SilentChannel {
+        side: &'static str,
+    },
     /// Non-silent audio shorter than 25 ms.
-    TooShort { duration_ms: f64 },
+    TooShort {
+        duration_ms: f64,
+    },
     /// Time from sample start to 50% of peak amplitude exceeds 5 ms.
-    LateImpact { impact_ms: f64 },
+    LateImpact {
+        impact_ms: f64,
+    },
     /// Non-blank file smaller than 1024 bytes (osu!stable silently drops it).
-    TooSmallForStable { bytes: usize },
+    TooSmallForStable {
+        bytes: usize,
+    },
     /// Completely silent audio (peak < -90 dBFS) that is not a compact 44-byte blank WAV.
-    NonStandardSilence { bytes: usize },
+    NonStandardSilence {
+        bytes: usize,
+    },
     /// BS.1770 4x oversampled true peak exceeds -0.3 dBTP.
-    TruePeakHot { true_peak_dbtp: f32 },
+    TruePeakHot {
+        true_peak_dbtp: f32,
+    },
     /// Active hitsound stored as MP3 (osu! Ranking Criteria allow WAV or OGG only).
     Mp3ActiveHitsound,
     /// Sample rate above 48 kHz.
-    SampleRateTooHigh { hz: u32 },
+    SampleRateTooHigh {
+        hz: u32,
+    },
     /// The file could not be decoded, so length, timing and loudness were not checked.
     Unreadable,
 }
@@ -56,6 +76,8 @@ impl SampleHealthIssue {
     /// Plain-English warning for osu! mappers.
     pub fn plain_english(&self, name: &str) -> String {
         match *self {
+            Self::StereoImbalance { ratio, louder } => format!("{name} has {ratio:.1} times as much signal on the {louder} channel"),
+            Self::SilentChannel { side } => format!("{name} has no signal on the {side} channel"),
             Self::TooShort { duration_ms } => {
                 format!("{name} is only {duration_ms:.1} ms long (under 25 ms) — may fail osu! Ranking Criteria or sound cut off.")
             }
@@ -115,7 +137,11 @@ pub struct FixedWav {
 
 /// Inspects interleaved floating-point PCM samples against osu! RC and playback rules.
 pub fn inspect_pcm(name: impl Into<String>, samples: &[f32], sample_rate: u32, channels: usize, file_bytes: usize, is_wav: bool) -> SampleHealthReport {
-    let name = name.into();
+    analyze_pcm(name.into(), samples, sample_rate, channels, file_bytes, is_wav).0
+}
+
+pub(crate) type Analysis = (SampleHealthReport, Option<(usize, usize)>);
+fn analyze_pcm(name: String, samples: &[f32], sample_rate: u32, channels: usize, file_bytes: usize, is_wav: bool) -> Analysis {
     let channels = channels.max(1);
     let mut issues: Vec<SampleHealthIssue> = format_rules::sample_rate_issue(sample_rate).into_iter().collect();
     let sample_rate = sample_rate.max(1);
@@ -129,9 +155,11 @@ pub fn inspect_pcm(name: impl Into<String>, samples: &[f32], sample_rate: u32, c
         if !(is_wav && file_bytes == STANDARD_SILENT_WAV_BYTES) {
             issues.push(SampleHealthIssue::NonStandardSilence { bytes: file_bytes });
         }
-        return SampleHealthReport { name, bytes: file_bytes, duration_ms: Some(duration_ms), peak: Some(peak), impact_ms: None, issues };
+        return (SampleHealthReport { name, bytes: file_bytes, duration_ms: Some(duration_ms), peak: Some(peak), impact_ms: None, issues }, None);
     }
 
+    let (stereo_issue, delay) = stereo::measure(usable, sample_rate, channels);
+    issues.extend(stereo_issue);
     let half_peak = peak * 0.5;
     let impact_frame = (0..frames)
         .find(|&frame| {
@@ -157,7 +185,7 @@ pub fn inspect_pcm(name: impl Into<String>, samples: &[f32], sample_rate: u32, c
         }
     }
 
-    SampleHealthReport { name, bytes: file_bytes, duration_ms: Some(duration_ms), peak: Some(peak), impact_ms: Some(impact_ms), issues }
+    (SampleHealthReport { name, bytes: file_bytes, duration_ms: Some(duration_ms), peak: Some(peak), impact_ms: Some(impact_ms), issues }, delay)
 }
 
 /// Inspects an in-memory PCM WAV buffer (such as a newly staged mix).
@@ -169,6 +197,10 @@ pub fn inspect_wav_bytes(name: impl Into<String>, wav: &[u8]) -> Option<SampleHe
 
 /// Inspects a WAV, OGG, or MP3 sample file on disk.
 pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
+    inspect_with_delay(path).map(|pair| pair.0)
+}
+
+pub(crate) fn inspect_with_delay(path: &Path) -> Result<Analysis, String> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
     let file_bytes = fs::metadata(path).map_err(|error| format!("Could not read metadata for {name}: {error}"))?.len() as usize;
     let is_wav = path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("wav"));
@@ -179,7 +211,7 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
         && let Ok(bytes) = fs::read(path)
         && let Some(report) = inspect_wav_bytes(&name, &bytes)
     {
-        return Ok(report);
+        return Ok((report, None));
     }
 
     let container_issue = format_rules::container_issue(path);
@@ -190,12 +222,12 @@ pub fn inspect_file(path: &Path) -> Result<SampleHealthReport, String> {
         Err(_) => {
             let unread = if file_bytes == 0 { SampleHealthIssue::NonStandardSilence { bytes: 0 } } else { SampleHealthIssue::Unreadable };
             let issues = container_issue.into_iter().chain([unread]).collect();
-            return Ok(SampleHealthReport { name, bytes: file_bytes, duration_ms: None, peak: None, impact_ms: None, issues });
+            return Ok((SampleHealthReport { name, bytes: file_bytes, duration_ms: None, peak: None, impact_ms: None, issues }, None));
         }
     };
-    let mut report = inspect_pcm(name, &clip.samples, clip.sample_rate, clip.channels, file_bytes, is_wav);
+    let (mut report, delay) = analyze_pcm(name, &clip.samples, clip.sample_rate, clip.channels, file_bytes, is_wav);
     report.issues.extend(container_issue);
-    Ok(report)
+    Ok((report, delay))
 }
 
 /// Audits all hitsound audio files (`.wav`, `.ogg`, `.mp3`) in `root`, skipping song audio
@@ -296,7 +328,8 @@ pub fn auto_fix_wav_bytes(wav: &[u8]) -> Result<Option<FixedWav>, String> {
         return Ok(None);
     };
     let report = inspect_pcm("", &parsed.samples, parsed.sample_rate, parsed.channels, wav.len(), true);
-    if report.is_healthy() {
+    // Channel balance is informational. Never rewrite a mix for these notices alone.
+    if report.issues.iter().all(|i| matches!(i, SampleHealthIssue::StereoImbalance { .. } | SampleHealthIssue::SilentChannel { .. })) {
         return Ok(None);
     }
     auto_fix_wav_pcm(&parsed.samples, parsed.sample_rate, parsed.channels).map(Some)

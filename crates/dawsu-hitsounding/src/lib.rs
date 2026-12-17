@@ -25,6 +25,7 @@ pub mod lazer;
 pub mod mania_import;
 pub mod model;
 pub mod playfield;
+pub mod ranking_criteria;
 pub mod reanchor;
 pub mod rules;
 pub mod slider_end_mute;
