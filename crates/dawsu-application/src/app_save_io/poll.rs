@@ -121,6 +121,25 @@ impl Application {
             self.bump_view_revision();
             self.mapset_overview_after_job(&result);
             match result {
+                JobResult::Restore(generation, path, result) => {
+                    if generation == self.document_generation {
+                        self.finish_restore(path, *result);
+                    }
+                }
+                JobResult::Created(generation, result) => {
+                    if self.document_generation == generation {
+                        match result {
+                            Ok(path) => {
+                                self.created_difficulty = true;
+                                self.request_open(path);
+                            }
+                            Err(e) => {
+                                self.status = "Creation failed".into();
+                                self.error = Some(e);
+                            }
+                        }
+                    }
+                }
                 JobResult::Open(outgoing, keep_settings, preserve, Ok(loaded)) => {
                     let loaded = *loaded;
                     if self.document.as_ref().map(|d| d.composer.history.version()) != outgoing {
@@ -145,8 +164,9 @@ impl Application {
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
                     let snap_flag = Arc::new(AtomicBool::new(false));
                     self.has_original_snapshot = snap_flag.clone();
-                    let has_undo = !is_practice && path.parent().is_some_and(|folder| original_snapshot::has_pre_revert_backup(&self.data_root, folder));
-                    self.can_undo_revert = Arc::new(AtomicBool::new(has_undo));
+                    self.restore = Default::default();
+                    self.restore.legacy = loaded.undo_legacy == Some(true);
+                    self.can_undo_revert = Arc::new(AtomicBool::new(!is_practice && loaded.undo_legacy.is_some()));
                     if !is_practice && let Some(folder) = path.parent().map(Path::to_path_buf) {
                         let data_root = self.data_root.clone();
                         std::thread::spawn(move || {
@@ -361,6 +381,10 @@ impl Application {
                     self.apply_drum_vst_job_result(result);
                 }
                 JobResult::Open(_, _, _, Err(e)) => {
+                    if self.restore.reopening {
+                        self.restore_failed_open(e);
+                        return;
+                    }
                     self.sweep_after_open = false;
                     self.error = Some(e);
                     self.status = "Open failed; previous document kept".into();
@@ -423,8 +447,8 @@ impl Application {
                             self.status = "Output did not complete".into();
                         }
                     }
-                    Ok((count, tracking_warning, published, index_schema)) => {
-                        self.export.commit_pending_manifest(&self.data_root);
+                    Ok((count, tracking_warning, published, index_schema, cleanup)) => {
+                        self.export.cleanup_work = cleanup;
                         self.export.take_write(&Ok(count));
                         self.pending_published(&published, &[]);
                         // The folder watch skips the new mixes: their clips load here for a listen, with no lane and no edit.

@@ -250,6 +250,7 @@ pub enum PointerPhase {
     Cancel,
 }
 struct Loaded {
+    undo_legacy: Option<bool>,
     document: Document,
     project: Option<project::Project>,
     song_path: Option<PathBuf>,
@@ -283,9 +284,11 @@ struct ReloadPreserve {
     hidden_lanes: BTreeSet<SampleIdentity>,
 }
 type DrumVstSource = (usize, SampleIdentity, i32);
-type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collections::BTreeMap<String, u32>>);
+type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collections::BTreeMap<String, u32>>, Option<export_manifest::CommitCleanup>);
 
 enum JobResult {
+    Restore(u64, PathBuf, Box<Result<original_snapshot::Completion, String>>),
+    Created(u64, Result<PathBuf, String>),
     Open(Option<u64>, bool, Option<ReloadPreserve>, Result<Box<Loaded>, String>),
     SongReady {
         generation: u64,
@@ -395,6 +398,8 @@ pub struct Application {
     edit_dialog: Option<&'static str>,
     quantize_strength: f64,
     pub(crate) revert_requested: bool,
+    restore: original_snapshot::RestoreState,
+    created_difficulty: bool,
     has_original_snapshot: Arc<AtomicBool>,
     can_undo_revert: Arc<AtomicBool>,
     pub(crate) busy: bool,
@@ -655,6 +660,8 @@ impl Application {
             edit_dialog: None,
             quantize_strength: 100.0,
             revert_requested: false,
+            restore: Default::default(),
+            created_difficulty: false,
             has_original_snapshot: Arc::new(AtomicBool::new(false)),
             can_undo_revert: Arc::new(AtomicBool::new(false)),
             busy: false,
@@ -873,7 +880,7 @@ impl Application {
         self.busy || self.async_jobs.drum_presets.is_active() || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()
     }
     pub(crate) fn is_mapset_busy(&self) -> bool {
-        self.busy || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()
+        self.busy || self.async_jobs.keysounds_bounce.is_some() || self.async_jobs.shared_base_apply_all.is_some() || self.export.cleaning_up()
     }
     pub fn is_song_loading(&self) -> bool {
         self.song_loading

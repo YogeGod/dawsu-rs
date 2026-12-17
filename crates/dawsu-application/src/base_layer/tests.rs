@@ -1020,8 +1020,8 @@ fn shared_base_apply_all_in_flight_blocks_open_save_export_hs_diff_and_volume_wr
     app.revert_requested = false;
     app.revert_document();
     assert!(!app.revert_requested());
-    assert!(app.revert_mapset_to_original(&[]).is_err());
-    assert!(app.undo_mapset_revert().is_err());
+    assert!(app.begin_revert_mapset(&[]).is_err());
+    assert!(app.begin_undo_mapset_revert().is_err());
     app.pending_open = Some(hard.clone());
     app.discard_and_open();
     assert!(app.has_pending_open(), "discard_and_open must ignore while shared_base_apply_all is in flight");

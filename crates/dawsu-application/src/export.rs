@@ -1,4 +1,5 @@
 //! The Export window's preview, kept apart from main's job, error, problem list and review.
+pub(crate) mod transaction;
 use crate::export_manifest::{self, ExportWriteMode, SingleSampleFormat};
 use crate::{Application, OutputProblem, output};
 use dawsu_hitsounding::copy::CopyOptions;
@@ -187,7 +188,7 @@ pub struct ExportPreview {
     pub stale_archive_bytes: u64,
 }
 
-type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>, export_manifest::StaleCleanupPlan, u64);
+type Previewed = (output::WritePlan, Vec<crate::DefaultCopy>, Vec<crate::mixes::StagedMix>, export_manifest::StaleCleanupPlan, u64, String);
 type PreviewResult = (Result<Previewed, String>, Vec<OutputProblem>);
 
 struct Running {
@@ -232,6 +233,7 @@ pub(crate) struct Slot {
     pub(crate) writing: bool,
     hitsound_write: Option<mpsc::Receiver<hitsound_only::WriteResult>>,
     /// Manifest & stale-cleanup metadata deferred until the background Direct write succeeds.
+    pub(crate) stamp: Option<String>,
     pub(crate) pending_manifest: Option<PendingManifestCommit>,
     /// The id of the last Export write started; `written` and `write_error` belong to it.
     write_id: Option<u64>,
@@ -245,7 +247,7 @@ pub(crate) struct Slot {
     /// What the last Direct write's clean-up moved, or why it stopped.
     cleanup: Option<export_manifest::StaleCleanupReport>,
     /// The last Direct write's clean-up until a worker takes it (`take_cleanup_work`).
-    cleanup_work: Option<export_manifest::CommitCleanup>,
+    pub(crate) cleanup_work: Option<export_manifest::CommitCleanup>,
     /// The clean-up's worker; `poll_export` collects its report.
     cleanup_job: Option<mpsc::Receiver<export_manifest::StaleCleanupReport>>,
     /// The clean-up runs on its own worker and keeps `busy` set until it reports, as the sweep
@@ -309,37 +311,10 @@ impl Slot {
         self.copies.write.clear();
     }
 
-    /// Commits ownership manifest entries AFTER the background Direct export write has
-    /// succeeded. The clean-up of stale samples, and then the manifest save, wait for a worker
-    /// (`take_cleanup_work`): never on the editor thread.
-    pub(crate) fn commit_pending_manifest(&mut self, data_root: &Path) {
-        let Some(commit) = self.pending_manifest.take() else {
-            return;
-        };
-        let mut manifest = export_manifest::load_manifest(data_root, &commit.mapset_root);
-        for (name, digest) in commit.staged_manifest_entries {
-            manifest.owned_samples.insert(name, digest);
-        }
-        for (diff_name, writes) in commit.tick_writes {
-            manifest.slider_history.record_ticks(&diff_name, &writes);
-        }
-        // Saved now, so the write's entries survive a clean-up that never runs; it saves again.
-        let _ = export_manifest::save_manifest(data_root, &commit.mapset_root, &manifest);
-        if !commit.auto_cleanup_stale {
-            return;
-        }
-        self.cleanup_work = Some(export_manifest::CommitCleanup {
-            data_root: data_root.to_path_buf(),
-            mapset_root: commit.mapset_root,
-            backups: commit.backups,
-            manifest,
-            active: commit.active_sample_names,
-            retained: commit.retained_names,
-            take_over_samples: commit.take_over_samples,
-            keep: commit.keep,
-        });
+    #[cfg(test)]
+    fn finish_manifest_worker(&mut self, data: &Path) {
+        self.cleanup_work = transaction::commit(data, self.pending_manifest.take().unwrap()).unwrap();
     }
-
     /// Collects the clean-up's report once its worker finished.
     fn poll_cleanup(&mut self) -> bool {
         let Some(job) = &self.cleanup_job else { return false };
@@ -633,29 +608,14 @@ impl Application {
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
         let mapset_root = preview.plan.source.parent().map(PathBuf::from);
-        let staged_manifest_entries: Vec<(String, String)> = preview
-            .plan
-            .mixes
-            .iter()
-            .filter_map(|m| {
-                let name = m.path.file_name()?.to_string_lossy().to_ascii_lowercase();
-                Some((name, m.digest()))
-            })
-            .collect();
-        let mut active_sample_names: BTreeSet<String> = staged_manifest_entries.iter().map(|(n, _)| n.clone()).collect();
-        for p in &preview.plan.pending {
-            if let Some(name) = p.path.file_name().and_then(|n| n.to_str()) {
-                active_sample_names.insert(name.to_ascii_lowercase());
-            }
-        }
         let retained_names = self.document_keeps();
         let tick_writes = std::mem::take(&mut preview.plan.tick_writes);
         self.export.pending_manifest = mapset_root.map(|root| PendingManifestCommit {
             mapset_root: root,
             backups: backups.clone(),
-            staged_manifest_entries,
+            staged_manifest_entries: Vec::new(),
             tick_writes,
-            active_sample_names,
+            active_sample_names: BTreeSet::new(),
             retained_names,
             auto_cleanup_stale: export_options.auto_cleanup_stale,
             take_over_samples: export_options.take_over_samples,
@@ -704,7 +664,8 @@ impl Application {
                     self.export.running = None;
                     self.export.problems = problems;
                     match result {
-                        Ok((plan, default_copies, held_copies, stale_cleanup, stale_archive_bytes)) => {
+                        Ok((plan, default_copies, held_copies, stale_cleanup, stale_archive_bytes, stamp)) => {
+                            self.export.stamp = Some(stamp);
                             self.export.preview = Some(ExportPreview {
                                 id,
                                 origin: PreviewOrigin::Export,
@@ -796,8 +757,7 @@ impl Application {
         let thread_settings = settings.clone();
         let envelopes = self.export_envelopes(&options);
         let prev_schema_len = document.export_index_schema.len();
-        let manifest = source.path.parent().map(|root| export_manifest::load_manifest(&self.data_root, root)).unwrap_or_default();
-        let manifest_history = manifest.slider_history.clone();
+        let data = self.data_root.clone();
         // The Direct write's clean-up, listed in the review: the open difficulty's names now,
         // the folder check in the worker.
         let cleanup_keeps = (options.auto_cleanup_stale && options.write_mode == ExportWriteMode::Direct)
@@ -813,149 +773,161 @@ impl Application {
             let (cancel, progress) = (thread_cancel, thread_progress);
             let (envelopes, thread_options) = volume_curves::read_levels(envelopes, thread_options);
             let mut problems = Vec::new();
-            let result = output::export_report(
-                &source,
-                &output::ExportConfig { defaults: &defaults, settings: thread_settings.as_ref(), projects: projects.as_deref(), options: &thread_options },
-                &|| cancel.load(Ordering::Relaxed),
-                &mut problems,
-                &mut |done, total| {
-                    if let Ok(mut current) = progress.lock() {
-                        *current = Some((done, total));
-                    }
-                },
-            )
-            .map_err(|e| envelopes.refused(e))
-            .and_then(|mut plan| {
-                if !thread_options.allow_schema_growth && prev_schema_len > 0 && plan.export_index_schema.as_ref().map_or(0, |s| s.len()) > prev_schema_len {
-                    return Err(
-                        "Export needed new custom sample indices, but schema growth is locked. Turn on Allow schema growth to allocate new indices.".into()
-                    );
-                }
-                let pre_envelope_errors = volume_curves::apply(&mut plan, &envelopes, &thread_options, &|| cancel.load(Ordering::Relaxed))?;
-                if thread_options.addition_only_normal != AdditionOnlyNormal::Difficulty {
-                    plan.details.push(format!("Addition-only hitnormal policy: {:?}.", thread_options.addition_only_normal));
-                }
-                if thread_options.tick_policy == TickPolicy::Render
-                    && let Some(root) = source.path.parent()
-                {
-                    let mut occupied = crate::mixes::occupied_indexes(root, &source.pending)?;
-                    for mix in &plan.mixes {
-                        if let Some(fname) = mix.path.file_name().and_then(|n| n.to_str())
-                            && let Some(dawsu_foundation::SampleIdentity::Standard { index, .. }) = dawsu_hitsounding::rules::read_sample_file_name(fname)
-                        {
-                            occupied.insert(index.get());
+            let result = (|| {
+                let root = source.path.parent().ok_or("Missing mapset folder")?;
+                let _guard = crate::original_snapshot::lock(&data, root)?;
+                let stamp = transaction::fingerprint(&data, root)?;
+                let manifest = transaction::strict(&data, root)?;
+                let manifest_history = manifest.slider_history.clone();
+                output::export_report(
+                    &source,
+                    &output::ExportConfig { defaults: &defaults, settings: thread_settings.as_ref(), projects: projects.as_deref(), options: &thread_options },
+                    &|| cancel.load(Ordering::Relaxed),
+                    &mut problems,
+                    &mut |done, total| {
+                        if let Ok(mut current) = progress.lock() {
+                            *current = Some((done, total));
                         }
+                    },
+                )
+                .map_err(|e| envelopes.refused(e))
+                .and_then(|mut plan| {
+                    if !thread_options.allow_schema_growth && prev_schema_len > 0 && plan.export_index_schema.as_ref().map_or(0, |s| s.len()) > prev_schema_len
+                    {
+                        return Err(
+                            "Export needed new custom sample indices, but schema growth is locked. Turn on Allow schema growth to allocate new indices.".into(),
+                        );
                     }
-                    let mut next_tick_idx = dawsu_hitsounding::tick_render::DEFAULT_BODY_SAMPLE_FIRST_INDEX.max(thread_options.copy.start_index);
-                    let mut tick_idx_by_digest: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
-                    let mut total_ticks = 0usize;
-                    let mut source_moments: Vec<&dawsu_hitsounding::Moment> = source.hits.moments().iter().collect();
-                    source_moments.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
+                    let pre_envelope_errors = volume_curves::apply(&mut plan, &envelopes, &thread_options, &|| cancel.load(Ordering::Relaxed))?;
+                    if thread_options.addition_only_normal != AdditionOnlyNormal::Difficulty {
+                        plan.details.push(format!("Addition-only hitnormal policy: {:?}.", thread_options.addition_only_normal));
+                    }
+                    if thread_options.tick_policy == TickPolicy::Render
+                        && let Some(root) = source.path.parent()
+                    {
+                        let mut occupied = crate::mixes::occupied_indexes(root, &source.pending)?;
+                        for mix in &plan.mixes {
+                            if let Some(fname) = mix.path.file_name().and_then(|n| n.to_str())
+                                && let Some(dawsu_foundation::SampleIdentity::Standard { index, .. }) = dawsu_hitsounding::rules::read_sample_file_name(fname)
+                            {
+                                occupied.insert(index.get());
+                            }
+                        }
+                        let mut next_tick_idx = dawsu_hitsounding::tick_render::DEFAULT_BODY_SAMPLE_FIRST_INDEX.max(thread_options.copy.start_index);
+                        let mut tick_idx_by_digest: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
+                        let mut total_ticks = 0usize;
+                        let mut source_moments: Vec<&dawsu_hitsounding::Moment> = source.hits.moments().iter().collect();
+                        source_moments.sort_by(|a, b| a.time().ms().total_cmp(&b.time().ms()));
 
-                    for planned_file in &mut plan.files {
-                        let diff_name = planned_file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                        let (restored, removed) = manifest_history.restore_ticks(&diff_name, &planned_file.file);
-                        planned_file.replace_file(restored);
+                        for planned_file in &mut plan.files {
+                            let diff_name = planned_file.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                            let (restored, removed) = manifest_history.restore_ticks(&diff_name, &planned_file.file);
+                            planned_file.replace_file(restored);
 
-                        let target_hits =
-                            match dawsu_hitsounding::decompile(&planned_file.file, &source.folder_files, &|| cancel.load(Ordering::Relaxed), &mut |_, _| {}) {
+                            let target_hits = match dawsu_hitsounding::decompile(
+                                &planned_file.file,
+                                &source.folder_files,
+                                &|| cancel.load(Ordering::Relaxed),
+                                &mut |_, _| {},
+                            ) {
                                 dawsu_hitsounding::Decompiled::Done(h) => h,
                                 _ => continue,
                             };
-                        let node_times: Vec<f64> = target_hits.moments().iter().map(|m| m.time().ms()).collect();
-                        let mut writes: Vec<dawsu_hitsounding::tick_render::TickWrite> = Vec::new();
-                        for body in target_hits.bodies() {
-                            for tick in body.ticks() {
-                                let tick_ms = tick.ms();
-                                if node_times.iter().any(|&nt| (nt - tick_ms).abs() <= thread_options.copy.leniency) {
-                                    continue;
-                                }
-                                let mut layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = Vec::new();
-                                let mut max_vol = 0i32;
-                                for sm in &source_moments {
-                                    if (sm.time().ms() - tick_ms).abs() <= thread_options.copy.leniency {
-                                        for lane in sm.hits() {
-                                            let v = sm.hit_volume(lane).clamp(5, 100);
-                                            max_vol = max_vol.max(v);
-                                            layers.push((lane.clone(), v));
+                            let node_times: Vec<f64> = target_hits.moments().iter().map(|m| m.time().ms()).collect();
+                            let mut writes: Vec<dawsu_hitsounding::tick_render::TickWrite> = Vec::new();
+                            for body in target_hits.bodies() {
+                                for tick in body.ticks() {
+                                    let tick_ms = tick.ms();
+                                    if node_times.iter().any(|&nt| (nt - tick_ms).abs() <= thread_options.copy.leniency) {
+                                        continue;
+                                    }
+                                    let mut layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = Vec::new();
+                                    let mut max_vol = 0i32;
+                                    for sm in &source_moments {
+                                        if (sm.time().ms() - tick_ms).abs() <= thread_options.copy.leniency {
+                                            for lane in sm.hits() {
+                                                let v = sm.hit_volume(lane).clamp(5, 100);
+                                                max_vol = max_vol.max(v);
+                                                layers.push((lane.clone(), v));
+                                            }
                                         }
                                     }
-                                }
-                                if layers.is_empty() {
-                                    continue;
-                                }
-                                let norm_layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = layers
-                                    .iter()
-                                    .map(|(l, v)| {
-                                        let rel = ((*v as f64 / max_vol.max(5) as f64) * 100.0).round().clamp(5.0, 100.0) as i32;
-                                        (l.clone(), rel)
-                                    })
-                                    .collect();
-                                let (ext, bytes) = crate::mixes::render_tick_sample(
-                                    &source.hits,
-                                    &norm_layers,
-                                    root,
-                                    &source.pending,
-                                    &defaults,
-                                    thread_options.mix_format,
-                                    thread_options.auto_fix_staged_mixes,
-                                    thread_options.single_format,
-                                    &|| cancel.load(Ordering::Relaxed),
-                                )?;
-                                let digest = dawsu_foundation::digest::sha256_hex(&bytes);
-                                let custom_index = if let Some(&existing_idx) = tick_idx_by_digest.get(&digest) {
-                                    existing_idx
-                                } else {
-                                    while next_tick_idx <= i32::MAX as u32 && occupied.contains(&next_tick_idx) {
+                                    if layers.is_empty() {
+                                        continue;
+                                    }
+                                    let norm_layers: Vec<(dawsu_foundation::SampleIdentity, i32)> = layers
+                                        .iter()
+                                        .map(|(l, v)| {
+                                            let rel = ((*v as f64 / max_vol.max(5) as f64) * 100.0).round().clamp(5.0, 100.0) as i32;
+                                            (l.clone(), rel)
+                                        })
+                                        .collect();
+                                    let (ext, bytes) = crate::mixes::render_tick_sample(
+                                        &source.hits,
+                                        &norm_layers,
+                                        root,
+                                        &source.pending,
+                                        &defaults,
+                                        thread_options.mix_format,
+                                        thread_options.auto_fix_staged_mixes,
+                                        thread_options.single_format,
+                                        &|| cancel.load(Ordering::Relaxed),
+                                    )?;
+                                    let digest = dawsu_foundation::digest::sha256_hex(&bytes);
+                                    let custom_index = if let Some(&existing_idx) = tick_idx_by_digest.get(&digest) {
+                                        existing_idx
+                                    } else {
+                                        while next_tick_idx <= i32::MAX as u32 && occupied.contains(&next_tick_idx) {
+                                            next_tick_idx += 1;
+                                        }
+                                        if next_tick_idx > i32::MAX as u32 {
+                                            return Err("No free custom sample index available for slider tick audio.".into());
+                                        }
+                                        let idx = next_tick_idx;
+                                        occupied.insert(idx);
                                         next_tick_idx += 1;
-                                    }
-                                    if next_tick_idx > i32::MAX as u32 {
-                                        return Err("No free custom sample index available for slider tick audio.".into());
-                                    }
-                                    let idx = next_tick_idx;
-                                    occupied.insert(idx);
-                                    next_tick_idx += 1;
-                                    tick_idx_by_digest.insert(digest, idx);
-                                    plan.mixes.push(crate::mixes::StagedMix::indexed_bytes(root, &format!("normal-slidertick{idx}.{ext}"), idx, bytes));
-                                    crate::default_copies::mark_tick(&mut plan.mixes, &norm_layers, &source.hits);
-                                    idx
-                                };
-                                writes.push(dawsu_hitsounding::tick_render::TickWrite {
-                                    time_ms: tick_ms,
-                                    sample_set: dawsu_foundation::SampleSet::Normal,
-                                    custom_index,
-                                    volume: max_vol.clamp(5, 100),
-                                });
+                                        tick_idx_by_digest.insert(digest, idx);
+                                        plan.mixes.push(crate::mixes::StagedMix::indexed_bytes(root, &format!("normal-slidertick{idx}.{ext}"), idx, bytes));
+                                        crate::default_copies::mark_tick(&mut plan.mixes, &norm_layers, &source.hits);
+                                        idx
+                                    };
+                                    writes.push(dawsu_hitsounding::tick_render::TickWrite {
+                                        time_ms: tick_ms,
+                                        sample_set: dawsu_foundation::SampleSet::Normal,
+                                        custom_index,
+                                        volume: max_vol.clamp(5, 100),
+                                    });
+                                }
+                            }
+                            if removed > 0 || !writes.is_empty() {
+                                total_ticks += crate::tick_sounds::render(planned_file, &manifest_history, &diff_name, &target_hits, &writes);
+                                plan.tick_writes.insert(diff_name, writes);
                             }
                         }
-                        if removed > 0 || !writes.is_empty() {
-                            total_ticks += crate::tick_sounds::render(planned_file, &manifest_history, &diff_name, &target_hits, &writes);
-                            plan.tick_writes.insert(diff_name, writes);
-                        }
+                        plan.details.push(format!("Rendered {total_ticks} slider tick green line(s) (with +5 ms revert)."));
                     }
-                    plan.details.push(format!("Rendered {total_ticks} slider tick green line(s) (with +5 ms revert)."));
-                }
-                if thread_options.write_mode == ExportWriteMode::HitsoundOnly {
-                    plan.details.push("Hitsound-only folder export: real mapset files will not be modified.".into());
-                }
-                // Leave it out is the default: the read-back check runs on the plan without them.
-                let (copies, held) = crate::default_copies::hold_back(&mut plan, &source.path, &mut problems);
-                if clean_redundant_greenlines {
-                    plan.clean_redundant_greenlines();
-                }
-                let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
-                let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
-                let cleanup = cleanup_keeps
-                    .map(|(keeps, data_root, keep)| {
-                        let take_over = thread_options.take_over_samples;
-                        export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over, &keep)
-                    })
-                    .unwrap_or_default();
-                let stale_archive_bytes = source.path.parent().map_or(0, |root| {
-                    crate::osz_budget::sum_named_files_bytes(root, cleanup.stale_mixes.iter().chain(&cleanup.mapper_samples).map(String::as_str))
-                });
-                Ok((plan, copies, held, cleanup, stale_archive_bytes))
-            });
+                    if thread_options.write_mode == ExportWriteMode::HitsoundOnly {
+                        plan.details.push("Hitsound-only folder export: real mapset files will not be modified.".into());
+                    }
+                    // Leave it out is the default: the read-back check runs on the plan without them.
+                    let (copies, held) = crate::default_copies::hold_back(&mut plan, &source.path, &mut problems);
+                    if clean_redundant_greenlines {
+                        plan.clean_redundant_greenlines();
+                    }
+                    let is_hitsound_only = thread_options.write_mode == ExportWriteMode::HitsoundOnly;
+                    let _ = plan.verify_and_finalize(&source, &pre_envelope_errors, is_hitsound_only);
+                    let cleanup = cleanup_keeps
+                        .map(|(keeps, data_root, keep)| {
+                            let take_over = thread_options.take_over_samples;
+                            export_manifest::preview_cleanup(&data_root, &plan, &held, &manifest, keeps, take_over, &keep)
+                        })
+                        .unwrap_or_default();
+                    let stale_archive_bytes = source.path.parent().map_or(0, |root| {
+                        crate::osz_budget::sum_named_files_bytes(root, cleanup.stale_mixes.iter().chain(&cleanup.mapper_samples).map(String::as_str))
+                    });
+                    Ok((plan, copies, held, cleanup, stale_archive_bytes, stamp))
+                })
+            })();
             let _ = send.send((result, problems));
         });
         self.export.running = Some(Running { id, options, generation, hs_mode, settings, clean_redundant_greenlines, handle, cancel, receive, progress });
@@ -1344,6 +1316,33 @@ mod tests {
         assert_eq!((counts.collisions, counts.kept_from_silent, counts.muted), (0, 0, 0));
     }
 
+    #[test]
+    fn direct_manifest_save_failure_rolls_back_the_difficulty() {
+        let set = mapset("export-manifest-save-fail");
+        let mut app = opened(&set.source);
+        let mut choices = options(std::slice::from_ref(&set.target));
+        choices.auto_cleanup_stale = false;
+        let id = app.request_export_preview(choices).unwrap();
+        wait_preview(&mut app);
+        std::fs::write(app.data_root.join("fail-manifest-commit"), b"blocked").unwrap();
+        app.run_export(id).unwrap();
+        wait_main(&mut app);
+        assert_eq!(app.export_status().write_error, Some("Injected manifest persistence failure"));
+        assert_eq!(std::fs::read(&set.target).unwrap(), set.target_bytes.as_bytes());
+        assert!(app.export_status().cleanup.is_none());
+    }
+    #[test]
+    fn corrupt_manifest_refuses_preview_and_preserves_its_bytes() {
+        let set = mapset("export-invalid-manifest");
+        let mut app = opened(&set.source);
+        let path = export_manifest::manifest_path(&app.data_root, set.source.parent().unwrap());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        app.request_export_preview(options(std::slice::from_ref(&set.target))).unwrap();
+        wait_preview(&mut app);
+        assert!(app.export_status().error.is_some());
+        assert_eq!(std::fs::read(path).unwrap(), b"{");
+    }
     #[test]
     fn a_failed_export_write_reports_to_export_not_main() {
         let set = mapset("export-write-error");
@@ -2698,6 +2697,7 @@ mod tests {
     fn clear_keeps_pending_manifest_while_writing_and_missing_folder_aborts_stale_cleanup() {
         let scratch = Scratch::new("export-pending-manifest-guard");
         let missing_root = scratch.path("missing-mapset");
+        std::fs::create_dir_all(&missing_root).unwrap();
         let data_root = scratch.path("data");
 
         let mut state = Slot {
@@ -2723,7 +2723,8 @@ mod tests {
         assert!(state.pending_manifest.is_some(), "clear() while writing must preserve pending_manifest");
 
         // Committing when list_folder/reservations fails must still save ownership entries cleanly.
-        state.commit_pending_manifest(&data_root);
+        state.finish_manifest_worker(&data_root);
+        std::fs::remove_dir(&missing_root).unwrap();
         state.finish_cleanup();
         assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(export_manifest::CLEANUP_UNCHECKED), "a skipped clean-up says why");
         let manifest = export_manifest::load_manifest(&data_root, &missing_root);
@@ -2765,7 +2766,7 @@ mod tests {
             ..Default::default()
         };
 
-        state.commit_pending_manifest(&data_root);
+        state.finish_manifest_worker(&data_root);
         state.finish_cleanup();
         assert!(sample_path.exists(), "corrupt recovery copy must abort stale cleanup rather than quarantining samples");
         assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(export_manifest::CLEANUP_UNCHECKED));
@@ -2802,7 +2803,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        state.commit_pending_manifest(&data_root);
+        state.finish_manifest_worker(&data_root);
         state.finish_cleanup();
         assert!(sample_path.is_file(), "nothing moves while another session is live");
         assert_eq!(state.cleanup.as_ref().and_then(|r| r.error.as_deref()), Some(export_manifest::MAP_CHANGED));
@@ -2832,7 +2833,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        state.commit_pending_manifest(&data_root);
+        state.finish_manifest_worker(&data_root);
         let mut meanwhile = export_manifest::load_manifest(&data_root, &mapset_root);
         meanwhile.owned_samples.insert("dawsu-mix-theirs.wav".into(), "b".into());
         export_manifest::save_manifest(&data_root, &mapset_root, &meanwhile).unwrap();
@@ -2884,7 +2885,7 @@ mod tests {
             keep: app.keep_context(),
         });
         app.export.written = Some(0); // the Export window shows the write
-        app.export.commit_pending_manifest(&app.data_root.clone());
+        app.export.finish_manifest_worker(&app.data_root.clone());
         assert!(stale.is_file() && app.export.cleanup.is_none(), "the commit moves nothing itself");
         assert!(app.export.has_active_work());
         wait_main(&mut app);
@@ -2981,7 +2982,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        state.commit_pending_manifest(&data_root);
+        state.finish_manifest_worker(&data_root);
         assert!(state.cleaning_up(), "the clean-up waits for a worker");
         let saved = export_manifest::load_manifest(&data_root, &mapset_root);
         assert_eq!(saved.owned_samples.get("dawsu-mix-new.wav").map(String::as_str), Some("digest"));
@@ -3024,7 +3025,7 @@ mod tests {
         }
         let _turn = crate::sweep::HOOK_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *crate::sweep::BEFORE_MOVE.lock().unwrap() = Some(edit);
-        state.commit_pending_manifest(&data_root);
+        state.finish_manifest_worker(&data_root);
         state.finish_cleanup();
         *crate::sweep::BEFORE_MOVE.lock().unwrap() = None;
         assert!(stale.is_file(), "the edit stops the move");
@@ -3162,7 +3163,7 @@ mod tests {
             wait_main(&mut app);
             let status = app.export_status();
             if planted == 1 {
-                assert!(status.write_error.is_some_and(|e| e.contains("is now used")), "{:?}", status.write_error);
+                assert!(status.write_error.is_some_and(|e| e.contains("ownership changed since this review")), "{:?}", status.write_error);
                 assert!(scratch.path(&held).is_file(), "the planted held name stays");
                 assert!(status.cleanup.is_none_or(|c| c.moved_to_removed.is_empty()));
                 continue;
@@ -3271,7 +3272,7 @@ mod tests {
             let (send, receive) = mpsc::channel();
             app.jobs = Some(receive);
             app.busy = true;
-            send.send(crate::JobResult::Output(Ok((0, None, Vec::new(), written)))).unwrap();
+            send.send(crate::JobResult::Output(Ok((0, None, Vec::new(), written, None)))).unwrap();
             wait_main(app);
             app.document.as_ref().unwrap().export_index_schema.clone()
         };

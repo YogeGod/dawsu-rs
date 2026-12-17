@@ -16,6 +16,7 @@ const BACKUP_LINE: &str = "dawsu! saves a backup of the current saved files firs
 
 #[derive(Default)]
 pub struct Revert {
+    legacy_undo: bool,
     /// The snapshot being asked about: its date, its deleted difficulties and which to bring back.
     asking: Option<(String, Vec<(String, bool)>)>,
 }
@@ -23,18 +24,56 @@ pub struct Revert {
 impl Revert {
     /// Reads the snapshot and asks, or says why it cannot.
     pub fn ask(&mut self, app: &mut Application) {
-        match app.preview_revert_mapset_to_original() {
-            Ok(preview) => self.asking = Some((preview.snapshot_date, preview.deleted_files.into_iter().map(|f| (f, false)).collect())),
-            Err(error) => app.set_error(Some(format!("Revert mapset to original: {error}"))),
+        if let Err(e) = app.begin_preview_revert() {
+            app.set_error(Some(e));
         }
     }
 
+    pub fn ask_undo(&mut self, app: &mut Application) {
+        if app.undo_maps_only() {
+            self.legacy_undo = true;
+        } else if let Err(e) = app.begin_undo_mapset_revert() {
+            app.set_error(Some(e));
+        }
+    }
     pub fn modal(&self) -> bool {
-        self.asking.is_some()
+        self.legacy_undo || self.asking.is_some()
     }
 }
 
 pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
+    if state.legacy_undo {
+        let mut open = true;
+        let mut answer = None;
+        let spec = crate::chrome::ModalSpec::new("legacy-undo", "Undo revert", 440.0);
+        crate::chrome::modal_frame(ctx, spec, &mut open, |m| {
+            m.body(|ui| {
+                ui.label("This older backup restores maps only. Missing samples and ownership records cannot be recovered.");
+            });
+            m.footer(|ui| {
+                if crate::chrome::danger_button(ui, "Restore maps only", true, true).clicked() {
+                    answer = Some(true);
+                }
+                if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if !open || answer.is_some() {
+            state.legacy_undo = false;
+        }
+        if answer == Some(true)
+            && let Err(e) = app.begin_undo_mapset_revert()
+        {
+            app.set_error(Some(e));
+        }
+        return;
+    }
+    if state.asking.is_none()
+        && let Some(view) = app.revert_preview()
+    {
+        state.asking = Some((view.snapshot_date.clone(), view.deleted_files.iter().cloned().map(|n| (n, false)).collect()));
+    }
     let Some((date, deleted)) = state.asking.as_mut() else { return };
     let p = &crate::theme::palette();
     let mut answer = None;
@@ -44,6 +83,15 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
         m.body(|ui| {
             ui.label(format!("Snapshot saved on {date}. Every existing .osu file in this mapset folder goes back to how it was when dawsu! first opened it."));
             ui.label(LOSS_LINE);
+            if let Some(view) = app.revert_preview() {
+                if view.legacy {
+                    ui.label("Legacy snapshot covers maps only.");
+                }
+                for name in &view.set_aside {
+                    ui.label(format!("Set aside {}{name}", if view.active.as_ref() == Some(name) { "(current) " } else { "" }));
+                }
+                ui.label(format!("Reopen {}", view.reopen.as_deref().unwrap_or("Start")));
+            }
             ui.label(RichText::new(BACKUP_LINE).color(p.secondary));
             if !deleted.is_empty() {
                 ui.label("Deleted difficulties stay deleted unless you choose to bring them back:");
@@ -71,11 +119,14 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
             let include: Vec<String> = deleted.iter().filter(|d| d.1).map(|d| d.0.clone()).collect();
             state.asking = None;
             // The backend reopens the difficulty from the reverted file and says what it did.
-            if let Err(error) = app.revert_mapset_to_original(&include) {
+            if let Err(error) = app.begin_revert_mapset(&include) {
                 app.set_error(Some(format!("Revert mapset to original: {error}")));
             }
         }
-        Some(false) => state.asking = None,
+        Some(false) => {
+            state.asking = None;
+            app.dismiss_revert_preview();
+        }
         None => {}
     }
 }

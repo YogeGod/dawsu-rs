@@ -111,6 +111,33 @@ fn export_into_normal_with(scratch: &Scratch, app: &mut Application, write_copie
 }
 
 #[test]
+fn immediate_save_waits_for_the_original_and_never_recaptures_saved_bytes() {
+    let (scratch, mut app, hard) = edited("first-save-locked");
+    let folder = hard.parent().unwrap();
+    let before = std::fs::read(&hard).unwrap();
+    let reservation = crate::original_snapshot::lock(&app.data_root, folder).unwrap();
+    app.save_with_backups(scratch.path("backups"));
+    for _ in 0..5 {
+        app.poll();
+        assert!(app.is_busy());
+    }
+    assert_eq!(std::fs::read(&hard).unwrap(), before);
+    drop(reservation);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while app.busy || app.save_review_pending() {
+        app.poll();
+        if app.save_review_pending() {
+            app.answer_save_review(true);
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_ne!(std::fs::read(&hard).unwrap(), before);
+    let snapshot = crate::original_snapshot::snapshot_dir(&app.data_root, folder);
+    assert_eq!(std::fs::read(snapshot.join(hard.file_name().unwrap())).unwrap(), before);
+}
+#[test]
 fn export_with_unsaved_edits_writes_the_same_target_as_save_then_export() {
     // Export before Save: the unsaved clap reaches [Normal]; [Hard] on disk stays as it was.
     let (unsaved, mut app, hard) = edited("export-unsaved-before-save");

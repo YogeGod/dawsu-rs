@@ -1,6 +1,7 @@
 //! Non-blocking background job spawners and `Application::poll()` completion handlers
 //! for long-running sidecar, bounce, sound-set, and mixer FX operations.
 
+mod keysounds;
 use crate::app_drum_vst::{DrumVstBounceOutcome, DrumVstProcessedSample, build_drum_vst_preview_json, decode_and_process_drum_outputs};
 use crate::bounce_plan::BounceAudioFormat;
 use crate::keysound_export::build_keysounds_preview_value;
@@ -53,6 +54,7 @@ type KeysoundsBounceWorkerOutput = Result<KeysoundsBounceWorkerDone, String>;
 
 pub(crate) enum KeysoundsBounceWorkerDone {
     Preview { generation: u64, preview: Value, newly_loaded_sf: Vec<(PathBuf, Arc<SampleInstrument>)> },
+    Permit(u64, PathBuf, mpsc::Sender<bool>),
     Generated(Box<StagedKeysoundGenerate>),
     ExportedHitsounds(Box<crate::keysound_export::StagedHitsoundExport>),
 }
@@ -287,87 +289,6 @@ impl Application {
         Some(Err("Drum VST3 load was cancelled.".into()))
     }
 
-    pub fn spawn_keysounds_bounce(&mut self, payload: Value, preview_only: bool) -> Result<(), String> {
-        self.async_jobs.refuse_second_bounce()?;
-        if payload.get("kind").and_then(|v| v.as_str()).is_some_and(crate::keysound_export::is_hitsound_export_kind) {
-            return crate::keysound_export::spawn_keysounds_hitsound_export(self, &payload, preview_only);
-        }
-        if !preview_only {
-            if self.busy || self.is_stroke_open() {
-                return Err("Finish the current operation before generating keysounds.".into());
-            }
-            self.poll_sweep(false);
-            if self.sweep.is_some() {
-                return Err("Wait for the current unused sample cleanup to finish before generating keysounds.".into());
-            }
-        }
-        let settings = export_settings_from_payload_pub(&payload);
-        let apply_batch_norm = resolve_apply_batch_norm_pub(&payload);
-        let generation = self.document_generation;
-        let (open_path, file_name, folder, pending_taken, ledger, plan) = {
-            let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
-            let open_path = document.path.clone();
-            let file_name = document.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu").to_string();
-            let folder = document.path.parent().ok_or("Active beatmap has no parent folder.")?.to_path_buf();
-            let plan = plan_generate_keysounds(&self.keysounds.document, &document.file, &file_name, &settings);
-            (open_path, file_name, folder, document.pending.taken_names(), document.pending.ledger(), plan)
-        };
-        let _ = file_name;
-        let out_path = folder.join(&plan.file_name);
-        if !preview_only && crate::keysound_ops::same_file_name(&out_path, &open_path) {
-            return Err("Cannot overwrite the currently open difficulty with [Keysounds].".into());
-        }
-        let is_ogg = settings.sample_extension.eq_ignore_ascii_case("ogg");
-        let base_bytes = if preview_only { mapset_disk_bytes_pub(&folder) } else { 0 };
-        let backup_root = self.data_root.join("backups");
-        let render_job = prepare_sound_manifest_job_safe(self, &plan)?;
-        self.bounce_cancel.reset();
-        let cancel = self.bounce_cancel.clone();
-        let (send, recv) = mpsc::channel();
-        self.async_jobs.keysounds_bounce = Some(recv);
-        self.async_jobs.keysounds_bounce_result = None;
-        self.bump_view_revision();
-
-        std::thread::spawn(move || {
-            let outcome = (|| -> Result<KeysoundsBounceWorkerDone, String> {
-                let (raw_clips, newly_loaded_sf) = render_manifest_clips_standalone(&render_job, &cancel)?;
-                if cancel.is_cancelled() {
-                    return Err("Render cancelled.".into());
-                }
-                if preview_only {
-                    let mut preview = build_keysounds_preview_value(&plan, raw_clips, base_bytes, apply_batch_norm, is_ogg, &cancel)?;
-                    // The `[Keysounds]` file Commit writes and what is there (PL-FINDING-48).
-                    preview["targetFile"] =
-                        json!({ "name": plan.file_name, "exists": out_path.exists(), "isOpen": crate::keysound_ops::same_file_name(&out_path, &open_path) });
-                    Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })
-                } else {
-                    let mut plan = plan;
-                    let (written_names, guard) =
-                        prepare_and_write_wavs_pub(&folder, &backup_root, &mut plan, raw_clips, &pending_taken, ledger.as_ref(), apply_batch_norm)?;
-                    if cancel.is_cancelled() {
-                        drop(guard);
-                        return Err("Render cancelled.".into());
-                    }
-                    Ok(KeysoundsBounceWorkerDone::Generated(Box::new(StagedKeysoundGenerate {
-                        doc_generation: generation,
-                        open_path,
-                        out_path,
-                        plan,
-                        written_names,
-                        guard,
-                        newly_loaded_sf,
-                    })))
-                }
-            })();
-            let _ = send.send(outcome);
-        });
-        Ok(())
-    }
-
-    pub fn take_keysounds_bounce_result(&mut self) -> Option<Result<Value, String>> {
-        self.async_jobs.keysounds_bounce_result.take()
-    }
-
     pub fn spawn_mixer_fx_add_insert(&mut self, strip: &str, plugin_path: String, plugin_uid: Option<String>, name: Option<String>) -> Result<(), String> {
         if self.async_jobs.mixer_fx_add.is_some() || self.async_jobs.mixer_fx_restore.is_some() {
             return Err("Wait for the current mixer FX operation to finish.".into());
@@ -580,7 +501,20 @@ impl Application {
             self.bump_view_revision();
         }
 
-        if let Some(msg) = try_take_channel(&mut self.async_jobs.keysounds_bounce) {
+        let bounce = self.async_jobs.keysounds_bounce.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(msg) => Some(Ok(msg)),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(())),
+            Err(mpsc::TryRecvError::Empty) => None,
+        });
+        if let Some(msg) = bounce {
+            if let Ok(Ok(KeysoundsBounceWorkerDone::Permit(generation, path, permit))) = msg {
+                let _ = permit.send(
+                    self.document_generation == generation && self.document.as_ref().is_some_and(|d| d.path == path) && !self.bounce_cancel.is_cancelled(),
+                );
+
+                return;
+            }
+            self.async_jobs.keysounds_bounce = None;
             self.async_jobs.keysounds_bounce_result = Some(match msg {
                 Ok(Ok(KeysoundsBounceWorkerDone::Preview { generation, preview, newly_loaded_sf })) => {
                     for (path, inst) in newly_loaded_sf {
@@ -596,14 +530,8 @@ impl Application {
                         Ok(out)
                     }
                 }
-                Ok(Ok(KeysoundsBounceWorkerDone::Generated(stage))) => {
-                    if self.bounce_cancel.is_cancelled() {
-                        drop(stage.guard);
-                        Err("Render cancelled.".into())
-                    } else {
-                        commit_staged_keysounds(self, *stage)
-                    }
-                }
+                Ok(Ok(KeysoundsBounceWorkerDone::Permit(..))) => unreachable!(),
+                Ok(Ok(KeysoundsBounceWorkerDone::Generated(stage))) => commit_staged_keysounds(self, *stage),
                 Ok(Ok(KeysoundsBounceWorkerDone::ExportedHitsounds(stage))) => {
                     if self.bounce_cancel.is_cancelled() {
                         Err("Render cancelled.".into())
