@@ -613,10 +613,10 @@ fn section(
     asked
 }
 
-#[path = "inspector_difficulty.rs"]
-mod inspector_difficulty;
 #[path = "difficulty_checks.rs"]
 mod difficulty_checks;
+#[path = "inspector_difficulty.rs"]
+mod inspector_difficulty;
 pub use inspector_difficulty::show_difficulty_body;
 
 /// Right Zone `Bookmarks` tab body: add-at-playhead header, full-height scrollable bookmark list, and actions.
