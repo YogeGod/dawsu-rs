@@ -741,8 +741,7 @@ impl Application {
         let (bytes, _) = self.render_and_encode_current(allow_silent)?;
         dawsu_foundation::safe_write::write_new(dest, &bytes).map_err(|e| format!("Saving {}: {e}", dest.display()))?;
         let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| dest.display().to_string());
-        self.status = format!("Saved edited WAV to {name}");
-        self.bump_view_revision();
+        self.record_output_save(format!("Saved edited WAV to {name}"));
         Ok(())
     }
 }

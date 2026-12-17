@@ -168,8 +168,7 @@ impl Application {
                 return;
             }
             if !self.has_dirty_beatmap() {
-                self.status = "Saved Keysound project.".into();
-                self.bump_view_revision();
+                self.record_output_save("Saved Keysound project.".into());
                 if let Some(path) = self.pending_open.take() {
                     self.open_now(OpenSource::Map(path));
                 }

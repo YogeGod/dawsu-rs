@@ -128,17 +128,31 @@ fn zoom_control(ui: &mut egui::Ui, st: &mut State) {
 fn edit_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
     const LABEL: &str = "Open in editor";
     let p = crate::theme::palette();
-    let (rect, response) = ui.allocate_exact_size(vec2(120.0, crate::theme::BUTTON_H), if enabled { Sense::click() } else { Sense::hover() });
-    let fill = if !enabled {
+    let (rect, response) =
+        ui.add_enabled_ui(enabled, |ui| ui.allocate_exact_size(vec2(120.0, crate::theme::BUTTON_H), if enabled { Sense::CLICK } else { Sense::hover() })).inner;
+    let fill = if !response.enabled() {
         p.control
     } else if response.hovered() {
         p.focus
     } else {
         p.accent
     };
-    let ink = crate::schemes::readable_ink(fill, &[p.accent_ink, egui::Color32::WHITE, egui::Color32::BLACK]);
+    let ink = if response.enabled() { crate::schemes::readable_ink(fill, &[p.accent_ink, egui::Color32::WHITE, egui::Color32::BLACK]) } else { p.disabled };
     crate::chrome::squircle_filled(ui.painter(), rect, crate::theme::CONTROL, fill);
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, LABEL, crate::theme::semibold(12.0), ink);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, LABEL));
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, response.enabled(), LABEL));
     response
+}
+
+#[test]
+fn overview_edit_button_respects_disabled_state_and_leaves_space_for_playback() {
+    let mut out = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+        let disabled = edit_button(ui, false);
+        assert!(!disabled.enabled());
+        assert!(!disabled.sense.senses_click());
+        let active = edit_button(ui, true);
+        assert!(active.enabled() && active.sense.senses_click());
+        assert!(!active.sense.is_focusable());
+    });
+    out.textures_delta.clear();
 }

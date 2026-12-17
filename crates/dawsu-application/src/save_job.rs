@@ -49,17 +49,35 @@ pub enum BeatmapSaveOutcome {
     Warning(String),
 }
 
+#[derive(Default)]
+pub(crate) struct SaveEvents {
+    beatmap_revision: u64,
+    outcome: Option<BeatmapSaveOutcome>,
+    output_revision: u64,
+}
+
 impl Application {
     pub fn beatmap_save_revision(&self) -> u64 {
-        self.beatmap_save_revision
+        self.saves.beatmap_revision
     }
     pub fn beatmap_save_outcome(&self) -> Option<&BeatmapSaveOutcome> {
-        self.beatmap_save_outcome.as_ref()
+        self.saves.outcome.as_ref()
+    }
+
+    /// Keysound projects, WAVs and volume curves never request a beatmap reload.
+    pub fn output_save_revision(&self) -> u64 {
+        self.saves.output_revision
+    }
+
+    pub(crate) fn record_output_save(&mut self, status: String) {
+        self.status = status;
+        self.saves.output_revision = self.saves.output_revision.wrapping_add(1);
+        self.bump_view_revision();
     }
 
     pub(crate) fn record_beatmap_save(&mut self, outcome: BeatmapSaveOutcome) {
-        self.beatmap_save_revision = self.beatmap_save_revision.wrapping_add(1);
-        self.beatmap_save_outcome = Some(outcome);
+        self.saves.beatmap_revision = self.saves.beatmap_revision.wrapping_add(1);
+        self.saves.outcome = Some(outcome);
         self.bump_view_revision();
     }
 }
