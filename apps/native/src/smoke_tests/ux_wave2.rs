@@ -158,7 +158,9 @@ fn difficulty_tab_mute_empty_slider_ends_is_single_undo_idempotent_and_disabled_
         p.show_browser = true;
         p.right_zone_tab = "difficulty".into();
     });
-    harness.run_steps(3);
+    // Wait for async live ranking checks above the button so layout does not shift mid-click.
+    step_until(&mut harness, Duration::from_secs(10), |n| n.inspector.checks.live_rc_report().is_some() && !n.inspector.checks.checking());
+    harness.run_steps(2);
 
     // Playable difficulty starts with 1 mutable unaccented slider tail.
     let btn = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Mute empty slider ends (1)");
