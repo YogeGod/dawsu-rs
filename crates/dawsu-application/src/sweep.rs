@@ -42,15 +42,6 @@ pub(crate) fn moves_turn() -> std::sync::MutexGuard<'static, ()> {
     MOVES_TURN.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// What the mapset itself plays: the names its standard difficulties and storyboards play or
-/// name, and the indexes a taiko, catch or mania difficulty may use, read conservatively. Each
-/// difficulty and storyboard is read once.
-#[allow(clippy::disallowed_methods)]
-pub(crate) fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
-    let files = list_folder(root).map_err(|e| e.to_string())?;
-    sample_uses(root, &files, &files)
-}
-
 // Undo Revert reopens the backed-up maps against the live sample folder.
 // Protect their playback dependencies in both preview and automatic cleanup.
 pub(crate) fn sweep_uses(data_root: &Path, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {

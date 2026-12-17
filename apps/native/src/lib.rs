@@ -589,10 +589,7 @@ impl Native {
         let ctx = ui.ctx().clone();
         {
             perf_probe::probe!("app.poll");
-            announce::poll(&mut self.app);
-            if self.app.take_created_difficulty() {
-                self.start.home = false;
-            }
+            announce::poll(&mut self.app, &mut self.start.home);
         }
         tour_targets::begin_frame(&ctx);
         self.prefs.poll_updates(&ctx);
@@ -1407,6 +1404,7 @@ impl Native {
             self.view.mixer = false;
             let opening = self.app.is_busy() || self.app.has_pending_open();
             egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().canvas)).show(ui, |ui| {
+                self.revert.start_button(ui, &mut self.app);
                 if let Some(start::Ask::Preferences(tab)) = start::show(ui, &mut self.app, &mut self.start) {
                     self.prefs.show_tab(tab);
                 }

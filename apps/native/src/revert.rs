@@ -22,6 +22,12 @@ pub struct Revert {
 }
 
 impl Revert {
+    pub fn start_button(&mut self, ui: &mut egui::Ui, app: &mut Application) {
+        if app.document().is_none() && app.can_undo_revert() && ui.add_enabled(!app.is_busy(), egui::Button::new("Undo revert")).clicked() {
+            self.ask_undo(app);
+        }
+    }
+
     /// Reads the snapshot and asks, or says why it cannot.
     pub fn ask(&mut self, app: &mut Application) {
         if let Err(e) = app.begin_preview_revert() {
@@ -69,9 +75,11 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
         }
         return;
     }
-    if state.asking.is_none()
-        && let Some(view) = app.revert_preview()
-    {
+    let Some(view) = app.revert_preview() else {
+        state.asking = None;
+        return;
+    };
+    if state.asking.is_none() {
         state.asking = Some((view.snapshot_date.clone(), view.deleted_files.iter().cloned().map(|n| (n, false)).collect()));
     }
     let Some((date, deleted)) = state.asking.as_mut() else { return };
@@ -134,6 +142,16 @@ pub fn window(ctx: &egui::Context, app: &mut Application, state: &mut Revert) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dismissed_preview_releases_the_modal() {
+        let mut state = Revert { asking: Some(("yesterday".into(), vec![])), ..Default::default() };
+        let mut app = Application::headless();
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(Default::default(), |ui| window(ui.ctx(), &mut app, &mut state));
+        out.textures_delta.clear();
+        assert!(!state.modal());
+    }
 
     /// The dialog does not say the revert is final while File › Undo revert sits in the menu,
     /// and does not promise unsaved edits back (the pre-revert backup holds the saved files).
