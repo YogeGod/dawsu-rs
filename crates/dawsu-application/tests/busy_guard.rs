@@ -9,7 +9,7 @@
 //! read by `AsyncJobsState::has_disk_write_in_flight`, which `closing.rs` also checks
 //! (PL-FINDING-11).
 //!
-//! The check scans `src/async_jobs.rs` and `src/lib.rs` as text, like `tests/architecture.rs`.
+//! The check scans `src/async_jobs.rs` and `src/async_jobs/activity.rs` as text, like `tests/architecture.rs`.
 //! Scope: `AsyncJobsState` only (not `sweep`, `export`, `autosave_job`, `stem_separation`).
 
 use dawsu_test_support::workspace_root;
@@ -88,16 +88,16 @@ fn reads_slot(body: &str, slot: &str) -> bool {
 }
 
 /// Slots `is_busy` neither reads nor lists in `NOT_IN_IS_BUSY`, plus stale list entries.
-fn violations(async_jobs_src: &str, lib_src: &str) -> Vec<String> {
+fn violations(async_jobs_src: &str, activity_src: &str) -> Vec<String> {
     let slots = job_slots(async_jobs_src);
-    let is_busy = fn_body(lib_src, "pub fn is_busy(&self)");
+    let is_busy = fn_body(activity_src, "pub fn is_busy(&self)");
     let mut out = Vec::new();
     for slot in &slots {
         let listed = NOT_IN_IS_BUSY.iter().any(|(name, _)| name == slot);
         // `self.async_jobs.is_active()` reads every slot (checked by the test below).
         let read = reads_slot(is_busy, slot) || is_busy.contains("async_jobs.is_active()");
         if !read && !listed {
-            out.push(format!("`{slot}` is not checked by Application::is_busy (lib.rs) and not in NOT_IN_IS_BUSY"));
+            out.push(format!("`{slot}` is not checked by Application::is_busy (activity.rs) and not in NOT_IN_IS_BUSY"));
         }
         if read && listed {
             out.push(format!("`{slot}` is checked by is_busy now: remove it from NOT_IN_IS_BUSY"));
@@ -118,8 +118,8 @@ fn read(rel: &str) -> String {
 #[test]
 fn every_background_job_keeps_the_window_open_or_is_listed_with_a_reason() {
     let async_jobs = read("crates/dawsu-application/src/async_jobs.rs");
-    let lib = read("crates/dawsu-application/src/lib.rs");
-    let found = violations(&async_jobs, &lib);
+    let activity = read("crates/dawsu-application/src/async_jobs/activity.rs");
+    let found = violations(&async_jobs, &activity);
     assert!(found.is_empty(), "a background job the window-close guard does not wait for (apps/native/src/closing.rs uses is_busy):\n{}", found.join("\n"));
 }
 

@@ -53,7 +53,7 @@ fn transaction_direct_alias_failure_restores_canonical_ledger_and_stages_binary(
     let alias = scratch.path("defaults").join("..");
     let data = &app.data_root;
     let ledger = crate::pending::Pending::for_mapset(data, folder).ledger().unwrap();
-    let prior = ledger.scoped(|p| crate::original_snapshot::recovery_set::optional(p)).unwrap();
+    let prior = ledger.scoped(crate::original_snapshot::recovery_set::optional).unwrap();
     let backups = scratch.path("backups");
     let payload = PendingManifestCommit {
         mapset_root: alias.clone(),
@@ -76,7 +76,7 @@ fn transaction_direct_alias_failure_restores_canonical_ledger_and_stages_binary(
     let stamp = transaction::fingerprint(data, &alias).unwrap();
     let error = transaction::write(data, &plan, &backups, &inspect, Some((payload, stamp))).err().unwrap();
     assert_eq!(error, "Injected manifest persistence failure");
-    assert_eq!(ledger.scoped(|p| crate::original_snapshot::recovery_set::optional(p)).unwrap(), prior);
+    assert_eq!(ledger.scoped(crate::original_snapshot::recovery_set::optional).unwrap(), prior);
     assert!(!marker.exists());
     assert!(plan.mix_paths().all(|p| !p.exists()));
     let json = String::from_utf8(observed.into_inner().unwrap()).unwrap();
