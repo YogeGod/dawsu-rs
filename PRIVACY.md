@@ -20,7 +20,7 @@ dawsu! goes online in only two cases:
 
 - **When:** At start-up, and when you click **Check for updates** in **Preferences → Updates**. You can turn the start-up check off with **Check for updates automatically** in the same tab.
 - **To whom:** GitHub. The check asks `api.github.com` for the list of dawsu! releases. When you click **Download & verify update**, dawsu! downloads the release files from `github.com` (GitHub may redirect the download to its own file servers).
-- **What is sent:** A normal HTTPS request carrying the dawsu! version in the `User-Agent` header (for example `dawsu-updater/1.8.0-alpha.2`). Nothing about your maps, settings, or computer is sent.
+- **What is sent:** A normal HTTPS request carrying the dawsu! version in the `User-Agent` header (for example `dawsu-updater/2.2.0-beta.1`). Nothing about your maps, settings, or computer is sent.
 
 ### 2. The + Stem model download (Hugging Face and NuGet)
 
@@ -47,7 +47,7 @@ dawsu! keeps its data in one folder on your computer:
 | Platform | Data folder |
 | :--- | :--- |
 | **Windows** | `%LOCALAPPDATA%\dawsu-rs` *(usually `C:\Users\<you>\AppData\Local\dawsu-rs`)* |
-| **macOS & Linux** *(planned)* | `$XDG_DATA_HOME/dawsu` when set, otherwise `~/.local/share/dawsu` |
+| **macOS & Linux** | `$XDG_DATA_HOME/dawsu` when set, otherwise `~/.local/share/dawsu` |
 
 This folder holds your settings (`preferences.json`), backups made before each save, Shared Base data, projects and sessions, recovery copies of unsaved work, your saved drum maps (**Drum Map Setup → Drum maps**) and sample presets, cached stems and the **+ Stem** model, downloaded updates, and crash logs. **Preferences → Updates → Open crash logs folder** (or **Help → Open crash log folder**) opens it directly.
 

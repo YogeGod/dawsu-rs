@@ -66,7 +66,7 @@ No. The drum stem is only a listening aid — it helps you hear quiet or buried 
 
 ### Why did Windows SmartScreen warn when launching the installer or EXE?
 
-Early Alpha builds are not commercially code-signed yet. Always download directly from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify the file hash against `SHA256SUMS.txt` if you want extra peace of mind.
+Beta builds are not commercially code-signed yet. Always download directly from the [GitHub Releases page](https://github.com/YogeGod/dawsu-rs/releases) and verify the file hash against `SHA256SUMS.txt` if you want extra peace of mind.
 
 ### How do updates work?
 
@@ -78,7 +78,7 @@ Yes — open **Preferences → General** (or **Preferences → Shortcuts**) to s
 
 ### Is macOS or Linux supported yet?
 
-Not yet. **Windows 10/11 (x64)** is the supported Alpha platform right now; macOS and Linux builds are planned once Windows workflows settle.
+Yes — Beta builds are published for **Windows 10/11 (x64)**, **macOS (ARM64 & Intel)**, and **Linux (x64)**. Third-party VST3 plugin hosting is Windows-only for now, while macOS and Linux run the built-in synth, SoundFonts, Sample Editor, and all core beatmap workflows natively.
 
 ---
 
