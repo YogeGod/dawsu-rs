@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -202,22 +203,29 @@ test("the full gate lints and tests the GUI Test Helper with its feature on", ()
 test("Windows is the only active build and release target during the platform pause", () => {
   const workflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
   const checks = workflow("checks.yml");
-  const matrix = checks.slice(checks.indexOf("matrix:"), checks.indexOf("    env:"));
-  assert.deepEqual(matrix.match(/[a-z]+-latest/g), ["windows-latest"]);
-  assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-latest|macos-latest/);
-  const release = workflow("release.yml");
-  assert.match(release, /package-macos:\s+if: false/);
-  assert.match(release, /package-linux:\s+if: false/);
+  assert.match(checks, /^      - name: Format check\r?\n(?:        if: .+\r?\n)?        run: cargo fmt --all -- --check$/m);
+  assert.deepEqual(checks.match(/^\s*-?\s*os: .+$/gm)?.map(line => line.trim()), ["- os: windows-latest"]);
+  assert.deepEqual(checks.match(/runs-on: .+/g), ["runs-on: ${{ matrix.os }}"]);
+  assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-|macos-/);
 });
 
-test("a failed Windows package blocks tag publication", () => {
-  const release = readFileSync(join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
-  const job = name => release.replace(/\r\n/g, "\n").split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:/)[0] ?? "";
-  const publish = job("publish");
-  assert.match(publish, /^    needs: \[package-windows\]$/m);
-  // A tag-only condition keeps GitHub Actions' implicit success() check.
-  assert.match(publish, /^    if: startsWith\(github\.ref, 'refs\/tags\/v'\)$/m);
-  assert.doesNotMatch(job("package-windows"), /continue-on-error:/);
+test("Windows release validates portable only and propagates build failures", () => {
+  const yaml = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8").replace(/\r/g, "");
+  assert.deepEqual(yaml.split("\njobs:\n")[1].match(/^  [\w-]+:$/gm), ["  package-windows:"]);
+  assert.match(yaml, /^    runs-on: windows-latest$/m);
+  assert.match(yaml, /^  contents: read$/m);
+  assert.doesNotMatch(yaml, /continue-on-error|always\(|upload|publish|gh release|contents: write|approved.?packs|innosetup|SkipBuild|cargo build/i);
+  assert.deepEqual(yaml.match(/^.*tools\/package-.*$/gm)?.map(line => line.trim()),
+    ["./tools/package-release.ps1 -Version $ver -RequireVst3Host -SkipInstaller @channel"]);
+});
+
+const packDigest = "dbe67c56fddee7536b3ec5060d99581d73e22609c9bacad201eb3ce9bef91de4";
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+test("Setup pins exactly the reviewed manifest", () => {
+  const manifest = readFileSync(join(repoRoot, "installer/approved-packs.sha256"));
+  assert.equal(sha256(manifest), packDigest);
+  assert.equal(manifest.toString().trimEnd().split("\n").length, 165);
+  assert.ok(readFileSync(join(repoRoot, "tools/approved-packs.ps1"), "utf8").includes(packDigest));
 });
 
 test("CI runs the same feature-on GUI Test Helper checks as the gate", () => {
@@ -429,16 +437,8 @@ test("every release scan and the test-build check look for the marker the app ca
   for (const file of ["tools/package-release.ps1", "tools/package-linux.sh", "tools/package-macos.sh", "tools/make-test-build.ps1"]) {
     assert.ok(readFileSync(join(repoRoot, file), "utf8").includes(marker), `${file} does not look for ${marker}`);
   }
-  // release.yml: every release build of the editor is scanned before it is packaged.
-  const lines = readFileSync(join(repoRoot, ".github", "workflows", "release.yml"), "utf8").split(/\r?\n/);
-  const builds = lines.flatMap((line, i) => (line.includes("cargo build --release -p dawsu-native") ? [i] : []));
-  assert.ok(lines.some(line => line.includes("tools/package-release.ps1") && line.includes("@channel") && !line.includes("-SkipBuild")));
-  for (const start of builds) {
-    const packageAt = lines.findIndex((line, i) => i > start && /tools\/package-/.test(line));
-    assert.ok(packageAt > start, `no package step after release.yml line ${start + 1}`);
-    const between = lines.slice(start + 1, packageAt).join("\n");
-    assert.ok(between.includes(`grep -aqF ${marker}`), `release.yml line ${start + 1}: no marker scan before packaging`);
-  }
+  const script = readFileSync(join(repoRoot, "tools/package-release.ps1"), "utf8");
+  assert.match(script, /& cargo @cargoArgs[\s\S]*if \(Test-TestBuildMarker \$AppExe\)[\s\S]*Copy-Item \$AppExe/);
 });
 
 const windowsShells = process.platform === "win32"
@@ -463,18 +463,20 @@ test("Windows release selects public feedback only for a validated beta", { skip
   const dir = mkdtempSync(join(tmpdir(), "dawsu-release-channel-"));
   try {
     mkdirSync(join(dir, "tools"));
-    writeFileSync(join(dir, "tools/package-release.ps1"), 'param([string]$Version,[switch]$BetaHelper,[switch]$RequireVst3Host)\n"$Version $BetaHelper $RequireVst3Host"');
-    for (const [tag, input, expected, event = tag && !input ? "push" : "workflow_dispatch"] of [
+    writeFileSync(join(dir, "tools/package-release.ps1"), '[CmdletBinding()]param([string]$Version,[switch]$BetaHelper,[switch]$RequireVst3Host,[switch]$SkipInstaller)\nif (!$SkipInstaller -or !$RequireVst3Host -or $env:FAIL_PACKAGE) { throw "package failed" }\n"$Version $BetaHelper $RequireVst3Host"');
+    for (const [tag, input, expected, event = tag && !input ? "push" : "workflow_dispatch", fail = false] of [
       ["v2.1.0-beta.1", "", "2.1.0-beta.1 True True"],
       ["", "2.1.0-beta.2", "2.1.0-beta.2 True True"],
-      ["v2.1.0", "", "2.1.0 False True"],
+      ["v2.1.0", "", "2.1.0 False True"], ["", "2.1.0", "2.1.0 False True"],
+      ["v2.1.0-alpha.1", "", "2.1.0-alpha.1 False True"],
+      ["v2.1.0", "", undefined, "push", true],
       ["", "2.1.0-alpha.1", "2.1.0-alpha.1 False True"],
       ["v2.1.0-beta.1", "", undefined, "workflow_dispatch"], ["2.1.0-beta.1", ""],
       ["v2.1.0-beta.1", "2.1.0"], ["", ""], ["", "2.1.0-beta.x"], ["v2.1.0-beta.01", ""],
     ]) {
       const result = spawnSync("pwsh", ["-NoProfile", "-Command", step], {
         cwd: dir, encoding: "utf8",
-        env: { ...process.env, GITHUB_EVENT_NAME: event, INPUT_VERSION: input, REF_TYPE: tag ? "tag" : "branch", REF_NAME: tag || "main" },
+        env: { ...process.env, FAIL_PACKAGE: fail ? "1" : "", GITHUB_EVENT_NAME: event, INPUT_VERSION: input, REF_TYPE: tag ? "tag" : "branch", REF_NAME: tag || "main" },
       });
       if (expected) {
         assert.equal(result.status, 0, result.stderr);
@@ -489,11 +491,75 @@ test("Windows release selects public feedback only for a validated beta", { skip
   }
 });
 
+test("approved packs require an exact tree, safe paths and pinned hashes", { skip: !windowsShells.includes("pwsh") }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-pack-policy-"));
+  try {
+    mkdirSync(join(dir, "tools"));
+    mkdirSync(join(dir, "installer"));
+    const root = join(dir, "packs");
+    const manifest = join(dir, "installer/approved-packs.sha256");
+    const helper = readFileSync(join(repoRoot, "tools/approved-packs.ps1"), "utf8");
+    // Keep the production path list, replacing all audio and credits with dummy bytes.
+    const reviewed = readFileSync(join(repoRoot, "installer/approved-packs.sha256"));
+    assert.equal(sha256(reviewed), packDigest);
+    const lines = reviewed.toString().trimEnd().split(/\r?\n/).map(line => line.replace(/^[a-f0-9]{64}/, sha256("dummy")));
+    for (const line of lines) {
+      const file = join(root, line.split("  approved-packs/")[1]);
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, "dummy");
+    }
+    function pin(rows) {
+      const bytes = rows.join("\n");
+      writeFileSync(manifest, bytes);
+      writeFileSync(join(dir, "tools/approved-packs.ps1"), helper.replace(packDigest, sha256(bytes)));
+    }
+    function check(error) {
+      const result = spawnSync("pwsh", ["-NoProfile", "-Command",
+        "$ErrorActionPreference='Stop'; . ./tools/approved-packs.ps1; Get-ApprovedPackDefines ./packs"],
+        { cwd: dir, encoding: "utf8" });
+      if (error) {
+        assert.notEqual(result.status, 0);
+        assert.match(unwrapErrorView(result.stderr), error);
+      } else {
+        assert.equal(result.status, 0, result.stderr);
+        assert.deepEqual(result.stdout.trim().split(/\r?\n/), ["/DDrumsDir=" + join(root, "Drums"), "/DHitsoundsDir=" + join(root, "Hitsounds")]);
+      }
+    }
+    pin(lines);
+    check();
+    writeFileSync(manifest, "changed");
+    check(/Unapproved manifest/);
+    pin([lines[1], ...lines.slice(1)]);
+    check(/duplicate pack path/);
+    pin([lines[0].replace("Drums/", "Drums/../"), ...lines.slice(1)]);
+    check(/Unsafe/);
+    pin([lines[0].replace("approved-packs/", ""), ...lines.slice(1)]);
+    check(/Invalid manifest/);
+    pin(lines.slice(1));
+    check(/Incomplete/);
+    pin(lines);
+    symlinkSync(join(dir, "installer"), join(root, "link"), "junction");
+    check(/Excluded pack entry/);
+    rmSync(join(root, "link"));
+    const extra = join(root, "Drums/extra.wav");
+    writeFileSync(extra, "dummy");
+    check(/Unexpected pack file/);
+    rmSync(extra);
+    const credit = join(root, "Drums/CREDITS.md");
+    writeFileSync(credit, "changed");
+    check(/Altered pack file/);
+    rmSync(credit);
+    check(/Missing approved/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // Runs a copy of package-release.ps1 in a scratch repo whose target\release holds `exeBytes`, for
 // local -SkipBuild checks. Nothing is written in the real repo.
 function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
   const dir = mkdtempSync(join(tmpdir(), "dawsu-package-release-"));
-  for (const rel of ["tools/package-release.ps1", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md"]) {
+  for (const rel of ["tools/package-release.ps1", "tools/approved-packs.ps1", "installer/approved-packs.sha256", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md"]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     cpSync(join(repoRoot, rel), join(dir, rel));
   }
@@ -505,6 +571,7 @@ function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
     Object.entries(process.env).filter(([key]) => !["CARGO_TARGET_DIR", "PSMODULEPATH"].includes(key.toUpperCase()))
   );
   if (build) {
+    writeFileSync(join(dir, "target/release/dawsu_vst3_host.exe"), "dummy host");
     // Exercise the real package script without compiling. A successful fake build leaves
     // the planted binary in place so the post-build marker scan must still reject it.
     writeFileSync(join(dir, "apps/native/Cargo.toml"), 'version = "2.1.0-beta.1"\n');
@@ -521,11 +588,10 @@ function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
   if (packName) {
     const drums = join(dir, "packs", "Drums");
     mkdirSync(drums, { recursive: true });
-    writeFileSync(join(drums, "CREDITS.md"), "Test pack");
     writeFileSync(join(drums, packName), "test");
   }
   const res = spawnSync(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(dir, "tools", "package-release.ps1"), ...(build ? [] : ["-SkipBuild"]), ...options, ...extra], {
-    env,
+    cwd: dir, env,
     encoding: "utf8",
   });
   const releaseDir = join(dir, "dist", "release");
@@ -540,6 +606,30 @@ function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
 }
 
 for (const shell of windowsShells) {
+  test(`portable CI validates a flat archive with the required host (${shell})`, () => {
+    const portable = packageRelease(shell, fakeExe(false), undefined, ["-RequireVst3Host", "-BetaHelper"], true);
+    assert.equal(portable.status, 0, portable.output);
+    assert.ok(portable.zipped);
+    const missing = packageRelease(shell, fakeExe(false), undefined, ["-RequireVst3Host"]);
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.output, /dawsu_vst3_host.exe not found/);
+    assert.ok(!missing.zipped);
+  });
+  test(`release Setup rejects incomplete switches and stale output before build (${shell})`, () => {
+    const flags = ["-RequireApprovedPacks", "-Version", "2.1.0-beta.1", "-BetaHelper", "-OutputDir", "target"];
+    for (const [extra, expected] of [
+      [flags, /Release Setup requires explicit/],
+      [[...flags, "-RequireVst3Host"], /empty output directory/],
+      [[...flags, "-RequireVst3Host", "-Profile", "debug"], /Release Setup requires explicit/],
+      [[...flags.filter(arg => arg !== "-BetaHelper"), "-RequireVst3Host"], /requires -BetaHelper/],
+    ]) {
+      const result = packageRelease(shell, fakeExe(false), "GGD.wav", extra, true);
+      assert.notEqual(result.status, 0, result.output);
+      assert.match(result.output, expected);
+      assert.doesNotMatch(result.output, /invoked build/);
+      assert.ok(!result.staged && !result.zipped);
+    }
+  });
   test(`fresh beta builds clear sending credentials and scan the result (${shell})`, () => {
     const marked = packageRelease(shell, fakeExe(true), undefined, ["-BetaHelper", "-Version", "2.1.0-beta.1"], true);
     assert.notEqual(marked.status, 0);

@@ -11,9 +11,9 @@
     5. Writes `SHA256SUMS.txt` covering every release artifact in the output directory.
 
 .PARAMETER ApprovedPacksDir
-    Optional installer-only input. Supply a reviewed directory containing Hitsounds and/or
-    Drums, each with a CREDITS.md and only audio cleared for distribution. Never point this
-    at an unreviewed sample library. The portable ZIP and updater stay flat.
+    Installer-only input matching installer/approved-packs.sha256 exactly.
+.PARAMETER RequireApprovedPacks
+    Enforce the local release procedure, including fresh output and both artifacts.
 
 .EXAMPLE
     pwsh tools/package-release.ps1
@@ -30,6 +30,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
     [switch]$RequireVst3Host,
+    [switch]$RequireApprovedPacks,
     [string]$ApprovedPacksDir = ""
 )
 
@@ -85,44 +86,31 @@ if ($BetaHelper -and $Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+-beta\.(0|[1-9
     throw "-BetaHelper requires a beta version."
 }
 
+if ($RequireApprovedPacks) {
+    if (!$ApprovedPacksDir -or !$RequireVst3Host -or $SkipInstaller -or $SkipBuild -or $Profile -ne "release" -or
+        !$PSBoundParameters["Version"] -or !$OutputDir) {
+        throw "Release Setup requires explicit version, output, approved packs, VST3 host and a fresh release build."
+    }
+    if ([bool]$BetaHelper -ne ($Version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+-beta\.')) {
+        throw "Release Setup requires -BetaHelper exactly for beta versions."
+    }
+    $OutputDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDir)
+    if ((Test-Path -LiteralPath $OutputDir) -and
+        (!(Test-Path -LiteralPath $OutputDir -PathType Container) -or
+        @(Get-ChildItem -LiteralPath $OutputDir -Force).Count)) {
+        throw "Release Setup requires an empty output directory."
+    }
+}
 if (-not $OutputDir) {
     $OutputDir = Join-Path $RepoRoot "dist\release"
 }
 $StageDir = Join-Path $RepoRoot "dist\stage\windows-x64"
 
-# Only enable a checkbox for a populated, explicitly supplied pack group.
 $packDefines = @()
 if ($ApprovedPacksDir) {
     if ($SkipInstaller) { throw "Approved packs require an installer." }
-    $root = Get-Item -LiteralPath $ApprovedPacksDir -Force
-    if (-not $root.PSIsContainer -or $root.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Expected a local directory for approved packs."
-    }
-    foreach ($group in Get-ChildItem -LiteralPath $root.FullName -Force) {
-        if (-not $group.PSIsContainer -or $group.Name -cnotin @("Hitsounds", "Drums") -or
-            $group.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Unexpected pack group: $($group.Name)"
-        }
-        $credits = Join-Path $group.FullName "CREDITS.md"
-        $audio = 0
-        foreach ($item in Get-ChildItem -LiteralPath $group.FullName -Force -Recurse) {
-            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint -or
-                $item.Name -match 'GGD|Get[ _-]*Good|Garstka|Gartska|One Kit Wonder') {
-                throw "Excluded pack entry: $($item.FullName)"
-            }
-            if ($item.PSIsContainer -or $item.FullName -eq $credits) { continue }
-            if ($item.Extension -notin @(".wav", ".ogg", ".mp3", ".flac") -or $item.Length -eq 0) {
-                throw "Unexpected pack file: $($item.FullName)"
-            }
-            $audio++
-        }
-        if (-not $audio -or -not (Test-Path -LiteralPath $credits -PathType Leaf) -or
-            [string]::IsNullOrWhiteSpace([IO.File]::ReadAllText($credits))) {
-            throw "$($group.Name) requires audio and CREDITS.md."
-        }
-        $packDefines += "/D$($group.Name)Dir=$($group.FullName)"
-    }
-    if (-not $packDefines) { throw "No approved pack groups found." }
+    . (Join-Path $PSScriptRoot "approved-packs.ps1")
+    $packDefines = @(Get-ApprovedPackDefines $ApprovedPacksDir)
 }
 
 Write-Host "==> Packaging dawsu! v$Version ($Profile, native)"
@@ -167,7 +155,11 @@ $Vst3HostCandidates = @(
     (Join-Path $RepoRoot "native\vst3-host\build\Release\dawsu_vst3_host.exe"),
     (Join-Path $RepoRoot "native\vst3-host\build\dawsu_vst3_host.exe")
 ) | Select-Object -Unique
-$Vst3HostExe = $Vst3HostCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($RequireApprovedPacks) {
+    # Never pick a stale sidecar from a different target tree.
+    $Vst3HostCandidates = @(Join-Path $TargetDir "release\dawsu_vst3_host.exe")
+}
+$Vst3HostExe = $Vst3HostCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
 
 # Prepare clean staging directory
 if (Test-Path $StageDir) {
@@ -209,6 +201,17 @@ Write-Host "==> Creating portable archive: $PortableZip"
 Compress-Archive -Path (Join-Path $PortableStageDir "*") -DestinationPath $PortableZip -CompressionLevel Optimal
 Remove-Item -Recurse -Force $PortableStageDir
 
+if ($RequireVst3Host) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead((Get-Item -LiteralPath $PortableZip).FullName)
+    try {
+        $wanted = @("dawsu.exe", "dawsu_vst3_host.exe", "portable.marker", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md")
+        if (Compare-Object $wanted @($archive.Entries.FullName) -CaseSensitive) {
+            throw "Unexpected portable ZIP contents."
+        }
+    } finally { $archive.Dispose() }
+}
+
 # Optional Inno Setup installer
 if (-not $SkipInstaller) {
     $IsccCandidates = @(
@@ -223,6 +226,8 @@ if (-not $SkipInstaller) {
         $IssPath = Join-Path $RepoRoot "installer\dawsu.iss"
         $NumericVersion = ConvertTo-WindowsNumericVersion $Version
         Write-Host "==> Building Inno Setup installer via $Iscc (numeric version $NumericVersion)"
+        # Recheck after compilation, immediately before ISCC reads the audio tree.
+        if ($ApprovedPacksDir) { $packDefines = @(Get-ApprovedPackDefines $ApprovedPacksDir) }
         & $Iscc "/DMyAppVersion=$Version" "/DMyAppNumericVersion=$NumericVersion" "/DSourceDir=$StageDir" "/DOutputDir=$OutputDir" @packDefines $IssPath
         if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE" }
     } elseif ($ApprovedPacksDir) {
@@ -236,6 +241,16 @@ if (-not $SkipInstaller) {
 $Artifacts = Get-ChildItem -Path $OutputDir -File |
     Where-Object { $_.Extension -in @(".zip", ".exe") } |
     Sort-Object Name
+
+if ($RequireApprovedPacks) {
+    $wanted = @($PortableName, "dawsu-v$Version-windows-x64-setup.exe")
+    $entries = @(Get-ChildItem -LiteralPath $OutputDir -Force)
+    if ($entries.Count -ne 2 -or @($Artifacts).Count -ne 2 -or
+        (Compare-Object $wanted $Artifacts.Name -CaseSensitive) -or
+        ($Artifacts | Where-Object { !$_.Length })) {
+        throw "Expected only fresh, nonempty Setup and portable ZIP artifacts."
+    }
+}
 
 $SumLines = foreach ($artifact in $Artifacts) {
     $hash = (Get-FileHash -Algorithm SHA256 -Path $artifact.FullName).Hash.ToLowerInvariant()

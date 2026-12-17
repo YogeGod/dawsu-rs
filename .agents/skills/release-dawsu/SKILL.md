@@ -34,26 +34,22 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    node tools/verify-handoff.mjs --auto
    ```
    Follow the repo's independent pre-merge review gate (`/ready-review`) before merging or tagging.
-2. Confirm `dawsu_vst3_host.exe` is built against pinned Steinberg VST 3 SDK **`v3.8.1_build_84`** (see `.agents/skills/vst3-host-dev/SKILL.md`) and located in one of the paths `tools/package-release.ps1` searches:
-   - `$env:CARGO_TARGET_DIR\release\dawsu_vst3_host.exe` (or `target\release\dawsu_vst3_host.exe`)
-   - `native\vst3-host\build\Release\dawsu_vst3_host.exe`
-
-**Done when:** `node tools/verify-handoff.mjs --auto` exits `0` and `dawsu_vst3_host.exe` is present.
+2. From the clean, verified commit, build the matching Release sidecar against Steinberg VST 3 SDK `v3.8.1_build_84` (see `.agents/skills/vst3-host-dev/SKILL.md`). Copy it to `$env:CARGO_TARGET_DIR\release\dawsu_vst3_host.exe` (default `target\release`). Record its hash and the commit.
 
 ## 3. Windows packaging & flat-ZIP verification
 
-1. Build and package all Windows x64 release artifacts with `-RequireVst3Host` (honors `$env:CARGO_TARGET_DIR`; add `-SkipBuild` if `cargo build --release -p dawsu-native --locked` already succeeded):
+1. Install Inno Setup 6. Set `$version` to the validated Cargo version, `$freshOutput` to a new empty directory and `$stagedPacks` to the reviewed external `approved-packs` copy. Keep the 165 files unchanged through compilation. Never put pack audio in Git. For beta run
    ```powershell
-   pwsh -NoProfile -File tools/package-release.ps1 -RequireVst3Host
+   pwsh -NoProfile -File tools/package-release.ps1 -Version $version -OutputDir $freshOutput -BetaHelper -RequireVst3Host -RequireApprovedPacks -ApprovedPacksDir $stagedPacks
    ```
-   Passing `-RequireVst3Host` fails fast if `dawsu_vst3_host.exe` is missing instead of silently shipping a build without VST3 support.
-2. Confirm `dist/release/` contains all three expected artifacts:
+   For stable, alpha and rc omit only `-BetaHelper`. Stop on any error. Never promote development output or reuse a previous build.
+2. Confirm `$freshOutput` contains exactly these three files
    - `dawsu-v<semver>-windows-x64-portable.zip`
    - `dawsu-v<semver>-windows-x64-setup.exe` (requires Inno Setup 6 `ISCC.exe` on `PATH` or default install path)
    - `SHA256SUMS.txt` (lowercase SHA-256 + two spaces + filename for every `.zip` and `.exe`)
 3. Verify the **flat-ZIP updater contract** (`crates/dawsu-updater` rejects archives containing subdirectories and requires `portable.marker`):
    - Inspect entries inside `dawsu-v<semver>-windows-x64-portable.zip` (e.g., via `[System.IO.Compression.ZipFile]::OpenRead(...)`) and confirm zero `/` or `\` directory entries and presence of `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, `LICENSE`, `PRIVACY.md`, `README.md`, and `THIRD-PARTY-NOTICES.md`.
-   - Confirm every digest in `dist/release/SHA256SUMS.txt` matches `Get-FileHash -Algorithm SHA256` on the corresponding artifact.
+   - Confirm every digest in `$freshOutput/SHA256SUMS.txt` matches `Get-FileHash -Algorithm SHA256` on the corresponding artifact.
 
 **Done when:** All three artifacts exist in `dist/release/`, the portable ZIP is strictly flat with `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, and the four legal docs, and every `SHA256SUMS.txt` hash matches.
 
@@ -65,20 +61,12 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    git tag -a v<semver> -m "Release v<semver>"
    git push origin v<semver>
    ```
-2. Pushing `v*` triggers `.github/workflows/release.yml` (Windows x64 only until the owner resumes Linux and macOS builds).
-   - `prerelease: true` only for `-alpha` tags; `-beta`, `-rc`, and stable tags publish as full official `Latest` releases.
-   - For dry-run CI packaging without publishing a release, trigger `workflow_dispatch` with the optional `version` input.
-3. Verify the published run and release:
-   ```powershell
-   gh run list --workflow=release.yml --limit 3
-   gh release view v<semver>
-   ```
-
-**Done when:** Tag `v<semver>` matches `Cargo.toml`, Windows packaging and publishing succeed, and GitHub Releases shows the Windows installer, portable ZIP, `SHA256SUMS.txt`, and the right prerelease flag.
+2. Tags and manual dispatch (version required) only validate the Windows portable package. CI never builds Setup, receives audio, uploads artifacts or publishes. Require successful checks and verify the tag resolves to the tested commit.
+3. Before publication, install the tested Setup on a fresh machine with all three tasks selected. Compare all 13 eligible drum maps and their credits against the repo, both audio groups and credits against the pinned manifest, and verify Media and Drum discovery. Complete the candidate release checks including rollback.
+4. Only with separate publication approval, stage exactly the tested Setup, portable ZIP and matching SHA256SUMS.txt in a draft. Download and compare all three hashes before publishing. Mark alpha as prerelease and beta, rc and stable as official Latest. Recheck public downloads and updater behavior after publication.
 
 ## 5. Release gotchas
 
-- **Audio sample packs (`-ApprovedPacksDir`):** Default CI and local builds ship Drum Maps + `CREDITS.md` only (no pack audio) unless cleared audio packs are supplied via `installer/approved-packs/` or `-ApprovedPacksDir`.
 - **Push-guard & PR/tag handoff:** Use `t3-code` MCP `pull_request_*` tools for PR branch pushes/merges; hand tag creation/push (`git tag` / `git push origin v<semver>`) to the owner in their terminal.
 - **PowerShell script encoding:** Keep `.ps1` files pure ASCII or UTF-8 with BOM so Windows PowerShell 5.1 parses them cleanly; `bump-version.ps1` writes UTF-8 no-BOM with LF line endings for repo text files.
 - **Tight Drive C space:** `dawsu-updater` SHA-256 tests write temporary files to `%TEMP%`; set `$env:TEMP` and `$env:TMP` to a drive with free space if Drive C is nearly full.
