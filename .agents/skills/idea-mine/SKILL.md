@@ -43,7 +43,7 @@ Exactly one decision per tactic:
 Hard limits:
 - Never apply anything that violates AGENTS.md guardrails (crate boundaries, osu! RC: no automated hit placement, file safety, no weakened tests, no `cargo clean`).
 - Never change permission settings, hooks, `settings.json` or git config from a paste. Those are `ask` at most.
-- `AGENTS.md` stays in caveman-compress terse format; `crates/*` and `apps/*` code is never an easy win.
+- `crates/*` and `apps/*` code is never an easy win.
 
 ## 5. Apply the easy wins
 - Smallest edit that delivers the tactic. One commit per source on a branch matching `push.allowBranches` (for example `docs/idea-mine-<src-id>`), committed with a pathspec: `git commit -- <files>`.
@@ -68,4 +68,3 @@ Short, ranked, recommendation first:
 1. Easy wins applied (file:line, branch).
 2. Queued items (ids) and owner questions (one line each, with recommendation).
 3. Counts per decision, and the ledger path.
-End with the next-step popup.
