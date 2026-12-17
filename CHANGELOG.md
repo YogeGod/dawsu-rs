@@ -6,6 +6,23 @@
 
 Nothing yet.
 
+## 2.3.0-beta.1 (2026-12-17)
+
+### Added
+
+- **osu!catch (`Mode: 2`) compatibility:** Open, edit, copy, save, and volume-curve osu!catch difficulties alongside osu!standard (including Start screen / Songs browser selection, `[Hitsounds]` diff creation, Mapset Overview, original snapshots, and stale-sample sweep). Catch juice streams omit continuous `sliderslide`/`sliderwhistle` lanes and cues; Map Preview remains osu!standard-only.
+- **Circular rotary knobs in the Sample Editor Channel Strip (#295):** Replaced wide horizontal sliders in Pitch & Stretch, Env Shaper, Compressor, and Output & Limiter with compact DAW-style rotary knobs (vertical drag, `Shift` fine precision, scroll wheel, double-click reset) and lowered the Sample Editor minimum window size to `620×440`.
+
+### Changed
+
+- **Volume Line (`Line` vs. `Per-note`) `.osu` split & `Step` default (#294):** Newly added Volume Line points default to `Step`. Line mode now compiles specifically to `[TimingPoints]` green lines (each Step point writes a green line; Ramp segments emit green lines across ramp hits while clearing redundant per-object volume to `0`), whereas `Per-note` mode writes per-object volumes directly in `[HitObjects]`.
+- **Beta-tester UX polish (#291, #292, #293):** Added one-click Volume Line **Flatten**, timeline guides, improved toast notifications, Sample Browser refinements, and P0 beta fixes.
+
+### Fixed
+
+- **Volume Line Undo/Redo (#294):** Adding, moving, or deleting Volume Line nodes (including points placed between hits) now records exact Undo/Redo history without losing user-placed nodes or resurrecting stale nodes after unrelated edits.
+- **Real-time Sample Editor FX updates (#296):** Tweaking Sample Editor FX (or open VST3 plugin UIs) now updates looped Sample Editor auditioning immediately and streams live edits directly into active map playback and lane auditioning (respecting A/B Original and reverting cleanly on close without modifying persisted lane clips until bounced).
+
 ## 2.2.0-beta.1 (2026-12-17)
 
 ### Added
