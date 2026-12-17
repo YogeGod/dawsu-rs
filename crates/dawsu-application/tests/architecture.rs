@@ -809,3 +809,18 @@ fn gui_test_helper_release_scanners_go_red_on_planted_samples() {
         assert!(!checks_yml_test_helper_problems(bad).is_empty(), "planted checks.yml passed:\n{bad}");
     }
 }
+
+#[test]
+fn crates_declaring_architecture_tests_in_agents_md_have_them() {
+    let root = workspace_root();
+    for (rel, _) in workspace_source_roots() {
+        let agents_path = root.join(rel).join("AGENTS.md");
+        let Ok(agents) = fs::read_to_string(&agents_path) else {
+            continue;
+        };
+        if agents.contains("`tests/architecture.rs`") {
+            let test_path = root.join(rel).join("tests/architecture.rs");
+            assert!(test_path.is_file(), "{} declares `tests/architecture.rs` without {}", agents_path.display(), test_path.display());
+        }
+    }
+}

@@ -52,10 +52,10 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    - `dawsu-v<semver>-windows-x64-setup.exe` (requires Inno Setup 6 `ISCC.exe` on `PATH` or default install path)
    - `SHA256SUMS.txt` (lowercase SHA-256 + two spaces + filename for every `.zip` and `.exe`)
 3. Verify the **flat-ZIP updater contract** (`crates/dawsu-updater` rejects archives containing subdirectories and requires `portable.marker`):
-   - Inspect entries inside `dawsu-v<semver>-windows-x64-portable.zip` (e.g., via `[System.IO.Compression.ZipFile]::OpenRead(...)`) and confirm zero `/` or `\` directory entries and presence of `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, `LICENSE`, `README.md`, and `THIRD-PARTY-NOTICES.md`.
+   - Inspect entries inside `dawsu-v<semver>-windows-x64-portable.zip` (e.g., via `[System.IO.Compression.ZipFile]::OpenRead(...)`) and confirm zero `/` or `\` directory entries and presence of `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, `LICENSE`, `PRIVACY.md`, `README.md`, and `THIRD-PARTY-NOTICES.md`.
    - Confirm every digest in `dist/release/SHA256SUMS.txt` matches `Get-FileHash -Algorithm SHA256` on the corresponding artifact.
 
-**Done when:** All three artifacts exist in `dist/release/`, the portable ZIP is strictly flat with `dawsu.exe`, `dawsu_vst3_host.exe`, and `portable.marker`, and every `SHA256SUMS.txt` hash matches.
+**Done when:** All three artifacts exist in `dist/release/`, the portable ZIP is strictly flat with `dawsu.exe`, `dawsu_vst3_host.exe`, `portable.marker`, and the four legal docs, and every `SHA256SUMS.txt` hash matches.
 
 ## 4. Tagging & GitHub Releases (`.github/workflows/release.yml`)
 
@@ -65,10 +65,8 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    git tag -a v<semver> -m "Release v<semver>"
    git push origin v<semver>
    ```
-2. Pushing `v*` triggers `.github/workflows/release.yml` on `windows-latest`:
-   - Clones/caches VST3 SDK `v3.8.1_build_84` and builds `native/vst3-host/build/Release/dawsu_vst3_host.exe`.
-   - Installs Inno Setup 6, runs `cargo test -p dawsu-native -p dawsu-updater --locked`, builds `dawsu-native` in Release, and packages with `-Version <semver> -SkipBuild -RequireVst3Host`.
-   - Publishes a GitHub Release (`prerelease: true` only for `-alpha` tags; `-beta`, `-rc`, and stable publish as full official Latest releases) attaching `*-setup.exe`, `*-portable.zip`, `*-macos-*.tar.gz`, `*-linux-*.tar.gz`, and `SHA256SUMS.txt`.
+2. Pushing `v*` triggers `.github/workflows/release.yml` (authoritative source for the 4 platform jobs: Windows x64, macOS arm64, macOS x64, Linux x64, plus combined `SHA256SUMS.txt` and `Publish GitHub Release`).
+   - `prerelease: true` only for `-alpha` tags; `-beta`, `-rc`, and stable tags publish as full official `Latest` releases.
    - For dry-run CI packaging without publishing a release, trigger `workflow_dispatch` with the optional `version` input.
 3. Verify the published run and release:
    ```powershell
@@ -76,10 +74,12 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    gh release view v<semver>
    ```
 
-**Done when:** Tag `v<semver>` matches `Cargo.toml`, the `Release (Windows)` workflow is green, and GitHub Releases shows all three assets with the right prerelease flag and release notes.
+**Done when:** Tag `v<semver>` matches `Cargo.toml`, the `Release` workflow jobs are green, and GitHub Releases shows all platform assets, combined `SHA256SUMS.txt`, and the right prerelease flag.
 
 ## 5. Release gotchas
 
+- **Audio sample packs (`-ApprovedPacksDir`):** Default CI and local builds ship Drum Maps + `CREDITS.md` only (no pack audio) unless cleared audio packs are supplied via `installer/approved-packs/` or `-ApprovedPacksDir`.
+- **Push-guard & PR/tag handoff:** Use `t3-code` MCP `pull_request_*` tools for PR branch pushes/merges; hand tag creation/push (`git tag` / `git push origin v<semver>`) to the owner in their terminal.
 - **PowerShell script encoding:** Keep `.ps1` files pure ASCII or UTF-8 with BOM so Windows PowerShell 5.1 parses them cleanly; `bump-version.ps1` writes UTF-8 no-BOM with LF line endings for repo text files.
 - **Tight Drive C space:** `dawsu-updater` SHA-256 tests write temporary files to `%TEMP%`; set `$env:TEMP` and `$env:TMP` to a drive with free space if Drive C is nearly full.
 - **Tag-vs-manifest mismatch:** `package-release.ps1 -Version` throws immediately if the tag/input version differs from `Cargo.toml`, so always bump and commit `Cargo.toml` before tagging.

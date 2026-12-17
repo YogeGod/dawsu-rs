@@ -67,9 +67,7 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      - name: Run native app and updater tests
-        run: cargo test -p dawsu-native -p dawsu-updater --locked
-
+      # Tagged commits are already verified by Checks, so release jobs compile only --release once.
       - name: Build release binary
         run: cargo build --release -p dawsu-native --locked
 
@@ -168,9 +166,6 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Run native app and updater tests
-        run: cargo test -p dawsu-native -p dawsu-updater --locked
-
       - name: Build release binary
         run: cargo build --release -p dawsu-native --locked
 
@@ -247,9 +242,6 @@ jobs:
         run: rustup toolchain install --profile minimal
 
       - uses: Swatinem/rust-cache@v2
-
-      - name: Run native app and updater tests
-        run: cargo test -p dawsu-native -p dawsu-updater --locked
 
       - name: Build release binary
         run: cargo build --release -p dawsu-native --locked

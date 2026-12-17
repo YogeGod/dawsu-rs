@@ -29,16 +29,13 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            name: Tests on Windows
-          - os: ubuntu-latest
-            name: Tests on Linux
-          - os: macos-latest
-            name: Tests on macOS
+      # GitHub's hosted macOS arm64 pool regularly cancels queued PR jobs after 15m. Run Linux +
+      # Windows on every PR, and include macOS on main pushes and manual dispatches (tags build
+      # both macOS arm64 and x64 in release.yml).
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"os":"windows-latest","name":"Tests on Windows"},{"os":"ubuntu-latest","name":"Tests on Linux"}]}' || '{"include":[{"os":"windows-latest","name":"Tests on Windows"},{"os":"ubuntu-latest","name":"Tests on Linux"},{"os":"macos-latest","name":"Tests on macOS"}]}') }}
     env:
       CARGO_TERM_COLOR: always
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       # Keep the repo's exact bytes (LF line endings, AGENTS.md) instead of Windows' CRLF.
       - name: Keep LF line endings
@@ -69,6 +66,7 @@ jobs:
             libxrandr-dev \
             libclang-dev \
             clang \
+            lld \
             cmake
           libclang_path="$(find /usr/lib/llvm-* /usr/lib -name 'libclang.so' 2>/dev/null | head -n1)"
           if [ -z "$libclang_path" ]; then
@@ -79,6 +77,8 @@ jobs:
             exit 1
           fi
           echo "LIBCLANG_PATH=$(dirname "$libclang_path")" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS=-C link-arg=-fuse-ld=lld" >> "$GITHUB_ENV"
 
       - name: Check macOS build prerequisites
         if: ${{ !cancelled() && matrix.os == 'macos-latest' }}
@@ -116,14 +116,21 @@ jobs:
         if: ${{ !cancelled() }}
         run: rustup toolchain install --profile minimal --component clippy,rustfmt
 
-      # Only main saves the cache: pull requests reuse it without filling the cache space.
+      - name: Install cargo-nextest
+        if: ${{ !cancelled() }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest
+
+      # main caches serve as the shared baseline for new PRs; PR branch caches avoid cold rebuilds
+      # on follow-up commits after Cargo.lock edits.
       - uses: Swatinem/rust-cache@v2
         if: ${{ !cancelled() }}
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
 
       - name: Format check
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
         run: cargo fmt --all -- --check
 
       - name: Clippy lints
@@ -132,7 +139,7 @@ jobs:
 
       - name: Rust workspace tests
         if: ${{ !cancelled() }}
-        run: cargo test --workspace --locked --no-fail-fast
+        run: cargo nextest run --workspace --locked --no-fail-fast
 
       - name: Editor build
         if: ${{ !cancelled() }}
@@ -141,22 +148,24 @@ jobs:
       # Builds without osu!'s CC BY-NC default sounds (assets/osu-defaults-cc-by-nc/). The workspace
       # check still gets them through apps/ui-workbench, so the editor is checked on its own too.
       - name: Feature-off check
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
         run: cargo check --workspace --no-default-features --locked
 
       - name: Editor without osu! default sounds
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
         run: cargo check -p dawsu-native --no-default-features --locked
 
       # The GUI Test Helper is built only with its feature on (test builds), so the steps above
       # never lint or test its code. Never in a release build (tools/verify-handoff.test.mjs).
+      # dawsu-test-helper's platform #[cfg(windows)] code is already checked in workspace
+      # Clippy/nextest on Windows/macOS; apps/native/src/test_helper/ has no platform-specific #[cfg].
       - name: GUI Test Helper lints
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
         run: cargo clippy -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --all-targets --locked -- -D warnings
 
       - name: GUI Test Helper tests
-        if: ${{ !cancelled() }}
-        run: cargo test -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --locked --no-fail-fast
+        if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' }}
+        run: cargo nextest run -p dawsu-native -p dawsu-test-helper --features dawsu-native/test-helper --locked --no-fail-fast
 
       # The tool tests; the first one also checks that --no-default-features leaves the sounds out.
       - name: Verifier tests
