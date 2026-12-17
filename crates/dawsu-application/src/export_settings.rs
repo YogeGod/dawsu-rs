@@ -284,6 +284,9 @@ mod tests {
         eprintln!("{listing}{target}\n{digest}");
         // Changed 2026-12-11 only by padding the two-frame mixes to 25 ms (checked by turning the
         // padding off, which gives the earlier 564b0643… again); the .osu text is unchanged.
-        assert_eq!(digest, "775bea5d649bfe1d6f5501a05a132abc13d0cb567e5945ee0684e55097938384");
+        // Explicit Normal on both generated circles. Replacing just 1:2 with 0:2 on these
+        // lines reproduces the previous 775bea5d… digest, including all five WAVs.
+        assert!(target.ends_with("[HitObjects]\n256,192,1000,1,12,1:2:5:0:\n256,192,2000,1,12,1:2:6:50:\n"), "{target}");
+        assert_eq!(digest, "c76349d440a3256039efcdc41b84f5a563e75652407a76aa99cd45660a297e99");
     }
 }

@@ -520,9 +520,9 @@ fn a_moment_whose_hitnormal_was_a_sample_file_keeps_the_timing_line_s_set() {
     let mut d = Document::read(&path).unwrap();
     set_hits(&mut d, 1000.0, 80, vec![(std_lane(SampleSet::Drum, Hitsound::Clap, 3), 80), (std_lane(SampleSet::Soft, Hitsound::Clap, 4), 80)]);
     save_document(&d, scratch.path("backups")).unwrap();
-    // The soft section's hitnormal plays from the skin; no set is invented.
+    // The edited circle spells out the timing line's Soft bank. Its hitnormal still comes from the skin.
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("256,192,1000,1,8,0:0:2:80:\r\n"), "{text}");
+    assert!(text.contains("256,192,1000,1,8,2:0:2:80:\r\n"), "{text}");
     let reopened = Document::read(&path).unwrap();
     assert!(reopened.composer.hitsounds().moment(moment_at(&reopened, 1000.0)).has_hit(&std_lane(SampleSet::Soft, Hitsound::Normal, 2)));
     assert!(!root.join("soft-hitnormal2.wav").exists());

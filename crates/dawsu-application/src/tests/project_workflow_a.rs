@@ -215,7 +215,8 @@ fn hs_save_merges_per_role_on_a_circle_and_on_a_slider_head_through_a_green_line
     assert!((plan.mix_files.staged[0].clip().samples[0] - 0.25).abs() < 0.0001);
     assert!((plan.mix_files.staged[1].clip().samples[0] - (0.125 + 0.5 * 0.5)).abs() < 0.0001);
     let text = String::from_utf8(plan.out.to_bytes()).unwrap();
-    assert!(text.contains("256,192,1000,1,4,0:3:2:80:\r\n"), "{text}");
+    assert!(text.contains("256,192,1000,1,4,1:3:2:80:\r\n"), "{text}");
+    assert!(text.contains("100,100,2000,2,0,L|200:100,1,140,4|0,1:3|0:0\r\n"), "{text}");
     // The head's index 5 and the mix's volume go on a green line at the slider's start, given
     // back 6 ms later. The head plays skin sounds, so it keeps 70 (owner Q3, 2026-12-10): the
     // bundled osu! finish pair, which peaks above 0 dBFS, is turned down in its file instead.
@@ -634,7 +635,9 @@ fn a_body_volume_left_out_in_normal_mode_keeps_the_head_written_beside_it() {
     let saved = std::fs::read(&map).unwrap();
     let text = String::from_utf8_lossy(&saved);
     assert!(text.contains(",60,0,0\r\n"), "the head's green line is written:\n{text}");
-    assert_eq!(line(&saved, "100,100,2000,"), line(SLIDER_MAP, "100,100,2000,"));
+    // Only the edited head gains an explicit Normal bank. The tail and unrelated circle stay inherited.
+    assert_eq!(line(&saved, "100,100,2000,"), format!("{},0|0,1:0|0:0", line(SLIDER_MAP, "100,100,2000,")));
+    assert_eq!(line(&saved, "256,192,1000,"), line(SLIDER_MAP, "256,192,1000,"));
     let record = record_json(&app);
     assert_eq!(record["current"]["bodies"].as_array().map(Vec::len), Some(1), "{record}");
     assert_eq!(record["current"]["moments"], serde_json::json!([]), "{record}");
@@ -864,7 +867,8 @@ fn an_hs_group_written_before_and_left_out_later_keeps_one_circle() {
     save_through_summary(&mut app, scratch.path("backups"));
     let first = std::fs::read(&map).unwrap();
     assert_eq!(app.document().unwrap().file.hit_objects().len(), 2);
-    app.document.as_mut().unwrap().composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Clap), 80, 0.0);
+    // A filename plus clap can now be mixed. A native whistle still needs the blocked index reset.
+    app.document.as_mut().unwrap().composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Whistle), 80, 0.0);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(&map).unwrap(), first, "the circle keeps its last written hits");
     assert_eq!(record_json(&app)["current"]["moments"][0]["object"], 1);
@@ -893,7 +897,7 @@ fn loose_hits_saved_outside_hs_mode_never_count_as_a_written_circle() {
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_INDEXED_MAP, "outside HS mode a loose hit stays in the project");
     app.set_hs_mode(true);
-    app.document.as_mut().unwrap().composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Clap), 80, 0.0);
+    app.document.as_mut().unwrap().composer.add(3000.0, skin(SampleSet::Soft, Hitsound::Whistle), 80, 0.0);
     save_through_summary(&mut app, scratch.path("backups"));
     assert_eq!(std::fs::read(&map).unwrap(), LEFT_OUT_INDEXED_MAP, "the group was never a circle, so none is made");
     assert_eq!(app.output_problems().len(), 1);
