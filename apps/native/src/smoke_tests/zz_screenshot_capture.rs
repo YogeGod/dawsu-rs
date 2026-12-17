@@ -153,11 +153,13 @@ fn render_sample_editor() {
     h.run_steps(4);
     let row = h.state().lanes.rows.iter().find(|r| !r.hits_ms.is_empty() && r.can_replace).map(|r| r.scene_row).unwrap_or(0);
     h.state_mut().app.open_sample_editor_for_lane(row).expect("open sample editor");
-    let mut recipe = dawsu_application::sample_editor::SampleEditRecipe::default();
-    recipe.comp_enabled = true;
-    recipe.comp_threshold_db = -18.0;
-    recipe.comp_ratio = 4.0;
-    recipe.transient_attack = 0.35;
+    let mut recipe = dawsu_application::sample_editor::SampleEditRecipe {
+        comp_enabled: true,
+        comp_threshold_db: -18.0,
+        comp_ratio: 4.0,
+        transient_attack: 0.35,
+        ..Default::default()
+    };
     recipe.eq_bands[0].gain_db = 3.5;
     recipe.eq_bands[2].gain_db = 4.0;
     recipe.eq_bands[2].q = 1.4;
