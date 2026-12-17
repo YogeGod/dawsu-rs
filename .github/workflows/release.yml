@@ -117,6 +117,7 @@ jobs:
           path: dist/release/*
 
   package-macos:
+    if: false  # Paused until the owner resumes cross-platform builds.
     name: Build & package macOS release (${{ matrix.arch }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -205,6 +206,7 @@ jobs:
           path: dist/release/*.tar.gz
 
   package-linux:
+    if: false  # Paused until the owner resumes cross-platform builds.
     name: Build & package Linux release (x64)
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -283,7 +285,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [package-windows, package-macos, package-linux]
+    needs: [package-windows]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -313,6 +315,4 @@ jobs:
           files: |
             dist/release/*-setup.exe
             dist/release/*-portable.zip
-            dist/release/*-macos-*.tar.gz
-            dist/release/*-linux-*.tar.gz
             dist/release/SHA256SUMS.txt
