@@ -6,7 +6,7 @@ use crate::decompile::{Decompiled, decompile};
 use crate::model::{Hitsounds, LaneSource, Moment, ObjectId, Place, SliderBody, TickOwner, legacy_sample};
 use crate::rules::{resolve_one, saved_volume};
 use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, SliderSound, Sound};
-use dawsu_osu_format::OsuFile;
+use dawsu_osu_format::{FolderIndex, OsuFile};
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
@@ -162,6 +162,20 @@ fn same_body_sound(a: &SampleIdentity, b: &SampleIdentity, folder_files: &[Strin
     a == b || same_slot && plays(a) == plays(b)
 }
 
+// A repeat can have its own edge index and volume. Only a change to that pair
+// writes a timing line for the following ticks. Resolve Skin lanes as Save does.
+fn repeat_timing_change(expected: &Hitsounds, folder: &FolderIndex, m: &Moment, point_index: u32) -> Option<(u32, i32)> {
+    let want = crate::compile_skin::resolve_native(expected, folder, point_index as i32, m, crate::compile::native(m)).ok()?;
+    let pair = (want.index.unwrap_or(0), want.volume);
+    if let Some(base) = &m.baseline
+        && let Some(SampleIdentity::Standard { index, .. }) = base.hits.first()
+        && pair == (index.get(), base.volume)
+    {
+        return None;
+    }
+    Some(pair)
+}
+
 fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_volume: bool) -> Result<(), VerificationMismatch> {
     let body_volume_overrides: HashMap<ObjectId, i32> =
         expected.bodies().iter().filter(|b| b.volume_changed()).map(|b| (b.object(), saved_volume(b.volume()))).collect();
@@ -219,8 +233,8 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
         });
     }
 
-    // A repeat edit writes the timing line for its span. Only a later mapper line
-    // or an explicit tick write overrides it. Never infer intent from the output.
+    // Never infer timing intent from the output.
+    let folder = FolderIndex::new(&expected.folder_files);
     let edited_nodes: HashMap<_, _> = expected_moments
         .iter()
         .filter_map(|m| match m.place() {
@@ -262,11 +276,12 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
                 TickOwner::Body => expected_body_volume(exp),
                 TickOwner::Repeat { node, .. } => edited_nodes.get(&(exp.object(), node)).map_or(volume, |m| {
                     if let SampleIdentity::Standard { index, .. } = &mut expected_tick
-                        && let Some(SampleIdentity::Standard { index: want, .. }) = m.hits().next()
+                        && let Some((want, volume)) = repeat_timing_change(expected, &folder, m, index.get())
                     {
-                        *index = *want;
+                        *index = dawsu_foundation::CustomIndex::new(want);
+                        return volume;
                     }
-                    expected_moment_volume(m, &body_volume_overrides)
+                    volume
                 }),
                 TickOwner::Timing(_) => volume,
             };
