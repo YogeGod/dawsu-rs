@@ -65,11 +65,11 @@ pub enum DropTarget {
 /// Returns `ReplaceRow` over a replaceable lane row, or `AddNewLane` over empty lane space when
 /// `allow_add_new` is enabled.
 pub fn hit_test_lane_drop(geom: &LaneDropGeometry, lanes: &Lanes, pos: Pos2, allow_add_new: bool) -> Option<DropTarget> {
-    if geom.row_h <= 0.0 {
+    if geom.row_h <= 0.0 || !geom.outer.is_positive() {
         return None;
     }
     if !geom.outer.contains(pos) {
-        return (allow_add_new && geom.timeline.contains(pos) && geom.outer.is_positive()).then(|| add_new_lane_target(geom, lanes));
+        return (allow_add_new && geom.timeline.contains(pos)).then(|| add_new_lane_target(geom, lanes));
     }
     let slot_f = ((pos.y - geom.rows_top) / geom.row_h).floor();
     if slot_f >= 0.0 {
@@ -471,6 +471,7 @@ pub fn handle_lane_reorder(
             tip.galley(chip.min + egui::vec2(7.0, 4.0), galley, pal.text);
         }
         if let Some(target) = &drag.target
+            && geom.outer.is_positive()
             && geom.outer.height() >= 2.0
         {
             let y = target.line_y.clamp(geom.outer.top() + 1.0, geom.outer.bottom() - 1.0);

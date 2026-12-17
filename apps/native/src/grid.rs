@@ -351,12 +351,32 @@ mod tests {
 
     #[test]
     fn extreme_timing_points_keep_grid_work_proportional_to_pixels() {
-        for beat in [0.0001, 1e-13, 1e-25] {
+        for beat in [0.0001, 1e-13, 1e-25, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut s = spec(vec![(0., beat, 4), (90000., 500., 4)]);
             s.editor_bars.push((0., beat, 4, 1));
             let m = marks(&s, 0., 180000., 1000. / 180000., true);
             assert!(m.len() <= 80, "{} marks", m.len());
+            assert!(m.iter().all(|mark| mark.x.is_finite()));
             assert!(m.iter().any(|mark| mark.x >= 500.));
+        }
+    }
+
+    #[test]
+    fn t12_extreme_map_uses_bounded_editor_beats_and_preserves_source() {
+        let scratch = dawsu_test_support::Scratch::new("extreme-grid");
+        let path = scratch.path("extreme.osu");
+        for (raw, expected) in [("1e-13", 6.), ("100000", 60_000.), ("500", 500.)] {
+            let source = format!("osu file format v14\n[General]\nMode: 0\n[TimingPoints]\n0,{raw},4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n");
+            std::fs::write(&path, &source).unwrap();
+            let doc = Document::read(&path).unwrap();
+            assert_eq!(doc.file.to_bytes(), source.as_bytes());
+            let spec = Spec::of(&doc);
+            assert_eq!(spec.sections[0].1, expected);
+            let now = std::time::Instant::now();
+            let result = marks(&spec, 0., 180000., 1000. / 180000., true);
+            eprintln!("{raw}: {} marks in {:?}", result.len(), now.elapsed());
+            assert!(!result.is_empty() && result.len() <= 80);
+            assert!(result.iter().all(|m| m.x.is_finite()));
         }
     }
 }

@@ -4,7 +4,6 @@ use crate::{
     ExportChoices, ExportSettings, LaneLayout, OutputProblem, bookmarks, editor_meter, gain_recovery, mixes, pending, project, recovery, refusals, roll_back,
     sample_path, sound_sets, unwritten,
 };
-use dawsu_editor::tempo::{TempoMap, TimingSection};
 use dawsu_editor::transport::BookmarkList;
 use dawsu_editor_composer::Composer;
 use dawsu_foundation::safe_write::BackupPolicy;
@@ -119,13 +118,6 @@ impl Document {
             Decompiled::Done(h) => h,
             other => return Err(refusals::open(&other)),
         };
-        let sections = read
-            .file
-            .timing_points()
-            .iter()
-            .filter(|p| p.uninherited() && p.beat_length() > 0.0)
-            .map(|p| TimingSection { start: SongTime::from_ms(p.time()), beat_length_ms: p.beat_length(), beats_per_bar: p.meter().unwrap_or(4).max(1) as u32 })
-            .collect();
         let title = format!(
             "{} — {} [{}]",
             read.file.value("Metadata", "Artist").unwrap_or_default(),
@@ -142,7 +134,7 @@ impl Document {
         let written = h.clone();
         let sync_base = h.clone();
         let mut composer = Composer::new(h).with_inherit_moment_volume();
-        composer.tempo = TempoMap::new(sections);
+        composer.tempo = editor_meter::tempo_map(&read.file);
         let bookmarks = bookmarks::import(&read.file);
         Ok(Self {
             path,

@@ -142,7 +142,7 @@ pub fn run_app() -> eframe::Result {
     if let Some(map) = std::env::args_os().nth(1) {
         app.request_open(PathBuf::from(map));
     }
-    let mut viewport = egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]);
+    let mut viewport = egui::ViewportBuilder::default().with_title("dawsu!").with_inner_size([1600.0, 900.0]).with_min_inner_size([640.0, 420.0]);
     if let Some(icon) = chrome::window_icon() {
         viewport = viewport.with_icon(icon);
     }
