@@ -345,11 +345,25 @@ pub fn compile_keeping_tick_sounds<T, E>(
     mut compile: impl FnMut(&OsuFile) -> Result<T, E>,
     file: impl Fn(&mut T) -> Option<&mut OsuFile>,
 ) -> Result<T, E> {
-    let pairs = tick_pairs_at(base, tick_times);
+    let mut pairs = tick_pairs_at(base, tick_times);
     let mut done = compile(base)?;
+    if pairs.is_empty() {
+        return Ok(done);
+    }
     let Some(out) = file(&mut done) else { return Ok(done) };
-    let fits = |&(t, pair): &(f64, TickPair)| find_tick_pair(out, t).map(|now| (now.sound, now.revert.is_some())) == Some((pair.sound, pair.revert.is_some()));
-    let stale: Vec<(f64, TickPair)> = pairs.into_iter().filter(|pair| !fits(pair)).collect();
+    // A stale restore can make the next pair look valid. Follow adjacent raw lines
+    // in time order, stopping at any independent timing point, even a redundant one.
+    let previous: BTreeMap<_, _> = out.timing_points().windows(2).map(|w| (w[1].line(), w[0].line())).collect();
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut stale_restores = BTreeSet::new();
+    let mut stale = Vec::new();
+    for (time, pair) in pairs {
+        let chained = previous.get(&pair.tick).is_some_and(|id| stale_restores.contains(id));
+        if chained || find_tick_pair(out, time).map(|now| (now.sound, now.revert.is_some())) != Some((pair.sound, pair.revert.is_some())) {
+            stale_restores.extend(pair.revert);
+            stale.push((time, pair));
+        }
+    }
     if stale.is_empty() {
         return Ok(done);
     }
@@ -362,6 +376,22 @@ pub fn compile_keeping_tick_sounds<T, E>(
     }
     let mut done = compile(&stripped)?;
     if let Some(out) = file(&mut done) {
+        // Stripping a rendered pair can expose a 0–4% point where the next node
+        // originally heard the writer's 5% minimum. Keep that minimum only on
+        // newly generated restores still in the removed revert's timing interval.
+        let original = base.timing_points();
+        for line in out.timing_points() {
+            if line.line() < base.next_line_id() || line.uninherited() || line.volume().is_none_or(|v| v >= 5) {
+                continue;
+            }
+            let end = original.partition_point(|p| p.time() <= line.time());
+            if let Some(prior) = original[..end].last()
+                && stale_restores.contains(&prior.line())
+                && prior.volume() == Some(5)
+            {
+                let _ = out.set_field(line.line(), 5, "5");
+            }
+        }
         // One at a time, as the editor wrote them.
         for &(time_ms, TickPair { sound: TickSound { sample_set, custom_index, volume }, .. }) in &stale {
             *out = apply_tick_greenlines(out, &[TickWrite { time_ms, sample_set, custom_index, volume }]).0;

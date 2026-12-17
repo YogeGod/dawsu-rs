@@ -118,19 +118,18 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                                 let owner = if current != inherited || through(p.time.round()) > span_start {
                                     TickOwner::Timing(t.lazer.volume)
                                 } else if node == 0 {
-                                    TickOwner::Body
+                                    TickOwner::Body(t.lazer.volume)
                                 } else {
                                     TickOwner::Repeat { node, volume: t.lazer.volume }
                                 };
                                 tick_samples.push((identity(t), owner));
-                                if current != inherited
-                                    && let Some(point) = current
-                                    && point.custom_sample_bank >= 2
-                                    && (point.time - p.time).abs() <= 1.0
-                                    && let Some(&(prior, after)) = restores.get(&point.time.to_bits())
+                                // The render can match its inherited sample and disappear from ControlPoints.
+                                if let Some(&line) = times.get(span_start)
+                                    && (line - p.time).abs() <= 1.0
+                                    && let Some(&(prior, after)) = restores.get(&line.to_bits())
                                     // Resume only across the render and its restore, with no mapper lines.
                                     && through(after) == span_start + 2
-                                    && inherited.is_some_and(|p| p.time == prior && p.volume >= 5)
+                                    && inherited.is_some_and(|p| p.time == prior)
                                 {
                                     inherited = points.sample_point_at(after);
                                     span_start += 2;

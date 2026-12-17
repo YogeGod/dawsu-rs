@@ -15,8 +15,9 @@ impl SliderBody {
     pub fn tick_events(&self) -> impl Iterator<Item = (SongTime, &SampleIdentity, i32)> {
         self.ticks.iter().copied().zip(&self.tick_samples).map(|(time, (lane, owner))| {
             let volume = match *owner {
-                TickOwner::Body => self.volume,
-                TickOwner::Repeat { volume, .. } | TickOwner::Timing(volume) => volume,
+                // Rendered ticks restore at least 5%, even on a quieter unedited body.
+                TickOwner::Body(_) if self.volume_changed() => self.volume,
+                TickOwner::Body(volume) | TickOwner::Repeat { volume, .. } | TickOwner::Timing(volume) => volume,
             };
             (time, lane, volume)
         })

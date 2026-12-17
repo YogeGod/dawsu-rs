@@ -577,3 +577,119 @@ fn tick_owner_repeat_rejects_real_index_and_volume_drift() {
         assert!(error.detail.contains(detail), "{error}");
     }
 }
+
+#[test]
+fn rendered_chain_body_and_orphan() {
+    check_chain(1, 60, false, 3, 2, false, false);
+}
+
+#[test]
+fn rendered_chain_two_ticks_clear() {
+    check_chain(1, 60, false, 2, 2, false, false);
+}
+
+#[test]
+fn rendered_chain_repeat() {
+    for index_edit in [false, true] {
+        check_chain(1, 60, true, 3, 2, false, index_edit);
+    }
+}
+
+#[test]
+fn rendered_matching_sample() {
+    for repeat in [false, true] {
+        check_chain(2, 60, repeat, 3, 2, false, false);
+    }
+}
+
+#[test]
+fn rendered_low_volume() {
+    for repeat in [false, true] {
+        check_chain(1, 3, repeat, 2, 1, false, false);
+    }
+}
+
+#[test]
+fn rendered_mapper_breaks_chain() {
+    for repeat in [false, true] {
+        check_chain(1, 60, repeat, 3, 2, true, false);
+    }
+}
+
+fn check_chain(index: u32, volume: u32, repeat: bool, count: usize, rendered: usize, mapper: bool, index_edit: bool) {
+    use dawsu_hitsounding::tick_render::{TickWrite, apply_tick_greenlines, compile_keeping_tick_sounds, find_tick_pair, remove_tick_pair};
+    let spans = if repeat { 2 } else { 1 };
+    let length = if count == 3 { 450 } else { 300 };
+    let mut file = map(index, volume, &format!("100,100,1000,2,0,L|550:100,{spans},{length}"));
+    let folder = ["soft-hitnormal2.wav".into(), "soft-slidertick2.wav".into()];
+    let times: Vec<_> = dec(&file, &folder).bodies()[0].ticks().iter().map(|t| t.ms()).collect();
+    let span = &times[times.len() - count..];
+    if mapper {
+        file.insert_green_line(&format!("{:.0},-100,4,2,1,60,0,0", span[0] + 100.0));
+    }
+    let writes: Vec<_> = span[..rendered]
+        .iter()
+        .enumerate()
+        .map(|(i, &time_ms)| TickWrite {
+            time_ms,
+            sample_set: SampleSet::Soft,
+            custom_index: if index == 2 { 2 } else { 100 + i as u32 },
+            volume: if index == 2 { 60 } else { 35 + i as i32 * 5 },
+        })
+        .collect();
+    let (base, _) = apply_tick_greenlines(&file, &writes);
+    let save = |h: &Hitsounds| {
+        let mut passes = 0;
+        let (saved, problems) = compile_keeping_tick_sounds(
+            &base,
+            &times,
+            |f| {
+                passes += 1;
+                assert!(passes <= 2);
+                Ok::<_, ()>(comp(f, h))
+            },
+            |r| Some(&mut r.0),
+        )
+        .unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        verify_compiled_osu(&saved.to_bytes(), h, &folder).unwrap();
+        saved
+    };
+    let mut h = dec(&base, &folder);
+    assert_eq!(save(&h).to_bytes(), base.to_bytes());
+    if volume < 5 {
+        assert_eq!(h.bodies()[0].tick_events().last().unwrap().2, 5);
+    }
+    if index_edit {
+        h.set_moment_state(MomentId(1), 60, [(lane(Hitsound::Normal, 2), 60)]);
+    } else if repeat {
+        h.set_volume(MomentId(1), 80);
+    } else {
+        h.set_volume(MomentId(0), 80);
+        h.set_body_volume(0, 80);
+    }
+    let mut saved = save(&h);
+    if mapper {
+        let marker = format!("{:.0},-100,4,2,1,60,0,0", span[0] + 100.0);
+        let original = String::from_utf8(base.to_bytes()).unwrap();
+        let edited = String::from_utf8(saved.to_bytes()).unwrap();
+        assert_eq!(
+            edited.split_once(&marker).unwrap().1.split_once("[HitObjects]").unwrap().0,
+            original.split_once(&marker).unwrap().1.split_once("[HitObjects]").unwrap().0
+        );
+    }
+    if count > rendered {
+        assert_eq!(dec(&saved, &folder).bodies()[0].tick_events().last().unwrap().2, if mapper || index_edit { 60 } else { 80 });
+    }
+    let corrupted = String::from_utf8(saved.to_bytes()).unwrap().replace(",100,35,", ",100,36,");
+    if index == 1 {
+        assert!(verify_compiled_osu(corrupted.as_bytes(), &h, &folder).is_err());
+    }
+    for write in writes.iter().rev() {
+        let pair = find_tick_pair(&saved, write.time_ms).unwrap();
+        assert!(pair.revert.is_some(), "orphan at {}", write.time_ms);
+        let before = saved.timing_points().len();
+        remove_tick_pair(&mut saved, write.time_ms).unwrap();
+        assert_eq!(saved.timing_points().len(), before - 2);
+    }
+}
