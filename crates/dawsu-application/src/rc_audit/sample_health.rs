@@ -137,7 +137,18 @@ fn health(out: &mut Vec<Finding>, (report, delay): &Health, usage: &[Usage]) {
         ))
     }
 }
-pub(super) fn scan(root: &Path, active: &Path, file: &OsuFile, hits: &Hitsounds, pending: &crate::pending::Pending, cache: &mut Cache) -> Vec<Finding> {
+pub(super) fn scan(
+    root: &Path,
+    active: &Path,
+    file: &OsuFile,
+    hits: &Hitsounds,
+    pending: &crate::pending::Pending,
+    cache: &mut Cache,
+    cancel: &dyn Fn() -> bool,
+) -> Vec<Finding> {
+    if cancel() {
+        return vec![];
+    }
     let mut uses = Uses::new();
     collect(&mut uses, hits, file);
     let mut rows = vec![];
@@ -147,6 +158,9 @@ pub(super) fn scan(root: &Path, active: &Path, file: &OsuFile, hits: &Hitsounds,
         rows.push(f);
     }
     for name in listing.iter().filter(|n| sibling_candidate(n)) {
+        if cancel() {
+            return vec![];
+        }
         if active.file_name().is_some_and(|a| a == name.as_str() || (cfg!(windows) && a.to_string_lossy().to_lowercase() == name.to_lowercase())) {
             continue;
         }
@@ -156,7 +170,7 @@ pub(super) fn scan(root: &Path, active: &Path, file: &OsuFile, hits: &Hitsounds,
         if let Some(f) = stray(&other.value("Metadata", "Version").unwrap_or_default(), !other.hit_objects().is_empty()) {
             rows.push(f)
         }
-        match decompile(&other, &listing, &|| false, &mut |_, _| {}) {
+        match decompile(&other, &listing, cancel, &mut |_, _| {}) {
             Decompiled::Done(sibling) => collect(&mut uses, &sibling, &other),
             Decompiled::UnsupportedMode { .. } => rows.push(Finding {
                 level: Level::Warning,
@@ -164,11 +178,14 @@ pub(super) fn scan(root: &Path, active: &Path, file: &OsuFile, hits: &Hitsounds,
                 message: format!("Skipped sample checks for {name}. Live checks support osu!standard only."),
                 dawsu_only: true,
             }),
-            Decompiled::Cancelled => continue,
+            Decompiled::Cancelled => return vec![],
         }
     }
     cache.retain(|name, _| uses.contains_key(name));
     for (name, usage) in uses {
+        if cancel() {
+            return vec![];
+        }
         // A bounced lane can already play before Save copies it into the mapset.
         // The content-addressed staging path changes even for same-size bounces.
         let Some(path) = pending.get(&name).map(|p| p.path.clone()).or_else(|| crate::safe_child(root, &name).ok()) else {
@@ -254,7 +271,7 @@ mod tests {
         fs::create_dir(root.join("backup")).unwrap();
         fs::write(root.join("backup/hs.osu"), map.replace("Hard", "Hitsounds")).unwrap();
         let doc = crate::Document::read(&path).unwrap();
-        assert!(scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new()).is_empty());
+        assert!(scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new(), &|| false).is_empty());
         assert!(!disk_state(root).contains_key("backup/hs.osu"));
     }
     #[cfg(windows)]
@@ -267,7 +284,7 @@ mod tests {
         fs::write(&path, map).unwrap();
         let doc = crate::Document::read(&path).unwrap();
         fs::write(&path, map.replace("Mode:0", "Mode:3")).unwrap();
-        assert!(scan(root, &root.join("TEST.OSU"), &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new()).is_empty());
+        assert!(scan(root, &root.join("TEST.OSU"), &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new(), &|| false).is_empty());
     }
     #[test]
     fn unsupported_sibling_reports_partial_sample_coverage() {
@@ -279,7 +296,8 @@ mod tests {
         fs::write(&path, map).unwrap();
         fs::write(root.join("other.osu"), map.replace("Mode:0", "Mode:3")).unwrap();
         let doc = crate::Document::read(&path).unwrap();
-        let rows = scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new());
+        assert!(scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new(), &|| true).is_empty());
+        let rows = scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut Cache::new(), &|| false);
         assert!(rows.iter().any(|r| r.dawsu_only && r.message.contains("other.osu") && r.time.is_none()));
     }
 
@@ -296,7 +314,7 @@ mod tests {
         fs::write(root.join("unused.wav"), b"broken").unwrap();
         let doc = crate::Document::read(&path).unwrap();
         let mut cache = Cache::new();
-        let mut check = || scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut cache);
+        let mut check = || scan(root, &path, &doc.file, doc.composer.hitsounds(), &doc.pending, &mut cache, &|| false);
         let first = check();
         assert_eq!(first.len(), 1);
         assert!(first[0].message.contains("Error checking"));
