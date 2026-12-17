@@ -227,6 +227,11 @@ const MAX_MAPSET_OSU_FILES: usize = 64;
 /// under `data_root/original-snapshots/<key>/` along with `snapshot-meta.json`.
 /// If a snapshot already exists with `.osu` files, it is left untouched and returns `Ok(false)`.
 pub(crate) fn capture_once(data_root: &Path, mapset_folder: &Path) -> Result<bool, String> {
+    // Published originals are immutable. Reopening must not wait behind a
+    // detached sample sweep just to read them. Writers still reserve the mapset.
+    if has_snapshot(data_root, mapset_folder) {
+        return Ok(false);
+    }
     let _guard = lock(data_root, mapset_folder)?;
     capture_locked(data_root, mapset_folder)
 }
@@ -266,7 +271,6 @@ fn capture_locked(data: &Path, folder: &Path) -> Result<bool, String> {
     safe_write::create(&dir.join(META_FILE), &serde_json::to_vec(&meta).map_err(err)?).map_err(err)?;
     Ok(true)
 }
-#[cfg(test)]
 fn has_snapshot(data: &Path, folder: &Path) -> bool {
     let dir = snapshot_dir(data, folder);
     osu_entries(&dir).and_then(|files| verified_meta(&dir, &files)).is_ok()
