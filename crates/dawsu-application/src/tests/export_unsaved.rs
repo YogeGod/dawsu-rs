@@ -33,6 +33,11 @@ fn edited_at(name: &str, times: &[i64]) -> (Scratch, Application, PathBuf) {
     app.data_root = data.clone();
     app.project_root = Some(data.join("projects"));
     open(&mut app, hard.clone());
+    add_claps(&mut app, times);
+    (scratch, app, hard)
+}
+
+fn add_claps(app: &mut Application, times: &[i64]) {
     let moments = app.document().unwrap().composer.hitsounds().moments();
     let at: Vec<usize> =
         times.iter().map(|&ms| moments.iter().position(|m| m.time().ms().round() as i64 == ms).unwrap_or_else(|| panic!("a moment at {ms} ms"))).collect();
@@ -49,7 +54,6 @@ fn edited_at(name: &str, times: &[i64]) -> (Scratch, Application, PathBuf) {
         })
         .unwrap();
     assert!(app.is_dirty());
-    (scratch, app, hard)
 }
 
 /// One Export into `[Normal]` with the default options: preview until current, then write with
@@ -296,4 +300,75 @@ fn assert_repeat_export_writes_the_copy(scratch: Scratch, mut app: Application, 
     assert!(before.contains_key(&format!("drum-hitnormal{index}.wav")), "the copy joins the earlier index: {added:?}");
     assert!(before.iter().all(|(name, bytes)| after.get(name) == Some(bytes)), "every earlier file is kept");
     assert!(std::fs::read(&normal).unwrap() == normal_before, "[Normal] keeps its index");
+}
+
+#[test]
+fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
+    use dawsu_foundation::digest::sha256_hex;
+    use std::fs::read;
+
+    let (scratch, mut app, hard) = edited("revert-direct-export");
+    let normal = normal_target(&app);
+    let root = normal.parent().unwrap();
+    let source = read(&hard).unwrap();
+    let original = read(&normal).unwrap();
+    let snapshot = crate::original_snapshot::snapshot_dir(&app.data_root, root).join(normal.file_name().unwrap());
+    let manifest = crate::export_manifest::manifest_path(&app.data_root, root);
+    let ledger = app.document().unwrap().pending.ledger().unwrap();
+    let pending = || ledger.scoped(|p| Ok(read(p).unwrap())).unwrap();
+
+    export_into_normal(&scratch, &mut app);
+    let exported = read(&normal).unwrap();
+    assert_ne!(exported, original);
+    let direct_before = read(&manifest).unwrap();
+    let pending_before = pending();
+    let owned = crate::export_manifest::load_manifest(&app.data_root, root).owned_samples;
+    assert!(!owned.is_empty());
+    let check_wavs = || {
+        for (name, hash) in &owned {
+            assert_eq!(sha256_hex(&read(root.join(name)).unwrap()), *hash, "{name}");
+        }
+    };
+    check_wavs();
+    app.go_to_history(0);
+    app.begin_preview_revert().unwrap();
+    wait(&mut app);
+    app.begin_revert_mapset(&[]).unwrap();
+    wait(&mut app);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_eq!(read(&normal).unwrap(), original);
+    assert_eq!(read(&snapshot).unwrap(), original);
+
+    let reverted_manifest = read(&manifest).unwrap();
+    let reverted_pending = pending();
+    let samples = folder_samples(root);
+    add_claps(&mut app, &[4000]);
+    export_into_normal_with(&scratch, &mut app, true);
+    assert_ne!(read(&normal).unwrap(), original);
+    assert_ne!(read(&normal).unwrap(), exported);
+    assert_ne!(read(&manifest).unwrap(), reverted_manifest);
+    assert_ne!(pending(), reverted_pending);
+    let published = crate::export_manifest::load_manifest(&app.data_root, root).owned_samples;
+    let entries = ledger.strict_entries().unwrap();
+    assert!(
+        published.iter().any(|(name, hash)| {
+            name.ends_with(".wav")
+                && samples.get(name).is_none_or(|old| sha256_hex(old) != *hash)
+                && sha256_hex(&read(root.join(name)).unwrap()) == *hash
+                && entries.iter().any(|entry| entry.name.eq_ignore_ascii_case(name) && entry.sha256 == *hash)
+        }),
+        "Direct Export must publish a changed WAV with the same hash in both ledgers"
+    );
+
+    // Discard only the unsaved source edit. Undo revert operates on disk.
+    app.go_to_history(0);
+    app.begin_undo_mapset_revert().unwrap();
+    wait(&mut app);
+    assert!(app.error.is_none(), "{:?}", app.error);
+    assert_eq!(read(&normal).unwrap(), exported);
+    assert_eq!(read(&manifest).unwrap(), direct_before);
+    assert_eq!(pending(), pending_before);
+    check_wavs();
+    assert_eq!(read(&snapshot).unwrap(), original);
+    assert_eq!(read(&hard).unwrap(), source);
 }
