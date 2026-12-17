@@ -154,7 +154,7 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
                     Some(level) => {
                         let target = level_volume(level);
                         if target != s.own {
-                            writes.push((s.line, target));
+                            writes.push((s.line, target, s.first));
                         }
                         Expect::Target(target)
                     }
@@ -199,8 +199,10 @@ pub fn rasterize(file: &OsuFile, curve: &VolumeEnvelope, folder_files: &[String]
     let mut out = file.clone();
     let placed = place::place(&mut out, file, offset, items);
     let hit: HashMap<LineId, HitObject> = file.hit_objects().into_iter().map(|o| (o.line(), o)).collect();
-    for (line, target) in &writes {
-        if !hit.get(line).is_some_and(|o| own_volume::write(&mut out, o, *target)) {
+    let cp = crate::lazer::control_points::ControlPoints::from_file(file);
+    for (line, target, lookup) in &writes {
+        let point = crate::compile_green::Point(cp.sample_point_at(*lookup));
+        if !hit.get(line).is_some_and(|o| own_volume::write(&mut out, o, *target, &point.bank_number())) {
             return Err(fail(None, "an object's own volume could not be written"));
         }
     }

@@ -53,7 +53,7 @@ fn set_0_is_not_the_same_as_no_set_field() {
     let file = map("Soft", "0,500,4\r\n500,-100,4,0,0,100,0,0");
     assert_eq!(clean_up_green_lines(&file).removed, 0);
     let file = map("Normal", "0,500,4,1,0,100,1,0\r\n500,-100,4,0,0,100,0,0");
-    assert_eq!(clean_up_green_lines(&file).removed, 1, "with a normal default, set 0 changes nothing");
+    assert_eq!(clean_up_green_lines(&file).removed, 0, "stable changes from normal to soft");
 }
 
 #[test]

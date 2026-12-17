@@ -2007,7 +2007,7 @@ fn hs_save_adds_the_green_line_a_skin_sound_needs_and_says_so() {
     assert!(app.status.contains("Added 1 green line so every hit plays as drawn."), "{}", app.status);
     let text = String::from_utf8(std::fs::read(&map).unwrap()).unwrap();
     assert!(text.contains("3000,-100,4,2,0,70,0,0\r\n") && !text.contains("3006,"), "{text}");
-    assert!(text.contains("256,192,3000,1,8,0:0:0:80:"), "{text}");
+    assert!(text.contains("256,192,3000,1,8,2:0:0:80:"), "{text}");
     let reopened = reopen(&app, &map);
     let circle = reopened.document().unwrap().composer.hitsounds().moments().iter().find(|m| m.time().ms() == 3000.0).unwrap();
     assert_eq!(circle.hits().count(), 2, "the circle plays the two skin sounds");

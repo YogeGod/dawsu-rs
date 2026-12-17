@@ -38,7 +38,7 @@ pub(super) fn plan(
     let mut ticks = Vec::new();
     if options.copy_to_slider_ticks {
         for body in bodies {
-            ticks.extend(body.ticks().iter().map(|time| (time.ms(), body)));
+            ticks.extend(body.tick_events().map(|(time, _, volume)| (time.ms(), volume)));
         }
         // Stable ordering keeps the first slider for coincident ticks.
         ticks.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -57,10 +57,10 @@ pub(super) fn plan(
 
         let first = ticks.partition_point(|(at, _)| *at < time - options.leniency);
         let tick = ticks[first..].iter().take_while(|(at, _)| *at <= time + options.leniency).find(|(at, _)| !used_ticks.contains(&at.to_bits()));
-        if let Some((at, body)) = tick {
+        if let Some((at, volume)) = tick {
             used_ticks.insert(at.to_bits());
             rescued.extend(group.iter().map(|&i| (i, SongTime::from_ms(*at))));
-            placements.push(placement(&hits, *at, body, SliderSound::Tick, options));
+            placements.push(placement(&hits, *at, *volume, SliderSound::Tick, options));
         } else if options.copy_to_slider_slides {
             pending.push((group, hits, time));
         } else {
@@ -85,7 +85,7 @@ pub(super) fn plan(
             active.pop_front();
         }
         if let Some(body) = active.front().filter(|_| !used_ticks.contains(&time.to_bits())) {
-            placements.push(placement(&hits, time, body, SliderSound::Slide, options));
+            placements.push(placement(&hits, time, body.volume(), SliderSound::Slide, options));
             rescued.extend(group.iter().map(|&i| (i, SongTime::from_ms(time))));
         } else {
             still_dropped.extend_from_slice(group);
@@ -96,11 +96,11 @@ pub(super) fn plan(
     Some((still_dropped, placements, rescued))
 }
 
-fn placement(hits: &[&Moment], time: f64, body: &SliderBody, role: SliderSound, options: &CopyOptions) -> SliderCopyPlacement {
+fn placement(hits: &[&Moment], time: f64, target_volume: i32, role: SliderSound, options: &CopyOptions) -> SliderCopyPlacement {
     let first = hits[0].hits().next().map_or(100, |lane| played_volume(hits[0].hit_volume(lane)));
     let combined = options.copy_volumes && (hits.len() > 1 || hits[0].hits().any(|lane| played_volume(hits[0].hit_volume(lane)) != first));
-    let volume = if !options.copy_volumes || options.always_preserve_5_volume && body.volume() == MINIMUM_PLAYED_VOLUME {
-        played_volume(body.volume())
+    let volume = if !options.copy_volumes || options.always_preserve_5_volume && target_volume == MINIMUM_PLAYED_VOLUME {
+        played_volume(target_volume)
     } else if combined {
         100
     } else {

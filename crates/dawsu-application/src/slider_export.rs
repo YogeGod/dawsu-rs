@@ -47,8 +47,8 @@ pub(super) fn stage(input: &StageInput<'_>, file: &mut OsuFile, cancel: &dyn Fn(
                 layers.push((body.whistle_lane(), volume, Some(duration.to_bits())));
             }
         }
-        for tick in body.ticks() {
-            groups.entry(file_time(tick.ms())).or_default().push((body.tick().clone(), volume, None));
+        for (tick, lane, tick_volume) in body.tick_events() {
+            groups.entry(file_time(tick.ms())).or_default().push((lane.clone(), played_volume(tick_volume), None));
         }
     }
     if groups.is_empty() {
@@ -162,12 +162,12 @@ mod tests {
             "osu file format v14\r\n\r\n[General]\r\nMode:0\r\n\r\n",
             "[Metadata]\r\nVersion:Hard\r\nBeatmapID:7\r\nSource:fixture\r\n\r\n",
             "[Difficulty]\r\nSliderMultiplier:1.4\r\nSliderTickRate:1\r\n\r\n",
-            "[TimingPoints]\r\n0,500,4,2,1,100,1,0\r\n\r\n[HitObjects]\r\n",
+            "[TimingPoints]\r\n0,500,4,0,1,100,1,0\r\n1300,-100,4,0,3,50,0,0\r\n\r\n[HitObjects]\r\n",
             "100,100,1000,2,2,L|300:100,1,200,0|0,0:0|0:0,0:0:0:0:\r\n",
         );
         fs::write(&path, original).unwrap();
         let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0";
-        for (name, amplitude) in [("soft-sliderslide.wav", 4096i16), ("soft-sliderwhistle.wav", 8192), ("soft-slidertick.wav", 16384)] {
+        for (name, amplitude) in [("soft-sliderslide.wav", 4096i16), ("soft-sliderwhistle.wav", 8192), ("soft-slidertick3.wav", 16384)] {
             let mut bytes = wav.to_vec();
             bytes.extend(amplitude.to_le_bytes());
             fs::write(root.join(name), bytes).unwrap();
@@ -197,7 +197,7 @@ mod tests {
         assert!(loop_clip.samples.iter().all(|&sample| sample == 0.375));
         // The one-frame tick, padded with silence to 25 ms (osu! ranking, 2026-12-10).
         let tick = assets[1].clip().samples.to_vec();
-        assert_eq!(tick[..2], [0.5, 0.5]);
+        assert_eq!(tick[..2], [0.25, 0.25]);
         assert!(tick.len() == 2 * 1200 && tick[2..].iter().all(|&sample| sample == 0.0), "{}", tick.len());
 
         let reopened = OsuFile::read(file.to_bytes()).file;

@@ -155,7 +155,7 @@ pub fn apply_tick_greenlines(file: &OsuFile, writes: &[TickWrite]) -> (OsuFile, 
         let blocked_by_next_tick = ordered.get(idx + 1).is_some_and(|next| next.time_ms <= revert_song_ms + 0.5);
         if !blocked_by_existing && !blocked_by_next_tick {
             let prior = cp.sample_point_at(line_ms);
-            let prior_set = prior.map_or(0, |sp| bank_str_to_osu(&sp.bank));
+            let prior_set = prior.map_or(1, |sp| bank_str_to_osu(&sp.bank));
             let prior_idx = prior.map_or(0, |sp| sp.custom_sample_bank.max(0));
             let prior_vol = prior.map_or(100, |sp| sp.volume.clamp(5, 100));
             let revert_raw = (revert_song_ms - offset).round();
@@ -218,7 +218,7 @@ pub fn find_tick_pair(file: &OsuFile, time_ms: f64) -> Option<TickPair> {
         let _ = without.remove_green_line(tick.line());
         let cp = ControlPoints::from_file(&without);
         let prior = cp.sample_point_at(tick.time() + offset);
-        let set = prior.map_or(0, |sp| bank_str_to_osu(&sp.bank));
+        let set = prior.map_or(1, |sp| bank_str_to_osu(&sp.bank));
         let index = prior.map_or(0, |sp| sp.custom_sample_bank.max(0));
         let volume = prior.map_or(100, |sp| sp.volume.clamp(5, 100));
         next.sample_set() == Some(set) && next.sample_index() == Some(index) && next.volume() == Some(volume)
@@ -244,7 +244,7 @@ pub fn find_tick_pair(file: &OsuFile, time_ms: f64) -> Option<TickPair> {
     if revert.is_none() && !room_blocked() {
         return None;
     }
-    let sample_set = match tick.sample_set().unwrap_or(1) {
+    let sample_set = match crate::rules::ClientRules::Stable.timing_bank(tick.sample_set(), 1) {
         2 => SampleSet::Soft,
         3 => SampleSet::Drum,
         _ => SampleSet::Normal,

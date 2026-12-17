@@ -138,7 +138,7 @@ fn a_copied_clap_reads_back_and_only_its_line_changes() {
     assert!(p.problems.is_empty(), "{:?}", p.problems);
     let summary = p.file.change_summary();
     assert_eq!(summary.lines.len(), 1, "{summary:?}");
-    assert_eq!(summary.lines[0].2.as_deref(), Some("100,100,1002,1,8,0:0:0:0:"));
+    assert_eq!(summary.lines[0].2.as_deref(), Some("100,100,1002,1,8,2:0:0:0:"));
     assert!(moments(&p.file)[0].1.contains(&std(SampleSet::Soft, Hitsound::Clap, 1)));
     // Invariant 3, and compile's: no object, red line or green line removed or moved.
     assert_eq!((summary.hit_objects_added, summary.hit_objects_removed, summary.red_lines_changed, summary.green_lines_removed), (0, 0, 0, 0));

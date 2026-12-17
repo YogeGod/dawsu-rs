@@ -363,6 +363,10 @@ fn native(m: &Moment) -> Result<Native, ProblemKind> {
         }
     }
     let Some(slot) = slot else { return Err(mix_plan(m)) };
+    // A native filename would silence the requested clap in stable.
+    if matches!(m.place(), Place::Circle(_)) && matches!(slot, Slot::File(_)) && additions & CLAP != 0 {
+        return Err(mix_plan(m));
+    }
     let index = match (slot_index, addition) {
         (Some(n), Some((_, a))) if n != a => return Err(mix_plan(m)),
         (Some(n), _) => Some(n),
@@ -412,6 +416,9 @@ pub fn mix_reason(layers: &[(SampleIdentity, i32)]) -> Option<MixReason> {
     if !slot {
         return Some(MixReason::NoHitnormal);
     }
+    if slot_index.is_none() && layers.iter().any(|(lane, _)| matches!(lane, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })) {
+        return Some(MixReason::OtherSound);
+    }
     match (slot_index, addition) {
         (Some(n), Some((_, a))) if n != a => Some(MixReason::IndexesDiffer),
         _ => None,
@@ -430,7 +437,7 @@ fn set_number(set: SampleSet) -> i32 {
 fn encode_banks(n_raw: i32, a_raw: i32, normal: Option<SampleSet>, addition: Option<SampleSet>, point_bank: &str) -> (i32, i32) {
     let eff_normal = |n: i32| bank_of(n).unwrap_or_else(|| point_bank.to_string());
     let n = match normal {
-        Some(s) if eff_normal(n_raw) != set_name(s) => set_number(s),
+        Some(s) if n_raw == 0 || eff_normal(n_raw) != set_name(s) => set_number(s),
         _ => n_raw,
     };
     let eff_addition = bank_of(a_raw).or_else(|| bank_of(n)).unwrap_or_else(|| point_bank.to_string());
@@ -505,6 +512,7 @@ impl Context<'_> {
             Slot::File(_) => None,
         };
         let (n, a) = encode_banks(n_raw, a_raw, normal, want.addition_set, &point.bank());
+        let n = if n == 0 { try_parse_int(&point.bank_number()) } else { n };
         let mut green = None;
         let i = match want.index {
             None => i_raw,
@@ -845,6 +853,7 @@ mod tests {
         let std = |set, sound, index| SampleIdentity::Standard { set, sound: Sound::Hit(sound), index: CustomIndex::new(index) };
         type Case = (Vec<(SampleIdentity, i32)>, Option<MixReason>);
         let cases: Vec<Case> = vec![
+            (vec![(SampleIdentity::File("x.wav".into()), 70), (std(SampleSet::Soft, Hitsound::Clap, 1), 70)], Some(MixReason::OtherSound)),
             (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 70)], None),
             (vec![(std(SampleSet::Normal, Hitsound::Normal, 3), 70), (std(SampleSet::Soft, Hitsound::Clap, 3), 40)], Some(MixReason::VolumesDiffer)),
             (

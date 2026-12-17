@@ -3,7 +3,7 @@
 //! perfect-circle curve. Spinner bonus ticks are not compared: they are spin rewards, not parts
 //! of an object that a map's hitsounds set (ADR 0036 lists the spinner's end).
 
-use dawsu_hitsounding::rules::{Answer, Kind, ObjectAnswer, PartKind, Sample, answer};
+use dawsu_hitsounding::rules::{Answer, ClientRules, Kind, ObjectAnswer, PartKind, Sample, answer_for};
 use dawsu_hitsounding::volume_envelope::{CurveKind, LEVEL_MIN_VOLUME, MAX_ENVELOPE_VOLUME, VolumeEnvelope, VolumePoint};
 use dawsu_osu_format::OsuFile;
 use dawsu_test_support::serde_json::Value;
@@ -119,7 +119,7 @@ impl Check<'_> {
 fn compare(name: &str, bytes: &[u8], lazer: &Value) -> Vec<String> {
     let file = OsuFile::read(bytes.to_vec()).file;
     let mut check = Check { file: name, mismatches: Vec::new() };
-    match answer(&file, &[]) {
+    match answer_for(&file, &[], ClientRules::Lazer) {
         Answer::UnsupportedMode { mode } => {
             check.eq("mode", i64::from(mode), lazer["header"]["mode"].as_i64().unwrap());
             check.eq("an unsupported mode is not osu!", lazer["header"]["ruleset"].as_str() == Some("osu"), false);

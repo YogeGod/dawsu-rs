@@ -73,6 +73,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
 
     let mut moments = Vec::new();
     let mut bodies = Vec::new();
+    let points = crate::lazer::control_points::ControlPoints::from_file(file);
     let total = objects.len();
     for (done, o) in objects.iter().enumerate() {
         if cancel() {
@@ -86,6 +87,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                 let Some(s) = &o.slider else { continue };
                 let mut node = 0;
                 let mut ticks = Vec::new();
+                let mut tick_samples = Vec::new();
                 let mut tail = o.end_time.unwrap_or(o.start_time);
                 for p in &s.parts {
                     match p.kind {
@@ -94,7 +96,15 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                             node += 1;
                             push_moment(&mut lanes, &mut moments, p.time, Place::SliderNode { object: id, node }, &p.samples);
                         }
-                        PartKind::Tick => ticks.push(SongTime::from_ms(p.time)),
+                        PartKind::Tick => {
+                            if let Some(t) = p.samples.first() {
+                                lanes.insert(identity(t), source(&t.plays));
+                                ticks.push(SongTime::from_ms(p.time));
+                                // An intervening line owns its volume even if it equals the start volume.
+                                let independent = points.sample_point_at(p.time) != o.sample_point.as_ref();
+                                tick_samples.push((identity(t), independent.then_some(t.lazer.volume)));
+                            }
+                        }
                         PartKind::Tail => tail = p.time,
                     }
                 }
@@ -106,9 +116,6 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                     lanes.insert(identity(x), source(&x.plays));
                 }
                 let tick_sample = s.parts.iter().find(|p| p.kind == PartKind::Tick).and_then(|p| p.samples.first());
-                if let Some(t) = tick_sample {
-                    lanes.insert(identity(t), source(&t.plays));
-                }
                 if let Some(slide) = slide {
                     let slide_id = identity(slide);
                     let tick = tick_sample.map(identity).unwrap_or_else(|| crate::model::with_sound(&slide_id, Sound::Slider(SliderSound::Tick)));
@@ -133,6 +140,7 @@ pub fn decompile(file: &OsuFile, folder_files: &[String], cancel: &dyn Fn() -> b
                         whistle_set,
                         whistle,
                         ticks,
+                        tick_samples,
                         tick,
                         decompiled: (set, volume, whistle),
                     });

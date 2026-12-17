@@ -320,5 +320,5 @@ fn beta_remaining_hs_mix_keeps_quiet_circle() {
     wait(&mut app);
     assert!(app.error.is_none() && !app.is_dirty(), "{:?}", app.error);
     let result = std::fs::read_to_string(path).unwrap();
-    assert!(result.contains("500,1,0,0:0:2:0:") && result.contains("1000,1,0,0:0:0:3:"), "{result}");
+    assert!(result.contains("500,1,0,1:0:2:0:") && result.contains("1000,1,0,0:0:0:3:"), "{result}");
 }

@@ -62,11 +62,12 @@ struct Line {
     raw: f64,
     time: f64,
     red: bool,
+    zero_bank: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum Action {
-    Edit(LineId),
+    Edit(LineId, bool),
     /// Add a green line at this raw file time.
     Insert(f64),
 }
@@ -74,8 +75,11 @@ enum Action {
 /// Places the lines that make `items` play their targets, editing `out` (a copy of `input`).
 pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<Item>) -> Placed {
     let mut placed = Placed::default();
-    let mut lines: Vec<Line> =
-        input.timing_points().iter().map(|tp| Line { id: tp.line(), raw: tp.time(), time: tp.time() + offset, red: tp.uninherited() }).collect();
+    let mut lines: Vec<Line> = input
+        .timing_points()
+        .iter()
+        .map(|tp| Line { id: tp.line(), raw: tp.time(), time: tp.time() + offset, red: tp.uninherited(), zero_bank: tp.sample_set() == Some(0) })
+        .collect();
     // Red before green at one time, file order otherwise (`cleanup.rs`, lazer's pending flush).
     lines.sort_by(|a, b| a.time.total_cmp(&b.time).then_with(|| b.red.cmp(&a.red)));
     let ms = |raw: f64| raw.round() as i64;
@@ -136,7 +140,7 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
             let (it, pre) = (&seg_items[k].0, seg_items[k].1);
             let action = if k == 0 {
                 if !line.red {
-                    Some(Action::Edit(line.id))
+                    Some(Action::Edit(line.id, line.zero_bank))
                 } else {
                     // A green line before the red line would lose to it: on the red line's own time,
                     // or later at the object time while that is still at or before the lookup.
@@ -210,8 +214,11 @@ pub(super) fn place(out: &mut OsuFile, input: &OsuFile, offset: f64, items: Vec<
                 continue;
             }
             match bounds[k] {
-                Some(Action::Edit(id)) => {
+                Some(Action::Edit(id, zero_bank)) => {
                     if out.set_field(id, 5, &it.target.to_string()).is_ok() {
+                        if zero_bank {
+                            let _ = out.set_field(id, 3, "2");
+                        }
                         placed.edited += 1;
                     }
                 }
@@ -240,7 +247,8 @@ fn green_line(input: &OsuFile, offset: f64, raw: f64, volume: i32) -> String {
     let x = raw + offset;
     let in_force = points_at_or_before(input, offset, x);
     let last = in_force.last();
-    let set = last.and_then(|tp| tp.sample_set()).unwrap_or_else(|| default_sample_set(input));
+    let set = crate::rules::ClientRules::Stable.timing_bank(last.and_then(|tp| tp.sample_set()), default_sample_set(input));
+    let set = if set == 0 { 1 } else { set };
     let index = last.and_then(|tp| tp.sample_index()).unwrap_or(0);
     let (meter, effects) = meter_and_effects(input, offset, x);
     format!("{},{},{meter},{set},{index},{volume},0,{effects}", time_text(raw), beat_length_text(input, offset, x))

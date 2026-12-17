@@ -211,9 +211,9 @@ impl Application {
         let playable_lanes = {
             let hits = self.document.as_ref().ok_or("Open a difficulty first")?.composer.history.document();
             let body = &hits.bodies()[index];
-            [Some(body.slide().clone()), body.whistle().then(|| body.whistle_lane()), (!body.ticks().is_empty()).then(|| body.tick().clone())]
+            body.playable_lanes().collect::<std::collections::BTreeSet<_>>()
         };
-        for id in playable_lanes.into_iter().flatten() {
+        for id in playable_lanes {
             let _ = self.ensure_slider_lane_clip(&id, true);
         }
         self.finish_lane_step(BODY_STEP, lane_step);
@@ -256,14 +256,19 @@ impl Application {
         let (target, volume) = {
             let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
             let body = doc.composer.hitsounds().bodies().get(index).ok_or("Slider body not found")?;
-            let id = match which {
-                SliderBodyPreview::Slide => body.slide().clone(),
-                SliderBodyPreview::Tick => body.tick().clone(),
-                SliderBodyPreview::Whistle => body.whistle_lane(),
-            };
-            (id, body.volume())
+            match which {
+                SliderBodyPreview::Slide => (body.slide().clone(), body.volume()),
+                SliderBodyPreview::Tick => {
+                    body.tick_events().next().map_or_else(|| (body.tick().clone(), body.volume()), |(_, lane, volume)| (lane.clone(), volume))
+                }
+                SliderBodyPreview::Whistle => (body.whistle_lane(), body.volume()),
+            }
         };
-        let source = self.ensure_slider_lane_clip(&target, false)?;
+        self.audition_slider_lane(&target, volume)
+    }
+
+    fn audition_slider_lane(&mut self, target: &SampleIdentity, volume: i32) -> Result<(), String> {
+        let source = self.ensure_slider_lane_clip(target, false)?;
         let gain = (volume as f32 / 100.0).clamp(0.05, 1.0);
         if let (Some(audio), Some(doc)) = (&self.audio, &self.document)
             && let Some(clip) = self.listen_clip(doc.composer.hitsounds(), &self.samples, &source)
@@ -408,19 +413,17 @@ impl Application {
     /// Auditions a slider tick at `time_ms`, playing its active custom `<set>-slidertick<N>`
     /// override when set or falling back to the slider's native tick sample.
     pub fn audition_slider_tick_at(&mut self, body_index: usize, time_ms: f64) -> Result<(), String> {
-        if let Some((set, idx)) = self.slider_tick_override_at(time_ms) {
-            let volume = self.slider_body_info(body_index).ok_or("Slider body not found")?.volume;
-            let id = SampleIdentity::Standard { set, sound: Sound::Slider(SliderSound::Tick), index: CustomIndex::new(idx) };
-            let source = self.ensure_slider_lane_clip(&id, false)?;
-            let gain = (volume as f32 / 100.0).clamp(0.05, 1.0);
-            if let (Some(audio), Some(doc)) = (&self.audio, &self.document)
-                && let Some(clip) = self.listen_clip(doc.composer.hitsounds(), &self.samples, &source)
-            {
-                audio.audition(clip.clone(), gain);
-            }
-            return Ok(());
-        }
-        self.audition_slider_body(body_index, SliderBodyPreview::Tick)
+        let doc = self.document.as_ref().ok_or("Open a difficulty first")?;
+        let body = doc.composer.hitsounds().bodies().get(body_index).ok_or("Slider body not found")?;
+        let (lane, volume) = if let Some(pair) = find_tick_pair(&doc.file, time_ms) {
+            let TickSound { sample_set: set, custom_index, volume } = pair.sound;
+            (SampleIdentity::Standard { set, sound: Sound::Slider(SliderSound::Tick), index: CustomIndex::new(custom_index) }, volume)
+        } else if let Some((_, lane, volume)) = body.tick_events().find(|(t, _, _)| t.ms().round() == time_ms.round()) {
+            (lane.clone(), volume)
+        } else {
+            (body.tick().clone(), body.volume())
+        };
+        self.audition_slider_lane(&lane, volume)
     }
 
     /// Atomically clears any custom tick override at `time_ms` and sets the slider body's native

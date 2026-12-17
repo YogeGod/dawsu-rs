@@ -240,12 +240,16 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
                 detail: format!("expected slider slide {}, but re-reading produced {}", format_sample(exp.slide()), format_sample(act.slide()),),
             });
         }
-        // Ticks read the body's index too: once the slide may move index, they are compared on their own.
-        if !exp.ticks().is_empty() && !same_body_sound(exp.tick(), act.tick(), &actual.folder_files) {
-            return Err(VerificationMismatch {
-                time_ms: Some(exp.start().ms()),
-                detail: format!("expected slider tick {}, but re-reading produced {}", format_sample(exp.tick()), format_sample(act.tick()),),
-            });
+        if exp.ticks().len() != act.ticks().len() {
+            return Err(VerificationMismatch { time_ms: Some(exp.start().ms()), detail: "slider tick count changed".into() });
+        }
+        for ((time, expected_tick, _), (_, actual_tick, _)) in exp.tick_events().zip(act.tick_events()) {
+            if !same_body_sound(expected_tick, actual_tick, &actual.folder_files) {
+                return Err(VerificationMismatch {
+                    time_ms: Some(time.ms()),
+                    detail: format!("expected slider tick {}, but re-reading produced {}", format_sample(expected_tick), format_sample(actual_tick)),
+                });
+            }
         }
         if exp.whistle() != act.whistle() {
             return Err(VerificationMismatch {
@@ -385,7 +389,7 @@ SliderTickRate:1\r\n\
         hits.set_volume(MomentId(0), 55);
         let compiled = compile_ok(&base, &hits, Placement::GreenLines);
         let text = String::from_utf8(compiled.to_bytes()).unwrap();
-        let tampered = text.replace("0:0:0:55:", "0:0:0:35:");
+        let tampered = text.replace("1:0:0:55:", "1:0:0:35:");
         assert_ne!(text, tampered);
 
         let err = verify_compiled_osu(tampered.as_bytes(), &hits, &[]).unwrap_err();

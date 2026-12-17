@@ -3,7 +3,7 @@
 //!
 //! osu! plays such an object at its own volume and ignores the green line's. Inside a curve's span
 //! the rasterizer writes the curve value into that volume part, adding no green line. The field is
-//! rewritten whole as `normal:addition:index:volume:file`, with only the volume changed, the way
+//! rewritten whole as `normal:addition:index:volume:file`, with an explicit normal bank on edited hits, the way
 //! compile writes it (`compile.rs:461-470`: field 5 on a circle, field 6 on a spinner).
 //!
 //! An own volume of 1-5 plays at 5 (`rules::played_volume`) and is never pushed lower (R15), so it
@@ -43,7 +43,7 @@ pub(super) fn classify(own: i32, played: &[i32]) -> OwnClass {
 
 /// Writes `volume` into the own volume part of circle or spinner `o` in `out`. Returns false when
 /// the object is neither, has no sample field, or the line refused the edit.
-pub(super) fn write(out: &mut OsuFile, o: &HitObject, volume: i32) -> bool {
+pub(super) fn write(out: &mut OsuFile, o: &HitObject, volume: i32, bank: &str) -> bool {
     let Some(h) = o.hit_sample() else { return false };
     let field = match o.kind() {
         ObjectKind::Circle => 5,
@@ -51,6 +51,7 @@ pub(super) fn write(out: &mut OsuFile, o: &HitObject, volume: i32) -> bool {
         _ => return false,
     };
     let file = h.filename.as_deref().unwrap_or_default();
-    let sample = format!("{}:{}:{}:{volume}:{file}", h.normal_set, h.addition_set, h.index);
+    let normal = if h.normal_set == 0 { bank.to_owned() } else { h.normal_set.to_string() };
+    let sample = format!("{normal}:{}:{}:{volume}:{file}", h.addition_set, h.index);
     out.set_field(o.line(), field, &sample).is_ok()
 }

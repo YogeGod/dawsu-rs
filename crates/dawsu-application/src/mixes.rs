@@ -1213,8 +1213,8 @@ mod tests {
         let fields: Vec<&str> = circle.split(',').collect();
         assert_eq!(fields[4].parse::<i32>().unwrap() & 4, 4, "the Finish flag stays: {circle}");
         let sample: Vec<&str> = fields[5].split(':').collect();
-        // The hitnormal's soft set comes from the timing line (0 = inherit); the additions are normal.
-        assert_eq!((sample[0], sample[1], sample[2]), ("0", "1", "100"), "{circle}");
+        // The edited hitnormal writes Soft explicitly. Its additions are Normal.
+        assert_eq!((sample[0], sample[1], sample[2]), ("2", "1", "100"), "{circle}");
         assert!(!circle.contains(PREFIX), "{circle}");
     }
 

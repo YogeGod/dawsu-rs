@@ -42,7 +42,7 @@ pub fn clean_up_green_lines(file: &OsuFile) -> Cleanup {
         }
         let speed = if beat_length < 0.0 { 100.0 / -beat_length } else { 1.0 };
         let now = Values {
-            bank: crate::lazer::control_points::bank_name(tp.sample_set().unwrap_or(default_bank)),
+            bank: (crate::lazer::control_points::bank_name(tp.sample_set().unwrap_or(default_bank)), tp.sample_set() == Some(0)),
             index: tp.sample_index().unwrap_or(0),
             volume: tp.volume().unwrap_or(default_volume).clamp(0, 100),
             velocity: speed.clamp(0.1, 10.0),
@@ -120,7 +120,7 @@ pub fn remove_superseded_same_time_green_lines(before: &OsuFile, after: &OsuFile
 
 #[derive(Debug, PartialEq)]
 struct Values {
-    bank: String,
+    bank: (String, bool),
     index: i32,
     volume: i32,
     velocity: f64,

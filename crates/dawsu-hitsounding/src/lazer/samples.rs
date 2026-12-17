@@ -20,7 +20,7 @@ pub const DEFAULT_BANK: &str = "normal";
 const NORMAL: i32 = 1;
 pub(crate) const WHISTLE: i32 = 2;
 const FINISH: i32 = 4;
-const CLAP: i32 = 8;
+pub(crate) const CLAP: i32 = 8;
 
 /// `SampleBankInfo`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +144,10 @@ impl LegacySample {
         self.with(Some(name), None, None, None)
     }
 
+    pub(crate) fn at_tick(&self, point: &SamplePointData) -> Self {
+        self.with(None, None, Some(point.volume), Some(point.custom_sample_bank))
+    }
+
     /// A copy (`o.With()`), as `PopulateNodeSamples` makes.
     pub fn copied(&self) -> LegacySample {
         self.with(None, None, None, None)
@@ -257,7 +261,7 @@ mod tests {
     #[test]
     fn applying_a_point_fills_what_the_object_left_open() {
         let s = LegacySample::legacy(HIT_NORMAL, None, 0, true, 0, false);
-        let p = SamplePointData { time: 0.0, bank: "soft".into(), volume: 60, custom_sample_bank: 3 };
+        let p = SamplePointData { time: 0.0, raw_bank: Some(2), bank: "soft".into(), volume: 60, custom_sample_bank: 3 };
         let a = s.apply(Some(&p));
         assert_eq!((a.bank.as_str(), a.volume, a.suffix.as_deref(), a.bank_specified), ("soft", 60, Some("3"), true));
     }

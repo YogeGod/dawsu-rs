@@ -33,7 +33,8 @@ fn every_sample(o: &ObjectAnswer) -> Vec<&Sample> {
 #[test]
 fn invariant_4_sample_set_0_plays_normal_and_a_missing_field_plays_the_map_default() {
     let zero = map("0,500,4,0,0,100,1,0", "256,192,100,1,0,0:0:0:0:");
-    assert_eq!(objects(&zero, &[])[0].samples[0].lazer.bank, "normal");
+    let Answer::Objects(lazer) = dawsu_hitsounding::rules::answer_for(&zero, &[], dawsu_hitsounding::rules::ClientRules::Lazer) else { unreachable!() };
+    assert_eq!(lazer[0].samples[0].lazer.bank, "normal");
     let missing = map("0,500,4", "256,192,100,1,0,0:0:0:0:");
     assert_eq!(objects(&missing, &[])[0].samples[0].lazer.bank, "soft", "the map's [General] SampleSet");
 }
@@ -126,4 +127,50 @@ fn invariant_9d_volumes_are_clamped_to_the_played_range() {
     let quiet = map("0,500,4,2,0,100,1,0", "256,192,100,1,0,0:0:0:3:");
     let s = &objects(&quiet, &[])[0].samples[0];
     assert_eq!((s.lazer.volume, s.played_volume), (3, 5), "lazer keeps 3; it plays at 5");
+}
+
+#[test]
+fn stable_zero_and_filename_clap() {
+    let file = map("0,500,4,1,1,100,1,0\r\n100,-100,4,0,1,100,0,0", "256,192,100,1,0,0:0:0:0:\r\n256,192,200,1,8,0:0:0:0:x.wav");
+    let hits = objects(&file, &[]);
+    assert_eq!(hits[0].samples[0].lazer.bank, "soft");
+    assert_eq!(hits[1].samples.len(), 1);
+    use dawsu_hitsounding::rules::{ClientRules, answer_for};
+    let Answer::Objects(lazer) = answer_for(&file, &[], ClientRules::Lazer) else { unreachable!() };
+    assert_eq!(lazer[0].sample_point.as_ref().unwrap().raw_bank, Some(0));
+    assert_eq!(lazer[0].samples[0].lazer.bank, "normal");
+    assert_eq!(lazer[1].samples.len(), 2);
+}
+
+#[test]
+fn compatibility_advisories_exclude_mutes_and_unused_points() {
+    use dawsu_hitsounding::rules::compatibility_warnings;
+    let muted = OsuFile::read(include_bytes!("../../../tests/fixtures/oracle-cases/raster-slider-tail-mute.osu").to_vec()).file;
+    assert_eq!(compatibility_warnings(&muted), Vec::<String>::new());
+    for volume in [5, 6, 7, 8] {
+        let file = map("0,500,4,1,1,80,1,0\r\n1000,-100,4,1,1,5,0,0", &format!("256,192,100,1,0,0:0:0:{volume}:"));
+        assert_eq!(compatibility_warnings(&file).len(), usize::from(volume < 8));
+    }
+    let file = map("0,500,4,0,1,6,1,0", "256,192,100,1,8,0:0:0:0:x.wav");
+    assert_eq!(compatibility_warnings(&file).len(), 3);
+    let file = map("0,500,4,1,1,80,1,0", "256,192,100,1,0,1:0:0:0:x.wav");
+    assert!(compatibility_warnings(&file).is_empty());
+}
+
+#[test]
+fn stable_tick_changes_reach_cues_but_lazer_keeps_start() {
+    use dawsu_hitsounding::rules::{ClientRules, PartKind, answer_for, compatibility_warnings};
+    use dawsu_hitsounding::{Decompiled, cue_list, decompile};
+    let file = map("0,500,4,1,1,80,1,0\r\n1700,-100,4,1,3,40,0,0", "256,192,1000,2,0,L|556:192,1,300");
+    assert_eq!(compatibility_warnings(&file).len(), 1);
+    let Answer::Objects(lazer) = answer_for(&file, &[], ClientRules::Lazer) else { unreachable!() };
+    let ticks = lazer[0].slider.as_ref().unwrap().parts.iter().filter(|p| p.kind == PartKind::Tick);
+    assert_eq!(ticks.map(|p| p.samples[0].played_volume).collect::<Vec<_>>(), [80, 80]);
+    let Decompiled::Done(h) = decompile(&file, &[], &|| false, &mut |_, _| {}) else { unreachable!() };
+    let events: Vec<_> = h.bodies()[0].tick_events().collect();
+    assert_ne!(events[0].1, events[1].1);
+    assert_eq!((events[0].2, events[1].2), (80, 40));
+    let cues = cue_list(&h, &[], &[events[1].1.clone()]);
+    assert_eq!(cues.len(), 1);
+    assert_eq!((cues[0].time().ms(), cues[0].gain()), (2000.0, 0.4));
 }
