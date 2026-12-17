@@ -2,8 +2,10 @@
 //! the Preferences switches and the Help menu rows. Off means no mascot and no worker thread.
 
 use super::test_helper::{build_helper_harness_with, with_helper};
+#[cfg(feature = "test-helper")]
+use crate::debug_drawer::test_helper::DEVELOPER_LABEL;
 use crate::debug_drawer::test_helper::{
-    self as helper, DEVELOPER_LABEL, MASCOT_LABEL, MENU_OPEN, MENU_TOGGLE, SHOW_LABEL, WELCOME_LATER, WELCOME_NO, WELCOME_TITLE, WELCOME_YES,
+    self as helper, MASCOT_LABEL, MENU_OPEN, MENU_TOGGLE, SHOW_LABEL, WELCOME_LATER, WELCOME_NO, WELCOME_TITLE, WELCOME_YES,
 };
 use crate::theme;
 use dawsu_application::{Application, HelperPreferences};
@@ -11,7 +13,9 @@ use dawsu_test_support::Scratch;
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
+#[cfg(feature = "test-helper")]
 use std::sync::atomic::Ordering;
+#[cfg(feature = "test-helper")]
 use std::time::{Duration, Instant};
 
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
@@ -31,6 +35,7 @@ fn first_start_asks_once_and_no_keeps_the_helper_away() {
     assert!(harness.query_by_label(WELCOME_TITLE).is_some(), "the first start asks");
     assert!(harness.query_by_label(WELCOME_LATER).is_some(), "the question says it can be changed later");
     assert!(harness.query_by_label(MASCOT_LABEL).is_none(), "no mascot before the answer");
+    #[cfg(feature = "test-helper")]
     assert!(!with_helper(&harness, |h| h.has_worker()), "no helper thread before the answer");
 
     harness.get_by_label(WELCOME_NO).click();
@@ -40,6 +45,7 @@ fn first_start_asks_once_and_no_keeps_the_helper_away() {
     assert_eq!(harness.state().app.preferences().helper, HelperPreferences { asked: true, ..HelperPreferences::default() });
     assert!(harness.query_by_label(WELCOME_TITLE).is_none(), "the question is gone");
     assert!(harness.query_by_label(MASCOT_LABEL).is_none(), "No: no mascot");
+    #[cfg(feature = "test-helper")]
     assert!(!with_helper(&harness, |h| h.has_worker()), "No: no helper thread");
     drop(harness);
 
@@ -62,22 +68,26 @@ fn yes_shows_the_helper_and_opens_it() {
     assert!(prefs.asked && prefs.enabled, "Yes turns the helper on: {prefs:?}");
     // The developer tools (Claude chat, checklist) come on by themselves in test builds only.
     assert_eq!(prefs.developer, cfg!(feature = "test-helper"));
+    #[cfg(feature = "test-helper")]
     assert_eq!(with_helper(&harness, |h| h.has_worker()), cfg!(feature = "test-helper"), "the helper thread runs only with the developer tools");
     assert!(harness.query_by_label(MASCOT_LABEL).is_some(), "Yes: the mascot shows");
     assert!(with_helper(&harness, |h| h.panel.open), "Yes opens the panel once, to explain itself");
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn turning_the_helper_off_removes_the_mascot_and_stops_the_thread() {
     let scratch = Scratch::new("helper-turn-off");
     let (mut harness, _) = build_helper_harness_with(&scratch, SIZE, 1.0, helper::ALL_ON);
     harness.step();
     assert!(harness.query_by_label(MASCOT_LABEL).is_some());
+    #[cfg(feature = "test-helper")]
     let alive = with_helper(&harness, |h| h.worker_alive());
     harness.state_mut().app.update_preferences(|p| p.helper.enabled = false);
     harness.step();
     harness.step();
     assert!(harness.query_by_label(MASCOT_LABEL).is_none(), "off: no mascot");
+    #[cfg(feature = "test-helper")]
     assert!(!with_helper(&harness, |h| h.has_worker()), "off: the worker is let go");
     let deadline = Instant::now() + Duration::from_secs(10);
     while alive.load(Ordering::SeqCst) {
@@ -89,6 +99,7 @@ fn turning_the_helper_off_removes_the_mascot_and_stops_the_thread() {
     harness.step();
     harness.step();
     assert!(harness.query_by_label(MASCOT_LABEL).is_some(), "on again: the mascot is back");
+    #[cfg(feature = "test-helper")]
     assert!(with_helper(&harness, |h| h.has_worker()), "on again: the worker runs");
 }
 
@@ -113,9 +124,14 @@ fn the_preferences_switches_turn_the_helper_and_its_developer_tools_on_and_off()
     harness.run();
     let prefs = harness.state().preferences().helper;
     assert!(prefs.enabled && prefs.asked && !prefs.developer, "the switch turns it on and answers the first-start question: {prefs:?}");
-    harness.get_by_label(DEVELOPER_LABEL).click();
-    harness.run();
-    assert!(harness.state().preferences().helper.developer);
+    #[cfg(feature = "test-helper")]
+    {
+        harness.get_by_label(DEVELOPER_LABEL).click();
+        harness.run();
+        assert!(harness.state().preferences().helper.developer);
+    }
+    #[cfg(not(feature = "test-helper"))]
+    assert!(harness.query_by_label("Developer tools").is_none());
     harness.get_by_label(SHOW_LABEL).click();
     harness.run();
     assert!(!harness.state().preferences().helper.enabled);

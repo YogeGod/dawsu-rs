@@ -321,16 +321,21 @@ test("the default dawsu-native build still bundles the osu! default sounds", () 
 });
 
 // GUI Test Helper (plan 2026-12-11-gui-test-helper, 3.9 item 3): a default build of the editor never
-// links dawsu-test-helper; only `--features test-helper` (test builds) does.
+// links dawsu-test-helper; beta builds link reporting and developer builds add recording.
 test("a default dawsu-native build never contains the GUI Test Helper", () => {
   const plain = cargoTree(["-e", "normal", "--prefix", "none"]);
   assert.doesNotMatch(plain, /dawsu-test-helper/);
+  const beta = cargoTree(["-e", "normal", "--prefix", "none", "--features", "beta-helper"]);
+  const combined = cargoTree(["-e", "normal", "--prefix", "none", "--features", "beta-helper,test-helper"]);
+  assert.match(beta, /dawsu-test-helper/);
   const helper = cargoTree(["-e", "normal", "--prefix", "none", "--features", "test-helper"]);
   assert.match(helper, /dawsu-test-helper/, "positive control: the test-helper feature pulls in the crate");
   // The bug recorder's GIF writer (S4) is test-build only: `gif` and `color_quant` come in
   // through dawsu-test-helper's `image` features and never into a default build.
   for (const krate of ["gif", "color_quant"]) {
     const line = new RegExp(`^${krate} v`, "m");
+    assert.doesNotMatch(beta, line);
+    assert.match(combined, line);
     assert.doesNotMatch(plain, line, `${krate} in a default build`);
     assert.match(helper, line, `positive control: the test-helper feature pulls in ${krate}`);
   }
@@ -427,7 +432,7 @@ test("every release scan and the test-build check look for the marker the app ca
   // release.yml: every release build of the editor is scanned before it is packaged.
   const lines = readFileSync(join(repoRoot, ".github", "workflows", "release.yml"), "utf8").split(/\r?\n/);
   const builds = lines.flatMap((line, i) => (line.includes("cargo build --release -p dawsu-native") ? [i] : []));
-  assert.equal(builds.length, 3, "one release build per platform");
+  assert.ok(lines.some(line => line.includes("tools/package-release.ps1") && line.includes("@channel") && !line.includes("-SkipBuild")));
   for (const start of builds) {
     const packageAt = lines.findIndex((line, i) => i > start && /tools\/package-/.test(line));
     assert.ok(packageAt > start, `no package step after release.yml line ${start + 1}`);
@@ -450,9 +455,43 @@ test("the test-build refusal survives colored PowerShell continuation lines", ()
   assert.match(unwrapErrorView(wrapped), PACKAGE_REFUSAL);
 });
 
-// Runs a copy of package-release.ps1 in a scratch repo whose target\release holds `exeBytes`, the
-// way release.yml runs it (-SkipBuild). Nothing is written in the real repo.
-function packageRelease(shell, exeBytes, packName) {
+test("Windows release selects public feedback only for a validated beta", { skip: !windowsShells.includes("pwsh") }, () => {
+  const yaml = readFileSync(join(repoRoot, ".github/workflows/release.yml"), "utf8").replace(/\r/g, "");
+  const step = yaml.match(/^          \$ver = \$env:INPUT_VERSION[\s\S]*?^          \.\/tools\/package-release\.ps1 .*$/m)?.[0];
+  assert.ok(step);
+  assert.doesNotMatch(step, /-SkipBuild/);
+  const dir = mkdtempSync(join(tmpdir(), "dawsu-release-channel-"));
+  try {
+    mkdirSync(join(dir, "tools"));
+    writeFileSync(join(dir, "tools/package-release.ps1"), 'param([string]$Version,[switch]$BetaHelper,[switch]$RequireVst3Host)\n"$Version $BetaHelper $RequireVst3Host"');
+    for (const [tag, input, expected, event = tag && !input ? "push" : "workflow_dispatch"] of [
+      ["v2.1.0-beta.1", "", "2.1.0-beta.1 True True"],
+      ["", "2.1.0-beta.2", "2.1.0-beta.2 True True"],
+      ["v2.1.0", "", "2.1.0 False True"],
+      ["", "2.1.0-alpha.1", "2.1.0-alpha.1 False True"],
+      ["v2.1.0-beta.1", "", undefined, "workflow_dispatch"], ["2.1.0-beta.1", ""],
+      ["v2.1.0-beta.1", "2.1.0"], ["", ""], ["", "2.1.0-beta.x"], ["v2.1.0-beta.01", ""],
+    ]) {
+      const result = spawnSync("pwsh", ["-NoProfile", "-Command", step], {
+        cwd: dir, encoding: "utf8",
+        env: { ...process.env, GITHUB_EVENT_NAME: event, INPUT_VERSION: input, REF_TYPE: tag ? "tag" : "branch", REF_NAME: tag || "main" },
+      });
+      if (expected) {
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim().split(/\r?\n/).at(-1), expected);
+      } else {
+        assert.notEqual(result.status, 0);
+        assert.equal(result.stdout.trim(), "");
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Runs a copy of package-release.ps1 in a scratch repo whose target\release holds `exeBytes`, for
+// local -SkipBuild checks. Nothing is written in the real repo.
+function packageRelease(shell, exeBytes, packName, extra = [], build = false) {
   const dir = mkdtempSync(join(tmpdir(), "dawsu-package-release-"));
   for (const rel of ["tools/package-release.ps1", "tools/semver-pe.ps1", "Cargo.toml", "apps/native/Cargo.toml", "LICENSE", "README.md", "PRIVACY.md", "THIRD-PARTY-NOTICES.md"]) {
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
@@ -465,6 +504,19 @@ function packageRelease(shell, exeBytes, packName) {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([key]) => !["CARGO_TARGET_DIR", "PSMODULEPATH"].includes(key.toUpperCase()))
   );
+  if (build) {
+    // Exercise the real package script without compiling. A successful fake build leaves
+    // the planted binary in place so the post-build marker scan must still reject it.
+    writeFileSync(join(dir, "apps/native/Cargo.toml"), 'version = "2.1.0-beta.1"\n');
+    writeFileSync(join(dir, "cargo.cmd"), [
+      "@echo off", "echo invoked %*", "if defined DAWSU_GITHUB_CLIENT_ID exit /b 41",
+      "if defined DAWSU_REPORT_RELAY exit /b 42", "exit /b 0", "",
+    ].join("\r\n"));
+    const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
+    env[key] = dir + ";" + env[key];
+    env.DAWSU_GITHUB_CLIENT_ID = "fixture";
+    env.DAWSU_REPORT_RELAY = "fixture";
+  }
   const options = packName ? ["-ApprovedPacksDir", join(dir, "packs")] : ["-SkipInstaller"];
   if (packName) {
     const drums = join(dir, "packs", "Drums");
@@ -472,7 +524,7 @@ function packageRelease(shell, exeBytes, packName) {
     writeFileSync(join(drums, "CREDITS.md"), "Test pack");
     writeFileSync(join(drums, packName), "test");
   }
-  const res = spawnSync(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(dir, "tools", "package-release.ps1"), "-SkipBuild", ...options], {
+  const res = spawnSync(shell, ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(dir, "tools", "package-release.ps1"), ...(build ? [] : ["-SkipBuild"]), ...options, ...extra], {
     env,
     encoding: "utf8",
   });
@@ -488,6 +540,24 @@ function packageRelease(shell, exeBytes, packName) {
 }
 
 for (const shell of windowsShells) {
+  test(`fresh beta builds clear sending credentials and scan the result (${shell})`, () => {
+    const marked = packageRelease(shell, fakeExe(true), undefined, ["-BetaHelper", "-Version", "2.1.0-beta.1"], true);
+    assert.notEqual(marked.status, 0);
+    assert.match(marked.output, /invoked build -p dawsu-native --locked --release --features beta-helper/);
+    assert.match(marked.output, PACKAGE_REFUSAL);
+    assert.ok(!marked.staged && !marked.zipped);
+    const conflict = packageRelease(shell, fakeExe(false), undefined, ["-BetaHelper", "-Version", "2.1.0"], true);
+    assert.notEqual(conflict.status, 0);
+    assert.match(conflict.output, /Version mismatch/);
+    assert.doesNotMatch(conflict.output, /invoked build/);
+    assert.ok(!conflict.staged && !conflict.zipped);
+  });
+  test(`beta cannot reuse a stale marker-free executable (${shell})`, () => {
+    const stale = packageRelease(shell, fakeExe(false), undefined, ["-BetaHelper"]);
+    assert.notEqual(stale.status, 0);
+    assert.match(stale.output, /BetaHelper cannot be combined with -SkipBuild/);
+    assert.ok(!stale.staged && !stale.zipped);
+  });
   test(`package-release.ps1 rejects excluded audio before staging (${shell})`, () => {
     const rejected = packageRelease(shell, fakeExe(false), "GGD kick.wav");
     assert.notEqual(rejected.status, 0, rejected.output);

@@ -23,7 +23,7 @@ fn element() -> Element {
 
 fn png(width: u32, height: u32) -> Vec<u8> {
     let rgba: Vec<u8> = (0..width * height).flat_map(|i| [(i % 251) as u8, 80, 160, 255]).collect();
-    crate::recording::encode_png(&rgba, width, height).unwrap()
+    crate::encode_png(&rgba, width, height).unwrap()
 }
 
 fn status(stage: Stage) -> IdeaStatus {

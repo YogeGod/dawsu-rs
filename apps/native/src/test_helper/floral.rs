@@ -1,6 +1,8 @@
 //! Rose paper and ink for helper areas only. All ornaments are paint, with no hit targets.
 use crate::theme;
-use eframe::egui::{self, Color32, Painter, Pos2, Rect, Shape, Stroke, pos2, vec2};
+use eframe::egui::{self, Color32, Painter, Pos2, Shape, Stroke, vec2};
+#[cfg(feature = "test-helper")]
+use eframe::egui::{Rect, pos2};
 
 const INK: Color32 = Color32::from_rgb(72, 32, 62);
 const ROSE: Color32 = Color32::from_rgb(164, 34, 88);
@@ -69,6 +71,7 @@ pub(super) fn header(ui: &mut egui::Ui) {
 }
 
 /// A small branch in the free end of the tab row, even when the page is full.
+#[cfg(feature = "test-helper")]
 pub(super) fn sprig(ui: &egui::Ui) {
     let room = ui.available_rect_before_wrap();
     if room.width() < 74.0 {
@@ -84,6 +87,7 @@ pub(super) fn sprig(ui: &egui::Ui) {
 }
 
 /// A flowering branch in the unused space below the empty chat hint.
+#[cfg(feature = "test-helper")]
 pub(super) fn orchard(ui: &egui::Ui, rect: Rect) {
     let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     let at = |x: f32, y: f32| pos2(rect.right() - x, rect.bottom() - y);
@@ -122,10 +126,12 @@ pub(super) fn orchard(ui: &egui::Ui, rect: Rect) {
     }
 }
 
+#[cfg(feature = "test-helper")]
 pub(super) fn page(ui: &egui::Ui, rect: Rect) {
     ui.painter().rect(rect.expand(3.), 9., WHITE, Stroke::new(1., LINE), egui::StrokeKind::Inside);
 }
 
+#[cfg(feature = "test-helper")]
 pub(super) fn message(ui: &mut egui::Ui, who: &str, text: &str, mine: bool) {
     let fill = if mine { PAPER } else { Color32::from_rgb(246, 232, 247) };
     egui::Frame::new().inner_margin(7).corner_radius(8).fill(fill).show(ui, |ui| {

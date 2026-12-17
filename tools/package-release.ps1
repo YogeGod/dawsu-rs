@@ -26,12 +26,14 @@ param(
     [ValidateSet("release", "debug")]
     [string]$Profile = "release",
     [string]$OutputDir = "",
+    [switch]$BetaHelper,
     [switch]$SkipBuild,
     [switch]$SkipInstaller,
     [switch]$RequireVst3Host,
     [string]$ApprovedPacksDir = ""
 )
 
+if ($BetaHelper -and $SkipBuild) { throw "-BetaHelper cannot be combined with -SkipBuild." }
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
@@ -75,12 +77,13 @@ if ($toml -match '(?m)^version\s*=\s*"([^"]+)"') {
 } else {
     throw "Could not read version from $CargoTomlPath"
 }
-if (-not $Version) {
-    $Version = $CargoVersion
-} elseif ($Version.TrimStart("v", "V") -ne $CargoVersion) {
+if ($Version -and ($Version -creplace "^[vV]", "") -cne $CargoVersion) {
     throw "Version mismatch: -Version $Version but Cargo.toml has $CargoVersion."
 }
-$Version = $Version.TrimStart("v", "V")
+$Version = $CargoVersion
+if ($BetaHelper -and $Version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+-beta\.(0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+    throw "-BetaHelper requires a beta version."
+}
 
 if (-not $OutputDir) {
     $OutputDir = Join-Path $RepoRoot "dist\release"
@@ -130,11 +133,18 @@ if (-not $SkipBuild) {
     if ($Profile -eq "release") {
         $cargoArgs += "--release"
     }
+    if ($BetaHelper) { $cargoArgs += @("--features", "beta-helper") }
     Push-Location $RepoRoot
     try {
+        $client = $env:DAWSU_GITHUB_CLIENT_ID
+        $relay = $env:DAWSU_REPORT_RELAY
+        $env:DAWSU_GITHUB_CLIENT_ID = $null
+        $env:DAWSU_REPORT_RELAY = $null
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
     } finally {
+        $env:DAWSU_GITHUB_CLIENT_ID = $client
+        $env:DAWSU_REPORT_RELAY = $relay
         Pop-Location
     }
 }

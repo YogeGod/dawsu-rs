@@ -16,6 +16,8 @@ pub(crate) const MAX_CHARS: usize = 90;
 
 /// What happened in the helper; each event has its own group of lines.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Keep the full set of mascot states for animation and line tests.
+#[cfg_attr(not(feature = "test-helper"), allow(dead_code))]
 pub(crate) enum Event {
     /// A bug report was saved.
     BugSaved,

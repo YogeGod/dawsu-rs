@@ -8,6 +8,7 @@ use eframe::egui::{self, RichText};
 use std::sync::Arc;
 
 pub(crate) const SHOW_LABEL: &str = "Show the test helper";
+#[cfg(feature = "test-helper")]
 pub(crate) const DEVELOPER_LABEL: &str = "Developer tools";
 /// The Help menu's on/off row.
 pub(crate) const MENU_TOGGLE: &str = "Test helper";
@@ -31,6 +32,7 @@ pub(crate) fn section(ui: &mut egui::Ui, app: &mut Application) {
     crate::chrome::switch_row(ui, &mut next.enabled, SHOW_LABEL, true)
         .on_hover_text("A small helper in the corner. Report a bug or share an idea in about 30 seconds. Nothing is sent by itself.");
     ui.add(egui::Label::new(RichText::new("Off: no helper, no background work. dawsu! works the same without it.").small().color(palette.muted)).wrap());
+    #[cfg(feature = "test-helper")]
     crate::chrome::switch_row(ui, &mut next.developer, DEVELOPER_LABEL, next.enabled)
         .on_hover_text("For the dawsu! developer: chat with Claude and the test checklist. Testers can leave this off.");
     if next != before {

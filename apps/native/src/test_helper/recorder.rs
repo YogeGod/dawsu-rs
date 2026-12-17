@@ -12,38 +12,67 @@
 //! collapsed mascot away from the box and asks for picture 0 -> one picture every 250 ms of egui
 //! time until 5 s, 20 pictures or a stop -> the worker says how many it kept -> Save or Discard.
 
+#[cfg(feature = "test-helper")]
 use super::box_tool::BoxTool;
+#[cfg(feature = "test-helper")]
 use dawsu_test_helper::bug::AppState;
+#[cfg(feature = "test-helper")]
 use dawsu_test_helper::protocol::Rect as WireRect;
+#[cfg(feature = "test-helper")]
 use dawsu_test_helper::recording::{EndReason, MAX_FRAMES, RECORD_MS, SHOT_EVERY_MS, TOO_LARGE, window_too_large};
+#[cfg(all(test, not(feature = "test-helper")))]
+use eframe::egui::Rect;
+#[cfg(not(feature = "test-helper"))]
+use eframe::egui::{self, ColorImage};
+#[cfg(feature = "test-helper")]
 use eframe::egui::{self, ColorImage, Event, Key, Modifiers, RawInput, Rect, vec2};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(not(feature = "test-helper"))]
+use std::sync::mpsc::SyncSender;
+#[cfg(feature = "test-helper")]
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+#[cfg(feature = "test-helper")]
 use std::time::Duration;
 
+#[cfg(feature = "test-helper")]
 pub(crate) const RECORD_LABEL: &str = "Record a bug";
+#[cfg(feature = "test-helper")]
 pub(crate) const RECORD_NOW_LABEL: &str = "Record";
+#[cfg(feature = "test-helper")]
 pub(crate) const REDRAG_LABEL: &str = "Drag again";
+#[cfg(feature = "test-helper")]
 pub(crate) const CANCEL_LABEL: &str = "Cancel";
+#[cfg(feature = "test-helper")]
 pub(crate) const STOP_LABEL: &str = "Stop recording";
+#[cfg(feature = "test-helper")]
 pub(crate) const SAVE_LABEL: &str = "Save bug";
+#[cfg(feature = "test-helper")]
 pub(crate) const DISCARD_LABEL: &str = "Discard";
+#[cfg(feature = "test-helper")]
 pub(crate) const NOTE_LABEL: &str = "What went wrong";
+#[cfg(feature = "test-helper")]
 pub(crate) const BOX_HINT: &str = "Drag a box over the bug. Esc cancels.";
+#[cfg(feature = "test-helper")]
 pub(crate) const READY_HINT: &str = "Press Record (or Enter), then make the bug happen.";
 /// Pictures that may wait for the worker (plan 3.5): at most 4 whole windows in memory.
+#[cfg(feature = "test-helper")]
 pub(crate) const CHANNEL_SLOTS: usize = 4;
 /// The outline is drawn this far outside the box, so it is never in a picture of the box.
+#[cfg(feature = "test-helper")]
 pub(crate) const OUTLINE_GAP: f32 = 2.0;
+#[cfg(feature = "test-helper")]
 pub(crate) const OUTLINE_WIDTH: f32 = 2.0;
 /// The collapsed mascot with its red dot and countdown.
+#[cfg(feature = "test-helper")]
 pub(crate) const COLLAPSED_SIZE: egui::Vec2 = vec2(56.0, 64.0);
+#[cfg(feature = "test-helper")]
 const CORNER_MARGIN: f32 = 12.0;
 
 /// One picture of the whole window, with the points-to-pixels factor at request time.
 pub(crate) struct Shot {
     pub(crate) image: Arc<ColorImage>,
+    #[cfg_attr(not(feature = "test-helper"), allow(dead_code))]
     pub(crate) pixels_per_point: f32,
 }
 
@@ -87,6 +116,7 @@ impl Deliver {
 }
 
 #[cfg(test)]
+#[cfg(feature = "test-helper")]
 impl Deliver {
     pub(crate) fn for_test(tx: Option<SyncSender<Shot>>, pixels_per_point: f32, counters: Arc<Counters>) -> Deliver {
         Deliver { tx, pixels_per_point, counters }
@@ -111,6 +141,7 @@ impl FrameSource for EguiFrames {
 }
 
 /// What the worker needs to start a recording.
+#[cfg(feature = "test-helper")]
 pub(crate) struct Started {
     pub(crate) shots: Receiver<Shot>,
     pub(crate) counters: Arc<Counters>,
@@ -119,6 +150,7 @@ pub(crate) struct Started {
 
 /// The egui side has stopped asking for pictures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "test-helper")]
 pub(crate) struct Finished {
     pub(crate) asked: u32,
     pub(crate) stopped: bool,
@@ -126,6 +158,7 @@ pub(crate) struct Finished {
 
 /// When the recorder needs the next frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg(feature = "test-helper")]
 pub(crate) enum Wake {
     None,
     Now,
@@ -134,6 +167,7 @@ pub(crate) enum Wake {
 
 /// Why Record was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg(feature = "test-helper")]
 pub(crate) enum Refused {
     /// No box was dragged (or it lies outside the window).
     NoBox,
@@ -142,6 +176,7 @@ pub(crate) enum Refused {
 }
 
 /// A recording in progress.
+#[cfg(feature = "test-helper")]
 pub(crate) struct Recording {
     pub(crate) box_points: Rect,
     /// egui time of the first collapsed pass (picture 0).
@@ -157,6 +192,7 @@ pub(crate) struct Recording {
     pub(crate) finished: bool,
 }
 
+#[cfg(feature = "test-helper")]
 impl Recording {
     /// Seconds left of the 5 s, for the countdown.
     pub(crate) fn remaining(&self, now: f64) -> f64 {
@@ -167,6 +203,7 @@ impl Recording {
 
 /// The owner's review after a recording: the worker's count, the note, Save or Discard.
 #[derive(Debug, Default)]
+#[cfg(feature = "test-helper")]
 pub(crate) struct Review {
     /// Pictures kept and why the recording ended; `None` until the worker says.
     pub(crate) frames: Option<(u32, EndReason)>,
@@ -176,6 +213,7 @@ pub(crate) struct Review {
 
 /// Where "Record a bug" is.
 #[derive(Default)]
+#[cfg(feature = "test-helper")]
 pub(crate) enum Stage {
     #[default]
     Off,
@@ -187,19 +225,26 @@ pub(crate) enum Stage {
 
 /// "Record a bug": lives in the helper; only the egui thread touches it.
 pub(crate) struct Recorder {
+    #[cfg(feature = "test-helper")]
     pub(crate) stage: Stage,
     pub(crate) source: Box<dyn FrameSource>,
     /// One line for the owner, for example [`TOO_LARGE`].
+    #[cfg(feature = "test-helper")]
     pub(crate) message: Option<String>,
     /// Enter asked for Record (taken in `input_hook`).
+    #[cfg(feature = "test-helper")]
     enter: bool,
     /// Esc asked to put the box away while it waits for Record.
+    #[cfg(feature = "test-helper")]
     escape: bool,
     /// The app's state at Record; `publish_state` fills in the editor's part on the next pass.
+    #[cfg(feature = "test-helper")]
     pub(crate) state: Option<AppState>,
+    #[cfg(feature = "test-helper")]
     pub(crate) wants_state: bool,
 }
 
+#[cfg(feature = "test-helper")]
 impl Default for Recorder {
     fn default() -> Recorder {
         Recorder { stage: Stage::Off, source: Box::new(EguiFrames), message: None, enter: false, escape: false, state: None, wants_state: false }
@@ -207,10 +252,12 @@ impl Default for Recorder {
 }
 
 /// The window's size in points and its points-to-pixels factor.
+#[cfg(any(test, feature = "test-helper"))]
 pub(crate) fn window(ctx: &egui::Context) -> (Rect, f32) {
     (ctx.content_rect(), ctx.pixels_per_point())
 }
 
+#[cfg(feature = "test-helper")]
 impl Recorder {
     pub(crate) fn is_recording(&self) -> bool {
         matches!(self.stage, Stage::Recording(_))
@@ -396,6 +443,7 @@ impl Recorder {
 
 /// The rectangle whose outside edge carries the recording outline (`StrokeKind::Outside`), so
 /// the stroke lies between [`OUTLINE_GAP`] and `OUTLINE_GAP + OUTLINE_WIDTH` outside the box.
+#[cfg(feature = "test-helper")]
 pub(crate) fn outline_rect(box_points: Rect) -> Rect {
     box_points.expand(OUTLINE_GAP)
 }
@@ -404,6 +452,7 @@ pub(crate) fn outline_rect(box_points: Rect) -> Rect {
 /// it), so it never jumps over the app's controls (T9). Only when that spot touches the box or
 /// its outline does it move, to the window corner nearest `home` that stays clear of both.
 /// `None`: no corner is clear (a whole-window box), so the mascot, red dot and countdown are hidden.
+#[cfg(feature = "test-helper")]
 pub(crate) fn collapsed_rect(screen: Rect, box_points: Rect, home: Rect) -> Option<Rect> {
     let keep_out = box_points.expand(OUTLINE_GAP + OUTLINE_WIDTH + 1.0);
     let size = COLLAPSED_SIZE;
@@ -425,6 +474,13 @@ pub(crate) fn collapsed_rect(screen: Rect, box_points: Rect, home: Rect) -> Opti
         .map(|min| Rect::from_min_size(min, size))
         .filter(clear)
         .min_by(|a, b| a.center().distance(home.center()).total_cmp(&b.center().distance(home.center())))
+}
+
+#[cfg(not(feature = "test-helper"))]
+impl Default for Recorder {
+    fn default() -> Self {
+        Self { source: Box::new(EguiFrames) }
+    }
 }
 
 #[cfg(test)]
@@ -485,4 +541,5 @@ pub(crate) mod fake {
 }
 
 #[cfg(test)]
+#[cfg(feature = "test-helper")]
 mod tests;

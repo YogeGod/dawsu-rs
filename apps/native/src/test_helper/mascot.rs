@@ -26,6 +26,7 @@ mod drum;
 /// On-screen box in points. Every face is fitted into it, standing on its bottom centre.
 pub(crate) const SIZE: Vec2 = vec2(120.0, 96.0);
 /// The small face in the collapsed recording bar.
+#[cfg(any(test, feature = "test-helper"))]
 pub(crate) const SMALL: Vec2 = vec2(44.0, 35.2);
 /// How long the mascot bounces after a reply.
 pub(crate) const BOUNCE_SECS: f64 = 1.0;
@@ -83,6 +84,8 @@ pub(crate) enum Face {
 
 /// What the helper is doing; each state has its own face and moves the mascot in its own way.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+// Keep the full set of mascot states for animation and line tests.
+#[cfg_attr(not(feature = "test-helper"), allow(dead_code))]
 pub(crate) enum Mood {
     #[default]
     Idle,
@@ -120,6 +123,8 @@ impl Mood {
 
 /// A short reaction that shows its own face over the mood for [`REACT_SECS`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Keep the full set of mascot states for animation and line tests.
+#[cfg_attr(not(feature = "test-helper"), allow(dead_code))]
 pub(crate) enum Reaction {
     /// A bug folder was saved.
     BugSaved,
@@ -708,6 +713,7 @@ mod tests {
 
     /// Optional motion proof at 2x, using the same painter and egui clock as the live mascot.
     #[test]
+    #[cfg(feature = "test-helper")]
     fn render_mascot_motion() {
         let Some(path) = std::env::var_os("DAWSU_DRUM_GIF") else { return };
         let _guard = crate::smoke_tests::warp_snapshot_guard();

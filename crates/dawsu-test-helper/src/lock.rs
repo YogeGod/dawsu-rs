@@ -22,6 +22,7 @@ pub enum LockOutcome {
 impl AppLock {
     /// Takes the exclusive lock on `path` (created if missing, never truncated).
     pub fn acquire(path: &Path) -> std::io::Result<LockOutcome> {
+        #[cfg(feature = "test-build-marker")]
         crate::marker::keep();
         let file = OpenOptions::new().create(true).truncate(false).write(true).open(path)?;
         match file.try_lock() {
