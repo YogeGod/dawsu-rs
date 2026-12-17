@@ -211,3 +211,28 @@ fn mixer_controls_fit_each_panel() {
         }
     }
 }
+
+#[test]
+fn mixer_lane_edit_button_opens_sample_editor() {
+    let scratch = Scratch::new("mixer-edit-sample-btn");
+    let (source, _target) = copy_synthetic_multi_diff(&scratch);
+    let wav = dawsu_application::sample_checks::encode_pcm16_wav(&vec![0.4; 4410], 44_100, 1).unwrap();
+    std::fs::write(source.parent().unwrap().join("normal-hitclap.wav"), wav).unwrap();
+    let mut harness = build_harness(&scratch);
+    open_copied_map(&mut harness, source);
+    harness.state_mut().open_mixer();
+    harness.run_steps(4);
+
+    // Song and Hitsounds buses must not have an "Edit sample" button.
+    assert!(harness.query_by_role_and_label(Role::Button, "Edit sample Song").is_none());
+    assert!(harness.query_by_role_and_label(Role::Button, "Edit sample Hitsounds").is_none());
+
+    // Find a visible lane strip's "Edit sample <name>" button and click it.
+    let lane_name =
+        harness.state().lanes.rows.iter().find(|r| !r.hits_ms.is_empty() && r.can_replace).map(|r| r.name.clone()).expect("visible replaceable lane with hits");
+    let label = format!("Edit sample {lane_name}");
+    harness.query_all_by_role_and_label(Role::Button, label.as_str()).next().expect("visible mixer lane edit sample button").click();
+    super::settle_jobs(&mut harness, "open sample editor from mixer e button");
+    harness.run_steps(2);
+    assert!(harness.state().app.sample_editor_is_open(), "clicking 'e' on a mixer lane must open the Sample Editor");
+}

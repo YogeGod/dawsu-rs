@@ -224,6 +224,7 @@ pub(super) fn strip(
     range: (f64, f64),
     peak: f64,
     fx: Option<usize>,
+    edit_sample: Option<bool>,
 ) -> Vec<StripAsk> {
     let mut asks = Vec::new();
     let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -246,7 +247,13 @@ pub(super) fn strip(
 
     let inset = if compact { 3. } else { 6. };
     let gap = if compact { 2. } else { 4. };
-    let n = if compact && fx.is_some() { 3. } else { 2. };
+    let n = if shallow {
+        2. + f32::from(u8::from(fx.is_some())) + f32::from(u8::from(edit_sample.is_some()))
+    } else if compact && fx.is_some() {
+        3.
+    } else {
+        2.
+    };
     let w = (size.x - inset * 2. - gap * (n - 1.)) / n;
     let y = if shallow { r.bottom() - 24. } else { r.top() + 7. };
     let cell = |i: f32| Rect::from_min_size(egui::pos2(r.left() + inset + i * (w + gap), y), egui::vec2(w, 20.));
@@ -255,24 +262,63 @@ pub(super) fn strip(
             asks.push(ask);
         }
     }
-    if let Some(count) = fx {
-        let rect = if compact { cell(2.) } else { Rect::from_min_size(r.min + egui::vec2(6., 31.5), egui::vec2(size.x - 12., 19.)) };
-        asks.push(StripAsk::Fx(fx_button(ui, rect, ui.scope_id().with(("strip-fx", id)), count, name)));
+    if shallow {
+        let mut col = 2.;
+        if let Some(count) = fx {
+            asks.push(StripAsk::Fx(fx_button(ui, cell(col), ui.scope_id().with(("strip-fx", id)), count, name)));
+            col += 1.;
+        }
+        if let Some(editing) = edit_sample
+            && button(ui, cell(col), ui.scope_id().with(("strip-edit", id)), "e", &format!("Edit sample {name}"), editing).clicked()
+        {
+            asks.push(StripAsk::EditSample);
+        }
+    } else if compact {
+        if let Some(count) = fx {
+            asks.push(StripAsk::Fx(fx_button(ui, cell(2.), ui.scope_id().with(("strip-fx", id)), count, name)));
+        }
+    } else {
+        let row2_y = r.top() + 31.5;
+        let row2_h = 19.;
+        let edit_w = if edit_sample.is_some() { 24. } else { 0. };
+        if let Some(count) = fx {
+            let fx_w = if edit_sample.is_some() { (size.x - 12. - 4. - edit_w).max(24.) } else { size.x - 12. };
+            let rect = Rect::from_min_size(egui::pos2(r.left() + 6., row2_y), egui::vec2(fx_w, row2_h));
+            asks.push(StripAsk::Fx(fx_button(ui, rect, ui.scope_id().with(("strip-fx", id)), count, name)));
+        }
+        if let Some(editing) = edit_sample {
+            let e_rect = Rect::from_min_size(egui::pos2(r.right() - 6. - edit_w, row2_y), egui::vec2(edit_w, row2_h));
+            if button(ui, e_rect, ui.scope_id().with(("strip-edit", id)), "e", &format!("Edit sample {name}"), editing).clicked() {
+                asks.push(StripAsk::EditSample);
+            }
+        }
     }
 
     let plate = Rect::from_min_size(egui::pos2(r.left() + 4., if shallow { r.top() + 2. } else { r.bottom() - 24. }), egui::vec2(size.x - 8., 22.));
     if !shallow {
         p.hline(plate.x_range(), plate.top(), Stroke::new(1., rgb(0x383940)));
     }
+    let select_plate = if compact
+        && !shallow
+        && let Some(editing) = edit_sample
+    {
+        let e_rect = Rect::from_min_size(egui::pos2(plate.right() - 20., plate.top() + 2.), egui::vec2(20., 18.));
+        if button(ui, e_rect, ui.scope_id().with(("strip-edit", id)), "e", &format!("Edit sample {name}"), editing).clicked() {
+            asks.push(StripAsk::EditSample);
+        }
+        Rect::from_min_max(plate.min, egui::pos2((e_rect.left() - 2.).max(plate.left() + 8.), plate.bottom()))
+    } else {
+        plate
+    };
     let lane = matches!(icon, StripIcon::Lane(_));
-    let resp = ui.interact(plate, ui.scope_id().with(("strip-select", id)), if lane { egui::Sense::click() } else { egui::Sense::hover() });
+    let resp = ui.interact(select_plate, ui.scope_id().with(("strip-select", id)), if lane { egui::Sense::click() } else { egui::Sense::hover() });
     if lane {
         resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, active, format!("Select lane {name}")));
         if resp.clicked() {
             asks.push(StripAsk::Select);
         }
         if resp.hovered() {
-            p.rect_filled(plate, crate::theme::RADIUS_SMALL, Color32::from_white_alpha(14));
+            p.rect_filled(select_plate, crate::theme::RADIUS_SMALL, Color32::from_white_alpha(14));
         }
     }
     resp.on_hover_ui(|ui| {
@@ -288,7 +334,7 @@ pub(super) fn strip(
             ui.label("Click to select lane");
         }
     });
-    caption(ui, plate, name, if compact { 11.5 } else { 12.8 }, if quiet { accent.gamma_multiply(0.65) } else { accent });
+    caption(ui, select_plate, name, if compact { 11.5 } else { 12.8 }, if quiet { accent.gamma_multiply(0.65) } else { accent });
     let level = Rect::from_center_size(egui::pos2(r.center().x, if shallow { y - 12. } else { r.bottom() - 36. }), egui::vec2(size.x - 12., 20.));
     let fader = if shallow {
         stereo(&p, Rect::from_min_size(r.min + egui::vec2(6., 23.), egui::vec2(size.x - 12., 9.)), [peak; 2], true);
