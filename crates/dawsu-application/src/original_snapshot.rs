@@ -2,6 +2,8 @@
 //! can revert the whole mapset to its original state after saving edits.
 
 mod jobs;
+#[cfg(test)]
+mod process_tests;
 pub(crate) mod recovery_set;
 use crate::pending::mapset_key;
 use dawsu_foundation::digest::sha256_hex;
