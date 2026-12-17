@@ -424,10 +424,10 @@ impl Application {
             return;
         }
         crate::default_copies::review::put_back(&mut plan, &copies);
-        self.write_reviewed(plan, backups);
+        self.write_reviewed(plan, backups, None);
     }
 
-    pub(crate) fn write_reviewed(&mut self, plan: output::WritePlan, backups: PathBuf) {
+    pub(crate) fn write_reviewed(&mut self, plan: output::WritePlan, backups: PathBuf, direct: Option<(crate::export::PendingManifestCommit, String)>) {
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
         let (send, receive) = mpsc::channel();
@@ -438,25 +438,22 @@ impl Application {
         let project_root = self.project_root.clone();
         let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
         self.export.publishing = published.clone();
-        let payload = self.export.pending_manifest.take();
         let data = self.data_root.clone();
-        let stamp = self.export.stamp.take();
         std::thread::spawn(move || {
-            let result =
-                crate::export::transaction::write(&data, &plan, &backups, &|| cancel.load(Ordering::Relaxed), payload, stamp).map(|(count, cleanup)| {
-                    if let Some(root) = project_root.as_deref() {
-                        for path in &plan.hs_mode_targets {
-                            if let Ok(mut proj) = project::Project::load(root, None, path)
-                                && proj.settings.hs_mode.is_none()
-                            {
-                                let mut next = proj.settings.clone();
-                                next.hs_mode = Some(true);
-                                let _ = proj.save(next);
-                            }
+            let result = crate::export::transaction::write(&data, &plan, &backups, &|| cancel.load(Ordering::Relaxed), direct).map(|(count, cleanup)| {
+                if let Some(root) = project_root.as_deref() {
+                    for path in &plan.hs_mode_targets {
+                        if let Ok(mut proj) = project::Project::load(root, None, path)
+                            && proj.settings.hs_mode.is_none()
+                        {
+                            let mut next = proj.settings.clone();
+                            next.hs_mode = Some(true);
+                            let _ = proj.save(next);
                         }
                     }
-                    (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema, cleanup)
-                });
+                }
+                (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema, cleanup)
+            });
             let _ = send.send(JobResult::Output(result));
         });
     }

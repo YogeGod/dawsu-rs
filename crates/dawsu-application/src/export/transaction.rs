@@ -5,6 +5,8 @@ use crate::{
 };
 use dawsu_foundation::{digest::sha256_hex, safe_write};
 use std::fs;
+mod journal;
+use journal::Journal;
 
 pub(crate) fn strict(data: &Path, folder: &Path) -> Result<crate::ExportOwnershipManifest, String> {
     match optional(&export_manifest::manifest_path(data, folder))? {
@@ -76,100 +78,79 @@ pub(crate) fn write(
     plan: &output::WritePlan,
     backups: &Path,
     cancel: &dyn Fn() -> bool,
-    payload: Option<PendingManifestCommit>,
-    stamp: Option<String>,
+    mut direct: Option<(PendingManifestCommit, String)>,
 ) -> Result<(usize, Option<export_manifest::CommitCleanup>), String> {
     let mut folders = BTreeSet::new();
     for path in std::iter::once(&plan.source).chain(plan.files.iter().map(|f| &f.path)) {
         folders.insert(path.parent().ok_or("No mapset folder")?.canonicalize().map_err(err)?);
     }
     let _locks = folders.iter().map(|p| original_snapshot::writer(data, p)).collect::<Result<Vec<_>, _>>()?;
-    let Some(mut payload) = payload else {
-        let n = plan.apply(backups, cancel)?;
-        for f in &plan.files {
-            original_snapshot::record_map(data, &f.path, f.expected.is_none())?;
+    if let Some((payload, stamp)) = &mut direct {
+        let root = &payload.mapset_root;
+        if !folders.contains(&root.canonicalize().map_err(err)?) || *stamp != fingerprint(data, root)? {
+            return Err("The mapset or its ownership changed since this review. Preview Export again.".into());
         }
-        return Ok((n, None));
-    };
-    let root = payload.mapset_root.clone();
-    if stamp != Some(fingerprint(data, &root)?) {
-        return Err("The mapset or its ownership changed since this review. Preview Export again.".into());
+        strict(data, root)?;
+        for mix in &plan.mixes {
+            let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid mix filename")?.to_ascii_lowercase();
+            payload.active_sample_names.insert(name.clone());
+            payload.staged_manifest_entries.push((name, mix.digest()));
+        }
+        for pending in &plan.pending {
+            let name = pending.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid sample filename")?;
+            payload.active_sample_names.insert(name.to_ascii_lowercase());
+        }
     }
-    strict(data, &root)?;
-    for mix in &plan.mixes {
-        let name = mix.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid mix filename")?.to_ascii_lowercase();
-        payload.active_sample_names.insert(name.clone());
-        payload.staged_manifest_entries.push((name, mix.digest()));
+
+    let mut journal = Journal::new(data)?;
+    for folder in &folders {
+        journal.folder(data, folder)?;
     }
-    for pending in &plan.pending {
-        let name = pending.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid sample filename")?;
-        payload.active_sample_names.insert(name.to_ascii_lowercase());
+    if let Some((payload, _)) = &direct {
+        journal.track(&export_manifest::manifest_path(data, &payload.mapset_root), None)?;
     }
-    let dir = data.join("mapset-locks");
-    let key = pending::mapset_key(&root.canonicalize().map_err(err)?);
-    let marker = dir.join(key).with_extension("journal");
-    let ledger = pending::Pending::for_mapset(data, &root).ledger().unwrap();
-    let (ledger_path, prior) = ledger.scoped(|p| Ok((p.to_owned(), optional(p)?)))?;
-    let manifest_path = export_manifest::manifest_path(data, &root);
-    let before = optional(&manifest_path)?;
-    let dir = original_snapshot::snapshot_dir(data, &root);
-    let history = dir.join("after-revert.json");
-    let created = dir.join("created.json");
-    let records = [(&history, optional(&history)?), (&created, optional(&created)?)];
-    let mut files = Vec::new();
+    journal.samples(plan.ledger.as_ref(), plan.mixes.iter().chain(&plan.pending))?;
     for f in &plan.files {
-        files.push((f.path.clone(), f.expected.clone(), f.file.to_bytes()));
+        journal.track(&f.path, Some(sha256_hex(&f.file.to_bytes())))?;
     }
-    for f in plan.mixes.iter().chain(&plan.pending) {
-        files.push((f.path.clone(), optional(&f.path)?, f.wav_bytes().to_vec()));
-    }
-    safe_write::create(&marker, &serde_json::to_vec(&(&files, &manifest_path, &before, &ledger_path, &prior, &records)).map_err(err)?).map_err(err)?;
-    let n = match plan.apply(backups, cancel) {
-        Ok(n) => n,
-        Err(e) => {
-            for (p, old, _) in &files {
-                if optional(p)? != *old {
-                    return Err(format!("{e}. Check {}", marker.display()));
-                }
-            }
-            ledger.scoped(|p| restore(p, optional(p)?.as_ref(), &prior))?;
-            fs::remove_file(marker).map_err(err)?;
-            return Err(e);
-        }
-    };
+    journal.arm()?;
+    let n = journal.applied(plan.apply(backups, cancel))?;
     let result = (|| {
         for f in &plan.files {
             original_snapshot::record_map(data, &f.path, f.expected.is_none())?;
         }
-        commit(data, payload)
+        match direct {
+            Some((payload, _)) => commit(data, payload),
+            None => Ok(None),
+        }
     })();
-    if result.is_err() {
-        for (path, old, new) in files.iter().rev() {
-            if optional(path)? != *old {
-                restore(path, Some(new), old)?;
-            }
-        }
-        ledger.scoped(|p| restore(p, optional(p)?.as_ref(), &prior))?;
-        restore(&manifest_path, optional(&manifest_path)?.as_ref(), &before)?;
-        for (path, before) in records {
-            restore(path, optional(path)?.as_ref(), &before)?;
-        }
-    }
-    fs::remove_file(marker).map_err(err)?;
-    result.map(|job| (n, job))
+    journal.finish(result, None).map(|job| (n, job))
 }
-fn restore(path: &Path, expected: Option<&Vec<u8>>, before: &Option<Vec<u8>>) -> Result<(), String> {
-    let bytes = optional(path)?;
-    if bytes == *before {
-        return Ok(());
+
+pub(crate) fn save(
+    data: &Path,
+    plan: crate::PreparedSave,
+    project: &mut Option<crate::project::Project>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<crate::SaveReport, String> {
+    let path = plan.path.clone();
+    let folder = path.parent().ok_or("Missing mapset folder")?;
+    let _guard = original_snapshot::writer(data, folder)?;
+    let mut journal = Journal::new(data)?;
+    journal.folder(data, folder)?;
+    if let Some(current) = project.as_ref() {
+        current.check_current()?;
+        journal.track(current.path(), None)?;
     }
-    if bytes.as_ref() != expected {
-        return Err(format!("External change. Recovery required for {}", path.display()));
+    journal.samples(plan.ledger.as_ref(), plan.mix_files.staged.iter().chain(&plan.pending_writes))?;
+    journal.track(&path, Some(sha256_hex(&plan.out.to_bytes())))?;
+    journal.arm()?;
+    let previous = project.clone();
+    let saved = journal.applied(plan.apply(project.as_mut(), cancel))?;
+    let metadata = original_snapshot::record_map(data, &path, false);
+    let result = journal.finish(metadata, project.as_ref());
+    if result.is_err() && previous.as_ref().is_some_and(|p| p.check_current().is_ok()) {
+        *project = previous;
     }
-    if let Some(b) = before {
-        safe_write::write_new(path, b).map_err(err)?
-    } else {
-        fs::remove_file(path).map_err(err)?
-    }
-    Ok(())
+    result.map(|()| saved)
 }

@@ -1,0 +1,129 @@
+use super::*;
+
+fn corrupt_tracking(app: &Application, set: &Mapset) {
+    let folder = set.source.parent().unwrap();
+    let _guard = crate::original_snapshot::writer(&app.data_root, folder).unwrap();
+    dawsu_foundation::safe_write::write_new(&crate::original_snapshot::snapshot_dir(&app.data_root, folder).join("created.json"), b"{").unwrap();
+}
+
+#[test]
+fn transaction_copy_keeps_direct_stamp() {
+    let set = mapset("transaction-copy-stamp");
+    let mut app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
+    let stamp = app.export.stamp.clone().unwrap();
+    let plan = app.output_review.take().unwrap();
+    app.write_reviewed(plan, set.scratch.path("backups"), None);
+    wait_main(&mut app);
+    assert_eq!(app.export.stamp, Some(stamp));
+}
+
+#[test]
+fn transaction_copy_tracking_failure_rolls_back() {
+    let set = mapset("transaction-copy-error");
+    let mut app = assert_parity(&set.source, options(std::slice::from_ref(&set.target)));
+    corrupt_tracking(&app, &set);
+    let plan = app.output_review.take().unwrap();
+    assert!(transaction::write(&app.data_root, &plan, &set.scratch.path("backups"), &|| false, None).is_err());
+    assert_eq!(std::fs::read_to_string(&set.target).unwrap(), set.target_bytes);
+}
+
+#[test]
+fn transaction_save_tracking_failure_rolls_back() {
+    let set = mapset("transaction-save-error");
+    let mut app = opened(&set.source);
+    let before = std::fs::read_to_string(&set.source).unwrap();
+    app.document.as_mut().unwrap().composer.apply("Volume", |h| h.set_volume(dawsu_hitsounding::MomentId(0), 55));
+    corrupt_tracking(&app, &set);
+    app.save();
+    wait_main(&mut app);
+    if app.save_review_pending() {
+        app.answer_save_review(true);
+        wait_main(&mut app);
+    }
+    assert!(app.is_dirty() && app.error.as_deref().is_some_and(|e| e.contains("EOF")), "{:?}", app.error);
+    assert_eq!(std::fs::read_to_string(&set.source).unwrap(), before);
+}
+
+#[test]
+fn transaction_direct_alias_failure_restores_canonical_ledger_and_stages_binary() {
+    let (scratch, mut app) = mixed_preview("transaction-alias");
+    let plan = app.export.preview.take().unwrap().plan;
+    let canonical = plan.source.parent().unwrap().canonicalize().unwrap();
+    let folder = canonical.as_path();
+    let alias = scratch.path("defaults").join("..");
+    let data = &app.data_root;
+    let ledger = crate::pending::Pending::for_mapset(data, folder).ledger().unwrap();
+    let prior = ledger.scoped(|p| crate::original_snapshot::recovery_set::optional(p)).unwrap();
+    let backups = scratch.path("backups");
+    let payload = PendingManifestCommit {
+        mapset_root: alias.clone(),
+        backups: backups.clone(),
+        staged_manifest_entries: Vec::new(),
+        tick_writes: Default::default(),
+        active_sample_names: BTreeSet::new(),
+        retained_names: app.document_keeps(),
+        auto_cleanup_stale: false,
+        take_over_samples: false,
+        keep: app.keep_context(),
+    };
+    let marker = data.join("mapset-locks").join(crate::pending::mapset_key(folder)).with_extension("journal");
+    let observed = std::cell::OnceCell::new();
+    let inspect = || {
+        observed.get_or_init(|| std::fs::read(&marker).unwrap());
+        false
+    };
+    dawsu_foundation::safe_write::write_new(&data.join("fail-manifest-commit"), b"blocked").unwrap();
+    let stamp = transaction::fingerprint(data, &alias).unwrap();
+    let error = transaction::write(data, &plan, &backups, &inspect, Some((payload, stamp))).err().unwrap();
+    assert_eq!(error, "Injected manifest persistence failure");
+    assert_eq!(ledger.scoped(|p| crate::original_snapshot::recovery_set::optional(p)).unwrap(), prior);
+    assert!(!marker.exists());
+    assert!(plan.mix_paths().all(|p| !p.exists()));
+    let json = String::from_utf8(observed.into_inner().unwrap()).unwrap();
+    assert!(json.contains(&plan.mixes[0].digest()));
+    assert!(json.len() < 8192);
+}
+
+#[test]
+fn transaction_external_edit_keeps_binary_recovery_and_blocks_writers() {
+    let set = mapset("transaction-external");
+    let other = set.scratch.path("Other.osu");
+    dawsu_foundation::safe_write::write_new(&other, set.target_bytes.replace("Target", "Other").as_bytes()).unwrap();
+    let mut app = assert_parity(&set.source, options(&[set.target.clone(), other.canonicalize().unwrap()]));
+    corrupt_tracking(&app, &set);
+    let plan = app.output_review.take().unwrap();
+    let first = &plan.files[0];
+    let external = b"newer external edit";
+    let change_after_first = || {
+        if std::fs::read(&first.path).unwrap() == first.file.to_bytes() {
+            dawsu_foundation::safe_write::write_new(&first.path, external).unwrap();
+        }
+        false
+    };
+    let data = &app.data_root;
+    let error = transaction::write(data, &plan, &set.scratch.path("backups"), &change_after_first, None).err().unwrap();
+    assert_eq!(std::fs::read(&first.path).unwrap(), external);
+    let folder = set.source.parent().unwrap();
+    let marker = data.join("mapset-locks").join(crate::pending::mapset_key(folder)).with_extension("journal");
+    assert!(error.contains(&marker.display().to_string()), "{error}");
+    assert!(crate::original_snapshot::lock(data, folder).is_err());
+    let entries: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(marker).unwrap()).unwrap();
+    let entry = entries.iter().find(|e| e["path"] == first.path.to_str().unwrap()).unwrap();
+    let prior = std::fs::read(entry["prior"].as_str().unwrap()).unwrap();
+    assert_eq!(entry["before"], dawsu_foundation::digest::sha256_hex(&prior));
+    assert_eq!(Some(prior), first.expected);
+}
+
+#[test]
+fn transaction_cancel_after_ledger_publish_restores_absence() {
+    let (scratch, mut app) = mixed_preview("transaction-cancel");
+    let plan = app.export.preview.take().unwrap().plan;
+    let ledger = plan.ledger.as_ref().unwrap();
+    let ledger_path = ledger.scoped(|p| Ok(p.to_owned())).unwrap();
+    assert!(!ledger_path.exists());
+    let cancel = || ledger_path.exists();
+    let error = transaction::write(&app.data_root, &plan, &scratch.path("backups"), &cancel, None).err().unwrap();
+    assert!(error.contains("cancelled"), "{error}");
+    assert!(!ledger_path.exists());
+    assert!(plan.mix_paths().all(|p| !p.exists()));
+}
