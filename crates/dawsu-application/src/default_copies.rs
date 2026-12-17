@@ -402,9 +402,6 @@ mod tests {
         let data = source.parent().unwrap().join("data");
         app.data_root = data.clone();
         app.project_root = Some(data.join("projects"));
-        // Some cases rewrite the target immediately after opening. Finish the initial
-        // capture first so those edits cannot race the background snapshot.
-        crate::original_snapshot::capture_once(&data, source.parent().unwrap()).unwrap();
         app.request_open(source);
         wait_main(&mut app);
         assert!(app.error.is_none(), "{:?}", app.error);

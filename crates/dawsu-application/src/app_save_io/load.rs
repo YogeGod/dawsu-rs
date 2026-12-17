@@ -289,8 +289,18 @@ pub(crate) fn load(
     warnings.extend(audit.join().unwrap_or_default().iter().flat_map(|report| {
         report.issues.iter().filter(|issue| matches!(issue, Mp3ActiveHitsound | SampleRateTooHigh { .. })).map(|issue| issue.plain_english(&report.name))
     }));
+    // Finish capture on the open worker before the editor can accept an external
+    // update. A writer will retry or refuse if the backup could not be made.
+    let snapshot_ready = !crate::practice::is_practice_mapset_path(&mapset)
+        && match crate::original_snapshot::capture_once(data_root, &mapset) {
+            Ok(_) => true,
+            Err(error) => {
+                warnings.push(format!("Could not back up the original mapset: {error}"));
+                false
+            }
+        };
     let undo_legacy = crate::original_snapshot::undo_legacy(data_root, &mapset);
-    Ok(Loaded { undo_legacy, document, project, song_path, samples, warnings, recovery, outgoing_keep: None, extra_imported: Vec::new() })
+    Ok(Loaded { snapshot_ready, undo_legacy, document, project, song_path, samples, warnings, recovery, outgoing_keep: None, extra_imported: Vec::new() })
 }
 
 /// The pending files a record still lists for this mapset: the project of any of its

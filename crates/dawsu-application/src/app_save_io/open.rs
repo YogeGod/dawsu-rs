@@ -74,7 +74,7 @@ impl Application {
     }
 
     pub fn has_original_snapshot(&self) -> bool {
-        self.document.is_some() && self.has_original_snapshot.load(Ordering::Relaxed)
+        self.document.is_some() && self.has_original_snapshot
     }
 
     pub fn can_undo_revert(&self) -> bool {
@@ -329,6 +329,7 @@ mod tests {
         let first_canon = std::fs::canonicalize(&first).unwrap();
         let second_canon = std::fs::canonicalize(&second).unwrap();
         assert_eq!(app.document().map(|d| d.path.as_path()), Some(first_canon.as_path()));
+        assert!(app.has_original_snapshot(), "the initial capture must finish before the editor accepts changes");
         let recent = &app.preferences().recent;
         assert!(recent.iter().any(|p| p == &first_canon || p == &first), "opened map must be in Recent");
         assert!(recent.iter().any(|p| p == &second_canon || p == &second), "extra imported map must be in Recent");
