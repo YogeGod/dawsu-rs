@@ -427,7 +427,11 @@ impl Application {
         let current_canon = current_path.canonicalize().unwrap_or_else(|_| current_path.clone());
         let folder_files = current_path.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
 
+        let _guard = crate::original_snapshot::writer(&self.data_root, &mapset_root)?;
         let batch = apply_siblings_batch(&layer, &current_canon, &siblings, &folder_files, self.backups_folder(), leniency, overwrite_overrides);
+        for path in &batch.updated_sibling_stamps {
+            crate::original_snapshot::record_map(&self.data_root, path, false)?;
+        }
         if apply_pending_overrides(&mut layer, &batch.pending_overrides_to_merge) {
             self.save_base_and_update_cache(mapset_root, path, layer.clone())?;
         }
@@ -473,8 +477,6 @@ impl Application {
             let document = self.document.as_ref().ok_or("Open a difficulty first.")?;
             (document.path.clone(), document.difficulties.clone())
         };
-        let current_canon = current_path.canonicalize().unwrap_or_else(|_| current_path.clone());
-        let folder_files = current_path.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
         let backups_folder = self.backups_folder();
 
         let (send, recv) = mpsc::channel();
@@ -483,8 +485,27 @@ impl Application {
         self.status = "Applying Shared Base across difficulties…".into();
         self.bump_view_revision();
 
+        let data = self.data_root.clone();
         std::thread::spawn(move || {
+            let current_canon = current_path;
+            let _guard =
+                match current_canon.parent().ok_or_else(|| "Missing mapset folder".to_string()).and_then(|p| crate::original_snapshot::writer(&data, p)) {
+                    Ok(g) => g,
+                    Err(e) => {
+                        let _ = send.send(SharedBaseApplyAllJobOutput {
+                            doc_generation,
+                            base_path,
+                            started_base_revision,
+                            updated_sibling_stamps: vec![],
+                            pending_overrides_to_merge: Default::default(),
+                            outcome: Err(e),
+                        });
+                        return;
+                    }
+                };
+            let folder_files = current_canon.parent().and_then(|p| dawsu_osu_format::list_folder(p).ok()).unwrap_or_default();
             let batch = apply_siblings_batch(&layer, &current_canon, &siblings, &folder_files, backups_folder, leniency, overwrite_overrides);
+            let recorded = batch.updated_sibling_stamps.iter().try_for_each(|p| crate::original_snapshot::record_map(&data, p, false));
             let result = SharedBaseApplyAllResult {
                 updated_diffs: usize::from(current_updated) + batch.updated_diffs,
                 skipped_diffs: usize::from(!current_updated) + batch.skipped_diffs,
@@ -499,7 +520,7 @@ impl Application {
                 started_base_revision,
                 updated_sibling_stamps: batch.updated_sibling_stamps,
                 pending_overrides_to_merge: batch.pending_overrides_to_merge,
-                outcome: Ok(result),
+                outcome: recorded.map(|()| result),
             });
         });
         Ok(())

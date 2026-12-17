@@ -1,7 +1,32 @@
 //! Immutable first-open snapshots of a mapset's `.osu` files so the mapper
 //! can revert the whole mapset to its original state after saving edits.
 
+mod jobs;
+pub(crate) mod recovery_set;
 use crate::pending::mapset_key;
+use dawsu_foundation::digest::sha256_hex;
+pub(crate) use jobs::{Completion, RestoreState};
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+pub(crate) fn lock(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
+    let dir = data.join("mapset-locks");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    let path = dir.join(mapset_key(&folder.canonicalize().map_err(err)?));
+    let file = std::fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&path).map_err(err)?;
+    file.lock().map_err(err)?;
+    if path.with_extension("journal").try_exists().map_err(err)? {
+        return Err(format!("Interrupted mapset change. Recover from {} before writing.", path.with_extension("journal").display()));
+    }
+    Ok(file)
+}
+pub(crate) fn writer(data: &Path, folder: &Path) -> Result<std::fs::File, String> {
+    let guard = lock(data, folder)?;
+    capture_locked(data, folder)?;
+    Ok(guard)
+}
+
 use dawsu_foundation::safe_write;
 use dawsu_osu_format::OsuFile;
 use serde::{Deserialize, Serialize};
@@ -26,11 +51,15 @@ struct SnapshotMeta {
     created_unix_ms: u64,
     snapshot_date: String,
     files: BTreeMap<String, BeatmapIds>,
+    #[serde(default)]
+    hashes: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PreRevertMeta {
+    #[serde(default)]
+    inventory: Option<recovery_set::Inventory>,
     mapset_key: String,
     created_unix_ms: u64,
 }
@@ -42,6 +71,11 @@ pub struct SnapshotPreview {
     pub existing_files: Vec<String>,
     pub deleted_files: Vec<String>,
     pub can_undo_revert: bool,
+    pub legacy: bool,
+    pub set_aside: Vec<String>,
+    pub active: Option<String>,
+    pub reopen: Option<String>,
+    fingerprint: String,
 }
 
 fn canonical_mapset_key(mapset_folder: &Path) -> String {
@@ -49,7 +83,7 @@ fn canonical_mapset_key(mapset_folder: &Path) -> String {
     mapset_key(&key_path)
 }
 
-fn snapshot_dir(data_root: &Path, mapset_folder: &Path) -> PathBuf {
+pub(crate) fn snapshot_dir(data_root: &Path, mapset_folder: &Path) -> PathBuf {
     data_root.join("original-snapshots").join(canonical_mapset_key(mapset_folder))
 }
 
@@ -79,14 +113,16 @@ fn read_beatmap_ids(bytes: &[u8]) -> BeatmapIds {
 }
 
 fn osu_entries(folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {
+    recovery_set::directory(folder)?;
     let entries = std::fs::read_dir(folder).map_err(|e| format!("Reading {}: {e}", folder.display()))?;
     let mut files = Vec::new();
-    for entry in entries.flatten() {
+    for entry in entries {
+        let entry = entry.map_err(err)?;
         let path = entry.path();
-        if path.is_file()
-            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu"))
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu"))
             && let Some(name) = path.file_name().and_then(|n| n.to_str())
         {
+            recovery_set::regular(&path)?;
             files.push((name.to_owned(), path));
         }
     }
@@ -120,24 +156,20 @@ fn meta_from_osu_entries(entries: &[(String, PathBuf)], unix_ms: u64) -> Result<
         let bytes = std::fs::read(path).map_err(|e| format!("Reading snapshot {name}: {e}"))?;
         files.insert(name.clone(), read_beatmap_ids(&bytes));
     }
-    Ok(SnapshotMeta { created_unix_ms: unix_ms, snapshot_date: format_unix_date(unix_ms), files })
+    Ok(SnapshotMeta { created_unix_ms: unix_ms, snapshot_date: format_unix_date(unix_ms), hashes: Default::default(), files })
 }
 
-fn read_or_synthesize_meta(dir: &Path, originals: &[(String, PathBuf)]) -> Result<SnapshotMeta, String> {
-    let meta_path = dir.join(META_FILE);
-    if let Ok(bytes) = std::fs::read(&meta_path)
-        && let Ok(meta) = serde_json::from_slice::<SnapshotMeta>(&bytes)
-    {
-        return Ok(meta);
+fn verified_meta(dir: &Path, originals: &[(String, PathBuf)]) -> Result<SnapshotMeta, String> {
+    let meta: SnapshotMeta = serde_json::from_slice(&std::fs::read(dir.join(META_FILE)).map_err(err)?).map_err(err)?;
+    if originals.len() != meta.files.len() {
+        return Err("Incomplete original snapshot".into());
     }
-    let fallback_ms = originals
-        .iter()
-        .filter_map(|(_, path)| std::fs::metadata(path).ok()?.modified().ok())
-        .filter_map(|modified| modified.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_millis() as u64)
-        .min()
-        .unwrap_or_else(|| now_unix_ms() as u64);
-    meta_from_osu_entries(originals, fallback_ms)
+    for (name, path) in originals {
+        if !meta.files.contains_key(name) || (!meta.hashes.is_empty() && meta.hashes.get(name) != Some(&sha256_hex(&std::fs::read(path).map_err(err)?))) {
+            return Err(format!("Damaged original snapshot: {name}"));
+        }
+    }
+    Ok(meta)
 }
 
 fn verify_mapset_identity(meta: &SnapshotMeta, current_files: &[(String, Vec<u8>)]) -> Result<(), String> {
@@ -173,44 +205,48 @@ const MAX_MAPSET_OSU_FILES: usize = 64;
 /// under `data_root/original-snapshots/<key>/` along with `snapshot-meta.json`.
 /// If a snapshot already exists with `.osu` files, it is left untouched and returns `Ok(false)`.
 pub(crate) fn capture_once(data_root: &Path, mapset_folder: &Path) -> Result<bool, String> {
-    if has_snapshot(data_root, mapset_folder) {
+    let _guard = lock(data_root, mapset_folder)?;
+    capture_locked(data_root, mapset_folder)
+}
+fn capture_locked(data: &Path, folder: &Path) -> Result<bool, String> {
+    let dir = snapshot_dir(data, folder);
+    if dir.join(META_FILE).try_exists().map_err(err)? {
+        verified_meta(&dir, &osu_entries(&dir)?)?;
         return Ok(false);
     }
-    let files = osu_entries(mapset_folder)?;
-    if files.is_empty() || files.len() > MAX_MAPSET_OSU_FILES {
-        return Ok(false);
+    let files = osu_entries(folder)?;
+    if files.len() > MAX_MAPSET_OSU_FILES {
+        return Err("Too many difficulties to back up safely.".into());
     }
-    let dir = snapshot_dir(data_root, mapset_folder);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("Creating snapshot folder: {e}"))?;
-    let mut meta_files = BTreeMap::new();
-    for (name, path) in files {
-        let bytes = std::fs::read(&path).map_err(|e| format!("Reading {name} for snapshot: {e}"))?;
-        meta_files.insert(name.clone(), read_beatmap_ids(&bytes));
-        let target = dir.join(&name);
-        if !target.exists() {
-            safe_write::write_new(&target, &bytes).map_err(|e| format!("Saving original snapshot for {name}: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    recovery_set::directory(&dir)?;
+    let mut meta = meta_from_osu_entries(&files, now_unix_ms() as u64)?;
+    for (name, path) in &files {
+        let bytes = std::fs::read(path).map_err(err)?;
+        let dest = dir.join(name);
+        if !dest.try_exists().map_err(err)? {
+            safe_write::create(&dest, &bytes).map_err(err)?;
+        }
+        recovery_set::regular(&dest)?;
+        if std::fs::read(dest).map_err(err)? != bytes {
+            return Err(format!("Incomplete snapshot differs: {name}"));
+        }
+        meta.hashes.insert(name.clone(), sha256_hex(&bytes));
+    }
+    if osu_entries(&dir)?.len() != files.len() || osu_entries(folder)? != files {
+        return Err("Snapshot file list changed".into());
+    }
+    for (name, path) in &files {
+        if meta.hashes.get(name) != Some(&sha256_hex(&std::fs::read(path).map_err(err)?)) {
+            return Err(format!("Changed while capturing {name}"));
         }
     }
-    let meta_path = dir.join(META_FILE);
-    if !meta_path.exists() {
-        let created_unix_ms = now_unix_ms() as u64;
-        let meta = SnapshotMeta { created_unix_ms, snapshot_date: format_unix_date(created_unix_ms), files: meta_files };
-        let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(|e| format!("Serializing snapshot metadata: {e}"))?;
-        safe_write::write_new(&meta_path, &meta_bytes).map_err(|e| format!("Saving snapshot metadata: {e}"))?;
-    }
+    safe_write::create(&dir.join(META_FILE), &serde_json::to_vec(&meta).map_err(err)?).map_err(err)?;
     Ok(true)
 }
-
-/// Returns true if an original snapshot with at least one `.osu` file exists for `mapset_folder`.
-pub(crate) fn has_snapshot(data_root: &Path, mapset_folder: &Path) -> bool {
-    let dir = snapshot_dir(data_root, mapset_folder);
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return false;
-    };
-    entries.flatten().any(|entry| {
-        let path = entry.path();
-        path.is_file() && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("osu"))
-    })
+pub(crate) fn has_snapshot(data: &Path, folder: &Path) -> bool {
+    let dir = snapshot_dir(data, folder);
+    osu_entries(&dir).and_then(|files| verified_meta(&dir, &files)).is_ok()
 }
 
 fn find_pre_revert_backups(data_root: &Path, mapset_folder: &Path) -> Vec<(u128, PathBuf)> {
@@ -255,6 +291,11 @@ pub(crate) fn has_pre_revert_backup(data_root: &Path, mapset_folder: &Path) -> b
     !find_pre_revert_backups(data_root, mapset_folder).is_empty()
 }
 
+pub(crate) fn undo_legacy(data: &Path, folder: &Path) -> Option<bool> {
+    let dir = undo_source(data, folder)?;
+    let meta: PreRevertMeta = serde_json::from_slice(&std::fs::read(dir.join(PRE_REVERT_META_FILE)).ok()?).ok()?;
+    Some(meta.inventory.is_none())
+}
 pub(crate) fn undo_source(data_root: &Path, folder: &Path) -> Option<PathBuf> {
     find_pre_revert_backups(data_root, folder).pop().map(|(_, path)| path)
 }
@@ -266,7 +307,7 @@ pub(crate) fn preview(data_root: &Path, mapset_folder: &Path) -> Result<Snapshot
     if originals.is_empty() {
         return Err("No original snapshot is saved for this mapset.".into());
     }
-    let meta = read_or_synthesize_meta(&dir, &originals)?;
+    let meta = verified_meta(&dir, &originals)?;
     let current = osu_entries(mapset_folder)?;
     let current_names: Vec<&str> = current.iter().map(|(n, _)| n.as_str()).collect();
     let mut existing_files = Vec::new();
@@ -278,7 +319,33 @@ pub(crate) fn preview(data_root: &Path, mapset_folder: &Path) -> Result<Snapshot
             deleted_files.push(name);
         }
     }
-    Ok(SnapshotPreview { snapshot_date: meta.snapshot_date, existing_files, deleted_files, can_undo_revert: has_pre_revert_backup(data_root, mapset_folder) })
+    let mut set_aside = Vec::new();
+    let mut hashes = BTreeMap::new();
+    let created = created_maps(data_root, mapset_folder)?;
+    for (name, path) in current {
+        let hash = sha256_hex(&std::fs::read(path).map_err(err)?);
+        if !meta.files.contains_key(&name)
+            && let Some(expected) = created.get(&name)
+        {
+            if expected != &hash {
+                return Err(format!("Externally changed difficulty: {name}"));
+            }
+            set_aside.push(name.clone());
+        }
+        hashes.insert(name, hash);
+    }
+    let legacy = meta.hashes.is_empty();
+    Ok(SnapshotPreview {
+        legacy,
+        set_aside,
+        active: None,
+        reopen: existing_files.first().cloned(),
+        fingerprint: sha256_hex(&serde_json::to_vec(&hashes).map_err(err)?),
+        snapshot_date: meta.snapshot_date,
+        existing_files,
+        deleted_files,
+        can_undo_revert: has_pre_revert_backup(data_root, mapset_folder),
+    })
 }
 
 fn create_unique_backup_dir(backups_root: &Path, prefix: &str) -> Result<(u128, PathBuf), String> {
@@ -294,13 +361,15 @@ fn create_unique_backup_dir(backups_root: &Path, prefix: &str) -> Result<(u128, 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn restore_from_dir(
     data_root: &Path,
     mapset_folder: &Path,
     source_dir: &Path,
     source_meta: &SnapshotMeta,
     include_deleted: &[String],
-    backup_prefix: &str,
+    active: Option<String>,
+    remove: &[String],
     write_backup_meta: bool,
 ) -> Result<usize, String> {
     let sources = osu_entries(source_dir)?;
@@ -325,7 +394,7 @@ fn restore_from_dir(
             .or_else(|| current_files.iter().find(|(cur_name, _)| cur_name.eq_ignore_ascii_case(&name)));
         let (target_name, prev_bytes) = if let Some((cur_name, cur_bytes)) = existing {
             (cur_name.clone(), Some(cur_bytes.clone()))
-        } else if include_deleted.iter().any(|wanted| wanted.eq_ignore_ascii_case(&name)) {
+        } else if !write_backup_meta || include_deleted.iter().any(|wanted| wanted.eq_ignore_ascii_case(&name)) {
             (name.clone(), None)
         } else {
             continue;
@@ -334,56 +403,57 @@ fn restore_from_dir(
         plan.push((target_name, orig_bytes, prev_bytes));
     }
 
-    if plan.is_empty() {
+    if plan.is_empty() && remove.is_empty() {
         return Ok(0);
     }
 
-    let (ts, backup_dir) = create_unique_backup_dir(&data_root.join("backups"), backup_prefix)?;
-    for (name, bytes) in &current_files {
-        safe_write::write_new(&backup_dir.join(name), bytes).map_err(|e| format!("Writing backup for {name}: {e}"))?;
+    let (_, backup_dir) = create_unique_backup_dir(&data_root.join("backups"), if write_backup_meta { PRE_REVERT_PREFIX } else { "pre-undo-revert-" })?;
+    recovery_set::Restore {
+        data: data_root,
+        folder: mapset_folder,
+        source: source_dir,
+        backup: &backup_dir,
+        current: &current_files,
+        reverting: write_backup_meta,
+        active,
     }
-    if write_backup_meta {
-        let meta = PreRevertMeta { mapset_key: canonical_mapset_key(mapset_folder), created_unix_ms: ts as u64 };
-        let meta_bytes = serde_json::to_vec_pretty(&meta).map_err(|e| format!("Serializing pre-revert backup metadata: {e}"))?;
-        safe_write::write_new(&backup_dir.join(PRE_REVERT_META_FILE), &meta_bytes).map_err(|e| format!("Writing pre-revert backup metadata: {e}"))?;
-    }
-
-    let mut backups: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
-    let mut restored = 0usize;
-    for (target_name, orig_bytes, prev) in plan {
-        let target = mapset_folder.join(&target_name);
-        let write_res = safe_write::write_new(&target, &orig_bytes).map_err(|e| format!("Restoring {target_name}: {e}"));
-        if let Err(err) = write_res {
-            for (prev_path, prev_bytes) in backups.into_iter().rev() {
-                match prev_bytes {
-                    Some(b) => {
-                        let _ = safe_write::write_new(&prev_path, &b);
-                    }
-                    None => {
-                        let _ = std::fs::remove_file(&prev_path);
-                    }
-                }
-            }
-            return Err(err);
-        }
-        backups.push((target, prev));
-        restored += 1;
-    }
-
-    Ok(restored)
+    .run(plan, remove)
 }
 
+fn created_maps(data: &Path, folder: &Path) -> Result<BTreeMap<String, String>, String> {
+    let path = snapshot_dir(data, folder).join("created.json");
+    recovery_set::optional(&path)?.map(|b| serde_json::from_slice(&b).map_err(err)).unwrap_or_else(|| Ok(Default::default()))
+}
+pub(crate) fn record_map(data: &Path, path: &Path, new: bool) -> Result<(), String> {
+    let folder = path.parent().ok_or("Missing mapset folder")?;
+    let name = path.file_name().and_then(|n| n.to_str()).ok_or("Invalid difficulty name")?;
+    let mut maps = created_maps(data, folder)?;
+    let history = snapshot_dir(data, folder).join("after-revert.json");
+    if let Some(b) = recovery_set::optional(&history)? {
+        let mut state: recovery_set::Expected = serde_json::from_slice(&b).map_err(err)?;
+        state.maps.insert(name.to_owned(), Some(sha256_hex(&std::fs::read(path).map_err(err)?)));
+        safe_write::write_new(&history, &serde_json::to_vec(&state).map_err(err)?).map_err(err)?;
+    }
+    recovery_set::update_records(data, folder)?;
+    if new || maps.contains_key(name) {
+        maps.insert(name.to_owned(), sha256_hex(&std::fs::read(path).map_err(err)?));
+        safe_write::write_new(&snapshot_dir(data, folder).join("created.json"), &serde_json::to_vec(&maps).map_err(err)?).map_err(err)?;
+    }
+    Ok(())
+}
 /// Backs up current `.osu` files to `data_root/backups/pre-revert-<unix_ms>/` and
 /// restores the original snapshot bytes into `mapset_folder` for existing `.osu` files
 /// (plus any deleted `.osu` files explicitly listed in `include_deleted`).
+#[cfg(test)]
 pub(crate) fn restore_with_options(data_root: &Path, mapset_folder: &Path, include_deleted: &[String]) -> Result<usize, String> {
+    let _guard = lock(data_root, mapset_folder)?;
     let dir = snapshot_dir(data_root, mapset_folder);
     let originals = osu_entries(&dir)?;
     if originals.is_empty() {
         return Err("No original snapshot is saved for this mapset.".into());
     }
-    let meta = read_or_synthesize_meta(&dir, &originals)?;
-    restore_from_dir(data_root, mapset_folder, &dir, &meta, include_deleted, PRE_REVERT_PREFIX, true)
+    let meta = verified_meta(&dir, &originals)?;
+    restore_from_dir(data_root, mapset_folder, &dir, &meta, include_deleted, None, &[], true)
 }
 
 /// Convenience wrapper for `restore_with_options` that keeps deleted difficulties deleted.
@@ -394,13 +464,15 @@ pub(crate) fn restore(data_root: &Path, mapset_folder: &Path) -> Result<usize, S
 
 /// Restores existing `.osu` files from the newest `pre-revert-*` backup folder for
 /// `mapset_folder` through the same safe restore path.
+#[cfg(test)]
 pub(crate) fn undo_revert(data_root: &Path, mapset_folder: &Path) -> Result<usize, String> {
+    let _guard = lock(data_root, mapset_folder)?;
     let Some((ts, backup_dir)) = find_pre_revert_backups(data_root, mapset_folder).pop() else {
         return Err("No pre-revert backup is available for this mapset.".into());
     };
     let originals = osu_entries(&backup_dir)?;
     let meta = meta_from_osu_entries(&originals, ts as u64)?;
-    restore_from_dir(data_root, mapset_folder, &backup_dir, &meta, &[], "pre-undo-revert-", false)
+    restore_from_dir(data_root, mapset_folder, &backup_dir, &meta, &[], None, &[], false)
 }
 
 #[cfg(test)]
@@ -411,6 +483,55 @@ mod tests {
     use dawsu_test_support::Scratch;
     use std::time::{Duration, Instant};
 
+    #[test]
+    fn both_ownership_records_and_replaced_audio_round_trip() {
+        let scratch = Scratch::new("restore-records");
+        let data = scratch.path("data");
+        let folder = scratch.path("maps");
+        std::fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let path = folder.join("diff.osu");
+        std::fs::write(&path, b"original").unwrap();
+        capture_once(&data, &folder).unwrap();
+        std::fs::write(&path, b"edited").unwrap();
+        let ledger = pending::Pending::for_mapset(&data, &folder).ledger().unwrap();
+        let manifest = crate::export_manifest::manifest_path(&data, &folder);
+        let write = |bytes: &[u8]| {
+            std::fs::write(folder.join("mix.wav"), bytes).unwrap();
+            let sample = pending::PendingSample { name: "mix.wav".into(), sha256: sha256_hex(bytes) };
+            ledger.update(|list| *list = vec![sample]).unwrap();
+            let mut direct = crate::ExportOwnershipManifest::default();
+            direct.owned_samples.insert("mix.wav".into(), sha256_hex(bytes));
+            crate::export_manifest::save_manifest(&data, &folder, &direct).unwrap();
+        };
+        write(b"first");
+        let before = std::fs::read(&manifest).unwrap();
+        let pending_before = ledger.scoped(|p| Ok(std::fs::read(p).unwrap())).unwrap();
+        restore(&data, &folder).unwrap();
+        write(b"second");
+        recovery_set::update_records(&data, &folder).unwrap();
+        undo_revert(&data, &folder).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"edited");
+        assert_eq!(std::fs::read(folder.join("mix.wav")).unwrap(), b"first");
+        assert_eq!(std::fs::read(manifest).unwrap(), before);
+        assert_eq!(ledger.scoped(|p| Ok(std::fs::read(p).unwrap())).unwrap(), pending_before);
+    }
+    #[test]
+    fn partial_snapshot_and_interrupted_transaction_are_not_ready() {
+        let scratch = Scratch::new("partial-original");
+        let data = scratch.path("data");
+        let folder = scratch.path("map");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("a.osu"), b"current").unwrap();
+        let dir = snapshot_dir(&data, &folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.osu"), b"different").unwrap();
+        assert!(!has_snapshot(&data, &folder));
+        assert!(writer(&data, &folder).is_err());
+        let marker = data.join("mapset-locks").join(canonical_mapset_key(&folder)).with_extension("journal");
+        std::fs::write(marker, b"incomplete").unwrap();
+        assert!(lock(&data, &folder).is_err());
+    }
     fn test_root(tag: &str) -> PathBuf {
         std::env::temp_dir().join(format!("dawsu-orig-snap-{tag}-{}", now_unix_ms()))
     }
@@ -580,7 +701,13 @@ mod tests {
         );
         std::fs::write(&map, &edited).unwrap();
 
-        assert_eq!(app.revert_mapset_to_original(&[]).unwrap(), 1);
+        app.begin_preview_revert().unwrap();
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        app.begin_revert_mapset(&[]).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while app.busy {
             app.poll();
@@ -590,7 +717,8 @@ mod tests {
         assert!(app.error.is_none(), "{:?}", app.error);
         assert_eq!(std::fs::read(folder.join(&mix_name)).unwrap(), mix_bytes);
         assert_eq!(ledger.entries().unwrap().len(), 1);
-        assert_eq!(app.undo_mapset_revert().unwrap(), 1);
+        std::fs::remove_file(folder.join(&mix_name)).unwrap();
+        app.begin_undo_mapset_revert().unwrap();
         while app.busy {
             app.poll();
             assert!(Instant::now() < deadline);

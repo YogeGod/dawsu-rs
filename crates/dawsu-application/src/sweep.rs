@@ -53,7 +53,7 @@ pub(crate) fn folder_uses(root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32
 
 // Undo Revert reopens the backed-up maps against the live sample folder.
 // Protect their playback dependencies in both preview and automatic cleanup.
-fn sweep_uses(data_root: &Path, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
+pub(crate) fn sweep_uses(data_root: &Path, root: &Path) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
     // Only persisted files count here. Propagate listing errors to abort cleanup.
     let disk_only = pending::Pending::default();
     let files = pending::listing(root, &disk_only)?;
@@ -236,7 +236,6 @@ fn keep_removed(data_root: &Path, name: &str, sha256: &str, bytes: &[u8]) -> boo
 
 /// Runs a cleanup. Called off the editor thread.
 pub(crate) fn run(mut request: Request) -> Outcome {
-    let _turn = moves_turn();
     let mut outcome = Outcome {
         closing: request.closing,
         root: request.root.clone(),
@@ -248,8 +247,16 @@ pub(crate) fn run(mut request: Request) -> Outcome {
         opens: request.opens,
     };
     let root = request.root.clone();
+    let _guard = match crate::original_snapshot::lock(&request.data_root, &root) {
+        Ok(g) => g,
+        Err(e) => {
+            outcome.problem = Some(e);
+            return outcome;
+        }
+    };
+    let _turn = moves_turn();
     put_back_stopped_moves(&root);
-    let mut entries = match request.ledger.entries() {
+    let mut entries = match request.ledger.strict_entries() {
         Ok(entries) => entries,
         Err(error) => {
             outcome.problem = Some(format!("No unused sample files were removed. {error}"));
@@ -282,7 +289,11 @@ pub(crate) fn run(mut request: Request) -> Outcome {
                         Step::Stop => break,
                     }
                 }
-                if let Err(error) = request.ledger.remove(&dropped) {
+                if let Err(error) = request
+                    .ledger
+                    .remove(&dropped)
+                    .and_then(|_| if dropped.is_empty() { Ok(()) } else { crate::original_snapshot::recovery_set::update_records(&request.data_root, &root) })
+                {
                     outcome.problem = Some(format!("Unused sample files were cleaned up, but their list could not be updated. {error}"));
                 }
             }

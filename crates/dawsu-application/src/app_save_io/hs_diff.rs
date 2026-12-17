@@ -1,6 +1,40 @@
 use crate::{Application, pending, project};
 use dawsu_foundation::SampleIdentity;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+fn reserve(data: &Path, path: &Path, cancel: &AtomicBool) -> Result<std::fs::File, String> {
+    let folder = if path.is_dir() { path } else { path.parent().ok_or("Missing mapset folder")? };
+    let expected = if path == folder { None } else { Some(std::fs::read(path).map_err(|e| e.to_string())?) };
+    let guard = crate::original_snapshot::writer(data, folder)?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Creation cancelled.".into());
+    }
+    if let Some(bytes) = expected
+        && crate::original_snapshot::recovery_set::optional(path)? != Some(bytes)
+    {
+        return Err("Reference changed while waiting for the backup.".into());
+    }
+    Ok(guard)
+}
+fn create_file(data: &Path, target: &Path, bytes: &[u8], cancel: &AtomicBool, configure: impl FnOnce(&Path) -> Result<(), String>) -> Result<PathBuf, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Creation cancelled.".into());
+    }
+    dawsu_foundation::safe_write::create(target, bytes).map_err(|e| format!("Writing {}: {e}", target.display()))?;
+    let canonical = target.canonicalize().unwrap_or_else(|_| target.to_owned());
+    let result = configure(&canonical).and_then(|_| crate::original_snapshot::record_map(data, target, true));
+    if let Err(e) = result {
+        if std::fs::read(target).ok().as_deref() == Some(bytes) {
+            std::fs::remove_file(target).map_err(|reason| format!("{e}. Rollback failed: {reason}"))?;
+        }
+        return Err(e);
+    }
+    Ok(canonical)
+}
 
 impl Application {
     /// Creates a new byte-preserving `[Hitsounds]` difficulty cloned from `sibling_path` (keeping
@@ -10,6 +44,18 @@ impl Application {
     /// When `reuse_existing` is `true` and a hitsound diff already exists in the folder, returns
     /// that path without touching or overwriting its saved project.
     pub fn create_hitsound_diff(&self, sibling_path: &Path, reuse_existing: bool, starter_mode: Option<project::HsStarterMode>) -> Result<PathBuf, String> {
+        Self::create_reference(&self.data_root, self.project_root.as_deref(), sibling_path, reuse_existing, starter_mode, &AtomicBool::new(false))
+    }
+
+    fn create_reference(
+        data: &Path,
+        project_root: Option<&Path>,
+        sibling_path: &Path,
+        reuse_existing: bool,
+        starter_mode: Option<project::HsStarterMode>,
+        cancel: &AtomicBool,
+    ) -> Result<PathBuf, String> {
+        let _guard = reserve(data, sibling_path, cancel)?;
         let (folder, resolved_sibling) = if sibling_path.is_dir() {
             let mut diffs: Vec<PathBuf> = std::fs::read_dir(sibling_path)
                 .map_err(|e| e.to_string())?
@@ -85,51 +131,51 @@ impl Application {
         dawsu_hitsounding::generate::skin_index_timing(&mut planned);
 
         let target = folder.join(&file_name);
-        dawsu_foundation::safe_write::create(&target, &planned.to_bytes()).map_err(|e| format!("Writing {file_name}: {e}"))?;
-
-        let canonical_target = target.canonicalize().unwrap_or_else(|_| target.clone());
-        if let Some(project_root) = self.project_root.as_deref() {
-            let folder_files = pending::sample_folder(&folder);
-            let mut proj = project::Project::load(project_root, None, &canonical_target)?;
-            let mut settings = proj.settings.clone();
-            settings.hs_mode = Some(true);
-            if let Some(mode) = starter_mode {
-                settings.starter_mode = Some(mode);
-                if let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&planned, &folder_files, &|| false, &mut |_, _| {}) {
-                    match mode {
-                        project::HsStarterMode::CustomOnly | project::HsStarterMode::Vst3Kit => {
-                            let all_hidden: std::collections::BTreeSet<String> = hits.lanes().iter().map(|lane| project::lane_key(&lane.identity)).collect();
-                            settings.hidden_lanes = Some(all_hidden);
-                            settings.lane_layout = Some(project::LaneLayout { plain_list: true, ..Default::default() });
-                            let mut choices = settings.export_choices.unwrap_or_default();
-                            choices.addition_only_normal = dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent;
-                            settings.export_choices = Some(choices);
-                        }
-                        project::HsStarterMode::Default12 => {
-                            let non_skin_hidden: std::collections::BTreeSet<String> = hits
-                                .lanes()
-                                .iter()
-                                .filter(|lane| {
-                                    !matches!(
-                                        lane.identity,
-                                        SampleIdentity::Standard {
-                                            sound: dawsu_foundation::Sound::Hit(_),
-                                            index,
-                                            ..
-                                        } if index.get() == 0
-                                    )
-                                })
-                                .map(|lane| project::lane_key(&lane.identity))
-                                .collect();
-                            settings.hidden_lanes = Some(non_skin_hidden);
+        create_file(data, &target, &planned.to_bytes(), cancel, |canonical_target| {
+            if let Some(project_root) = project_root {
+                let folder_files = pending::sample_folder(&folder);
+                let mut proj = project::Project::load(project_root, None, canonical_target)?;
+                let mut settings = proj.settings.clone();
+                settings.hs_mode = Some(true);
+                if let Some(mode) = starter_mode {
+                    settings.starter_mode = Some(mode);
+                    if let dawsu_hitsounding::Decompiled::Done(hits) = dawsu_hitsounding::decompile(&planned, &folder_files, &|| false, &mut |_, _| {}) {
+                        match mode {
+                            project::HsStarterMode::CustomOnly | project::HsStarterMode::Vst3Kit => {
+                                let all_hidden: std::collections::BTreeSet<String> =
+                                    hits.lanes().iter().map(|lane| project::lane_key(&lane.identity)).collect();
+                                settings.hidden_lanes = Some(all_hidden);
+                                settings.lane_layout = Some(project::LaneLayout { plain_list: true, ..Default::default() });
+                                let mut choices = settings.export_choices.unwrap_or_default();
+                                choices.addition_only_normal = dawsu_hitsounding::index_packing::AdditionOnlyNormal::Silent;
+                                settings.export_choices = Some(choices);
+                            }
+                            project::HsStarterMode::Default12 => {
+                                let non_skin_hidden: std::collections::BTreeSet<String> = hits
+                                    .lanes()
+                                    .iter()
+                                    .filter(|lane| {
+                                        !matches!(
+                                            lane.identity,
+                                            SampleIdentity::Standard {
+                                                sound: dawsu_foundation::Sound::Hit(_),
+                                                index,
+                                                ..
+                                            } if index.get() == 0
+                                        )
+                                    })
+                                    .map(|lane| project::lane_key(&lane.identity))
+                                    .collect();
+                                settings.hidden_lanes = Some(non_skin_hidden);
+                            }
                         }
                     }
                 }
+                proj.save(settings)?;
             }
-            proj.save(settings)?;
-        }
 
-        Ok(canonical_target)
+            Ok(())
+        })
     }
 
     /// Generates a standalone `[Hitsounds]` (or `[Hitsounds N]`) difficulty that plays like the
@@ -139,6 +185,10 @@ impl Application {
     /// uses and no mix or other sample file is written. Unsaved edits are refused (save first),
     /// and the open difficulty stays untouched on disk.
     pub fn create_hitsound_diff_from_current(&self) -> Result<PathBuf, String> {
+        Self::create_saved(&self.data_root, self.project_root.as_deref(), &self.saved_source()?, &AtomicBool::new(false))
+    }
+
+    fn saved_source(&self) -> Result<PathBuf, String> {
         if self.is_busy() || self.is_stroke_open() {
             return Err("Finish the current operation before creating a Hitsounds diff.".into());
         }
@@ -146,9 +196,45 @@ impl Application {
         if self.has_dirty_beatmap() || !doc.pending.is_empty() {
             return Err("Save the difficulty first: the Hitsounds diff is a copy of the saved difficulty.".into());
         }
-        let folder = doc.path.parent().ok_or("Difficulty has no parent folder.")?;
-        let source_name = doc.path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
-        let source_bytes = std::fs::read(&doc.path).map_err(|e| format!("Reading {source_name}: {e}"))?;
+        Ok(doc.path.clone())
+    }
+    pub fn begin_create_hitsound_diff(&mut self, reference: PathBuf, starter: project::HsStarterMode) -> Result<(), String> {
+        self.queue_create(reference, Some(starter))
+    }
+    pub(super) fn begin_generate(&mut self) -> Result<(), String> {
+        self.queue_create(self.saved_source()?, None)
+    }
+    fn queue_create(&mut self, path: PathBuf, starter: Option<project::HsStarterMode>) -> Result<(), String> {
+        if self.is_busy() || self.is_stroke_open() {
+            return Err("Finish the current operation first.".into());
+        }
+        let data = self.data_root.clone();
+        let projects = self.project_root.clone();
+        let generation = self.document_generation;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        self.jobs = Some(rx);
+        self.busy = true;
+        self.status = "Creating Hitsounds difficulty…".into();
+        self.bump_view_revision();
+        std::thread::spawn(move || {
+            let result = match starter {
+                Some(mode) => Self::create_reference(&data, projects.as_deref(), &path, false, Some(mode), &cancel),
+                None => Self::create_saved(&data, projects.as_deref(), &path, &cancel),
+            };
+            let _ = tx.send(crate::JobResult::Created(generation, result));
+        });
+        Ok(())
+    }
+    pub fn take_created_difficulty(&mut self) -> bool {
+        std::mem::take(&mut self.created_difficulty)
+    }
+    fn create_saved(data: &Path, project_root: Option<&Path>, path: &Path, cancel: &AtomicBool) -> Result<PathBuf, String> {
+        let folder = path.parent().ok_or("Difficulty has no parent folder.")?;
+        let _guard = reserve(data, path, cancel)?;
+        let source_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
+        let source_bytes = std::fs::read(path).map_err(|e| format!("Reading {source_name}: {e}"))?;
         let source_file = dawsu_osu_format::OsuFile::read(source_bytes).file;
 
         let mut sibling_entries: Vec<(String, Option<String>)> = Vec::new();
@@ -189,16 +275,15 @@ impl Application {
         }
 
         let target = folder.join(&file_name);
-        dawsu_foundation::safe_write::create(&target, &planned.to_bytes()).map_err(|e| format!("Writing {file_name}: {e}"))?;
-
-        let canonical_target = target.canonicalize().unwrap_or(target);
-        if let Some(project_root) = self.project_root.as_deref() {
-            let mut proj = project::Project::load(project_root, None, &canonical_target)?;
-            let mut settings = proj.settings.clone();
-            settings.hs_mode = Some(true);
-            proj.save(settings)?;
-        }
-        Ok(canonical_target)
+        create_file(data, &target, &planned.to_bytes(), cancel, |canonical_target| {
+            if let Some(project_root) = project_root {
+                let mut proj = project::Project::load(project_root, None, canonical_target)?;
+                let mut settings = proj.settings.clone();
+                settings.hs_mode = Some(true);
+                proj.save(settings)?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -209,6 +294,7 @@ fn is_existing_hs_diff(file: &dawsu_osu_format::OsuFile, version: Option<&str>) 
 #[cfg(test)]
 mod tests {
     use crate::Application;
+    use crate::project;
     use dawsu_test_support::Scratch;
     use std::collections::BTreeSet;
     use std::path::{Path, PathBuf};
@@ -239,6 +325,87 @@ mod tests {
             std::fs::write(folder.join(name), WAV).unwrap();
         }
         folder
+    }
+
+    #[test]
+    fn delayed_capture_blocks_only_the_worker_and_creates_once() {
+        for mode in [project::HsStarterMode::CustomOnly, project::HsStarterMode::Default12] {
+            let scratch = Scratch::new("hs-create-locked");
+            let folder = ranked_copy(&scratch);
+            let mut app = Application::headless();
+            app.data_root = scratch.path("data");
+            let guard = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
+            let before = names(&folder);
+            app.begin_create_hitsound_diff(folder.join(SOURCE), mode).unwrap();
+            assert!(app.begin_create_hitsound_diff(folder.join(SOURCE), mode).is_err());
+            for _ in 0..5 {
+                app.poll();
+                assert!(app.is_busy());
+            }
+            assert_eq!(names(&folder), before);
+            drop(guard);
+            let until = Instant::now() + Duration::from_secs(30);
+            while app.busy {
+                app.poll();
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            assert!(app.error.is_none(), "{:?}", app.error);
+            assert!(app.document.is_some());
+            assert_eq!(names(&folder).difference(&before).count(), 1);
+        }
+    }
+
+    #[test]
+    fn cancelled_generate_releases_reservation_and_retry_opens_once() {
+        let scratch = Scratch::new("generate-cancel");
+        let folder = ranked_copy(&scratch);
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        open(&mut app, folder.join(SOURCE));
+        let before = names(&folder);
+        let guard = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
+        app.generate_hitsound_diff();
+        app.poll();
+        assert!(app.is_busy());
+        app.cancel_job();
+        drop(guard);
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(names(&folder), before);
+        app.error = None;
+        app.generate_hitsound_diff();
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(names(&folder).difference(&before).count(), 1);
+        assert!(app.take_created_difficulty());
+        assert!(!app.take_created_difficulty());
+    }
+    #[test]
+    fn failed_capture_keeps_start_reference_untouched() {
+        let scratch = Scratch::new("hs-create-failed");
+        let folder = ranked_copy(&scratch);
+        let mut app = Application::headless();
+        app.data_root = scratch.path("data");
+        std::fs::create_dir_all(&app.data_root).unwrap();
+        std::fs::write(app.data_root.join("original-snapshots"), b"blocked").unwrap();
+        let before = names(&folder);
+        app.begin_create_hitsound_diff(folder.join(SOURCE), project::HsStarterMode::Default12).unwrap();
+        let until = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_some());
+        assert_eq!(names(&folder), before);
     }
 
     fn names(folder: &Path) -> BTreeSet<String> {

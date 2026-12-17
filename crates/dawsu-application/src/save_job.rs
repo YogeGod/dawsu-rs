@@ -13,6 +13,7 @@ pub(crate) struct SaveJob {
 }
 
 pub(crate) struct PendingSave {
+    pub(crate) data_root: PathBuf,
     pub(crate) document_generation: u64,
     pub(crate) keysound: Option<(PathBuf, u64)>,
     pub(crate) version: u64,
@@ -25,7 +26,15 @@ pub(crate) struct PendingSave {
 impl PendingSave {
     pub(crate) fn finish(mut self, cancel: &dyn Fn() -> bool) -> JobResult {
         let (path, diagnostics) = (self.plan.path.clone(), mix_notes::problems(&self.plan.mix_files.staged, &self.plan.out, &self.plan.path));
-        let result = self.plan.apply(self.project.as_mut(), cancel);
+        let result = path
+            .parent()
+            .ok_or_else(|| "Missing mapset folder".to_string())
+            .and_then(|folder| crate::original_snapshot::writer(&self.data_root, folder))
+            .and_then(|_guard| {
+                let saved = self.plan.apply(self.project.as_mut(), cancel)?;
+                crate::original_snapshot::record_map(&self.data_root, &path, false)?;
+                Ok(saved)
+            });
         JobResult::Save {
             job: SaveJob {
                 document_generation: self.document_generation,

@@ -547,6 +547,13 @@ fn filter_request(start: &Start) -> SongsFilterOptions {
 pub fn show(ui: &mut egui::Ui, app: &mut Application, start: &mut Start) -> Option<Ask> {
     let p = &crate::theme::palette();
     let busy = app.is_busy();
+    if app.document().is_none()
+        && app.can_undo_revert()
+        && ui.add_enabled(!busy, egui::Button::new("Undo revert")).clicked()
+        && let Err(e) = app.begin_undo_mapset_revert()
+    {
+        app.set_error(Some(e));
+    }
     let now = ui.input(|i| i.time);
     let recent_now = app.preferences().recent.clone();
     start.recent.poll();
@@ -920,11 +927,8 @@ fn open_pick(app: &mut Application, start: &mut Start, pick: Pick) {
             app.request_open(path);
             start.home = false;
         }
-        Pick::Create(reference, starter) => match app.create_hitsound_diff(&reference, false, Some(starter)) {
-            Ok(created) => {
-                app.request_open(created);
-                start.home = false;
-            }
+        Pick::Create(reference, starter) => match app.begin_create_hitsound_diff(reference, starter) {
+            Ok(()) => (),
             Err(error) => app.set_error(Some(format!("Could not create Hitsound diff: {error}"))),
         },
     }
@@ -1408,6 +1412,35 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn creation_waits_for_capture_without_blocking_start_frames() {
+        use crate::smoke_tests::{build_harness_with_size, copy_synthetic_multi_diff, step_until};
+        use dawsu_application::HsStarterMode;
+        use dawsu_test_support::Scratch;
+        for mode in [HsStarterMode::CustomOnly, HsStarterMode::Default12] {
+            let scratch = Scratch::new("start-lock");
+            let (_, reference) = copy_synthetic_multi_diff(&scratch);
+            let folder = reference.parent().unwrap().canonicalize().unwrap();
+            let count = || std::fs::read_dir(&folder).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|ext| ext == "osu")).count();
+            let before = count();
+            let mut harness = build_harness_with_size(&scratch, egui::vec2(1280., 900.));
+            let locks = scratch.path("data").join("mapset-locks");
+            std::fs::create_dir_all(&locks).unwrap();
+            let file = std::fs::File::create(locks.join(dawsu_foundation::digest::sha256_hex(folder.to_string_lossy().as_bytes()))).unwrap();
+            file.lock().unwrap();
+            let native = harness.state_mut();
+            native.start.home = true;
+            open_pick(&mut native.app, &mut native.start, Pick::Create(reference, mode));
+            harness.run_steps(4);
+            assert!(harness.state().start.home && harness.state().app.is_busy());
+            assert_eq!(count(), before);
+            drop(file);
+            step_until(&mut harness, std::time::Duration::from_secs(30), |n| !n.app.is_busy() && n.app.document().is_some());
+            assert_eq!(count(), before + 1);
+            assert!(!harness.state().start.home);
+        }
+    }
 
     #[test]
     fn the_start_screen_helpers_equal_the_recorded_js() {

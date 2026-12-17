@@ -214,6 +214,7 @@ impl Application {
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
         self.bump_view_revision();
+        let data_root = self.data_root.clone();
         std::thread::spawn(move || {
             let cancelled = || cancel.load(Ordering::Relaxed);
             let mut diagnostics = Vec::new();
@@ -251,7 +252,7 @@ impl Application {
                     settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
                     settings
                 });
-                PendingSave { document_generation, version, hs, plan, project: project.clone(), settings, keysound }
+                PendingSave { data_root, document_generation, version, hs, plan, project: project.clone(), settings, keysound }
             });
             let job = if review {
                 JobResult::SaveCheck { document_generation, version, path, hs, result: result.map(Box::new), diagnostics }
@@ -369,8 +370,8 @@ impl Application {
     /// circles that plays like the open difficulty's saved file (no mixes, no other sample files,
     /// no review) and opens it. Unsaved edits are refused with an error: save first.
     pub fn generate_hitsound_diff(&mut self) {
-        match self.create_hitsound_diff_from_current() {
-            Ok(created) => self.request_open(created),
+        match self.begin_generate() {
+            Ok(()) => (),
             Err(error) => self.set_error(Some(format!("Could not generate the hitsound difficulty: {error}"))),
         }
     }
@@ -437,21 +438,25 @@ impl Application {
         let project_root = self.project_root.clone();
         let published = crate::export::published::names(&plan); // The folder watch never takes these in as an edit.
         self.export.publishing = published.clone();
+        let payload = self.export.pending_manifest.take();
+        let data = self.data_root.clone();
+        let stamp = self.export.stamp.take();
         std::thread::spawn(move || {
-            let result = plan.apply(&backups, &|| cancel.load(Ordering::Relaxed)).map(|count| {
-                if let Some(root) = project_root.as_deref() {
-                    for path in &plan.hs_mode_targets {
-                        if let Ok(mut proj) = project::Project::load(root, None, path)
-                            && proj.settings.hs_mode.is_none()
-                        {
-                            let mut next = proj.settings.clone();
-                            next.hs_mode = Some(true);
-                            let _ = proj.save(next);
+            let result =
+                crate::export::transaction::write(&data, &plan, &backups, &|| cancel.load(Ordering::Relaxed), payload, stamp).map(|(count, cleanup)| {
+                    if let Some(root) = project_root.as_deref() {
+                        for path in &plan.hs_mode_targets {
+                            if let Ok(mut proj) = project::Project::load(root, None, path)
+                                && proj.settings.hs_mode.is_none()
+                            {
+                                let mut next = proj.settings.clone();
+                                next.hs_mode = Some(true);
+                                let _ = proj.save(next);
+                            }
                         }
                     }
-                }
-                (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema)
-            });
+                    (count, generate_receipt::record(&plan).err(), published, plan.export_index_schema, cleanup)
+                });
             let _ = send.send(JobResult::Output(result));
         });
     }

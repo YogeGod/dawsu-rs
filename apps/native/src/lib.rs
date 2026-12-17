@@ -590,6 +590,9 @@ impl Native {
         {
             perf_probe::probe!("app.poll");
             self.app.poll();
+            if self.app.take_created_difficulty() {
+                self.start.home = false;
+            }
         }
         tour_targets::begin_frame(&ctx);
         self.prefs.poll_updates(&ctx);
@@ -1311,9 +1314,7 @@ impl Native {
                 }
                 Some(menus::Ask::Window("collapseLayers")) => popovers::collapse_layers(&mut self.app, &self.lanes),
                 Some(menus::Ask::Window("undoRevert")) => {
-                    if let Err(error) = self.app.undo_mapset_revert() {
-                        self.app.set_error(Some(format!("Undo revert: {error}")));
-                    }
+                    self.revert.ask_undo(&mut self.app);
                 }
                 Some(menus::Ask::Window("attachDrumStem")) => self.pick_and_attach_drum_stem(),
                 Some(menus::Ask::Window("clearDrumStem")) => self.app.clear_drum_stem(),

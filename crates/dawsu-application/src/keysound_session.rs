@@ -311,68 +311,8 @@ pub(crate) fn load_dawsuks_from(app: &mut Application, path: PathBuf) -> Result<
     Ok(path)
 }
 
-pub(crate) struct StagedKeysoundGenerate {
-    pub(crate) doc_generation: u64,
-    pub(crate) open_path: PathBuf,
-    pub(crate) out_path: PathBuf,
-    pub(crate) plan: GeneratePlan,
-    pub(crate) written_names: Vec<String>,
-    pub(crate) guard: CreatedKeysoundsGuard,
-    pub(crate) newly_loaded_sf: Vec<(PathBuf, Arc<SampleInstrument>)>,
-}
-
-pub(crate) fn commit_staged_keysounds(app: &mut Application, stage: StagedKeysoundGenerate) -> Result<Value, String> {
-    let StagedKeysoundGenerate { doc_generation, open_path, out_path, plan, written_names, guard, newly_loaded_sf } = stage;
-    for (path, inst) in newly_loaded_sf {
-        app.keysound_history.soundfont_cache.entry(path).or_insert(inst);
-    }
-    let still_valid = app.document_generation == doc_generation && app.document.as_ref().is_some_and(|d| d.path == open_path);
-    if !still_valid {
-        drop(guard);
-        return Err("Active difficulty changed while generating keysounds.".into());
-    }
-    let bytes = plan.file.to_bytes();
-    let backed_up = if out_path.exists() {
-        let previous = std::fs::read(&out_path).map_err(|e| e.to_string())?;
-        let policy = BackupPolicy::new(app.data_root.join("backups"), 20);
-        match replace(&out_path, &previous, &bytes, &policy).map_err(|e| e.to_string())? {
-            dawsu_foundation::safe_write::WriteOutcome::Saved { .. } => true,
-            dawsu_foundation::safe_write::WriteOutcome::ChangedOnDisk => {
-                drop(guard);
-                return Err(format!("{} changed on disk during write. Try again.", plan.file_name));
-            }
-        }
-    } else {
-        safe_write::create(&out_path, &bytes).map_err(|e| e.to_string())?;
-        false
-    };
-    guard.keep();
-    if let Some(doc) = app.document.as_mut() {
-        doc.add_difficulty(out_path.clone());
-        if !written_names.is_empty() {
-            doc.files.extend(written_names);
-            doc.files.sort();
-            doc.files.dedup();
-        }
-    }
-    let synced_count = plan.sync.synced.len();
-    let unsynced_count = plan.sync.unsynced.len();
-    app.status = format!("Generated {} ({} synced notes, {} manifest samples).", plan.file_name, synced_count, plan.manifest.len());
-    if !app.busy {
-        app.start_sweep(false);
-    }
-    let mut out = summary(app);
-    out["generated"] = json!({
-        "fileName": plan.file_name,
-        "path": out_path.to_string_lossy(),
-        "syncedCount": synced_count,
-        "unsyncedCount": unsynced_count,
-        "manifestCount": plan.manifest.len(),
-        "backedUp": backed_up,
-    });
-    app.bump_view_revision();
-    Ok(out)
-}
+mod staged;
+pub(crate) use staged::{StagedKeysoundGenerate, commit_staged_keysounds, write_staged};
 
 pub(crate) fn export_settings_from_payload_pub(payload: &Value) -> ExportSettings {
     export_settings_from_payload(payload)
@@ -1055,6 +995,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             }
             // Render and write each manifest sample before writing [Keysounds].osu so no dangling
             // sample references are ever emitted.
+            let _reservation = crate::original_snapshot::writer(&app.data_root, &folder)?;
             let (written_names, guard) =
                 prepare_and_write_wavs(&folder, &app.data_root.join("backups"), &mut plan, raw_clips, &pending_taken, ledger.as_ref(), apply_batch_norm)?;
             let bytes = plan.file.to_bytes();
@@ -1072,6 +1013,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
                 false
             };
             guard.keep();
+            crate::original_snapshot::record_map(&app.data_root, &out_path, !backed_up)?;
             if let Some(doc) = app.document.as_mut() {
                 doc.add_difficulty(out_path.clone());
                 if !written_names.is_empty() {
@@ -1261,7 +1203,7 @@ fn prepare_and_write_wavs(
 ) -> Result<(Vec<String>, CreatedKeysoundsGuard), String> {
     let disk_files = list_folder(folder).map_err(|e| e.to_string())?;
     let ledger_hashes: BTreeMap<String, String> =
-        ledger.and_then(|l| l.entries().ok()).unwrap_or_default().into_iter().map(|entry| (entry.name.to_ascii_lowercase(), entry.sha256)).collect();
+        ledger.map(Ledger::strict_entries).transpose()?.unwrap_or_default().into_iter().map(|entry| (entry.name.to_ascii_lowercase(), entry.sha256)).collect();
     let mut reserved_names = pending_taken.clone();
     let mut renames: BTreeMap<String, String> = BTreeMap::new();
     type PendingKeysoundWrite = (String, Vec<u8>, String, Option<Vec<u8>>);
@@ -1404,6 +1346,36 @@ mod tests {
         (scratch, map_dir, app)
     }
 
+    #[test]
+    fn keysound_wavs_wait_for_the_snapshot_and_failed_capture_writes_nothing() {
+        let (scratch, folder, mut app) = setup_mapset("keysound-capture", "256,192,1000,1,0,0:0:0:0:\r\n");
+        let tid = app.keysounds_add_track("Piano", None);
+        handle(&mut app, &json!({"kind":"add_note","trackId":tid,"startMs":1000.0,"endMs":1200.0,"pitch":60,"velocity":100})).unwrap();
+        let names = || fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect::<BTreeSet<_>>();
+        let before = names();
+        app.data_root = scratch.path("failed-root");
+        let reservation = crate::original_snapshot::lock(&app.data_root, &folder).unwrap();
+        fs::write(app.data_root.join("original-snapshots"), b"blocked").unwrap();
+        app.spawn_keysounds_bounce(json!({}), false).unwrap();
+        for _ in 0..5 {
+            app.poll();
+            assert!(app.take_keysounds_bounce_result().is_none());
+        }
+        assert_eq!(names(), before);
+        drop(reservation);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            app.poll();
+            if let Some(result) = app.take_keysounds_bounce_result() {
+                assert!(result.is_err());
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(names(), before);
+        assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
+    }
     #[test]
     fn piano_roll_crud_preview_and_generate_keysounds_difficulty() {
         let (_scratch, _map_dir, mut app) = setup_mapset("keysound-session", "256,192,1000,1,0,0:0:0:0:\r\n");

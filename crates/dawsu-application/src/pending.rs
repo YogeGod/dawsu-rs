@@ -543,6 +543,7 @@ struct LedgerFile {
     files: Vec<PendingSample>,
 }
 
+mod strict;
 impl Ledger {
     /// The listed files, read under the ledger's lock. A ledger that isn't there lists nothing;
     /// one that can't be read is an error. A corrupt one is kept aside (see `read`).

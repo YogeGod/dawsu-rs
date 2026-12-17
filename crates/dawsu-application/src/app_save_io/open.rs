@@ -1,7 +1,5 @@
 use super::{load, recorded_pending};
-use crate::{
-    Application, JobProgress, JobResult, OpenSource, ReloadPreserve, SnapshotPreview, original_snapshot, pending, recovery, refusals, safe_child, sweep,
-};
+use crate::{Application, JobProgress, JobResult, OpenSource, ReloadPreserve, pending, recovery, refusals, safe_child, sweep};
 use dawsu_audio::AudioEngine;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -80,46 +78,7 @@ impl Application {
     }
 
     pub fn can_undo_revert(&self) -> bool {
-        self.document.is_some() && self.can_undo_revert.load(Ordering::Relaxed)
-    }
-
-    pub fn preview_revert_mapset_to_original(&self) -> Result<SnapshotPreview, String> {
-        let path = self.document.as_ref().map(|d| &d.path).ok_or("Open a difficulty first.")?;
-        let folder = path.parent().ok_or("Missing mapset folder.")?;
-        original_snapshot::preview(&self.data_root, folder)
-    }
-
-    pub fn revert_mapset_to_original(&mut self, include_deleted: &[String]) -> Result<usize, String> {
-        if self.is_mapset_busy() || self.is_stroke_open() {
-            return Err("Finish the current operation before reverting the mapset.".into());
-        }
-        let path = self.document.as_ref().map(|d| d.path.clone()).ok_or("Open a difficulty first.")?;
-        let folder = path.parent().ok_or("Missing mapset folder.")?.to_path_buf();
-        let restored = original_snapshot::restore_with_options(&self.data_root, &folder, include_deleted)?;
-        self.pending_open = None;
-        self.revert_requested = false;
-        self.start_open(OpenSource::Map(path), false);
-        self.sweep_after_open = true;
-        self.can_undo_revert.store(original_snapshot::has_pre_revert_backup(&self.data_root, &folder), Ordering::Relaxed);
-        self.status = format!("Reverted {restored} mapset file(s) to original snapshot (pre-revert backup saved).");
-        self.bump_view_revision();
-        Ok(restored)
-    }
-
-    pub fn undo_mapset_revert(&mut self) -> Result<usize, String> {
-        if self.is_mapset_busy() || self.is_stroke_open() {
-            return Err("Finish the current operation before undoing the revert.".into());
-        }
-        let path = self.document.as_ref().map(|d| d.path.clone()).ok_or("Open a difficulty first.")?;
-        let folder = path.parent().ok_or("Missing mapset folder.")?.to_path_buf();
-        let restored = original_snapshot::undo_revert(&self.data_root, &folder)?;
-        self.pending_open = None;
-        self.revert_requested = false;
-        self.start_open(OpenSource::Map(path), false);
-        self.sweep_after_open = true;
-        self.status = format!("Restored {restored} mapset file(s) from pre-revert backup.");
-        self.bump_view_revision();
-        Ok(restored)
+        if self.document.is_none() { self.restore.fallback.is_some() } else { self.can_undo_revert.load(Ordering::Relaxed) }
     }
 
     pub fn discard_and_open(&mut self) {
@@ -183,7 +142,7 @@ impl Application {
 
     pub(crate) fn start_open_inner(&mut self, source: OpenSource, keep_settings: bool, preserve: Option<ReloadPreserve>) {
         // A cleanup the last Save started finishes before the difficulty changes.
-        self.poll_sweep(true);
+        self.poll_sweep(!self.restore.reopening);
         self.sweep_after_open = false;
         self.cancel_timeline_edit();
         if keep_settings && let Err(error) = self.save_session() {

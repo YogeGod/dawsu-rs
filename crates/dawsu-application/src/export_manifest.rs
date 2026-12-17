@@ -170,6 +170,7 @@ pub(crate) const CLEANUP_UNCHECKED: &str = "Could not check which samples the ma
 
 /// What the clean-up after a Direct write needs, handed to its worker (`run_commit_cleanup`).
 pub(crate) struct CommitCleanup {
+    pub(crate) stamp: String,
     pub(crate) data_root: PathBuf,
     pub(crate) mapset_root: PathBuf,
     pub(crate) backups: PathBuf,
@@ -186,16 +187,27 @@ pub(crate) struct CommitCleanup {
 /// read once, and a difficulty change or another session opening the mapset before a move
 /// stops it. Then saves the manifest. Never runs while the sweep moves files (`moves_turn`).
 pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
-    let _turn = crate::sweep::moves_turn();
     let root = job.mapset_root.as_path();
     let failed = |error: &str| StaleCleanupReport { error: Some(error.into()), ..Default::default() };
+    let Ok(_lock) = crate::original_snapshot::lock(&job.data_root, root) else { return failed(CLEANUP_UNCHECKED) };
+    let _turn = crate::sweep::moves_turn();
+    if crate::export::transaction::fingerprint(&job.data_root, root).as_ref() != Ok(&job.stamp) {
+        return failed(MAP_CHANGED);
+    }
+    let Ok(mut on_disk) = crate::export::transaction::strict(&job.data_root, root) else { return failed(CLEANUP_UNCHECKED) };
     let stamps = crate::sweep::map_stamps(root);
     let checked = folder_keeps(&job.data_root, root, &[], &mut job.retained).and_then(|files| {
         let candidates = if job.take_over_samples { takeover_candidates(&files) } else { BTreeSet::new() };
-        released_by_sweep_rules(root, candidates, true, &job.keep)
+        released_by_sweep_rules(&job.data_root, root, candidates, true, &job.keep)
     });
     keep_project_named(root, &job.manifest, &job.keep, &mut job.retained);
     let before = job.manifest.owned_samples.clone();
+    let Ok(canonical) = root.canonicalize() else { return failed(CLEANUP_UNCHECKED) };
+    let marker = job.data_root.join("mapset-locks").join(crate::pending::mapset_key(&canonical)).with_extension("journal");
+    let Ok(bytes) = serde_json::to_vec(&("cleanup", root, &job.backups, &on_disk)) else { return failed(CLEANUP_UNCHECKED) };
+    if let Err(e) = dawsu_foundation::safe_write::create(&marker, &bytes) {
+        return failed(&format!("Export saved. Cannot journal cleanup: {e}"));
+    }
     let report = if job.keep.others_live() {
         failed(MAP_CHANGED)
     } else if let Some(candidates) = checked {
@@ -214,16 +226,19 @@ pub(crate) fn run_commit_cleanup(mut job: CommitCleanup) -> StaleCleanupReport {
     // The commit already saved the write's entries. Only the entries the clean-up dropped are
     // taken out of the record on disk, so one written meanwhile stays; none dropped, no save.
     let dropped: Vec<&String> = before.keys().filter(|name| !job.manifest.owned_samples.contains_key(*name)).collect();
-    if dropped.is_empty() {
-        return report;
-    }
-    let mut on_disk = load_manifest(&job.data_root, root);
-    for name in dropped {
-        on_disk.owned_samples.remove(name);
-    }
     let mut report = report;
-    if let Err(error) = save_manifest(&job.data_root, root, &on_disk) {
-        let note = format!("The archived files moved, but dawsu!'s record of them was not saved: {error}");
+    let persisted = (|| -> Result<(), String> {
+        if !dropped.is_empty() {
+            for name in dropped {
+                on_disk.owned_samples.remove(name);
+            }
+            save_manifest(&job.data_root, root, &on_disk)?;
+            crate::original_snapshot::recovery_set::update_records(&job.data_root, root)?;
+        }
+        fs::remove_file(&marker).map_err(|e| e.to_string())
+    })();
+    if let Err(error) = persisted {
+        let note = format!("Export saved. Cleanup incomplete: {error}. Recovery record: {}", marker.display());
         report.error = Some(report.error.map_or(note.clone(), |first| format!("{first} {note}")));
     }
     report
@@ -393,6 +408,10 @@ pub(crate) fn folder_keeps(
     for (name, file) in planned {
         read.push((name.clone(), dawsu_osu_format::Read { file: (*file).clone(), warnings: Vec::new() }));
     }
+    if let Some(dir) = crate::original_snapshot::undo_source(data_root, mapset_root) {
+        let saved = dawsu_osu_format::list_folder(&dir).ok()?;
+        read.extend(crate::layers::read_beatmap_files(&dir, &saved).ok()?);
+    }
     let (used_indexes, used_names) = crate::layers::reservations_in(read.iter().map(|(name, read)| (name.as_str(), read))).ok()?;
     let copies = crate::recovery::copies_play(data_root, mapset_root).ok()?;
     for sample in &copies {
@@ -447,7 +466,7 @@ pub(crate) fn preview_cleanup(
     keep_project_named(root, manifest, keep, &mut keeps);
     let candidates = if take_over_samples {
         // The folder's names are the unwritten map's; `folder_keeps` read the planned text.
-        let Some(released) = released_by_sweep_rules(root, takeover_candidates(&files), false, keep) else {
+        let Some(released) = released_by_sweep_rules(data_root, root, takeover_candidates(&files), false, keep) else {
             return StaleCleanupPlan::default();
         };
         released
@@ -490,11 +509,17 @@ pub(crate) fn keep_project_named(root: &Path, manifest: &ExportOwnershipManifest
 /// use, and, with `after_write`, not a name the mapset's standard difficulties play. While the
 /// difficulty is open its own project does not count, as in the sweep. None: a difficulty could
 /// not be read, and then no mapper sample moves.
-pub(crate) fn released_by_sweep_rules(root: &Path, candidates: BTreeSet<String>, after_write: bool, keep: &KeepContext) -> Option<BTreeSet<String>> {
+pub(crate) fn released_by_sweep_rules(
+    data: &Path,
+    root: &Path,
+    candidates: BTreeSet<String>,
+    after_write: bool,
+    keep: &KeepContext,
+) -> Option<BTreeSet<String>> {
     if candidates.is_empty() {
         return Some(candidates);
     }
-    let (disk_used, other_mode_indexes) = crate::sweep::folder_uses(root).ok()?;
+    let (disk_used, other_mode_indexes) = crate::sweep::sweep_uses(data, root).ok()?;
     let used = if after_write { disk_used } else { BTreeSet::new() };
     let projects = crate::sweep::project_texts(keep.project_root.as_deref(), root, Some(&keep.open));
     let rules = crate::sweep::KeepRules { used: &used, other_mode_indexes: &other_mode_indexes, projects: &projects, own_project: None, copies: &[] };
@@ -887,7 +912,7 @@ mod tests {
         let keep = KeepContext { project_root: Some(projects), open, presence: None };
         let candidates: BTreeSet<String> = ["soft-hitclap9.wav", "soft-hitclap7.wav", "soft-hitclap6.wav", "soft-hitclap5.wav"].map(String::from).into();
 
-        let released = released_by_sweep_rules(&mapset, candidates, true, &keep).unwrap();
+        let released = released_by_sweep_rules(&mapset, &mapset, candidates, true, &keep).unwrap();
         assert_eq!(released, BTreeSet::from(["soft-hitclap5.wav".to_string(), "soft-hitclap6.wav".to_string()]));
     }
 

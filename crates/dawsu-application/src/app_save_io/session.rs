@@ -243,6 +243,10 @@ impl Application {
     /// Closes the difficulty without waiting synchronously for the unused-sample cleanup sweep;
     /// any started sweep runs detached in the background and finishes in [`Self::poll`].
     pub fn close_document_nonblocking(&mut self) {
+        self.close_without_waiting(true);
+    }
+
+    pub(crate) fn close_without_waiting(&mut self, sweep: bool) {
         self.remember_vst3_instruments();
         self.cancel_media_preview();
         self.close_sample_editor();
@@ -276,7 +280,7 @@ impl Application {
         self.waveform_revision += 1;
         self.drop_autosave();
         self.poll_sweep(false);
-        if self.sweep.is_none() {
+        if sweep && self.sweep.is_none() {
             self.start_sweep(true);
         }
         if self.sweep.is_some() {
