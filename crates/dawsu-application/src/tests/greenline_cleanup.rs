@@ -85,6 +85,7 @@ mod greenline_cleanup_tests {
         wait_busy(&mut app);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
         assert_eq!(app.status, "Saved with backup");
+        assert_eq!(app.beatmap_save_revision(), 0);
 
         // Enable preference and Save -> removes the redundant 500ms greenline.
         app.preferences.clean_redundant_greenlines = true;
@@ -94,6 +95,7 @@ mod greenline_cleanup_tests {
         assert!(!after.contains("500,-100,4,1,0,100,0,0\n"));
         assert!(after.contains("1000,-100,4,1,0,75,0,0\n"));
         assert_eq!(app.status, "Saved with backup. Removed 1 redundant greenline.");
+        assert_eq!(app.beatmap_save_revision(), 1);
     }
 
     #[test]

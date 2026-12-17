@@ -1,5 +1,6 @@
 use crate::document::last_written;
 use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, OpenSource, keysound_session, original_snapshot, recovery, sample_watch, sweep};
+use crate::{BeatmapSaveOutcome, SaveJob};
 use dawsu_foundation::SampleIdentity;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -382,8 +383,10 @@ impl Application {
                         }
                     }
                 }
-                JobResult::SaveCheck { version, path, hs, result, diagnostics } => {
-                    if !self.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version && d.hs_mode == hs) {
+                JobResult::SaveCheck { document_generation, version, path, hs, result, diagnostics } => {
+                    if self.document_generation != document_generation
+                        || !self.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version && d.hs_mode == hs)
+                    {
                         self.status = "The difficulty changed. Review Save again.".into();
                     } else {
                         self.output_problems = diagnostics;
@@ -452,7 +455,11 @@ impl Application {
                 JobResult::ExportOsz { target, result } => {
                     self.finish_export_osz(target, result);
                 }
-                JobResult::Save { version, path, keysound, hs_mode, settings, project, result, diagnostics } => {
+                JobResult::Save { job, result } => {
+                    let SaveJob { document_generation, version, path, keysound, hs_mode, settings, project, diagnostics } = job;
+                    if document_generation != self.document_generation || !self.document.as_ref().is_some_and(|d| d.path == path) {
+                        return;
+                    }
                     let project = project.map(|p| *p);
                     let settings = settings.map(|s| *s);
                     self.output_problems = diagnostics;
@@ -525,9 +532,17 @@ impl Application {
                                 error
                             };
                             let current = self.document.as_ref().is_some_and(|d| d.path == path && d.composer.history.version() == version);
+                            let stale = "Saved the earlier revision. Newer edits are still open.";
+                            let partial = |app: &mut Application, summary: String, detail: String| {
+                                app.status = if current { summary } else { stale.into() };
+                                let message = with_save_warnings(format!("{}\n{detail}", app.status));
+                                if current && report.wrote_beatmap {
+                                    app.record_beatmap_save(BeatmapSaveOutcome::Warning(message.clone()));
+                                }
+                                app.error = Some(message);
+                            };
                             if let Some(error) = report.gain_recovery_warning {
-                                self.error = Some(with_save_warnings(error));
-                                self.status = format!("Difficulty saved. {}", report.unfinished_record);
+                                partial(self, format!("Difficulty saved. {}", report.unfinished_record), error);
                                 return;
                             }
                             if let (Some(mut settings), Some(project)) = (settings, self.project.as_mut()) {
@@ -536,18 +551,18 @@ impl Application {
                                 settings.unwritten = project.settings.unwritten.clone();
                                 settings.sound_sets = project.settings.sound_sets.clone();
                                 if let Err(error) = project.save(settings) {
-                                    self.error = Some(with_save_warnings(format!("Saving session settings: {error}")));
-                                    self.status = "Difficulty saved. Session settings could not be saved.".into();
+                                    partial(self, "Difficulty saved. Session settings could not be saved.".into(), format!("Saving session settings: {error}"));
                                     return;
                                 }
                             }
-                            if archive_error.is_some() || keysound_error.is_some() {
-                                self.error = Some(with_save_warnings("Difficulty saved.".into()));
+                            let warning = (archive_error.is_some() || keysound_error.is_some()).then(|| with_save_warnings("Difficulty saved.".into()));
+                            if let Some(message) = &warning {
+                                self.error = Some(message.clone());
                             }
                             // The files dawsu! made that nothing plays now leave the mapset, in a job.
                             self.start_sweep(false);
                             if !current {
-                                self.status = "Saved the earlier revision. Newer edits are still open.".into();
+                                self.status = stale.into();
                                 return;
                             }
                             let document = self.document.as_mut().unwrap();
@@ -561,7 +576,9 @@ impl Application {
                             let left_out = document.left_out.len();
                             let cleaned = report.cleaned_greenlines;
                             let added = report.added_greenlines;
-                            self.status = if keysound_error.is_some() {
+                            self.status = if keysound_error.is_some() && archive_error.is_some() {
+                                "Difficulty saved. Keysound project was not saved. Recovery copy is still pending.".into()
+                            } else if keysound_error.is_some() {
                                 "Difficulty saved. Keysound project was not saved.".into()
                             } else if archive_error.is_some() {
                                 "Difficulty saved. Recovery copy is still pending.".into()
@@ -588,6 +605,13 @@ impl Application {
                                 }
                                 if parts.is_empty() { "Saved with backup".into() } else { format!("Saved with backup. {}", parts.join(" ")) }
                             };
+                            if report.wrote_beatmap {
+                                let outcome = match warning {
+                                    Some(message) => BeatmapSaveOutcome::Warning(message),
+                                    None => BeatmapSaveOutcome::Clean(self.status.clone()),
+                                };
+                                self.record_beatmap_save(outcome);
+                            }
                             if let Some(path) = self.pending_open.take()
                                 && keysound_error.is_none()
                             {

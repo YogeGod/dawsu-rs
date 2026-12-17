@@ -1,0 +1,65 @@
+use crate::{Application, JobResult, OutputProblem, PreparedSave, mix_notes, project};
+use std::path::PathBuf;
+
+pub(crate) struct SaveJob {
+    pub(crate) document_generation: u64,
+    pub(crate) keysound: Option<(PathBuf, u64)>,
+    pub(crate) version: u64,
+    pub(crate) path: PathBuf,
+    pub(crate) hs_mode: bool,
+    pub(crate) settings: Option<Box<project::SessionSettings>>,
+    pub(crate) project: Option<Box<project::Project>>,
+    pub(crate) diagnostics: Vec<OutputProblem>,
+}
+
+pub(crate) struct PendingSave {
+    pub(crate) document_generation: u64,
+    pub(crate) keysound: Option<(PathBuf, u64)>,
+    pub(crate) version: u64,
+    pub(crate) hs: bool,
+    pub(crate) plan: PreparedSave,
+    pub(crate) project: Option<project::Project>,
+    pub(crate) settings: Option<project::SessionSettings>,
+}
+
+impl PendingSave {
+    pub(crate) fn finish(mut self, cancel: &dyn Fn() -> bool) -> JobResult {
+        let (path, diagnostics) = (self.plan.path.clone(), mix_notes::problems(&self.plan.mix_files.staged, &self.plan.out, &self.plan.path));
+        let result = self.plan.apply(self.project.as_mut(), cancel);
+        JobResult::Save {
+            job: SaveJob {
+                document_generation: self.document_generation,
+                keysound: self.keysound,
+                version: self.version,
+                path,
+                hs_mode: self.hs,
+                project: self.project.map(Box::new),
+                settings: self.settings.map(Box::new),
+                diagnostics,
+            },
+            result: result.map(Box::new),
+        }
+    }
+}
+
+/// Last confirmed write, independent of status changes while opening another difficulty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BeatmapSaveOutcome {
+    Clean(String),
+    Warning(String),
+}
+
+impl Application {
+    pub fn beatmap_save_revision(&self) -> u64 {
+        self.beatmap_save_revision
+    }
+    pub fn beatmap_save_outcome(&self) -> Option<&BeatmapSaveOutcome> {
+        self.beatmap_save_outcome.as_ref()
+    }
+
+    pub(crate) fn record_beatmap_save(&mut self, outcome: BeatmapSaveOutcome) {
+        self.beatmap_save_revision = self.beatmap_save_revision.wrapping_add(1);
+        self.beatmap_save_outcome = Some(outcome);
+        self.bump_view_revision();
+    }
+}

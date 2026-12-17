@@ -139,13 +139,11 @@ mod live_osu_reload_tests {
         assert_eq!(app.document().unwrap().composer.hitsounds().moments().len(), 3);
     }
 
-    #[test]
-    fn saving_from_dawsu_does_not_trigger_external_osu_change() {
-        let scratch = Scratch::new("live-osu-reload-own-save");
+    fn edited_map(scratch: &Scratch) -> Application {
         let path = scratch.path("Artist - Song (Mapper) [Hard].osu");
         std::fs::write(&path, BASE_MAP).unwrap();
 
-        let mut app = make_app(&scratch);
+        let mut app = make_app(scratch);
         app.open_now(OpenSource::Map(path.clone()));
         wait_busy(&mut app);
 
@@ -162,6 +160,100 @@ mod live_osu_reload_tests {
             .unwrap();
         assert!(app.is_dirty());
 
+        app
+    }
+
+    #[test]
+    fn t9_previous_generation_cannot_clean_reopened_map() {
+        let scratch = Scratch::new("save-reopened");
+        let mut app = edited_map(&scratch);
+        app.save();
+        app.document_generation += 1;
+        wait_busy(&mut app);
+        assert!(app.is_dirty());
+        assert_eq!(app.beatmap_save_revision(), 0);
+        assert!(app.sweep.is_none());
+    }
+
+    #[test]
+    fn t9_save_outcomes() {
+        for case in ["clean", "gain", "settings", "keysound", "archive", "both", "combined", "failure", "stale", "wrong_path", "opening"] {
+            let scratch = Scratch::new(&format!("save-{case}"));
+            let mut app = edited_map(&scratch);
+            if case == "settings" {
+                app.project = Some(project::Project::load(&scratch.path("projects"), None, &app.document().unwrap().path).unwrap());
+            }
+            app.save();
+            // Intercept the real worker response before polling to exercise post-write failures.
+            let mut response = app.jobs.take().unwrap().recv_timeout(Duration::from_secs(10)).unwrap();
+            let JobResult::Save { job, result } = &mut response else { panic!("expected save") };
+            let report = result.as_mut().unwrap();
+            assert!(report.wrote_beatmap);
+            if matches!(case, "gain" | "combined") {
+                report.gain_recovery_warning = Some("gain failed".into());
+            }
+            if matches!(case, "keysound" | "both" | "combined") {
+                job.keysound = Some((scratch.path("keys.dawsuks"), u64::MAX));
+            }
+            if matches!(case, "archive" | "both" | "combined") {
+                app.restored_recovery = Some("missing".into());
+            }
+            match case {
+                "settings" => {
+                    let path = job.project.as_ref().unwrap().path();
+                    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    std::fs::write(path, b"external edit").unwrap();
+                    job.settings.as_mut().unwrap().drum_map_json = Some("changed".into());
+                }
+                "failure" => *result = Err("write failed".into()),
+                "stale" => {
+                    app.document.as_mut().unwrap().composer.apply("Newer edit", |hits| hits.set_volume(dawsu_hitsounding::MomentId(0), 55));
+                }
+                "wrong_path" => job.path = scratch.path("other.osu"),
+                "opening" => app.pending_open = Some(scratch.path("next.osu")),
+                _ => {}
+            }
+            let (send, recv) = std::sync::mpsc::channel();
+            send.send(response).unwrap();
+            app.jobs = Some(recv);
+            let before = app.view_state_token();
+            app.poll();
+            assert_ne!(before, app.view_state_token(), "{case}");
+            let early = matches!(case, "gain" | "settings" | "combined" | "failure" | "wrong_path");
+            assert_eq!(app.is_dirty(), early || case == "stale", "dirty {case}");
+            // Opening the next map drains the sweep synchronously.
+            assert_eq!(app.sweep.is_some(), !early && case != "opening", "sweep {case}");
+            if case == "stale" {
+                assert_eq!(app.status, "Saved the earlier revision. Newer edits are still open.");
+            }
+            if matches!(case, "stale" | "wrong_path" | "failure") {
+                assert_eq!(app.beatmap_save_revision(), 0, "{case}");
+                assert!(app.beatmap_save_outcome().is_none());
+            } else {
+                assert_eq!(app.beatmap_save_revision(), 1, "{case}");
+                if matches!(case, "clean" | "opening") {
+                    assert_eq!(app.beatmap_save_outcome(), Some(&BeatmapSaveOutcome::Clean("Saved with backup".into())));
+                } else {
+                    let Some(BeatmapSaveOutcome::Warning(message)) = app.beatmap_save_outcome() else { panic!("{case}") };
+                    assert_eq!(Some(message), app.error.as_ref());
+                    assert!(message.contains("Difficulty saved."));
+                    assert_eq!(message.contains("Keysound project was not saved"), matches!(case, "keysound" | "both" | "combined"));
+                    assert_eq!(message.contains("Could not archive"), matches!(case, "archive" | "both" | "combined"));
+                    assert_eq!(message.contains("gain failed"), matches!(case, "gain" | "combined"));
+                    assert_eq!(message.contains("Saving session settings"), case == "settings");
+                    let outcome = app.beatmap_save_outcome().cloned();
+                    app.clear_error();
+                    assert_eq!(app.beatmap_save_outcome(), outcome.as_ref());
+                }
+            }
+            wait_busy(&mut app);
+        }
+    }
+
+    #[test]
+    fn saving_from_dawsu_does_not_trigger_external_osu_change() {
+        let scratch = Scratch::new("live-osu-reload-own-save");
+        let mut app = edited_map(&scratch);
         app.osu_watch.set_timings(Duration::ZERO, Duration::ZERO);
         app.save();
         wait_busy(&mut app);

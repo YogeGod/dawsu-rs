@@ -15,7 +15,7 @@ fn shown(path: &std::path::Path) -> String {
 }
 
 // The first preview changes the layout above the dry-run header. Let it settle before clicking.
-fn open_export(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
+pub(super) fn open_export(harness: &mut egui_kittest::Harness<'_, crate::Native>) {
     click_menu_item(harness, "File", "Export…");
     step_until(harness, Duration::from_secs(10), |n| {
         let st = n.app.export_status();

@@ -112,7 +112,7 @@ pub fn problem_strip(data: Option<&StripData>, width: f64) -> Strip {
             into.label = format!(
                 "{} · {}",
                 signed_clock(into.time),
-                if into.orphaned { format!("{} hits with no object", into.count) } else { format!("{} moments Save can't write", into.count) }
+                if into.orphaned { format!("{} hits with no object", into.count) } else { crate::status::issue_label(into.count) }
             );
             continue;
         }
@@ -289,7 +289,7 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
         );
         // Save problems are known only after a Save check, so no zero is shown.
         if strip.unsaved > 0 {
-            ui.label(RichText::new(format!("{} can't be saved", strip.unsaved)).small().color(Color32::from_rgb(0xf5, 0x9e, 0x0b)));
+            ui.label(RichText::new(crate::status::issue_label(strip.unsaved)).small().color(Color32::from_rgb(0xf5, 0x9e, 0x0b)));
         }
     });
     jump

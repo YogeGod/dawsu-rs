@@ -1,30 +1,73 @@
-//! The toast a finished write gets (Tauri `announceWrite` in `ui/src/editor/ipc.js`): Save and the
-//! Export window's write run in the background and finish in a later frame, so the status they
-//! leave is read each frame and told once.
+//! Beatmap notifications follow confirmed writes. Other outputs keep their own messages.
+use dawsu_application::{Application, BeatmapSaveOutcome};
 
-/// What a frame's view says about writing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct View {
-    pub status: String,
-    pub error: bool,
-    pub dirty: bool,
-    pub has_map: bool,
-    /// The open difficulty is osu!lazer's external-edit copy (`isLazerExternalEdit`).
-    pub lazer: bool,
-    pub remind_reload: bool,
+    status: String,
+    error: bool,
+    open: Option<u64>,
+    beatmap_save_revision: u64,
+    outcome: Option<BeatmapSaveOutcome>,
+    lazer: bool,
+    remind_reload: bool,
 }
 
-/// The view seen last and the write message told last.
+impl View {
+    pub fn from_app(app: &Application) -> Self {
+        Self {
+            status: app.status().to_owned(),
+            error: app.error().is_some(),
+            // The open counter survives saves, unlike document_generation.
+            open: app.document().map(|_| app.sound_set_prompt_open()),
+            beatmap_save_revision: app.beatmap_save_revision(),
+            outcome: app.beatmap_save_outcome().cloned(),
+            lazer: app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path)),
+            remind_reload: app.preferences().reload_osu_after_save,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Seen {
     before: View,
-    announced: Option<String>,
 }
 
-/// The toast for a write that just finished, as (title, body); none when there is nothing new.
-pub fn announce(before: &View, after: &View, announced: &mut Option<String>) -> Option<(&'static str, String)> {
-    let status = after.status.as_str();
-    let title = if starts_word(status, "Saved") {
+impl Seen {
+    fn observe(&mut self, now: View) -> Option<(&'static str, String)> {
+        let before = std::mem::replace(&mut self.before, now);
+        let after = &self.before;
+        if after.open.is_none() || before.open != after.open || after.error {
+            return None;
+        }
+        if before.beatmap_save_revision != after.beatmap_save_revision {
+            let BeatmapSaveOutcome::Clean(summary) = after.outcome.as_ref()? else {
+                return None;
+            };
+            if after.lazer {
+                return Some(("Saved to osu!lazer", format!("{summary} Click Finish in osu!lazer to apply your changes.")));
+            }
+            if after.remind_reload {
+                return Some(("Saved", format!("{summary} Check for unsaved work in osu! before reloading with Ctrl+L.")));
+            }
+            return Some(("Saved", summary.clone()));
+        }
+        if before.status == after.status {
+            return None;
+        }
+        output_announcement(&after.status)
+    }
+
+    pub fn frame(&mut self, now: View) {
+        if let Some((title, body)) = self.observe(now) {
+            let tone = toast_tone(title, &body);
+            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
+        }
+    }
+}
+
+fn output_announcement(status: &str) -> Option<(&'static str, String)> {
+    // Sound sets and drum maps already announce in their own dialogs.
+    let title = if ["Saved Keysound project", "Saved edited WAV to ", "Saved master volume curve "].iter().any(|prefix| status.starts_with(prefix)) {
         "Saved"
     } else if wrote_reviewed(status) {
         "Files written"
@@ -33,49 +76,14 @@ pub fn announce(before: &View, after: &View, announced: &mut Option<String>) -> 
     } else if exported_osz(status) {
         "Exported .osz"
     } else {
-        *announced = None;
         return None;
     };
-    if !before.has_map || after.error {
-        return None;
-    }
-    // The same message again is news only when the map became saved with it (a second Save).
-    if announced.as_deref() == Some(status) && !(before.dirty && !after.dirty) {
-        return None;
-    }
-    *announced = Some(status.to_string());
-    if title == "Saved" && after.lazer {
-        return Some(("Saved to osu!lazer", format!("{status} Click Finish in osu!lazer to apply your changes.")));
-    }
-    if title == "Saved" && after.remind_reload {
-        return Some((title, format!("{status} Check for unsaved work in osu! before reloading with Ctrl+L.")));
-    }
-    Some((title, status.to_string()))
+    Some((title, status.to_owned()))
 }
 
 /// Toast tone for a write announcement: `"warning"` when an `.osz` exceeds the Bancho limit, else `"success"`.
 pub fn toast_tone(title: &str, body: &str) -> &'static str {
     if title == "Exported .osz" && body.contains("over limit") { "warning" } else { "success" }
-}
-
-impl Seen {
-    /// Reads this frame's view and queues the toast it calls for.
-    /// Returns `true` when a difficulty Save just finished cleanly.
-    pub fn frame(&mut self, now: View) -> bool {
-        let mut saved = false;
-        if let Some((title, body)) = announce(&self.before, &now, &mut self.announced) {
-            saved = matches!(title, "Saved" | "Saved to osu!lazer");
-            let tone = toast_tone(title, &body);
-            crate::toasts::show(crate::toasts::Input { tone, title: title.into(), body, ..Default::default() });
-        }
-        self.before = now;
-        saved
-    }
-}
-
-/// `/^Saved\b/`.
-fn starts_word(status: &str, word: &str) -> bool {
-    status.strip_prefix(word).is_some_and(|rest| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
 }
 
 /// `/^Wrote \d+ reviewed files?\b/`.
@@ -105,51 +113,81 @@ fn exported_osz(status: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reload_preference_only_adds_a_manual_reminder() {
-        let saved = View { remind_reload: true, ..view("Saved with backup", false) };
-        let (_, body) = announce(&view("", true), &saved, &mut None).unwrap();
-        assert!(body.contains("Ctrl+L"));
-        let lazer = View { lazer: true, ..saved };
-        let (_, body) = announce(&view("", true), &lazer, &mut None).unwrap();
-        assert!(!body.contains("Ctrl+L"));
-        assert!(body.contains("Finish"));
+    fn view(revision: u64) -> View {
+        View {
+            open: Some(1),
+            beatmap_save_revision: revision,
+            outcome: Some(BeatmapSaveOutcome::Clean("Saved with backup".into())),
+            remind_reload: true,
+            status: "Opening next difficulty".into(),
+            ..Default::default()
+        }
     }
 
-    fn view(status: &str, dirty: bool) -> View {
-        View { status: status.into(), dirty, has_map: true, ..View::default() }
+    #[test]
+    fn t9_keysound_save_does_not_prompt_reload() {
+        let mut seen = Seen::default();
+        seen.observe(view(0));
+        for status in ["Saved Keysound project.", "Saved Keysound project (x.dawsuks).", "Saved edited WAV to x.wav", "Saved master volume curve (2 points)."] {
+            let after = View { status: status.into(), lazer: true, ..view(0) };
+            assert_eq!(seen.observe(after.clone()), Some(("Saved", status.into())));
+            assert_eq!(seen.observe(after), None);
+        }
+        for status in [
+            "Saved with backup",
+            "Saved drum map to x",
+            "Saved sound set x",
+            "Saved the earlier revision. Newer edits are still open.",
+            "Save did not complete; edits kept",
+        ] {
+            assert_eq!(seen.observe(View { status: status.into(), ..view(0) }), None);
+        }
     }
 
-    /// A Save is told once; the same status again only when the map became saved again; another
-    /// status forgets it; an error or no map before tells nothing.
     #[test]
-    fn a_write_is_told_once() {
-        let mut told = None;
-        let dirty = view("Difficulty loaded", true);
-        let saved = view("Saved Song [Hard].osu.", false);
-        assert_eq!(announce(&dirty, &saved, &mut told), Some(("Saved", "Saved Song [Hard].osu.".into())));
-        assert_eq!(announce(&saved, &saved, &mut told), None);
-        assert_eq!(announce(&dirty, &saved, &mut told), Some(("Saved", "Saved Song [Hard].osu.".into())), "a second Save");
-        assert_eq!(announce(&saved, &view("Ready", false), &mut told), None);
-        assert_eq!(told, None);
-        assert_eq!(announce(&dirty, &View { error: true, ..saved.clone() }, &mut told), None);
-        assert_eq!(announce(&View { has_map: false, ..dirty.clone() }, &saved, &mut told), None);
+    fn confirmed_writes_only_once_even_with_identical_status_and_pending_open() {
+        let mut seen = Seen::default();
+        assert_eq!(seen.observe(view(1)), None);
+        for revision in 2..=3 {
+            let (_, body) = seen.observe(view(revision)).unwrap();
+            assert!(body.starts_with("Saved with backup") && body.contains("Ctrl+L"));
+            assert_eq!(seen.observe(view(revision)), None);
+        }
+        let (title, body) = seen.observe(View { lazer: true, ..view(4) }).unwrap();
+        assert_eq!(title, "Saved to osu!lazer");
+        assert!(body.contains("Finish") && !body.contains("Ctrl+L"));
+        assert_eq!(seen.observe(View { remind_reload: false, ..view(5) }), Some(("Saved", "Saved with backup".into())));
+    }
+
+    #[test]
+    fn warnings_errors_and_switches_are_consumed_without_replay() {
+        let mut seen = Seen::default();
+        seen.observe(view(0));
+        for revision in 1..=4 {
+            let mut now = view(revision);
+            now.error = revision != 3;
+            if revision != 1 {
+                now.outcome = Some(BeatmapSaveOutcome::Warning("Difficulty saved.".into()));
+            }
+            assert_eq!(seen.observe(now.clone()), None);
+            now.error = false;
+            assert_eq!(seen.observe(now), None);
+        }
+        assert!(seen.observe(view(5)).is_some());
+        let switched = View { open: Some(2), ..view(6) };
+        assert_eq!(seen.observe(switched.clone()), None);
+        assert_eq!(seen.observe(switched), None);
     }
 
     #[test]
     fn writes_are_named_by_their_status() {
-        let mut told = None;
-        let before = view("", true);
-        assert_eq!(announce(&before, &view("Wrote 3 reviewed files.", false), &mut told).map(|t| t.0), Some("Files written"));
-        assert_eq!(announce(&before, &view("Wrote 1 reviewed file", false), &mut told).map(|t| t.0), Some("Files written"));
-        assert_eq!(announce(&before, &view("Exported 2 hitsound-only file(s) to x", false), &mut told).map(|t| t.0), Some("Hitsound-only export written"));
-        assert_eq!(announce(&before, &view("Exported Artist - Song.osz (1.2 MB)", false), &mut told).map(|t| t.0), Some("Exported .osz"));
+        assert_eq!(output_announcement("Wrote 3 reviewed files.").map(|t| t.0), Some("Files written"));
+        assert_eq!(output_announcement("Wrote 1 reviewed file").map(|t| t.0), Some("Files written"));
+        assert_eq!(output_announcement("Exported 2 hitsound-only file(s) to x").map(|t| t.0), Some("Hitsound-only export written"));
+        assert_eq!(output_announcement("Exported Artist - Song.osz (1.2 MB)").map(|t| t.0), Some("Exported .osz"));
         assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (12.0 MB / 20.0 MB Bancho limit)"), "success");
         assert_eq!(toast_tone("Exported .osz", "Exported Song.osz (25.0 MB / 20.0 MB Bancho limit — over limit)"), "warning");
-        assert_eq!(announce(&before, &view("Savedgame", false), &mut told), None);
-        assert_eq!(announce(&before, &view("Wrote files", false), &mut told), None);
-        let lazer = View { lazer: true, ..view("Saved x.", false) };
-        assert_eq!(announce(&before, &lazer, &mut told), Some(("Saved to osu!lazer", "Saved x. Click Finish in osu!lazer to apply your changes.".into())));
+        assert_eq!(output_announcement("Savedgame"), None);
+        assert_eq!(output_announcement("Wrote files"), None);
     }
 }

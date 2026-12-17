@@ -258,27 +258,8 @@ impl Document {
 }
 pub(crate) const DIFFICULTY_CHANGED: &str = "The difficulty changed on disk. Your edits are kept. Reopen or save a separate copy.";
 
-pub struct SaveReport {
-    pub file: OsuFile,
-    pub problems: Vec<SaveProblem>,
-    pub cleaned_greenlines: usize,
-    /// Green lines this Save added beyond the ones the difficulty had (each change and its restore line).
-    pub added_greenlines: usize,
-    pub(crate) written: Hitsounds,
-    pub(crate) drawn: Hitsounds,
-    pub(crate) mixed: Option<Hitsounds>,
-    pub(crate) left_out: Vec<roll_back::LeftOut>,
-    pub(crate) hs_circle_ownership: Option<project::HsCircleOwnership>,
-    pub(crate) gain_recovery_warning: Option<String>,
-    /// What the failed project write after the `.osu` write held, for the status line.
-    pub(crate) unfinished_record: String,
-    /// The sample mix files this Save wrote or reused in the mapset.
-    pub(crate) published_mixes: Vec<String>,
-    /// The pending files this Save wrote into the mapset.
-    pub(crate) published_pending: Vec<String>,
-    /// The pending files the project keeps because the drawn hits play them.
-    pub(crate) pending_kept: Vec<String>,
-}
+mod save_report;
+pub use save_report::SaveReport;
 pub fn save_document(document: &Document, backups: PathBuf) -> Result<SaveReport, String> {
     save_document_with_cleanup(document, backups, false)
 }
@@ -819,7 +800,7 @@ impl PreparedSave {
             return Err(publication.failed(mismatch.to_string()));
         }
         match self.out.save_over_expected(&self.path, &self.expected, &BackupPolicy::new(self.backups, 20)) {
-            Ok(SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave) => {
+            Ok(outcome @ (SaveOutcome::Saved { .. } | SaveOutcome::NothingToSave)) => {
                 publication.keep();
                 let bytes = self.out.to_bytes();
                 let gain_recovery_warning = if needs_recovery_write || promote_unwritten || promote_links {
@@ -840,6 +821,7 @@ impl PreparedSave {
                 };
                 let unfinished_record = unfinished_record(needs_recovery_write, promote_unwritten, promote_links);
                 Ok(SaveReport {
+                    wrote_beatmap: matches!(outcome, SaveOutcome::Saved { .. }),
                     // Read back keeping line ids: the composer's objects name lines of this file, and a
                     // fresh read would renumber every line below an inserted green line.
                     file: self.out.as_written(),

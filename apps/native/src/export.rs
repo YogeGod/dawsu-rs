@@ -20,6 +20,7 @@ pub const BASE_NAME: &str = "Hitsounds";
 pub const PREVIEW_DEBOUNCE_MS: u64 = 300;
 const COVERAGE_BIN_COUNT: usize = 36;
 
+mod card_badges;
 pub(crate) mod default_copies;
 mod options_card;
 use options_card::draw_options_card;
@@ -1095,42 +1096,13 @@ fn draw_target_card(
                     }
                 }
                 if on {
-                    if let Some(v) = verification {
-                        if v.passed {
-                            status_badge(
-                                ui,
-                                "✓ Verified",
-                                Color32::from_rgba_unmultiplied(52, 199, 89, 36),
-                                Color32::from_rgba_unmultiplied(52, 199, 89, 97),
-                                p.play,
-                            );
+                    if let Some(FileDiffKind::Changed { added, removed }) = diff.map(file_diff_kind)
+                        && diff_toggle_button(ui, added, removed, diff_open).clicked()
+                    {
+                        if diff_open {
+                            open_diffs.remove(target);
                         } else {
-                            status_badge(
-                                ui,
-                                "✕ Check failed",
-                                Color32::from_rgba_unmultiplied(255, 69, 58, 41),
-                                Color32::from_rgba_unmultiplied(255, 69, 58, 115),
-                                p.error,
-                            );
-                        }
-                    }
-                    if let Some(d) = diff {
-                        match file_diff_kind(d) {
-                            FileDiffKind::Changed { added, removed } => {
-                                if diff_toggle_button(ui, added, removed, diff_open).clicked() {
-                                    if diff_open {
-                                        open_diffs.remove(target);
-                                    } else {
-                                        open_diffs.insert(target.to_path_buf());
-                                    }
-                                }
-                            }
-                            FileDiffKind::ByteIdentical => {
-                                status_badge(ui, "No .osu changes", p.chrome, p.border, p.muted);
-                            }
-                            FileDiffKind::LineEndingsOnly => {
-                                status_badge(ui, "Line endings only", p.chrome, p.border, p.muted);
-                            }
+                            open_diffs.insert(target.to_path_buf());
                         }
                     }
                     let listen_label = if is_listening { "■ Stop" } else { "▶ Listen" };
@@ -1147,22 +1119,15 @@ fn draw_target_card(
             ui.label(RichText::new("Left out · keeps its own hitsounds").size(11.5).color(p.muted));
         } else if let Some(cnt) = counts {
             let pct = target_coverage_pct(cnt);
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(12.0, 4.0);
-                for (tone, text) in target_count_items(cnt) {
-                    draw_count_dot(ui, tone, &text);
-                }
-                ui.label(RichText::new(format!("{} changed", cnt.changed)).size(11.5).color(p.muted));
-                if let Some(pct) = pct {
-                    ui.label(RichText::new(format!("{pct}% covered")).size(11.5).family(crate::theme::semi_family()).color(p.secondary));
-                }
-            });
+            card_badges::draw(ui, cnt, diff.map(file_diff_kind), verification.map(|v| v.passed));
             let bins = target_coverage_bins(cnt, COVERAGE_BIN_COUNT);
             if !bins.is_empty() {
                 draw_coverage_bins(ui, &bins);
             } else if let Some(pct) = pct {
                 draw_progress_bar(ui, pct, 4.0);
             }
+        } else if verification.is_some_and(|v| !v.passed) {
+            card_badges::failed(ui);
         } else if previewing {
             ui.label(RichText::new("Previewing…").size(11.5).color(p.muted));
         }

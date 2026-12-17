@@ -14,7 +14,7 @@ use eframe::egui::{self, RichText};
 pub const PLAYBACK_SPEEDS: [f64; 6] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
 
 // This list includes audio warnings for hits that were successfully written.
-fn issue_label(count: usize) -> String {
+pub(crate) fn issue_label(count: usize) -> String {
     format!("{count} {} to review", if count == 1 { "issue" } else { "issues" })
 }
 
@@ -360,6 +360,7 @@ mod tests {
         let c: Value = serde_json::from_str(include_str!("cases/status.json")).unwrap();
         for x in c["counts"].as_array().unwrap() {
             let n = x[0].as_u64().unwrap() as usize;
+            assert_eq!(issue_label(n), x[1].as_str().unwrap());
             assert_eq!(selection_label(n), x[2].as_str().unwrap());
         }
         for x in c["tips"].as_array().unwrap() {
