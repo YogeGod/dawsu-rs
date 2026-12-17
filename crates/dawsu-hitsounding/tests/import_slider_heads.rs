@@ -467,3 +467,40 @@ fn tick_owner_explicit_render_overrides_repeat_edit() {
     let err = verify_compiled_osu(&compiled.to_bytes(), &expected, &[]).unwrap_err();
     assert_eq!(err.time_ms, Some(time_ms));
 }
+
+#[test]
+fn tick_owner_skin_clap_keeps_timing_index() {
+    check_repeat_addition("", SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(0) }, &[]);
+}
+
+#[test]
+fn tick_owner_shadowed_skin_clap_changes_timing_index() {
+    check_repeat_addition("", lane(Hitsound::Clap, 0), &["soft-hitclap.wav".into()]);
+}
+
+#[test]
+fn tick_owner_explicit_edge_keeps_timing_samples() {
+    check_repeat_addition(",0|0|0,0:0|2:0:3:90:|0:0", lane(Hitsound::Whistle, 3), &[]);
+}
+
+fn check_repeat_addition(edges: &str, addition: SampleIdentity, folder: &[String]) {
+    let file = map(1, 60, &format!("100,100,1000,2,0,L|300:100,2,200{edges}"));
+    let mut h = dec(&file, folder);
+    h.add_hit(MomentId(1), addition);
+    let (out, problems) = comp(&file, &h);
+    assert!(problems.is_empty(), "{problems:?}");
+    verify_compiled_osu(&out.to_bytes(), &h, folder).unwrap();
+}
+
+#[test]
+fn tick_owner_repeat_rejects_real_index_and_volume_drift() {
+    let file = map(1, 60, "100,100,1000,2,0,L|300:100,2,200,0|0|0,0:0|2:0:3:90:|0:0");
+    let mut h = dec(&file, &[]);
+    h.add_hit(MomentId(1), lane(Hitsound::Whistle, 3));
+    let bytes = String::from_utf8(comp(&file, &h).0.to_bytes()).unwrap();
+    for (fields, detail) in [("0,60", "expected slider tick soft"), ("1,90", "expected slider tick volume")] {
+        let changed = bytes.replace("[HitObjects]", &format!("1900,-100,4,2,{fields},0,0\r\n2000,-100,4,2,1,60,0,0\r\n[HitObjects]"));
+        let error = verify_compiled_osu(changed.as_bytes(), &h, &[]).unwrap_err();
+        assert!(error.detail.contains(detail), "{error}");
+    }
+}

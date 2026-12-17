@@ -331,7 +331,7 @@ fn pick_set(sounds: impl Iterator<Item = (SampleSet, i32)>) -> Option<SampleSet>
 
 /// One hitnormal (or one sample file) plus additions that share one set, one index and one
 /// effective volume; the hitnormal's index is the object's one index too.
-fn native(m: &Moment) -> Result<Native, ProblemKind> {
+pub(crate) fn native(m: &Moment) -> Result<Native, ProblemKind> {
     let volume = m.hits().next().map_or_else(|| saved_volume(m.volume()), |lane| saved_volume(m.hit_volume(lane)));
     let mut slot = None;
     let mut slot_index = None;
