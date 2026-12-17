@@ -36,6 +36,9 @@ pub struct CycleDrag {
 /// The ruler's ticks and bar numbers under the cycle strip (moved from `timeline.rs`).
 #[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
 pub fn paint_ruler(painter: &Painter, ruler_band: Rect, spec: &crate::grid::Spec, start: f64, end: f64, zoom: f64, time_left: f32, p: &Palette) {
+    if !ruler_band.is_positive() {
+        return;
+    }
     let ruler_painter = painter.with_clip_rect(ruler_band);
     let bottom = ruler_band.bottom();
     for mark in crate::grid::marks(spec, start, end, zoom, true) {
@@ -94,6 +97,9 @@ pub fn paint_cycle_tint(ui: &egui::Ui, painter: &Painter, area: Rect, app: &Appl
 }
 
 fn paint_cycle_tint_range(painter: &Painter, area: Rect, xa: f32, xb: f32, forward: bool, p: &Palette) {
+    if !area.is_positive() {
+        return;
+    }
     let vis_a = xa.clamp(area.left() - 2.0, area.right() + 2.0);
     let vis_b = xb.clamp(area.left() - 2.0, area.right() + 2.0);
     if vis_b <= area.left() || vis_a >= area.right() {
@@ -104,6 +110,9 @@ fn paint_cycle_tint_range(painter: &Painter, area: Rect, xa: f32, xb: f32, forwa
 }
 
 pub(crate) fn paint_song_locators(ui: &egui::Ui, painter: &Painter, area: Rect, app: &Application, view: &View, time_left: f32, p: &Palette) {
+    if !area.is_positive() {
+        return;
+    }
     let (pointer, bypass) = ui.input(|i| (i.pointer.interact_pos().map(|pos| pos.x - time_left), i.modifiers.ctrl || i.modifiers.command));
     let (left, right, on) = shown_locators(app, view, pointer, bypass);
     if !on {
@@ -125,6 +134,9 @@ pub(crate) fn loop_ink(p: &Palette) -> Color32 {
 /// The cycle strip and, while cycle is on, a faint band over `lanes`.
 #[expect(clippy::too_many_arguments, reason = "plain paint inputs from the timeline frame")]
 pub fn paint_cycle_band(ui: &egui::Ui, painter: &Painter, ruler_band: Rect, lanes: Rect, app: &Application, view: &View, time_left: f32, p: &Palette) {
+    if !ruler_band.is_positive() {
+        return;
+    }
     let (pointer_x, bypass) = ui.input(|i| (i.pointer.interact_pos().map(|pos| pos.x - time_left), i.modifiers.ctrl || i.modifiers.command));
     let (left, right, on) = shown_locators(app, view, pointer_x, bypass);
     let strip = Rect::from_min_max(ruler_band.min, Pos2::new(ruler_band.right(), ruler_band.top() + CYCLE_BAND_H));

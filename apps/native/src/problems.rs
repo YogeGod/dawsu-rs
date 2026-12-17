@@ -238,6 +238,9 @@ pub fn show_strip(ui: &mut egui::Ui, data: &StripData) -> Option<f64> {
     let strip = problem_strip(Some(data), f64::from(width));
     ui.label(RichText::new(&strip.name).small().weak());
     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, 18.0), egui::Sense::hover());
+    if !rect.is_positive() {
+        return None;
+    }
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, crate::theme::RADIUS_SMALL, p.panel);
     let x = |percent: f64| rect.left() + (percent / 100.0) as f32 * rect.width();

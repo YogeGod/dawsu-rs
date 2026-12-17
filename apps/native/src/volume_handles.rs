@@ -95,7 +95,7 @@ impl OverlayGeometry {
     /// Returns `None` when fewer than 2 bars are selected, `lane.height() < 48 px`, or the box
     /// does not intersect `lane` horizontally.
     pub fn compute(lane: Rect, bars: &[Bar], x_of: impl Fn(f64) -> f32) -> Option<Self> {
-        if lane.height() < MIN_LANE_H {
+        if !lane.is_positive() || lane.height() < MIN_LANE_H {
             return None;
         }
         let mut count = 0usize;
@@ -251,6 +251,9 @@ pub fn delta_v_from_drag(start_y: f32, current_y: f32, lane_height: f32, bounds:
 
 /// Pass 1 (M5): paints translucent pre-drag ghost bars behind the live Volume/Velocity bars.
 pub fn paint_ghosts(painter: &egui::Painter, state: &State, lane: Rect, centered_bars: bool, x_of: impl Fn(f64) -> f32, y_of: impl Fn(f32) -> f32) {
+    if !lane.is_positive() {
+        return;
+    }
     let Some(drag) = &state.active_drag else { return };
     for &(_, ms, orig_val) in &drag.originals {
         let x = x_of(ms);
@@ -642,6 +645,13 @@ mod tests {
                 assert!(!ng.pill_visual_rect(i).intersects(ng.pill_visual_rect(j)), "narrow pills {i} and {j} overlap");
             }
         }
+    }
+
+    #[test]
+    fn t12_inverted_volume_lane_hides_handles() {
+        let bars = [Bar { id: 0, ms: 100.0, value: 60, selected: true }, Bar { id: 1, ms: 500.0, value: 80, selected: true }];
+        let lane = Rect::from_min_max(Pos2::new(300., 0.), Pos2::new(200., 160.));
+        assert!(OverlayGeometry::compute(lane, &bars, |ms| ms as f32).is_none());
     }
 
     #[test]

@@ -12,6 +12,26 @@ use egui_kittest::Harness;
 
 type H = Harness<'static, crate::Native>;
 
+#[test]
+fn t12_extreme_tempo_editor_frame() {
+    let scratch = Scratch::new("kittest-extreme-tempo");
+    let map = write_tempo_shift_map(&scratch, 1000);
+    let text = std::fs::read_to_string(&map).unwrap().replace("0,500,4", "0,1e-13,4");
+    std::fs::write(&map, &text).unwrap();
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, map);
+    h.run_steps(3);
+    let mut frames = [std::time::Duration::ZERO; 9];
+    for frame in &mut frames {
+        let now = std::time::Instant::now();
+        h.step();
+        *frame = now.elapsed();
+    }
+    frames.sort();
+    eprintln!("1e-13 editor frame median {:?}, max {:?}", frames[4], frames[8]);
+    assert_eq!(h.state().app.document().unwrap().file.to_bytes(), text.as_bytes());
+}
+
 /// A map at 120 BPM until 2000 ms (1/4 snap = 125 ms), 4 ms per px from 0 ms, with L/R/cycle set.
 fn setup(name: &str, ms_per_px: f64, locators: (f64, f64, bool)) -> (Scratch, H) {
     let scratch = Scratch::new(name);

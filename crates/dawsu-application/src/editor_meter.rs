@@ -49,6 +49,21 @@ pub(crate) fn normalise(signatures: &mut Vec<EditorTimeSignature>) {
     });
 }
 
+/// Only the editor projection is bounded. Preserve the map's original red lines for playback and save.
+pub(crate) fn tempo_map(file: &dawsu_osu_format::OsuFile) -> TempoMap {
+    let sections = file
+        .timing_points()
+        .iter()
+        .filter(|p| p.uninherited() && p.beat_length().is_finite() && p.beat_length() > 0.0)
+        .map(|p| TimingSection {
+            start: dawsu_foundation::SongTime::from_ms(p.time()),
+            beat_length_ms: p.beat_length().clamp(6.0, 60_000.0),
+            beats_per_bar: p.meter().unwrap_or(4).max(1) as u32,
+        })
+        .collect();
+    TempoMap::new(sections)
+}
+
 pub(crate) fn sections(tempo: &TempoMap, signatures: &[EditorTimeSignature]) -> Vec<EditorBarSection> {
     if signatures.is_empty() {
         return Vec::new();

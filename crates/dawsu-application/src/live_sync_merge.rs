@@ -1,8 +1,6 @@
 //! Off-thread `.osu` parsing and undo-safe 3-way hitsound diff-merge for `osu!stable` Live Sync.
 
 use crate::{Application, Document};
-use dawsu_editor::tempo::{TempoMap, TimingSection};
-use dawsu_foundation::SongTime;
 use dawsu_hitsounding::{Decompiled, Hitsounds, decompile};
 use dawsu_live_sync::{LiveSyncStatus, SyncDirection, TosuClientKind, TosuSnapshot, apply_merge_to_hitsounds, compute_three_way_merge};
 use dawsu_osu_format::OsuFile;
@@ -165,18 +163,7 @@ impl Application {
                 }
             }
 
-            let sections = parsed
-                .file
-                .timing_points()
-                .iter()
-                .filter(|p| p.uninherited() && p.beat_length() > 0.0)
-                .map(|p| TimingSection {
-                    start: SongTime::from_ms(p.time()),
-                    beat_length_ms: p.beat_length(),
-                    beats_per_bar: p.meter().unwrap_or(4).max(1) as u32,
-                })
-                .collect();
-            doc.composer.tempo = TempoMap::new(sections);
+            doc.composer.tempo = crate::editor_meter::tempo_map(&parsed.file);
             doc.editor_bars = crate::editor_meter::sections(&doc.composer.tempo, &doc.time_signatures);
             if !doc.bookmark_override {
                 doc.bookmarks = crate::bookmarks::import(&parsed.file);
@@ -622,6 +609,40 @@ SliderTickRate: 1
     #[test]
     fn beta21_conflict_during_review() {
         review_conflict(true);
+    }
+
+    #[test]
+    fn t12_sync_bounds_editor_tempo_without_retiming_playback() {
+        let scratch = Scratch::new("sync-extreme-tempo");
+        let map = scratch.path("tempo.osu");
+        std::fs::write(&map, BASE_MAP).unwrap();
+        let mut app = Application::headless_with_projects(scratch.path("data"));
+        app.request_open(map.clone());
+        wait_idle(&mut app);
+        let schedule = |app: &Application| {
+            let hits = app.document().unwrap().composer.hitsounds();
+            let clip = std::sync::Arc::new(dawsu_audio::AudioClip { samples: vec![0.5], channels: 1, sample_rate: 44100 });
+            let (sounds, _) = crate::app_playback::cue_schedule::build_cues(app, hits, &[], |_| Some(clip.clone()));
+            sounds.into_iter().map(|cue| (cue.at_ms, cue.end_ms, cue.gain)).collect::<Vec<_>>()
+        };
+        let before = schedule(&app);
+        assert!(!before.is_empty());
+        let text = BASE_MAP.replace("0,500,4", "0,1e-13,4");
+        std::fs::write(&map, &text).unwrap();
+        let doc = app.document().unwrap();
+        let super::DiskParseOutcome::Parsed(parsed) =
+            super::parse_disk_osu_worker(app.document_generation, doc.path.clone(), &doc.last_synced_sha256, &doc.pending)
+        else {
+            panic!("expected timing update")
+        };
+        app.apply_live_sync_disk_merge(*parsed);
+        assert_eq!(schedule(&app), before);
+        let doc = app.document().unwrap();
+        assert_eq!(doc.file.to_bytes(), text.as_bytes());
+        assert!(crate::presentation::musical_position_text(&app, 2_000_000_000.).unwrap().contains("10000.0 BPM"));
+        let bpm = 60_000. / doc.composer.tempo.sections()[0].beat_length_ms;
+        let bytes = crate::midi_import::export_hitsounds_to_midi_bytes(&doc.composer, bpm, None);
+        assert_eq!(bytes, crate::midi_import::export_hitsounds_to_midi_bytes(&doc.composer, 10_000., None));
     }
 
     fn merged_slider(scratch: &Scratch) -> Application {

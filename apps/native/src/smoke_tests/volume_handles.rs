@@ -776,3 +776,32 @@ fn smooth_volume_and_velocity_draw_with_draw_tool_and_alt() {
     assert_eq!(vels(harness.state()), vec![80, 80, 80], "Single Ctrl+Z undoes Keysounds Alt velocity paint");
     assert!(harness.state().app.error().is_none());
 }
+
+#[test]
+fn t12_tiny_editor_with_cycle_and_volume_selection() {
+    let scratch = Scratch::new("kittest-tiny-cycle-volume");
+    let map = write_three_hit_map(&scratch, [40, 60, 80]);
+    let mut h = build_harness(&scratch);
+    open_copied_map(&mut h, map);
+    let at = |ms| egui::pos2(time_left(h.state()) + h.state().view.x_of(ms), volume_lane_mid_y(&h));
+    let (a, b) = (at(850.0), at(2150.0));
+    drag_with_mods(&mut h, a, b, egui::Modifiers::NONE);
+    h.state_mut().app.set_locators(500., 2500., true);
+    let normal = h.ctx.content_rect().size();
+    for line in [false, true] {
+        if line {
+            h.get_by_role_and_label(egui::accesskit::Role::Tab, "Line").click();
+            h.run_steps(3);
+        }
+        assert_eq!(h.state().app.preferences().volume_lane_line_mode, line);
+        assert_eq!(selection_count(h.state()), 3);
+        assert!(h.state().app.cycle_enabled());
+        for size in [[100., 200.], [180., 300.], [400., 90.]] {
+            h.set_size(size.into());
+            h.run_steps(3);
+            assert_eq!(h.ctx.content_rect().size(), egui::Vec2::from(size));
+        }
+        h.set_size(normal);
+        h.run_steps(2);
+    }
+}
