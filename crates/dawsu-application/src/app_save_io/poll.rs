@@ -1,5 +1,5 @@
 use crate::document::last_written;
-use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, OpenSource, keysound_session, original_snapshot, recovery, sample_watch, sweep};
+use crate::{Application, DEFAULT_SONG_OFFSET_MS, JobResult, MIN_ZOOM, OpenSource, keysound_session, recovery, sample_watch, sweep};
 use crate::{BeatmapSaveOutcome, SaveJob};
 use dawsu_foundation::SampleIdentity;
 use std::collections::HashSet;
@@ -176,21 +176,11 @@ impl Application {
                     }
                     let path = loaded.document.path.clone();
                     let is_practice = crate::practice::is_practice_mapset_path(&path);
-                    let snap_flag = Arc::new(AtomicBool::new(false));
-                    self.has_original_snapshot = snap_flag.clone();
+                    self.has_original_snapshot = loaded.snapshot_ready;
                     self.created_difficulty = self.restore.created_path.as_ref() == Some(&path);
                     self.restore = Default::default();
                     self.restore.legacy = loaded.undo_legacy == Some(true);
                     self.can_undo_revert = Arc::new(AtomicBool::new(!is_practice && loaded.undo_legacy.is_some()));
-                    if !is_practice && let Some(folder) = path.parent().map(Path::to_path_buf) {
-                        let data_root = self.data_root.clone();
-                        std::thread::spawn(move || {
-                            let _ = original_snapshot::capture_once(&data_root, &folder);
-                            if original_snapshot::has_snapshot(&data_root, &folder) {
-                                snap_flag.store(true, Ordering::Relaxed);
-                            }
-                        });
-                    }
                     // The outgoing difficulty closes here. Its timed copy goes first: the names
                     // read on the open thread may include what that copy listed.
                     let had_autosave = self.autosave_id.is_some() || self.autosave_job.is_some();

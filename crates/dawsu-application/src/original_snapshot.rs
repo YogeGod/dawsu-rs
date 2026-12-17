@@ -266,7 +266,8 @@ fn capture_locked(data: &Path, folder: &Path) -> Result<bool, String> {
     safe_write::create(&dir.join(META_FILE), &serde_json::to_vec(&meta).map_err(err)?).map_err(err)?;
     Ok(true)
 }
-pub(crate) fn has_snapshot(data: &Path, folder: &Path) -> bool {
+#[cfg(test)]
+fn has_snapshot(data: &Path, folder: &Path) -> bool {
     let dir = snapshot_dir(data, folder);
     osu_entries(&dir).and_then(|files| verified_meta(&dir, &files)).is_ok()
 }

@@ -356,6 +356,8 @@ fn slider_head_on_another_index_is_an_import_target_and_imports_clean() {
 #[test]
 fn editing_clean_open_child_flips_to_not_checked_without_a_job() {
     let mut s = set("integrity-flip", &[("Hard", NO_CLAPS), ("Hitsounds", HS)]);
+    // The row results can arrive before the initial playback and volume workers.
+    poll_until(&mut s.app, "initial overview workers", |a| !a.mapset_overview_in_flight());
     assert_eq!(integrity(&s.app, "Hard"), not_checked(OPEN_MASTER));
     take_checked(&s.app);
     s.app.async_jobs.mapset_overview.debounce = Duration::ZERO;

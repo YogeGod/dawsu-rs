@@ -250,6 +250,7 @@ pub enum PointerPhase {
     Cancel,
 }
 struct Loaded {
+    snapshot_ready: bool,
     undo_legacy: Option<bool>,
     document: Document,
     project: Option<project::Project>,
@@ -400,7 +401,7 @@ pub struct Application {
     pub(crate) revert_requested: bool,
     restore: original_snapshot::RestoreState,
     created_difficulty: bool,
-    has_original_snapshot: Arc<AtomicBool>,
+    has_original_snapshot: bool,
     can_undo_revert: Arc<AtomicBool>,
     pub(crate) busy: bool,
     pub(crate) song_loading: bool,
@@ -662,7 +663,7 @@ impl Application {
             revert_requested: false,
             restore: Default::default(),
             created_difficulty: false,
-            has_original_snapshot: Arc::new(AtomicBool::new(false)),
+            has_original_snapshot: false,
             can_undo_revert: Arc::new(AtomicBool::new(false)),
             busy: false,
             song_loading: false,
