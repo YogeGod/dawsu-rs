@@ -111,3 +111,63 @@ fn generation_sync_rolls_back_if_recording_fails() {
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
     assert!(app.document().unwrap().pending.ledger().unwrap().entries().unwrap().is_empty());
 }
+
+use crate::{export_manifest, original_snapshot};
+
+#[test]
+fn publisher_keysounds_reconciles_ghost_and_restores_ledger_absence_on_failure() {
+    for fail in [true, false] {
+        let (_scratch, folder, mut app) = generation_fixture(if fail { "publisher-keys-error" } else { "publisher-keys" });
+        let doc = app.document.as_ref().unwrap();
+        let plan = plan_generate_keysounds(&app.keysounds.document, &doc.file, "Artist - Song (Mapper) [Hard].osu", &ExportSettings::default());
+        let name = &plan.manifest[0].filename;
+        let ledger = doc.pending.ledger().unwrap();
+        let mut manifest = crate::ExportOwnershipManifest::default();
+        manifest.owned_samples.insert(name.to_ascii_uppercase(), "old".into());
+        export_manifest::save_manifest(&app.data_root, &folder, &manifest).unwrap();
+        let path = export_manifest::manifest_path(&app.data_root, &folder);
+        let before = std::fs::read(&path).unwrap();
+        if fail {
+            safe_write::write_new(&original_snapshot::snapshot_dir(&app.data_root, &folder).join("created.json"), b"{").unwrap();
+        }
+        let result = staged::generate(&mut app, &json!({}));
+        if fail {
+            assert!(result.unwrap_err().contains("EOF"));
+            assert_eq!(std::fs::read(path).unwrap(), before);
+            assert!(!folder.join(name).exists());
+            assert!(ledger.scoped(original_snapshot::recovery_set::optional).unwrap().is_none());
+        } else {
+            result.unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while app.busy {
+                assert!(std::time::Instant::now() < deadline);
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            assert!(folder.join(name).exists());
+            assert!(export_manifest::load_manifest(&app.data_root, &folder).owned_samples.is_empty());
+        }
+    }
+}
+
+#[test]
+fn publisher_keysounds_cancel_restores_overwritten_wav_and_exact_ledger() {
+    let (_scratch, folder, app) = generation_fixture("publisher-keys-cancel");
+    let doc = app.document.as_ref().unwrap();
+    let mut plan = plan_generate_keysounds(&app.keysounds.document, &doc.file, "Artist - Song (Mapper) [Hard].osu", &ExportSettings::default());
+    let name = plan.manifest[0].filename.clone();
+    let path = folder.join(&name);
+    let prior = b"old sample";
+    let _reservation = original_snapshot::writer(&app.data_root, &folder).unwrap();
+    safe_write::create(&path, prior).unwrap();
+    let ledger = doc.pending.ledger().unwrap();
+    ledger.add(&[PendingSample { name, sha256: sha256_hex(prior) }, PendingSample { name: "unrelated.wav".into(), sha256: "other".into() }]).unwrap();
+    let before = ledger.scoped(original_snapshot::recovery_set::optional).unwrap();
+    let (_, guard) =
+        prepare_and_write_wavs(&folder, &app.data_root.join("backups"), &mut plan, vec![vec![0.5; 64]], &BTreeSet::new(), Some(&ledger), false).unwrap();
+    assert_ne!(fs::read(&path).unwrap(), prior);
+    drop(guard);
+    assert_eq!(fs::read(path).unwrap(), prior);
+    assert_eq!(ledger.scoped(original_snapshot::recovery_set::optional).unwrap(), before);
+    assert!(!export_manifest::manifest_path(&app.data_root, &folder).exists());
+}

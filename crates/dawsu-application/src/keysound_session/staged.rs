@@ -45,41 +45,75 @@ pub(crate) fn commit_staged_keysounds(app: &mut Application, stage: StagedKeysou
     Ok(out)
 }
 
-pub(crate) fn write_staged(data: &Path, out_path: &Path, plan: &GeneratePlan, guard: CreatedKeysoundsGuard, expected: Option<&[u8]>) -> Result<bool, String> {
+use crate::export::transaction::{self, Journal};
+
+pub(crate) struct CreatedKeysoundsGuard {
+    journal: Option<Journal>,
+    written: BTreeSet<String>,
+    remaining: usize,
+}
+
+impl CreatedKeysoundsGuard {
+    pub(super) fn begin(data: &Path, folder: &Path, ledger: Option<&Ledger>, entries: &[PendingSample], plan: &GeneratePlan) -> Result<Self, String> {
+        let mut journal = Journal::new(data)?;
+        journal.folder(data, folder)?;
+        if !entries.is_empty() {
+            journal.ledger(ledger)?;
+        }
+        let mut written = BTreeSet::new();
+        for entry in entries {
+            written.insert(entry.name.to_ascii_lowercase());
+            journal.track(&folder.join(&entry.name), Some(entry.sha256.clone()))?;
+        }
+        journal.track(&folder.join(&plan.file_name), Some(sha256_hex(&plan.file.to_bytes())))?;
+        journal.arm()?;
+        let guard = Self { journal: Some(journal), written, remaining: entries.len() + 1 };
+        if let Some(ledger) = ledger {
+            ledger.add(entries)?;
+        }
+        Ok(guard)
+    }
+
+    pub(super) fn published(&mut self) {
+        self.remaining -= 1;
+    }
+}
+
+impl Drop for CreatedKeysoundsGuard {
+    fn drop(&mut self) {
+        if let Some(mut journal) = self.journal.take() {
+            // A cancellation or failed create must leave any external winner untouched.
+            journal.skip_unwritten(self.remaining);
+            let _ = journal.finish::<()>(Err("Keysounds publication interrupted".into()), None);
+        }
+    }
+}
+
+pub(crate) fn write_staged(
+    data: &Path,
+    out_path: &Path,
+    plan: &GeneratePlan,
+    mut guard: CreatedKeysoundsGuard,
+    expected: Option<&[u8]>,
+) -> Result<bool, String> {
+    let folder = out_path.parent().ok_or("Missing mapset folder")?;
     if crate::original_snapshot::recovery_set::optional(out_path)?.as_deref() != expected {
         return Err("Keysounds destination changed during rendering.".into());
     }
     let bytes = plan.file.to_bytes();
-    let backed_up = if let Some(previous) = expected {
+    if let Some(previous) = expected {
         let policy = BackupPolicy::new(data.join("backups"), 20);
-        match replace(out_path, previous, &bytes, &policy).map_err(|e| e.to_string())? {
-            dawsu_foundation::safe_write::WriteOutcome::Saved { .. } => true,
-            dawsu_foundation::safe_write::WriteOutcome::ChangedOnDisk => {
-                drop(guard);
-                return Err(format!("{} changed on disk during write. Try again.", plan.file_name));
-            }
+        if matches!(replace(out_path, previous, &bytes, &policy).map_err(|e| e.to_string())?, WriteOutcome::ChangedOnDisk) {
+            return Err(format!("{} changed on disk during write. Try again.", plan.file_name));
         }
     } else {
         safe_write::create(out_path, &bytes).map_err(|e| e.to_string())?;
-        false
-    };
-    if let Err(e) = crate::original_snapshot::record_map(data, out_path, !backed_up) {
-        if crate::original_snapshot::recovery_set::optional(out_path)?.as_ref() != Some(&bytes) {
-            guard.keep();
-            return Err(format!("{e}. The new difficulty changed. Its samples were kept."));
-        }
-        let rollback = match expected {
-            Some(old) => safe_write::write_new(out_path, old).map_err(|e| e.to_string()),
-            None => std::fs::remove_file(out_path).map_err(|e| e.to_string()),
-        };
-        if let Err(reason) = rollback {
-            guard.keep();
-            return Err(format!("{e}. Could not roll back Keysounds: {reason}"));
-        }
-        return Err(e);
     }
-    guard.keep();
-    Ok(backed_up)
+    guard.published();
+    let result =
+        transaction::retire_direct(data, folder, &guard.written).and_then(|()| crate::original_snapshot::record_map(data, out_path, expected.is_none()));
+    guard.journal.take().unwrap().finish(result, None)?;
+    Ok(expected.is_some())
 }
 
 pub(super) fn generate(app: &mut Application, payload: &Value) -> Result<Value, String> {

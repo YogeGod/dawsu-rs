@@ -1062,52 +1062,7 @@ pub(crate) fn encode_clip_wav(clip: &AudioClip) -> Vec<u8> {
     wav
 }
 
-pub(crate) struct CreatedKeysoundsGuard {
-    created: Vec<(PathBuf, Vec<u8>, Option<Vec<u8>>)>,
-    ledger: Option<(Ledger, Vec<String>, Vec<PendingSample>)>,
-}
-
-impl CreatedKeysoundsGuard {
-    fn keep(mut self) {
-        self.created.clear();
-        self.ledger = None;
-    }
-
-    fn rollback(&mut self) {
-        let mut still_ours = Vec::new();
-        for (path, wav, prior) in self.created.drain(..).rev() {
-            let result = match std::fs::read(&path) {
-                Ok(bytes) if bytes == wav => match prior {
-                    Some(old) => dawsu_foundation::safe_write::write_new(&path, &old).map_err(|dawsu_foundation::Error::Io { source, .. }| source),
-                    None => std::fs::remove_file(&path),
-                },
-                Err(error) => Err(error),
-                Ok(_) => continue,
-            };
-            if let Err(error) = result
-                && error.kind() != std::io::ErrorKind::NotFound
-            {
-                let changed = std::fs::read(&path).is_ok_and(|bytes| bytes != wav);
-                if !changed && let Some(name) = path.file_name() {
-                    still_ours.push(name.to_string_lossy().into_owned());
-                }
-            }
-        }
-        if let Some((ledger, names, replaced)) = self.ledger.take() {
-            let gone: Vec<String> = names.into_iter().filter(|name| !still_ours.iter().any(|ours| ours.eq_ignore_ascii_case(name))).collect();
-            let _ = ledger.update(|entries| {
-                entries.retain(|entry| !gone.iter().any(|name| name.eq_ignore_ascii_case(&entry.name)));
-                entries.extend(replaced.into_iter().filter(|earlier| gone.iter().any(|name| name.eq_ignore_ascii_case(&earlier.name))));
-            });
-        }
-    }
-}
-
-impl Drop for CreatedKeysoundsGuard {
-    fn drop(&mut self) {
-        self.rollback();
-    }
-}
+pub(crate) use staged::CreatedKeysoundsGuard;
 
 pub(crate) fn numbered_sample_name(filename: &str, suffix: u32) -> String {
     if suffix <= 1 {
@@ -1216,16 +1171,9 @@ fn prepare_and_write_wavs(
     }
 
     let ledger_entries: Vec<PendingSample> = to_write.iter().map(|(name, _, sha256, _)| PendingSample { name: name.clone(), sha256: sha256.clone() }).collect();
-    let ledger_state = match (ledger, ledger_entries.is_empty()) {
-        (Some(ledger), false) => {
-            let replaced = ledger.add(&ledger_entries)?;
-            let names = ledger_entries.into_iter().map(|entry| entry.name).collect();
-            Some((ledger.clone(), names, replaced))
-        }
-        _ => None,
-    };
-
-    let mut guard = CreatedKeysoundsGuard { created: Vec::with_capacity(to_write.len()), ledger: ledger_state };
+    plan.remap_sample_filenames(&renames);
+    let data = backup_root.parent().ok_or("Missing Keysounds data folder")?;
+    let mut guard = CreatedKeysoundsGuard::begin(data, folder, ledger, &ledger_entries, plan)?;
     let mut written_names = Vec::with_capacity(to_write.len());
     let policy = BackupPolicy::new(backup_root.to_path_buf(), 20);
     for (name, bytes, _, prior) in to_write {
@@ -1240,11 +1188,10 @@ fn prepare_and_write_wavs(
         } else {
             safe_write::create(&wav_path, &bytes).map_err(|e| format!("Writing {name}: {e}"))?;
         }
-        guard.created.push((wav_path, bytes, prior));
+        guard.published();
         written_names.push(name);
     }
 
-    plan.remap_sample_filenames(&renames);
     Ok((written_names, guard))
 }
 

@@ -6,7 +6,22 @@ use crate::{
 use dawsu_foundation::{digest::sha256_hex, safe_write};
 use std::fs;
 mod journal;
-use journal::Journal;
+pub(crate) use journal::Journal;
+
+// Pending owns fresh writes. Retire old Direct claims only after publication
+// succeeds, while the journal can still restore the exact previous manifest.
+pub(crate) fn retire_direct(data: &Path, folder: &Path, names: &BTreeSet<String>) -> Result<(), String> {
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut manifest = strict(data, folder)?;
+    let before = manifest.owned_samples.len();
+    manifest.owned_samples.retain(|name, _| !names.contains(&name.to_ascii_lowercase()));
+    if manifest.owned_samples.len() != before {
+        export_manifest::save_manifest(data, folder, &manifest)?;
+    }
+    Ok(())
+}
 
 pub(crate) fn strict(data: &Path, folder: &Path) -> Result<crate::ExportOwnershipManifest, String> {
     match optional(&export_manifest::manifest_path(data, folder))? {
@@ -43,9 +58,9 @@ pub(crate) fn fingerprint(data: &Path, folder: &Path) -> Result<String, String> 
 }
 pub(super) fn commit(data_root: &Path, commit: PendingManifestCommit) -> Result<Option<export_manifest::CommitCleanup>, String> {
     let mut manifest = strict(data_root, &commit.mapset_root)?;
-    for (name, digest) in commit.staged_manifest_entries {
-        manifest.owned_samples.insert(name, digest);
-    }
+    let claims: BTreeMap<_, _> = commit.staged_manifest_entries.into_iter().map(|(name, hash)| (name.to_ascii_lowercase(), hash)).collect();
+    manifest.owned_samples.retain(|name, _| !claims.contains_key(&name.to_ascii_lowercase()));
+    manifest.owned_samples.extend(claims);
     for (diff_name, writes) in commit.tick_writes {
         manifest.slider_history.record_ticks(&diff_name, &writes);
     }
@@ -106,16 +121,15 @@ pub(crate) fn write(
     for folder in &folders {
         journal.folder(data, folder)?;
     }
-    if let Some((payload, _)) = &direct {
-        journal.track(&export_manifest::manifest_path(data, &payload.mapset_root), None)?;
-    }
-    journal.samples(plan.ledger.as_ref(), plan.mixes.iter().chain(&plan.pending))?;
+    let written = journal.samples(plan.ledger.as_ref(), plan.mixes.iter().chain(&plan.pending))?;
     for f in &plan.files {
         journal.track(&f.path, Some(sha256_hex(&f.file.to_bytes())))?;
     }
     journal.arm()?;
     let n = journal.applied(plan.apply(backups, cancel))?;
     let result = (|| {
+        let folder = plan.source.parent().ok_or("Missing mapset folder")?;
+        retire_direct(data, folder, &written)?;
         for f in &plan.files {
             original_snapshot::record_map(data, &f.path, f.expected.is_none())?;
         }
@@ -142,12 +156,12 @@ pub(crate) fn save(
         current.check_current()?;
         journal.track(current.path(), None)?;
     }
-    journal.samples(plan.ledger.as_ref(), plan.mix_files.staged.iter().chain(&plan.pending_writes))?;
+    let written = journal.samples(plan.ledger.as_ref(), plan.mix_files.staged.iter().chain(&plan.pending_writes))?;
     journal.track(&path, Some(sha256_hex(&plan.out.to_bytes())))?;
     journal.arm()?;
     let previous = project.clone();
     let saved = journal.applied(plan.apply(project.as_mut(), cancel))?;
-    let metadata = original_snapshot::record_map(data, &path, false);
+    let metadata = retire_direct(data, folder, &written).and_then(|()| original_snapshot::record_map(data, &path, false));
     let result = journal.finish(metadata, project.as_ref());
     if result.is_err() && previous.as_ref().is_some_and(|p| p.check_current().is_ok()) {
         *project = previous;

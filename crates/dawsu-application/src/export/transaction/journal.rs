@@ -45,27 +45,31 @@ impl Entry {
     }
 }
 
-pub(super) struct Journal {
+pub(crate) struct Journal {
     dir: PathBuf,
     entries: Vec<Entry>,
     markers: Vec<PathBuf>,
     armed: bool,
+    unwritten: usize,
 }
 
 impl Journal {
-    pub(super) fn new(data: &Path) -> Result<Self, String> {
+    pub(crate) fn new(data: &Path) -> Result<Self, String> {
         let parent = data.join("mapset-locks");
         let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_nanos();
-        let dir = parent.join(format!("write-{}-{timestamp}", std::process::id()));
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let dir = parent.join(format!("write-{}-{timestamp}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir(&dir).map_err(err)?;
-        Ok(Self { dir, entries: Vec::new(), markers: Vec::new(), armed: false })
+        Ok(Self { dir, entries: Vec::new(), markers: Vec::new(), armed: false, unwritten: 0 })
     }
 
-    pub(super) fn folder(&mut self, data: &Path, folder: &Path) -> Result<(), String> {
+    pub(crate) fn folder(&mut self, data: &Path, folder: &Path) -> Result<(), String> {
         let root = folder.canonicalize().map_err(err)?;
         let marker = data.join("mapset-locks").join(pending::mapset_key(&root)).with_extension("journal");
         if !self.markers.contains(&marker) {
             self.markers.push(marker);
+            self.track(&export_manifest::manifest_path(data, &root), None)?;
             let dir = original_snapshot::snapshot_dir(data, &root);
             self.track(&dir.join("after-revert.json"), None)?;
             self.track(&dir.join("created.json"), None)?;
@@ -73,7 +77,7 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) fn track(&mut self, path: &Path, planned: Option<String>) -> Result<(), String> {
+    pub(crate) fn track(&mut self, path: &Path, planned: Option<String>) -> Result<(), String> {
         let bytes = optional(path)?;
         let before = bytes.as_deref().map(sha256_hex);
         let prior = if let Some(bytes) = bytes {
@@ -90,18 +94,29 @@ impl Journal {
         Ok(())
     }
 
-    pub(super) fn samples<'a>(&mut self, ledger: Option<&pending::Ledger>, mixes: impl Iterator<Item = &'a StagedMix>) -> Result<(), String> {
+    pub(crate) fn ledger(&mut self, ledger: Option<&pending::Ledger>) -> Result<(), String> {
         if let Some(ledger) = ledger {
             ledger.scoped(|p| self.track(p, None))?;
             self.entries.last_mut().unwrap().ledger = Some(ledger.clone());
         }
-        for mix in mixes.filter(|m| !m.is_reused()) {
-            self.track(&mix.path, Some(mix.digest()))?;
-        }
         Ok(())
     }
 
-    pub(super) fn arm(&mut self) -> Result<(), String> {
+    pub(crate) fn skip_unwritten(&mut self, count: usize) {
+        self.unwritten = count;
+    }
+
+    pub(super) fn samples<'a>(&mut self, ledger: Option<&pending::Ledger>, mixes: impl Iterator<Item = &'a StagedMix>) -> Result<BTreeSet<String>, String> {
+        let mut written = BTreeSet::new();
+        self.ledger(ledger)?;
+        for mix in mixes.filter(|m| !m.is_reused()) {
+            self.track(&mix.path, Some(mix.digest()))?;
+            written.insert(mix.path.file_name().and_then(|n| n.to_str()).ok_or("Invalid sample name")?.to_ascii_lowercase());
+        }
+        Ok(written)
+    }
+
+    pub(crate) fn arm(&mut self) -> Result<(), String> {
         let bytes = serde_json::to_vec(&self.entries).map_err(err)?;
         for (i, marker) in self.markers.iter().enumerate() {
             if let Err(e) = safe_write::create(marker, &bytes) {
@@ -150,14 +165,14 @@ impl Journal {
         Err(cause)
     }
 
-    pub(super) fn finish<T>(mut self, result: Result<T, String>, project: Option<&Project>) -> Result<T, String> {
+    pub(crate) fn finish<T>(mut self, result: Result<T, String>, project: Option<&Project>) -> Result<T, String> {
         if let Err(cause) = result {
             let rollback = (|| {
                 if let Some(project) = project {
                     project.check_current()?;
                 }
                 // Restore difficulties before removing any sample they may use.
-                for entry in self.entries.iter().rev() {
+                for entry in self.entries.iter().rev().skip(self.unwritten) {
                     if let Some(ledger) = &entry.ledger {
                         ledger.scoped(|_| entry.restore())?;
                     } else {
