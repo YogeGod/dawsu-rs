@@ -360,6 +360,9 @@ fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
         "Direct Export must publish a changed WAV with the same hash in both ledgers"
     );
 
+    let extra: Vec<_> = published.keys().filter(|n| !owned.contains_key(*n)).collect();
+    assert!(!extra.is_empty());
+
     // Discard only the unsaved source edit. Undo revert operates on disk.
     app.go_to_history(0);
     app.begin_undo_mapset_revert().unwrap();
@@ -371,4 +374,8 @@ fn revert_direct_export_then_undo_restores_both_ledgers_and_owned_wavs() {
     check_wavs();
     assert_eq!(read(&snapshot).unwrap(), original);
     assert_eq!(read(&hard).unwrap(), source);
+    for name in extra {
+        assert!(!root.join(name).exists(), "left behind {name}");
+    }
+    assert!(!app.can_undo_revert());
 }

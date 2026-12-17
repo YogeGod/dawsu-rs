@@ -52,7 +52,15 @@ pub(super) struct Inventory {
     maps: BTreeMap<String, String>,
     samples: BTreeMap<String, String>,
     records: [Option<String>; 2],
+    // Older inventories did not capture created.json. Distinguish those from
+    // a known absent file so Undo can remove tracking first written after Revert.
+    #[serde(default)]
+    created: Option<Created>,
     pub(super) active: Option<String>,
+}
+#[derive(Serialize, Deserialize)]
+struct Created {
+    hash: Option<String>,
 }
 fn copy(path: &Path, bytes: &[u8]) -> Result<String, String> {
     safe_write::create(path, bytes).map_err(err)?;
@@ -72,7 +80,11 @@ fn claims(records: &[Option<Vec<u8>>; 2]) -> Result<BTreeMap<String, String>, St
     let mut names = BTreeMap::new();
     if let Some(bytes) = &records[0] {
         let manifest: export_manifest::ExportOwnershipManifest = serde_json::from_slice(bytes).map_err(err)?;
-        names = manifest.owned_samples;
+        for (name, hash) in manifest.owned_samples {
+            if names.insert(name.to_ascii_lowercase(), hash.clone()).is_some_and(|old| old != hash) {
+                return Err(format!("Conflicting ownership for {name}"));
+            }
+        }
     }
     if let Some(bytes) = &records[1] {
         for entry in pending::Ledger::decode(bytes)? {
@@ -135,6 +147,33 @@ pub(super) fn apply(data: &Path, folder: &Path, backup: &Path, changes: Vec<Chan
     fs::remove_file(marker).map_err(err)?;
     result
 }
+type MapChange = (String, Vec<u8>, Option<Vec<u8>>);
+
+// Resolve references together so storyboard variables see the restored difficulties.
+fn projected_uses(folder: &Path, plan: &[MapChange], removed: &[String], restored: &BTreeSet<String>) -> Result<(BTreeSet<String>, BTreeSet<u32>), String> {
+    let mut files = pending::listing(folder, &pending::Pending::default())?;
+    files.retain(|name| !plan.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(name)) && !removed.iter().any(|n| n.eq_ignore_ascii_case(name)));
+    let mut read = crate::layers::read_beatmap_files(folder, &files)?;
+    read.extend(plan.iter().map(|(name, bytes, _)| (name.clone(), OsuFile::read(bytes.clone()))));
+    let (_, mut used) = crate::layers::reservations_in(read.iter().map(|(name, file)| (name.as_str(), file)))?;
+    let present: BTreeSet<_> = files.iter().map(|n| n.to_ascii_lowercase()).collect();
+    files.extend(restored.difference(&present).cloned());
+    let mut other_modes = Vec::new();
+    for (name, file) in &read {
+        if !Path::new(name).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("osu")) {
+            continue;
+        }
+        let mode = file.file.general("Mode").and_then(|mode| mode.trim().parse::<i32>().ok()).unwrap_or(0);
+        if mode == 0 {
+            used.extend(pending::played_names(&file.file, &files).into_iter().map(|n| n.to_ascii_lowercase()));
+        } else {
+            other_modes.push((name.as_str(), file));
+        }
+    }
+    let (indexes, _) = crate::layers::reservations_in(other_modes)?;
+    Ok((used, indexes))
+}
+
 pub(super) struct Restore<'a> {
     pub data: &'a Path,
     pub folder: &'a Path,
@@ -145,7 +184,7 @@ pub(super) struct Restore<'a> {
     pub active: Option<String>,
 }
 impl Restore<'_> {
-    pub fn run(self, plan: Vec<(String, Vec<u8>, Option<Vec<u8>>)>, remove: &[String]) -> Result<usize, String> {
+    pub fn run(self, plan: Vec<MapChange>, remove: &[String]) -> Result<usize, String> {
         let Self { data, folder, source, backup, current, reverting, active } = self;
         let canonical = folder.canonicalize().map_err(err)?;
         let ledger = pending::Pending::for_mapset(data, &canonical).ledger().unwrap();
@@ -156,6 +195,7 @@ impl Restore<'_> {
             let mut changes = Vec::new();
             let history = snapshot_dir(data, folder).join("after-revert.json");
             let prior = optional(&history)?;
+            let created = snapshot_dir(data, folder).join("created.json");
             let stamps = records.each_ref().map(|b| b.as_deref().map(sha256_hex));
             let mut state = Expected { backup: backup.to_owned(), records: stamps.clone(), ..Default::default() };
             let mut extra_maps = Vec::new();
@@ -168,10 +208,11 @@ impl Restore<'_> {
                     return Err("Ownership changed outside dawsu!. Check the backup before restoring.".into());
                 }
                 for (name, hash) in expected.maps {
-                    if hash.is_some() && !plan.iter().any(|(n, _, _)| n == &name) {
+                    if hash.is_some() && !plan.iter().any(|(n, _, _)| n.eq_ignore_ascii_case(&name)) {
                         extra_maps.push(name.clone());
                     }
-                    if optional(&child(folder, &name)?)?.as_deref().map(sha256_hex) != hash {
+                    let actual = find_matching_name(current.iter().map(|(n, _)| n.as_str()), &name).unwrap_or(&name);
+                    if optional(&child(folder, actual)?)?.as_deref().map(sha256_hex) != hash {
                         return Err(format!("Difficulty changed outside dawsu!: {name}"));
                     }
                 }
@@ -181,6 +222,7 @@ impl Restore<'_> {
                 inventory.maps.insert(name.clone(), copy(&backup.join(name), bytes)?);
             }
             if reverting {
+                inventory.created = Some(Created { hash: optional(&created)?.map(|b| copy(&backup.join("created.json"), &b)).transpose()? });
                 fs::create_dir(backup.join("samples")).map_err(err)?;
                 for (name, hash) in owned {
                     if !Path::new(&name).extension().is_some_and(|ext| ["wav", "ogg", "mp3"].iter().any(|e| ext.eq_ignore_ascii_case(e))) {
@@ -205,18 +247,29 @@ impl Restore<'_> {
                         return Err("Incomplete map backup".into());
                     }
                     for (name, b, _) in &plan {
-                        if saved.maps.get(name) != Some(&sha256_hex(b)) {
+                        if find_entry(&saved.maps, name) != Some(&sha256_hex(b)) {
                             return Err(format!("Damaged map backup: {name}"));
                         }
                     }
-                    let extra = owned.iter().filter(|(name, _)| !saved.samples.contains_key(*name)).collect::<Vec<_>>();
+                    if let Some(tracking) = saved.created {
+                        let old = optional(&created)?;
+                        let new = tracking.hash.map(|hash| verified(&source.join("created.json"), &hash)).transpose()?;
+                        changes.push((created, old, new));
+                    }
+                    let saved_names: BTreeSet<_> = saved.samples.keys().map(|n| n.to_ascii_lowercase()).collect();
+                    if saved_names.len() != saved.samples.len() {
+                        return Err("Ambiguous sample names in backup".into());
+                    }
+                    let extra = owned.iter().filter(|(name, _)| !saved_names.contains(*name)).collect::<Vec<_>>();
                     if !extra.is_empty() {
-                        let (used, indexes) = crate::sweep::folder_uses(folder)?;
+                        let (used, indexes) = projected_uses(folder, &plan, &extra_maps, &saved_names)?;
                         for (name, hash) in extra {
                             if !Path::new(name).extension().is_some_and(|ext| ["wav", "ogg", "mp3"].iter().any(|e| ext.eq_ignore_ascii_case(e))) {
                                 return Err("Invalid owned sample extension".into());
                             }
-                            if used.contains(name) || !indexes.is_empty() {
+                            let indexed = matches!(dawsu_hitsounding::rules::read_sample_file_name(name),
+                                Some(dawsu_foundation::SampleIdentity::Standard { index, .. }) if indexes.contains(&index.get()));
+                            if used.contains(name) || indexed {
                                 continue;
                             }
                             let path = child(folder, name)?;
@@ -234,7 +287,7 @@ impl Restore<'_> {
                         let old = optional(&dest)?;
                         if let Some(b) = &old
                             && b != &bytes
-                            && owned.get(&name) != Some(&sha256_hex(b))
+                            && owned.get(&name.to_ascii_lowercase()) != Some(&sha256_hex(b))
                         {
                             return Err(format!("External sample change: {name}"));
                         }
@@ -252,9 +305,9 @@ impl Restore<'_> {
                 changes.push((child(folder, &name)?, old, Some(b)));
             }
             for name in remove.iter().chain(&extra_maps) {
-                let old = current.iter().find(|(n, _)| n == name).ok_or("Difficulty changed")?;
+                let old = current.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).ok_or("Difficulty changed")?;
                 state.maps.insert(name.clone(), None);
-                changes.push((child(folder, name)?, Some(old.1.clone()), None));
+                changes.push((child(folder, &old.0)?, Some(old.1.clone()), None));
             }
             if reverting {
                 let meta = PreRevertMeta { mapset_key: canonical_mapset_key(folder), created_unix_ms: now_unix_ms() as u64, inventory: Some(inventory) };
@@ -262,6 +315,9 @@ impl Restore<'_> {
                 state.metadata_hash = sha256_hex(&metadata);
                 changes.push((history, prior, Some(serde_json::to_vec(&state).map_err(err)?)));
                 changes.push((backup.join(PRE_REVERT_META_FILE), None, Some(metadata)));
+            } else {
+                changes.push((history, prior, None));
+                changes.push((source.join("undone"), None, Some(Vec::new())));
             }
             apply(data, folder, backup, changes)?;
             Ok(count)
@@ -302,5 +358,77 @@ mod tests {
         assert!(!folder.join("new.osu").exists());
         drop(guard);
         assert!(lock(&data, &folder).is_ok());
+    }
+
+    #[test]
+    fn undo_only_removes_unreferenced_owned_files() {
+        let scratch = Scratch::new("undo-reservations");
+        let data = scratch.path("data");
+        let folder = scratch.path("maps");
+        fs::create_dir_all(&folder).unwrap();
+        let folder = folder.canonicalize().unwrap();
+        let map = folder.join("main.osu");
+        let event = |name: &str| format!("osu file format v14\n[Events]\nSample,1000,0,\"{name}\",80\n");
+        fs::write(&map, event("gone.wav")).unwrap();
+        capture_once(&data, &folder).unwrap();
+        fs::write(&map, event("restored.wav")).unwrap();
+        restore(&data, &folder).unwrap();
+        fs::write(folder.join("sibling.osu"), b"osu file format v14\n[General]\nMode:1\n[TimingPoints]\n0,500,4,1,2,100,1,0\n").unwrap();
+        fs::write(folder.join("story.osb"), event("story.wav")).unwrap();
+        let extra = folder.join("created.osu");
+        fs::write(&extra, event("extra.wav")).unwrap();
+        record_map(&data, &extra, true).unwrap();
+        let mut manifest = crate::ExportOwnershipManifest::default();
+        for name in ["gone.wav", "extra.wav", "restored.wav", "story.wav", "normal-hitclap2.wav", "normal-hitclap3.wav"] {
+            fs::write(folder.join(name), name).unwrap();
+            manifest.owned_samples.insert(name.into(), sha256_hex(name.as_bytes()));
+        }
+        export_manifest::save_manifest(&data, &folder, &manifest).unwrap();
+        update_records(&data, &folder).unwrap();
+        fs::write(folder.join("broken.osu"), b"[TimingPoints]\nbad\n").unwrap();
+        assert!(undo_revert(&data, &folder).is_err());
+        assert!(extra.exists() && folder.join("gone.wav").exists());
+        fs::remove_file(folder.join("broken.osu")).unwrap();
+        undo_revert(&data, &folder).unwrap();
+        assert!(!extra.exists());
+        for name in ["restored.wav", "story.wav", "normal-hitclap2.wav"] {
+            assert_eq!(fs::read(folder.join(name)).unwrap(), name.as_bytes());
+        }
+        for name in ["gone.wav", "extra.wav", "normal-hitclap3.wav"] {
+            assert!(!folder.join(name).exists(), "{name}");
+        }
+        assert!(!snapshot_dir(&data, &folder).join("created.json").exists());
+    }
+
+    #[test]
+    fn legacy_maps_only_undo_is_consumed_without_erasing_created_tracking() {
+        let scratch = Scratch::new("undo-legacy");
+        let data = scratch.path("data");
+        let folder = scratch.path("maps");
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("main.osu");
+        fs::write(&path, b"original").unwrap();
+        capture_once(&data, &folder).unwrap();
+        let backup = data.join("backups/pre-revert-1");
+        fs::create_dir_all(&backup).unwrap();
+        fs::write(backup.join("main.osu"), b"edited").unwrap();
+        let meta = serde_json::json!({"mapsetKey":canonical_mapset_key(&folder),"createdUnixMs":1});
+        fs::write(backup.join(PRE_REVERT_META_FILE), meta.to_string()).unwrap();
+        let extra = folder.join("created.osu");
+        fs::write(&extra, b"created").unwrap();
+        record_map(&data, &extra, true).unwrap();
+        assert_eq!(undo_legacy(&data, &folder), Some(true));
+        undo_revert(&data, &folder).unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"edited");
+        assert_eq!(preview(&data, &folder).unwrap().set_aside, ["created.osu"]);
+        assert_eq!(undo_legacy(&data, &folder), None);
+    }
+
+    #[test]
+    fn ownership_aliases_must_agree() {
+        let mut manifest = crate::ExportOwnershipManifest::default();
+        manifest.owned_samples.insert("mix.wav".into(), sha256_hex(b"one"));
+        manifest.owned_samples.insert("MIX.WAV".into(), sha256_hex(b"two"));
+        assert!(claims(&[Some(serde_json::to_vec(&manifest).unwrap()), None]).is_err());
     }
 }
