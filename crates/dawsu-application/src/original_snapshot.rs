@@ -512,6 +512,17 @@ mod tests {
         restore(&data, &folder).unwrap();
         write(b"second");
         recovery_set::update_records(&data, &folder).unwrap();
+        let current_manifest = std::fs::read(&manifest).unwrap();
+        let current_ledger = ledger.scoped(|p| Ok(std::fs::read(p).unwrap())).unwrap();
+        let mix = folder.join("mix.wav");
+        std::fs::write(&mix, b"outside edit").unwrap();
+        assert!(undo_revert(&data, &folder).unwrap_err().contains("External sample change"));
+        assert_eq!(std::fs::read(&mix).unwrap(), b"outside edit");
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        assert_eq!(std::fs::read(&manifest).unwrap(), current_manifest);
+        assert_eq!(ledger.scoped(|p| Ok(std::fs::read(p).unwrap())).unwrap(), current_ledger);
+        // Returning the file to its last known bytes must allow the same backup to be retried.
+        std::fs::write(&mix, b"second").unwrap();
         undo_revert(&data, &folder).unwrap();
         assert_eq!(std::fs::read(path).unwrap(), b"edited");
         assert_eq!(std::fs::read(folder.join("mix.wav")).unwrap(), b"first");
