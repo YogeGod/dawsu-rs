@@ -5,6 +5,7 @@
 use super::super::intro;
 use super::*;
 
+#[cfg(feature = "test-helper")]
 pub(crate) const MUTE_LABEL: &str = "Sound";
 pub(crate) const TURN_OFF_LABEL: &str = "Turn off the helper";
 
@@ -48,9 +49,12 @@ impl Panel {
                 }
                 ui.separator();
                 ui.horizontal(|ui| {
-                    let mut sound = !self.muted;
-                    if ui.checkbox(&mut sound, MUTE_LABEL).on_hover_text("The mascot's voice when you open the panel or save a report.").changed() {
-                        self.muted = !sound;
+                    #[cfg(feature = "test-helper")]
+                    {
+                        let mut sound = !self.muted;
+                        if ui.checkbox(&mut sound, MUTE_LABEL).on_hover_text("The mascot's voice when you open the panel or save a report.").changed() {
+                            self.muted = !sound;
+                        }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let off = ui.small_button(TURN_OFF_LABEL).on_hover_text("Hides the helper. Turn it on again in Preferences or the Help menu.");

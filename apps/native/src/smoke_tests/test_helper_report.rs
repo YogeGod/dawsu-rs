@@ -5,9 +5,8 @@
 use super::test_helper::{build_helper_harness_with, open_panel, step_until_helper, with_helper};
 use crate::Native;
 use crate::debug_drawer::test_helper::{
-    CHAT_TAB, COPIED, COPY_LABEL, FakeFrames, IDEA_LABEL, INTRO_BACK, INTRO_CARDS, INTRO_DONE, INTRO_NEXT, INTRO_SKIP, ISSUE_LABEL, ISSUE_NOTE, MASCOT_LABEL,
-    MESSAGE_LABEL, Open, POINT_LABEL, PREVIEW_LABEL, RECORD_LABEL, REPORT_SAVE, REPORTS_FOLDER, SHOT_LABEL, SHOW_FILE_LABEL, TEXT_LABEL, TURN_OFF_LABEL,
-    VERSION_LABEL,
+    COPIED, COPY_LABEL, FakeFrames, IDEA_LABEL, INTRO_BACK, INTRO_CARDS, INTRO_DONE, INTRO_NEXT, INTRO_SKIP, ISSUE_LABEL, ISSUE_NOTE, MASCOT_LABEL, Open,
+    PREVIEW_LABEL, REPORT_SAVE, REPORTS_FOLDER, SHOT_LABEL, SHOW_FILE_LABEL, TEXT_LABEL, TURN_OFF_LABEL, VERSION_LABEL,
 };
 use dawsu_application::HelperPreferences;
 use dawsu_test_helper::report::ISSUES_URL;
@@ -77,11 +76,35 @@ fn zip_entry(path: &std::path::Path, name: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+#[cfg(not(feature = "test-helper"))]
+#[test]
+fn saved_developer_preferences_cannot_enable_chat_or_sending() {
+    let scratch = Scratch::new("helper-public-persisted");
+    let mut app = dawsu_application::Application::headless_persistent(scratch.path("data"));
+    app.update_preferences(|p| p.helper = HelperPreferences { developer: true, ..TESTER });
+    app.save_preferences();
+    drop(app);
+    let (mut h, reports) = tester(&scratch, TESTER);
+    assert!(h.state().app.preferences().helper.developer);
+    h.get_by_label(TEXT_LABEL).click();
+    h.run_steps(2);
+    h.get_by_label(TEXT_LABEL).type_text("Keep this local");
+    h.run_steps(5);
+    assert!(h.query_by_label("Sound").is_none());
+    assert!(h.query_by_label("Message to Claude").is_none());
+    assert!(!with_helper(&h, |p| p.panel.report.sender.any_route()));
+    assert!(!scratch.path("data").join("test-helper").exists());
+    assert!(!reports.exists());
+    assert!(OPENED.with(|o| o.borrow().is_empty()));
+}
+
 #[test]
 fn a_tester_sees_the_intro_once_and_no_developer_tools() {
     let scratch = Scratch::new("helper-public-intro");
     let (mut h, _) = tester(&scratch, HelperPreferences { intro_seen: false, ..TESTER });
-    for hidden in [MESSAGE_LABEL, POINT_LABEL, RECORD_LABEL, CHAT_TAB] {
+    #[cfg(not(feature = "test-helper"))]
+    assert!(h.query_by_label("Sound").is_none());
+    for hidden in ["Message to Claude", "Point at it", "Record a bug", "Chat"] {
         assert!(h.query_by_label(hidden).is_none(), "{hidden} is a developer tool");
     }
     assert!(h.query_by_label(INTRO_CARDS[0].0).is_some(), "the first card shows");

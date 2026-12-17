@@ -11,6 +11,7 @@ use std::fs;
 #[cfg(feature = "test-helper")]
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-helper")]
 use std::sync::OnceLock;
 
 #[cfg(feature = "test-helper")]
@@ -24,6 +25,7 @@ const BUILD_FILE: &str = "build.txt";
 
 /// Why this start's reset failed, for the helper panel: a release test build has no console,
 /// so `eprintln!` shows nowhere. Empty until [`start`] runs; `None` inside when all went well.
+#[cfg(feature = "test-helper")]
 static RESET_ERROR: OnceLock<Option<String>> = OnceLock::new();
 
 #[cfg(feature = "test-helper")]
@@ -111,11 +113,13 @@ fn helper_root_for(app_root: &Path, profile_on: bool, base: impl FnOnce() -> Pat
 }
 
 /// The helper panel's tooltip on the build id, when this build runs on a test profile.
+#[cfg(feature = "test-helper")]
 pub(crate) fn hover_text() -> Option<String> {
     let error = RESET_ERROR.get().and_then(Option::as_deref);
     dawsu_application::data_folder_override().map(|_| status_text(super::build_id(), error))
 }
 
+#[cfg(feature = "test-helper")]
 fn status_text(build: &str, error: Option<&str>) -> String {
     match error {
         None => format!("Test profile: fresh for build {build}"),

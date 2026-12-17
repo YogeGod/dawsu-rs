@@ -321,7 +321,7 @@ impl ReportView {
         std::thread::spawn(move || {
             let png = shot.and_then(|shot| {
                 let size = shot.image.size.map(|v| u32::try_from(v).unwrap_or(0));
-                dawsu_test_helper::recording::encode_png(shot.image.as_raw(), size[0], size[1]).ok()
+                dawsu_test_helper::encode_png(shot.image.as_raw(), size[0], size[1]).ok()
             });
             let report = Report { screenshot_png: png, ..report };
             let stamp = dawsu_test_helper::ideas::store::idea_id_from_ms(dawsu_test_helper::utc_now_ms());

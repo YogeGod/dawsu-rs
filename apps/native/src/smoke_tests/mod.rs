@@ -56,13 +56,13 @@ mod start_prefs;
 mod start_songs_height;
 #[cfg(feature = "beta-helper")]
 mod test_helper;
-#[cfg(feature = "beta-helper")]
+#[cfg(feature = "test-helper")]
 mod test_helper_checklist;
-#[cfg(feature = "beta-helper")]
+#[cfg(feature = "test-helper")]
 mod test_helper_ideas;
-#[cfg(feature = "beta-helper")]
+#[cfg(feature = "test-helper")]
 mod test_helper_pick;
-#[cfg(feature = "beta-helper")]
+#[cfg(feature = "test-helper")]
 mod test_helper_record;
 #[cfg(feature = "beta-helper")]
 mod test_helper_report;
@@ -70,7 +70,7 @@ mod test_helper_report;
 mod test_helper_send;
 #[cfg(feature = "beta-helper")]
 mod test_helper_settings;
-#[cfg(feature = "beta-helper")]
+#[cfg(feature = "test-helper")]
 mod test_helper_shots;
 mod timeline_inspector_edit;
 mod toolbar_collapse;

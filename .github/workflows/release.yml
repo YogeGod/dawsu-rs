@@ -7,8 +7,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (defaults to Cargo.toml version)"
-        required: false
+        description: "Release version without leading v"
+        required: true
         type: string
 
 permissions:
@@ -67,21 +67,6 @@ jobs:
         shell: pwsh
         run: choco install innosetup --no-progress -y
 
-      # Tagged commits are already verified by Checks, so release jobs compile only --release once.
-      - name: Build release binary
-        run: cargo build --release -p dawsu-native --locked
-
-      # A GUI Test Helper test build carries DAWSU_TEST_HELPER_MARKER; a release never does.
-      - name: Check the binary is not a test build
-        shell: bash
-        run: |
-          bin=target/release/dawsu-native.exe
-          test -f "$bin" || { echo "$bin not found" >&2; exit 1; }
-          if LC_ALL=C grep -aqF DAWSU_TEST_HELPER_MARKER "$bin"; then
-            echo "$bin is a test build (DAWSU_TEST_HELPER_MARKER found)" >&2
-            exit 1
-          fi
-
       - name: Package installer, portable zip & SHA256SUMS.txt
         shell: pwsh
         env:
@@ -89,26 +74,27 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
         run: |
-          $ver = $env:INPUT_VERSION
-          if (-not $ver -and $env:REF_TYPE -eq "tag") {
-            $ver = $env:REF_NAME
+          $ver = $env:INPUT_VERSION -creplace '^v', ''
+          if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and -not $ver) { throw 'Missing dispatch version' }
+          if ($env:REF_TYPE -eq 'tag') {
+            if ($env:REF_NAME -cnotmatch '^v[0-9]') { throw 'Invalid release tag' }
+            $tag = $env:REF_NAME -creplace '^v', ''
+            if ($ver -and $ver -cne $tag) { throw 'Conflicting release versions' }
+            $ver = $tag
           }
+          if ($ver -cnotmatch '\A(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}(?:-(alpha|beta|rc)\.(?:0|[1-9][0-9]*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
+            throw 'Invalid or missing release version'
+          }
+          $channel = @{}
+          if ($Matches[1] -ceq 'beta') { $channel.BetaHelper = $true }
           # Only stage audio explicitly cleared for redistribution.
-          $packArgs = @()
+          $packArgs = @{}
           if (Test-Path -LiteralPath 'installer/approved-packs' -PathType Container) {
-            $packArgs = @('-ApprovedPacksDir', (Resolve-Path 'installer/approved-packs').Path)
+            $packArgs.ApprovedPacksDir = (Resolve-Path 'installer/approved-packs').Path
           } else {
             Write-Warning 'Building Setup with drum maps only. No approved audio packs were staged.'
           }
-          if ($ver) {
-            $ver = $ver.Trim().TrimStart('v', 'V')
-            if ($ver -notmatch '\A\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?\z') {
-              throw "Refusing invalid release version string: '$ver'"
-            }
-            powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -Version $ver -SkipBuild -RequireVst3Host @packArgs
-          } else {
-            powershell -ExecutionPolicy Bypass -File tools/package-release.ps1 -SkipBuild -RequireVst3Host @packArgs
-          }
+          ./tools/package-release.ps1 -Version $ver -RequireVst3Host @channel @packArgs
 
       - name: Upload Windows release artifacts
         uses: actions/upload-artifact@v4

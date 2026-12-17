@@ -4,46 +4,70 @@
 //! `Order::Debug`: egui puts menus and combo boxes at `Order::Foreground`, under the panel.
 
 use super::bubble::{self, Bubble};
+#[cfg(feature = "test-helper")]
 use super::checklist_ui::{self, ChecklistView, Tab};
 use super::floral;
+#[cfg(feature = "test-helper")]
 use super::ideas_io::IdeaNews;
+#[cfg(feature = "test-helper")]
 use super::ideas_ui::{self, IdeasView};
+#[cfg(feature = "test-helper")]
 use super::ideas_zoom;
 use super::intro::Intro;
+#[cfg(feature = "test-helper")]
 use super::layout::Layout;
 use super::mascot;
+#[cfg(feature = "test-helper")]
 use super::picker;
 use super::quips::{self, Event};
+#[cfg(feature = "test-helper")]
 use super::recorder::{Recorder, Stage};
+#[cfg(feature = "test-helper")]
 use super::recorder_ui::{self, RecAction};
 use super::report_ui::ReportView;
+#[cfg(feature = "test-helper")]
 use super::tools::Tools;
+#[cfg(feature = "test-helper")]
 use super::worker::{Author, ChatLine, FromWorker, HISTORY_KEEP, ToWorker, WorkerHandle};
 use crate::theme;
+#[cfg(feature = "test-helper")]
 use dawsu_test_helper::checklist::Mark;
+#[cfg(feature = "test-helper")]
 use dawsu_test_helper::protocol::Element;
 use eframe::egui::{self, Align2, Order, Pos2, RichText, vec2};
+#[cfg(feature = "test-helper")]
 use std::collections::VecDeque;
+#[cfg(not(feature = "test-helper"))]
+type RecAction = std::convert::Infallible;
 
 mod public;
 #[cfg(test)]
 pub(crate) use public::TURN_OFF_LABEL;
 
 pub(crate) const MASCOT_LABEL: &str = "Test helper";
+#[cfg(feature = "test-helper")]
 pub(crate) const MESSAGE_LABEL: &str = "Message to Claude";
+#[cfg(feature = "test-helper")]
 pub(crate) const MORE_LABEL: &str = "More";
+#[cfg(feature = "test-helper")]
 pub(crate) const CLEAR_LABEL: &str = "Clear chat";
+#[cfg(feature = "test-helper")]
 pub(crate) const POINT_LABEL: &str = "Point at it";
+#[cfg(feature = "test-helper")]
 pub(crate) const FORGET_LABEL: &str = "Forget it";
 /// The header button that folds the panel to the mascot (T9).
 pub(crate) const MINIMIZE_LABEL: &str = "Minimize";
 /// The line under the chat while "Point at it" waits for the click.
+#[cfg(feature = "test-helper")]
 pub(crate) const POINT_HINT: &str = "Click the element you mean. Esc cancels.";
 /// The status line above the message box while a Claude Code session reads the messages.
+#[cfg(feature = "test-helper")]
 pub(crate) const LISTENING: &str = "Claude: listening";
 /// The status line while no session reads them (owner decision: only that Claude Code chat answers).
+#[cfg(feature = "test-helper")]
 pub(crate) const NOT_LISTENING: &str = "Claude not connected: start the test helper in Claude Code (/test-helper)";
 /// The note under a message sent while no session reads.
+#[cfg(feature = "test-helper")]
 pub(crate) const SENT_OFFLINE: &str = "Sent. Claude will see it when it connects.";
 pub(crate) const PANEL_WIDTH: f32 = 320.0;
 /// The page (chat, "What to test", "UI ideas") is never lower than this...
@@ -53,13 +77,16 @@ pub(crate) const CHAT_HEIGHT: f32 = 220.0;
 pub(crate) const PAGE_MAX: f32 = 440.0;
 /// The panel's height without its page, before the first frame measured it (measured: about
 /// 234 points with no warning line). A close guess keeps the panel still on its first frames.
+#[cfg(feature = "test-helper")]
 const CHROME_GUESS: f32 = 234.0;
 /// The public panel's height without its page (header and footer).
 const PUBLIC_CHROME: f32 = 90.0;
 /// The thinking dots stop this long after a message with no reply (Claude may not be reading).
+#[cfg(feature = "test-helper")]
 pub(crate) const THINK_SECS: f64 = 60.0;
 const MARGIN: f32 = 12.0;
 
+#[cfg(feature = "test-helper")]
 pub(crate) const BETA_LINES_LABEL: &str = "Beta tester lines";
 
 pub(crate) fn mascot_area_id() -> egui::Id {
@@ -68,11 +95,13 @@ pub(crate) fn mascot_area_id() -> egui::Id {
 pub(crate) fn panel_area_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-panel")
 }
+#[cfg(feature = "test-helper")]
 pub(crate) fn more_area_id() -> egui::Id {
     egui::Id::unique("dawsu-test-helper-more")
 }
 
 /// True for the helper's own areas (the pointer tools leave clicks there alone).
+#[cfg(feature = "test-helper")]
 pub(crate) fn is_helper_area(id: egui::Id) -> bool {
     [
         mascot_area_id(),
@@ -96,23 +125,32 @@ pub(crate) struct Panel {
     /// `panel.json`, and clamped into the window when drawn.
     pub(crate) mascot_at: Option<Pos2>,
     /// The layout `panel.json` holds (or will hold once the worker wrote it).
+    #[cfg(feature = "test-helper")]
     saved: Layout,
     /// The worker read `panel.json` (or found none). Nothing is saved before, so an early click
     /// or drag never overwrites the saved place with the start values.
+    #[cfg(feature = "test-helper")]
     loaded: bool,
     /// The owner is dragging the mascot (its place is saved on the drop, not on every frame).
     dragging: bool,
+    #[cfg(feature = "test-helper")]
     pub(crate) draft: String,
+    #[cfg(feature = "test-helper")]
     pub(crate) lines: VecDeque<ChatLine>,
     /// One line about a problem, for example "Claude is not reading".
+    #[cfg(feature = "test-helper")]
     pub(crate) notice: Option<String>,
     /// Why the channel is off for this run (another window owns it).
+    #[cfg(feature = "test-helper")]
     pub(crate) channel_off: Option<String>,
     /// Whether a Claude Code session reads the messages (`listener.json`); `None` until the
     /// worker's first look, shown as not connected.
+    #[cfg(feature = "test-helper")]
     pub(crate) listening: Option<bool>,
+    #[cfg(feature = "test-helper")]
     pub(crate) more_open: bool,
     /// What the next message points at ("Point at it").
+    #[cfg(feature = "test-helper")]
     pub(crate) attached: Option<Element>,
     /// When the last reply arrived (egui time), for the 1 s bounce.
     pub(crate) bounce_from: Option<f64>,
@@ -129,23 +167,34 @@ pub(crate) struct Panel {
     pub(crate) bubble: Option<Bubble>,
     /// The event whose line shows on the next frame (the last event wins).
     say_due: Option<Event>,
+    #[cfg(feature = "test-helper")]
     pub(super) voice_due: Option<super::voice::Line>,
+    #[cfg(feature = "test-helper")]
     muted: bool,
     /// "Beta tester lines" (More menu): the mascot says the public set, to preview it.
+    #[cfg(feature = "test-helper")]
     beta_lines: bool,
     quips: quips::Picker,
     /// Chat or "What to test" (S5).
+    #[cfg(feature = "test-helper")]
     pub(crate) tab: Tab,
+    #[cfg(feature = "test-helper")]
     pub(crate) checklist: ChecklistView,
     /// "UI ideas" (S6).
+    #[cfg(feature = "test-helper")]
     pub(crate) ideas: IdeasView,
+    #[cfg(feature = "test-helper")]
     reply_arrived: bool,
+    #[cfg(feature = "test-helper")]
     focus_draft: bool,
     /// When the owner last sent a message (egui time), for the thinking dots' time limit.
+    #[cfg(feature = "test-helper")]
     sent_at: Option<f64>,
     /// The panel's height without its page, as last drawn.
+    #[cfg(feature = "test-helper")]
     chrome: Option<f32>,
     /// The developer tools are on (`Preferences.helper.developer`): chat, checklist, ideas, recordings.
+    #[cfg(feature = "test-helper")]
     pub(crate) developer: bool,
     /// The intro cards were shown (`Preferences.helper.intro_seen`).
     pub(crate) intro_seen: bool,
@@ -160,6 +209,7 @@ pub(crate) struct Panel {
 
 impl Panel {
     /// Takes news from the worker. Runs once per pass; a repeated pass finds nothing new.
+    #[cfg(feature = "test-helper")]
     pub(crate) fn apply(&mut self, news: FromWorker) {
         match news {
             FromWorker::History(saved) => {
@@ -206,6 +256,7 @@ impl Panel {
 
     /// The owner pointed at `element`: it goes with the next message, and the message box
     /// takes the keyboard again (the "Point at it" click took it).
+    #[cfg(feature = "test-helper")]
     pub(crate) fn attach(&mut self, element: Element) {
         self.attached = Some(element);
         self.focus_draft = self.open;
@@ -213,6 +264,7 @@ impl Panel {
 
     /// A line from the helper itself, for example "Claude pointed at ..., but it is not on screen".
     /// Shown in this run only; not saved in `chat.jsonl`.
+    #[cfg(feature = "test-helper")]
     pub(crate) fn note(&mut self, text: String) {
         self.lines.push_back(ChatLine { author: Author::Helper, text, earlier: false });
         self.trim();
@@ -228,6 +280,7 @@ impl Panel {
         self.say_due = Some(event);
     }
 
+    #[cfg(feature = "test-helper")]
     pub(super) fn speak(&mut self, line: super::voice::Line) {
         if !self.muted {
             self.voice_due = Some(line);
@@ -237,6 +290,7 @@ impl Panel {
     /// Puts the bubble away (a recording starts: nothing of the helper may be in its pictures).
     pub(crate) fn hush(&mut self) {
         self.bubble = None;
+        #[cfg(feature = "test-helper")]
         self.ideas.zoom.close();
         self.say_due = None;
     }
@@ -244,7 +298,10 @@ impl Panel {
     pub(crate) fn start_line(&mut self, event: Event, now: f64) {
         self.quips.stir(now.to_bits());
         // Testers without the developer tools hear the public lines.
+        #[cfg(feature = "test-helper")]
         let set = if self.beta_lines || !self.developer { quips::LineSet::Public } else { quips::LineSet::Test };
+        #[cfg(not(feature = "test-helper"))]
+        let set = quips::LineSet::Public;
         self.bubble = Some(Bubble::new(event, self.quips.pick(set, event), now));
     }
 
@@ -259,12 +316,14 @@ impl Panel {
 
     /// True while the owner's last message, sent in this run, waits for Claude's reply (helper
     /// notes do not count), for at most [`THINK_SECS`].
+    #[cfg(feature = "test-helper")]
     pub(crate) fn thinking(&self, now: f64) -> bool {
         let waiting = self.lines.iter().rev().find(|l| l.author != Author::Helper).is_some_and(|l| l.author == Author::You && !l.earlier);
         waiting && self.sent_at.is_some_and(|at| now - at < THINK_SECS)
     }
 
     /// How the mascot should move this frame: picking beats thinking beats idle.
+    #[cfg(feature = "test-helper")]
     fn mood(&self, ctx: &egui::Context, tools: &Tools, mascot_rect: egui::Rect) -> mascot::Mood {
         if tools.pick_armed {
             let toward = ctx.input(|i| i.pointer.hover_pos()).map_or(0.0, |p| ((p.x - mascot_rect.center().x) / 300.0).clamp(-1.0, 1.0));
@@ -276,6 +335,7 @@ impl Panel {
         }
     }
 
+    #[cfg(feature = "test-helper")]
     fn trim(&mut self) {
         while self.lines.len() > HISTORY_KEEP {
             self.lines.pop_front();
@@ -293,12 +353,14 @@ impl Panel {
     }
 
     /// What `panel.json` should hold now.
+    #[cfg(feature = "test-helper")]
     fn layout(&self) -> Layout {
         Layout::new(self.mascot_at, self.open)
     }
 
     /// Asks the worker to save the layout when it changed; never mid-drag, and never before the
     /// saved one was read.
+    #[cfg(feature = "test-helper")]
     fn save_layout(&mut self, worker: Option<&WorkerHandle>) {
         let now = self.layout();
         if !self.loaded || self.dragging || now == self.saved {
@@ -311,8 +373,15 @@ impl Panel {
     }
 
     /// Draws the mascot and (when open) the panel. Returns what the owner asked "Record a bug" to do.
-    pub(crate) fn show(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, tools: &mut Tools, rec: &mut Recorder) -> Option<RecAction> {
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        #[cfg(feature = "test-helper")] worker: Option<&WorkerHandle>,
+        #[cfg(feature = "test-helper")] tools: &mut Tools,
+        #[cfg(feature = "test-helper")] rec: &mut Recorder,
+    ) -> Option<RecAction> {
         let now = ctx.input(|i| i.time);
+        #[cfg(feature = "test-helper")]
         if std::mem::take(&mut self.reply_arrived) {
             self.bounce_from = Some(now);
             self.say(Event::Reply);
@@ -323,7 +392,10 @@ impl Panel {
         let palette = floral::palette();
         let screen = ctx.content_rect();
         let mascot_rect = self.mascot_rect(screen);
+        #[cfg(feature = "test-helper")]
         let mood = self.mood(ctx, tools, mascot_rect);
+        #[cfg(not(feature = "test-helper"))]
+        let mood = mascot::Mood::Idle;
         egui::Area::new(mascot_area_id()).order(Order::Tooltip).fixed_pos(mascot_rect.min).show(ctx, |ui| {
             let (rect, response) = ui.allocate_exact_size(mascot_rect.size(), egui::Sense::click_and_drag());
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, MASCOT_LABEL));
@@ -336,10 +408,13 @@ impl Panel {
                 swing = (response.drag_delta().x * 0.03).clamp(-mascot::MAX_SWING, mascot::MAX_SWING);
             } else if response.clicked() {
                 self.open = !self.open;
-                if self.open {
-                    self.speak(super::voice::Line::Greeting);
+                #[cfg(feature = "test-helper")]
+                {
+                    if self.open {
+                        self.speak(super::voice::Line::Greeting);
+                    }
+                    self.focus_draft = self.open;
                 }
-                self.focus_draft = self.open;
                 self.touch.click_from = Some(now);
                 self.say(Event::MascotClicked);
             }
@@ -355,7 +430,9 @@ impl Panel {
                 mascot::paint_thinking(ui.painter(), rect, now);
             }
         });
+        #[cfg(feature = "test-helper")]
         let mut action = None;
+        #[cfg(feature = "test-helper")]
         if self.open && !self.developer {
             self.show_public(ctx, mascot_rect, &palette);
         } else if self.open {
@@ -363,15 +440,21 @@ impl Panel {
         } else {
             self.more_open = false;
         }
+        #[cfg(feature = "test-helper")]
         if self.open && self.tab == Tab::Ideas {
             self.ideas.zoom.show(ctx, &palette);
         } else {
             self.ideas.zoom.close();
         }
+        #[cfg(not(feature = "test-helper"))]
+        if self.open {
+            self.show_public(ctx, mascot_rect, &palette);
+        }
         if let Some(event) = self.say_due.take() {
             self.start_line(event, now);
         }
         self.show_bubble(ctx, mascot_rect, now, None);
+        #[cfg(feature = "test-helper")]
         self.save_layout(worker);
         // The life motion uses every frame the app draws anyway (input, playback). The mascot asks
         // for frames of its own only while the owner is active or the helper is in use, so an idle
@@ -384,9 +467,13 @@ impl Panel {
         } else if self.open || now < self.awake_until || mood == mascot::Mood::Thinking || mascot::running(self.bounce_from, now, mascot::BOUNCE_SECS) {
             ctx.request_repaint_after(mascot::next_repaint(now, self.bounce_from));
         }
-        action
+        #[cfg(feature = "test-helper")]
+        return action;
+        #[cfg(not(feature = "test-helper"))]
+        None
     }
 
+    #[cfg(feature = "test-helper")]
     fn show_panel(
         &mut self,
         ctx: &egui::Context,
@@ -526,6 +613,7 @@ impl Panel {
 
     /// "Point at it", "Forget it" and one line saying what the next message points at. Always
     /// the same height, so nothing below or above it moves (see the fixed chat height).
+    #[cfg(feature = "test-helper")]
     fn show_tools(&mut self, ui: &mut egui::Ui, tools: &mut Tools, rec: &Recorder, palette: &theme::Palette) -> Option<RecAction> {
         let mut action = None;
         ui.horizontal(|ui| {
@@ -555,6 +643,7 @@ impl Panel {
 
     /// "Claude: listening" or "Claude not connected: ...". Both take two lines of small text, so
     /// a change never moves the box or the buttons (the panel grows up from the mascot).
+    #[cfg(feature = "test-helper")]
     fn show_status(&self, ui: &mut egui::Ui, palette: &theme::Palette) {
         let (text, color) = if self.listening == Some(true) { (LISTENING, palette.accent) } else { (NOT_LISTENING, palette.warning) };
         let height = 2.0 * ui.text_style_height(&egui::TextStyle::Small);
@@ -566,6 +655,7 @@ impl Panel {
         });
     }
 
+    #[cfg(feature = "test-helper")]
     fn send_draft(&mut self, worker: Option<&WorkerHandle>, now: f64) {
         let text = self.draft.trim().to_owned();
         if text.is_empty() || self.channel_off.is_some() {
@@ -585,6 +675,7 @@ impl Panel {
     }
 
     /// The "More" menu, hand-built on `Order::Debug` so it is drawn over the panel.
+    #[cfg(feature = "test-helper")]
     fn show_more(&mut self, ctx: &egui::Context, worker: Option<&WorkerHandle>, button: egui::Rect) {
         let menu =
             egui::Area::new(more_area_id()).order(Order::Debug).pivot(Align2::RIGHT_TOP).fixed_pos(button.right_bottom() + vec2(0.0, 4.0)).show(ctx, |ui| {
@@ -609,6 +700,7 @@ impl Panel {
 }
 
 #[cfg(test)]
+#[cfg(feature = "test-helper")]
 mod tests {
     use super::*;
 

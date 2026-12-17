@@ -7,9 +7,8 @@
 //! started, so tests can drive it with a fake clock. There is no always-on buffer (owner decision
 //! Q-A): nothing is recorded before Record.
 
+pub use crate::encode_png;
 use crate::protocol::Rect;
-use image::ImageEncoder;
-use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use serde::{Deserialize, Serialize};
 
 /// Time between two pictures (4 per second).
@@ -82,14 +81,6 @@ pub fn crop_rgba(rgba: &[u8], frame_size: [u32; 2], area: PixelBox) -> Option<Ve
         *alpha = 255;
     }
     Some(out)
-}
-
-/// PNG of an RGBA picture: fast compression with adaptive filters (S0: `Default` compression
-/// took up to 266 ms per large frame; no filter is no faster and 8-25x larger on UI pictures).
-pub fn encode_png(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>, image::ImageError> {
-    let mut png = Vec::new();
-    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive).write_image(rgba, width, height, image::ExtendedColorType::Rgba8)?;
-    Ok(png)
 }
 
 /// One picture as the app took it: the whole window, RGBA.

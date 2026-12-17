@@ -2,31 +2,44 @@
 //! The panel must never leak keys or clicks into the editor, must stay usable with an app modal
 //! open, must not keep an idle app awake, and its worker must end with the harness.
 
+#[cfg(feature = "test-helper")]
 use super::{CTRL, DEFAULT_SIZE, DEFAULT_WITH_OVERVIEW, build_harness_with_size, copy_fixture_map, open_copied_map, selection_count, step_until, total_hits};
-use crate::debug_drawer::test_helper::{
-    self as helper, Author, CLEAR_LABEL, Helper, HelperPlugin, MASCOT_LABEL, MESSAGE_LABEL, MORE_LABEL, more_area_id, panel_area_id,
-};
+use crate::debug_drawer::test_helper::{self as helper, Helper, HelperPlugin, MASCOT_LABEL};
+#[cfg(feature = "test-helper")]
+use crate::debug_drawer::test_helper::{Author, CLEAR_LABEL, MESSAGE_LABEL, MORE_LABEL, more_area_id, panel_area_id};
 use crate::{Native, theme, updater};
 use dawsu_application::Application;
+#[cfg(feature = "test-helper")]
 use dawsu_foundation::{Hitsound, SampleIdentity, Sound};
+#[cfg(feature = "test-helper")]
 use dawsu_test_helper::{AppLock, Envelope, HelperDirs, LockOutcome, Message, Sender};
 use dawsu_test_support::Scratch;
-use eframe::egui::{self, Event, Modifiers, PointerButton};
+use eframe::egui;
+#[cfg(feature = "test-helper")]
+use eframe::egui::{Event, Modifiers, PointerButton};
 use egui_kittest::Harness;
-use egui_kittest::kittest::{NodeT, Queryable};
+#[cfg(feature = "test-helper")]
+use egui_kittest::kittest::NodeT;
+use egui_kittest::kittest::Queryable;
+#[cfg(feature = "test-helper")]
 use std::fs;
-use std::path::{Path, PathBuf};
+#[cfg(feature = "test-helper")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
+#[cfg(feature = "test-helper")]
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 /// The app harness of `build_harness_with_size` plus the helper plugin, as `run_app` adds it
 /// (the plain harness builds `Native` without `run_app`). Returns the helper folder too.
+#[cfg(feature = "test-helper")]
 pub(crate) fn build_helper_harness(scratch: &Scratch, size: egui::Vec2) -> (Harness<'static, Native>, PathBuf) {
     build_helper_harness_at(scratch, size, 1.0)
 }
 
 /// [`build_helper_harness`] at a display scale (`pixels_per_point`), as on a 125 % or 150 % screen.
+#[cfg(feature = "test-helper")]
 pub(crate) fn build_helper_harness_at(scratch: &Scratch, size: egui::Vec2, pixels_per_point: f32) -> (Harness<'static, Native>, PathBuf) {
     build_helper_harness_with(scratch, size, pixels_per_point, helper::ALL_ON)
 }
@@ -81,11 +94,13 @@ pub(super) fn step_until_helper<S>(h: &mut Harness<'_, S>, timeout: Duration, wh
     }
 }
 
+#[cfg(feature = "test-helper")]
 pub(super) fn outbox_files(root: &Path, kind: &str) -> Vec<PathBuf> {
     let outbox = HelperDirs::new(root).outbox();
     dawsu_test_helper::mailbox::pending_names(&outbox).unwrap().into_iter().filter(|n| n.kind == kind).map(|n| outbox.join(n.file_name())).collect()
 }
 
+#[cfg(feature = "test-helper")]
 pub(super) fn wait_for_hello<S>(h: &mut Harness<'_, S>, root: &Path) -> String {
     let deadline = Instant::now() + Duration::from_secs(3);
     while outbox_files(root, "hello").is_empty() {
@@ -103,14 +118,17 @@ pub(super) fn open_panel<S>(h: &mut Harness<'_, S>) {
     assert!(with_helper(h, |p| p.panel.open), "a click on the mascot opens the panel");
 }
 
+#[cfg(feature = "test-helper")]
 fn panel_rect(h: &Harness<'_, Native>) -> egui::Rect {
     h.ctx.memory(|m| m.area_rect(panel_area_id())).expect("panel shown")
 }
 
+#[cfg(feature = "test-helper")]
 pub(super) fn press<S>(h: &mut Harness<'_, S>, pos: egui::Pos2, pressed: bool) {
     h.input_mut().events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
 }
 
+#[cfg(feature = "test-helper")]
 pub(super) fn click_at<S>(h: &mut Harness<'_, S>, pos: egui::Pos2) {
     h.input_mut().events.push(Event::PointerMoved(pos));
     press(h, pos, true);
@@ -118,6 +136,7 @@ pub(super) fn click_at<S>(h: &mut Harness<'_, S>, pos: egui::Pos2) {
     h.run_steps(2);
 }
 
+#[cfg(feature = "test-helper")]
 pub(super) fn type_text<S>(h: &mut Harness<'_, S>, text: &str) {
     h.input_mut().events.push(Event::Text(text.into()));
     h.run_steps(1);
@@ -125,6 +144,7 @@ pub(super) fn type_text<S>(h: &mut Harness<'_, S>, text: &str) {
 
 /// A key as a real keyboard sends it: the key event, then its text (kittest `key_press` sends
 /// only the key, which a text box ignores).
+#[cfg(feature = "test-helper")]
 fn type_key(h: &mut Harness<'_, Native>, key: egui::Key, text: &str) {
     h.input_mut().events.push(Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE });
     h.input_mut().events.push(Event::Text(text.into()));
@@ -133,6 +153,7 @@ fn type_key(h: &mut Harness<'_, Native>, key: egui::Key, text: &str) {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn render_helper_floral_panel() {
     let Some(path) = std::env::var_os("DAWSU_HELPER_PREVIEW") else { return };
     let _guard = super::warp_snapshot_guard();
@@ -155,6 +176,7 @@ fn render_helper_floral_panel() {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_panel_opens_and_send_writes_one_chat_message() {
     let scratch = Scratch::new("helper-send");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
@@ -179,6 +201,7 @@ fn helper_panel_opens_and_send_writes_one_chat_message() {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_reply_from_the_inbox_shows_in_the_chat_and_bounces_the_mascot() {
     let scratch = Scratch::new("helper-reply");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
@@ -202,6 +225,7 @@ fn helper_reply_from_the_inbox_shows_in_the_chat_and_bounces_the_mascot() {
 }
 
 /// A fake `listener.json`, as `dawsu-helper wait` writes it, last seen `age_ms` ago.
+#[cfg(feature = "test-helper")]
 fn fake_listener(root: &Path, age_ms: u64) {
     let last_seen_ms = dawsu_test_helper::utc_now_ms() - age_ms;
     fs::write(HelperDirs::new(root).listener(), format!(r#"{{"v":1,"pid":1,"last_seen_ms":{last_seen_ms}}}"#)).unwrap();
@@ -209,6 +233,7 @@ fn fake_listener(root: &Path, age_ms: u64) {
 
 /// Steps until a widget labelled `label` is shown; panics after 5 s (the worker reads
 /// `listener.json` about once a second).
+#[cfg(feature = "test-helper")]
 fn step_until_shown(h: &mut Harness<'_, Native>, label: &str) {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -222,6 +247,7 @@ fn step_until_shown(h: &mut Harness<'_, Native>, label: &str) {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_chat_shows_whether_claude_is_listening() {
     let scratch = Scratch::new("helper-listening");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
@@ -265,6 +291,7 @@ fn helper_chat_shows_whether_claude_is_listening() {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_closed_and_idle_schedules_no_repaint_faster_than_the_app() {
     let plain_scratch = Scratch::new("helper-idle-plain");
     let mut plain = build_harness_with_size(&plain_scratch, DEFAULT_SIZE);
@@ -300,6 +327,7 @@ fn helper_closed_and_idle_schedules_no_repaint_faster_than_the_app() {
 }
 
 /// A map with three objects and the first two Song objects selected (as `song_object_wer`).
+#[cfg(feature = "test-helper")]
 fn wer_map(scratch: &Scratch) -> PathBuf {
     let map = scratch.path("WerJourney.osu");
     let raw = concat!(
@@ -317,6 +345,7 @@ fn wer_map(scratch: &Scratch) -> PathBuf {
     map
 }
 
+#[cfg(feature = "test-helper")]
 fn has_addition(app: &Application, time_ms: f64, addition: Hitsound) -> bool {
     let target = Sound::Hit(addition);
     app.document()
@@ -329,11 +358,13 @@ fn has_addition(app: &Application, time_ms: f64, addition: Hitsound) -> bool {
         .any(|m| m.hits().any(|l| matches!(l, SampleIdentity::Standard { sound, .. } if *sound == target)))
 }
 
+#[cfg(feature = "test-helper")]
 fn additions(app: &Application) -> [bool; 3] {
     [Hitsound::Whistle, Hitsound::Finish, Hitsound::Clap].map(|a| has_addition(app, 1000.0, a))
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_chat_typing_never_reaches_the_editor_keys() {
     let scratch = Scratch::new("helper-keys");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_WITH_OVERVIEW);
@@ -386,6 +417,7 @@ fn helper_chat_typing_never_reaches_the_editor_keys() {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_panel_clicks_over_the_timeline_never_reach_it() {
     let scratch = Scratch::new("helper-clicks");
     let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
@@ -434,6 +466,7 @@ fn helper_panel_clicks_over_the_timeline_never_reach_it() {
 /// T9: in the real app loop, over an open map, a dragged mascot stays where it is dropped and the
 /// drag changes nothing in the editor under it.
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_mascot_drag_over_the_editor_stays_where_dropped() {
     let scratch = Scratch::new("helper-mascot-drag-app");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
@@ -461,6 +494,7 @@ fn helper_mascot_drag_over_the_editor_stays_where_dropped() {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_send_works_with_an_app_modal_open() {
     let scratch = Scratch::new("helper-modal");
     let map = copy_fixture_map(&scratch, "synthetic/custom-samples-and-edges.osu", "dawsu! - Save Pack (dawsu! tests) [Test].osu");
@@ -487,6 +521,7 @@ fn helper_send_works_with_an_app_modal_open() {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_more_menu_opens_on_top_of_the_panel() {
     let scratch = Scratch::new("helper-more");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
@@ -512,6 +547,7 @@ fn helper_more_menu_opens_on_top_of_the_panel() {
 }
 
 #[test]
+#[cfg(feature = "test-helper")]
 fn helper_worker_ends_when_the_harness_is_dropped() {
     let scratch = Scratch::new("helper-drop");
     let (mut h, root) = build_helper_harness(&scratch, DEFAULT_SIZE);
