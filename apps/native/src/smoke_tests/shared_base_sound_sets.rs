@@ -187,6 +187,9 @@ fn sound_set_windows_save_place_and_edit_a_placement() {
     }
     harness.run_steps(2);
     assert!(!harness.state().sound_sets.modal(), "no placement selected: only a notice");
+    assert!(has(&harness, "Select hits from a placed sound set first."));
+    // The later dialog shares this notice's title. Don't depend on toast expiry or eviction.
+    harness.state_mut().toasts = Default::default();
 
     harness.state_mut().app.update_preferences(|p| {
         p.hitsound_library = Some(library.clone());
