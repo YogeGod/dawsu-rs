@@ -98,6 +98,7 @@ impl Application {
             return;
         }
         if self.is_stroke_open()
+            || self.document_generation != review.document_generation
             || !self
                 .document
                 .as_ref()
@@ -188,6 +189,7 @@ impl Application {
         let written = d.written.clone();
         let path = d.path.clone();
         let version = d.composer.history.version();
+        let document_generation = self.document_generation;
         let hs = d.hs_mode;
         let owned = d.owned_hs_circles.clone();
         let project = self.project.clone();
@@ -250,24 +252,29 @@ impl Application {
                     settings.pending_samples = (!plan.pending_kept.is_empty()).then(|| plan.pending_kept.clone());
                     settings
                 });
-                PendingSave { version, hs, plan, project: project.clone(), settings, keysound }
+                PendingSave { document_generation, version, hs, plan, project: project.clone(), settings, keysound }
             });
             let job = if review {
-                JobResult::SaveCheck { version, path, hs, result: result.map(Box::new), diagnostics }
+                JobResult::SaveCheck { document_generation, version, path, hs, result: result.map(Box::new), diagnostics }
             } else {
                 match result {
                     // Every Save that leaves moments out shows the Save hitsounds summary first.
-                    Ok(plan) if !plan.plan.left_out.is_empty() => JobResult::SaveCheck { version, path, hs, result: Ok(Box::new(plan)), diagnostics },
+                    Ok(plan) if !plan.plan.left_out.is_empty() => {
+                        JobResult::SaveCheck { document_generation, version, path, hs, result: Ok(Box::new(plan)), diagnostics }
+                    }
                     Ok(plan) => plan.finish(&cancelled),
                     Err(error) => JobResult::Save {
-                        version,
-                        path,
-                        hs_mode: hs,
-                        keysound: None,
-                        project: project.map(Box::new),
-                        settings: None,
+                        job: crate::SaveJob {
+                            document_generation,
+                            version,
+                            path,
+                            hs_mode: hs,
+                            keysound: None,
+                            project: project.map(Box::new),
+                            settings: None,
+                            diagnostics,
+                        },
                         result: Err(error),
-                        diagnostics,
                     },
                 }
             };

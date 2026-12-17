@@ -656,15 +656,7 @@ impl Native {
             pending_audio_drop = timeline_dnd::audio_files_in(&dropped);
         }
         self.token = Some(scene_token);
-        let lazer = self.app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path));
-        self.writes.frame(announce::View {
-            status: self.app.status().to_string(),
-            error: self.app.error().is_some(),
-            dirty: self.app.is_dirty(),
-            has_map: self.app.document().is_some(),
-            lazer,
-            remind_reload: self.app.preferences().reload_osu_after_save,
-        });
+        self.writes.frame(announce::View::from_app(&self.app));
         // Live Sync can replace objects without changing the map path or waveform.
         // Keep the viewport and selection intact on a same-path refresh.
         let generation = self.app.document_generation();

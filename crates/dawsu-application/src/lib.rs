@@ -4,6 +4,9 @@ mod app_drum_vst;
 mod app_editing;
 mod app_playback;
 mod app_save_io;
+mod save_job;
+pub use save_job::BeatmapSaveOutcome;
+use save_job::{PendingSave, SaveJob};
 mod async_jobs;
 pub mod base_layer;
 mod bookmarks;
@@ -278,32 +281,6 @@ struct ReloadPreserve {
     spacing: dawsu_editor::tempo::SnapSpacing,
     hidden_lanes: BTreeSet<SampleIdentity>,
 }
-struct PendingSave {
-    keysound: Option<(PathBuf, u64)>,
-    version: u64,
-    hs: bool,
-    plan: PreparedSave,
-    project: Option<project::Project>,
-    settings: Option<project::SessionSettings>,
-}
-
-impl PendingSave {
-    fn finish(mut self, cancel: &dyn Fn() -> bool) -> JobResult {
-        let (path, diagnostics) = (self.plan.path.clone(), mix_notes::problems(&self.plan.mix_files.staged, &self.plan.out, &self.plan.path));
-        let result = self.plan.apply(self.project.as_mut(), cancel);
-        JobResult::Save {
-            keysound: self.keysound,
-            version: self.version,
-            path,
-            hs_mode: self.hs,
-            project: self.project.map(Box::new),
-            settings: self.settings.map(Box::new),
-            result: result.map(Box::new),
-            diagnostics,
-        }
-    }
-}
-
 type DrumVstSource = (usize, SampleIdentity, i32);
 type OutputJobResult = (usize, Option<String>, Vec<String>, Option<std::collections::BTreeMap<String, u32>>);
 
@@ -331,16 +308,11 @@ enum JobResult {
         result: Result<dawsu_audio_instruments::HostSession<dawsu_audio_instruments::ProcessTransport>, String>,
     },
     Save {
-        keysound: Option<(PathBuf, u64)>,
-        version: u64,
-        path: PathBuf,
-        hs_mode: bool,
-        settings: Option<Box<project::SessionSettings>>,
-        project: Option<Box<project::Project>>,
+        job: SaveJob,
         result: Result<Box<SaveReport>, String>,
-        diagnostics: Vec<OutputProblem>,
     },
     SaveCheck {
+        document_generation: u64,
         version: u64,
         path: PathBuf,
         hs: bool,
@@ -457,6 +429,8 @@ pub struct Application {
     export: export::Slot,
     /// Counts loads and Saves of the open difficulty, for the Export preview's identity.
     document_generation: u64,
+    beatmap_save_revision: u64,
+    beatmap_save_outcome: Option<BeatmapSaveOutcome>,
     pending_save_review: Option<PendingSave>,
     output_problems: Vec<OutputProblem>,
     output_problem_revision: Option<(u64, bool)>,
@@ -710,6 +684,8 @@ impl Application {
             output_copies: Default::default(),
             export: export::Slot::default(),
             document_generation: 0,
+            beatmap_save_revision: 0,
+            beatmap_save_outcome: None,
             pending_save_review: None,
             output_problems: Vec::new(),
             output_problem_revision: None,
