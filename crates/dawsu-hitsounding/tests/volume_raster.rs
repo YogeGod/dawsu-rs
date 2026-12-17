@@ -51,7 +51,7 @@ fn every_save_pack_map_rasterizes_and_self_checks() {
                 }
                 assert_eq!(r.file.hit_objects().len(), file.hit_objects().len(), "{name}");
             }
-            Err(RasterError::UnsupportedMode { mode }) => assert!((1..=3).contains(&mode), "{name}: mode {mode}"),
+            Err(RasterError::UnsupportedMode { mode }) => assert!(matches!(mode, 1 | 3), "{name}: mode {mode}"),
             Err(e) => panic!("{name}: {e}"),
         }
     }

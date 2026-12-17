@@ -108,8 +108,8 @@ impl Application {
         let source_bytes = std::fs::read(&resolved_sibling).map_err(|e| format!("Reading {}: {e}", resolved_sibling.display()))?;
         let source_file = dawsu_osu_format::OsuFile::read(source_bytes).file;
         let source_mode = source_file.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0);
-        if source_mode != 0 {
-            return Err("Choose an osu!standard difficulty as the timing reference for a Hitsounds diff.".into());
+        if !matches!(source_mode, 0 | 2) {
+            return Err("Choose an osu!standard or osu!catch difficulty as the timing reference for a Hitsounds diff.".into());
         }
         let source_name = resolved_sibling.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
 

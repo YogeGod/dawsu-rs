@@ -164,7 +164,7 @@ fn projected_uses(folder: &Path, plan: &[MapChange], removed: &[String], restore
             continue;
         }
         let mode = file.file.general("Mode").and_then(|mode| mode.trim().parse::<i32>().ok()).unwrap_or(0);
-        if mode == 0 {
+        if matches!(mode, 0 | 2) {
             used.extend(pending::played_names(&file.file, &files).into_iter().map(|n| n.to_ascii_lowercase()));
         } else {
             other_modes.push((name.as_str(), file));

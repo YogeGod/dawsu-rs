@@ -1325,7 +1325,7 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
         ui.label(RichText::new("No readable .osu difficulties found in this folder.").color(p.error));
         return None;
     }
-    let standard: Vec<_> = diffs.iter().copied().filter(|d| d.mode == 0).collect();
+    let standard: Vec<_> = diffs.iter().copied().filter(|d| matches!(d.mode, 0 | 2)).collect();
     let standard_plain: Vec<_> = standard.iter().copied().filter(|d| !is_hitsound_version(&d.version)).collect();
     let candidates = if standard_plain.is_empty() { &standard } else { &standard_plain };
     if reference.as_ref().is_none_or(|r| !candidates.iter().any(|d| &d.path == r)) {
@@ -1334,7 +1334,7 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
     let hs = diffs.iter().find(|d| is_hitsound_version(&d.version));
     let mut create = |ui: &mut egui::Ui, reference: &mut Option<String>| {
         if standard.is_empty() {
-            ui.label(RichText::new("No osu!standard difficulty found to copy timing from.").small().color(p.secondary));
+            ui.label(RichText::new("No osu!standard or osu!catch difficulty found to copy timing from.").small().color(p.secondary));
             return;
         }
         if standard_plain.len() > 1 {
@@ -1383,12 +1383,12 @@ fn mapset_panel(ui: &mut egui::Ui, set: &dawsu_application::songs_index::SongMap
     ui.label(RichText::new("Or edit a difficulty directly").small().strong());
     ui.horizontal_wrapped(|ui| {
         for d in &diffs {
-            let supported = d.mode == 0;
+            let supported = matches!(d.mode, 0 | 2);
             let mut text = d.version.clone();
             if is_hitsound_version(&d.version) {
                 text.push_str(" · HS");
             }
-            if let Some(mode) = mode_label(d.mode).filter(|_| !supported) {
+            if let Some(mode) = mode_label(d.mode).filter(|_| d.mode != 0) {
                 text.push_str(&format!(" · {mode}"));
             }
             let hover = if supported { d.path.clone() } else { format!("{} mode is not supported", mode_label(d.mode).unwrap_or("Unsupported")) };

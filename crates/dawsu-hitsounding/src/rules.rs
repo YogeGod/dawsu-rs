@@ -146,7 +146,7 @@ pub fn answer(file: &OsuFile, folder_files: &[String]) -> Answer {
 
 pub fn answer_for(file: &OsuFile, folder_files: &[String], client: ClientRules) -> Answer {
     let mode = file.general("Mode").and_then(|m| parse_int(&m).ok()).unwrap_or(0);
-    if mode != 0 {
+    if mode != 0 && mode != 2 {
         return Answer::UnsupportedMode { mode };
     }
     let version = file.format_version().unwrap_or(LATEST_VERSION);
@@ -158,7 +158,7 @@ pub fn answer_for(file: &OsuFile, folder_files: &[String], client: ClientRules) 
     let folder = FolderIndex::new(folder_files);
 
     let mut objects: Vec<ObjectAnswer> =
-        file.hit_objects().iter().filter_map(|o| object_answer(o, version, offset, &cp, slider_multiplier, tick_rate, &folder)).collect();
+        file.hit_objects().iter().filter_map(|o| object_answer(o, mode, version, offset, &cp, slider_multiplier, tick_rate, &folder)).collect();
     // LegacyBeatmapDecoder sorts with a stable OrderBy on start time.
     objects.sort_by(|a, b| a.start_time.total_cmp(&b.start_time));
     Answer::Objects(objects)
@@ -229,8 +229,10 @@ fn applied(samples: &[LegacySample], point: Option<&SamplePointData>) -> Vec<Leg
     samples.iter().map(|s| s.apply(point)).collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn object_answer(
     o: &dawsu_osu_format::HitObject,
+    mode: i32,
     version: u32,
     offset: f64,
     cp: &ControlPoints,
@@ -281,7 +283,7 @@ fn object_answer(
                 slider: None,
             })
         }
-        ObjectKind::Slider(fields) => slider_answer(o, fields, version, start_time, cp, slider_multiplier, tick_rate, folder),
+        ObjectKind::Slider(fields) => slider_answer(o, fields, mode, version, start_time, cp, slider_multiplier, tick_rate, folder),
     }
 }
 
@@ -296,6 +298,7 @@ fn precision_adjusted_beat_length(beat_length: f64, slider_velocity_multiplier: 
 fn slider_answer(
     o: &dawsu_osu_format::HitObject,
     fields: &dawsu_osu_format::SliderFields,
+    mode: i32,
     version: u32,
     start_time: f64,
     cp: &ControlPoints,
@@ -395,11 +398,14 @@ fn slider_answer(
     parts.sort_by(|a, b| a.time.total_cmp(&b.time));
 
     let mut sliding = Vec::new();
-    if let Some(n) = samples.iter().find(|s| s.name == HIT_NORMAL) {
-        sliding.push(n.renamed("sliderslide"));
-    }
-    if let Some(w) = samples.iter().find(|s| s.name == HIT_WHISTLE) {
-        sliding.push(w.renamed("sliderwhistle"));
+    // osu!catch (Mode 2) juice streams do not play continuous sliderslide / sliderwhistle audio.
+    if mode != 2 {
+        if let Some(n) = samples.iter().find(|s| s.name == HIT_NORMAL) {
+            sliding.push(n.renamed("sliderslide"));
+        }
+        if let Some(w) = samples.iter().find(|s| s.name == HIT_WHISTLE) {
+            sliding.push(w.renamed("sliderwhistle"));
+        }
     }
     // The same slider with its whistle flag on: the whistle sample it would play.
     let with_whistle = applied(&convert_sound_type(WHISTLE, &bank), point);

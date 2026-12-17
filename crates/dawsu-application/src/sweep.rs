@@ -65,7 +65,7 @@ fn sample_uses(root: &Path, files: &[String], samples: &[String]) -> Result<(BTr
     let mut other_modes = Vec::new();
     for (name, read) in read.iter().filter(|(name, _)| is_difficulty(name)) {
         let mode = read.file.general("Mode").and_then(|mode| mode.trim().parse::<i32>().ok()).unwrap_or(0);
-        if mode == 0 {
+        if matches!(mode, 0 | 2) {
             used.extend(pending::played_names(&read.file, samples).into_iter().map(|name| name.to_ascii_lowercase()));
         } else {
             other_modes.push((name.as_str(), read));

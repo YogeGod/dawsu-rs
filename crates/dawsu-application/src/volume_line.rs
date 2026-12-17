@@ -325,11 +325,7 @@ impl Application {
             self.sync_audio();
             self.refresh_recovery_edit();
         }
-        self.editor_volume_line.record_step(
-            self.document_generation,
-            (before_cursor, before_env, before_fp),
-            (after_cursor, normalized, after_fp),
-        );
+        self.editor_volume_line.record_step(self.document_generation, (before_cursor, before_env, before_fp), (after_cursor, normalized, after_fp));
         self.bump_view_revision();
         true
     }

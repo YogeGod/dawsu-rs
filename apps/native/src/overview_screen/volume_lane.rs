@@ -136,7 +136,7 @@ pub(crate) fn next_name(lanes: &LaneState, undo: bool) -> Option<&str> {
 
 /// Rows whose curve can be edited: readable osu!standard rows (no lane for taiko, catch, mania).
 pub(crate) fn supported(diff: &DiffSummary) -> bool {
-    diff.mode == 0 && diff.status == RowStatus::Ready
+    matches!(diff.mode, 0 | 2) && diff.status == RowStatus::Ready
 }
 
 /// The lane's volume axis: 0 % at the bottom, 100 % at the top.

@@ -60,7 +60,7 @@ fn slider_map(object: &str) -> OsuFile {
 #[test]
 fn invariant_1_decompile_then_compile_with_no_edits_changes_no_byte() {
     let pack = osu_pack();
-    assert_eq!(pack.len(), 13, "the save pack's osu!-mode files");
+    assert_eq!(pack.len(), 14, "the save pack's osu! and catch files");
     for (name, file) in &pack {
         let h = dec(file);
         assert!(!h.moments().is_empty(), "{name}");
@@ -74,15 +74,40 @@ fn invariant_1_decompile_then_compile_with_no_edits_changes_no_byte() {
 }
 
 #[test]
-fn taiko_catch_and_mania_maps_give_unsupported_mode() {
-    for (name, mode) in [
-        ("owner/satellites-mania-18k-keysounds.osu", 3),
-        ("synthetic/catch-fruits-juice-bananas.osu", 2),
-        ("synthetic/mania-4k-holds-keysounds.osu", 3),
-        ("synthetic/taiko-don-kat-finishers.osu", 1),
-    ] {
+fn taiko_and_mania_maps_give_unsupported_mode() {
+    for (name, mode) in
+        [("owner/satellites-mania-18k-keysounds.osu", 3), ("synthetic/mania-4k-holds-keysounds.osu", 3), ("synthetic/taiko-don-kat-finishers.osu", 1)]
+    {
         let file = read(&save_pack_bytes(name));
         assert_eq!(decompile(&file, &[], &|| false, &mut |_, _| {}), Decompiled::UnsupportedMode { mode }, "{name}");
+    }
+}
+
+#[test]
+fn catch_map_decompiles_without_sliderslide_and_compiles_round_trip() {
+    let file = read(&save_pack_bytes("synthetic/catch-fruits-juice-bananas.osu"));
+    let h = dec(&file);
+    assert!(!h.moments().is_empty(), "catch fruits/juice nodes/bananas produce moments");
+    assert!(h.bodies().is_empty(), "catch juice streams must not create sliderslide bodies");
+    assert!(
+        h.lanes().iter().all(|l| !matches!(
+            l.identity,
+            SampleIdentity::Standard { sound: Sound::Slider(dawsu_foundation::SliderSound::Slide | dawsu_foundation::SliderSound::Whistle), .. }
+        )),
+        "catch maps must not expose sliderslide or sliderwhistle lanes"
+    );
+    let cues = dawsu_hitsounding::cue_list(&h, &[], &[]);
+    assert!(
+        cues.iter().all(|c| !matches!(
+            c.sample(),
+            SampleIdentity::Standard { sound: Sound::Slider(dawsu_foundation::SliderSound::Slide | dawsu_foundation::SliderSound::Whistle), .. }
+        )),
+        "catch cues must never schedule sliderslide or sliderwhistle"
+    );
+    for placement in [Placement::GreenLines, Placement::OnObjects] {
+        let (out, problems) = comp(&file, &h, placement);
+        assert!(problems.is_empty(), "catch round-trip problems: {problems:?}");
+        assert_eq!(out.to_bytes(), file.original_bytes(), "catch round-trip must be byte-identical");
     }
 }
 
@@ -154,10 +179,13 @@ fn cue_times_equal_the_oracle_s_object_and_nested_object_times() {
         let mut expected = Vec::new();
         for o in lazer["hit_objects"].as_array().unwrap() {
             match o["type"].as_str().unwrap() {
-                "HitCircle" => expected.push(number(&o["start_time"])),
-                // Spinner ticks are spin rewards, not parts a map's hitsounds set (as in oracle.rs).
-                "Spinner" => expected.push(number(&o["end_time"])),
+                "HitCircle" | "Fruit" => expected.push(number(&o["start_time"])),
+                // Spinner ticks / bananas are spin rewards, not parts a map's hitsounds set (as in oracle.rs).
+                "Spinner" | "BananaShower" => expected.push(number(&o["end_time"])),
                 "Slider" => expected.extend(o["nested"].as_array().unwrap().iter().map(|n| number(&n["start_time"]))),
+                // Catch juice streams emit Fruit nodes (and Droplet ticks, not silent TinyDroplets).
+                "JuiceStream" => expected
+                    .extend(o["nested"].as_array().unwrap().iter().filter(|n| n["type"].as_str() != Some("TinyDroplet")).map(|n| number(&n["start_time"]))),
                 other => panic!("{name}: {other}"),
             }
         }

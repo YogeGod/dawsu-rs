@@ -66,6 +66,38 @@ impl Check<'_> {
         }
     }
 
+    fn catch_object(&mut self, i: usize, ours: &ObjectAnswer, lazer: &Value, curve_is_circular: bool) {
+        let w = format!("catch object {i} at {}", ours.start_time);
+        let lazer_type = lazer["type"].as_str().unwrap();
+        let expected = match ours.kind {
+            Kind::Circle => "Fruit",
+            Kind::Slider => "JuiceStream",
+            Kind::Spinner => "BananaShower",
+        };
+        self.eq(&format!("{w} type"), expected, lazer_type);
+        self.time(&format!("{w} start"), ours.start_time, number(&lazer["start_time"]), false);
+        if let Some(end) = ours.end_time {
+            self.time(&format!("{w} end"), end, number(&lazer["end_time"]), curve_is_circular);
+        }
+        self.samples(&format!("{w} samples"), &ours.samples, &lazer["samples"]);
+
+        let Some(slider) = &ours.slider else { return };
+        self.eq(&format!("{w} no sliderslide"), slider.sliding_samples.is_empty(), true);
+        let fruits: Vec<&Value> = lazer["nested"].as_array().unwrap().iter().filter(|n| n["type"].as_str() == Some("Fruit")).collect();
+        let mut expected_nodes: Vec<(f64, &[Sample])> =
+            slider.parts.iter().filter(|p| matches!(p.kind, PartKind::Head | PartKind::Repeat)).map(|p| (p.time, p.samples.as_slice())).collect();
+        expected_nodes.push((ours.end_time.unwrap_or(ours.start_time), slider.tail_samples.as_slice()));
+        if expected_nodes.len() != fruits.len() {
+            self.mismatches.push(format!("{}: {w}: {} fruit nodes, lazer {}", self.file, expected_nodes.len(), fruits.len()));
+            return;
+        }
+        for (j, ((t, samples), lf)) in expected_nodes.into_iter().zip(fruits).enumerate() {
+            let pw = format!("{w} fruit {j}");
+            self.time(&format!("{pw} time"), t, number(&lf["start_time"]), curve_is_circular);
+            self.samples(&pw, samples, &lf["samples"]);
+        }
+    }
+
     fn object(&mut self, i: usize, ours: &ObjectAnswer, lazer: &Value, curve_is_circular: bool) {
         let w = format!("object {i} at {}", ours.start_time);
         let lazer_type = lazer["type"].as_str().unwrap();
@@ -119,10 +151,11 @@ impl Check<'_> {
 fn compare(name: &str, bytes: &[u8], lazer: &Value) -> Vec<String> {
     let file = OsuFile::read(bytes.to_vec()).file;
     let mut check = Check { file: name, mismatches: Vec::new() };
+    let is_catch = lazer["header"]["ruleset"].as_str() == Some("fruits");
     match answer_for(&file, &[], ClientRules::Lazer) {
         Answer::UnsupportedMode { mode } => {
             check.eq("mode", i64::from(mode), lazer["header"]["mode"].as_i64().unwrap());
-            check.eq("an unsupported mode is not osu!", lazer["header"]["ruleset"].as_str() == Some("osu"), false);
+            check.eq("an unsupported mode is not osu! or fruits", matches!(lazer["header"]["ruleset"].as_str(), Some("osu" | "fruits")), false);
         }
         Answer::Objects(objects) => {
             let lazer_objects = lazer["hit_objects"].as_array().unwrap();
@@ -134,7 +167,11 @@ fn compare(name: &str, bytes: &[u8], lazer: &Value) -> Vec<String> {
             for (i, (o, l)) in objects.iter().zip(lazer_objects).enumerate() {
                 let circular =
                     curves.iter().find(|h| h.line() == o.line).and_then(|h| h.slider()).is_some_and(|s| s.curve.starts_with('P') || s.curve.contains("|P"));
-                check.object(i, o, l, circular);
+                if is_catch {
+                    check.catch_object(i, o, l, circular);
+                } else {
+                    check.object(i, o, l, circular);
+                }
             }
         }
     }
