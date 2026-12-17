@@ -643,6 +643,7 @@ impl Ledger {
     }
 
     /// Drops entries: their files were taken back, moved out or changed by someone else.
+    #[cfg(test)]
     pub(crate) fn remove(&self, names: &[String]) -> Result<(), String> {
         if names.is_empty() {
             return Ok(());
@@ -794,3 +795,5 @@ pub(crate) const REMOVED_SAMPLES_DAYS: u64 = 30;
 pub(crate) const REMOVED_SAMPLES_BYTES: u64 = 1024 * 1024 * 1024;
 /// A kept copy younger than this is never pruned.
 pub(crate) const PRUNE_MIN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+pub(crate) mod ownership;
