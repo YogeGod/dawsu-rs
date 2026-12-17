@@ -844,3 +844,35 @@ fn overview_row_height_resizes_master_and_difficulties_without_retiming() {
     assert_eq!(h.state().overview.view.zoom, zoom);
     assert_eq!(history_version(&h), history);
 }
+
+#[test]
+fn overview_edit_routes_open_the_selected_difficulty() {
+    for size in [egui::vec2(960.0, 932.0), egui::vec2(1280.0, 720.0), egui::vec2(1920.0, 1080.0)] {
+        for route in ["button", "Enter", "double-click"] {
+            let scratch = Scratch::new("overview-edit");
+            let (_, hard) = four_diff_mapset(&scratch);
+            let easy = diff_path(&hard, "Easy");
+            let mut harness = build_harness_with_size(&scratch, size);
+            open_copied_map_to_overview(&mut harness, hard);
+            settle_overview(&mut harness);
+            assert_eq!(screen(&harness), Screen::Overview);
+            for label in ["Open in editor", "Read-only", "Double-click a difficulty or press Enter to edit"] {
+                assert_label_in_viewport(&harness, label, route);
+            }
+            let point = lane_point(&harness, "Easy", 0.4);
+            if route == "double-click" {
+                click_at(&mut harness, point, 2);
+            } else {
+                click_at(&mut harness, point, 1);
+                assert_eq!(screen(&harness), Screen::Overview);
+                if route == "button" {
+                    harness.get_by_label("Open in editor").click();
+                } else {
+                    harness.key_press(egui::Key::Enter);
+                }
+            }
+            wait_open(&mut harness, &easy);
+            assert_eq!(screen(&harness), Screen::Editor);
+        }
+    }
+}
