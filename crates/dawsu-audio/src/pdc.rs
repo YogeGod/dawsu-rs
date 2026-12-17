@@ -181,10 +181,6 @@ impl DelayLine {
         self.max_delay
     }
 
-    pub fn current_delay_samples(&self) -> usize {
-        self.current_delay
-    }
-
     /// Sets the delay immediately without crossfading (intended for initial off-thread setup).
     pub fn set_delay_immediate(&mut self, samples: usize) {
         let clamped = samples.min(self.max_delay);

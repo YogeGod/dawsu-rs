@@ -64,23 +64,6 @@ impl Application {
         self.audio.as_ref().and_then(AudioEngine::clock_snapshot)
     }
 
-    pub fn select_device(&mut self, name: String) {
-        let mut preferences = self.preferences.clone();
-        preferences.audio_backend = OutputBackend::System;
-        preferences.audio_device_id = None;
-        preferences.device = Some(name);
-        if let Err(error) = self.configure_audio_output(preferences) {
-            self.error = Some(error);
-            self.bump_view_revision();
-        }
-    }
-
-    pub fn set_output_buffer(&mut self, buffer_ms: Option<u32>) -> Result<(), String> {
-        let mut preferences = self.preferences.clone();
-        preferences.audio_buffer_ms = buffer_ms;
-        self.configure_audio_output(preferences)
-    }
-
     pub fn set_output_settings(&mut self, backend: OutputBackend, device_id: Option<String>, buffer_ms: Option<u32>) -> Result<(), String> {
         let mut preferences = self.preferences.clone();
         preferences.audio_backend = backend;
@@ -542,11 +525,7 @@ impl Application {
         }
         Ok(())
     }
-    /// The length in ms and the outline (`AudioClip::peaks`) of the sample a lane plays, once loaded.
-    pub fn lane_sample_outline(&self, lane: &SampleIdentity, bars: usize) -> Option<(f64, Vec<f32>)> {
-        self.clip_for_lane(lane).map(|clip| (clip.duration_ms(), clip.peaks(bars)))
-    }
-    /// The same for a sample file on disk.
+    /// The length in ms and the outline (`AudioClip::peaks`) of a sample file on disk.
     pub fn sample_file_outline(&mut self, source: &Path, bars: usize) -> Result<(f64, Vec<f32>), String> {
         let clip = self.sample_file_clip(source)?;
         Ok((clip.duration_ms(), clip.peaks(bars)))

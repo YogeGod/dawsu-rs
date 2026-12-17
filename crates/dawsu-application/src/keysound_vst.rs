@@ -41,8 +41,6 @@ pub(crate) enum LivePreviewCmd {
 
 #[derive(Debug)]
 struct KeysoundTrackControl {
-    #[allow(dead_code)]
-    instance_id: String,
     audible: Arc<AtomicBool>,
     channel: Arc<AtomicU8>,
     schedule: Arc<RwLock<Vec<KeysoundMidiCue>>>,
@@ -464,15 +462,14 @@ impl KeysoundVstRackHandle {
         }
     }
 
-    fn attach_track_processor(&mut self, track_id: u64, instance_id: String, channel: u8, audible: bool, processor: Box<dyn DrumBlockProcessor>) {
+    fn attach_track_processor(&mut self, track_id: u64, channel: u8, audible: bool, processor: Box<dyn DrumBlockProcessor>) {
         let audible_flag = Arc::new(AtomicBool::new(audible));
         let channel_flag = Arc::new(AtomicU8::new(channel & 0x0F));
         let schedule = Arc::new(RwLock::new(Vec::new()));
         let (preview_tx, preview_rx) = spsc_ring::<LivePreviewCmd, PREVIEW_RING_CAPACITY>();
         let slot =
             Box::new(KeysoundVstTrackSlot::new(track_id, processor, Arc::clone(&audible_flag), Arc::clone(&channel_flag), Arc::clone(&schedule), preview_rx));
-        self.tracks
-            .insert(track_id, KeysoundTrackControl { instance_id, audible: audible_flag, channel: channel_flag, schedule, preview_tx: Mutex::new(preview_tx) });
+        self.tracks.insert(track_id, KeysoundTrackControl { audible: audible_flag, channel: channel_flag, schedule, preview_tx: Mutex::new(preview_tx) });
         if self.attached
             && let Some(tx_lock) = &self.cmd_tx
         {
@@ -495,15 +492,15 @@ impl Application {
         let Ok(Some(shm)) = self.vst3.take_shm(instance_id) else {
             return;
         };
-        self.attach_keysound_vst_processor(track_id, instance_id.to_string(), Box::new(shm));
+        self.attach_keysound_vst_processor(track_id, Box::new(shm));
     }
 
     /// Attaches an arbitrary `DrumBlockProcessor` (real `ShmChannel` or mock in tests) for `track_id`.
-    pub(crate) fn attach_keysound_vst_processor(&mut self, track_id: u64, instance_id: String, processor: Box<dyn DrumBlockProcessor>) {
+    pub(crate) fn attach_keysound_vst_processor(&mut self, track_id: u64, processor: Box<dyn DrumBlockProcessor>) {
         self.ensure_keysounds_live_source_attached();
         let channel = self.keysounds.document.tracks.iter().find(|t| t.id == track_id).map_or(0, |t| t.channel);
         let audible = crate::keysound_ops::is_track_audible(&self.keysounds.document, track_id);
-        self.keysound_vst.attach_track_processor(track_id, instance_id, channel, audible, processor);
+        self.keysound_vst.attach_track_processor(track_id, channel, audible, processor);
         self.sync_keysound_vst_schedules();
         if self.keysounds_playback {
             self.sync_audio();
@@ -707,7 +704,7 @@ mod tests {
         let mut handle = KeysoundVstRackHandle::default();
         let mut source = handle.build_rack_source(Vec::new());
         handle.playback_active.store(true, Ordering::Relaxed);
-        handle.attach_track_processor(1, "vst3-1".into(), 0, true, Box::new(proc));
+        handle.attach_track_processor(1, 0, true, Box::new(proc));
 
         // C4 + E4 + G4 chord at 0 ms, lasting 20 ms (960 frames at 48 kHz -> Note Offs in block 2).
         let cues = vec![
@@ -763,7 +760,7 @@ mod tests {
 
         let mut handle = KeysoundVstRackHandle::default();
         let mut source = handle.build_rack_source(Vec::new());
-        handle.attach_track_processor(1, "vst3-1".into(), 0, true, Box::new(proc));
+        handle.attach_track_processor(1, 0, true, Box::new(proc));
 
         {
             let mut tx = handle.tracks.get(&1).unwrap().preview_tx.lock().unwrap();
@@ -819,7 +816,7 @@ mod tests {
         app.keysounds.document.tracks[0].sustain_spans.push(dawsu_keysounding::model::SustainSpan { start_ms: 900.0, end_ms: 1800.0 });
 
         let proc = RecordingProcessor::default();
-        app.attach_keysound_vst_processor(t1, "vst3-1".into(), Box::new(proc));
+        app.attach_keysound_vst_processor(t1, Box::new(proc));
 
         // Live VST3 track receives sustain-extended MIDI cue.
         let scheduled = app.keysound_vst.scheduled_cues_for(t1);

@@ -560,51 +560,6 @@ impl Application {
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }
-    /// Selects the hits attached to one waveform object or one of its nodes.
-    pub fn select_waveform_object(&mut self, map: &Path, object: usize, time: f64, node: bool, preview: bool) {
-        if self.busy || self.is_stroke_open() || !time.is_finite() {
-            return;
-        }
-        let Some(document) = self.document.as_mut().filter(|document| document.path == map) else {
-            return;
-        };
-        let Some(object_line) = document.file.hit_objects().get(object).map(|object| object.line()) else {
-            return;
-        };
-        let composer = &mut document.composer;
-        let mut hits = Vec::new();
-        let mut found = false;
-        for (index, moment) in composer.hitsounds().moments().iter().enumerate() {
-            let object = match moment.place() {
-                dawsu_hitsounding::Place::Circle(object)
-                | dawsu_hitsounding::Place::SliderNode { object, .. }
-                | dawsu_hitsounding::Place::SpinnerEnd(object) => object,
-                dawsu_hitsounding::Place::NoObject => continue,
-            };
-            if object.line() != object_line || (node && moment.time().ms() != time) {
-                continue;
-            }
-            found = true;
-            hits.extend(moment.hits().map(|lane| {
-                let gain = moment.hit_volume(lane) as f32 / 100.0;
-                (HitKey { moment: index, lane: lane.clone() }, gain)
-            }));
-            if node {
-                break;
-            }
-        }
-        if !found {
-            return;
-        }
-        composer.selected.replace(hits.iter().map(|(hit, _)| hit.clone()));
-        self.seek(time);
-        if preview {
-            for (hit, gain) in hits {
-                self.audition_lane(&hit.lane, gain);
-            }
-        }
-        self.bump_view_revision();
-    }
 
     pub fn select_hit(&mut self, key: HitKey, add: bool) {
         self.song_object_selection.clear();

@@ -553,8 +553,8 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
         let review = match &cache.review {
             Some((cached, value)) if *cached == token => value.clone(),
             _ => {
-                let view = dawsu_application::view::snapshot_view(app, false);
-                let value = serde_json::to_value(&view.review).unwrap_or_default();
+                let review = dawsu_application::view::snapshot_output_review(app);
+                let value = serde_json::to_value(&review).unwrap_or_default();
                 cache.review = Some((token, value.clone()));
                 value
             }

@@ -41,25 +41,6 @@ mod local_default_samples {
         let app = Application::with_data_root(scratch.path("data"));
         assert!(app.preferences.default_samples.as_os_str().is_empty(), "no folder outside the data folder: {}", app.preferences.default_samples.display());
     }
-
-    #[test]
-    fn the_desktop_start_uses_the_local_default_sounds_only_when_none_are_saved() {
-        let scratch = Scratch::new("local-defaults");
-        let local = scratch.path("local");
-        std::fs::create_dir(&local).unwrap();
-
-        let mut app = Application::headless();
-        app.use_local_default_samples(&scratch.path("missing"));
-        assert!(app.preferences.default_samples.as_os_str().is_empty(), "a missing folder is not used");
-
-        app.use_local_default_samples(&local);
-        assert_eq!(app.preferences.default_samples, local);
-
-        let saved = scratch.path("saved");
-        app.preferences.default_samples = saved.clone();
-        app.use_local_default_samples(&local);
-        assert_eq!(app.preferences.default_samples, saved, "a saved folder is kept");
-    }
 }
 
 #[cfg(test)]

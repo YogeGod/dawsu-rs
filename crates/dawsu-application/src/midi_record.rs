@@ -161,10 +161,6 @@ impl RetrospectiveRing {
         self.midi.len()
     }
 
-    pub fn tap_len(&self) -> usize {
-        self.taps.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.midi.is_empty() && self.taps.is_empty()
     }
@@ -270,10 +266,6 @@ impl MidiRecorder {
         self.armed = false;
         self.last_clock = None;
         std::mem::take(&mut self.recorded)
-    }
-
-    pub fn buffered_count(&self) -> usize {
-        self.recorded.len()
     }
 
     /// Drains live MIDI input events at `1.0×` playback speed.

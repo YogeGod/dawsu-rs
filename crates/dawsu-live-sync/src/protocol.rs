@@ -81,13 +81,6 @@ impl Default for LiveSyncConfig {
     }
 }
 
-impl LiveSyncConfig {
-    /// Returns `offset_ms` clamped to `[-150.0, +150.0]` with non-finite values mapped to `0.0`.
-    pub fn clamped_offset_ms(&self) -> f64 {
-        if self.offset_ms.is_finite() { self.offset_ms.clamp(MIN_SYNC_OFFSET_MS, MAX_SYNC_OFFSET_MS) } else { 0.0 }
-    }
-}
-
 /// Active telemetry transport feeding Live Sync.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TelemetrySource {

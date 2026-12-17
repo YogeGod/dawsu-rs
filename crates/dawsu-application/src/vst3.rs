@@ -626,17 +626,6 @@ impl Vst3Manager {
         summary
     }
 
-    /// Loads a VST3 plug-in (instrument or effect, live or offline) in a dedicated sidecar.
-    pub fn load_plugin(
-        &mut self,
-        plugin_path: impl Into<PathBuf>,
-        plugin_uid: Option<String>,
-        role: PluginRole,
-        offline: bool,
-    ) -> Result<LoadedPluginSummary, Vst3Error> {
-        self.load_plugin_at_rate(plugin_path, plugin_uid, role, offline, 44_100)
-    }
-
     /// Loads a VST3 plug-in configured at the given `sample_rate_hz`.
     pub fn load_plugin_at_rate(
         &mut self,

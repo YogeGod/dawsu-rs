@@ -25,15 +25,6 @@ pub const MINIMUM_PLAYED_VOLUME: i32 = 5;
 /// R15 (a dawsu! policy): a moment a save changes is written at 5% or more.
 pub const SAVED_VOLUME_FLOOR: i32 = 5;
 
-/// What compile may write on one object (Responsibility 6): one hitnormal plus up to three
-/// additions that share one addition set, one index and one volume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct EncodingLimits {
-    pub max_additions: usize,
-}
-
-pub const ENCODING_LIMITS: EncodingLimits = EncodingLimits { max_additions: 3 };
-
 /// The played volume for a stored volume (R5).
 pub fn played_volume(volume: i32) -> i32 {
     volume.clamp(MINIMUM_PLAYED_VOLUME, 100)

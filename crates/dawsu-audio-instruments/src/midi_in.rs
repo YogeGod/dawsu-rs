@@ -4,7 +4,7 @@
 //! and manages port enumeration and live connections via [`MidiInputRouter`].
 
 use serde::{Deserialize, Serialize};
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::Instant;
 
 /// A decoded live MIDI 1.0 channel voice event.
@@ -147,63 +147,11 @@ impl MidiInputRouter {
         Ok(())
     }
 
-    /// Connects to a specific MIDI input port by name and forwards decoded events to `callback`.
-    pub fn connect_port<F>(&mut self, port_name: &str, callback: F) -> Result<(), String>
-    where
-        F: Fn(MidiInputEvent) + Send + 'static,
-    {
-        self.connect_port_timestamped(port_name, move |stamped| callback(stamped.event))
-    }
-
-    /// Connects to every available MIDI input port and forwards decoded events to `callback`.
-    ///
-    /// Returns the number of ports successfully connected.
-    pub fn connect_all<F>(&mut self, callback: F) -> Result<usize, String>
-    where
-        F: Fn(MidiInputEvent) + Send + Sync + 'static,
-    {
-        let names = list_midi_input_ports();
-        let shared = Arc::new(callback);
-        let mut connected = 0;
-        for name in names {
-            let cb = Arc::clone(&shared);
-            if self.connect_port(&name, move |ev| cb(ev)).is_ok() {
-                connected += 1;
-            }
-        }
-        Ok(connected)
-    }
-
     /// Connects to a specific MIDI input port and sends decoded timestamped events to `tx`.
     pub fn connect_port_timestamped_channel(&mut self, port_name: &str, tx: mpsc::Sender<TimestampedMidiEvent>) -> Result<(), String> {
         self.connect_port_timestamped(port_name, move |ev| {
             let _ = tx.send(ev);
         })
-    }
-
-    /// Connects to a specific MIDI input port and sends decoded events to `tx`.
-    pub fn connect_port_channel(&mut self, port_name: &str, tx: mpsc::Sender<MidiInputEvent>) -> Result<(), String> {
-        self.connect_port(port_name, move |ev| {
-            let _ = tx.send(ev);
-        })
-    }
-
-    /// Connects to all available MIDI input ports and sends decoded events to `tx`.
-    pub fn connect_all_channel(&mut self, tx: mpsc::Sender<MidiInputEvent>) -> Result<usize, String> {
-        let names = list_midi_input_ports();
-        let mut connected = 0;
-        for name in names {
-            let sender = tx.clone();
-            if self
-                .connect_port(&name, move |ev| {
-                    let _ = sender.send(ev);
-                })
-                .is_ok()
-            {
-                connected += 1;
-            }
-        }
-        Ok(connected)
     }
 }
 

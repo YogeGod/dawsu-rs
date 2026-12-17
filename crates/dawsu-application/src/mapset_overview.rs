@@ -954,7 +954,7 @@ mod job_tests {
         open(&mut app, &hard);
         app.request_mapset_overview(true, None);
         settle(&mut app);
-        let scene = crate::view::snapshot_view(&app, true).scene.unwrap();
+        let scene = crate::view::snapshot_scene(&app, true).unwrap();
         let mut editor_rows: Vec<usize> = Vec::new();
         for (_, _, hits) in scene.moments.hits_by_time() {
             for hit in hits {

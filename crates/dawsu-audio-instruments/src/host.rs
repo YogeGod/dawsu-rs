@@ -363,12 +363,6 @@ impl ProcessTransport {
         self.read_timeout = timeout;
         self
     }
-
-    /// Overrides the timeout applied to offline `RENDER` reads.
-    pub fn with_render_timeout(mut self, timeout: Duration) -> Self {
-        self.render_timeout = timeout;
-        self
-    }
 }
 
 impl HostTransport for ProcessTransport {

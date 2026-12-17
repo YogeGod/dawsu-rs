@@ -17,10 +17,6 @@ impl WorkspacePreset {
     pub const fn studio() -> Self {
         Self::Studio
     }
-
-    pub const fn is_focus(self) -> bool {
-        matches!(self, Self::Focus)
-    }
 }
 
 /// Valid persisted Right Zone tab IDs (`Media | History | Bookmarks | Difficulty`).
