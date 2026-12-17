@@ -206,6 +206,7 @@ impl Application {
         if let Some(d) = self.document.as_mut() {
             stroke.finish_history(&mut d.composer);
         }
+        self.sync_audio();
         self.refresh_recovery_edit();
         self.bump_view_revision();
     }

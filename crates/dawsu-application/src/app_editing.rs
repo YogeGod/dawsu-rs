@@ -467,6 +467,7 @@ impl Application {
             crate::SelectionVolumeScope::SelectedLanes(lanes) => d.composer.volume_for_lanes(v, relative, Some(lanes)),
         });
         if changed {
+            self.sync_audio();
             self.bump_view_revision();
             self.refresh_recovery_edit();
         }
@@ -482,6 +483,7 @@ impl Application {
             d.composer.set_moment_volume_at(ms, value, scope.as_ref())
         });
         if changed {
+            self.sync_audio();
             self.bump_view_revision();
             self.refresh_recovery_edit();
         }

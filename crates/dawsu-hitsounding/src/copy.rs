@@ -606,11 +606,16 @@ fn plan_target(
                 let s = from[sources[0]];
                 let own: Vec<SampleIdentity> = s.hits().cloned().collect();
                 let mut lanes = if options.copy_sample_sets { own } else { retarget(&own, target_state.set, target_state.index) };
+                let prev_len = lanes.len();
                 apply_addition_only_normal(&mut lanes, target_state.set, options.addition_only_normal, options.silent_normal_index);
+                let inserted_normal = lanes.len() > prev_len;
                 let volume = if !options.copy_volumes || preserve_volume {
                     m.volume()
                 } else if s.has_hit_volume_overrides() {
-                    let gains: Vec<_> = s.hits().map(|lane| s.hit_volume(lane)).collect();
+                    let mut gains: Vec<_> = s.hits().map(|lane| s.hit_volume(lane)).collect();
+                    if inserted_normal {
+                        gains.insert(0, s.volume());
+                    }
                     let first = gains.first().copied().unwrap_or(s.volume());
                     if gains.iter().all(|gain| *gain == first) {
                         first
@@ -637,7 +642,7 @@ fn plan_target(
             }
             None => continue,
         };
-        if !matched.get(&i).is_some_and(|sources| sources.len() > 1) && lanes.iter().any(&mut silent_normal) {
+        if !matched.get(&i).is_some_and(|sources| sources.len() > 1) && !lanes.is_empty() && lanes.iter().all(&mut silent_normal) {
             kept_from_silent += 1;
             continue;
         }
@@ -1173,5 +1178,82 @@ mod tests {
         assert_eq!(low.volume, MINIMUM_PLAYED_VOLUME);
         let high: FallbackSound = serde_json::from_str(r#"{"set":"soft","sound":"normal","volume":200}"#).unwrap();
         assert_eq!(high.volume, 100);
+    }
+
+    #[test]
+    fn never_silent_hitnormals_preserves_additions_when_paired_with_silent_normal() {
+        // Source moment at 1000ms has normal-hitnormal2 (silent) + normal-hitclap2 (audible).
+        let source_bytes = concat!(
+            "osu file format v14\r\n",
+            "[General]\r\nMode:0\r\n",
+            "[TimingPoints]\r\n0,500,4,1,2,80,1,0\r\n",
+            "[HitObjects]\r\n256,192,1000,1,8,1:1:2:80:\r\n",
+        );
+        let target = test_map("256,192,1000,1,0,0:0:0:60:");
+        let source_file = OsuFile::read(source_bytes.as_bytes().to_vec()).file;
+        let folder = vec!["normal-hitnormal2.wav".to_string(), "normal-hitclap2.wav".to_string()];
+        let Decompiled::Done(source_hits) = decompile(&source_file, &folder, &|| false, &mut |_, _| {}) else {
+            panic!("decompile source");
+        };
+        let options = CopyOptions { never_silent_hitnormals: true, ..CopyOptions::default() };
+        let CopyOutcome::Targets(mut outcomes) = copy_hitsounds_with_silence(
+            &source_hits,
+            &source_file,
+            std::slice::from_ref(&target),
+            &folder,
+            &options,
+            &mut |file| file.eq_ignore_ascii_case("normal-hitnormal2.wav"),
+            &|| false,
+            &mut |_, _| {},
+        ) else {
+            panic!("copy outcome");
+        };
+        let TargetOutcome::Planned(plan) = outcomes.remove(0) else {
+            panic!("target planned");
+        };
+        assert_eq!(plan.kept_from_silent, 0, "moment with audible clap must not be dropped as silent");
+        let Decompiled::Done(result_hits) = decompile(&plan.file, &folder, &|| false, &mut |_, _| {}) else {
+            panic!("decompile result");
+        };
+        assert!(
+            result_hits.moments()[0].hits().any(|h| matches!(h, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })),
+            "clap addition must be preserved when paired with a silent hitnormal"
+        );
+    }
+
+    #[test]
+    fn addition_only_normal_preserves_gain_override_alignment() {
+        // Source moment has whistle (vol 50) + clap (vol 90), no hitnormal.
+        let source_file = test_map("256,192,1000,1,10,0:0:0:70:");
+        let target = test_map("256,192,1000,1,0,0:0:0:60:");
+        let Decompiled::Done(mut source_hits) = decompile(&source_file, &[], &|| false, &mut |_, _| {}) else {
+            panic!("decompile source");
+        };
+        let whistle = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Whistle), index: CustomIndex::new(1) };
+        let clap = SampleIdentity::Standard { set: SampleSet::Soft, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+        let id = MomentId(0);
+        set_moment(&mut source_hits, id, &[whistle.clone(), clap.clone()], 70);
+        source_hits.set_hit_volume(id, &whistle, 50);
+        source_hits.set_hit_volume(id, &clap, 90);
+
+        let options = CopyOptions { addition_only_normal: AdditionOnlyNormal::AdditionsSet, ..CopyOptions::default() };
+        let CopyOutcome::Targets(mut outcomes) =
+            copy_hitsounds(&source_hits, &source_file, std::slice::from_ref(&target), &[], &options, &|| false, &mut |_, _| {})
+        else {
+            panic!("copy outcome");
+        };
+        let TargetOutcome::Planned(plan) = outcomes.remove(0) else {
+            panic!("target planned");
+        };
+        // Different volumes on same moment should produce a mix problem whose layers carry the exact aligned gains.
+        let mix_layers = plan.problems.iter().find_map(|p| match &p.kind {
+            crate::ProblemKind::NeedsSampleMix(layers) => Some(layers),
+            _ => None,
+        });
+        let layers = mix_layers.expect("expected mix problem for differing per-hit volumes");
+        let whistle_vol = layers.iter().find(|(l, _)| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Whistle), .. })).map(|(_, v)| *v);
+        let clap_vol = layers.iter().find(|(l, _)| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. })).map(|(_, v)| *v);
+        assert_eq!(whistle_vol, Some(50), "whistle volume override must stay 50");
+        assert_eq!(clap_vol, Some(90), "clap volume override must stay 90");
     }
 }

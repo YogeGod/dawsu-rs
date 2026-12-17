@@ -135,6 +135,7 @@ struct PlannedRoleIndex {
     /// True if any earlier moment on this index relies on skin hitnormal (blocks ANY hitnormal file).
     needs_skin_hitnormal: bool,
     /// The single `(set, extension, bytes)` hitnormal written on this index, if any.
+    /// Kept to one set per index so leaving out a default hitnormal never exposes another set's hitnormal.
     hitnormal: Option<(SampleSet, String, Vec<u8>)>,
 }
 
@@ -192,6 +193,37 @@ impl IndexedMixes {
         self.reserved.insert(index);
     }
 
+    /// Seeds `planned_roles` from role files already staged by earlier target difficulties in the
+    /// same Copy/Export plan so subsequent difficulties reuse or pack compatible slots onto those
+    /// indices instead of allocating duplicate custom indices.
+    ///
+    /// Precondition: only call when earlier staged mixes did not omit same-slot skin additions
+    /// (`skip_same_slot_skin == false`), because `skin_slots` are not carried in `staged`.
+    pub fn seed_planned_roles(&mut self, staged: &[(u32, SampleSet, Hitsound, String, Vec<u8>)]) {
+        let mut by_index = BTreeMap::<u32, BTreeMap<_, _>>::new();
+        for (index, set, role, ext, bytes) in staged {
+            if *index > 1 {
+                by_index.entry(*index).or_default().insert((*set, *role), (ext.clone(), bytes.clone()));
+            }
+        }
+        for (index, written) in by_index {
+            let hitnormal = written.iter().find_map(|((set, role), (ext, bytes))| (*role == Hitsound::Normal).then(|| (*set, ext.clone(), bytes.clone())));
+            self.reserved.insert(index);
+            if let Some(existing) = self.planned_roles.iter_mut().find(|cand| cand.index == index) {
+                existing.written.extend(written);
+                if existing.hitnormal.is_none() {
+                    existing.hitnormal = hitnormal;
+                }
+                if existing.hitnormal.is_some() {
+                    existing.needs_skin_hitnormal = false;
+                }
+            } else {
+                let needs_skin_hitnormal = hitnormal.is_none();
+                self.planned_roles.push(PlannedRoleIndex { index, written, skin_slots: BTreeSet::new(), needs_skin_hitnormal, hitnormal });
+            }
+        }
+    }
+
     pub fn extend_reuse(&mut self, indexes: impl IntoIterator<Item = u32>) {
         self.reuse.extend(indexes);
     }
@@ -219,17 +251,42 @@ impl IndexedMixes {
             self.reserved.insert(preferred);
             return Ok((preferred, true));
         }
-        if let Some(&preferred) = self.schema.get(&digest)
+        let role_files: Vec<RoleOutput> = waves.iter().map(|(bank, role, wav)| (*bank, *role, extension_of(wav, format).to_string(), wav.clone())).collect();
+        let moment_hitnormal =
+            role_files.iter().find_map(|(set, role, ext, bytes)| (*role == Hitsound::Normal).then_some((*set, ext.as_str(), bytes.as_slice())));
+        let needs_skin_hitnormal = moment_hitnormal.is_none();
+        if let Some(cand) = self.planned_roles.iter_mut().find(|cand| cand.is_compatible(&role_files, &BTreeSet::new(), needs_skin_hitnormal, moment_hitnormal))
+        {
+            if cand.hitnormal.is_none()
+                && let Some((s, e, b)) = moment_hitnormal
+            {
+                cand.hitnormal = Some((s, e.to_string(), b.to_vec()));
+            }
+            for (set, role, ext, bytes) in role_files {
+                cand.written.entry((set, role)).or_insert((ext, bytes));
+            }
+            cand.needs_skin_hitnormal |= needs_skin_hitnormal;
+            let index = cand.index;
+            self.schema.insert(digest, index);
+            self.schema_indices.insert(index);
+            return Ok((index, false));
+        }
+        let index = if let Some(&preferred) = self.schema.get(&digest)
             && preferred > 1
             && preferred <= i32::MAX as u32
             && !self.reserved.contains(&preferred)
         {
             self.reserved.insert(preferred);
-            return Ok((preferred, false));
-        }
-        let index = self.reserve_unclaimed()?;
-        self.schema.insert(digest, index);
-        self.schema_indices.insert(index);
+            preferred
+        } else {
+            let fresh = self.reserve_unclaimed()?;
+            self.schema.insert(digest, fresh);
+            self.schema_indices.insert(fresh);
+            fresh
+        };
+        let hitnormal = moment_hitnormal.map(|(s, e, b)| (s, e.to_string(), b.to_vec()));
+        let written = role_files.into_iter().map(|(set, role, ext, bytes)| ((set, role), (ext, bytes))).collect();
+        self.planned_roles.push(PlannedRoleIndex { index, written, skin_slots: BTreeSet::new(), needs_skin_hitnormal, hitnormal });
         Ok((index, false))
     }
 
@@ -540,6 +597,37 @@ mod tests {
         // M6 needs skin hitnormal -> cannot share index 4 or 5; shares index 2 cleanly.
         let m6_files: Vec<RoleOutput> = Vec::new();
         assert_eq!(indexes.allocate_roles_packed(&root, &[], &folder, &m6_files, &BTreeSet::new(), true).unwrap(), (2, false, vec![]));
+    }
+
+    #[test]
+    fn allocate_export_packs_disjoint_roles_and_seed_planned_roles_reuses_across_diffs() {
+        let scratch = dawsu_test_support::Scratch::new("mix-index-export-packing");
+        let root = scratch.path("mapset");
+        fs::create_dir(&root).unwrap();
+        let empty = OsuFile::read(Vec::new()).file;
+        let folder = FolderIndex::new(&[]);
+        let prev = BTreeSet::new();
+
+        // Generate/Export: compatible disjoint addition roles sharing the same hitnormal pack into index 2.
+        let mut export_idx = IndexedMixes::from_expected_file(BTreeSet::new(), &empty, 2, BTreeMap::new());
+        let w1 = vec![(SampleSet::Normal, Hitsound::Normal, vec![1, 2, 3]), (SampleSet::Normal, Hitsound::Clap, vec![4, 5, 6])];
+        let w2 = vec![(SampleSet::Normal, Hitsound::Normal, vec![1, 2, 3]), (SampleSet::Soft, Hitsound::Whistle, vec![10, 11])];
+        assert_eq!(export_idx.allocate_export(&root, &[], &w1, MixFormat::default(), &prev).unwrap().0, 2);
+        assert_eq!(export_idx.allocate_export(&root, &[], &w2, MixFormat::default(), &prev).unwrap().0, 2);
+        // Conflicting normal-hitnormal bytes split to index 3.
+        let w3 = vec![(SampleSet::Normal, Hitsound::Normal, vec![99])];
+        assert_eq!(export_idx.allocate_export(&root, &[], &w3, MixFormat::default(), &prev).unwrap().0, 3);
+
+        // Cross-difficulty seeding: Diff 2 sees Diff 1's staged index 2 and reuses it without duplicating.
+        let mut diff2 = IndexedMixes::from_expected_file(BTreeSet::from([2]), &empty, 2, BTreeMap::new());
+        diff2.seed_planned_roles(&[
+            (2, SampleSet::Normal, Hitsound::Normal, "wav".to_string(), vec![1, 2, 3]),
+            (2, SampleSet::Normal, Hitsound::Clap, "wav".to_string(), vec![4, 5, 6]),
+        ]);
+        let same_as_diff1 = vec![(SampleSet::Normal, Hitsound::Normal, "wav".to_string(), vec![1, 2, 3])];
+        assert_eq!(diff2.allocate_roles_packed(&root, &[], &folder, &same_as_diff1, &BTreeSet::new(), false).unwrap(), (2, false, vec![]));
+        let disjoint_on_diff2 = vec![(SampleSet::Soft, Hitsound::Finish, "wav".to_string(), vec![42])];
+        assert_eq!(diff2.allocate_roles_packed(&root, &[], &folder, &disjoint_on_diff2, &BTreeSet::new(), false).unwrap(), (2, false, vec![0]));
     }
 
     #[test]

@@ -36,6 +36,7 @@ impl Application {
                 PointerPhase::Up => {
                     stroke.finish(&mut d.composer, input);
                     self.controller_stroke = None;
+                    self.sync_audio();
                 }
                 PointerPhase::Cancel => self.cancel_controller_stroke(),
             }

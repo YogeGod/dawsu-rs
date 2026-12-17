@@ -406,4 +406,26 @@ mod tests {
         app.command("undo");
         assert_eq!(volumes(&app), (80, 30, 80));
     }
+
+    #[test]
+    fn editor_volume_line_survives_save_without_resurrecting_deleted_nodes() {
+        let scratch = Scratch::new("volume-line-save-persistence");
+        let (mut app, _) = open_map(
+            &scratch,
+            "0,500,4,1,0,80,1,0\r\n1000,-100,4,1,0,40,0,0\r\n2000,-100,4,1,0,80,0,0\r\n",
+            "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n",
+        );
+        // Flatten to a single 80% point (deleting the 40% node) and save via the async save pipeline.
+        let flattened = VolumeEnvelope::new(vec![VolumePoint { time_ms: 0, volume: 80, curve: CurveKind::Step }]);
+        assert!(app.apply_editor_volume_line(flattened.clone(), "Delete volume node"));
+        app.save();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert_eq!(app.editor_volume_line().points, flattened.points, "deleted volume nodes must not reappear after Save");
+    }
 }

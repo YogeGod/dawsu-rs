@@ -62,7 +62,7 @@ pub(crate) struct MixFiles {
 #[derive(Clone)]
 pub(super) struct StagedMix {
     pub(super) path: PathBuf,
-    wav: Vec<u8>,
+    pub(super) wav: Vec<u8>,
     reuse: bool,
     pub(super) index: Option<u32>,
     /// What mastering did to the file, or could not fix (`rc_master`), for the warning lines.
@@ -418,8 +418,9 @@ impl MixFiles {
                 let before = self.staged.len();
                 let files: Vec<&[(SampleIdentity, i32)]> = waves.iter().map(|w| by_role.get(&w.1).map_or(&[][..], Vec::as_slice)).collect();
                 let staged = waves.into_iter().map(|(bank, role, rendered)| (bank, role, rendered.extension.to_string(), rendered.bytes, rendered.notes));
-                self.stage_roles(root, staged, index, reused);
-                crate::default_copies::mark(&mut self.staged[before..], files, object_volume, [source, &*target], layers);
+                let kept = self.stage_roles(root, staged, index, reused);
+                let kept_files: Vec<_> = kept.into_iter().map(|i| files[i]).collect();
+                crate::default_copies::mark(&mut self.staged[before..], kept_files, object_volume, [source, &*target], layers);
                 &*rendered.entry(key).or_insert((outputs, object_volume))
             };
             replace_moment_with_volume(target, moment, outputs.0.iter().cloned(), outputs.1);
@@ -428,12 +429,26 @@ impl MixFiles {
         Ok(())
     }
 
-    /// Stages the role files at `index`.
-    fn stage_roles(&mut self, root: &Path, files: impl IntoIterator<Item = (SampleSet, Hitsound, String, Vec<u8>, MixNotes)>, index: u32, reuse: bool) {
-        for (bank, role, extension, bytes, notes) in files {
+    /// Stages the role files at `index`, skipping exact `(path, bytes)` duplicates already staged,
+    /// and returns the input indices of the entries newly pushed to `self.staged`.
+    fn stage_roles(
+        &mut self,
+        root: &Path,
+        files: impl IntoIterator<Item = (SampleSet, Hitsound, String, Vec<u8>, MixNotes)>,
+        index: u32,
+        reuse: bool,
+    ) -> Vec<usize> {
+        let mut kept = Vec::new();
+        for (i, (bank, role, extension, bytes, notes)) in files.into_iter().enumerate() {
             let name = format!("{}{index}.{extension}", export_settings::slot_name(bank, role));
-            self.staged.push(StagedMix { path: root.join(name), wav: bytes, reuse, index: Some(index), notes, default_copy: None });
+            let path = root.join(name);
+            if self.staged.iter().any(|existing| existing.path == path && existing.wav == bytes) {
+                continue;
+            }
+            self.staged.push(StagedMix { path, wav: bytes, reuse, index: Some(index), notes, default_copy: None });
+            kept.push(i);
         }
+        kept
     }
 
     /// Save's sample mixes (Yoge 2026-11-20): a moment osu! cannot hold is merged per role at one
@@ -542,16 +557,17 @@ impl MixFiles {
                 let mut slots: Vec<_> = outputs.into_iter().zip(notes).map(Some).collect();
                 let mut staged_layers = Vec::with_capacity(to_stage.len());
                 let staged_iter = to_stage.into_iter().filter_map(|i| {
-                    staged_layers.push(merge.files[orig_indices[i]].layers.as_slice());
                     let ((set, role, ext, bytes), notes) = slots[i].take()?;
+                    staged_layers.push(merge.files[orig_indices[i]].layers.as_slice());
                     Some((set, role, ext, bytes, notes))
                 });
-                self.stage_roles(assets.root, staged_iter, index, reuse);
+                let kept = self.stage_roles(assets.root, staged_iter, index, reuse);
+                let kept_layers: Vec<_> = kept.into_iter().map(|i| staged_layers[i]).collect();
                 // An earlier index keeps its files on disk; the left-out copies stay new there.
                 for mix in self.staged[before..].iter_mut().filter(|_| earlier.is_some()) {
                     mix.reuse = fs::read(&mix.path).is_ok_and(|bytes| bytes == mix.wav);
                 }
-                crate::default_copies::mark(&mut self.staged[before..], staged_layers, volume, [assets.source, target], layers);
+                crate::default_copies::mark(&mut self.staged[before..], kept_layers, volume, [assets.source, target], layers);
                 roles.by_layers.insert(cache_key, (index, volume));
                 (index, volume)
             }
@@ -596,6 +612,7 @@ impl MixFiles {
         let per_role = |problem: &SaveProblem| matches!(&problem.kind, ProblemKind::NeedsSampleMix(layers) if has_addition(layers));
         let mut indexes = if problems.iter().any(|problem| matches!(problem.place, Place::SliderNode { .. }) || per_role(problem)) {
             let mut idx = read_indexed_mixes(root, &expected, already_staged, start_index, pending, index_schema.clone())?;
+            keep::seed_staged_roles(&mut idx, already_staged);
             if let Some(silent_idx) = silent_normal_index {
                 idx.reserve_index(silent_idx);
             }
