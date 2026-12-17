@@ -128,6 +128,10 @@ fn osu_entries(folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {
             files.push((name.to_owned(), path));
         }
     }
+    let mut names = BTreeSet::new();
+    if files.iter().any(|(name, _)| !names.insert(name.to_ascii_lowercase())) {
+        return Err("Ambiguous difficulty filenames differing only by case.".into());
+    }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files)
 }
@@ -145,7 +149,7 @@ fn find_matching_name<'a>(names: impl IntoIterator<Item = &'a str>, target: &str
     ci_match
 }
 
-fn find_meta_entry<'a>(files: &'a BTreeMap<String, BeatmapIds>, name: &str) -> Option<&'a BeatmapIds> {
+fn find_entry<'a, T>(files: &'a BTreeMap<String, T>, name: &str) -> Option<&'a T> {
     if let Some(exact) = files.get(name) {
         return Some(exact);
     }
@@ -167,7 +171,9 @@ fn verified_meta(dir: &Path, originals: &[(String, PathBuf)]) -> Result<Snapshot
         return Err("Incomplete original snapshot".into());
     }
     for (name, path) in originals {
-        if !meta.files.contains_key(name) || (!meta.hashes.is_empty() && meta.hashes.get(name) != Some(&sha256_hex(&std::fs::read(path).map_err(err)?))) {
+        if find_entry(&meta.files, name).is_none()
+            || (!meta.hashes.is_empty() && find_entry(&meta.hashes, name) != Some(&sha256_hex(&std::fs::read(path).map_err(err)?)))
+        {
             return Err(format!("Damaged original snapshot: {name}"));
         }
     }
@@ -179,7 +185,7 @@ fn verify_mapset_identity(meta: &SnapshotMeta, current_files: &[(String, Vec<u8>
     let snap_set_ids: BTreeSet<&str> = meta.files.values().filter_map(|ids| ids.beatmap_set_id.as_deref()).collect();
     for (cur_name, cur_bytes) in current_files {
         let cur_ids = read_beatmap_ids(cur_bytes);
-        let snap_entry = find_meta_entry(&meta.files, cur_name);
+        let snap_entry = find_entry(&meta.files, cur_name);
         if let Some(cur_set_id) = cur_ids.beatmap_set_id.as_deref() {
             let matches = match snap_entry {
                 Some(snap) => snap.beatmap_set_id.as_deref() == Some(cur_set_id),
@@ -239,7 +245,7 @@ fn capture_locked(data: &Path, folder: &Path) -> Result<bool, String> {
         return Err("Snapshot file list changed".into());
     }
     for (name, path) in &files {
-        if meta.hashes.get(name) != Some(&sha256_hex(&std::fs::read(path).map_err(err)?)) {
+        if find_entry(&meta.hashes, name) != Some(&sha256_hex(&std::fs::read(path).map_err(err)?)) {
             return Err(format!("Changed while capturing {name}"));
         }
     }
@@ -285,10 +291,14 @@ fn find_pre_revert_backups(data_root: &Path, mapset_folder: &Path) -> Vec<(u128,
         }
     }
     found.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    // Undo is single-use. Never fall through to an older backup after consuming it.
+    if found.last().is_some_and(|(_, dir)| dir.join("undone").try_exists().unwrap_or(true)) {
+        found.clear();
+    }
     found
 }
 
-/// Returns true if at least one `pre-revert-*` backup exists for `mapset_folder`.
+/// Returns true if an unconsumed `pre-revert-*` backup exists for `mapset_folder`.
 pub(crate) fn has_pre_revert_backup(data_root: &Path, mapset_folder: &Path) -> bool {
     !find_pre_revert_backups(data_root, mapset_folder).is_empty()
 }
@@ -326,8 +336,8 @@ pub(crate) fn preview(data_root: &Path, mapset_folder: &Path) -> Result<Snapshot
     let created = created_maps(data_root, mapset_folder)?;
     for (name, path) in current {
         let hash = sha256_hex(&std::fs::read(path).map_err(err)?);
-        if !meta.files.contains_key(&name)
-            && let Some(expected) = created.get(&name)
+        if find_entry(&meta.files, &name).is_none()
+            && let Some(expected) = find_entry(&created, &name)
         {
             if expected != &hash {
                 return Err(format!("Externally changed difficulty: {name}"));
@@ -433,11 +443,13 @@ pub(crate) fn record_map(data: &Path, path: &Path, new: bool) -> Result<(), Stri
     let history = snapshot_dir(data, folder).join("after-revert.json");
     if let Some(b) = recovery_set::optional(&history)? {
         let mut state: recovery_set::Expected = serde_json::from_slice(&b).map_err(err)?;
+        state.maps.retain(|n, _| !n.eq_ignore_ascii_case(name));
         state.maps.insert(name.to_owned(), Some(sha256_hex(&std::fs::read(path).map_err(err)?)));
         safe_write::write_new(&history, &serde_json::to_vec(&state).map_err(err)?).map_err(err)?;
     }
     recovery_set::update_records(data, folder)?;
-    if new || maps.contains_key(name) {
+    if new || find_entry(&maps, name).is_some() {
+        maps.retain(|n, _| !n.eq_ignore_ascii_case(name));
         maps.insert(name.to_owned(), sha256_hex(&std::fs::read(path).map_err(err)?));
         safe_write::write_new(&snapshot_dir(data, folder).join("created.json"), &serde_json::to_vec(&maps).map_err(err)?).map_err(err)?;
     }
@@ -486,6 +498,43 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn created_map_recreated_after_revert_restores_tracking() {
+        let scratch = Scratch::new("undo-created");
+        let data = scratch.path("data");
+        let folder = scratch.path("maps");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("original.osu"), b"original").unwrap();
+        capture_once(&data, &folder).unwrap();
+        let path = folder.join("Hitsounds.osu");
+        std::fs::write(&path, b"first").unwrap();
+        record_map(&data, &path, true).unwrap();
+        let dir = snapshot_dir(&data, &folder);
+        let originals = osu_entries(&dir).unwrap();
+        let meta = verified_meta(&dir, &originals).unwrap();
+        restore_from_dir(&data, &folder, &dir, &meta, &[], None, &["Hitsounds.osu".into()], true).unwrap();
+        std::fs::write(&path, b"second").unwrap();
+        record_map(&data, &path, true).unwrap();
+        undo_revert(&data, &folder).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"first");
+        assert_eq!(preview(&data, &folder).unwrap().set_aside, ["Hitsounds.osu"]);
+    }
+
+    #[test]
+    fn case_renamed_created_map_remains_tracked() {
+        let scratch = Scratch::new("undo-case");
+        let data = scratch.path("data");
+        let folder = scratch.path("maps");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("original.osu"), b"original").unwrap();
+        capture_once(&data, &folder).unwrap();
+        let path = folder.join("Hitsounds.osu");
+        std::fs::write(&path, b"first").unwrap();
+        record_map(&data, &path, true).unwrap();
+        std::fs::rename(&path, folder.join("HITSOUNDS.osu")).unwrap();
+        assert_eq!(preview(&data, &folder).unwrap().set_aside, ["HITSOUNDS.osu"]);
+    }
+
+    #[test]
     fn both_ownership_records_and_replaced_audio_round_trip() {
         let scratch = Scratch::new("restore-records");
         let data = scratch.path("data");
@@ -524,6 +573,7 @@ mod tests {
         // Returning the file to its last known bytes must allow the same backup to be retried.
         std::fs::write(&mix, b"second").unwrap();
         undo_revert(&data, &folder).unwrap();
+        assert!(!has_pre_revert_backup(&data, &folder));
         assert_eq!(std::fs::read(path).unwrap(), b"edited");
         assert_eq!(std::fs::read(folder.join("mix.wav")).unwrap(), b"first");
         assert_eq!(std::fs::read(manifest).unwrap(), before);
