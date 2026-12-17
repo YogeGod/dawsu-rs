@@ -2,7 +2,7 @@
   "header": {
     "result_format_version": 2,
     "input": "oracle-cases/raster-own-volume-circles.osu",
-    "input_sha256": "ff0c04a753153471f71695a147405afe0110419157bfbb6b6e51727a7a8b4f5a",
+    "input_sha256": "823fd521dd53fac748d24f3b5fe59f18df2f6514de0b6cc297affe04a08492dc",
     "lazer_version": "2026.1026.0\u002Bb94ee4d835d65683d027ae8f47a3e61fa4899ad4",
     "mode": 0,
     "ruleset": "osu",

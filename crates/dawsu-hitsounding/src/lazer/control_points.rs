@@ -32,6 +32,7 @@ pub struct DifficultyPointData {
 pub struct SamplePointData {
     pub time: f64,
     pub bank: String,
+    pub raw_bank: Option<i32>,
     pub volume: i32,
     pub custom_sample_bank: i32,
 }
@@ -56,6 +57,7 @@ impl Pending {
 /// The control points lazer builds from a file's timing lines.
 #[derive(Debug, Clone, Default)]
 pub struct ControlPoints {
+    pub client: ClientRules,
     pub timing: Vec<TimingPointData>,
     pub difficulty: Vec<DifficultyPointData>,
     pub sample: Vec<SamplePointData>,
@@ -98,12 +100,29 @@ pub(crate) fn default_sample_set(file: &OsuFile) -> i32 {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClientRules {
+    #[default]
+    Stable,
+    Lazer,
+}
+
+impl ClientRules {
+    pub(crate) fn timing_bank(self, raw: Option<i32>, fallback: i32) -> i32 {
+        if self == Self::Stable && raw == Some(0) { 2 } else { raw.unwrap_or(fallback) }
+    }
+}
+
 impl ControlPoints {
     pub fn from_file(file: &OsuFile) -> ControlPoints {
+        Self::for_client(file, ClientRules::Stable)
+    }
+
+    pub fn for_client(file: &OsuFile, client: ClientRules) -> ControlPoints {
         let offset = offset_for(file.format_version());
         let default_bank = default_sample_set(file);
         let default_volume = file.general("SampleVolume").and_then(|v| dawsu_osu_format::number::parse_int(&v).ok()).unwrap_or(100);
-        let mut cp = ControlPoints::default();
+        let mut cp = ControlPoints { client, ..Default::default() };
         let mut pending: Vec<Pending> = Vec::new();
         let mut pending_time = 0.0f64;
         for tp in file.timing_points() {
@@ -125,7 +144,7 @@ impl ControlPoints {
         let time = tp.time() + offset;
         let beat_length = tp.beat_length();
         let speed_multiplier = if beat_length < 0.0 { 100.0 / -beat_length } else { 1.0 };
-        let sample_set = tp.sample_set().unwrap_or(default_bank);
+        let sample_set = self.client.timing_bank(tp.sample_set(), default_bank);
         let custom_sample_bank = tp.sample_index().unwrap_or(0);
         let volume = tp.volume().unwrap_or(default_volume);
         let timing_change = tp.uninherited();
@@ -144,7 +163,7 @@ impl ControlPoints {
         // SampleControlPoint.SampleVolumeBindable is limited to 0-100 (R14).
         self.add(
             time,
-            Pending::Sample(SamplePointData { time, bank: bank_name(sample_set), volume: volume.clamp(0, 100), custom_sample_bank }),
+            Pending::Sample(SamplePointData { time, raw_bank: tp.sample_set(), bank: bank_name(sample_set), volume: volume.clamp(0, 100), custom_sample_bank }),
             timing_change,
             pending,
             pending_time,
@@ -196,6 +215,7 @@ impl ControlPoints {
                 s.time = time;
                 // Intentionally not SamplePointAt: the first sample point is always considered.
                 if let Some(existing) = binary_search(&self.sample, time, |p| p.time)
+                    && existing.raw_bank == s.raw_bank
                     && existing.bank == s.bank
                     && existing.volume == s.volume
                     && existing.custom_sample_bank == s.custom_sample_bank

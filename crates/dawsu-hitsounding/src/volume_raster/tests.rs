@@ -420,9 +420,9 @@ fn tick_volume_changes_do_not_fail_the_self_check() {
     let ticks = |f: &OsuFile| -> Vec<i32> {
         objects(f)[0].slider.as_ref().unwrap().parts.iter().filter(|p| p.kind == PartKind::Tick).map(|p| p.samples[0].played_volume).collect()
     };
-    // Ticks take the body's samples (lazer), so they change with it: 80 before, 90 after.
+    // Stable ticks follow the later timing volume, while the body stays at 90.
     assert!(!ticks(&file).is_empty() && ticks(&file).iter().all(|v| *v == 80), "{:?}", ticks(&file));
-    assert!(ticks(&r.file).iter().all(|v| *v == 90), "{:?}", ticks(&r.file));
+    assert!(ticks(&r.file).iter().all(|v| *v == 40), "{:?}", ticks(&r.file));
     let o = &objects(&r.file)[0];
     assert_eq!(played_at(&r.file, 1200.0), 40);
     assert_eq!(o.samples[0].played_volume, 90);
@@ -537,7 +537,7 @@ fn own_volume_circle_gets_its_field_set_and_no_line() {
     assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 2, 2));
     assert_eq!(r.file.timing_points(), file.timing_points());
     let t = text(&r.file);
-    assert!(t.contains("256,192,1000,1,0,0:0:0:50:\r\n"), "{t}");
+    assert!(t.contains("256,192,1000,1,0,2:0:0:50:\r\n"), "{t}");
     assert!(t.contains("256,192,1500,1,2,1:2:3:50:\r\n"), "{t}");
     assert_eq!((played_at(&r.file, 1000.0), played_at(&r.file, 1500.0)), (50, 50));
     assert!(objects(&r.file)[1].samples.iter().all(|s| s.played_volume == 50));
@@ -548,7 +548,7 @@ fn own_volume_spinner_gets_field_6_set() {
     let file = map(&[RED], &["256,192,1000,8,0,1600,0:0:0:40:"]);
     let r = run(&file, &flat(900, 2000, 70));
     assert_eq!((r.added, r.edited_lines, r.edited_objects), (0, 0, 1));
-    assert!(text(&r.file).contains("256,192,1000,8,0,1600,0:0:0:70:\r\n"));
+    assert!(text(&r.file).contains("256,192,1000,8,0,1600,2:0:0:70:\r\n"));
     assert_eq!(played_at(&r.file, 1000.0), 70);
 }
 
@@ -558,7 +558,7 @@ fn own_volume_outside_span_is_left() {
     let r = run(&file, &flat(900, 2000, 60));
     assert_eq!((r.added, r.edited_lines, r.edited_objects, r.own_volume), (0, 0, 1, 3));
     let t = text(&r.file);
-    assert!(t.contains("256,192,1000,1,0,0:0:0:60:\r\n"));
+    assert!(t.contains("256,192,1000,1,0,2:0:0:60:\r\n"));
     assert!(t.contains("256,192,3000,1,0,0:0:0:40:\r\n"));
     assert!(t.contains("256,192,3500,8,0,3800,0:0:0:30:\r\n"));
     assert_eq!(played(&r.file).iter().map(|p| p.1).collect::<Vec<_>>(), vec![60, 40, 30]);

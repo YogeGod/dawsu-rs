@@ -1,6 +1,6 @@
 //! The hitsound rules (ADR 0036): one answer for what plays at every part of every object,
 //! and the small answers beside it (played volume, encoding limits, the saved-volume floor).
-//! Every rule follows lazer at the pin; the ported pieces are in `crate::lazer`.
+//! Stable is the editor default. The oracle selects the pinned lazer behavior explicitly.
 //! The rules never read the disk: they are given the folder's sample file names as a list.
 //! Follows osu!lazer (ppy/osu) at 131fe72a15581049401a588a13684938d4d0e0c7; copyright (c) ppy Pty Ltd <contact@ppy.sh>, MIT Licence (ADR 0027, THIRD-PARTY-NOTICES.md).
 
@@ -125,6 +125,10 @@ pub struct ObjectAnswer {
     pub slider: Option<SliderAnswer>,
 }
 
+mod compatibility;
+pub use crate::lazer::control_points::ClientRules;
+pub use compatibility::compatibility_warnings;
+
 /// The one answer (Responsibility 1a).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Answer {
@@ -137,13 +141,17 @@ pub enum Answer {
 /// What plays at every part of every object of `file`, given the names of the sample files in
 /// its folder (as `dawsu_osu_format::list_folder` gives them).
 pub fn answer(file: &OsuFile, folder_files: &[String]) -> Answer {
+    answer_for(file, folder_files, ClientRules::Stable)
+}
+
+pub fn answer_for(file: &OsuFile, folder_files: &[String], client: ClientRules) -> Answer {
     let mode = file.general("Mode").and_then(|m| parse_int(&m).ok()).unwrap_or(0);
     if mode != 0 {
         return Answer::UnsupportedMode { mode };
     }
     let version = file.format_version().unwrap_or(LATEST_VERSION);
     let offset = offset_for(file.format_version());
-    let cp = ControlPoints::from_file(file);
+    let cp = ControlPoints::for_client(file, client);
     let slider_multiplier = difficulty(file, "SliderMultiplier", 1.4).clamp(0.4, 3.6);
     let tick_rate = difficulty(file, "SliderTickRate", 1.0).clamp(0.5, 8.0);
     // Every sample of every object is looked up in the folder: index the listing once.
@@ -236,7 +244,13 @@ fn object_answer(
             let bank = SampleBankInfo::default().read(o.hit_sample(), false);
             let lookup_time = start_time + CONTROL_POINT_LENIENCY;
             let point = cp.sample_point_at(lookup_time);
-            let samples = applied(&convert_sound_type(o.hitsound(), &bank), point);
+            // Stable listening confirmed filename override for clap on circles only.
+            let flags = if cp.client == ClientRules::Stable && bank.filename.as_ref().is_some_and(|f| !f.is_empty()) {
+                o.hitsound() & !crate::lazer::samples::CLAP
+            } else {
+                o.hitsound()
+            };
+            let samples = applied(&convert_sound_type(flags, &bank), point);
             Some(ObjectAnswer {
                 line: o.line(),
                 kind: Kind::Circle,
@@ -361,7 +375,13 @@ fn slider_answer(
         match e.kind {
             SliderEventType::Head => parts.push(Part { kind: PartKind::Head, time: e.time, samples: resolve(&node(0), folder) }),
             SliderEventType::Tick => {
-                parts.push(Part { kind: PartKind::Tick, time: e.time, samples: resolve(tick_sample.as_slice(), folder) });
+                // Stable listening establishes index and volume, not a bank change or boundary offset.
+                let current = match (cp.client, tick_sample.as_ref(), cp.sample_point_at(e.time)) {
+                    (ClientRules::Stable, Some(sample), Some(p)) => Some(sample.at_tick(p)),
+                    _ => None,
+                };
+                let tick = current.as_ref().or(tick_sample.as_ref());
+                parts.push(Part { kind: PartKind::Tick, time: e.time, samples: tick.map(|s| resolve_in(s, folder)).into_iter().collect() });
             }
             SliderEventType::Repeat => parts.push(Part {
                 kind: PartKind::Repeat,

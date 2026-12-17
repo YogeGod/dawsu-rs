@@ -145,9 +145,9 @@ fn changing_a_slider_body_s_volume_changes_its_head_too() {
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert!(problems.is_empty(), "{problems:?}");
     let summary = out.change_summary();
-    assert_eq!((summary.green_lines_added, summary.hit_objects_changed, summary.red_lines_changed), (2, 0, 0), "{summary:?}");
+    assert_eq!((summary.green_lines_added, summary.hit_objects_changed, summary.red_lines_changed), (2, 1, 0), "{summary:?}");
     let added: Vec<&str> = summary.lines.iter().filter_map(|l| l.2.as_deref()).collect();
-    assert_eq!(added, vec!["1000,-100,4,2,1,80,0,0", "1714.2857142857142,-100,4,2,1,60,0,0"]);
+    assert_eq!(added, vec!["1000,-100,4,2,1,80,0,0", "1714.2857142857142,-100,4,2,1,60,0,0", "100,100,1000,2,0,L|300:100,2,200,0|0|0,2:0|0:0|0:0,0:0:0:0:"]);
     let after = dec(&reopen(&out));
     assert_eq!(after.bodies()[0].volume(), 80);
     assert_eq!(volumes(&after), volumes(&h), "the head reads 80, the repeat and the tail keep 60");
@@ -233,7 +233,8 @@ fn body_volume_round_trip(maps: &[(String, OsuFile)]) -> (usize, usize) {
         let (out, problems) = comp(file, &h, Placement::GreenLines);
         assert!(problems.iter().all(|p| matches!(p.kind, ProblemKind::LookupWindowTaken | ProblemKind::BodyVolumeNeedsHead)), "{name}: {problems:?}");
         let summary = out.change_summary();
-        assert_eq!((summary.red_lines_changed, summary.green_lines_removed, summary.hit_objects_changed), (0, 0, 0), "{name}");
+        assert_eq!((summary.red_lines_changed, summary.green_lines_removed), (0, 0), "{name}");
+        assert!(summary.hit_objects_changed <= wanted.len(), "{name}: only edited heads can gain explicit banks");
         let after = dec(&reopen(&out));
         assert_eq!(hits(&after), hits(&before), "{name}");
         let saved =
@@ -307,7 +308,7 @@ fn a_hold_note_in_an_osu_map_compiles_like_a_spinner() {
     assert!(problems.is_empty(), "{problems:?}");
     let summary = out.change_summary();
     assert_eq!(summary.lines.len(), 1);
-    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,1000,128,8,1500:0:0:0:70:"));
+    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,1000,128,8,1500:2:0:0:70:"));
     let after = dec(&reopen(&out));
     assert_eq!(after.moments()[0].hits().collect::<Vec<_>>(), h.moments()[0].hits().collect::<Vec<_>>());
     assert_eq!(after.moments()[0].volume(), 70);
@@ -325,7 +326,7 @@ fn a_zero_length_slider_compiles_its_first_and_last_node() {
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert!(problems.is_empty(), "{problems:?}");
     let summary = out.change_summary();
-    assert_eq!(summary.lines[0].2.as_deref(), Some("100,100,1000,2,0,L|100:100,3,0,0|0|0|8,0:0|0:0|0:0|0:0,0:0:0:0:"));
+    assert_eq!(summary.lines[0].2.as_deref(), Some("100,100,1000,2,0,L|100:100,3,0,0|0|0|8,0:0|0:0|0:0|2:0,0:0:0:0:"));
     let after = dec(&reopen(&out));
     assert_eq!(hits(&after), hits(&h));
 }
@@ -858,4 +859,30 @@ fn an_in_place_index_edit_keeps_a_volume_written_above_100() {
     let mapper_line = file.timing_points().into_iter().find(|t| !t.uninherited()).unwrap().line();
     assert_eq!(out.line_text(mapper_line).unwrap(), "3000,-50,4,3,2,120,0,1", "{}", String::from_utf8_lossy(&out.to_bytes()));
     assert_eq!(dec(&reopen(&out)).moments()[head.0].hits().cloned().collect::<Vec<_>>(), [std(SampleSet::Drum, Hitsound::Normal, 2)]);
+}
+
+#[test]
+fn edited_zero_bank_circle_is_explicit_and_neighbors_are_untouched() {
+    let source = "osu file format v14\r\n[TimingPoints]\r\n0,500,4,0,1,60,1,0\r\n[HitObjects]\r\n256,192,100,1,0,0:0:0:0:\r\n256,192,200,1,0,0:0:0:0:\r\n";
+    let file = read(source.as_bytes());
+    let mut hits = dec(&file);
+    assert_eq!(comp(&file, &hits, Placement::OnObjects).0.to_bytes(), source.as_bytes());
+    hits.set_volume(MomentId(0), 75);
+    let (out, problems) = comp(&file, &hits, Placement::OnObjects);
+    assert!(problems.is_empty());
+    assert_eq!(out.to_bytes(), source.replacen("0:0:0:0:", "2:0:0:75:", 1).as_bytes());
+    for client in [dawsu_hitsounding::rules::ClientRules::Stable, dawsu_hitsounding::rules::ClientRules::Lazer] {
+        let Answer::Objects(objects) = dawsu_hitsounding::rules::answer_for(&reopen(&out), &[], client) else { unreachable!() };
+        assert_eq!(objects[0].samples[0].lazer.bank, "soft");
+    }
+}
+
+#[test]
+fn adding_a_clap_to_a_filename_circle_requires_a_mix() {
+    let file = map("256,192,1000,1,0,0:0:0:0:voice.wav");
+    let mut h = dec(&file);
+    h.add_hit(MomentId(0), std(SampleSet::Soft, Hitsound::Clap, 1));
+    let (out, problems) = comp(&file, &h, Placement::GreenLines);
+    assert_eq!(out.to_bytes(), file.to_bytes());
+    assert!(matches!(problems.as_slice(), [SaveProblem { kind: ProblemKind::NeedsSampleMix(_), .. }]));
 }

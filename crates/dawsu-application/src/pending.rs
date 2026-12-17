@@ -287,7 +287,7 @@ pub(crate) fn played_names(file: &OsuFile, folder: &[String]) -> BTreeSet<String
         let first = times.partition_point(|&t| t < time - 1.0);
         if times.get(first).is_some_and(|t| (time - t).abs() <= 1.0) {
             let set = match tp.sample_set() {
-                Some(2) => SampleSet::Soft,
+                Some(0 | 2) => SampleSet::Soft,
                 Some(3) => SampleSet::Drum,
                 Some(1) => SampleSet::Normal,
                 _ => default_set,
@@ -404,11 +404,7 @@ pub(crate) fn check_indexes_free_except(root: &Path, skip: &[&Path], writes: &[S
 /// The files the drawn hits play, lowercased: those of moments (sound set placements included)
 /// and slider bodies. A lane no hit uses plays nothing.
 pub(crate) fn hit_files(hits: &Hitsounds) -> BTreeSet<String> {
-    let lanes = hits
-        .moments()
-        .iter()
-        .flat_map(|moment| moment.hits().cloned())
-        .chain(hits.bodies().iter().flat_map(|body| [body.slide().clone(), body.whistle_lane(), body.tick().clone()]));
+    let lanes = hits.moments().iter().flat_map(|moment| moment.hits().cloned()).chain(hits.bodies().iter().flat_map(|body| body.playable_lanes()));
     lanes
         .filter_map(|lane| match hits.lane(&lane).map(|lane| &lane.source) {
             Some(LaneSource::File(name)) => Some(name.to_ascii_lowercase()),

@@ -108,6 +108,10 @@ fn edit_in_place(trial: &mut OsuFile, state: &mut GreenState, offset: f64, time:
         }
     }
     if changed {
+        if tp.sample_set() == Some(0) && trial.set_field(tp.line(), 3, "2").is_err() {
+            trial.restore_line(snapshot);
+            return false;
+        }
         state.edited.push(snapshot);
     }
     true

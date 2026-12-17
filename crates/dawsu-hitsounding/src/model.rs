@@ -226,82 +226,13 @@ pub struct SliderBody {
     pub(crate) decompiled_whistle: (Option<SampleSet>, SampleIdentity),
     pub(crate) whistle: bool,
     pub(crate) ticks: Vec<SongTime>,
+    pub(crate) tick_samples: Vec<(SampleIdentity, Option<i32>)>,
     pub(crate) tick: SampleIdentity,
     /// The set, volume and whistle decompile found, to tell an edited body from an untouched one.
     pub(crate) decompiled: (Option<SampleSet>, i32, bool),
 }
 
-impl SliderBody {
-    pub fn object(&self) -> ObjectId {
-        self.object
-    }
-    pub fn start(&self) -> SongTime {
-        self.start
-    }
-    pub fn end(&self) -> SongTime {
-        self.end
-    }
-    pub fn volume(&self) -> i32 {
-        self.volume
-    }
-    pub fn slide(&self) -> &SampleIdentity {
-        &self.slide
-    }
-    /// The slider whistle's lane: lazer plays the slider whistle from the slider's addition bank,
-    /// which may differ from the slide's set.
-    pub fn whistle_lane(&self) -> SampleIdentity {
-        self.whistle_lane.clone()
-    }
-    /// The chosen whistle sample set. Auto is inherited from the slide's set.
-    pub fn whistle_set(&self) -> Option<SampleSet> {
-        self.whistle_set.or_else(|| {
-            // The older slide-only edit preserves what the whistle plays. Expose the explicit
-            // set that compile will write if keeping that sound breaks the inheritance.
-            let effective = set_of(&self.whistle_lane);
-            (self.set() != effective).then_some(effective).flatten()
-        })
-    }
-
-    /// The body's sample set: the set of its slide and ticks.
-    pub fn set(&self) -> Option<SampleSet> {
-        set_of(&self.slide)
-    }
-    pub fn whistle(&self) -> bool {
-        self.whistle
-    }
-    pub fn ticks(&self) -> &[SongTime] {
-        &self.ticks
-    }
-    pub fn tick(&self) -> &SampleIdentity {
-        &self.tick
-    }
-    pub fn is_changed(&self) -> bool {
-        (self.set(), self.volume, self.whistle) != self.decompiled || self.whistle_set_changed()
-    }
-    pub(crate) fn whistle_changed(&self) -> bool {
-        self.whistle != self.decompiled.2
-    }
-    pub(crate) fn whistle_set_changed(&self) -> bool {
-        self.whistle_set != self.decompiled_whistle.0 || self.whistle_lane != self.decompiled_whistle.1
-    }
-    pub(crate) fn set_changed(&self) -> bool {
-        self.set() != self.decompiled.0
-    }
-    pub(crate) fn volume_changed(&self) -> bool {
-        self.volume != self.decompiled.1
-    }
-
-    /// The body's editable sound now.
-    pub fn state(&self) -> BodyState {
-        BodyState { set: self.set(), volume: self.volume, whistle: self.whistle, whistle_set: self.whistle_set, whistle_lane: self.whistle_lane.clone() }
-    }
-
-    /// The body's sound as decompile found it.
-    pub fn decompiled_state(&self) -> BodyState {
-        let (set, volume, whistle) = self.decompiled;
-        BodyState { set, volume, whistle, whistle_set: self.decompiled_whistle.0, whistle_lane: self.decompiled_whistle.1.clone() }
-    }
-}
+mod slider;
 
 /// A slider body's editable sound: the set of its slide and ticks, its volume, and its whistle
 /// with the whistle's own set and lane.
@@ -756,13 +687,14 @@ impl Hitsounds {
         let b = &mut self.bodies[body];
         if let Some(set) = state.set {
             b.slide = with_set(&b.slide, set);
-            b.tick = with_set(&b.tick, set);
+            b.set_tick_bank(set);
         }
         b.volume = state.volume;
         b.whistle = state.whistle;
         b.whistle_set = state.whistle_set;
         b.whistle_lane = state.whistle_lane;
         let mut lanes = vec![b.slide.clone(), b.tick.clone()];
+        lanes.extend(b.tick_samples.iter().map(|(lane, _)| lane.clone()));
         if b.whistle {
             lanes.push(b.whistle_lane.clone());
         }
@@ -803,8 +735,12 @@ impl Hitsounds {
     pub fn set_body_set(&mut self, body: usize, set: SampleSet) {
         let b = &mut self.bodies[body];
         b.slide = with_set(&b.slide, set);
-        b.tick = with_set(&b.tick, set);
+        b.set_tick_bank(set);
         let (slide, tick) = (b.slide.clone(), b.tick.clone());
+        let lanes: Vec<_> = b.tick_samples.iter().map(|(lane, _)| lane.clone()).collect();
+        for lane in lanes {
+            self.ensure_lane(&lane);
+        }
         self.ensure_lane(&slide);
         self.ensure_lane(&tick);
     }

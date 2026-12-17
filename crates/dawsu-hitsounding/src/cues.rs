@@ -37,9 +37,9 @@ pub fn cue_list_filtered(
         if b.whistle() && audible(&whistle) {
             cues.push(Cue::new(b.start(), plays(&whistle), gain(b.volume()), Some(b.end())));
         }
-        if audible(b.tick()) {
-            for t in b.ticks() {
-                cues.push(Cue::new(*t, plays(b.tick()), gain(b.volume()), None));
+        for (time, lane, volume) in b.tick_events() {
+            if audible(lane) {
+                cues.push(Cue::new(time, plays(lane), gain(volume), None));
             }
         }
     }

@@ -513,11 +513,7 @@ impl Application {
                     if edit.body_idx < hits.bodies().len() {
                         edit.apply(hits);
                         let body = &hits.bodies()[edit.body_idx];
-                        touched.insert(body.slide().clone());
-                        touched.insert(body.tick().clone());
-                        if body.whistle() {
-                            touched.insert(body.whistle_lane());
-                        }
+                        touched.extend(body.playable_lanes());
                     }
                 }
                 for edit in &moment_edits {

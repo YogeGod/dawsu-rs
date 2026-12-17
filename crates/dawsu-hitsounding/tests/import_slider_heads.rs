@@ -73,7 +73,7 @@ fn a_slider_head_taking_a_new_index_saves_with_its_body_on_one_green_line() {
     let added: Vec<&str> = summary.lines.iter().filter_map(|l| l.2.as_deref()).collect();
     assert_eq!(added[0], "1000,-100,4,2,1,50,0,0", "the head's index and volume, read by the head and the body: {added:?}");
     assert!(added[1].ends_with(",-100,4,2,0,60,0,0"), "the old index and volume come back after the body: {added:?}");
-    assert_eq!(added[2], "100,100,1000,2,0,L|300:100,1,200,8|0", "{added:?}");
+    assert_eq!(added[2], "100,100,1000,2,0,L|300:100,1,200,8|0,2:0|0:0", "{added:?}");
     // Untouched lines stay byte-identical: only the slider's own line changes.
     let (before, after) = (String::from_utf8(file.to_bytes()).unwrap(), String::from_utf8(out.to_bytes()).unwrap());
     let removed: Vec<&str> = before.lines().filter(|l| !after.lines().any(|a| a == *l)).collect();

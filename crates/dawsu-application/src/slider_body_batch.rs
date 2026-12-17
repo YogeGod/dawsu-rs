@@ -83,9 +83,8 @@ impl Application {
                 .iter()
                 .flat_map(|&i| {
                     let b = &hits.bodies()[i];
-                    [Some(b.slide().clone()), b.whistle().then(|| b.whistle_lane()), (!b.ticks().is_empty()).then(|| b.tick().clone())]
+                    b.playable_lanes()
                 })
-                .flatten()
                 .collect()
         };
         for id in playable_lanes {

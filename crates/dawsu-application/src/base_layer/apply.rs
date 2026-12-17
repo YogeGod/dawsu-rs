@@ -379,9 +379,8 @@ impl Application {
             let Some(body) = hits.bodies().get(index) else {
                 continue;
             };
-            let playable_lanes =
-                [Some(body.slide().clone()), body.whistle().then(|| body.whistle_lane()), (!body.ticks().is_empty()).then(|| body.tick().clone())];
-            for lane in playable_lanes.into_iter().flatten().filter_map(|id| hits.lane(&id)) {
+            let playable_lanes = body.playable_lanes();
+            for lane in playable_lanes.filter_map(|id| hits.lane(&id)) {
                 if !doc.composer.lanes.contains(&lane.identity) {
                     doc.composer.lanes.push(lane.identity.clone());
                 }

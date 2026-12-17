@@ -46,7 +46,7 @@ pub(crate) fn load(
             document.composer.history.update_external(|hits| hits.add_folder_samples(&back));
         }
     }
-    let mut warnings = Vec::new();
+    let mut warnings = dawsu_hitsounding::rules::compatibility_warnings(&document.file);
     // A recovery copy's pending files come back first, so every hit it restores finds its sound.
     if let Some(copy) = &recovery {
         let names = restore_pending(&mut document, copy.pending(), &mut warnings);
@@ -498,6 +498,29 @@ mod open_audit_tests {
     use std::time::{Duration, Instant};
 
     const MAP: &str = "osu file format v14\n[General]\nAudioFilename: SONG\nMode:0\n[Metadata]\nVersion:VERSION\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n256,192,1000,1,0,0:0:0:0:\n";
+
+    #[test]
+    fn zero_bank_notice_is_nonblocking_and_opens_as_soft() {
+        let scratch = dawsu_test_support::Scratch::new("open-zero-bank");
+        let path = scratch.path("Test [Normal].osu");
+        let source = MAP.replace("4,1,0,100", "4,0,0,100");
+        std::fs::write(&path, &source).unwrap();
+        let mut app = Application::headless();
+        app.project_root = Some(scratch.path("projects"));
+        app.request_open(path.clone());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app.busy {
+            app.poll();
+            assert!(Instant::now() < deadline, "open timed out");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.error.is_none(), "{:?}", app.error);
+        assert!(app.warnings().iter().any(|w| w.contains("Soft in osu!stable")), "{:?}", app.warnings());
+        let hits = app.document().unwrap().composer.hitsounds();
+        let cues = dawsu_hitsounding::cue_list(hits, &[], &[]);
+        assert!(matches!(cues[0].sample(), dawsu_foundation::SampleIdentity::Standard { set: dawsu_foundation::SampleSet::Soft, .. }));
+        assert_eq!(std::fs::read_to_string(path).unwrap(), source);
+    }
 
     #[test]
     fn open_warns_about_an_mp3_hitsound_but_never_about_any_difficultys_song_audio() {

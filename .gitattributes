@@ -2,7 +2,7 @@
 tests/fixtures/save-pack/** -text
 # The lazer oracle's results and its hand-made input maps keep their exact bytes too.
 tests/fixtures/lazer-oracle/** -text
-tests/fixtures/oracle-cases/** -text
+tests/fixtures/oracle-cases/** -text whitespace=cr-at-eol
 tests/fixtures/lazer-oracle-audio/** -text
 tests/fixtures/audio-oracle/** -text
 # The classic 3.1.4 batch fixture keeps its exact bytes.
@@ -18,6 +18,6 @@ crates/dawsu-sound-sets/hitsound-packs/** text eol=lf
 assets/osu-defaults-cc-by-nc/*.wav binary
 *.sh text eol=lf
 # Copy-output snapshots are the exact bytes Copy writes (P3-01 S0).
-tests/fixtures/copy-snapshots/** -text
+tests/fixtures/copy-snapshots/** -text whitespace=cr-at-eol
 # Preserve the signed-off CRLF manifest byte for byte.
 installer/approved-packs.sha256 -text whitespace=cr-at-eol

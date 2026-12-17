@@ -308,7 +308,7 @@ fn invariants_3_7_and_8_one_edit_changes_one_line_at_the_floor_and_leaves_the_qu
     let summary = out.change_summary();
     assert_eq!(summary.lines.len(), 1, "{summary:?}");
     assert_eq!(summary.lines[0].1.as_deref(), Some("256,192,1000,1,0,0:0:0:3:"));
-    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,1000,1,8,0:0:0:5:"));
+    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,1000,1,8,2:0:0:5:"));
     let after = dec(&reopen(&out));
     assert_eq!(after.moment(MomentId(0)).volume(), 5, "invariant 7 (R15)");
     assert_eq!(after.moment(MomentId(1)).volume(), 3, "invariant 8, rules invariant 3");
@@ -327,7 +327,7 @@ fn a_moment_that_does_not_fit_the_native_combination_gets_a_mix_plan_and_keeps_i
     assert_eq!(plan, &vec![(std(SampleSet::Soft, Hitsound::Normal, 1), 5), (std(SampleSet::Soft, Hitsound::Clap, 2), 5)]);
     let summary = out.change_summary();
     assert_eq!(summary.lines.len(), 1, "the rest is saved");
-    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,2000,1,2,0:0:0:5:"));
+    assert_eq!(summary.lines[0].2.as_deref(), Some("256,192,2000,1,2,2:0:0:5:"));
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn a_slider_node_s_volume_goes_on_a_green_line_with_a_restoring_line() {
     let (out, problems) = comp(&file, &h, Placement::GreenLines);
     assert!(problems.is_empty(), "{problems:?}");
     let summary = out.change_summary();
-    assert_eq!((summary.green_lines_added, summary.red_lines_changed, summary.hit_objects_changed), (1, 0, 0), "{summary:?}");
+    assert_eq!((summary.green_lines_added, summary.red_lines_changed, summary.hit_objects_changed), (1, 0, 1), "{summary:?}");
     let after = dec(&reopen(&out));
     for (b, a) in h.moments().iter().zip(after.moments()) {
         assert_eq!((a.time(), a.volume()), (b.time(), b.volume()));

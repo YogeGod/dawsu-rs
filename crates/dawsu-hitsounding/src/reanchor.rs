@@ -159,7 +159,7 @@ impl Hitsounds {
                     && let Some(set) = old.set()
                 {
                     next.slide = with_set(&next.slide, set);
-                    next.tick = with_set(&next.tick, set);
+                    next.set_tick_bank(set);
                 }
                 if old.volume_changed() {
                     next.volume = old.volume;
@@ -177,7 +177,7 @@ impl Hitsounds {
             }
 
             lanes_to_ensure.push(next.slide.clone());
-            lanes_to_ensure.push(next.tick.clone());
+            lanes_to_ensure.extend(next.tick_events().map(|(_, lane, _)| lane.clone()));
             if next.whistle {
                 lanes_to_ensure.push(next.whistle_lane.clone());
             }
