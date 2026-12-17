@@ -3,7 +3,7 @@
 //! the map refers to them keeps them, their name, index and volume, so mastering never rewrites a
 //! mapset's existing sounds on its own.
 
-use super::{Assets, IndexedMixes};
+use super::{Assets, IndexedMixes, StagedMix};
 use dawsu_audio::{AudioClip, ScheduledSound};
 use dawsu_export::MixFormat;
 use dawsu_export::mixdown::{
@@ -11,11 +11,30 @@ use dawsu_export::mixdown::{
     render_layers, render_plain, render_role_merge, render_role_merge_unmastered, render_roles,
 };
 use dawsu_export::rc_master::{self, MixNotes};
-use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet};
+use dawsu_foundation::{Hitsound, SampleIdentity, SampleSet, Sound};
 use dawsu_hitsounding::{Hitsounds, Lane, compile::RoleMerge};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Seeds `mixes` with standard role files already staged by earlier target difficulties.
+pub(super) fn seed_staged_roles(mixes: &mut IndexedMixes, already_staged: &[StagedMix]) {
+    let seeded: Vec<_> = already_staged
+        .iter()
+        .filter_map(|mix| {
+            let index = mix.index.filter(|&i| i > 1)?;
+            let name = mix.path.file_name()?.to_str()?;
+            let ext = mix.path.extension()?.to_str()?.to_ascii_lowercase();
+            match dawsu_hitsounding::rules::read_sample_file_name(name)? {
+                SampleIdentity::Standard { set, sound: Sound::Hit(role), .. } => Some((index, set, role, ext, mix.wav.clone())),
+                _ => None,
+            }
+        })
+        .collect();
+    if !seeded.is_empty() {
+        mixes.seed_planned_roles(&seeded);
+    }
+}
 
 /// The keep rule itself: the mastered render, unless it is not on disk yet and the earlier one is.
 fn mastered_unless_earlier_on_disk<T>(mastered: T, on_disk: impl Fn(&T) -> bool, earlier: impl FnOnce() -> Result<T, String>) -> Result<T, String> {

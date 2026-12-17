@@ -98,7 +98,13 @@ pub(super) fn show_panel_header(
             let line_tab = Rect::from_min_size(Pos2::new(bars_tab.right() + 2.0, mode_seg.top() + 2.0), egui::vec2(mode_half, 20.0));
 
             for (tab, label, target_line, active, tip) in [
-                (bars_tab, "Per-note", false, !line_mode, "Edit individual hit volume bars and per-sound levels"),
+                (
+                    bars_tab,
+                    "Per-note",
+                    false,
+                    !line_mode,
+                    "Edit individual hit volume bars and per-sound levels\nDrag bar: set volume · Drag across bars: paint ramp · Shift+drag: linear ramp",
+                ),
                 (
                     line_tab,
                     "Line",

@@ -436,16 +436,34 @@ pub fn show(ctx: &egui::Context, app: &mut Application, cache: &mut PromptCache)
             |ui| {
                 ui.label(RichText::new(format!("Difficulty  {}", name_of(&map))).strong());
                 ui.label(RichText::new(note).small().color(p.secondary));
+                // Group identical `(message, target)` rows preserving first-seen order so 400+
+                // repeated diagnostics collapse into a readable summary instead of a wall of rows.
+                let mut groups: Vec<(usize, usize)> = Vec::new();
                 for (index, problem) in problems.iter().enumerate() {
+                    if let Some(entry) = groups
+                        .iter_mut()
+                        .find(|(first_idx, _)| problems[*first_idx].message == problem.message && problems[*first_idx].target == problem.target)
+                    {
+                        entry.1 += 1;
+                    } else {
+                        groups.push((index, 1));
+                    }
+                }
+                for (first_index, count) in groups {
+                    let problem = &problems[first_index];
                     ui.horizontal_wrapped(|ui| {
+                        if count > 1 {
+                            ui.label(RichText::new(format!("×{count}")).strong().color(p.warning));
+                        }
                         ui.label(&problem.message);
                         if problem.target != map {
                             ui.label(RichText::new(name_of(&problem.target)).small().color(p.muted));
                         }
                         let time = format!("{}{}", if problem.time < 0.0 { "−" } else { "" }, crate::transport::clock(problem.time.abs()));
                         ui.label(RichText::new(&time).monospace());
-                        if ui.small_button("Show").on_hover_text(format!("Show the problem at {time}")).clicked() {
-                            show_at = Some(index);
+                        let btn_label = if count > 1 { "Show first" } else { "Show" };
+                        if ui.small_button(btn_label).on_hover_text(format!("Show the problem at {time}")).clicked() {
+                            show_at = Some(first_index);
                         }
                     });
                 }

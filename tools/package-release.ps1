@@ -126,13 +126,27 @@ if (-not $SkipBuild) {
     try {
         $client = $env:DAWSU_GITHUB_CLIENT_ID
         $relay = $env:DAWSU_REPORT_RELAY
+        $oldCommit = $env:DAWSU_BUILD_COMMIT
         $env:DAWSU_GITHUB_CLIENT_ID = $null
         $env:DAWSU_REPORT_RELAY = $null
+        if ($BetaHelper -and -not $env:DAWSU_BUILD_COMMIT -and (Test-Path (Join-Path $RepoRoot ".git"))) {
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = "Continue"
+            try {
+                $sha = (& git rev-parse --short HEAD 2>$null | Out-String).Trim()
+                if ($LASTEXITCODE -eq 0 -and $sha) {
+                    $env:DAWSU_BUILD_COMMIT = $sha
+                }
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+        }
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
     } finally {
         $env:DAWSU_GITHUB_CLIENT_ID = $client
         $env:DAWSU_REPORT_RELAY = $relay
+        $env:DAWSU_BUILD_COMMIT = $oldCommit
         Pop-Location
     }
 }

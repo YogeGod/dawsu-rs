@@ -532,7 +532,13 @@ impl Application {
                                 d.last_synced_sha256 = dawsu_foundation::digest::sha256_hex(d.file.original_bytes());
                                 self.osu_watch.reset_for(&d.path);
                                 self.external_osu_changed = false;
+                                let prev_gen = self.document_generation;
                                 self.document_generation += 1;
+                                if let Some((cached_gen, _, _)) = &mut self.editor_volume_line
+                                    && *cached_gen == prev_gen
+                                {
+                                    *cached_gen = self.document_generation;
+                                }
                                 self.export.clear();
                                 d.written = last_written(&compiled, hs_mode);
                                 let next = mixed.clone().unwrap_or_else(|| d.written.clone());
@@ -596,9 +602,16 @@ impl Application {
                             }
                             let document = self.document.as_mut().unwrap();
                             document.composer.mark_saved();
-                            // Marking it saved bumps the version; the Save's own warnings stay shown.
+                            let saved_version = document.composer.history.version();
+                            // Marking it saved bumps the version; the Save's own warnings and edited volume line stay shown.
                             if self.output_problem_revision == Some((version, hs_mode)) {
-                                self.output_problem_revision = Some((document.composer.history.version(), hs_mode));
+                                self.output_problem_revision = Some((saved_version, hs_mode));
+                            }
+                            if let Some((cached_gen, cached_ver, _)) = &mut self.editor_volume_line
+                                && *cached_gen == self.document_generation
+                                && *cached_ver == version
+                            {
+                                *cached_ver = saved_version;
                             }
                             self.checkpoint = (!crate::practice::is_practice_mapset_path(&path))
                                 .then(|| recovery::Checkpoint::after_save(document, &compiled, &drawn, mixed.as_ref(), cleaned_greenlines, hs_mode));

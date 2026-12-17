@@ -157,7 +157,8 @@ fn save_report_writes_a_zip_with_the_picture_and_no_user_name() {
     let png = zip_entry(&path, "screenshot.png").expect("the screenshot is in the zip");
     assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
     quiet(&mut h);
-    assert!(with_helper(&h, |p| p.panel.report.text.is_empty()), "the text box is ready for the next report");
+    assert_eq!(with_helper(&h, |p| p.panel.report.text.clone()), text, "saving a zip keeps the text so Open GitHub issue stays ready");
+    assert!(!h.get_by_label(ISSUE_LABEL).accesskit_node().is_disabled(), "Open GitHub issue stays enabled after Save report");
     click(&mut h, SHOW_FILE_LABEL);
     assert_eq!(OPENED.with(|o| o.borrow().clone()), vec![format!("folder {}", reports.display())]);
 }
