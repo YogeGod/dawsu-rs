@@ -1,6 +1,6 @@
 use super::*;
 use dawsu_test_support::Scratch;
-
+mod publish;
 const TONE: &[u8] = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x80\xbb\0\0\0w\x01\0\x02\0\x10\0data\x02\0\0\0\0\x40";
 
 fn hitnormal(index: u32) -> SampleIdentity {

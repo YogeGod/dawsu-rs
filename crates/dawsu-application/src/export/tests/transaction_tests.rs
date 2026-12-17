@@ -127,3 +127,63 @@ fn transaction_cancel_after_ledger_publish_restores_absence() {
     assert!(!ledger_path.exists());
     assert!(plan.mix_paths().all(|p| !p.exists()));
 }
+
+#[test]
+fn publisher_copy_reconciles_only_written_names_and_restores_exact_metadata_on_failure() {
+    for fail in [true, false] {
+        let (scratch, mut app) = mixed_preview(if fail { "publisher-copy-error" } else { "publisher-copy" });
+        let plan = app.output_review.take().unwrap();
+        let data = &app.data_root;
+        let folder = plan.source.parent().unwrap();
+        let mut manifest = crate::ExportOwnershipManifest::default();
+        let name = plan.mixes[0].path.file_name().unwrap().to_str().unwrap();
+        manifest.owned_samples.insert(name.to_ascii_uppercase(), "old".into());
+        manifest.owned_samples.insert("unrelated.wav".into(), "still owned".into());
+        export_manifest::save_manifest(data, folder, &manifest).unwrap();
+        let path = export_manifest::manifest_path(data, folder);
+        let before = std::fs::read(&path).unwrap();
+        if fail {
+            let _guard = crate::original_snapshot::writer(data, folder).unwrap();
+            dawsu_foundation::safe_write::write_new(&crate::original_snapshot::snapshot_dir(data, folder).join("created.json"), b"{").unwrap();
+        }
+        let result = transaction::write(data, &plan, &scratch.path("backups"), &|| false, None);
+        if fail {
+            assert!(result.is_err());
+            assert_eq!(std::fs::read(path).unwrap(), before);
+            assert!(plan.mix_paths().all(|p| !p.exists()));
+        } else {
+            result.unwrap();
+            manifest.owned_samples.remove(&name.to_ascii_uppercase());
+            assert_eq!(transaction::strict(data, folder).unwrap().owned_samples, manifest.owned_samples);
+        }
+    }
+}
+
+#[test]
+fn publisher_direct_collapses_legacy_alias() {
+    let (scratch, mut app) = mixed_preview("publisher-direct");
+    let plan = app.export.preview.take().unwrap().plan;
+    let folder = plan.source.parent().unwrap();
+    let data = &app.data_root;
+    let mut manifest = crate::ExportOwnershipManifest::default();
+    let name = plan.mixes[0].path.file_name().unwrap().to_str().unwrap();
+    manifest.owned_samples.insert(name.to_ascii_uppercase(), "old".into());
+    export_manifest::save_manifest(data, folder, &manifest).unwrap();
+    let backups = scratch.path("backups");
+    let payload = PendingManifestCommit {
+        mapset_root: folder.to_owned(),
+        backups: backups.clone(),
+        staged_manifest_entries: Vec::new(),
+        tick_writes: Default::default(),
+        active_sample_names: BTreeSet::new(),
+        retained_names: app.document_keeps(),
+        auto_cleanup_stale: false,
+        take_over_samples: false,
+        keep: app.keep_context(),
+    };
+    let stamp = transaction::fingerprint(data, folder).unwrap();
+    transaction::write(data, &plan, &backups, &|| false, Some((payload, stamp))).unwrap();
+    let claims = transaction::strict(data, folder).unwrap().owned_samples;
+    assert!(!claims.contains_key(&name.to_ascii_uppercase()));
+    assert_eq!(claims[&name.to_ascii_lowercase()], plan.mixes[0].digest());
+}
