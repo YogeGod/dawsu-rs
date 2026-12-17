@@ -9,6 +9,26 @@ use dawsu_application::media_pool::{MediaLocation, MediaPoolCache, normalize_cus
 use dawsu_application::media_pool_query::{BitDepthFilter, ChannelFilter, DateFilter, MediaQuery, SampleRateFilter, SizeFilter};
 use eframe::egui::{self, CornerRadius, RichText, Stroke};
 
+/// Opens the OS folder picker and adds the chosen folder to the user's custom media folders,
+/// switching the browser straight to it.
+pub(crate) fn pick_and_add_custom_folder(app: &mut Application, state: &mut Browser) {
+    let Some(folder) = rfd::FileDialog::new().set_title("Add media folder").pick_folder() else {
+        return;
+    };
+    app.update_preferences(|pr| {
+        pr.custom_media_folders.push(folder.clone());
+        pr.custom_media_folders = normalize_custom_folders(std::mem::take(&mut pr.custom_media_folders));
+    });
+    app.save_preferences();
+    let candidate = MediaLocation::Custom { path: folder };
+    if resolve_location_root(app, &candidate).is_ok() {
+        state.switch_location(candidate);
+        app.cancel_media_preview();
+    } else {
+        app.set_error(Some(format!("Up to {} custom media folders can be saved. Remove one first.", dawsu_application::media_pool::MAX_CUSTOM_MEDIA_FOLDERS)));
+    }
+}
+
 /// Renders the top bar: `Location` selector dropdown, `Refresh` icon button, and `Filters` toggle.
 pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browser, pool_cache: &MediaPoolCache, fingerprints: &SampleFingerprintCache) {
     let p = crate::theme::palette();
@@ -75,22 +95,8 @@ pub fn show_top_bar(ui: &mut egui::Ui, app: &mut Application, state: &mut Browse
             state.switch_location(next);
             app.cancel_media_preview();
         }
-        if add_custom && let Some(folder) = rfd::FileDialog::new().set_title("Add media folder").pick_folder() {
-            app.update_preferences(|pr| {
-                pr.custom_media_folders.push(folder.clone());
-                pr.custom_media_folders = normalize_custom_folders(std::mem::take(&mut pr.custom_media_folders));
-            });
-            app.save_preferences();
-            let candidate = MediaLocation::Custom { path: folder };
-            if resolve_location_root(app, &candidate).is_ok() {
-                state.switch_location(candidate);
-                app.cancel_media_preview();
-            } else {
-                app.set_error(Some(format!(
-                    "Up to {} custom media folders can be saved. Remove one first.",
-                    dawsu_application::media_pool::MAX_CUSTOM_MEDIA_FOLDERS
-                )));
-            }
+        if add_custom {
+            pick_and_add_custom_folder(app, state);
         }
         if remove_custom && let MediaLocation::Custom { path } = &state.location {
             let target = path.clone();

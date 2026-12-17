@@ -85,6 +85,9 @@ pub fn show_wide(ui: &mut egui::Ui, app: &mut Application, scene: Option<&SceneS
                         egui::ScrollArea::vertical().id_salt("browser-tree").max_height(body.height() - 70.0).auto_shrink([false, false]).show(ui, |ui| {
                             let current = state.query.folder.clone();
                             if let Some(picked) = tree_ui::show(ui, &tree, &root_name, current.as_deref(), &mut state.tree_expanded) {
+                                if picked != state.query.folder {
+                                    state.filters.packs.clear();
+                                }
                                 state.query.folder = picked;
                             }
                         });

@@ -48,10 +48,13 @@ pub fn make_toast(input: &Input, id: u64) -> Toast {
     }
 }
 
-/// `pushToast`: newest first; over the cap the oldest timed toast goes, a sticky one never.
+/// `pushToast`: newest first; coalesces duplicate non-sticky `"Saved"` toasts so a single save
+/// plus its post-save sweep never stacks two `"Saved"` cards; over the cap the oldest timed toast
+/// goes, a sticky one never.
 pub fn push_toast(list: &[Toast], item: Toast, cap: usize) -> Vec<Toast> {
+    let coalesce_saved = !item.sticky && item.title == "Saved";
     let mut next = vec![item];
-    next.extend_from_slice(list);
+    next.extend(list.iter().filter(|t| !(coalesce_saved && !t.sticky && t.title == "Saved")).cloned());
     while next.len() > cap {
         let Some(oldest) = next.iter().rposition(|t| !t.sticky) else { break };
         next.remove(oldest);
@@ -249,5 +252,16 @@ mod tests {
         let sticky = make_toast(&input("error", ""), 1);
         assert_eq!(resume_toast(&sticky, 10.0), sticky);
         assert_eq!(pause_toast(&sticky, 20.0), sticky);
+
+        // Coalescing: a second non-sticky "Saved" toast replaces the first instead of stacking.
+        let first_saved = make_toast(&Input { tone: "success", title: "Saved".into(), body: "Saved with backup".into(), ..Input::default() }, 10);
+        let second_saved = make_toast(
+            &Input { tone: "success", title: "Saved".into(), body: "Saved with backup · Removed 3 unused sample files".into(), ..Input::default() },
+            11,
+        );
+        let other = make_toast(&input("info", "Other"), 12);
+        let list = push_toast(&push_toast(&push_toast(&[], first_saved, 4), other, 4), second_saved, 4);
+        assert_eq!(ids(&list), [11, 12]);
+        assert!(list[0].body.contains("Removed 3 unused"));
     }
 }
