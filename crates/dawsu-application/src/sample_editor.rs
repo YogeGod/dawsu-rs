@@ -793,6 +793,37 @@ mod tests {
     }
 
     #[test]
+    fn ranking_checks_follow_pending_bounce_and_undo() {
+        fn short_sample(checks: &mut crate::rc_audit::Checks, app: &Application) -> bool {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some(report) = checks.poll(app)
+                    && !checks.checking()
+                {
+                    return report.findings.iter().any(|row| row.message.contains("under 25 ms"));
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let (_scratch, mut app, path) = open_test_map("rc-bounce");
+        let original = std::fs::read(&path).unwrap();
+        let mut checks = crate::rc_audit::Checks::default();
+        assert!(!short_sample(&mut checks, &app));
+        let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
+        let row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).unwrap();
+        app.open_sample_editor_for_lane(row).unwrap();
+        wait_for_render(&mut app);
+        app.sample_editor_set_recipe(SampleEditRecipe { trim_start_ms: 85.0, ..Default::default() }, true);
+        wait_for_render(&mut app);
+        app.sample_editor_bounce_replace_lane(false).unwrap();
+        assert!(short_sample(&mut checks, &app));
+        app.undo_with_layout().unwrap();
+        assert!(!short_sample(&mut checks, &app));
+        assert_eq!(std::fs::read(path).unwrap(), original);
+    }
+
+    #[test]
     fn recipe_edits_do_not_bump_view_state_token_and_bounce_reverts_in_one_undo() {
         let (_scratch, mut app, _osu) = open_test_map("se-bounce-undo");
         let clap = SampleIdentity::Standard { set: SampleSet::Normal, sound: Sound::Hit(Hitsound::Clap), index: CustomIndex::new(1) };
