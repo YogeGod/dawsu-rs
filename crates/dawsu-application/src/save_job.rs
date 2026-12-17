@@ -26,20 +26,14 @@ pub(crate) struct PendingSave {
 impl PendingSave {
     pub(crate) fn finish(mut self, cancel: &dyn Fn() -> bool) -> JobResult {
         let (path, diagnostics) = (self.plan.path.clone(), mix_notes::problems(&self.plan.mix_files.staged, &self.plan.out, &self.plan.path));
-        let result = path
-            .parent()
-            .ok_or_else(|| "Missing mapset folder".to_string())
-            .and_then(|folder| {
-                if crate::practice::is_practice_mapset_path(folder) {
-                    let root = crate::practice::practice_project_root_for(folder).ok_or("Missing practice session")?;
-                    let _guard = crate::original_snapshot::lock(&root, folder)?;
-                    return self.plan.apply(self.project.as_mut(), cancel);
-                }
-                let _guard = crate::original_snapshot::writer(&self.data_root, folder)?;
-                let saved = self.plan.apply(self.project.as_mut(), cancel)?;
-                crate::original_snapshot::record_map(&self.data_root, &path, false)?;
-                Ok(saved)
-            });
+        let result = path.parent().ok_or_else(|| "Missing mapset folder".to_string()).and_then(|folder| {
+            if crate::practice::is_practice_mapset_path(folder) {
+                let root = crate::practice::practice_project_root_for(folder).ok_or("Missing practice session")?;
+                let _guard = crate::original_snapshot::lock(&root, folder)?;
+                return self.plan.apply(self.project.as_mut(), cancel);
+            }
+            crate::export::transaction::save(&self.data_root, self.plan, &mut self.project, cancel)
+        });
         JobResult::Save {
             job: SaveJob {
                 document_generation: self.document_generation,

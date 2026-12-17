@@ -604,24 +604,24 @@ impl Application {
         if preview.options.write_mode == ExportWriteMode::HitsoundOnly {
             return Ok(self.start_hitsound_only_write(preview));
         }
-        let export_options = preview.options.clone();
 
         // Direct write: defer ownership manifest commit & stale cleanup until the write succeeds.
-        let mapset_root = preview.plan.source.parent().map(PathBuf::from);
+        let mapset_root = preview.plan.source.parent().ok_or("Missing mapset folder")?.to_owned();
+        let stamp = self.export.stamp.take().ok_or("Preview Export again.")?;
         let retained_names = self.document_keeps();
         let tick_writes = std::mem::take(&mut preview.plan.tick_writes);
-        self.export.pending_manifest = mapset_root.map(|root| PendingManifestCommit {
-            mapset_root: root,
+        let payload = PendingManifestCommit {
+            mapset_root,
             backups: backups.clone(),
             staged_manifest_entries: Vec::new(),
             tick_writes,
             active_sample_names: BTreeSet::new(),
             retained_names,
-            auto_cleanup_stale: export_options.auto_cleanup_stale,
-            take_over_samples: export_options.take_over_samples,
+            auto_cleanup_stale: preview.options.auto_cleanup_stale,
+            take_over_samples: preview.options.take_over_samples,
             keep: self.keep_context(),
-        });
-        self.write_reviewed(preview.plan, backups);
+        };
+        self.write_reviewed(preview.plan, backups, Some((payload, stamp)));
         Ok(self.export.begin_write())
     }
 
@@ -976,6 +976,9 @@ mod tests {
         app
     }
 
+    #[cfg(test)]
+    mod transaction_tests;
+
     fn wait_main(app: &mut Application) {
         let deadline = Instant::now() + Duration::from_secs(10);
         // A Direct write's clean-up reports after the write, from its worker.
@@ -1114,10 +1117,9 @@ mod tests {
         assert_eq!(app.export_status().preview.unwrap().plan.mixes.len(), 0);
     }
 
-    #[test]
-    fn export_preview_stages_the_same_sample_mixes_as_copy() {
+    fn mixed_preview(name: &str) -> (Scratch, Application) {
         // Two samples at one moment need a mix in the target (tests/copy_mixes.rs).
-        let scratch = Scratch::new("export-parity-mix");
+        let scratch = Scratch::new(name);
         let header = "osu file format v14\n[General]\nMode:0\n[Metadata]\nArtist:Artist\nTitle:Title\nCreator:Mapper\nVersion:Test\n[TimingPoints]\n0,500,4,1,0,100,1,0\n[HitObjects]\n";
         let source = scratch.path("source.osu");
         let target = scratch.path("target.osu");
@@ -1131,7 +1133,13 @@ mod tests {
             std::fs::write(scratch.path(name), wav).unwrap();
         }
         let options = ExportOptions { targets: vec![target.canonicalize().unwrap()], ..ExportOptions::default() };
-        let mut app = assert_parity(&source.canonicalize().unwrap(), options);
+        let app = assert_parity(&source.canonicalize().unwrap(), options);
+        (scratch, app)
+    }
+
+    #[test]
+    fn export_preview_stages_the_same_sample_mixes_as_copy() {
+        let (_scratch, mut app) = mixed_preview("export-parity-mix");
         let preview = app.export_status().preview.unwrap();
         assert!(!preview.plan.mixes.is_empty());
         let (id, waves) = (preview.id, preview.plan.mix_paths().map(PathBuf::from).collect::<Vec<_>>());

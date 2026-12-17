@@ -1,0 +1,191 @@
+//! Write-ahead evidence for reviewed output and Save. The caller holds all mapset
+//! locks until publication, bookkeeping and any guarded rollback are finished.
+use super::*;
+use crate::{mixes::StagedMix, project::Project};
+
+#[derive(Serialize)]
+struct Entry {
+    path: PathBuf,
+    prior: Option<PathBuf>,
+    before: Option<String>,
+    planned: Option<String>,
+    #[serde(skip)]
+    ledger: Option<pending::Ledger>,
+}
+
+impl Entry {
+    fn current(&self) -> Result<Option<String>, String> {
+        Ok(optional(&self.path)?.as_deref().map(sha256_hex))
+    }
+
+    fn restore(&self) -> Result<(), String> {
+        let now = self.current()?;
+        if now == self.before {
+            return Ok(());
+        }
+        // Only restore published files whose contents still match our write.
+        // Private metadata is serialized by the mapset and ledger locks.
+        if self.planned.is_some() && now != self.planned {
+            return Err(format!("External change to {}", self.path.display()));
+        }
+        if let Some(prior) = &self.prior {
+            let bytes = fs::read(prior).map_err(err)?;
+            if self.before != Some(sha256_hex(&bytes)) {
+                return Err(format!("Damaged recovery copy {}", prior.display()));
+            }
+            if now.is_some() {
+                safe_write::write_new(&self.path, &bytes).map_err(err)?;
+            } else {
+                safe_write::create(&self.path, &bytes).map_err(err)?;
+            }
+        } else {
+            fs::remove_file(&self.path).map_err(err)?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Journal {
+    dir: PathBuf,
+    entries: Vec<Entry>,
+    markers: Vec<PathBuf>,
+    armed: bool,
+}
+
+impl Journal {
+    pub(super) fn new(data: &Path) -> Result<Self, String> {
+        let parent = data.join("mapset-locks");
+        let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_nanos();
+        let dir = parent.join(format!("write-{}-{timestamp}", std::process::id()));
+        fs::create_dir(&dir).map_err(err)?;
+        Ok(Self { dir, entries: Vec::new(), markers: Vec::new(), armed: false })
+    }
+
+    pub(super) fn folder(&mut self, data: &Path, folder: &Path) -> Result<(), String> {
+        let root = folder.canonicalize().map_err(err)?;
+        let marker = data.join("mapset-locks").join(pending::mapset_key(&root)).with_extension("journal");
+        if !self.markers.contains(&marker) {
+            self.markers.push(marker);
+            let dir = original_snapshot::snapshot_dir(data, &root);
+            self.track(&dir.join("after-revert.json"), None)?;
+            self.track(&dir.join("created.json"), None)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn track(&mut self, path: &Path, planned: Option<String>) -> Result<(), String> {
+        let bytes = optional(path)?;
+        let before = bytes.as_deref().map(sha256_hex);
+        let prior = if let Some(bytes) = bytes {
+            let p = self.dir.join(format!("prior-{}", self.entries.len()));
+            safe_write::create(&p, &bytes).map_err(err)?;
+            if fs::read(&p).map_err(err)? != bytes {
+                return Err(format!("Failed to verify {}", p.display()));
+            }
+            Some(p)
+        } else {
+            None
+        };
+        self.entries.push(Entry { path: path.to_owned(), prior, before, planned, ledger: None });
+        Ok(())
+    }
+
+    pub(super) fn samples<'a>(&mut self, ledger: Option<&pending::Ledger>, mixes: impl Iterator<Item = &'a StagedMix>) -> Result<(), String> {
+        if let Some(ledger) = ledger {
+            ledger.scoped(|p| self.track(p, None))?;
+            self.entries.last_mut().unwrap().ledger = Some(ledger.clone());
+        }
+        for mix in mixes.filter(|m| !m.is_reused()) {
+            self.track(&mix.path, Some(mix.digest()))?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn arm(&mut self) -> Result<(), String> {
+        let bytes = serde_json::to_vec(&self.entries).map_err(err)?;
+        for (i, marker) in self.markers.iter().enumerate() {
+            if let Err(e) = safe_write::create(marker, &bytes) {
+                self.armed = true;
+                for prior in &self.markers[..i] {
+                    fs::remove_file(prior).map_err(err)?;
+                }
+                self.armed = false;
+                return Err(err(e));
+            }
+        }
+        self.armed = true;
+        Ok(())
+    }
+
+    fn release(&mut self) -> Result<(), String> {
+        for marker in &self.markers {
+            fs::remove_file(marker).map_err(|e| format!("Could not clear {}: {e}", marker.display()))?;
+        }
+        self.armed = false;
+        Ok(())
+    }
+
+    fn interrupted(&self, cause: String, detail: String) -> String {
+        format!("{cause}. Disk changes may remain ({detail}). Recovery required: {}", self.markers[0].display())
+    }
+
+    // apply() already unwinds its own outputs and may intentionally leave a
+    // staged project for recovery. Never undo someone else's conflicting edit.
+    pub(super) fn applied<T>(&mut self, result: Result<T, String>) -> Result<T, String> {
+        let Err(cause) = result else { return result };
+        for entry in &self.entries {
+            if entry.planned.is_some() && entry.current().as_ref() != Ok(&entry.before) {
+                return Err(self.interrupted(cause, entry.path.display().to_string()));
+            }
+        }
+        // Publication can leave an empty ledger or reorder replaced entries.
+        for entry in &self.entries {
+            if let Some(ledger) = &entry.ledger
+                && let Err(detail) = ledger.scoped(|_| entry.restore())
+            {
+                return Err(self.interrupted(cause, detail));
+            }
+        }
+        self.release()?;
+        Err(cause)
+    }
+
+    pub(super) fn finish<T>(mut self, result: Result<T, String>, project: Option<&Project>) -> Result<T, String> {
+        if let Err(cause) = result {
+            let rollback = (|| {
+                if let Some(project) = project {
+                    project.check_current()?;
+                }
+                // Restore difficulties before removing any sample they may use.
+                for entry in self.entries.iter().rev() {
+                    if let Some(ledger) = &entry.ledger {
+                        ledger.scoped(|_| entry.restore())?;
+                    } else {
+                        entry.restore()?;
+                    }
+                }
+                Ok(())
+            })();
+            if let Err(detail) = rollback {
+                return Err(self.interrupted(cause, detail));
+            }
+            self.release()?;
+            return Err(cause);
+        }
+        self.release().map_err(|e| format!("Files written. {e}"))?;
+        result
+    }
+}
+
+impl Drop for Journal {
+    fn drop(&mut self) {
+        if !self.armed {
+            for entry in &self.entries {
+                if let Some(prior) = &entry.prior {
+                    let _ = fs::remove_file(prior);
+                }
+            }
+            let _ = fs::remove_dir(&self.dir);
+        }
+    }
+}
