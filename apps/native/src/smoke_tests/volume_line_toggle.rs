@@ -72,6 +72,38 @@ fn volume_controller_lane_toggles_between_per_note_and_line_and_edits_uniformly(
         assert_eq!(hits.moment(MomentId(2)).volume(), 80);
     }
 
+    // Clicking inside the Line canvas adds a Step point by default, and Ctrl+Z / Ctrl+Y undo and redo it.
+    let before_points = harness.state().app.editor_volume_line().points;
+    let canvas_rect = harness.get_by_role_and_label(egui::accesskit::Role::Canvas, "Volume line editor").rect();
+    let click_at = egui::pos2(canvas_rect.left() + canvas_rect.width() * 0.45, canvas_rect.top() + canvas_rect.height() * 0.65);
+    harness.input_mut().events.push(egui::Event::PointerMoved(click_at));
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: click_at,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(2);
+    harness.input_mut().events.push(egui::Event::PointerButton {
+        pos: click_at,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run_steps(3);
+    let after_click = harness.state().app.editor_volume_line().points;
+    assert_eq!(after_click.len(), before_points.len() + 1, "clicking empty space in Line mode adds a point");
+    let added = after_click.iter().find(|pt| !before_points.contains(pt)).expect("newly added point");
+    assert_eq!(added.curve, CurveKind::Step, "newly added volume line points default to Step");
+
+    harness.key_press_modifiers(CTRL, egui::Key::Z);
+    harness.run_steps(3);
+    assert_eq!(harness.state().app.editor_volume_line().points, before_points, "Ctrl+Z removes the added volume point");
+
+    harness.key_press_modifiers(CTRL, egui::Key::Y);
+    harness.run_steps(3);
+    assert_eq!(harness.state().app.editor_volume_line().points, after_click, "Ctrl+Y restores the added volume point");
+
     // Toggle back to Per-note mode via the real segmented tab.
     harness.get_by_role_and_label(egui::accesskit::Role::Tab, "Per-note").click();
     harness.run_steps(3);

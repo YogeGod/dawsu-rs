@@ -83,9 +83,11 @@ fn maps_before_version_6_use_the_old_stacking() {
 }
 
 #[test]
-fn taiko_maps_have_no_playfield() {
-    let text = "osu file format v14\n\n[General]\nMode: 1\n\n[HitObjects]\n100,100,1000,1,0\n";
-    assert!(playfield(&OsuFile::read(text.as_bytes().to_vec()).file).is_none());
+fn taiko_and_catch_maps_have_no_playfield() {
+    for mode in [1, 2] {
+        let text = format!("osu file format v14\n\n[General]\nMode: {mode}\n\n[HitObjects]\n100,100,1000,1,0\n");
+        assert!(playfield(&OsuFile::read(text.as_bytes().to_vec()).file).is_none(), "mode {mode} must not produce a playfield");
+    }
 }
 
 #[test]
@@ -95,6 +97,11 @@ fn every_save_pack_map_has_a_playfield_with_every_object() {
     for (name, path) in dawsu_test_support::save_pack_files() {
         let file = OsuFile::read(std::fs::read(&path).unwrap()).file;
         let Answer::Objects(objects) = answer(&file, &[]) else { continue };
+        let mode = file.general("Mode").and_then(|m| m.trim().parse::<i32>().ok()).unwrap_or(0);
+        if mode == 2 {
+            assert!(playfield(&file).is_none(), "{name}: osu!catch must have no map preview playfield");
+            continue;
+        }
         let field = playfield(&file).unwrap_or_else(|| panic!("{name}: no playfield"));
         assert_eq!(field.objects.len(), objects.len(), "{name}");
         for object in &field.objects {

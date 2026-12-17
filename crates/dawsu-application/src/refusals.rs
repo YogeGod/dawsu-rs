@@ -21,7 +21,7 @@ fn mode_name(mode: i32) -> String {
 pub(crate) fn open(outcome: &Decompiled) -> String {
     match outcome {
         Decompiled::Done(_) => unreachable!("a read difficulty is not a refusal"),
-        Decompiled::UnsupportedMode { mode } => format!("This is {} difficulty. dawsu! edits osu!standard difficulties only.", mode_name(*mode)),
+        Decompiled::UnsupportedMode { mode } => format!("This is {} difficulty. dawsu! edits osu!standard and osu!catch difficulties only.", mode_name(*mode)),
         Decompiled::Cancelled => "Opening the difficulty was cancelled.".into(),
     }
 }
@@ -56,7 +56,9 @@ pub(crate) fn copy(outcome: &CopyOutcome) -> String {
 pub(crate) fn copy_target(outcome: &TargetOutcome) -> String {
     match outcome {
         TargetOutcome::Planned(_) => unreachable!("a planned Copy target is not a refusal"),
-        TargetOutcome::UnsupportedMode { mode } => format!("this is {} difficulty, and Copy writes to osu!standard difficulties only", mode_name(*mode)),
+        TargetOutcome::UnsupportedMode { mode } => {
+            format!("this is {} difficulty, and Copy writes to osu!standard and osu!catch difficulties only", mode_name(*mode))
+        }
         TargetOutcome::Refused(why) => why.clone(),
     }
 }
@@ -162,6 +164,9 @@ mod tests {
         let path = PathRefusal { path: "C:/a.wav".into(), reason: "absolute and network paths are not allowed" };
         assert_plain(&[path], file_name);
         assert_plain(&[SnapSpacingError::Zero, SnapSpacingError::LongAndFraction], |error| snap(2, 3, *error));
-        assert_eq!(open(&Decompiled::UnsupportedMode { mode: 3 }), "This is an osu!mania difficulty. dawsu! edits osu!standard difficulties only.");
+        assert_eq!(
+            open(&Decompiled::UnsupportedMode { mode: 3 }),
+            "This is an osu!mania difficulty. dawsu! edits osu!standard and osu!catch difficulties only."
+        );
     }
 }

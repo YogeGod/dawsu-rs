@@ -543,7 +543,7 @@ pub struct Application {
     pub(crate) media_preview: media_preview::MediaPreviewState,
     pub(crate) sample_editor: sample_editor::SampleEditorState,
     pub(crate) live_sync: live_sync::LiveSyncHandle,
-    editor_volume_line: Option<(u64, u64, VolumeEnvelope)>,
+    editor_volume_line: volume_line::EditorVolumeLineHistory,
     prev_volume_line_mode: Option<bool>,
     #[cfg(test)]
     drum_vst_restore_hold: Option<Arc<AtomicBool>>,
@@ -788,7 +788,7 @@ impl Application {
             media_preview: Default::default(),
             sample_editor: Default::default(),
             live_sync,
-            editor_volume_line: None,
+            editor_volume_line: volume_line::EditorVolumeLineHistory::default(),
             prev_volume_line_mode: None,
             #[cfg(test)]
             drum_vst_restore_hold: None,

@@ -333,6 +333,7 @@ impl Application {
         if layout_changed {
             let _ = self.save_session();
         }
+        self.sync_document_volume_line();
         self.resync_shared_base_track_snapshot();
         Ok(())
     }
@@ -368,6 +369,7 @@ impl Application {
         if layout_changed {
             let _ = self.save_session();
         }
+        self.sync_document_volume_line();
         self.resync_shared_base_track_snapshot();
         Ok(())
     }

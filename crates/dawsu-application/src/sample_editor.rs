@@ -128,8 +128,8 @@ pub(crate) struct SampleEditorState {
     pub(crate) recipe: SampleEditRecipe,
     undo: VecDeque<SampleEditRecipe>,
     redo: Vec<SampleEditRecipe>,
-    ab_original: bool,
-    looping: bool,
+    pub(crate) ab_original: bool,
+    pub(crate) looping: bool,
     view_start_frac: f32,
     view_end_frac: f32,
     pub(crate) error: Option<String>,
@@ -137,6 +137,7 @@ pub(crate) struct SampleEditorState {
     pub(crate) pending_rerender: bool,
     play_when_ready: Option<f32>,
     headless_playback: Option<(Instant, f64, f64, bool)>,
+    pub(crate) last_live_vst_rerender: Option<Instant>,
     pub(crate) vst: SampleEditorVstState,
 }
 
@@ -195,6 +196,7 @@ impl SampleEditorState {
         self.pending_rerender = false;
         self.play_when_ready = None;
         self.headless_playback = None;
+        self.last_live_vst_rerender = None;
         self.bump();
     }
 }
@@ -267,11 +269,34 @@ impl Application {
 
     /// Closes the Sample Editor, cancelling pending renders and stopping only Sample Editor audition playback.
     pub fn close_sample_editor(&mut self) {
+        let had_lane = matches!(self.sample_editor.target, Some(SampleEditTarget::Lane { .. }));
         self.sample_editor_stop();
         self.unload_sample_editor_vst3();
         if self.sample_editor.open || self.sample_editor.render_rx.is_some() {
             self.sample_editor.clear();
         }
+        if had_lane && !self.async_jobs.mapset_overview.playback.export_preview {
+            self.sync_audio();
+        }
+    }
+
+    /// Live playback-only clip override while the Sample Editor is open for a lane in the active
+    /// difficulty and A/B Original is off. Never consulted by Save, Export, Bounce, or RC checks.
+    pub(crate) fn sample_editor_live_lane_clip(&self, hits: &dawsu_hitsounding::Hitsounds, played: &SampleIdentity) -> Option<&Arc<AudioClip>> {
+        if !self.sample_editor.open || self.sample_editor.ab_original {
+            return None;
+        }
+        let Some(SampleEditTarget::Lane { doc_generation, lane, .. }) = &self.sample_editor.target else {
+            return None;
+        };
+        if *doc_generation != self.document_generation {
+            return None;
+        }
+        let target_played = hits.lane(lane)?.plays_as();
+        if &target_played != played {
+            return None;
+        }
+        self.sample_editor.edited_clip.as_ref()
     }
 
     pub fn sample_editor_is_open(&self) -> bool {
@@ -440,11 +465,16 @@ impl Application {
         if !self.sample_editor.open || self.sample_editor.ab_original == original {
             return;
         }
-        let was_playing = self.sample_editor_playback_state().0;
+        let (was_playing, frac) = self.sample_editor_playback_state();
         self.sample_editor.ab_original = original;
         self.sample_editor.bump();
         if was_playing {
-            self.sample_editor_play_from(0.0);
+            self.play_sample_editor_clip_now(frac.unwrap_or(0.0));
+        }
+        if matches!(self.sample_editor.target, Some(SampleEditTarget::Lane { doc_generation, .. }) if doc_generation == self.document_generation)
+            && !self.async_jobs.mapset_overview.playback.export_preview
+        {
+            self.sync_audio();
         }
     }
 
@@ -452,8 +482,12 @@ impl Application {
         if !self.sample_editor.open || self.sample_editor.looping == looping {
             return;
         }
+        let (was_playing, frac) = self.sample_editor_playback_state();
         self.sample_editor.looping = looping;
         self.sample_editor.bump();
+        if was_playing {
+            self.play_sample_editor_clip_now(frac.unwrap_or(0.0));
+        }
     }
 
     /// Loads a second sample (Layer B) from disk into the open Sample Editor without touching `view_revision`.
@@ -696,6 +730,7 @@ impl Application {
         };
         let Some(received) = received else { return };
         self.sample_editor.render_rx = None;
+        let mut rendered_ready = false;
         match received {
             Ok(outcome) if outcome.generation == self.sample_editor.generation => {
                 self.sample_editor.vst.apply_slot_reports(&outcome.slot_reports);
@@ -723,6 +758,7 @@ impl Application {
                         self.sample_editor.layer_b_waveform = layer_b_waveform;
                         self.sample_editor.health = Some(ok.health);
                         self.sample_editor.error = None;
+                        rendered_ready = true;
                     }
                     RenderResult::Cancelled => {}
                     RenderResult::Err(err) => {
@@ -735,6 +771,19 @@ impl Application {
             Err(()) => {
                 self.sample_editor.error = Some("Sample render stopped unexpectedly.".into());
                 self.sample_editor.bump();
+            }
+        }
+        if rendered_ready && !self.sample_editor.ab_original {
+            if matches!(self.sample_editor.target, Some(SampleEditTarget::Lane { doc_generation, .. }) if doc_generation == self.document_generation)
+                && !self.async_jobs.mapset_overview.playback.export_preview
+            {
+                self.sync_audio();
+            }
+            if self.sample_editor.looping
+                && self.sample_editor.play_when_ready.is_none()
+                && let (true, frac) = self.sample_editor_playback_state()
+            {
+                self.play_sample_editor_clip_now(frac.unwrap_or(0.0));
             }
         }
         if self.sample_editor.pending_rerender {
@@ -1058,5 +1107,58 @@ mod tests {
         assert!(!wait_for_render(&mut app).leading_silence_trims_nothing, "snap off, start before the onset: the silence is trimmed");
         app.sample_editor_set_recipe(leading(30.0, true), true);
         assert!(!wait_for_render(&mut app).leading_silence_trims_nothing, "snap on, start above 0: unclear, so no message");
+    }
+
+    #[test]
+    fn live_fx_updates_loop_playback_and_map_playback_without_mutating_persisted_lane_clip() {
+        let (_scratch, mut app, _) = open_test_map("se-live-fx-loop-and-map");
+        let clap = app
+            .document()
+            .unwrap()
+            .composer
+            .hitsounds()
+            .moment(dawsu_hitsounding::MomentId(0))
+            .hits()
+            .find(|l| matches!(l, SampleIdentity::Standard { sound: Sound::Hit(Hitsound::Clap), .. }))
+            .expect("clap hit on moment 0")
+            .clone();
+        let clap_row = app.document().unwrap().composer.lanes.iter().position(|l| l == &clap).expect("clap lane row");
+        let original_len = app.clip_for_lane(&clap).unwrap().samples.len();
+
+        app.open_sample_editor_for_lane(clap_row).unwrap();
+        wait_for_render(&mut app);
+
+        // 1. Start looped audition and change time_stretch -> looping playback hot-swaps to the new duration.
+        app.sample_editor_set_looping(true);
+        app.sample_editor_play_from(0.0);
+        let initial_dur = app.sample_editor.headless_playback.expect("headless loop active").2;
+        assert!(app.sample_editor.headless_playback.unwrap().3, "loop flag active");
+
+        app.sample_editor_set_recipe(SampleEditRecipe { time_stretch: 2.0, ..Default::default() }, true);
+        wait_for_render(&mut app);
+
+        let updated = app.sample_editor.headless_playback.expect("loop playback stays active after FX render");
+        assert!(updated.3, "loop remains active");
+        assert!(updated.2 > initial_dur * 1.8, "looping playback hot-swapped to 2x stretched clip: {initial_dur} -> {}", updated.2);
+
+        // 2. Map playback (`playback_clip` / `scheduled_sounds`) and lane audition hear the live edited clip.
+        let live_playback_len = app.listen_clip_for_lane(&clap).unwrap().samples.len();
+        assert!(live_playback_len > original_len * 18 / 10, "live lane playback uses edited clip");
+        let scheduled_clap_len =
+            app.scheduled_sounds(app.document().unwrap()).into_iter().find(|s| s.clip.samples.len() == live_playback_len).map(|s| s.clip.samples.len());
+        assert_eq!(scheduled_clap_len, Some(live_playback_len), "map playback schedule uses live edited clip");
+
+        // Persisted clip used by Save/Export/Bounce is completely untouched.
+        assert_eq!(app.clip_for_lane(&clap).unwrap().samples.len(), original_len);
+
+        // 3. Toggling A/B Original switches map playback back to the original clip immediately.
+        app.sample_editor_set_ab_original(true);
+        assert_eq!(app.listen_clip_for_lane(&clap).unwrap().samples.len(), original_len);
+        app.sample_editor_set_ab_original(false);
+        assert_eq!(app.listen_clip_for_lane(&clap).unwrap().samples.len(), live_playback_len);
+
+        // 4. Closing Sample Editor without bouncing reverts map playback to the original clip.
+        app.close_sample_editor();
+        assert_eq!(app.listen_clip_for_lane(&clap).unwrap().samples.len(), original_len);
     }
 }

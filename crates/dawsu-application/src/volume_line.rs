@@ -8,8 +8,83 @@
 use crate::Application;
 use dawsu_hitsounding::volume_envelope::{CurveKind, MAX_ENVELOPE_VOLUME, MIN_ENVELOPE_VOLUME, VolumeEnvelope, VolumePoint};
 use dawsu_hitsounding::{Hitsounds, MomentId};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::hash::{Hash, Hasher};
 
 const MAX_DERIVED_POINTS: usize = 64;
+
+/// Tracks exact `VolumeEnvelope` control points across `EditHistory` Undo/Redo steps for the open
+/// difficulty without losing user-placed nodes (including nodes between hits) or resurrecting
+/// stale envelopes after unrelated edits.
+#[derive(Default)]
+pub(crate) struct EditorVolumeLineHistory {
+    doc_generation: u64,
+    envelopes: HashMap<u64, (VolumeEnvelope, u64, bool)>,
+}
+
+impl EditorVolumeLineHistory {
+    pub(crate) fn on_save_generation_bump(&mut self, prev_gen: u64, next_gen: u64) {
+        if self.doc_generation == prev_gen {
+            self.doc_generation = next_gen;
+        }
+    }
+
+    fn get(&self, doc_generation: u64, cursor: u64, fp: u64) -> Option<&VolumeEnvelope> {
+        if self.doc_generation != doc_generation {
+            return None;
+        }
+        self.envelopes.get(&cursor).and_then(|(env, saved_fp, _)| (*saved_fp == fp).then_some(env))
+    }
+
+    fn get_for_save(&self, doc_generation: u64, cursor: u64, fp: u64) -> Option<&VolumeEnvelope> {
+        if self.doc_generation != doc_generation {
+            return None;
+        }
+        self.envelopes.get(&cursor).and_then(|(env, saved_fp, edited)| (*edited && *saved_fp == fp).then_some(env))
+    }
+
+    fn record_step(&mut self, doc_generation: u64, before: (u64, VolumeEnvelope, u64), after: (u64, VolumeEnvelope, u64)) {
+        let (before_cursor, before_env, before_fp) = before;
+        let (after_cursor, after_env, after_fp) = after;
+        if self.doc_generation != doc_generation {
+            self.doc_generation = doc_generation;
+            self.envelopes.clear();
+        }
+        self.envelopes.retain(|&k, _| k <= before_cursor);
+        self.envelopes.entry(before_cursor).or_insert((before_env, before_fp, false));
+        self.envelopes.insert(after_cursor, (after_env, after_fp, true));
+    }
+}
+
+/// Returns the `.osu` compile base with any edited Volume Line applied as green lines in
+/// `[TimingPoints]` (Step = green line at node; Ramp = green lines across ramp hits;
+/// per-object volumes cleared to 0 so `compile()` writes per-object volumes only for Per-note edits).
+pub(crate) fn compile_base_for_save(doc: &crate::Document) -> dawsu_osu_format::OsuFile {
+    match &doc.volume_line_envelope {
+        Some(env) if !env.is_empty() => dawsu_hitsounding::volume_envelope::apply_absolute_envelope_to_osu(&doc.compile_base, env).0,
+        _ => doc.compile_base.clone(),
+    }
+}
+
+fn volume_fingerprint(hits: &Hitsounds) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    hits.moments().len().hash(&mut h);
+    for m in hits.moments() {
+        if m.hits().next().is_some() {
+            (m.time().ms().round() as i64).hash(&mut h);
+            m.volume().hash(&mut h);
+            m.reference_volume().hash(&mut h);
+            m.has_hit_volume_overrides().hash(&mut h);
+        }
+    }
+    hits.bodies().len().hash(&mut h);
+    for b in hits.bodies() {
+        (b.start().ms().round() as i64).hash(&mut h);
+        b.volume().hash(&mut h);
+    }
+    h.finish()
+}
 
 /// Derives a simplified continuous `VolumeEnvelope` from all non-empty moments of `hits`.
 pub fn derive_volume_line(hits: &Hitsounds) -> VolumeEnvelope {
@@ -133,17 +208,15 @@ impl Application {
     }
 
     /// Current control-point envelope shown in the editor's Volume Line mode.
-    /// Returns the last edited envelope when the open document and undo position match, else
-    /// derives a clean envelope directly from the open difficulty's current moment volumes.
+    /// Returns the recorded envelope when the open document, undo cursor, and moment volumes match,
+    /// else derives a clean envelope directly from the open difficulty's current moment volumes.
     pub fn editor_volume_line(&self) -> VolumeEnvelope {
         let Some(doc) = self.document.as_ref() else {
             return VolumeEnvelope::default();
         };
-        let version = doc.composer.history.version();
-        if let Some((cached_gen, cached_ver, env)) = &self.editor_volume_line
-            && *cached_gen == self.document_generation
-            && *cached_ver == version
-        {
+        let cursor = doc.composer.history.evicted() + doc.composer.history.position() as u64;
+        let fp = volume_fingerprint(doc.composer.hitsounds());
+        if let Some(env) = self.editor_volume_line.get(self.document_generation, cursor, fp) {
             return env.clone();
         }
         derive_volume_line(doc.composer.hitsounds())
@@ -196,9 +269,12 @@ impl Application {
             return false;
         }
         let normalized = VolumeEnvelope::new(envelope.points);
+        let before_env = self.editor_volume_line();
         let Some(doc) = self.document.as_mut() else {
             return false;
         };
+        let before_cursor = doc.composer.history.evicted() + doc.composer.history.position() as u64;
+        let before_fp = volume_fingerprint(doc.composer.hitsounds());
         let floor = i32::from(MIN_ENVELOPE_VOLUME as u16);
         let eval = |ms: f64| if normalized.is_empty() { 100 } else { normalized.at(ms.round()).round().clamp(f64::from(floor), 100.0) as i32 };
         let body_targets: Vec<(usize, i32)> = doc.composer.hitsounds().bodies().iter().enumerate().map(|(idx, b)| (idx, eval(b.start().ms()))).collect();
@@ -222,8 +298,11 @@ impl Application {
             }
             m.has_hit_volume_overrides() || m.volume() != target
         }) || body_targets.iter().any(|&(idx, target)| doc.composer.hitsounds().bodies()[idx].volume() != target);
-        if needs_edit {
-            doc.composer.apply(label, |hits| {
+        if !needs_edit && normalized == before_env {
+            return true;
+        }
+        let _ = doc.composer.history.apply(label, true, |hits| {
+            if needs_edit {
                 for &(idx, target) in &body_targets {
                     if hits.bodies()[idx].volume() != target {
                         hits.set_body_volume(idx, target);
@@ -236,14 +315,26 @@ impl Application {
                         hits.set_volume(MomentId(idx), target);
                     }
                 }
-            });
+            }
+            Ok::<_, Infallible>(())
+        });
+        let after_cursor = doc.composer.history.evicted() + doc.composer.history.position() as u64;
+        let after_fp = volume_fingerprint(doc.composer.hitsounds());
+        doc.volume_line_envelope = Some(normalized.clone());
+        if needs_edit {
             self.sync_audio();
             self.refresh_recovery_edit();
         }
-        let version = self.document.as_ref().expect("open doc").composer.history.version();
-        self.editor_volume_line = Some((self.document_generation, version, normalized));
+        self.editor_volume_line.record_step(self.document_generation, (before_cursor, before_env, before_fp), (after_cursor, normalized, after_fp));
         self.bump_view_revision();
         true
+    }
+
+    pub(crate) fn sync_document_volume_line(&mut self) {
+        let Some(doc) = self.document.as_mut() else { return };
+        let cursor = doc.composer.history.evicted() + doc.composer.history.position() as u64;
+        let fp = volume_fingerprint(doc.composer.hitsounds());
+        doc.volume_line_envelope = self.editor_volume_line.get_for_save(self.document_generation, cursor, fp).cloned();
     }
 }
 
@@ -427,5 +518,105 @@ mod tests {
         }
         assert!(app.error.is_none(), "{:?}", app.error);
         assert_eq!(app.editor_volume_line().points, flattened.points, "deleted volume nodes must not reappear after Save");
+    }
+
+    #[test]
+    fn volume_line_undo_and_redo_restore_exact_points_including_between_hits() {
+        let scratch = Scratch::new("volume-line-undo-redo-points");
+        let (mut app, _) = open_map(&scratch, "0,500,4,1,0,80,1,0\r\n", "256,192,1000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n");
+
+        let base = app.editor_volume_line();
+        assert_eq!(
+            base.points,
+            vec![VolumePoint { time_ms: 1000, volume: 80, curve: CurveKind::Step }, VolumePoint { time_ms: 3000, volume: 80, curve: CurveKind::Step },]
+        );
+
+        // 1. Add a Step point between hits at 2000ms (80% -> doesn't change hit volumes yet).
+        let mut with_mid = base.clone();
+        with_mid.upsert(VolumePoint { time_ms: 2000, volume: 80, curve: CurveKind::Step });
+        assert!(app.apply_editor_volume_line(with_mid.clone(), "Volume line"));
+        assert_eq!(app.editor_volume_line().points, with_mid.points);
+        assert!(app.document().unwrap().composer.history.can_undo(), "adding a volume point must record an undo step even when hit volumes are unchanged");
+        assert!(app.document().unwrap().composer.history.is_dirty(), "adding a volume point between hits must mark the document dirty for Save");
+
+        // 2. Move the 3000ms point down to 40%.
+        let mut with_drop = with_mid.clone();
+        with_drop.upsert(VolumePoint { time_ms: 3000, volume: 40, curve: CurveKind::Step });
+        assert!(app.apply_editor_volume_line(with_drop.clone(), "Volume line"));
+        assert_eq!(app.editor_volume_line().points, with_drop.points);
+        assert_eq!(app.document().unwrap().composer.hitsounds().moment(MomentId(1)).volume(), 40);
+
+        // Undo step 2 -> exact intermediate envelope (including the 2000ms node) and 80% restored.
+        app.command("undo");
+        assert_eq!(app.editor_volume_line().points, with_mid.points);
+        assert_eq!(app.document().unwrap().composer.hitsounds().moment(MomentId(1)).volume(), 80);
+
+        // Undo step 1 -> back to base envelope (the 2000ms node is removed).
+        app.command("undo");
+        assert_eq!(app.editor_volume_line().points, base.points);
+
+        // Redo step 1 -> 2000ms node reappears.
+        app.command("redo");
+        assert_eq!(app.editor_volume_line().points, with_mid.points);
+
+        // Redo step 2 -> 3000ms 40% node and hit volume reappear.
+        app.command("redo");
+        assert_eq!(app.editor_volume_line().points, with_drop.points);
+        assert_eq!(app.document().unwrap().composer.hitsounds().moment(MomentId(1)).volume(), 40);
+
+        // Undo step 2, then make an unrelated per-note edit -> must not resurrect stale drop node.
+        app.command("undo");
+        app.document.as_mut().unwrap().composer.apply("Per-note edit", |hits| {
+            hits.set_volume(MomentId(1), 60);
+        });
+        let derived = app.editor_volume_line();
+        assert_eq!(derived.at(3000.0).round() as i32, 60);
+        assert!(derived.points.iter().all(|pt| pt.time_ms != 2000), "stale node must not resurface after unrelated edit: {derived:?}");
+    }
+
+    #[test]
+    fn line_mode_writes_green_lines_and_per_note_writes_per_object_volume_in_osu() {
+        let scratch = Scratch::new("volume-line-green-vs-per-note");
+        let (mut app, map) =
+            open_map(&scratch, "0,500,4,1,0,100,1,0\r\n", "256,192,1000,1,0,0:0:0:0:\r\n256,192,2000,1,0,0:0:0:0:\r\n256,192,3000,1,0,0:0:0:0:\r\n");
+
+        let save_and_wait = |app: &mut Application| {
+            app.save();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app.busy {
+                app.poll();
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert!(app.error.is_none(), "{:?}", app.error);
+        };
+
+        // 1. Line mode Step point at 2000ms (40%) -> green line at 2000ms, circles inherit green line.
+        let env = VolumeEnvelope::new(vec![
+            VolumePoint { time_ms: 0, volume: 100, curve: CurveKind::Step },
+            VolumePoint { time_ms: 2000, volume: 40, curve: CurveKind::Step },
+        ]);
+        assert!(app.apply_editor_volume_line(env, "Volume line"));
+        save_and_wait(&mut app);
+        let saved = std::fs::read_to_string(&map).unwrap();
+        assert!(saved.contains("\r\n2000,-100,4,1,0,40,0,0\r\n"), "Step point must emit a green line:\n{saved}");
+        assert!(saved.contains("256,192,2000,1,0,1:0:0:0:") || saved.contains("256,192,2000,1,0,0:0:0:0:"), "circle at 2000ms inherits green line:\n{saved}");
+        assert!(saved.contains("256,192,3000,1,0,1:0:0:0:") || saved.contains("256,192,3000,1,0,0:0:0:0:"), "circle at 3000ms inherits green line:\n{saved}");
+
+        // 2. Per-note edit on circle at 3000ms (85%) -> per-object volume in [HitObjects], green line stays 40%.
+        app.document.as_mut().unwrap().composer.apply("Per-note volume", |hits| {
+            hits.set_volume(MomentId(2), 85);
+        });
+        save_and_wait(&mut app);
+        let saved2 = std::fs::read_to_string(&map).unwrap();
+        assert!(saved2.contains("\r\n2000,-100,4,1,0,40,0,0\r\n"), "green line stays at 40%:\n{saved2}");
+        assert!(
+            saved2.contains("256,192,2000,1,0,1:0:0:0:") || saved2.contains("256,192,2000,1,0,0:0:0:0:"),
+            "untouched circle still inherits green line:\n{saved2}"
+        );
+        assert!(
+            saved2.contains("256,192,3000,1,0,1:0:0:85:") || saved2.contains("256,192,3000,1,0,0:0:0:85:"),
+            "per-note edit writes object volume:\n{saved2}"
+        );
     }
 }

@@ -3,6 +3,7 @@
 
 use crate::sample_editor::SampleEditorUiState;
 use crate::sample_editor::fades_trim::{apply_recipe_change, track_drag};
+use crate::sample_editor::knob::RotaryKnob;
 use dawsu_application::Application;
 use dawsu_application::sample_editor::{NormalizeMode, SampleEditorSnapshot};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Rect, RichText, Stroke, pos2, vec2};
@@ -23,14 +24,37 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     ui.columns(4, |cols| {
         // Module 1: Pitch & Stretch
         module_frame(&mut cols[0], COL_PITCH, "Pitch & Stretch", None, |ui| {
-            let st = ui.add(egui::Slider::new(&mut recipe.pitch_semitones, -24.0..=24.0).text("Pitch").suffix(" st").fixed_decimals(1));
-            track_drag(&st, &mut live_change, &mut drag_started, &mut drag_stopped);
+            ui.horizontal_wrapped(|ui| {
+                let st = RotaryKnob::new(&mut recipe.pitch_semitones, -24.0..=24.0, "Pitch")
+                    .suffix(" st")
+                    .decimals(1)
+                    .default_value(0.0)
+                    .bipolar(true)
+                    .color(COL_PITCH)
+                    .show(ui);
+                track_drag(&st, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-            let ct = ui.add(egui::Slider::new(&mut recipe.pitch_cents, -100.0..=100.0).text("Fine").suffix(" ct").fixed_decimals(0));
-            track_drag(&ct, &mut live_change, &mut drag_started, &mut drag_stopped);
+                let ct = RotaryKnob::new(&mut recipe.pitch_cents, -100.0..=100.0, "Fine")
+                    .suffix(" ct")
+                    .decimals(0)
+                    .default_value(0.0)
+                    .bipolar(true)
+                    .color(COL_PITCH)
+                    .show(ui);
+                track_drag(&ct, &mut live_change, &mut drag_started, &mut drag_stopped);
+            });
 
-            let len = ui.add(egui::Slider::new(&mut recipe.time_stretch, 0.25..=4.0).logarithmic(true).text("Length").suffix("x").fixed_decimals(2));
-            track_drag(&len, &mut live_change, &mut drag_started, &mut drag_stopped);
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                let len = RotaryKnob::new(&mut recipe.time_stretch, 0.25..=4.0, "Length")
+                    .suffix("x")
+                    .decimals(2)
+                    .default_value(1.0)
+                    .logarithmic(true)
+                    .color(COL_PITCH)
+                    .show(ui);
+                track_drag(&len, &mut live_change, &mut drag_started, &mut drag_stopped);
+            });
 
             ui.add_space(4.0);
             if ui.small_button("Reset").on_hover_text("Reset pitch and stretch to unity").clicked() {
@@ -46,19 +70,23 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             draw_transient_preview(ui, recipe.transient_attack, recipe.transient_sustain);
             ui.add_space(4.0);
 
-            let mut atk_pct = recipe.transient_attack * 100.0;
-            let atk = ui.add(egui::Slider::new(&mut atk_pct, -100.0..=100.0).text("Attack").suffix("%").fixed_decimals(0));
-            if atk.changed() {
-                recipe.transient_attack = atk_pct / 100.0;
-            }
-            track_drag(&atk, &mut live_change, &mut drag_started, &mut drag_stopped);
+            ui.horizontal_wrapped(|ui| {
+                let mut atk_pct = recipe.transient_attack * 100.0;
+                let atk =
+                    RotaryKnob::new(&mut atk_pct, -100.0..=100.0, "Attack").suffix("%").decimals(0).default_value(0.0).bipolar(true).color(COL_ENV).show(ui);
+                if atk.changed() {
+                    recipe.transient_attack = atk_pct / 100.0;
+                }
+                track_drag(&atk, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-            let mut sus_pct = recipe.transient_sustain * 100.0;
-            let sus = ui.add(egui::Slider::new(&mut sus_pct, -100.0..=100.0).text("Sustain").suffix("%").fixed_decimals(0));
-            if sus.changed() {
-                recipe.transient_sustain = sus_pct / 100.0;
-            }
-            track_drag(&sus, &mut live_change, &mut drag_started, &mut drag_stopped);
+                let mut sus_pct = recipe.transient_sustain * 100.0;
+                let sus =
+                    RotaryKnob::new(&mut sus_pct, -100.0..=100.0, "Sustain").suffix("%").decimals(0).default_value(0.0).bipolar(true).color(COL_ENV).show(ui);
+                if sus.changed() {
+                    recipe.transient_sustain = sus_pct / 100.0;
+                }
+                track_drag(&sus, &mut live_change, &mut drag_started, &mut drag_stopped);
+            });
 
             ui.add_space(4.0);
             if ui.small_button("Reset").clicked() {
@@ -78,26 +106,45 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             draw_gr_meter(ui, gr_db);
             ui.add_space(4.0);
 
-            let thr = ui.add_enabled(comp_was_on, egui::Slider::new(&mut recipe.comp_threshold_db, -48.0..=0.0).text("Thresh").suffix(" dB").fixed_decimals(1));
-            track_drag(&thr, &mut live_change, &mut drag_started, &mut drag_stopped);
+            ui.add_enabled_ui(comp_was_on, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let thr = RotaryKnob::new(&mut recipe.comp_threshold_db, -48.0..=0.0, "Thresh")
+                        .suffix(" dB")
+                        .decimals(1)
+                        .default_value(-12.0)
+                        .color(COL_COMP)
+                        .show(ui);
+                    track_drag(&thr, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-            let rat = ui.add_enabled(comp_was_on, egui::Slider::new(&mut recipe.comp_ratio, 1.0..=20.0).text("Ratio").suffix(":1").fixed_decimals(1));
-            track_drag(&rat, &mut live_change, &mut drag_started, &mut drag_stopped);
+                    let rat = RotaryKnob::new(&mut recipe.comp_ratio, 1.0..=20.0, "Ratio").suffix(":1").decimals(1).default_value(4.0).color(COL_COMP).show(ui);
+                    track_drag(&rat, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-            let atk = ui.add_enabled(
-                comp_was_on,
-                egui::Slider::new(&mut recipe.comp_attack_ms, 0.5..=100.0).logarithmic(true).text("Atk").suffix(" ms").fixed_decimals(1),
-            );
-            track_drag(&atk, &mut live_change, &mut drag_started, &mut drag_stopped);
+                    let mk =
+                        RotaryKnob::new(&mut recipe.comp_makeup_db, 0.0..=24.0, "Makeup").suffix(" dB").decimals(1).default_value(0.0).color(COL_COMP).show(ui);
+                    track_drag(&mk, &mut live_change, &mut drag_started, &mut drag_stopped);
+                });
 
-            let rel = ui.add_enabled(
-                comp_was_on,
-                egui::Slider::new(&mut recipe.comp_release_ms, 10.0..=500.0).logarithmic(true).text("Rel").suffix(" ms").fixed_decimals(0),
-            );
-            track_drag(&rel, &mut live_change, &mut drag_started, &mut drag_stopped);
+                ui.add_space(2.0);
+                ui.horizontal_wrapped(|ui| {
+                    let atk = RotaryKnob::new(&mut recipe.comp_attack_ms, 0.5..=100.0, "Atk")
+                        .suffix(" ms")
+                        .decimals(1)
+                        .default_value(5.0)
+                        .logarithmic(true)
+                        .color(COL_COMP)
+                        .show(ui);
+                    track_drag(&atk, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-            let mk = ui.add_enabled(comp_was_on, egui::Slider::new(&mut recipe.comp_makeup_db, 0.0..=24.0).text("Makeup").suffix(" dB").fixed_decimals(1));
-            track_drag(&mk, &mut live_change, &mut drag_started, &mut drag_stopped);
+                    let rel = RotaryKnob::new(&mut recipe.comp_release_ms, 10.0..=500.0, "Rel")
+                        .suffix(" ms")
+                        .decimals(0)
+                        .default_value(80.0)
+                        .logarithmic(true)
+                        .color(COL_COMP)
+                        .show(ui);
+                    track_drag(&rel, &mut live_change, &mut drag_started, &mut drag_stopped);
+                });
+            });
         });
         if comp_on != recipe.comp_enabled {
             recipe.comp_enabled = comp_on;
@@ -106,27 +153,43 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
 
         // Module 4: Output & Limiter
         module_frame(&mut cols[3], COL_OUT, "Output & Limiter", None, |ui| {
-            let gain = ui.add(egui::Slider::new(&mut recipe.gain_db, -24.0..=24.0).text("Gain").suffix(" dB").fixed_decimals(1));
-            track_drag(&gain, &mut live_change, &mut drag_started, &mut drag_stopped);
+            ui.horizontal_wrapped(|ui| {
+                let gain = RotaryKnob::new(&mut recipe.gain_db, -24.0..=24.0, "Gain")
+                    .suffix(" dB")
+                    .decimals(1)
+                    .default_value(0.0)
+                    .bipolar(true)
+                    .color(COL_OUT)
+                    .show(ui);
+                track_drag(&gain, &mut live_change, &mut drag_started, &mut drag_stopped);
 
-            ui.add_space(4.0);
-            ui.label(RichText::new("Normalize").size(10.5).color(p.muted));
-            egui::ComboBox::from_id_salt("se-strip-norm-mode").selected_text(recipe.normalize_mode.label()).show_ui(ui, |ui| {
-                for mode in NormalizeMode::ALL {
-                    if ui.selectable_value(&mut recipe.normalize_mode, mode, mode.label()).changed() {
-                        if mode == NormalizeMode::TruePeakOsuSafe && recipe.normalize_target_db > -0.3 {
-                            recipe.normalize_target_db = -0.3;
-                        }
-                        immediate_commit = true;
-                    }
+                if recipe.normalize_mode != NormalizeMode::Off {
+                    let max_target = if recipe.normalize_mode == NormalizeMode::TruePeakOsuSafe { -0.3 } else { 0.0 };
+                    let tgt = RotaryKnob::new(&mut recipe.normalize_target_db, -12.0..=max_target, "Target")
+                        .suffix(" dB")
+                        .decimals(1)
+                        .default_value(max_target)
+                        .color(COL_OUT)
+                        .show(ui);
+                    track_drag(&tgt, &mut live_change, &mut drag_started, &mut drag_stopped);
                 }
             });
 
-            if recipe.normalize_mode != NormalizeMode::Off {
-                let max_target = if recipe.normalize_mode == NormalizeMode::TruePeakOsuSafe { -0.3 } else { 0.0 };
-                let tgt = ui.add(egui::Slider::new(&mut recipe.normalize_target_db, -12.0..=max_target).text("Target").suffix(" dB").fixed_decimals(1));
-                track_drag(&tgt, &mut live_change, &mut drag_started, &mut drag_stopped);
-            }
+            ui.add_space(4.0);
+            ui.label(RichText::new("Normalize").size(10.5).color(p.muted));
+            egui::ComboBox::from_id_salt("se-strip-norm-mode")
+                .width((ui.available_width() - 4.0).max(80.0))
+                .selected_text(recipe.normalize_mode.label())
+                .show_ui(ui, |ui| {
+                    for mode in NormalizeMode::ALL {
+                        if ui.selectable_value(&mut recipe.normalize_mode, mode, mode.label()).changed() {
+                            if mode == NormalizeMode::TruePeakOsuSafe && recipe.normalize_target_db > -0.3 {
+                                recipe.normalize_target_db = -0.3;
+                            }
+                            immediate_commit = true;
+                        }
+                    }
+                });
 
             ui.add_space(4.0);
             if ui.checkbox(&mut recipe.safety_limiter, "Safety limiter (-0.3 dBTP)").changed() {
@@ -146,7 +209,7 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
-            ui.set_min_height(200.0);
+            ui.set_min_height(175.0);
             let active = toggle.as_ref().is_none_or(|v| **v);
             let banner_fill = if active { header_color } else { header_color.gamma_multiply(0.45) };
             egui::Frame::new()
@@ -162,7 +225,6 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
                     });
                 });
             ui.add_space(5.0);
-            ui.spacing_mut().slider_width = (ui.available_width() - 74.0).clamp(52.0, 120.0);
             body(ui);
         });
 }

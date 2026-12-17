@@ -67,15 +67,17 @@ impl Application {
             if diffs.is_empty() {
                 return Err("This folder contains no .osu difficulty files.".into());
             }
-            // Prefer an osu!standard (mode 0) difficulty as the timing reference when picking from a folder.
+            // Prefer an osu!standard (mode 0) difficulty, then osu!catch (mode 2), as the timing reference.
+            let mode_of = |p: &PathBuf| {
+                std::fs::read(p)
+                    .ok()
+                    .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file)
+                    .map(|f| f.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0))
+            };
             let chosen = diffs
                 .iter()
-                .find(|p| {
-                    std::fs::read(p)
-                        .ok()
-                        .map(|bytes| dawsu_osu_format::OsuFile::read(bytes).file)
-                        .is_some_and(|f| f.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0) == 0)
-                })
+                .find(|p| mode_of(p) == Some(0))
+                .or_else(|| diffs.iter().find(|p| mode_of(p) == Some(2)))
                 .cloned()
                 .unwrap_or_else(|| diffs[0].clone());
             (sibling_path.to_path_buf(), chosen)
@@ -108,8 +110,8 @@ impl Application {
         let source_bytes = std::fs::read(&resolved_sibling).map_err(|e| format!("Reading {}: {e}", resolved_sibling.display()))?;
         let source_file = dawsu_osu_format::OsuFile::read(source_bytes).file;
         let source_mode = source_file.general("Mode").and_then(|m| m.trim().parse::<u8>().ok()).unwrap_or(0);
-        if source_mode != 0 {
-            return Err("Choose an osu!standard difficulty as the timing reference for a Hitsounds diff.".into());
+        if !matches!(source_mode, 0 | 2) {
+            return Err("Choose an osu!standard or osu!catch difficulty as the timing reference for a Hitsounds diff.".into());
         }
         let source_name = resolved_sibling.file_name().and_then(|n| n.to_str()).unwrap_or("map.osu");
 

@@ -182,7 +182,7 @@ impl Application {
             let path = self.keysound_history.project_path.clone().unwrap_or_else(|| keysound_session::default_dawsuks_path_for(&self.data_root, &d.path));
             (path, self.keysound_history.revision)
         });
-        let file = d.compile_base.clone();
+        let file = crate::volume_line::compile_base_for_save(d);
         let expected = d.file.original_bytes().to_vec();
         let hits = d.composer.hitsounds().clone();
         let written = d.written.clone();

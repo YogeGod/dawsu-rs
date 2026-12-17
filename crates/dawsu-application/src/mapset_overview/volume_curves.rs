@@ -401,7 +401,8 @@ impl Application {
     pub fn volume_curve_edit(&mut self, diff: &Path, edit: CurveEdit) -> bool {
         let Some(key) = curve_key(diff) else { return false };
         let st = &mut self.async_jobs.mapset_overview;
-        let rows: Vec<String> = st.overview.rows.iter().filter(|r| r.mode == 0 && r.status == RowStatus::Ready).filter_map(|r| curve_key(&r.path)).collect();
+        let rows: Vec<String> =
+            st.overview.rows.iter().filter(|r| matches!(r.mode, 0 | 2) && r.status == RowStatus::Ready).filter_map(|r| curve_key(&r.path)).collect();
         let vc = &mut st.volume_curves;
         if vc.loaded != Some(false) || !rows.contains(&key) {
             return false;
