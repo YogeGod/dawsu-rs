@@ -135,10 +135,8 @@ fn sweep_retains_external_audio_and_releases_old_claims() {
     original_snapshot::restore(&app.data_root, &root).unwrap();
 }
 
-#[test]
-fn pending_move_finishes_off_poll_under_the_mapset_lock() {
-    let s = Scratch::new("sweep-finalize");
-    let (mut app, root, _) = sample_setup(&s, true);
+fn stage(s: &Scratch) -> (Application, PathBuf, super::Outcome) {
+    let (mut app, root, _) = sample_setup(s, true);
     let path = app.document().unwrap().path.clone();
     let projects = s.path("projects");
     app.project = Some(crate::project::Project::load(&projects, None, &path).unwrap());
@@ -147,6 +145,39 @@ fn pending_move_finishes_off_poll_under_the_mapset_lock() {
     fs::write(&path, fs::read_to_string(&path).unwrap().replace("voice.wav", "")).unwrap();
     let staged = super::run(app.sweep_request(false).unwrap());
     assert_eq!(staged.to_pending.len(), 1);
+    (app, root, staged)
+}
+
+#[test]
+fn finalize_restores_on_bad_ownership() {
+    let s = Scratch::new("bad-ownership");
+    let (app, root, mut staged) = stage(&s);
+    fs::write(manifest_path(&app.data_root, &root), b"bad").unwrap();
+    super::finalize::finish(&app.data_root, &mut staged, None, vec![]);
+    assert!(staged.problem.is_some());
+    assert!(root.join("voice.wav").exists());
+    assert!(!root.join(".voice.wav.dawsu-moving").exists());
+    assert!(!staged.pending.claimed_names().contains("voice.wav"));
+}
+
+#[test]
+fn ownership_snapshot_releases_ledger_and_rejects_drift() {
+    let s = Scratch::new("ledger-drift");
+    let (app, root, _) = setup(&s);
+    let _guard = original_snapshot::lock(&app.data_root, &root).unwrap();
+    let ledger = app.document().unwrap().pending.ledger().unwrap();
+    let path = ledger.scoped(|p| Ok(p.with_extension("lock"))).unwrap();
+    let ownership = crate::pending::ownership::Ownership::read(&app.data_root, &root).unwrap();
+    drop(crate::pending::ownership::try_exclusive(&path).unwrap());
+    ledger.add(&[PendingSample { name: "new.wav".into(), sha256: "new".into() }]).unwrap();
+    assert!(ownership.save(&app.data_root, &root).unwrap_err().contains("changed"));
+    assert_eq!(ledger.strict_entries().unwrap().len(), 2);
+}
+
+#[test]
+fn pending_move_finishes_off_poll_under_the_mapset_lock() {
+    let s = Scratch::new("sweep-finalize");
+    let (mut app, root, staged) = stage(&s);
     let (send, recv) = std::sync::mpsc::channel();
     send.send(staged).unwrap();
     app.sweep = Some(recv);
@@ -159,4 +190,56 @@ fn pending_move_finishes_off_poll_under_the_mapset_lock() {
     assert!(app.document().unwrap().pending.get("voice.wav").is_some());
     assert!(app.document().unwrap().pending.ledger().unwrap().strict_entries().unwrap().is_empty());
     assert!(load_manifest(&app.data_root, &root).owned_samples.is_empty());
+}
+
+#[test]
+fn sweep_waits_for_a_ledger_reader_but_delete_refuses_contention() {
+    let s = Scratch::new("ledger-reader");
+    let (mut app, root, _) = setup(&s);
+    let doc = app.document().unwrap();
+    let path = doc.path.clone();
+    let lock = doc.pending.ledger().unwrap().scoped(|p| Ok(p.with_extension("lock"))).unwrap();
+    let guard = crate::pending::ownership::try_exclusive(&lock).unwrap();
+    let request = app.sweep_request(false).unwrap();
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(guard);
+    });
+    let delete = app.delete_mapset_samples(&path, &["voice.wav".into()]);
+    let outcome = super::run(request);
+    reader.join().unwrap();
+    assert!(delete.unwrap_err().contains("busy"));
+    assert!(outcome.problem.is_none(), "{:?}", outcome.problem);
+    assert!(!root.join("voice.wav").exists());
+}
+
+#[test]
+fn interactive_lock_uses_the_canonical_folder() {
+    let s = Scratch::new("canonical-lock");
+    let (app, root, _) = setup(&s);
+    let _guard = original_snapshot::lock(&app.data_root, &root).unwrap();
+    assert!(crate::pending::ownership::try_mapset(&app.data_root, &s.path("mapset").join("../mapset")).is_err());
+}
+
+#[test]
+fn interactive_save_refuses_a_new_reader() {
+    let s = Scratch::new("interactive-save");
+    let (app, root, _) = setup(&s);
+    let _guard = original_snapshot::lock(&app.data_root, &root).unwrap();
+    let manifest = manifest_path(&app.data_root, &root);
+    let before = fs::read(&manifest).unwrap();
+    let ledger = app.document().unwrap().pending.ledger().unwrap();
+    let path = ledger.scoped(|p| Ok(p.with_extension("lock"))).unwrap();
+    let mut ownership = crate::pending::ownership::Ownership::try_read(&app.data_root, &root).unwrap();
+    ownership.forget(&["voice.wav".into()]);
+    let reader = crate::pending::ownership::try_exclusive(&path).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        drop(reader);
+    });
+    let result = ownership.save(&app.data_root, &root);
+    release.join().unwrap();
+    assert!(result.unwrap_err().contains("busy"));
+    assert_eq!(fs::read(manifest).unwrap(), before);
+    assert_eq!(ledger.strict_entries().unwrap().len(), 1);
 }
