@@ -236,7 +236,7 @@ mod slider;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TickOwner {
-    Body,
+    Body(i32),
     Repeat { node: usize, volume: i32 },
     Timing(i32),
 }

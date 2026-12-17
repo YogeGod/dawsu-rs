@@ -273,7 +273,7 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
             let owner = exp.tick_samples[i].1;
             let mut expected_tick = expected_tick.clone();
             let expected_volume = match owner {
-                TickOwner::Body => expected_body_volume(exp),
+                TickOwner::Body(_) if exp.volume_changed() => expected_body_volume(exp),
                 TickOwner::Repeat { node, .. } => edited_nodes.get(&(exp.object(), node)).map_or(volume, |m| {
                     if let SampleIdentity::Standard { index, .. } = &mut expected_tick
                         && let Some((want, volume)) = repeat_timing_change(expected, &folder, m, index.get())
@@ -283,10 +283,10 @@ fn compare_hitsounds(expected: &Hitsounds, actual: &Hitsounds, allow_envelope_vo
                     }
                     volume
                 }),
-                TickOwner::Timing(_) => volume,
+                TickOwner::Body(_) | TickOwner::Timing(_) => volume,
             };
             let expected_tick = &expected_tick;
-            if expected_tick != actual_tick && (owner != TickOwner::Body || !same_body_sound(expected_tick, actual_tick, &actual.folder_files)) {
+            if expected_tick != actual_tick && (!matches!(owner, TickOwner::Body(_)) || !same_body_sound(expected_tick, actual_tick, &actual.folder_files)) {
                 return Err(VerificationMismatch {
                     time_ms: Some(time.ms()),
                     detail: format!("expected slider tick {}, but re-reading produced {}", format_sample(expected_tick), format_sample(actual_tick)),
