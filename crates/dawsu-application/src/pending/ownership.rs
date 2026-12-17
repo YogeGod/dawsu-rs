@@ -19,7 +19,7 @@ pub(crate) fn try_exclusive(path: &Path) -> Result<File, String> {
 }
 
 pub(crate) fn try_mapset(data: &Path, root: &Path) -> Result<File, String> {
-    let path = data.join("mapset-locks").join(mapset_key(root));
+    let path = data.join("mapset-locks").join(mapset_key(&root.canonicalize().map_err(err)?));
     let file = try_exclusive(&path)?;
     if path.with_extension("journal").try_exists().map_err(err)? {
         return Err("Interrupted mapset change. Recover the mapset before writing.".into());
@@ -27,8 +27,26 @@ pub(crate) fn try_mapset(data: &Path, root: &Path) -> Result<File, String> {
     Ok(file)
 }
 
+#[derive(Clone, Copy)]
+enum Access {
+    Worker,
+    Interactive,
+}
+
+impl Access {
+    fn with_lock<T>(self, ledger: &Ledger, f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+        match self {
+            Self::Worker => ledger.locked(f),
+            Self::Interactive => {
+                let _guard = try_exclusive(&ledger.path.with_extension("lock"))?;
+                f()
+            }
+        }
+    }
+}
+
 pub(crate) struct Ownership {
-    _guard: File,
+    access: Access,
     ledger: Ledger,
     pub entries: Vec<PendingSample>,
     pub manifest: crate::ExportOwnershipManifest,
@@ -41,10 +59,18 @@ pub(crate) struct Ownership {
 impl Ownership {
     // Caller already holds the canonical mapset lock.
     pub(crate) fn read(data: &Path, root: &Path) -> Result<Self, String> {
+        Self::snapshot(data, root, Access::Worker)
+    }
+
+    pub(crate) fn try_read(data: &Path, root: &Path) -> Result<Self, String> {
+        Self::snapshot(data, root, Access::Interactive)
+    }
+
+    fn snapshot(data: &Path, root: &Path, access: Access) -> Result<Self, String> {
         let ledger = Pending::for_mapset(data, &root.canonicalize().map_err(err)?).ledger().unwrap();
-        let guard = try_exclusive(&ledger.path.with_extension("lock"))?;
         let paths = [export_manifest::manifest_path(data, root), ledger.path.clone()];
-        let before = [optional(&paths[0])?, optional(&paths[1])?];
+        let history = snapshot_dir(data, root).join("after-revert.json");
+        let (before, expected) = access.with_lock(&ledger, || Ok(([optional(&paths[0])?, optional(&paths[1])?], optional(&history)?)))?;
         let entries = before[1].as_deref().map(Ledger::decode).transpose()?.unwrap_or_default();
         let manifest: crate::ExportOwnershipManifest = before[0].as_deref().map(serde_json::from_slice).transpose().map_err(err)?.unwrap_or_default();
         let mut claims = BTreeMap::new();
@@ -53,15 +79,13 @@ impl Ownership {
                 return Err(format!("Conflicting ownership for {name}"));
             }
         }
-        let history = snapshot_dir(data, root).join("after-revert.json");
-        let expected = optional(&history)?;
         if let Some(bytes) = &expected {
             let state: serde_json::Value = serde_json::from_slice(bytes).map_err(err)?;
             if state["records"] != Self::stamps(&before) {
                 return Err("Ownership changed outside dawsu!. Check the backup before restoring.".into());
             }
         }
-        Ok(Self { _guard: guard, ledger, entries, manifest, paths, history, before, expected })
+        Ok(Self { access, ledger, entries, manifest, paths, history, before, expected })
     }
 
     fn stamps(records: &[Option<Vec<u8>>; 2]) -> serde_json::Value {
@@ -75,6 +99,10 @@ impl Ownership {
     }
 
     pub(crate) fn save(self, data: &Path, root: &Path) -> Result<(), String> {
+        self.access.with_lock(&self.ledger.clone(), || self.save_locked(data, root))
+    }
+
+    fn save_locked(self, data: &Path, root: &Path) -> Result<(), String> {
         let current = || Ok::<_, String>([optional(&self.paths[0])?, optional(&self.paths[1])?]);
         if current()? != self.before || optional(&self.history)? != self.expected {
             return Err("Ownership changed during cleanup.".into());

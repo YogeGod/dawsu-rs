@@ -16,7 +16,12 @@ pub(super) fn finish(data: &Path, outcome: &mut Outcome, project: Option<Project
     let result = (|| -> Result<(), String> {
         let _guard = crate::original_snapshot::lock(data, root)?;
         let _turn = moves_turn();
-        let mut ownership = pending::ownership::Ownership::read(data, root)?;
+        let mut ownership = pending::ownership::Ownership::read(data, root).inspect_err(|_| {
+            for Moving { file, temp, path } in outcome.to_pending.drain(..) {
+                put_back(&temp, &path);
+                outcome.pending.release(&file.name);
+            }
+        })?;
         let listed = if let Some(mut project) = project {
             let mut settings = project.settings.clone();
             if !missing.is_empty() {

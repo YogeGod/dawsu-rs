@@ -208,7 +208,7 @@ impl Application {
         }
 
         let _guard = try_mapset(&self.data_root, &folder)?;
-        let mut ownership = Ownership::read(&self.data_root, &folder)?;
+        let mut ownership = Ownership::try_read(&self.data_root, &folder)?;
         let mut disk_undo = Vec::new();
         std::fs::create_dir_all(self.data_root.join("removed-samples")).map_err(|e| e.to_string())?;
         let removed_lock = try_exclusive(&self.data_root.join("removed-samples.lock"))?;
@@ -408,7 +408,7 @@ impl crate::Document {
             let data = &first.data;
             let folder = self.path.parent().ok_or("Missing mapset folder")?.canonicalize().map_err(|e| e.to_string())?;
             let _guard = try_mapset(data, &folder)?;
-            let mut ownership = Ownership::read(data, &folder)?;
+            let mut ownership = Ownership::try_read(data, &folder)?;
             for DeletedSample { target, backup, was_ledgered, direct, .. } in files {
                 let name = &backup.name;
 
