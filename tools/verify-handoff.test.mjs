@@ -199,6 +199,27 @@ test("the full gate lints and tests the GUI Test Helper with its feature on", ()
   }
 });
 
+test("Windows is the only active build and release target during the platform pause", () => {
+  const workflow = name => readFileSync(join(repoRoot, ".github", "workflows", name), "utf8");
+  const checks = workflow("checks.yml");
+  const matrix = checks.slice(checks.indexOf("matrix:"), checks.indexOf("    env:"));
+  assert.deepEqual(matrix.match(/[a-z]+-latest/g), ["windows-latest"]);
+  assert.doesNotMatch(checks.slice(checks.indexOf("- name: Format check")), /ubuntu-latest|macos-latest/);
+  const release = workflow("release.yml");
+  assert.match(release, /package-macos:\s+if: false/);
+  assert.match(release, /package-linux:\s+if: false/);
+});
+
+test("a failed Windows package blocks tag publication", () => {
+  const release = readFileSync(join(repoRoot, ".github", "workflows", "release.yml"), "utf8");
+  const job = name => release.replace(/\r\n/g, "\n").split(`\n  ${name}:\n`)[1]?.split(/\n  [\w-]+:/)[0] ?? "";
+  const publish = job("publish");
+  assert.match(publish, /^    needs: \[package-windows\]$/m);
+  // A tag-only condition keeps GitHub Actions' implicit success() check.
+  assert.match(publish, /^    if: startsWith\(github\.ref, 'refs\/tags\/v'\)$/m);
+  assert.doesNotMatch(job("package-windows"), /continue-on-error:/);
+});
+
 test("CI runs the same feature-on GUI Test Helper checks as the gate", () => {
   const checks = readFileSync(join(repoRoot, ".github", "workflows", "checks.yml"), "utf8");
   const runLines = checks.split(/\r?\n/).map(line => line.trim()).filter(line => line.startsWith("run: "));

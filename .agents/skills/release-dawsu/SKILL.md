@@ -65,7 +65,7 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    git tag -a v<semver> -m "Release v<semver>"
    git push origin v<semver>
    ```
-2. Pushing `v*` triggers `.github/workflows/release.yml` (authoritative source for the 4 platform jobs: Windows x64, macOS arm64, macOS x64, Linux x64, plus combined `SHA256SUMS.txt` and `Publish GitHub Release`).
+2. Pushing `v*` triggers `.github/workflows/release.yml` (Windows x64 only until the owner resumes Linux and macOS builds).
    - `prerelease: true` only for `-alpha` tags; `-beta`, `-rc`, and stable tags publish as full official `Latest` releases.
    - For dry-run CI packaging without publishing a release, trigger `workflow_dispatch` with the optional `version` input.
 3. Verify the published run and release:
@@ -74,7 +74,7 @@ Authoritative scripts and workflow: `tools/bump-version.ps1`, `tools/semver-pe.p
    gh release view v<semver>
    ```
 
-**Done when:** Tag `v<semver>` matches `Cargo.toml`, the `Release` workflow jobs are green, and GitHub Releases shows all platform assets, combined `SHA256SUMS.txt`, and the right prerelease flag.
+**Done when:** Tag `v<semver>` matches `Cargo.toml`, Windows packaging and publishing succeed, and GitHub Releases shows the Windows installer, portable ZIP, `SHA256SUMS.txt`, and the right prerelease flag.
 
 ## 5. Release gotchas
 
