@@ -7,15 +7,28 @@ pub fn compatibility_warnings(file: &OsuFile) -> Vec<String> {
     if file.timing_points().iter().any(|tp| tp.sample_set() == Some(0)) {
         warnings.push("Timing point sample set 0 plays Soft in osu!stable and Normal in osu!lazer.".into());
     }
-    if file.hit_objects().iter().any(|o| {
-        o.hit_sample().is_some_and(|h| h.filename.as_ref().is_some_and(|f| !f.is_empty()) && (o.hitsound() & 14 != 0 || matches!(h.normal_set, 2 | 3)))
-    }) {
+    let resolved = answer(file, &[]);
+    let mut inherited = std::collections::HashSet::new();
+    let explicit = file.hit_objects_shared().iter().any(|o| {
+        let Some(h) = o.hit_sample().filter(|h| h.filename.as_ref().is_some_and(|f| !f.is_empty())) else { return false };
+        if h.normal_set == 0 {
+            inherited.insert(o.line());
+        }
+        o.hitsound() & 14 != 0 || matches!(h.normal_set, 2 | 3)
+    });
+    // A filename sample loses its bank when resolved. Reuse its object's timing lookup.
+    let inherited_non_normal = !explicit
+        && !inherited.is_empty()
+        && matches!(&resolved, Answer::Objects(objects) if objects.iter().any(|o| {
+            inherited.contains(&o.line) && o.sample_point.as_ref().is_some_and(|p| matches!(p.bank.as_str(), "soft" | "drum"))
+        }));
+    if explicit || inherited_non_normal {
         warnings.push(
             "Check custom filenames with additions or non-Normal banks in both clients. On circles, osu!stable skips the clap while osu!lazer layers it."
                 .into(),
         );
     }
-    let Answer::Objects(objects) = answer(file, &[]) else { return warnings };
+    let Answer::Objects(objects) = resolved else { return warnings };
     let quiet = |s: &Sample| (5..=7).contains(&s.lazer.volume);
     let mut low = false;
     let mut ticks = false;

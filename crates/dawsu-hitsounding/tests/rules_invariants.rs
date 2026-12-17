@@ -158,6 +158,15 @@ fn compatibility_advisories_exclude_mutes_and_unused_points() {
 }
 
 #[test]
+fn filename_advisory_uses_the_effective_bank() {
+    use dawsu_hitsounding::rules::compatibility_warnings;
+    for (timing, object, expected) in [(2, 0, 1), (3, 0, 1), (2, 1, 0), (1, 0, 0), (1, 3, 1)] {
+        let file = map(&format!("0,500,4,{timing},1,80,1,0"), &format!("256,192,100,1,0,{object}:0:0:0:x.wav"));
+        assert_eq!(compatibility_warnings(&file).len(), expected, "timing {timing}, object {object}");
+    }
+}
+
+#[test]
 fn stable_tick_changes_reach_cues_but_lazer_keeps_start() {
     use dawsu_hitsounding::rules::{ClientRules, PartKind, answer_for, compatibility_warnings};
     use dawsu_hitsounding::{Decompiled, cue_list, decompile};
