@@ -135,6 +135,23 @@ fn event_color_override_survives_track_change_transforms_undo_and_reopen() {
 }
 
 #[test]
+fn repeated_keysound_color_saves_signal_each_write_without_touching_the_map() {
+    let (_scratch, mut app, map) = open_color_fixture("keysound-color-save-events");
+    let original = std::fs::read(&map).unwrap();
+    let added = app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();
+    for (revision, color) in [(1, "#5ac8fa"), (2, "#e87a35")] {
+        app.keysounds_action(&serde_json::json!({ "kind": "set_track_color", "trackId": added["activeTrackId"], "color": color })).unwrap();
+        assert!(app.has_dirty_keysounds());
+        app.save();
+        assert_eq!(app.status(), "Saved Keysound project.");
+        assert!(!app.has_dirty_keysounds());
+        assert_eq!(app.output_save_revision(), revision);
+        assert_eq!(app.beatmap_save_revision(), 0);
+    }
+    assert_eq!(std::fs::read(map).unwrap(), original);
+}
+
+#[test]
 fn keysound_track_and_note_colors_validate_undo_and_round_trip_dawsuks() {
     let (_scratch, mut app, map) = open_color_fixture("keysound-color-roundtrip");
     let added = app.keysounds_action(&serde_json::json!({ "kind": "add_track", "name": "Lead" })).unwrap();

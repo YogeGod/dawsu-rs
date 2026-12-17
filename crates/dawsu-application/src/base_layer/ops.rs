@@ -199,12 +199,11 @@ impl Application {
         }
         self.save_base_and_update_cache(mapset_root, path, layer)?;
         self.recompute_scan_cache();
-        self.status = if normalized.is_empty() {
+        self.record_output_save(if normalized.is_empty() {
             "Cleared master volume curve.".into()
         } else {
             format!("Saved master volume curve ({} point(s)).", normalized.points.len())
-        };
-        self.bump_view_revision();
+        });
         Ok(normalized)
     }
 

@@ -7,6 +7,7 @@ pub struct View {
     error: bool,
     open: Option<u64>,
     beatmap_save_revision: u64,
+    output_save_revision: u64,
     outcome: Option<BeatmapSaveOutcome>,
     lazer: bool,
     remind_reload: bool,
@@ -20,6 +21,7 @@ impl View {
             // The open counter survives saves, unlike document_generation.
             open: app.document().map(|_| app.sound_set_prompt_open()),
             beatmap_save_revision: app.beatmap_save_revision(),
+            output_save_revision: app.output_save_revision(),
             outcome: app.beatmap_save_outcome().cloned(),
             lazer: app.document().is_some_and(|d| dawsu_application::osu_link::is_lazer_external_edit_path(&d.path)),
             remind_reload: app.preferences().reload_osu_after_save,
@@ -51,7 +53,7 @@ impl Seen {
             }
             return Some(("Saved", summary.clone()));
         }
-        if before.status == after.status {
+        if before.status == after.status && before.output_save_revision == after.output_save_revision {
             return None;
         }
         output_announcement(&after.status)
@@ -141,6 +143,19 @@ mod tests {
             "Save did not complete; edits kept",
         ] {
             assert_eq!(seen.observe(View { status: status.into(), ..view(0) }), None);
+        }
+    }
+
+    #[test]
+    fn identical_output_saves_announce_once_per_write_without_reload() {
+        for status in ["Saved Keysound project.", "Saved edited WAV to x.wav", "Saved master volume curve (2 point(s))."] {
+            let mut seen = Seen::default();
+            seen.observe(view(0));
+            for output_save_revision in 1..=2 {
+                let after = View { status: status.into(), output_save_revision, lazer: true, ..view(0) };
+                assert_eq!(seen.observe(after.clone()), Some(("Saved", status.into())));
+                assert_eq!(seen.observe(after), None);
+            }
         }
     }
 

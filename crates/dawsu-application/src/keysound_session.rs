@@ -571,8 +571,7 @@ pub(crate) fn handle(app: &mut Application, payload: &Value) -> Result<Value, St
             let explicit_path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from);
             let allow_overwrite = payload.get("overwrite").and_then(|v| v.as_bool()).unwrap_or(false);
             let saved = save_dawsuks_to(app, explicit_path, allow_overwrite)?;
-            app.status = format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved));
-            app.bump_view_revision();
+            app.record_output_save(format!("Saved Keysound project ({}).", dawsu_foundation::display_path(&saved)));
         }
         "load_dawsuks" => {
             let path = payload.get("path").and_then(|v| v.as_str()).map(PathBuf::from).ok_or("Missing .dawsuks path")?;

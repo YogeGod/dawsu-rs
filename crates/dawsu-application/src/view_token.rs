@@ -53,7 +53,7 @@ impl Application {
         let doc = self.document.as_ref();
         ViewStateToken {
             view_revision: self.view_revision,
-            beatmap_save_revision: self.beatmap_save_revision,
+            beatmap_save_revision: self.beatmap_save_revision(),
             document_generation: self.document_generation,
             history_version: doc.map_or(0, |d| d.composer.history.version()),
             listen_version: doc.map_or(0, |d| d.composer.listen_version),
