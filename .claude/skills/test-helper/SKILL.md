@@ -38,7 +38,7 @@ The app shows "Claude: listening" only while this loop runs. A running `wait` wr
 | `hello` | Nothing (the app started). |
 | `chat {text, element?, bug_id?}` | Answer with `dawsu-helper --data-dir <data> reply "<text>"` (long text: `reply --stdin`). `element` is what the owner pointed at (label, role, rect). To show an element: `highlight --label "<label>" [--role <role>]`, or `--node-id N`, or `--rect x0,y0,x1,y1` (points), `--seconds 3` (at most 10). |
 | `element_picked {element}` | Nothing yet; the next chat names it. |
-| `bug_saved {bug_id, dir}` | Read `<data>\bugs\<bug_id>\note.md`, `meta.json`, `state.json`, and look at `clip.gif` or a few `frame_NNN.png`. Reply with what you see and a likely cause. Never open the map path in `state.json`. |
+| `bug_saved {bug_id, dir}` | Read `<data>\bugs\<bug_id>\note.md`, `meta.json`, `state.json`, and look at `clip.gif` or a few `frame_NNN.png`. Separate observations from likely causes and name a check that could confirm the cause. Never open the map path in `state.json`. |
 | `mockup_request {idea_id, dir}` | "Make a mockup" below. |
 | `queue_request {idea_id, dir}` | "Send an idea to the queue" below. |
 
@@ -51,7 +51,7 @@ Use `idea_id` and `bug_id` with `<data>` to find folders. `dir` is only a displa
 3. Make the CSS beside the mockup: `dawsu-helper --data-dir <data> tokens-css --out <idea>\dawsu-tokens.css`. Exit 1 with "open the helper": the test build has not written `design-tokens.json` yet; reply that the owner must open the helper once.
 4. Copy `mockup-template.html` to `<idea>\mockup.html` with the Write tool. Fill `{{TITLE}}` (short idea title), `{{IDEA_ID}}`, and `{{MOCKUP}}` (the UI, drawn with the `dw-` classes and `--dawsu-*` variables; layout sizes from `docs/DESIGN.md`). No network URL of any kind: no `http`/`https` links, no `//` links, no web fonts, no CDN. Pictures only as `data:` URIs or files in the idea folder.
 5. Render: `pwsh -NoProfile -File .agents/skills/test-helper/scripts/render-mockup.ps1 -IdeaDir <idea> -Scale <pixels_per_point from design-tokens.json>` (add `-Width`/`-Height` when the mockup needs another size than 1280x800). It prints one JSON line.
-   - Exit 0, `"html_only":false`: Read `<idea>\mockup.png` and check that it shows the mockup, not an error page. `"fonts":"ok"` means Inter and Roboto Mono loaded. Then `dawsu-helper --data-dir <data> mockup-ready <idea_id>`.
+   - Exit 0, `"html_only":false`: Read `<idea>\mockup.png` and check the rendered mockup against the requested layout and dimensions. Check for clipping and overlap. `"fonts":"ok"` means Inter and Roboto Mono loaded. Then `dawsu-helper --data-dir <data> mockup-ready <idea_id>`.
    - Exit 0, `"html_only":true` (no Edge or Chrome), or exit 1 (every browser found failed; it tries Edge, then Chrome): `dawsu-helper --data-dir <data> mockup-ready --html-only <idea_id>`.
    - Exit 2: the page names a network URL or `mockup.html` is missing. Fix it and render again.
 6. `mockup-ready` refuses a page with a network URL and a missing `mockup.png` without `--html-only`. Then reply one line: what the mockup shows.

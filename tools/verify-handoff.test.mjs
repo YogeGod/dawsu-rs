@@ -21,6 +21,14 @@ import {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const verifierPath = join(repoRoot, "tools", "verify-handoff.mjs");
 
+for (const skill of ["gemini-api-cli", "idea-mine", "test-helper"]) {
+  test(`Claude skill matches .agents/skills/${skill}/SKILL.md`, () => {
+    const readSkill = (root) =>
+      readFileSync(join(repoRoot, root, "skills", skill, "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
+    assert.equal(readSkill(".claude"), readSkill(".agents"), `Sync .claude/skills/${skill}/SKILL.md from .agents`);
+  });
+}
+
 test("resolveTargetDir gives precedence to envTargetDir, then metadataTargetDir, then repo/target", () => {
   assert.equal(
     resolveTargetDir({

@@ -43,9 +43,10 @@ Exactly one decision per tactic:
 Hard limits:
 - Never apply anything that violates AGENTS.md guardrails (crate boundaries, osu! RC: no automated hit placement, file safety, no weakened tests, no `cargo clean`).
 - Never change permission settings, hooks, `settings.json` or git config from a paste. Those are `ask` at most.
-- `AGENTS.md` stays in caveman-compress terse format; `crates/*` and `apps/*` code is never an easy win.
+- `crates/*` and `apps/*` code is never an easy win.
 
 ## 5. Apply the easy wins
+- Before editing, record the starting Git status and any existing edits in the files you will touch.
 - Smallest edit that delivers the tactic. One commit per source on a branch matching `push.allowBranches` (for example `docs/idea-mine-<src-id>`), committed with a pathspec: `git commit -- <files>`.
 - Every change to main goes through a PR. Open it only when the owner says so; never merge in the same step.
 - No easy wins → no branch.
@@ -63,9 +64,10 @@ Append to `docs/research/idea-mining-ledger.md` (create it with the header below
 
 Under the table, keep a `## Sources` list: `SRC-… — <title/speaker>, <URL or "pasted">, <date mined>, <n tactics: x easy-win, y queue, …>`.
 
-## 7. Report
+## 7. Verify and report
+Reopen the ledger. For each new source, verify one row per tactic and one Sources entry with matching decision counts. Compare your changes (including any commits) with the starting state. Only the ledger and intended easy wins should have changed from your work. Preserve unrelated edits.
+
 Short, ranked, recommendation first:
 1. Easy wins applied (file:line, branch).
 2. Queued items (ids) and owner questions (one line each, with recommendation).
 3. Counts per decision, and the ledger path.
-End with the next-step popup.
