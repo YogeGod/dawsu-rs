@@ -172,3 +172,31 @@ fn render_sample_editor() {
     h.run_steps(4);
     save(&mut h, "sample-editor-eq.png");
 }
+
+#[test]
+fn render_readme_shots() {
+    if !enabled() {
+        return;
+    }
+    use egui_kittest::kittest::Queryable;
+    let _guard = warp_snapshot_guard();
+    let root = DataRoot::create();
+    let mut h = harness(&root);
+    open_practice(&mut h);
+    h.run_steps(4);
+    shared::render_png(&mut h, &out("readme/overview.png"));
+
+    to_editor(&mut h);
+    h.state_mut().open_mixer();
+    h.run_steps(4);
+    shared::render_png(&mut h, &out("readme/drums-mixer.png"));
+
+    h.state_mut().drum_ui.setup = true;
+    settle_jobs(&mut h, "readme-drum-setup");
+    h.run_steps(4);
+    shared::render_png(&mut h, &out("readme/drum-map-setup.png"));
+
+    h.get_by_label("Drum sound defaults…").click_accesskit();
+    h.run_steps(4);
+    shared::render_png(&mut h, &out("readme/drum-sound-defaults.png"));
+}
