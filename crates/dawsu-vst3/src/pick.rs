@@ -2,16 +2,18 @@
 //! sidecar), on a worker, never the whole library. Also the persistent per-plug-in scan cache
 //! (`vst3-scan-cache.json` next to `vst3-blacklist.json`) that lists known plug-ins at start.
 
-use super::{Vst3Error, Vst3Manager, Vst3PluginInfo, Vst3ScanReport};
-use crate::Application;
-use dawsu_audio_instruments::scanner::{ScanError, SingleScanSource, Vst3ScanCache, normalize_picked_vst3, scan_one_cached, scan_plugin_with_timeout};
+use crate::manager::Vst3Manager;
+use crate::types::{Vst3Error, Vst3ScanReport};
+use dawsu_audio_instruments::scanner::{
+    ScanError, SingleScanSource, Vst3PluginInfo, Vst3ScanCache, normalize_picked_vst3, scan_one_cached, scan_plugin_with_timeout,
+};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 use std::time::Duration;
 
 /// The cache file, in the same folder as the blacklist.
-pub(crate) const SCAN_CACHE_FILE: &str = "vst3-scan-cache.json";
+pub const SCAN_CACHE_FILE: &str = "vst3-scan-cache.json";
 /// A picked plug-in may load slowly the first time (large sample players): the folder scan's
 /// 10 seconds would fail it.
 const PICK_SCAN_TIMEOUT: Duration = Duration::from_secs(120);
@@ -43,14 +45,14 @@ type PickMsg = Result<Vec<Vst3PluginInfo>, String>;
 
 #[derive(Default)]
 pub(crate) struct PickJob {
-    running: Option<(PathBuf, Vst3PickFor, mpsc::Receiver<PickMsg>)>,
-    done: Option<Vst3PickDone>,
+    pub(crate) running: Option<(PathBuf, Vst3PickFor, mpsc::Receiver<PickMsg>)>,
+    pub(crate) done: Option<Vst3PickDone>,
 }
 
 #[derive(Default)]
 pub(crate) struct ScanCacheStore {
-    cache: Arc<Mutex<Vst3ScanCache>>,
-    path: Option<PathBuf>,
+    pub(crate) cache: Arc<Mutex<Vst3ScanCache>>,
+    pub(crate) path: Option<PathBuf>,
 }
 
 fn lock(cache: &Mutex<Vst3ScanCache>) -> MutexGuard<'_, Vst3ScanCache> {
@@ -64,9 +66,28 @@ fn merge_plugins(list: &mut Vec<Vst3PluginInfo>, found: Vec<Vst3PluginInfo>) {
     list.extend(found);
 }
 
+/// The worker: scans only `path`, and stores a fresh answer in the shared cache and its file.
+fn scan_picked(path: &Path, host: Result<PathBuf, Vst3Error>, cache: &Mutex<Vst3ScanCache>, cache_path: Option<&Path>) -> PickMsg {
+    // A copy, so a slow sidecar scan never holds the shared cache.
+    let mut local = lock(cache).clone();
+    let (found, source) = scan_one_cached(path, &mut local, |p| {
+        let host = host.map_err(|e| ScanError::HostReported(e.to_string()))?;
+        scan_plugin_with_timeout(&host, p, PICK_SCAN_TIMEOUT)
+    })
+    .map_err(|e| e.to_string())?;
+    if source != SingleScanSource::Cache {
+        let mut shared = lock(cache);
+        shared.insert(path, found.clone());
+        if let Some(cache_path) = cache_path {
+            let _ = shared.save(cache_path);
+        }
+    }
+    Ok(found)
+}
+
 impl Vst3Manager {
     /// Reads the scan cache in `dir` and lists its plug-ins (no plug-in file is touched).
-    pub(super) fn load_scan_cache(&mut self, dir: Option<&Path>) {
+    pub(crate) fn load_scan_cache(&mut self, dir: Option<&Path>) {
         let Some(dir) = dir else { return };
         let path = dir.join(SCAN_CACHE_FILE);
         let cache = Vst3ScanCache::load(&path);
@@ -76,7 +97,7 @@ impl Vst3Manager {
 
     /// A full scan's list, plus picked plug-ins outside the search folders (the scan could not
     /// reach them). The cache learns the scan's answers on a worker (it reads file times).
-    pub(super) fn merge_full_scan(&mut self, report: &Vst3ScanReport) {
+    pub(crate) fn merge_full_scan(&mut self, report: &Vst3ScanReport) {
         let dirs = &self.search_dirs;
         // A plug-in the scan skipped or blocked (a slow first scan past its 10 s, say) keeps
         // the classes a hand pick read for it.
@@ -103,65 +124,11 @@ impl Vst3Manager {
             let _ = cache.save(&path);
         });
     }
-}
-
-/// The worker: scans only `path`, and stores a fresh answer in the shared cache and its file.
-fn scan_picked(path: &Path, host: Result<PathBuf, Vst3Error>, cache: &Mutex<Vst3ScanCache>, cache_path: Option<&Path>) -> PickMsg {
-    // A copy, so a slow sidecar scan never holds the shared cache.
-    let mut local = lock(cache).clone();
-    let (found, source) = scan_one_cached(path, &mut local, |p| {
-        let host = host.map_err(|e| ScanError::HostReported(e.to_string()))?;
-        scan_plugin_with_timeout(&host, p, PICK_SCAN_TIMEOUT)
-    })
-    .map_err(|e| e.to_string())?;
-    if source != SingleScanSource::Cache {
-        let mut shared = lock(cache);
-        shared.insert(path, found.clone());
-        if let Some(cache_path) = cache_path {
-            let _ = shared.save(cache_path);
-        }
-    }
-    Ok(found)
-}
-
-impl Application {
-    /// Reads one picked VST3 (a `.vst3` file, or a file inside a `.vst3` bundle) on a worker:
-    /// only that plug-in is scanned, and an unchanged one comes from the cache. The library
-    /// scan is not needed. A plug-in the folder scan blocked is tried again, since the user chose it.
-    pub fn spawn_vst3_pick(&mut self, picked: &Path, for_: Vst3PickFor) -> Result<(), String> {
-        // A finished read whose picker is no longer drawn must not block this one.
-        self.drain_vst3_pick();
-        if self.plugins.vst3.pick.running.is_some() {
-            return Err("Wait for the VST3 being read to finish.".into());
-        }
-        let path = normalize_picked_vst3(picked);
-        let host = self.plugins.vst3.host_executable();
-        let cache = Arc::clone(&self.plugins.vst3.scan_cache.cache);
-        let cache_path = self.plugins.vst3.scan_cache.path.clone();
-        let (send, recv) = mpsc::channel();
-        let worker_path = path.clone();
-        std::thread::spawn(move || {
-            let _ = send.send(scan_picked(&worker_path, host, &cache, cache_path.as_deref()));
-        });
-        self.plugins.vst3.pick.running = Some((path, for_, recv));
-        self.bump_view_revision();
-        Ok(())
-    }
-
-    /// The plug-in being read for `for_`, while its scan runs.
-    pub fn vst3_pick_running(&self, for_: Vst3PickFor) -> Option<&Path> {
-        self.plugins.vst3.pick.running.as_ref().filter(|(_, f, _)| *f == for_).map(|(p, _, _)| p.as_path())
-    }
-
-    /// Takes `for_`'s finished pick. Whoever polls first adds the plug-in to the list.
-    pub fn poll_vst3_pick(&mut self, for_: Vst3PickFor) -> Option<Vst3PickDone> {
-        self.drain_vst3_pick();
-        if self.plugins.vst3.pick.done.as_ref().is_some_and(|d| d.for_ == for_) { self.plugins.vst3.pick.done.take() } else { None }
-    }
 
     /// Moves a finished read into the answer slot and adds its plug-ins to the list.
-    fn drain_vst3_pick(&mut self) {
-        let finished = match self.plugins.vst3.pick.running.as_ref() {
+    /// Returns `true` if a running pick transitioned to done.
+    pub fn drain_pick(&mut self) -> bool {
+        let finished = match self.pick.running.as_ref() {
             Some((_, _, recv)) => match recv.try_recv() {
                 Ok(msg) => Some(msg),
                 Err(mpsc::TryRecvError::Empty) => None,
@@ -170,25 +137,58 @@ impl Application {
             None => None,
         };
         if let Some(result) = finished
-            && let Some((path, owner, _)) = self.plugins.vst3.pick.running.take()
+            && let Some((path, owner, _)) = self.pick.running.take()
         {
             if let Ok(found) = &result {
-                merge_plugins(&mut self.plugins.vst3.scanned_plugins, found.clone());
+                merge_plugins(&mut self.scanned_plugins, found.clone());
             }
-            self.plugins.vst3.pick.done = Some(Vst3PickDone { path, for_: owner, result });
-            self.bump_view_revision();
+            self.pick.done = Some(Vst3PickDone { path, for_: owner, result });
+            return true;
         }
+        false
+    }
+
+    /// Reads one picked VST3 (a `.vst3` file, or a file inside a `.vst3` bundle) on a worker:
+    /// only that plug-in is scanned, and an unchanged one comes from the cache.
+    pub fn spawn_pick(&mut self, picked: &Path, for_: Vst3PickFor) -> Result<(), String> {
+        // A finished read whose picker is no longer drawn must not block this one.
+        self.drain_pick();
+        if self.pick.running.is_some() {
+            return Err("Wait for the VST3 being read to finish.".into());
+        }
+        let path = normalize_picked_vst3(picked);
+        let host = self.host_executable();
+        let cache = Arc::clone(&self.scan_cache.cache);
+        let cache_path = self.scan_cache.path.clone();
+        let (send, recv) = mpsc::channel();
+        let worker_path = path.clone();
+        std::thread::spawn(move || {
+            let _ = send.send(scan_picked(&worker_path, host, &cache, cache_path.as_deref()));
+        });
+        self.pick.running = Some((path, for_, recv));
+        Ok(())
+    }
+
+    /// The plug-in being read for `for_`, while its scan runs.
+    pub fn pick_running(&self, for_: Vst3PickFor) -> Option<&Path> {
+        self.pick.running.as_ref().filter(|(_, f, _)| *f == for_).map(|(p, _, _)| p.as_path())
+    }
+
+    /// Takes `for_`'s finished pick. Whoever polls first adds the plug-in to the list.
+    pub fn poll_pick(&mut self, for_: Vst3PickFor) -> Option<Vst3PickDone> {
+        self.drain_pick();
+        if self.pick.done.as_ref().is_some_and(|d| d.for_ == for_) { self.pick.done.take() } else { None }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dawsu_audio_instruments::scanner::Vst3Blacklist;
     use dawsu_test_support::Scratch;
     use std::fs;
 
-    /// A bundle whose `moduleinfo.json` names one instrument, so no sidecar is needed.
-    pub(crate) fn moduleinfo_bundle(root: &Path, name: &str) -> PathBuf {
+    fn moduleinfo_bundle(root: &Path, name: &str) -> PathBuf {
         let bundle = root.join(format!("{name}.vst3"));
         fs::create_dir_all(bundle.join("Contents").join("Resources")).unwrap();
         #[cfg(target_os = "windows")]
@@ -205,41 +205,6 @@ mod tests {
         });
         fs::write(bundle.join("Contents").join("Resources").join("moduleinfo.json"), info.to_string()).unwrap();
         bundle
-    }
-
-    fn wait_pick(app: &mut Application, for_: Vst3PickFor) -> Vst3PickDone {
-        for _ in 0..500 {
-            if let Some(done) = app.poll_vst3_pick(for_) {
-                return done;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("pick did not finish");
-    }
-
-    #[test]
-    fn picking_one_plugin_lists_it_without_a_library_scan_and_caches_it_for_next_start() {
-        let scratch = Scratch::new("vst3-single-pick");
-        let plugins_dir = scratch.path("elsewhere");
-        let bundle = moduleinfo_bundle(&plugins_dir, "Pick Synth");
-        let data = scratch.path("data");
-        let mut app = Application::headless_with_projects(data.clone());
-        app.plugins.vst3 = Vst3Manager::with_search_dirs(vec![scratch.path("empty-library")])
-            .with_host_executable(scratch.path("missing-host.exe"))
-            .with_blacklist_path(data.join("vst3-blacklist.json"));
-        assert!(app.plugins.vst3.scanned_plugins().is_empty());
-
-        app.spawn_vst3_pick(&bundle, Vst3PickFor::DrumKit).unwrap();
-        assert!(app.vst3_pick_running(Vst3PickFor::DrumKit).is_some());
-        assert!(app.poll_vst3_pick(Vst3PickFor::KeysoundTrack(1)).is_none(), "another picker never takes it");
-        let done = wait_pick(&mut app, Vst3PickFor::DrumKit);
-        assert_eq!(done.first_instrument().unwrap().name, "Pick Synth");
-        assert!(!app.has_active_background_jobs(), "no library scan started");
-        assert_eq!(app.plugins.vst3.scanned_plugins().len(), 1);
-
-        // Next start: listed at once from the cache file.
-        let next = Vst3Manager::with_search_dirs(Vec::new()).with_blacklist_path(data.join("vst3-blacklist.json"));
-        assert_eq!(next.scanned_plugins().iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Pick Synth"]);
     }
 
     #[test]
@@ -269,7 +234,7 @@ mod tests {
         let library = scratch.path("library");
         let slow = moduleinfo_bundle(&library, "Slow Sampler");
         let blacklist_file = scratch.path("data").join("vst3-blacklist.json");
-        let mut blacklist = super::super::Vst3Blacklist::default();
+        let mut blacklist = Vst3Blacklist::default();
         blacklist.record_failure(&slow, "Plugin scan timed out after 10 seconds.".into());
         blacklist.save(&blacklist_file).unwrap();
         let mut manager =

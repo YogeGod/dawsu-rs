@@ -35,14 +35,8 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("crates/dawsu-application/src/document.rs", 884),
     ("crates/dawsu-application/src/drum_editing.rs", 673),
     ("crates/dawsu-application/src/drum_view.rs", 878),
-    ("crates/dawsu-application/src/export.rs", 1009),
-    ("crates/dawsu-application/src/keysound_session.rs", 1460),
-    ("crates/dawsu-application/src/mixer_fx.rs", 1175),
-    ("crates/dawsu-application/src/mixes.rs", 949),
-    ("crates/dawsu-application/src/output.rs", 1023),
     ("crates/dawsu-application/src/recovery.rs", 768),
     ("crates/dawsu-application/src/view.rs", 933),
-    ("crates/dawsu-application/src/vst3.rs", 1099),
     ("crates/dawsu-audio-instruments/src/sfz.rs", 764),
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
     ("crates/dawsu-editor/src/tools.rs", 706),
@@ -62,6 +56,7 @@ fn workspace_source_roots() -> Vec<(&'static str, PathBuf)> {
         "crates/dawsu-keysounding",
         "crates/dawsu-audio",
         "crates/dawsu-audio-instruments",
+        "crates/dawsu-vst3",
         "crates/dawsu-stems",
         "crates/dawsu-songs",
         "crates/dawsu-mv-client",
@@ -100,6 +95,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
         ("crates/dawsu-audio", &["dawsu-foundation"]),
         ("crates/dawsu-export", &["dawsu-foundation", "dawsu-osu-format", "dawsu-hitsounding", "dawsu-audio"]),
         ("crates/dawsu-audio-instruments", &["dawsu-foundation"]),
+        ("crates/dawsu-vst3", &["dawsu-foundation", "dawsu-hitsounding", "dawsu-audio", "dawsu-audio-instruments"]),
         ("crates/dawsu-stems", &["dawsu-foundation"]),
         ("crates/dawsu-mv-client", &[]),
         ("crates/dawsu-media-pool", &["dawsu-foundation", "dawsu-audio"]),
@@ -126,6 +122,7 @@ fn new_modules_keep_the_vaults_reference_boundaries() {
                 "dawsu-audio",
                 "dawsu-export",
                 "dawsu-audio-instruments",
+                "dawsu-vst3",
                 "dawsu-stems",
                 "dawsu-songs",
                 "dawsu-mv-client",
@@ -865,4 +862,62 @@ fn crates_declaring_architecture_tests_in_agents_md_have_them() {
             assert!(test_path.is_file(), "{} declares `tests/architecture.rs` without {}", agents_path.display(), test_path.display());
         }
     }
+}
+
+/// Checks that no workspace manifest enables `dawsu-vst3/mock-host` in production `[dependencies]`
+/// or through `default` features.
+fn mock_host_production_problems(manifest_rel: &str, text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let features = manifest_features(text);
+    if manifest_rel == "crates/dawsu-vst3/Cargo.toml" {
+        for entry in reachable_feature_entries(&features, "default") {
+            if entry == "mock-host" {
+                problems.push(format!("{manifest_rel}: `default` enables `mock-host`"));
+            }
+        }
+        return problems;
+    }
+    if let Some(spec) = production_dependency_spec(text, "dawsu-vst3")
+        && spec.contains("mock-host")
+    {
+        problems.push(format!("{manifest_rel}: production `[dependencies]` enables `dawsu-vst3/mock-host`: {spec}"));
+    }
+    for (feat, entries) in &features {
+        for entry in entries {
+            if entry == "dawsu-vst3/mock-host" || entry == "dawsu-vst3?/mock-host" {
+                problems.push(format!("{manifest_rel}: feature `{feat}` enables `{entry}` (must stay `[dev-dependencies]` only)"));
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn vst3_mock_host_feature_stays_out_of_production_dependencies() {
+    let root = workspace_root();
+    let mut problems = Vec::new();
+    for (rel, _) in workspace_source_roots() {
+        let manifest_rel = format!("{rel}/Cargo.toml");
+        let text = fs::read_to_string(root.join(&manifest_rel)).unwrap();
+        problems.extend(mock_host_production_problems(&manifest_rel, &text));
+    }
+    assert!(problems.is_empty(), "dawsu-vst3/mock-host must stay dev-dependencies only:\n{}", problems.join("\n"));
+
+    // Planted negative samples must go red.
+    assert!(!mock_host_production_problems("crates/dawsu-vst3/Cargo.toml", "[features]\ndefault = [\"mock-host\"]\nmock-host = []\n").is_empty());
+    assert!(
+        !mock_host_production_problems(
+            "crates/dawsu-application/Cargo.toml",
+            "[dependencies]\ndawsu-vst3 = { path = \"../dawsu-vst3\", features = [\"mock-host\"] }\n",
+        )
+        .is_empty()
+    );
+    assert!(!mock_host_production_problems("crates/dawsu-application/Cargo.toml", "[features]\ndefault = [\"dawsu-vst3/mock-host\"]\n",).is_empty());
+    assert!(
+        mock_host_production_problems(
+            "crates/dawsu-application/Cargo.toml",
+            "[dependencies]\ndawsu-vst3 = { path = \"../dawsu-vst3\" }\n[dev-dependencies]\ndawsu-vst3 = { path = \"../dawsu-vst3\", features = [\"mock-host\"] }\n",
+        )
+        .is_empty()
+    );
 }

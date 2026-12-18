@@ -362,10 +362,11 @@ impl Application {
         let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
         let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
         let shm_name = self.plugins.vst3.next_shm_name();
+        let warnings = self.plugins.vst3.warnings().clone();
         let tmp_dir = std::env::temp_dir().join(format!("dawsu-pack-vst3-{}-{}", std::process::id(), shm_name));
         self.request_preset_write(move |data_root| {
             run_pack(data_root, &req, |batches, rate| {
-                crate::vst3::render_midi_batches_standalone(host_exe, shm_name, tmp_dir, plugin_path, plugin_uid, state_b64, batches, rate, None)
+                crate::vst3::render_midi_batches_standalone(host_exe, shm_name, tmp_dir, plugin_path, plugin_uid, state_b64, batches, rate, None, &warnings)
                     .map_err(|e| e.to_string())
             })
         })
@@ -383,6 +384,7 @@ impl Application {
         let state_b64 = self.plugins.vst3.get_plugin_state(&instance_id).ok().filter(|s| !s.is_empty());
         let host_exe = self.plugins.vst3.host_executable().map_err(|e| e.to_string())?;
         let shm_name = self.plugins.vst3.next_shm_name();
+        let warnings = self.plugins.vst3.warnings().clone();
         let tmp_dir = std::env::temp_dir().join(format!("dawsu-pack-preview-{}-{}", std::process::id(), shm_name));
 
         let slot = &mut self.jobs.async_jobs.vst3_pack_preview;
@@ -413,6 +415,7 @@ impl Application {
                     batches,
                     rate,
                     Some(&worker_cancel),
+                    &warnings,
                 )
                 .map_err(|e| e.to_string())
             });

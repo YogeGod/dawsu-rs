@@ -15,28 +15,7 @@ use std::path::{Path, PathBuf};
 
 pub const MANIFEST_VERSION: u32 = 1;
 
-/// Where Export writes output files.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ExportWriteMode {
-    /// Write straight into the mapset's `.osu` difficulties with automatic backups (default).
-    #[default]
-    Direct,
-    /// Write an isolated folder containing the song, generated samples, and hitsound-only `.osu`
-    /// difficulties without touching the real mapset folder at all.
-    HitsoundOnly,
-}
-
-/// How unchanged single custom samples are written compared to newly mixed samples.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SingleSampleFormat {
-    /// Keep unchanged single `.wav`/`.ogg` source files byte-identical (pass-through).
-    #[default]
-    Source,
-    /// Re-encode single samples using the chosen `MixFormat` (16-bit WAV, 32-bit float, or Ogg).
-    MatchMixFormat,
-}
+pub use dawsu_export::{ExportWriteMode, SingleSampleFormat};
 
 /// Persistent ownership record for one mapset's direct exports.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -27,6 +27,7 @@ dawsu-editor = { path = "../dawsu-editor" }
 dawsu-editor-composer = { path = "../dawsu-editor-composer" }
 dawsu-audio = { path = "../dawsu-audio" }
 dawsu-audio-instruments = { path = "../dawsu-audio-instruments" }
+dawsu-vst3 = { path = "../dawsu-vst3" }
 dawsu-stems = { path = "../dawsu-stems", optional = true }
 dawsu-keysounding = { path = "../dawsu-keysounding" }
 serde = { workspace = true }
@@ -34,3 +35,4 @@ serde_json = { workspace = true }
 
 [dev-dependencies]
 dawsu-test-support = { path = "../dawsu-test-support" }
+dawsu-vst3 = { path = "../dawsu-vst3", features = ["mock-host"] }

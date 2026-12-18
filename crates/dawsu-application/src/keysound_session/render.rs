@@ -41,8 +41,20 @@ pub(super) fn synth_chord_clip(pitches: &[u8], velocity: u8, duration_ms: f64) -
 }
 
 pub(crate) enum PreparedKeysoundTrack {
-    SoundFont { path: PathBuf, cached: Option<Arc<SampleInstrument>>, preset_index: usize },
-    Vst3 { host_exe: PathBuf, shm_name: String, plugin_path: PathBuf, plugin_uid: Option<String>, saved_state: Option<String>, channel: u8 },
+    SoundFont {
+        path: PathBuf,
+        cached: Option<Arc<SampleInstrument>>,
+        preset_index: usize,
+    },
+    Vst3 {
+        host_exe: PathBuf,
+        shm_name: String,
+        plugin_path: PathBuf,
+        plugin_uid: Option<String>,
+        saved_state: Option<String>,
+        channel: u8,
+        warnings: Arc<crate::vst3::PluginWarningQueue>,
+    },
     Synth,
 }
 
@@ -93,7 +105,15 @@ pub(crate) fn prepare_keysound_render_job(app: &mut Application, manifest: &[Sam
                     .and_then(|id| app.plugins.vst3.get_plugin_state(id).ok())
                     .filter(|s| !s.is_empty())
                     .or_else(|| track_meta.as_ref().and_then(|m| m.3.as_deref()).filter(|s| !s.is_empty()).map(str::to_owned));
-                PreparedKeysoundTrack::Vst3 { host_exe, shm_name: app.plugins.vst3.next_shm_name(), plugin_path, plugin_uid, saved_state: live_state, channel }
+                PreparedKeysoundTrack::Vst3 {
+                    host_exe,
+                    shm_name: app.plugins.vst3.next_shm_name(),
+                    plugin_path,
+                    plugin_uid,
+                    saved_state: live_state,
+                    channel,
+                    warnings: app.plugins.vst3.warnings().clone(),
+                }
             } else {
                 PreparedKeysoundTrack::Synth
             }
@@ -136,7 +156,7 @@ pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, 
                     });
                 }
             }
-            PreparedKeysoundTrack::Vst3 { host_exe, shm_name, plugin_path, plugin_uid, saved_state, channel } => {
+            PreparedKeysoundTrack::Vst3 { host_exe, shm_name, plugin_path, plugin_uid, saved_state, channel, warnings } => {
                 let batches: Vec<Vec<MidiEvent>> = indices
                     .iter()
                     .map(|&idx| {
@@ -155,6 +175,7 @@ pub(crate) fn render_manifest_clips_standalone(job: &PreparedKeysoundRenderJob, 
                     &batches,
                     KEYSOUND_RENDER_RATE,
                     Some(cancel),
+                    warnings,
                 )
                 .map_err(|e| e.to_string())?;
                 for (&idx, buf) in indices.iter().zip(rendered) {

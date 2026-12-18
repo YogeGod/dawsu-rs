@@ -243,6 +243,7 @@ impl Application {
         };
         self.keysound.bounce_cancel.reset();
         let cancel = self.keysound.bounce_cancel.clone();
+        let warnings = self.plugins.vst3.warnings().clone();
         let (send, recv) = mpsc::channel();
         self.jobs.async_jobs.drum_vst_bounce = Some(recv);
         self.jobs.async_jobs.drum_vst_bounce_result = None;
@@ -250,9 +251,20 @@ impl Application {
 
         std::thread::spawn(move || {
             let outcome = (|| -> Result<DrumVstBounceWorkerDone, String> {
-                let mut outputs =
-                    run_offline_drum_export(host_exe, shm_name, plugin_path, plugin_uid, state_b64, &plan, &work_dir, 44_100, auto_trim, Some(&cancel))
-                        .map_err(|e| e.to_string())?;
+                let mut outputs = run_offline_drum_export(
+                    host_exe,
+                    shm_name,
+                    plugin_path,
+                    plugin_uid,
+                    state_b64,
+                    &plan,
+                    &work_dir,
+                    44_100,
+                    auto_trim,
+                    Some(&cancel),
+                    &warnings,
+                )
+                .map_err(|e| e.to_string())?;
                 let remove_dir = preview_only.then_some(work_dir.as_path());
                 let staged_samples = decode_and_process_drum_outputs(&mut outputs, &mut plan, format, normalize, remove_dir, Some(&cancel))?;
                 if cancel.is_cancelled() {
@@ -308,6 +320,7 @@ impl Application {
         let sr = self.live_sample_rate();
         let generation = self.doc_session.document_generation;
         let pid = std::process::id();
+        let warnings = self.plugins.vst3.warnings().clone();
         let (send, recv) = mpsc::channel();
         self.jobs.async_jobs.mixer_fx_add = Some(recv);
         self.jobs.async_jobs.mixer_fx_result = None;
@@ -323,6 +336,7 @@ impl Application {
                 sample_rate_hz: sr,
                 active_state: None,
                 bypassed: config.bypassed,
+                warnings,
             });
             let _ = send.send(MixerFxAddWorkerOutput { generation, strip_key, config, result });
         });
@@ -353,6 +367,7 @@ impl Application {
         let generation = self.doc_session.document_generation;
         let seq = self.jobs.async_jobs.mixer_fx_restore_seq;
         let pid = std::process::id();
+        let warnings = self.plugins.vst3.warnings().clone();
         let specs: Vec<(FxSlotConfig, String)> = desired_slots
             .into_iter()
             .map(|slot| {
@@ -380,6 +395,7 @@ impl Application {
                     sample_rate_hz: sr,
                     active_state,
                     bypassed: slot.bypassed,
+                    warnings: Arc::clone(&warnings),
                 });
                 outcomes.push((slot, res));
             }

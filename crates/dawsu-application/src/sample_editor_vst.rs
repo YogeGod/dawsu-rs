@@ -250,6 +250,7 @@ impl Application {
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| PathBuf::from(&plugin_path).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "VST3 FX".into()));
         let pid = std::process::id();
+        let warnings = self.plugins.vst3.warnings().clone();
         let (tx, rx) = mpsc::channel();
         self.editor_view.sample_editor.vst.spawn_rx = Some(rx);
         self.editor_view.sample_editor.error = None;
@@ -267,6 +268,7 @@ impl Application {
                 sample_rate_hz: sr,
                 active_state: None,
                 bypassed: false,
+                warnings,
             })
             .map(|(session, _)| session)
             .map_err(|e| e.to_string());

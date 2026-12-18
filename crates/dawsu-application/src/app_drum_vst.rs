@@ -17,8 +17,10 @@ impl Application {
         }
     }
 }
+#[cfg(test)]
+use crate::vst3;
 use crate::vst3::{
-    self, BounceOutput, LoadedPluginSummary, PluginRole, VelocityExportMode, Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3Manager, plan_vst3_drum_export,
+    BounceOutput, LoadedPluginSummary, PluginRole, VelocityExportMode, Vst3DrumExportPlan, Vst3DrumHit, Vst3Error, Vst3Manager, plan_vst3_drum_export,
 };
 use crate::{Application, DrumVstSource, JobResult, bounce_plan, lane_name, mixes, pending, project};
 use dawsu_audio::AudioClip;
@@ -214,6 +216,7 @@ impl Application {
         let shm_name = self.plugins.vst3.next_shm_name();
         let pid = std::process::id();
         let drum_rejected = self.jobs.async_jobs.keysound_vst3_restore.drum_rejected_slot();
+        let warnings = self.plugins.vst3.warnings().clone();
         #[cfg(test)]
         let hold = self.plugins.drum_vst_restore_hold.clone();
         let live_sr = self.live_sample_rate();
@@ -251,6 +254,7 @@ impl Application {
                     &config.plugin_path,
                     &drum_rejected,
                     generation,
+                    &warnings,
                 );
                 let note_names = session.note_names().unwrap_or_default();
                 Ok((session, note_names))
@@ -294,11 +298,12 @@ impl Application {
                 let plugin_path = PathBuf::from(&saved.plugin_path);
                 let summary = self.plugins.vst3.insert_loaded_session(&plugin_path, saved.plugin_uid.clone(), PluginRole::Instrument, session);
                 self.adopt_drum_rejected_default(generation, &summary.id);
+                let warnings = self.plugins.vst3.warnings().clone();
                 let state_b64 = saved
                     .state_b64
                     .clone()
                     .filter(|s| !s.is_empty())
-                    .or_else(|| vst3::plugin_warnings::state_or_warn(self.plugins.vst3.get_plugin_state(&summary.id), &plugin_path));
+                    .or_else(|| warnings.state_or_warn(self.plugins.vst3.get_plugin_state(&summary.id), &plugin_path));
                 match self.attach_drum_vst_instance(&summary, &plugin_path, saved.plugin_uid.clone(), saved.enabled, state_b64, note_names) {
                     Ok(()) => {
                         self.plugins.drum_vst_saved = None;
@@ -335,7 +340,8 @@ impl Application {
     pub fn load_drum_vst(&mut self, plugin_path: PathBuf, plugin_uid: Option<String>) -> Result<LoadedPluginSummary, Vst3Error> {
         let sr = self.live_sample_rate();
         let summary = self.plugins.vst3.load_instrument_at_rate(plugin_path.clone(), plugin_uid.clone(), sr)?;
-        let state_b64 = vst3::plugin_warnings::state_or_warn(self.plugins.vst3.get_plugin_state(&summary.id), &plugin_path);
+        let warnings = self.plugins.vst3.warnings().clone();
+        let state_b64 = warnings.state_or_warn(self.plugins.vst3.get_plugin_state(&summary.id), &plugin_path);
         let note_names = self.plugins.vst3.note_names(&summary.id).unwrap_or_default();
         if let Err(err) = self.attach_drum_vst_instance(&summary, &plugin_path, plugin_uid, true, state_b64, note_names) {
             let _ = self.plugins.vst3.unload_plugin(&summary.id);

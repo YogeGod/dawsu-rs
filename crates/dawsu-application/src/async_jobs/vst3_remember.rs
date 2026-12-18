@@ -9,7 +9,7 @@
 use crate::Application;
 use crate::keysound_session;
 use crate::preferences::LastVst3Instrument;
-use crate::vst3::{PluginRole, plugin_warnings};
+use crate::vst3::{PluginRole, PluginWarningQueue};
 use dawsu_audio_instruments::host::{HostSession, ProcessTransport, Vst3HostConfig};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -118,9 +118,9 @@ pub(crate) fn send_saved_drum_state(
     plugin_path: &std::path::Path,
     slot: &Mutex<Option<(u64, String)>>,
     generation: u64,
+    warnings: &PluginWarningQueue,
 ) {
-    let default =
-        send_saved_state(session, |s, state| s.set_state(state), |s| s.get_state(), state_b64, |result| plugin_warnings::apply_state(result, plugin_path));
+    let default = send_saved_state(session, |s, state| s.set_state(state), |s| s.get_state(), state_b64, |result| warnings.apply_state(result, plugin_path));
     if let Some(default) = default
         && let Ok(mut slot) = slot.lock()
     {
@@ -226,6 +226,7 @@ impl Application {
         let sr = self.live_sample_rate();
         let generation = self.doc_session.document_generation;
         let pid = std::process::id();
+        let warnings = self.plugins.vst3.warnings().clone();
         let shm_names: Vec<String> = plan.iter().map(|_| self.plugins.vst3.next_shm_name()).collect();
         self.bump_view_revision();
         std::thread::spawn(move || {
@@ -248,7 +249,7 @@ impl Application {
                         |session, state| session.set_state(state),
                         |session| session.get_state(),
                         track.state_b64.as_deref(),
-                        |result| plugin_warnings::apply_state(result, &track.plugin_path),
+                        |result| warnings.apply_state(result, &track.plugin_path),
                     )
                 });
                 if send.send(RestoredTrack { generation, track, result }).is_err() {
@@ -436,6 +437,7 @@ impl Application {
         let sr = self.live_sample_rate();
         let generation = self.doc_session.document_generation;
         let pid = std::process::id();
+        let warnings = self.plugins.vst3.warnings().clone();
         let rejected_slot = self.jobs.async_jobs.keysound_vst3_restore.last_load_rejected.clone();
         let (send, recv) = mpsc::channel();
         self.jobs.async_jobs.keysounds_vst3_load = Some(recv);
@@ -457,7 +459,7 @@ impl Application {
                 |session, state| session.set_state(state),
                 |session| session.get_state(),
                 state_b64.as_deref(),
-                |result| plugin_warnings::apply_state(result, &plugin_path),
+                |result| warnings.apply_state(result, &plugin_path),
             )
             .map(|(mut session, rejected_default)| {
                 let state =

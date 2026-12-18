@@ -165,7 +165,7 @@ mod tests {
         open(&mut app, scratch, "Map.osu", MAP);
         fill_samples(&mut app);
         app.set_lane_gain(clap(), 0.5);
-        app.plugins.mixer_fx.session.strips.insert(
+        app.plugins.mixer_fx.insert_strip_slots_for_test(
             format!("lane:{}", project::lane_key(&clap())),
             vec![serde_json::from_str(r#"{"slot_id":"fx-1","plugin_path":"fx.vst3","name":"FX"}"#).unwrap()],
         );
