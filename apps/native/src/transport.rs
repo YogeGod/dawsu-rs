@@ -409,6 +409,7 @@ pub fn show(
                                 }
                             }
                             match selection {
+                                _ if state.read_only => {}
                                 _ if crate::strip::separate_panel_row(ui.ctx()) && ui.ctx().content_rect().width() >= crate::ribbon::STACK_WIDTH => {}
                                 _ if trim >= 2 && !(compact_selection && selection.is_some()) => {}
                                 Some(stamp) => {
