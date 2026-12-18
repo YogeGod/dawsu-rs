@@ -171,6 +171,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     ui.add_space(6.0);
 
     // 2. Bottom row: PRE HP/LP strip + 4 compact band cards
+    const EQ_CARD_MIN_H: f32 = 108.0;
     ui.columns(5, |cols| {
         // PRE Cut Filters + Master EQ toggle
         egui::Frame::new()
@@ -179,6 +180,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
             .inner_margin(egui::Margin::same(5))
             .show(&mut cols[0], |ui| {
+                ui.set_min_height(EQ_CARD_MIN_H);
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("PRE").strong().size(11.0).color(Color32::from_rgb(235, 110, 100)));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -196,6 +198,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                     immediate_commit = true;
                 }
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
                     if ui.checkbox(&mut recipe.pre_hp_enabled, "HP").changed() {
                         immediate_commit = true;
                     }
@@ -204,12 +207,18 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                         egui::DragValue::new(&mut recipe.pre_hp_freq_hz).range(20.0..=2_000.0).speed(5.0).suffix(" Hz").fixed_decimals(0),
                     );
                     track_drag(&hp, &mut live_change, &mut drag_started, &mut drag_stopped);
-                    if ui.add_enabled(recipe.pre_hp_enabled, egui::Button::new(recipe.pre_hp_slope.label()).small()).clicked() {
+                    let hp_short = if recipe.pre_hp_slope == FilterSlope::Slope12 { "12" } else { "24" };
+                    if ui
+                        .add_enabled(recipe.pre_hp_enabled, egui::Button::new(hp_short).small())
+                        .on_hover_text(format!("High-pass slope: {} dB/oct", hp_short))
+                        .clicked()
+                    {
                         recipe.pre_hp_slope = if recipe.pre_hp_slope == FilterSlope::Slope12 { FilterSlope::Slope24 } else { FilterSlope::Slope12 };
                         immediate_commit = true;
                     }
                 });
                 ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
                     if ui.checkbox(&mut recipe.pre_lp_enabled, "LP").changed() {
                         immediate_commit = true;
                     }
@@ -218,7 +227,12 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                         egui::DragValue::new(&mut recipe.pre_lp_freq_hz).range(500.0..=20_000.0).speed(40.0).suffix(" Hz").fixed_decimals(0),
                     );
                     track_drag(&lp, &mut live_change, &mut drag_started, &mut drag_stopped);
-                    if ui.add_enabled(recipe.pre_lp_enabled, egui::Button::new(recipe.pre_lp_slope.label()).small()).clicked() {
+                    let lp_short = if recipe.pre_lp_slope == FilterSlope::Slope12 { "12" } else { "24" };
+                    if ui
+                        .add_enabled(recipe.pre_lp_enabled, egui::Button::new(lp_short).small())
+                        .on_hover_text(format!("Low-pass slope: {} dB/oct", lp_short))
+                        .clicked()
+                    {
                         recipe.pre_lp_slope = if recipe.pre_lp_slope == FilterSlope::Slope12 { FilterSlope::Slope24 } else { FilterSlope::Slope12 };
                         immediate_commit = true;
                     }
@@ -235,6 +249,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                 .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                 .inner_margin(egui::Margin::same(5))
                 .show(&mut cols[i + 1], |ui| {
+                    ui.set_min_height(EQ_CARD_MIN_H);
                     ui.horizontal(|ui| {
                         if ui.checkbox(&mut band.enabled, "").changed() {
                             immediate_commit = true;
@@ -252,7 +267,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                     });
 
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Gain").size(10.0).color(p.muted));
+                        ui.add_sized([26.0, 16.0], egui::Label::new(RichText::new("Gain").size(10.0).color(p.muted)));
                         let g = ui.add_enabled(
                             enabled && band.kind.uses_gain(),
                             egui::DragValue::new(&mut band.gain_db).range(-24.0..=24.0).speed(0.2).suffix(" dB").fixed_decimals(1),
@@ -260,14 +275,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                         track_drag(&g, &mut live_change, &mut drag_started, &mut drag_stopped);
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Freq").size(10.0).color(p.muted));
+                        ui.add_sized([26.0, 16.0], egui::Label::new(RichText::new("Freq").size(10.0).color(p.muted)));
                         let speed = (band.freq_hz * 0.015).max(1.0);
                         let f = ui
                             .add_enabled(enabled, egui::DragValue::new(&mut band.freq_hz).range(20.0..=20_000.0).speed(speed).suffix(" Hz").fixed_decimals(0));
                         track_drag(&f, &mut live_change, &mut drag_started, &mut drag_stopped);
                     });
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Q").size(10.0).color(p.muted));
+                        ui.add_sized([26.0, 16.0], egui::Label::new(RichText::new("Q").size(10.0).color(p.muted)));
                         let q = ui.add_enabled(enabled, egui::DragValue::new(&mut band.q).range(0.1..=16.0).speed(0.04).fixed_decimals(2));
                         track_drag(&q, &mut live_change, &mut drag_started, &mut drag_stopped);
                     });

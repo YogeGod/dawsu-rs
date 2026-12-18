@@ -105,7 +105,9 @@ pub fn show(ctx: &egui::Context, app: &mut Application, state: &mut SampleEditor
                 ui.horizontal_top(|ui| {
                     inserts::show(ui, app, snap);
                     ui.add_space(8.0);
+                    let right_w = ui.available_width().max(520.0);
                     ui.vertical(|ui| {
+                        ui.set_width(right_w);
                         show_tab_bar(ui, snap, state);
                         ui.add_space(4.0);
                         match state.tab {

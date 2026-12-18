@@ -34,14 +34,14 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, fol
             // Leave room for Undo and Redo when a volume lane unfolds.
             ui.spacing_mut().item_spacing.x = 4.0;
             ask = edit_action(ui, app, st);
-            ui.add_space(12.0);
+            ui.add_space(8.0);
         }
         ask = listen::header(ui, app, &app.mapset_overview().rows, anchor, &anchor_name).or(ask.take());
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         // The editor ribbon's own playhead group: Follow (amber while suspended), Centre, Return
         // on stop, on the shared preferences.
         crate::transport::playhead_group_compact(ui, app, follow, true);
-        ui.add_space(12.0);
+        ui.add_space(8.0);
         for (volume, text) in LEGEND {
             let (rect, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
             ui.painter().rect_filled(rect, crate::theme::RADIUS_MARK, crate::timeline::overview_colour(volume));
@@ -66,6 +66,7 @@ pub(super) fn show(ui: &mut egui::Ui, app: &mut Application, st: &mut State, fol
         ui.horizontal(|ui| {
             ui.set_height(28.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(10.0);
                 if let Some(a) = volume_controls(ui, app, st) {
                     ask = Some(a);
                 }
@@ -105,7 +106,7 @@ fn edit_action(ui: &mut egui::Ui, app: &Application, st: &State) -> Option<Ask> 
     {
         open = Some(Ask::Open { path: row.path.clone(), ms: app.visual_position_ms() });
     }
-    ui.allocate_ui_with_layout(vec2(254.0, 32.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+    ui.allocate_ui_with_layout(vec2(228.0, 32.0), egui::Layout::top_down(egui::Align::Min), |ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
         ui.label(egui::RichText::new("Read-only").font(crate::theme::semibold(12.0)).color(p.text));
         ui.label(egui::RichText::new("Double-click a difficulty or press Enter to edit").size(11.0).color(p.secondary));
