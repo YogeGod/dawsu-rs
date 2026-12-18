@@ -22,27 +22,13 @@ const LEGACY_MAX_NON_TEST_LOC: &[(&str, usize)] = &[
     ("apps/native/src/export.rs", 1329),
     ("apps/native/src/inspector.rs", 910),
     ("apps/native/src/lib.rs", 1553),
-    ("apps/native/src/mixer.rs", 871),
     ("apps/native/src/prefs.rs", 1086),
     ("apps/native/src/roll.rs", 1366),
     ("apps/native/src/start.rs", 1522),
     ("apps/native/src/timeline.rs", 2289),
-    ("crates/dawsu-application/src/app_drum_vst.rs", 886),
-    ("crates/dawsu-application/src/app_editing.rs", 880),
-    ("crates/dawsu-application/src/app_playback.rs", 672),
-    ("crates/dawsu-application/src/async_jobs.rs", 660),
-    ("crates/dawsu-application/src/commands.rs", 795),
-    ("crates/dawsu-application/src/document.rs", 884),
-    ("crates/dawsu-application/src/drum_editing.rs", 673),
-    ("crates/dawsu-application/src/drum_view.rs", 878),
-    ("crates/dawsu-application/src/recovery.rs", 768),
-    ("crates/dawsu-application/src/view.rs", 933),
-    ("crates/dawsu-audio-instruments/src/sfz.rs", 764),
     ("crates/dawsu-editor-composer/src/lib.rs", 1075),
-    ("crates/dawsu-editor/src/tools.rs", 706),
     ("crates/dawsu-foundation/src/midi.rs", 827),
     ("crates/dawsu-hitsounding/src/copy.rs", 965),
-    ("crates/dawsu-hitsounding/src/model.rs", 841),
     ("crates/dawsu-osu-format/src/file.rs", 990),
 ];
 
@@ -230,12 +216,11 @@ fn application_struct_does_not_add_new_raw_pub_fields() {
 fn application_struct_stays_grouped_into_at_most_15_top_level_fields() {
     const MAX_TOP_LEVEL_FIELDS: usize = 15;
     let text = fs::read_to_string(workspace_root().join("crates/dawsu-application/src/lib.rs")).unwrap();
-    let lines = non_test_lines(&text);
     let mut in_app_struct = false;
     let mut found_struct = false;
     let mut fields = Vec::new();
 
-    for (_line_no, line) in lines {
+    for line in text.lines() {
         let trimmed = line.trim();
         if !in_app_struct {
             if trimmed.starts_with("pub struct Application {") {
@@ -259,6 +244,7 @@ fn application_struct_stays_grouped_into_at_most_15_top_level_fields() {
     }
 
     assert!(found_struct, "could not locate `pub struct Application` in lib.rs");
+    assert!(!fields.is_empty(), "parsed zero top-level fields inside `pub struct Application`");
     assert!(
         fields.len() <= MAX_TOP_LEVEL_FIELDS,
         "pub struct Application has {} top-level fields (max {MAX_TOP_LEVEL_FIELDS}); add new fields to an owned sub-struct in app_state.rs instead: {fields:?}",
@@ -268,36 +254,15 @@ fn application_struct_stays_grouped_into_at_most_15_top_level_fields() {
 
 #[test]
 fn production_rs_files_respect_non_test_loc_cap_and_ratchet() {
-    let root = workspace_root();
-    let legacy_map: BTreeMap<&str, usize> = LEGACY_MAX_NON_TEST_LOC.iter().copied().collect();
-    let mut seen_legacy: BTreeMap<&str, usize> = BTreeMap::new();
-    let mut failures = Vec::new();
-
-    for (_crate_rel, src_dir) in workspace_source_roots() {
-        for path in collect_production_rs_files(&src_dir) {
-            let rel = path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+    let values: BTreeMap<String, usize> = workspace_source_roots()
+        .into_iter()
+        .flat_map(|(_, src_dir)| production_files(&src_dir))
+        .map(|path| {
             let text = fs::read_to_string(&path).unwrap();
-            let loc = non_test_loc(&text);
-            if let Some(&baseline) = legacy_map.get(rel.as_str()) {
-                seen_legacy.insert(*legacy_map.keys().find(|k| **k == rel).unwrap(), loc);
-                let max_allowed = baseline + LEGACY_HOTFIX_MARGIN;
-                if loc > max_allowed {
-                    failures.push(format!(
-                        "{rel}: {loc} non-test LOC exceeds legacy ceiling {max_allowed} (baseline {baseline} + {LEGACY_HOTFIX_MARGIN} hotfix margin); split a submodule instead"
-                    ));
-                }
-            } else if loc > MAX_NON_TEST_LOC {
-                failures.push(format!("{rel}: {loc} non-test LOC exceeds hard cap {MAX_NON_TEST_LOC}; split into focused submodules"));
-            }
-        }
-    }
-
-    for &legacy_path in legacy_map.keys() {
-        if !seen_legacy.contains_key(legacy_path) {
-            failures.push(format!("stale entry in LEGACY_MAX_NON_TEST_LOC (file removed or renamed): {legacy_path}"));
-        }
-    }
-
+            (rel_of(&path), non_test_loc(&text))
+        })
+        .collect();
+    let failures = ratchet_failures("non-test LOC (split into focused submodules)", &values, LEGACY_MAX_NON_TEST_LOC, MAX_NON_TEST_LOC, LEGACY_HOTFIX_MARGIN);
     assert!(failures.is_empty(), "non-test LOC cap ({MAX_NON_TEST_LOC}) / legacy ratchet violations:\n{}", failures.join("\n"));
 }
 
@@ -314,8 +279,7 @@ const MAX_TEST_FILE_LOC: usize = 1200;
 
 /// Standalone test files that were over 1,200 lines when this ratchet was added.
 /// Shrink baselines whenever a file is split; never add new files here.
-const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] =
-    &[("crates/dawsu-application/src/tests/project_workflow_a.rs", 2469), ("crates/dawsu-application/src/tests/project_workflow_b.rs", 2454)];
+const LEGACY_MAX_TEST_FILE_LOC: &[(&str, usize)] = &[];
 
 /// Production files that still call raw `fs::write(` (number of calls). Convert them to
 /// `dawsu_foundation::safe_write` and lower or remove the entry; never add new files here.

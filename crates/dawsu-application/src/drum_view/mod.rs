@@ -1,0 +1,226 @@
+mod colors;
+mod defaults;
+mod kit;
+mod mapping;
+mod rebuild;
+
+use crate::drum_library::DrumMapLibrary;
+pub use crate::drum_library::DrumMapListItem;
+pub use crate::drum_view_snapshot::{AssignableLane, DecoratedDrumView, DrumRowGroups, DrumRowSnapshot, DrumSetupRow, DrumViewSnapshot};
+use crate::{Application, Document};
+use dawsu_foundation::SampleIdentity;
+use dawsu_hitsounding::{
+    Lane,
+    drums::{DrumMap, write_dawsudrum},
+};
+pub use rebuild::{RebuildKitGroup, RebuildKitItem, RebuildKitPreview, RebuildKitSource};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuiltKitSummary {
+    pub source: &'static str,
+    pub kit_name: String,
+    pub row_count: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DrumMapAction {
+    LoadBuiltin { name: String },
+    AssignRow { row_index: usize, lane_key: Option<String> },
+    SetMidiNote { row_index: usize, midi_note: Option<u8> },
+    AutoDetect,
+    SetAutoDetect { on: bool },
+    SetHideUnassigned { on: bool },
+    MoveRow { from_index: usize, to_index: usize },
+    SelectMap { id: String },
+    NewMap,
+    CopyActiveMap,
+    RemoveMap { id: String },
+    AddRow,
+    RemoveRow { row_index: usize },
+    RenameRow { row_index: usize, name: String },
+    SetInputNote { row_index: usize, note: Option<u8> },
+    SetMidiChannel { row_index: usize, channel: Option<u8> },
+    SetSnapDivisor { row_index: usize, divisor: Option<u32> },
+    ToggleRowMute { row_index: usize },
+    SetRowColor { row_index: usize, color: Option<String> },
+    Preset(crate::drum_view_presets::PresetAction),
+}
+
+pub type SceneLaneKeys<'a> = (&'a [usize], &'a [(String, String)]);
+
+#[derive(Clone)]
+pub(crate) struct Kit {
+    pub(crate) preset: DrumMap,
+    pub(crate) enabled: bool,
+    pub(crate) auto_detected: bool,
+}
+
+pub struct DrumView {
+    pub(super) mapsets: HashMap<PathBuf, Kit>,
+    /// Per-difficulty auto-activated kits (e.g. Path 2 `Default osu! kit`, VST3 kits), kept
+    /// separate from mapset-wide user presets so they never bleed into sibling gameplay diffs.
+    pub(crate) per_diff: HashMap<PathBuf, Kit>,
+    pub(super) library: DrumMapLibrary,
+    pub(super) last_generation: u64,
+    pub(super) last_history_version: u64,
+    pub(super) last_drum_vst_id: Option<String>,
+    pub(crate) last_default_hitsound_mode: bool,
+    pub(crate) default_mode_saved_kit: HashMap<PathBuf, Option<Kit>>,
+    pub(super) auto_detect: bool,
+    pub(super) hide_unassigned: bool,
+    pub(super) revision: u64,
+    pub(super) color_memory: colors::ColorMemory,
+}
+
+impl Default for DrumView {
+    fn default() -> Self {
+        Self {
+            mapsets: HashMap::new(),
+            per_diff: HashMap::new(),
+            library: DrumMapLibrary::default(),
+            last_generation: 0,
+            last_history_version: 0,
+            last_drum_vst_id: None,
+            last_default_hitsound_mode: false,
+            default_mode_saved_kit: HashMap::new(),
+            auto_detect: true,
+            hide_unassigned: false,
+            revision: 0,
+            color_memory: Default::default(),
+        }
+    }
+}
+
+impl DrumView {
+    /// Editor startup configuration: automatically detects kits from sounds and hides unassigned lanes.
+    pub fn for_editor() -> Self {
+        Self {
+            mapsets: HashMap::new(),
+            per_diff: HashMap::new(),
+            library: DrumMapLibrary::default(),
+            last_generation: 0,
+            last_history_version: 0,
+            last_drum_vst_id: None,
+            last_default_hitsound_mode: false,
+            default_mode_saved_kit: HashMap::new(),
+            auto_detect: true,
+            hide_unassigned: true,
+            revision: 0,
+            color_memory: HashMap::new(),
+        }
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    pub(crate) fn bump_revision(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+    }
+
+    pub(super) fn kit_for(&self, document: &Document) -> Option<&Kit> {
+        self.per_diff.get(&document.path).or_else(|| document.path.parent().and_then(|folder| self.mapsets.get(folder)))
+    }
+
+    pub(super) fn kit_for_mut(&mut self, expected_map: &Path, folder: &Path) -> Option<&mut Kit> {
+        if self.per_diff.contains_key(expected_map) { self.per_diff.get_mut(expected_map) } else { self.mapsets.get_mut(folder) }
+    }
+
+    /// Syncs Drum VST3 routing and choke groups from the active kit onto `app`.
+    pub fn sync_vst(&self, app: &mut Application) {
+        app.set_drum_vst_routing(self.routed_midi_notes(app));
+        app.set_drum_vst_choke_groups(self.choke_groups(app));
+    }
+
+    /// Syncs Drum VST3 routing, choke groups, and `Application::drum_row_groups` from the active kit.
+    pub fn sync_app(&mut self, app: &mut Application) {
+        self.sync_vst(app);
+        let groups = if self.active_map(app).is_some() {
+            self.build_view(app, true).and_then(|view| view.drum_rows).map(|rows| DrumRowGroups::from_rows(&rows))
+        } else {
+            None
+        };
+        app.set_drum_row_groups(groups);
+        if let Some(doc) = app.document() {
+            self.last_generation = app.document_generation();
+            self.last_history_version = doc.composer.history.version();
+            self.last_drum_vst_id = app.drum_vst_attached_id().map(str::to_owned);
+        }
+    }
+
+    pub(super) fn persist_per_diff(&self, app: &mut Application) {
+        let Some(path) = app.document().map(|d| d.path.clone()) else {
+            return;
+        };
+        if let Some(kit) = self.per_diff.get(&path)
+            && let Ok(json) = write_dawsudrum(&kit.preset)
+        {
+            debug_assert!(kit.preset.audio.is_empty(), "samples belong in a sample preset, not the session file");
+            app.set_saved_drum_map(Some(json), Some(kit.enabled));
+        } else {
+            app.set_saved_drum_map(None, None);
+        }
+    }
+
+    pub(super) fn promote_to_per_diff(&mut self, expected_map: &Path, folder: &Path) {
+        if !self.per_diff.contains_key(expected_map)
+            && let Some(kit) = self.mapsets.get(folder)
+        {
+            self.per_diff.insert(expected_map.to_path_buf(), Kit { preset: kit.preset.clone(), enabled: kit.enabled, auto_detected: kit.auto_detected });
+        }
+    }
+
+    pub(super) fn persist_edit(&mut self, app: &mut Application, expected_map: &Path) {
+        if let Some(folder) = expected_map.parent() {
+            self.promote_to_per_diff(expected_map, folder);
+        }
+        self.persist_per_diff(app);
+        if let Some(kit) = self.per_diff.get(expected_map)
+            && self.library.contains_id(&kit.preset.id)
+        {
+            let _ = self.library.save_map(app.data_root(), &kit.preset);
+        }
+    }
+
+    pub fn active_map(&self, app: &Application) -> Option<&DrumMap> {
+        let document = app.document()?;
+        let kit = self.kit_for(document)?;
+        kit.enabled.then_some(&kit.preset)
+    }
+}
+
+pub(crate) fn hit_counts_for(document: &Document) -> HashMap<SampleIdentity, usize> {
+    let mut counts = HashMap::new();
+    for id in document.composer.hitsounds().moments().iter().flat_map(|m| m.hits()) {
+        *counts.entry(id.clone()).or_insert(0) += 1;
+    }
+    counts
+}
+
+pub(crate) fn visible_lanes(app: &Application) -> Vec<Lane> {
+    let Some(document) = app.document() else {
+        return Vec::new();
+    };
+    let composer = &document.composer;
+    let model = composer.hitsounds();
+    let definitions: HashMap<_, _> = model.lanes().iter().map(|lane| (&lane.identity, lane)).collect();
+    composer.lanes.iter().filter(|id| !model.is_lane_hidden(id)).filter_map(|id| definitions.get(id).copied()).cloned().collect()
+}
+
+pub(super) fn current_mapset<'a>(app: &'a Application, expected_map: &Path) -> Result<&'a Path, String> {
+    if app.is_busy() {
+        return Err("Wait for the current job before changing the drum view.".into());
+    }
+    let document = app.document().ok_or("Open a difficulty first.")?;
+    if document.path != expected_map {
+        return Err("The difficulty changed while choosing a drum map.".into());
+    }
+    document.path.parent().ok_or_else(|| "The map folder is unavailable.".into())
+}

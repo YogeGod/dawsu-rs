@@ -43,7 +43,7 @@ impl PluginWarningQueue {
 
     /// Records the warning text currently shown on the UI status line.
     pub fn set_shown(&self, text: &str) {
-        self.lock().shown.clone_from(&text.to_string());
+        text.clone_into(&mut self.lock().shown);
     }
 
     /// Takes the last warning text shown on the UI status line.

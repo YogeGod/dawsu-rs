@@ -42,8 +42,10 @@ const PRE_FIX_FIXTURE: &str = "    fn row_lanes(&self, app: &Application) -> Vec
 /// `FORBIDDEN` call, with no exceptions: the drum row groups come in as a parameter.
 /// (`replace_lane_sample` is not listed: it replaces the active lane the user sees, and with the
 /// Drums view off no row is merged, so the app's groups are right there.)
-const LANE_REPLACEMENT_FNS: &[(&str, &str)] =
-    &[("crates/dawsu-application/src/app_editing.rs", "fn lane_members("), ("crates/dawsu-application/src/app_editing.rs", "fn replace_lane_with_staged(")];
+const LANE_REPLACEMENT_FNS: &[(&str, &str)] = &[
+    ("crates/dawsu-application/src/app_editing/mod.rs", "fn lane_members("),
+    ("crates/dawsu-application/src/app_editing/mod.rs", "fn replace_lane_with_staged("),
+];
 
 /// `lane_members` before R-I129-FU2 (R-S1, `app_editing.rs:940` at `dd3eba6^`): the
 /// reproduction the lane replacement scan must catch.
@@ -143,8 +145,8 @@ fn drum_map_setup_reads_drum_rows_even_when_the_drums_view_is_off() {
 
 #[test]
 fn rows_even_when_off_builds_the_rows_with_the_view_forced_on() {
-    let src = read("crates/dawsu-application/src/drum_view.rs");
-    let start = src.find("fn rows_even_when_off(").expect("`rows_even_when_off` not found in drum_view.rs: update the gate");
+    let src = read("crates/dawsu-application/src/drum_view/kit.rs");
+    let start = src.find("fn rows_even_when_off(").expect("`rows_even_when_off` not found in drum_view/kit.rs: update the gate");
     let body = &src[start..start + src[start..].find("\n    }").expect("function end")];
     assert!(body.contains("build_view_with(app, true, true)"), "rows_even_when_off must build the view with even_when_off = true:\n{body}");
 }
