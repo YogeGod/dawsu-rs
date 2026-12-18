@@ -241,7 +241,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
                         }
                         ui.label(RichText::new(BAND_NAMES[i]).strong().size(10.5).color(BAND_COLORS[i]));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            egui::ComboBox::from_id_salt(("se-eq-kind", i)).width(54.0).selected_text(band.kind.short_label()).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("se-eq-kind", i)).width(46.0).selected_text(band.kind.short_label()).show_ui(ui, |ui| {
                                 for kind in EqBandKind::ALL {
                                     if ui.selectable_value(&mut band.kind, kind, kind.label()).changed() {
                                         immediate_commit = true;

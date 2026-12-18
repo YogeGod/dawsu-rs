@@ -57,12 +57,14 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             });
 
             ui.add_space(4.0);
-            if ui.small_button("Reset").on_hover_text("Reset pitch and stretch to unity").clicked() {
-                recipe.pitch_semitones = 0.0;
-                recipe.pitch_cents = 0.0;
-                recipe.time_stretch = 1.0;
-                immediate_commit = true;
-            }
+            ui.horizontal(|ui| {
+                if ui.small_button("Reset").on_hover_text("Reset pitch and stretch to unity").clicked() {
+                    recipe.pitch_semitones = 0.0;
+                    recipe.pitch_cents = 0.0;
+                    recipe.time_stretch = 1.0;
+                    immediate_commit = true;
+                }
+            });
         });
 
         // Module 2: Env Shaper (Transient Designer)
@@ -89,11 +91,13 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
             });
 
             ui.add_space(4.0);
-            if ui.small_button("Reset").clicked() {
-                recipe.transient_attack = 0.0;
-                recipe.transient_sustain = 0.0;
-                immediate_commit = true;
-            }
+            ui.horizontal(|ui| {
+                if ui.small_button("Reset").on_hover_text("Reset transient attack and sustain").clicked() {
+                    recipe.transient_attack = 0.0;
+                    recipe.transient_sustain = 0.0;
+                    immediate_commit = true;
+                }
+            });
         });
 
         // Module 3: Compressor (+ Transfer Curve & GR Meter)
@@ -201,7 +205,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     apply_recipe_change(app, &snap.recipe, recipe, state, immediate_commit, live_change, drag_started, drag_stopped);
 }
 
-const STRIP_MODULE_H: f32 = 296.0;
+const STRIP_MODULE_H: f32 = 336.0;
 
 fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: Option<&mut bool>, body: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
