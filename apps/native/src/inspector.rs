@@ -637,6 +637,10 @@ pub fn show_bookmarks_body(ui: &mut egui::Ui, app: &mut Application, state: &mut
     }
     let rows = bookmark_rows(&bookmarks, picked_time);
 
+    if keys {
+        ui.label(RichText::new("Switch to Hitsounds or Drums to edit bookmarks.").size(11.0).color(p.muted));
+        ui.add_space(4.0);
+    }
     let mut add_clicked = false;
     ui.horizontal(|ui| {
         let count_text = match rows.len() {
@@ -747,6 +751,11 @@ pub fn show_history_body(ui: &mut egui::Ui, app: &mut Application, scene: Option
         ui.label(RichText::new("Open a difficulty to start").weak());
         return;
     };
+    let p = crate::theme::palette();
+    if keys {
+        ui.label(RichText::new("Hitsounds history — switch to Hitsounds or Drums to jump.").size(11.0).color(p.muted));
+        ui.add_space(4.0);
+    }
     let steps: Vec<String> = std::iter::once("Opened difficulty".to_string()).chain(scene.history.iter().cloned()).collect();
     let rows = history_rows(&steps, scene.history_position);
     egui::ScrollArea::vertical().id_salt("right-zone-history").auto_shrink([false, false]).show(ui, |ui| {

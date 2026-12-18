@@ -20,6 +20,10 @@ pub fn show_difficulty_body(ui: &mut egui::Ui, app: &mut Application, scene: Opt
         crate::coverage::show(ui, app, scene, &mut state.coverage_filter);
         ui.add_space(6.0);
         let ready = !busy && !keys;
+        if keys {
+            ui.label(RichText::new("Switch to Hitsounds or Drums to run difficulty actions.").size(11.0).color(crate::theme::palette().muted));
+            ui.add_space(4.0);
+        }
         ui.horizontal_wrapped(|ui| {
             if button(ui, ready, "Generate…").clicked() {
                 asked = Some(Ask::Generate);
