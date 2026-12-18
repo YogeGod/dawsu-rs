@@ -26,7 +26,7 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {
             if !snap.available_lanes.is_empty() {
-                egui::ComboBox::from_id_salt("sample-editor-layer-b-lane").selected_text("From map lane…").show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("sample-editor-layer-b-lane").width(148.0).selected_text("From map lane…").show_ui(ui, |ui| {
                     for (row, label) in &snap.available_lanes {
                         if ui.selectable_label(false, label).clicked()
                             && let Err(err) = app.sample_editor_load_layer_b_lane(*row)

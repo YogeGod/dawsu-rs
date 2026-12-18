@@ -250,16 +250,17 @@ pub(super) fn strip(
 
     let inset = if compact { 3. } else { 6. };
     let gap = if compact { 2. } else { 4. };
-    let n = if shallow {
-        2. + f32::from(u8::from(fx.is_some())) + f32::from(u8::from(edit_sample.is_some()))
-    } else if compact && fx.is_some() {
-        3.
-    } else {
-        2.
-    };
+    let n = if shallow { 2. + f32::from(u8::from(fx.is_some())) + f32::from(u8::from(edit_sample.is_some())) } else { 2. };
     let w = (size.x - inset * 2. - gap * (n - 1.)) / n;
-    let y = if shallow { r.bottom() - 24. } else { r.top() + 7. };
-    let cell = |i: f32| Rect::from_min_size(egui::pos2(r.left() + inset + i * (w + gap), y), egui::vec2(w, 20.));
+    let y = if shallow {
+        r.bottom() - 24.
+    } else if compact {
+        r.top() + 5.
+    } else {
+        r.top() + 7.
+    };
+    let row1_h = if compact && !shallow { 18. } else { 20. };
+    let cell = |i: f32| Rect::from_min_size(egui::pos2(r.left() + inset + i * (w + gap), y), egui::vec2(w, row1_h));
     for (i, label, flag, tip, ask) in [(0., "M", muted, "Mute", StripAsk::Mute), (1., "S", solo, "Solo", StripAsk::Solo)] {
         if button(ui, cell(i), ui.scope_id().with(("strip-ms", id, label)), label, &format!("{tip} {name}"), flag).clicked() {
             asks.push(ask);
@@ -276,21 +277,19 @@ pub(super) fn strip(
         {
             asks.push(StripAsk::EditSample);
         }
-    } else if compact {
-        if let Some(count) = fx {
-            asks.push(StripAsk::Fx(fx_button(ui, cell(2.), ui.scope_id().with(("strip-fx", id)), count, name)));
-        }
     } else {
-        let row2_y = r.top() + 31.5;
-        let row2_h = 19.;
-        let edit_w = if edit_sample.is_some() { 24. } else { 0. };
+        let (row2_y, row2_h, row2_inset, row2_gap, edit_w) = if compact {
+            (r.top() + 25., 17., inset, gap, if edit_sample.is_some() { 20. } else { 0. })
+        } else {
+            (r.top() + 31.5, 19., 6., 4., if edit_sample.is_some() { 24. } else { 0. })
+        };
         if let Some(count) = fx {
-            let fx_w = if edit_sample.is_some() { (size.x - 12. - 4. - edit_w).max(24.) } else { size.x - 12. };
-            let rect = Rect::from_min_size(egui::pos2(r.left() + 6., row2_y), egui::vec2(fx_w, row2_h));
+            let fx_w = if edit_sample.is_some() { (size.x - row2_inset * 2. - row2_gap - edit_w).max(20.) } else { size.x - row2_inset * 2. };
+            let rect = Rect::from_min_size(egui::pos2(r.left() + row2_inset, row2_y), egui::vec2(fx_w, row2_h));
             asks.push(StripAsk::Fx(fx_button(ui, rect, ui.scope_id().with(("strip-fx", id)), count, name)));
         }
         if let Some(editing) = edit_sample {
-            let e_rect = Rect::from_min_size(egui::pos2(r.right() - 6. - edit_w, row2_y), egui::vec2(edit_w, row2_h));
+            let e_rect = Rect::from_min_size(egui::pos2(r.right() - row2_inset - edit_w, row2_y), egui::vec2(edit_w, row2_h));
             if button(ui, e_rect, ui.scope_id().with(("strip-edit", id)), "e", &format!("Edit sample {name}"), editing).clicked() {
                 asks.push(StripAsk::EditSample);
             }
@@ -301,18 +300,7 @@ pub(super) fn strip(
     if !shallow {
         p.hline(plate.x_range(), plate.top(), Stroke::new(1., rgb(0x383940)));
     }
-    let select_plate = if compact
-        && !shallow
-        && let Some(editing) = edit_sample
-    {
-        let e_rect = Rect::from_min_size(egui::pos2(plate.right() - 20., plate.top() + 2.), egui::vec2(20., 18.));
-        if button(ui, e_rect, ui.scope_id().with(("strip-edit", id)), "e", &format!("Edit sample {name}"), editing).clicked() {
-            asks.push(StripAsk::EditSample);
-        }
-        Rect::from_min_max(plate.min, egui::pos2((e_rect.left() - 2.).max(plate.left() + 8.), plate.bottom()))
-    } else {
-        plate
-    };
+    let select_plate = plate;
     let lane = matches!(icon, StripIcon::Lane(_));
     let resp = ui.interact(select_plate, ui.scope_id().with(("strip-select", id)), if lane { egui::Sense::click() } else { egui::Sense::hover() });
     if lane {
@@ -347,13 +335,14 @@ pub(super) fn strip(
     } else {
         name.to_string()
     };
-    caption(ui, select_plate, &plate_label, if compact { 11.5 } else { 12.8 }, if quiet { accent.gamma_multiply(0.65) } else { accent });
+    let plate_size = if compact { if plate_label.len() > 9 { 10.2 } else { 11.2 } } else { 12.8 };
+    caption(ui, select_plate, &plate_label, plate_size, if quiet { accent.gamma_multiply(0.65) } else { accent });
     let level = Rect::from_center_size(egui::pos2(r.center().x, if shallow { y - 12. } else { r.bottom() - 36. }), egui::vec2(size.x - 12., 20.));
     let fader = if shallow {
         stereo(&p, Rect::from_min_size(r.min + egui::vec2(6., 23.), egui::vec2(size.x - 12., 9.)), [peak; 2], true);
         Rect::from_min_max(egui::pos2(r.left() + 6., r.top() + 33.), egui::pos2(r.right() - 6., level.top()))
     } else {
-        let top = r.top() + if compact { 29. } else { 55. };
+        let top = r.top() + if compact { 45. } else { 55. };
         Rect::from_min_max(egui::pos2(r.center().x - 31., top), egui::pos2(r.center().x + 23., level.top() - 2.))
     };
     let (next, commit) = fader_in_rect(ui, fader, (id, name), gain, range, [peak; 2], active);
