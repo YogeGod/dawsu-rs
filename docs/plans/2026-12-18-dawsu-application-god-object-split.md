@@ -4,7 +4,7 @@
 **Baseline:** `main` at `49b3fd61`
 **Status:** Revised after independent `/plan-review` on Gemini 4 Neon (`xhigh`) — **all 4 Critical, 5 Major, and 4 Minor findings folded in**. Waiting for final owner approval before implementation begins (**no code edited**).
 **Scope size:** Architectural (cross-crate across `crates/dawsu-application`, `crates/dawsu-export`, new Layer 4 crate `crates/dawsu-vst3`, and 8 call sites in `apps/native`).
-**Decisions referenced:** [DECISIONS.md](file:///E:/Obsidian/Workspace/dawsu-rewrite/DECISIONS.md#L237-L238) (2026-12-11 "Crate split for build speed"), [2026-12-09-extract-export-and-sound-sets-engines.md](file:///E:/GitHub/dawsu-rs/docs/plans/2026-12-09-extract-export-and-sound-sets-engines.md) (PR #267 blueprint), owner popup decision 2026-12-18 (keep full Wave 1 9-sub-struct field grouping on quiet `main`).
+**Decisions referenced:** `DECISIONS.md` (local vault) (2026-12-11 "Crate split for build speed"), [2026-12-09-extract-export-and-sound-sets-engines.md](./2026-12-09-extract-export-and-sound-sets-engines.md) (PR #267 blueprint), owner popup decision 2026-12-18 (keep full Wave 1 9-sub-struct field grouping on quiet `main`).
 
 ---
 
@@ -13,14 +13,14 @@
 ### Goal
 Turn `crates/dawsu-application` back into a thin Layer 6 orchestrator, eliminate its raw `pub` fields, God-sized files, and legacy ratchets across **three independently mergeable waves**, and isolate the VST3/Mixer-FX engine in Layer 4 `crates/dawsu-vst3` for standalone VST3 edit/test iteration — while preserving 100% of existing runtime behavior, serialization formats, and byte-level audio/beatmap output:
 
-1. **Encapsulate `Application` and break up its 145-field flat struct (Wave 1):** Retire all 8 remaining legacy raw `pub` fields on `Application` (emptying `legacy_pub_fields` in [architecture.rs:197](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/tests/architecture.rs#L197)), group all 145 fields (including `#[cfg(test)]` fields) into **9** cohesive owned sub-structs, extract `lib.rs` constructors/accessors so [lib.rs](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/src/lib.rs) drops to `<= 600` non-test LOC, and graduate `lib.rs` off `LEGACY_MAX_NON_TEST_LOC`.
+1. **Encapsulate `Application` and break up its 145-field flat struct (Wave 1):** Retire all 8 remaining legacy raw `pub` fields on `Application` (emptying `legacy_pub_fields` in [architecture.rs:197](../../crates/dawsu-application/tests/architecture.rs#L197)), group all 145 fields (including `#[cfg(test)]` fields) into **9** cohesive owned sub-structs, extract `lib.rs` constructors/accessors so [lib.rs](../../crates/dawsu-application/src/lib.rs) drops to `<= 600` non-test LOC, and graduate `lib.rs` off `LEGACY_MAX_NON_TEST_LOC`.
 2. **Extract `crates/dawsu-vst3` and graduate `keysound_session`, `export`, `output`, `mixes` (Wave 2):** Move `Vst3Manager`, `pick`, `warnings` (instance-owned `Arc<PluginWarningQueue>`), `BounceCancelToken`, and `MixerFxManager` + its pure state machine / SHM effect processors into a new Layer 4 crate `crates/dawsu-vst3`; split `keysound_session.rs` cleanly into `<= 550` LOC submodules; move genuinely pure export option/status DTOs into `crates/dawsu-export` and split `export.rs`, `output.rs`, and `mixes.rs` into `<= 600` LOC submodules.
    - **Honest build-speed scope:** Extracting `dawsu-vst3` (~3.5% of `dawsu-application`'s 107.5k lines) isolates `cargo test -p dawsu-vst3` from rebuilding `dawsu-application` and speeds up body-only edits inside `dawsu-vst3` under `cargo check -p dawsu-native`. It does **not** materially speed up edits in the remaining ~96.5% of `dawsu-application`; broader crate splits (`export`/`base_layer`/`mapset_overview`/`apps/native`) remain separate follow-up work.
 3. **Drive every `dawsu-application` ratchet to zero (Wave 3):** Tighten `architecture.rs` so stale `<= 800` legacy baselines fail automatically (removing all 9 already-compliant workspace entries), split the remaining 5 >800-LOC `dawsu-application` files into `<= 600` LOC submodules, and split `project_workflow_a.rs` + `project_workflow_b.rs` into `<= 900` LOC test files (emptying `LEGACY_MAX_TEST_FILE_LOC`).
 
 ### Non-goals
 - **No `apps/native` crate split in this pass:** Splitting `apps/native` (110k lines, 8 legacy files) is deferred to a separate follow-up plan.
-- **No behavior, schema, or byte-output changes:** `.osu`, `.osb`, `.osz`, `.wav`, `.ogg`, `.dawsudrum`, `.dawsuset`, `.dawsuks`, `preferences.json`, recovery checkpoints, snapshot records, and golden export hash `c76349d440a3256039efcdc41b84f5a563e75652407a76aa99cd45660a297e99` ([export_settings.rs:290](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/src/export_settings.rs#L290)) remain unchanged.
+- **No behavior, schema, or byte-output changes:** `.osu`, `.osb`, `.osz`, `.wav`, `.ogg`, `.dawsudrum`, `.dawsuset`, `.dawsuks`, `preferences.json`, recovery checkpoints, snapshot records, and golden export hash `c76349d440a3256039efcdc41b84f5a563e75652407a76aa99cd45660a297e99` ([export_settings.rs:290](../../crates/dawsu-application/src/export_settings.rs#L290)) remain unchanged.
 - **No `CommandCatalog<Application>` or `ViewStateToken` redesign.**
 - **No new third-party dependencies:** Zero new external crates in `Cargo.toml` / `Cargo.lock`; `dawsu-foundation` stays stdlib-only.
 
@@ -33,19 +33,19 @@ Turn `crates/dawsu-application` back into a thin Layer 6 orchestrator, eliminate
 - `apps/native/src/`: **293 `.rs` files**, **110,196 total lines**.
 - All `crates/`: **533 `.rs` files**, **203,728 total lines**.
 
-### `Application` struct ([lib.rs:379-550](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/src/lib.rs#L379-L550))
-- **145 total fields** (8 raw `pub`, 41 `pub(crate)`, 96 private), referenced at ~6,415 `self.<field>` / `app.<field>` sites across 146 files in `crates/dawsu-application/src/`, plus one struct-update literal at [vst3/plugin_warnings.rs:226](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/src/vst3/plugin_warnings.rs#L226).
-- The 8 legacy raw `pub` fields in [architecture.rs:197](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/tests/architecture.rs#L197) (`waveform`, `keymap`, `midi_recorder`, `keysounds`, `keysound_history`, `bounce_cancel`, `vst3`, `mixer_fx`) have exactly **8** external direct-field call sites across `apps/` and integration tests (3 production, 5 test):
-  1. [apps/native/src/bounce.rs:144](file:///E:/GitHub/dawsu-rs/apps/native/src/bounce.rs#L144) — `app.bounce_cancel.cancel();`
-  2. [apps/native/src/bounce.rs:885](file:///E:/GitHub/dawsu-rs/apps/native/src/bounce.rs#L885) — `harness.state().app.bounce_cancel.is_cancelled()`
-  3. [apps/native/src/bounce.rs:903](file:///E:/GitHub/dawsu-rs/apps/native/src/bounce.rs#L903) — `harness.state().app.bounce_cancel.is_cancelled()`
-  4. [apps/native/src/debug_drawer.rs:98](file:///E:/GitHub/dawsu-rs/apps/native/src/debug_drawer.rs#L98) — `self.app.midi_recorder.armed`
-  5. [apps/native/src/debug_drawer.rs:103](file:///E:/GitHub/dawsu-rs/apps/native/src/debug_drawer.rs#L103) — `self.app.midi_recorder.listener.is_connected()`
-  6. [apps/native/src/drum_setup.rs:846](file:///E:/GitHub/dawsu-rs/apps/native/src/drum_setup.rs#L846) — `harness.state_mut().app.vst3 = ...`
-  7. [apps/native/src/drum_setup.rs:862](file:///E:/GitHub/dawsu-rs/apps/native/src/drum_setup.rs#L862) — `harness.state().app.vst3.scanned_plugins()...`
-  8. [apps/native/src/drum_setup.rs:864](file:///E:/GitHub/dawsu-rs/apps/native/src/drum_setup.rs#L864) — `harness.state().app.vst3.scanned_plugins()[0].path`
+### `Application` struct ([lib.rs:379-550](../../crates/dawsu-application/src/lib.rs#L379-L550))
+- **145 total fields** (8 raw `pub`, 41 `pub(crate)`, 96 private), referenced at ~6,415 `self.<field>` / `app.<field>` sites across 146 files in `crates/dawsu-application/src/`, plus one struct-update literal at [vst3/plugin_warnings.rs:226](../../crates/dawsu-application/src/vst3/plugin_warnings.rs#L226).
+- The 8 legacy raw `pub` fields in [architecture.rs:197](../../crates/dawsu-application/tests/architecture.rs#L197) (`waveform`, `keymap`, `midi_recorder`, `keysounds`, `keysound_history`, `bounce_cancel`, `vst3`, `mixer_fx`) have exactly **8** external direct-field call sites across `apps/` and integration tests (3 production, 5 test):
+  1. [apps/native/src/bounce.rs:144](../../apps/native/src/bounce.rs#L144) — `app.bounce_cancel.cancel();`
+  2. [apps/native/src/bounce.rs:885](../../apps/native/src/bounce.rs#L885) — `harness.state().app.bounce_cancel.is_cancelled()`
+  3. [apps/native/src/bounce.rs:903](../../apps/native/src/bounce.rs#L903) — `harness.state().app.bounce_cancel.is_cancelled()`
+  4. [apps/native/src/debug_drawer.rs:98](../../apps/native/src/debug_drawer.rs#L98) — `self.app.midi_recorder.armed`
+  5. [apps/native/src/debug_drawer.rs:103](../../apps/native/src/debug_drawer.rs#L103) — `self.app.midi_recorder.listener.is_connected()`
+  6. [apps/native/src/drum_setup.rs:846](../../apps/native/src/drum_setup.rs#L846) — `harness.state_mut().app.vst3 = ...`
+  7. [apps/native/src/drum_setup.rs:862](../../apps/native/src/drum_setup.rs#L862) — `harness.state().app.vst3.scanned_plugins()...`
+  8. [apps/native/src/drum_setup.rs:864](../../apps/native/src/drum_setup.rs#L864) — `harness.state().app.vst3.scanned_plugins()[0].path`
 
-### `LEGACY_MAX_NON_TEST_LOC` entries ([architecture.rs:21-54](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/tests/architecture.rs#L21-L54))
+### `LEGACY_MAX_NON_TEST_LOC` entries ([architecture.rs:21-54](../../crates/dawsu-application/tests/architecture.rs#L21-L54))
 17 `dawsu-application` files are listed (**12** actually over 800 non-test LOC + **5** already `<= 800`), plus **4** already-compliant stale entries outside `dawsu-application`:
 
 | File | Baseline / Actual non-test LOC | Wave |
@@ -65,7 +65,7 @@ Turn `crates/dawsu-application` back into a thin Layer 6 orchestrator, eliminate
 | 5 stale `dawsu-application` files (`commands.rs` 795, `recovery.rs` 768, `drum_editing.rs` 673, `app_playback.rs` 672, `async_jobs.rs` 660) | all `<= 800` | Wave 3 (Task 3.1 — remove stale baselines) |
 | 4 stale non-`dawsu-application` files (`apps/native/src/mixer.rs` ~475, `dawsu-hitsounding/src/model.rs` ~795, `dawsu-audio-instruments/src/sfz.rs` 764, `dawsu-editor/src/tools.rs` 706) | all `<= 800` | Wave 3 (Task 3.1 — remove stale baselines) |
 
-### Oversized standalone test files ([architecture.rs:281-282](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/tests/architecture.rs#L281-L282))
+### Oversized standalone test files ([architecture.rs:281-282](../../crates/dawsu-application/tests/architecture.rs#L281-L282))
 - `crates/dawsu-application/src/tests/project_workflow_a.rs` (2,480 LOC, 68 tests; includes `#[cfg(feature = "bundle-osu-defaults")]` at line 224)
 - `crates/dawsu-application/src/tests/project_workflow_b.rs` (2,398 LOC, 81 tests; owns `mod publish;` in `project_workflow_b/publish.rs` with 1 test = 150 workflow tests total)
 
@@ -122,7 +122,7 @@ flowchart TD
      - `pub fn cancel_bounce(&self)`, `pub fn is_bounce_cancelled(&self) -> bool`
      - `pub fn midi_recorder_armed(&self) -> bool`, `pub fn midi_input_connected(&self) -> bool`
      - `pub fn scanned_vst3_plugins(&self) -> &[vst3::Vst3PluginInfo]`
-     - `#[doc(hidden)] pub fn set_vst3_manager_for_test(&mut self, manager: vst3::Vst3Manager)` in [test_hooks.rs](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/src/test_hooks.rs) (calling `self.bump_view_revision()`, **never** `#[cfg(test)]`).
+     - `#[doc(hidden)] pub fn set_vst3_manager_for_test(&mut self, manager: vst3::Vst3Manager)` in [test_hooks.rs](../../crates/dawsu-application/src/test_hooks.rs) (calling `self.bump_view_revision()`, **never** `#[cfg(test)]`).
    - Empty `legacy_pub_fields = []` in `architecture.rs:197`.
    - Group all 145 fields into **9** `pub(crate)` sub-structs in `app_state.rs` (`<= 450` non-test LOC), giving `Application` exactly **9** top-level fields (`<= 15`):
      1. `doc_session` (`document`, `project_root`, `project`, `base_layer`, `document_generation`, `opens`, `created_difficulty`, `has_original_snapshot`, `can_undo_revert`, `restore`, `revert_requested`, `external_osu_changed`, `sample_watch`, `osu_watch`)
@@ -135,13 +135,13 @@ flowchart TD
      8. `jobs` (`busy`, `song_loading`, `pending_play_on_song`, `song_job`, `song_cancel`, `song_generation`, `jobs`, `sweep`, `sweep_detached`, `sweep_wait`, `sweep_after_open`, `job_progress`, `cancel`, `async_jobs`, `#[cfg(test)] song_decode_hold`)
      9. `shell` (`preferences`, `status`, `error`, `warnings`, `requests`, `pending_open`, `first_launch`, `catalogue`, `keymap`, `help_requested`, `persist_preferences`, `data_root`)
    - Extract `Application` constructors/`create()` (`lib.rs:551-796`) into `app_init.rs` and simple accessors (`lib.rs:798-1114`) into `app_accessors.rs` so `lib.rs` drops to `~300-450` non-test LOC (`<= 600`).
-   - Update [vst3/plugin_warnings.rs:226](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/src/vst3/plugin_warnings.rs#L226) from a struct-update literal to `let mut app = Application::headless(); app.shell.status = status.into(); app`.
+   - Update [vst3/plugin_warnings.rs:226](../../crates/dawsu-application/src/vst3/plugin_warnings.rs#L226) from a struct-update literal to `let mut app = Application::headless(); app.shell.status = status.into(); app`.
 
 2. **Wave 2 — `crates/dawsu-vst3`, `keysound_session` split, & `dawsu-export` DTOs:**
    - **`crates/dawsu-vst3` (Layer 4):**
      - Production deps: `dawsu-foundation`, `dawsu-hitsounding` (for canonical `project_lane_key` / `lane_identity`), `dawsu-audio`, `dawsu-audio-instruments`, `serde`, `serde_json` — zero cycles, zero new external crates.
      - Owns: `BounceCancelToken` (re-exported by `dawsu-application::bounce_plan`), `Vst3Manager`, `Vst3ScanReport`, `Vst3Error`, drum export planner, `pick` (`ScanCacheStore`, `PickJob`, `Vst3PickFor`, `Vst3PickDone`, `Vst3Manager::{spawn_pick, pick_running, poll_pick}`), `warnings` (**instance-owned `Arc<PluginWarningQueue>`** on `Vst3Manager`, replacing global `static STORE` so parallel cross-crate tests never race), and `MixerFxManager` + `ShmEffectProcessor` + `SharedSlotProcessor` + `FxSlotRuntime` + **all pure `MixerFxManager` state-machine transitions** (add/remove/move/bypass/wet_dry/A-B/pin/editor-swap/undo/redo/restore/build_fx_graph).
-     - Opt-in feature `mock-host = []` gates `TestEffectHost`, `LiveBackend::Mock`, `install_test_host`, and the test strip-insert helper for [app_playback/cue_schedule.rs:168](file:///E:/GitHub/dawsu-rs/crates/dawsu-application/src/app_playback/cue_schedule.rs#L168), enabled **only** in `dawsu-application`'s `[dev-dependencies]` (enforced by a new guardrail in `architecture.rs`; `has_test_host(&self) -> bool` always compiles, returning `false` when off).
+     - Opt-in feature `mock-host = []` gates `TestEffectHost`, `LiveBackend::Mock`, `install_test_host`, and the test strip-insert helper for [app_playback/cue_schedule.rs:168](../../crates/dawsu-application/src/app_playback/cue_schedule.rs#L168), enabled **only** in `dawsu-application`'s `[dev-dependencies]` (enforced by a new guardrail in `architecture.rs`; `has_test_host(&self) -> bool` always compiles, returning `false` when off).
      - `dawsu-application/src/vst3.rs` (`<= 250` LOC) keeps `assign_free_vst3_filenames` + thin `Application` pick/status forwarders; `dawsu-application/src/mixer_fx.rs` (`<= 250` LOC) keeps `Application` wiring (`ensure_fx_doc_ready`, `push_mixer_fx_graph`, `sync_audio`, `write_session`, `bump_view_revision`) + `pub use dawsu_vst3::*`.
    - **`keysound_session` split (YAGNI, zero Layer 3 violation):** Keep `KeysoundUndoHistory` (which holds `Arc<SampleInstrument>` and `track_instances`) inside `crates/dawsu-application/src/keysound_session/history.rs`; split the rest into `mod.rs`, `persistence.rs`, `dispatch_notes.rs`, `dispatch_tracks.rs`, `dispatch_export.rs` (each `<= 550` non-test LOC), keeping `generation_tests.rs` intact.
    - **`dawsu-export` pure DTOs & `export`/`output`/`mixes` splits:** Move only the genuinely pure DTOs into `crates/dawsu-export/src/options.rs` (`ExportWriteMode`, `SingleSampleFormat`, `ExportOptions`, `ExportChoices`, `PreviewOrigin`, `Stale`), re-exported in `export_manifest.rs` and `export/mod.rs`. Keep `ExportPreview` and `ExportStatus` in `dawsu-application/src/export/`. Promote cross-module `pub(super)` items/fields in `output` and `mixes` to `pub(crate)`. Keep `export.rs`'s 2,354-line `mod tests` inline in `export/mod.rs` (preserving `export/tests/transaction_tests.rs`) OR split into `<= 900` LOC test files under `export/tests/`.
@@ -237,7 +237,7 @@ Execute each wave in an isolated worktree off `main` (`tools/setup-worktree.ps1`
   1. Capture baseline `cargo test -p dawsu-application -- --list` confirming all 150 `project_workflow_*` tests (68 + 81 + 1 in `publish.rs`).
   2. Split by workflow area into `<= 900` LOC files, preserving `publish.rs` and `#[cfg(feature = "bundle-osu-defaults")]`.
   3. Empty `LEGACY_MAX_TEST_FILE_LOC = &[]` in `architecture.rs:281-282`.
-  4. Record the superseded 15-crate freeze and new `crates/dawsu-vst3` crate in `E:/Obsidian/Workspace/dawsu-rewrite/DECISIONS.md` (outside git).
+  4. Record the superseded 15-crate freeze and new `crates/dawsu-vst3` crate in `DECISIONS.md` (local vault) (outside git).
 - **Acceptance criteria:** `LEGACY_MAX_TEST_FILE_LOC` is empty (`[]`); all 150 workflow tests preserved 1-to-1; `--no-default-features` check passes.
 - **Verification:** Diff `cargo test -p dawsu-application -- --list`, `cargo check --workspace --no-default-features --locked`, `node tools/verify-handoff.mjs --auto` (Wave 3 gate), and manual smoke check in built `dawsu-native` on a copied mapset (Hitsounds, Drums, Keysounds, Mixer FX / Sample Editor VST3, Save, Export, Revert).
 

@@ -10,7 +10,7 @@ description: >
 
 # DAW UI presets for dawsu!
 
-Full evidence, with a source for every row: `E:/Obsidian/Workspace/dawsu-rewrite/research/daw-ui-presets.md`. Read it when a row decides something, or when you need the URL.
+Full evidence and per-row sources live in the project's DAW UI presets research notes (see `AGENTS.local.md` for local vault paths if configured).
 
 Tags:
 - **[off]**: the vendor's own docs.
@@ -18,15 +18,13 @@ Tags:
 - **[fm]**: a forum post.
 - **—**: unknown.
 
-Never present a [gd] or [fm] row as fact. Say it is unconfirmed, or ask Yoge to check it in the app.
+Never present a [gd] or [fm] row as fact. Say it is unconfirmed, or ask the owner to check it in the app.
 
 ## 1. Fixed rules (presets never change these)
 
-- **Canvas and code:**
-  - The timeline surface is `<canvas>`: ruler, grid, roll, velocity lane, markers and overview.
-  - Chrome is Svelte 5 with runes only.
-  - State lives in Rust.
-  - Every `invoke()` takes a literal string.
+- **Pure-Rust UI and state:**
+  - `apps/native` renders the timeline, ruler, grid, piano roll, velocity/volume lane, markers, and chrome with `eframe`/`egui`.
+  - Domain and editing state live in `crates/` (exposed to `apps/native` through `ViewStateToken` / `SceneSnapshot`).
 - **Commit on release.** Preview on every change. Send one action, which makes one undo step, when the pointer is released.
 - **Colour meanings in dawsu.** Don't reuse these for anything else:
 
@@ -43,8 +41,7 @@ Never present a [gd] or [fm] row as fact. Say it is unconfirmed, or ask Yoge to 
   - Hollow: `synced:false`.
   - Grey: muted, or `synced:null`.
   - Bars mirror their notes.
-- **Tokens, not raw colours** in new code. `rollPaint.js`'s local hex map is an existing exception.
-- **Bundle bans:** no `.at(`, `:has()` or `color-mix()`, for older WebKit.
+- **Theme tokens, not raw colours** in new UI code (use `apps/native/src/theme.rs` palette tokens).
 - **Every control** has an accessible name and a hit area larger than what is drawn. Draw the dragging, active and focus states, not only hover.
 - **Value controls:** bipolar values fill from the centre, and frequency controls use a log scale.
 
@@ -133,4 +130,4 @@ These can only be settled in the app itself:
 - REAPER's pencil.
 - Meter and marker colour defaults.
 
-When one of these decides a design, ask Yoge to check it rather than guessing.
+When one of these decides a design, ask the owner to check it rather than guessing.
