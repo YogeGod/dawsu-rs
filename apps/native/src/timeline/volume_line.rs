@@ -60,6 +60,7 @@ pub(super) fn show_panel_header(
     lane_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, !view.mixer, lane_label));
     if !view.mixer {
         painter.rect_filled(lane_tab, crate::theme::RADIUS_SMALL, p.selected);
+        painter.hline(lane_tab.left() + 4.0..=lane_tab.right() - 4.0, lane_tab.bottom() - 1.0, egui::Stroke::new(2.0, p.accent));
         painter.text(lane_tab.center(), Align2::CENTER_CENTER, lane_label, crate::theme::semibold(12.5), p.accent_text_on(p.selected));
         if keys.is_some() {
             lane_resp.on_hover_text(velocity_hints::TOOLTIP);
@@ -78,6 +79,7 @@ pub(super) fn show_panel_header(
     mixer_resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, view.mixer, "Mixer"));
     if view.mixer {
         painter.rect_filled(mixer_tab, crate::theme::RADIUS_SMALL, p.selected);
+        painter.hline(mixer_tab.left() + 4.0..=mixer_tab.right() - 4.0, mixer_tab.bottom() - 1.0, egui::Stroke::new(2.0, p.accent));
         painter.text(mixer_tab.center(), Align2::CENTER_CENTER, "Mixer", crate::theme::semibold(12.5), p.accent_text_on(p.selected));
     } else {
         if mixer_resp.hovered() {

@@ -1390,7 +1390,7 @@ mod tests {
         // failure_text prepends timestamp once, without duplicating if already in detail.
         let report_no_time =
             FileVerificationReport { passed: false, failure_time_ms: Some(2500.4), failure_message: Some("Missing finish".into()), ..Default::default() };
-        assert_eq!(failure_text(&report_no_time), "2500 ms — Missing finish");
+        assert_eq!(failure_text(&report_no_time), "2500 ms: Missing finish");
         let report_with_time = FileVerificationReport {
             passed: false,
             failure_time_ms: Some(2500.0),

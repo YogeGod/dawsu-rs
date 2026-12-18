@@ -24,29 +24,42 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
         });
         ui.add_space(4.0);
 
-        if !snap.vst3_sidecar_available {
-            egui::Frame::new()
-                .fill(p.chrome)
-                .stroke(Stroke::new(1.0, p.border))
-                .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-                .inner_margin(egui::Margin::same(6))
-                .show(ui, |ui| {
-                    ui.label(RichText::new("VST3 host unavailable. Built-in Channel Strip & EQ still work.").size(10.5).color(p.muted));
-                });
-            ui.add_space(4.0);
-        }
-
-        // Active VST3 insert slots
-        egui::ScrollArea::vertical().id_salt("se-vst3-inserts").max_height(165.0).auto_shrink([false, true]).show(ui, |ui| {
-            if snap.vst3_slots.is_empty() && !snap.vst3_loading {
+        // Active VST3 insert slots (single unified rack container, no duplicate empty notices)
+        egui::ScrollArea::vertical().id_salt("se-vst3-inserts").max_height(212.0).auto_shrink([false, true]).show(ui, |ui| {
+            if !snap.vst3_sidecar_available && snap.vst3_slots.is_empty() && !snap.vst3_loading {
                 egui::Frame::new()
                     .fill(p.chrome)
                     .stroke(Stroke::new(1.0, p.border))
                     .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
-                    .inner_margin(egui::Margin::symmetric(8, 10))
+                    .inner_margin(egui::Margin::symmetric(8, 8))
                     .show(ui, |ui| {
-                        ui.label(RichText::new("No VST3 FX loaded.\nAdd effects to bake into the bounced sample.").size(10.5).color(p.muted));
+                        ui.set_width(INSERTS_WIDTH - 16.0);
+                        ui.label(RichText::new("VST3 host unavailable.\nChannel Strip and EQ work offline.").size(10.5).color(p.muted));
                     });
+            } else {
+                if !snap.vst3_sidecar_available {
+                    egui::Frame::new()
+                        .fill(p.chrome)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                        .inner_margin(egui::Margin::same(6))
+                        .show(ui, |ui| {
+                            ui.set_width(INSERTS_WIDTH - 16.0);
+                            ui.label(RichText::new("VST3 host unavailable. Built-in Channel Strip & EQ still work.").size(10.5).color(p.muted));
+                        });
+                    ui.add_space(4.0);
+                }
+                if snap.vst3_slots.is_empty() && !snap.vst3_loading {
+                    egui::Frame::new()
+                        .fill(p.chrome)
+                        .stroke(Stroke::new(1.0, p.border))
+                        .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
+                        .inner_margin(egui::Margin::symmetric(8, 8))
+                        .show(ui, |ui| {
+                            ui.set_width(INSERTS_WIDTH - 16.0);
+                            ui.label(RichText::new("No VST3 FX loaded.\nAdd effects to bake into the bounced sample.").size(10.5).color(p.muted));
+                        });
+                }
             }
 
             let count = snap.vst3_slots.len();

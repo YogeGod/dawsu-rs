@@ -26,7 +26,7 @@ pub fn failure_text(report: &FileVerificationReport) -> String {
         let needle_b = format!("{rounded}ms");
         let lower = detail.to_ascii_lowercase();
         if !lower.contains(&needle_a) && !lower.contains(&needle_b) {
-            return format!("{rounded} ms — {detail}");
+            return format!("{rounded} ms: {detail}");
         }
     }
     detail

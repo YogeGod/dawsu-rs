@@ -52,8 +52,8 @@ fn brand_inner(ui: &mut egui::Ui, can_go_home: bool, icon_only: bool) -> bool {
         painter.galley(egui::pos2(icon_rect.right() + gap, rect.center().y - galley.size().y * 0.5), galley, p.text);
     }
     if can_go_home {
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Home — Start screen"));
-        response.on_hover_text("Start screen — your open map stays loaded").clicked()
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Home: Start screen"));
+        response.on_hover_text("Start screen. Your open map stays loaded.").clicked()
     } else {
         false
     }

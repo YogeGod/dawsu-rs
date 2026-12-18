@@ -33,7 +33,7 @@ pub fn show_difficulty_mute_slider_ends(ui: &mut egui::Ui, app: &mut Application
     let enabled = ready && !hs_mode && count > 0;
     let label = format!("Mute empty slider ends ({count})");
     let why_disabled = if hs_mode {
-        "Not used on [Hitsounds] difficulties — mute slider ends in Export… or on a playable difficulty."
+        "Not used on [Hitsounds] difficulties. Mute slider ends in Export… or on a playable difficulty."
     } else if !ready {
         "Unavailable while busy or in Keysounds mode."
     } else {
@@ -214,7 +214,7 @@ mod tests {
             sounds: vec![custom],
             overflow_count: 2,
             extra_moments: 3,
-            set_merge_note: Some("Mixed sample sets (additions) — needs mix on Save".into()),
+            set_merge_note: Some("Mixed sample sets (additions): needs mix on Save".into()),
         };
         let one_line = format_summary_line(&summary);
         assert!(one_line.contains("kick.wav · 95% · muted"));

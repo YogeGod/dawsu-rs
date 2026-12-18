@@ -201,6 +201,8 @@ pub fn show(ui: &mut egui::Ui, app: &mut Application, snap: &SampleEditorSnapsho
     apply_recipe_change(app, &snap.recipe, recipe, state, immediate_commit, live_change, drag_started, drag_stopped);
 }
 
+const STRIP_MODULE_H: f32 = 296.0;
+
 fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: Option<&mut bool>, body: impl FnOnce(&mut egui::Ui)) {
     let p = crate::theme::palette();
     egui::Frame::new()
@@ -209,7 +211,8 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
         .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
         .inner_margin(egui::Margin::same(6))
         .show(ui, |ui| {
-            ui.set_min_height(175.0);
+            ui.set_width(ui.available_width());
+            ui.set_min_height(STRIP_MODULE_H);
             let active = toggle.as_ref().is_none_or(|v| **v);
             let banner_fill = if active { header_color } else { header_color.gamma_multiply(0.45) };
             egui::Frame::new()
@@ -217,6 +220,8 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
                 .corner_radius(CornerRadius::same(crate::theme::RADIUS_SMALL))
                 .inner_margin(egui::Margin::symmetric(6, 3))
                 .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.set_min_height(18.0);
                     ui.horizontal(|ui| {
                         if let Some(flag) = toggle {
                             ui.checkbox(flag, "");
@@ -224,7 +229,7 @@ fn module_frame(ui: &mut egui::Ui, header_color: Color32, title: &str, toggle: O
                         ui.label(RichText::new(title).strong().size(11.0).color(Color32::WHITE));
                     });
                 });
-            ui.add_space(5.0);
+            ui.add_space(6.0);
             body(ui);
         });
 }

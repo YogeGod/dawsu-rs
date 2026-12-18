@@ -213,16 +213,47 @@ fn show_waveform_header(ui: &mut egui::Ui, app: &mut Application, snap: &SampleE
 }
 
 fn show_tab_bar(ui: &mut egui::Ui, snap: &SampleEditorSnapshot, state: &mut SampleEditorUiState) {
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, SampleEditorTab::ChannelStrip, "Channel Strip");
-        ui.selectable_value(&mut state.tab, SampleEditorTab::Equalizer, "Equalizer");
-        ui.selectable_value(&mut state.tab, SampleEditorTab::FadesTrim, "Fades & Trim");
-        let layer_label = match &snap.layer_b_label {
-            Some(_) => "Layer B ●",
-            None => "Layer B",
-        };
-        ui.selectable_value(&mut state.tab, SampleEditorTab::LayerB, layer_label);
+    let p = crate::theme::palette();
+    let layer_label = if snap.layer_b_label.is_some() { "Layer B ●" } else { "Layer B" };
+    let tabs = [
+        (SampleEditorTab::ChannelStrip, "Channel Strip"),
+        (SampleEditorTab::Equalizer, "Equalizer"),
+        (SampleEditorTab::FadesTrim, "Fades & Trim"),
+        (SampleEditorTab::LayerB, layer_label),
+    ];
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        for (tab, label) in tabs {
+            let active = state.tab == tab;
+            let font = if active { crate::theme::semibold(11.5) } else { FontId::proportional(11.5) };
+            let galley = ui.painter().layout_no_wrap(label.to_string(), font, if active { p.text } else { p.secondary });
+            let (rect, resp) = ui.allocate_exact_size(vec2(galley.size().x + 18.0, 24.0), egui::Sense::click());
+            let fill = if active {
+                p.panel.lerp_to_gamma(p.accent, 0.14)
+            } else if resp.hovered() {
+                p.hover
+            } else {
+                Color32::TRANSPARENT
+            };
+            if fill != Color32::TRANSPARENT {
+                ui.painter().rect_filled(rect, CornerRadius::same(crate::theme::RADIUS_SMALL), fill);
+            }
+            if active {
+                ui.painter().hline(rect.left() + 3.0..=rect.right() - 3.0, rect.bottom() - 1.0, Stroke::new(2.0, p.accent));
+            }
+            ui.painter().galley(
+                egui::pos2(rect.center().x - galley.size().x * 0.5, rect.center().y - galley.size().y * 0.5),
+                galley,
+                if active { p.text } else { p.secondary },
+            );
+            resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, active, label));
+            if resp.clicked() {
+                state.tab = tab;
+            }
+        }
     });
+    let r = row.response.rect;
+    ui.painter().hline(r.left()..=ui.max_rect().right(), r.bottom(), Stroke::new(1.0, p.border));
 }
 
 fn show_health_strip(ui: &mut egui::Ui, snap: &SampleEditorSnapshot) {

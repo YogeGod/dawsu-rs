@@ -92,6 +92,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
         card.max.y += if ui.ctx().content_rect().height() < 740. { 27. } else { 36. };
     }
     ui.painter().rect_filled(card, theme::CONTROL, fill);
+    ui.painter().hline(card.left()..=card.right(), card.bottom(), Stroke::new(1.0, p.border));
     if open {
         ui.painter().vline(bar_rect.left() + 1., bar_rect.top() + 6. ..=card.bottom() - 6., Stroke::new(if selected { 3. } else { 2. }, accent));
     }
@@ -163,7 +164,7 @@ pub fn cubase_section(ui: &mut egui::Ui, spec: SectionHeaderSpec<'_>, mut dock: 
         dock_ref.record_section_span(sec, section_top, section_bottom);
     }
 
-    ui.add_space(6.0);
+    ui.add_space(2.0);
     open
 }
 

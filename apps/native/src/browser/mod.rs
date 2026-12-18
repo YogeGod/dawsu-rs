@@ -593,9 +593,9 @@ pub(crate) fn selected_details(state: &Browser) -> Option<SelectedDetails> {
     let pack = source.facets.packs.get(facet.pack)?;
     let mut pack_line = format!("Pack: {}", pack.name);
     if let Some(c) = &pack.credit {
-        pack_line.push_str(&format!(" — by {} — {} — licence: {}", c.authors, c.source, c.license));
+        pack_line.push_str(&format!(" by {}, {}, licence: {}", c.authors, c.source, c.license));
     } else if !pack.maybe.is_empty() {
-        pack_line.push_str(&format!(" — may be: {}", pack.maybe.join(", ")));
+        pack_line.push_str(&format!(", may be: {}", pack.maybe.join(", ")));
     }
     // The role the list and the Role filter use (the sound analysis can overrule a file-name guess).
     let role = state.query_cache.as_ref().and_then(|c| c.result.roles.get(&index).copied()).unwrap_or(facet.role);
