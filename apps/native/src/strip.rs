@@ -237,22 +237,34 @@ pub fn show(ui: &mut egui::Ui, scene: &SceneSnapshot, busy: bool, base_on: bool,
                 let (sep, _) = ui.allocate_exact_size(vec2(1.0, 14.0), Sense::hover());
                 ui.painter().rect_filled(sep, 0.0, p.border);
                 ui.add_space(2.0);
-                for path in &scene.difficulties {
-                    let current = *path == scene.path;
-                    let name = label(path);
-                    let display = match matched.get(path) {
-                        Some(&count) if base_on => format!("{name} ({count})"),
-                        _ => name.clone(),
-                    };
-                    let tip = match matched.get(path) {
-                        Some(&1) if base_on => format!("{name} · 1 object matches the Shared Base"),
-                        Some(&count) if base_on => format!("{name} · {count} objects match the Shared Base"),
-                        _ => name,
-                    };
-                    if tab(ui, &display, current, false, &tip) && !current {
-                        ask = Some(Ask::Open(path.clone()));
-                    }
-                }
+                let buttons_w = if base_on { 286.0 } else { 176.0 };
+                let tabs_w = (ui.available_width() - buttons_w).max(60.0);
+                ui.allocate_ui_with_layout(vec2(tabs_w, 32.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    egui::ScrollArea::horizontal().id_salt("diff-strip-tabs").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(
+                        ui,
+                        |ui| {
+                            ui.horizontal_centered(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for path in &scene.difficulties {
+                                    let current = *path == scene.path;
+                                    let name = label(path);
+                                    let display = match matched.get(path) {
+                                        Some(&count) if base_on => format!("{name} ({count})"),
+                                        _ => name.clone(),
+                                    };
+                                    let tip = match matched.get(path) {
+                                        Some(&1) if base_on => format!("{name} · 1 object matches the Shared Base"),
+                                        Some(&count) if base_on => format!("{name} · {count} objects match the Shared Base"),
+                                        _ => name,
+                                    };
+                                    if tab(ui, &display, current, false, &tip) && !current {
+                                        ask = Some(Ask::Open(path.clone()));
+                                    }
+                                }
+                            });
+                        },
+                    );
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let button = |text: &str| {
                         egui::Button::new(egui::RichText::new(text).size(11.0).color(p.text))

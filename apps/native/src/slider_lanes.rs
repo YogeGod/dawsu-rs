@@ -37,8 +37,11 @@ pub fn lane_h(app: &Application) -> f32 {
 /// The sample set pill and the on/off switch at the right of a row's header `hrect`.
 pub fn row_controls(hrect: Rect) -> (Rect, Rect) {
     let mid = hrect.center().y;
-    let switch = Rect::from_center_size(Pos2::new(hrect.right() - 24.0, mid), vec2(28.0, 16.0));
-    let pill = Rect::from_min_max(Pos2::new(switch.left() - 62.0, mid - 9.0), Pos2::new(switch.left() - 8.0, mid + 9.0));
+    let compact = hrect.width() < 190.0;
+    let switch = Rect::from_center_size(Pos2::new(hrect.right() - if compact { 18.0 } else { 24.0 }, mid), vec2(26.0, 16.0));
+    let pill_w = if compact { 40.0 } else { 54.0 };
+    let gap = if compact { 4.0 } else { 8.0 };
+    let pill = Rect::from_min_max(Pos2::new(switch.left() - gap - pill_w, mid - 9.0), Pos2::new(switch.left() - gap, mid + 9.0));
     (pill, switch)
 }
 
@@ -254,10 +257,16 @@ pub fn show(
         let (name, icon) = ROWS[idx];
         let tile = crate::lanes::lane_tile_rect(hrect.left(), mid, lane_h, false);
         crate::lanes::paint_lane_tile(painter, tile, icon, p.control, p.secondary);
-        painter.text(Pos2::new(tile.right() + 10.0, mid), Align2::LEFT_CENTER, name, theme::semibold(12.5), p.text);
         let (pill, switch) = row_controls(hrect);
+        let name_x = tile.right() + if hrect.width() < 190.0 { 6.0 } else { 10.0 };
+        let name_budget = (pill.left() - name_x - 4.0).max(16.0);
+        let mut name_job = egui::text::LayoutJob::simple_singleline(name.to_owned(), theme::semibold(12.5), p.text);
+        name_job.wrap = egui::text::TextWrapping::truncate_at_width(name_budget);
+        let name_galley = ui.fonts_mut(|f| f.layout_job(name_job));
+        let name_end = name_x + name_galley.size().x;
+        painter.galley(Pos2::new(name_x, mid - name_galley.size().y * 0.5), name_galley, p.text);
         ui.interact(
-            Rect::from_min_max(tile.min, Pos2::new(pill.left() - 2.0, tile.bottom())),
+            Rect::from_min_max(tile.min, Pos2::new((pill.left() - 2.0).max(tile.right()), tile.bottom())),
             ui.scope_id().with(("slider-row-name", idx)),
             egui::Sense::hover(),
         )
@@ -269,7 +278,10 @@ pub fn show(
                 [first, rest @ ..] if rest.iter().all(|b| b.set == first.set) => first.set.map_or("Slide's set", set_word),
                 _ => "Mixed",
             };
-            painter.text(Pos2::new(pill.right(), mid), Align2::RIGHT_CENTER, set_lbl, FontId::proportional(11.5), p.muted);
+            let lbl_w = painter.layout_no_wrap(set_lbl.to_owned(), FontId::proportional(11.5), p.muted).size().x;
+            if pill.right() - name_end >= lbl_w + 8.0 {
+                painter.text(Pos2::new(pill.right(), mid), Align2::RIGHT_CENTER, set_lbl, FontId::proportional(11.5), p.muted);
+            }
             continue;
         }
         let whistle = idx == 1;

@@ -591,7 +591,7 @@ fn diff_row(ui: &mut egui::Ui, cx: &RowCx<'_>, st: &mut State, tex: &mut rows::S
     let detail_budget = (detail_right - text_x).max(16.0);
     let full_detail = header_detail(diff);
     let count_only = moments(diff.hits.len());
-    let count_w = ui.painter().layout_no_wrap(format!("{count_only} · XX"), egui::FontId::proportional(11.0), p.secondary).size().x;
+    let count_w = ui.painter().layout_no_wrap(format!("{count_only} · XXXX"), egui::FontId::proportional(11.0), p.secondary).size().x;
     let detail_text = if detail_budget >= count_w { full_detail } else { count_only };
     paint_truncated(detail_text, egui::FontId::proportional(11.0), p.secondary, rect.bottom() - 14.0, detail_right);
     let hits = st.hits.sorted(diff);
