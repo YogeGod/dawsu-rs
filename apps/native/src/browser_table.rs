@@ -21,11 +21,7 @@ pub(crate) fn slot_name(label: &str, index: u32) -> String {
     let family = label.trim_end_matches(|c: char| c.is_ascii_digit());
     let sound = crate::lanes::lane_sound(label, family.split_once('-').map(|(set, _)| set), Some(index), Some(family));
     let set = sound.set.trim_end_matches(" · skin");
-    if matches!(set, "Normal" | "Soft" | "Drum") && !sound.name.starts_with(set) {
-        format!("{set} {}", sound.name)
-    } else {
-        sound.name
-    }
+    if matches!(set, "Normal" | "Soft" | "Drum") && !sound.name.starts_with(set) { format!("{set} {}", sound.name) } else { sound.name }
 }
 
 /// Docked row height.

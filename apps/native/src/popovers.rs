@@ -170,11 +170,12 @@ pub fn lane_options(ui: &mut egui::Ui, app: &mut Application, scene: &SceneSnaps
     ui.add_enabled_ui(ready, |ui| {
         ui.horizontal(|ui| {
             let height = app.row_height();
+            ui.label("Lane height");
             if ui.button("−").on_hover_text("Shorter lanes").clicked() {
                 app.set_row_height(step_lane_height(height, 1.0 / 1.15));
             }
             let mut h = height;
-            if ui.add(egui::Slider::new(&mut h, 20.0..=65.0).step_by(1.0).text("Lane height")).changed() {
+            if ui.add(egui::Slider::new(&mut h, 20.0..=65.0).step_by(1.0).suffix(" px")).changed() {
                 app.set_row_height(h);
             }
             if ui.button("+").on_hover_text("Taller lanes").clicked() {

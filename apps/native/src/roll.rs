@@ -1080,7 +1080,10 @@ pub fn inspector(ui: &mut egui::Ui, app: &mut Application, roll: &mut Roll, snap
                         if ui
                             .add_enabled(
                                 notes > 0,
-                                egui::Button::new(RichText::new(label).size(11.0)).fill(p.control).corner_radius(RADIUS_SMALL).min_size(egui::vec2(btn_w, 24.0)),
+                                egui::Button::new(RichText::new(label).size(11.0))
+                                    .fill(p.control)
+                                    .corner_radius(RADIUS_SMALL)
+                                    .min_size(egui::vec2(btn_w, 24.0)),
                             )
                             .clicked()
                         {
