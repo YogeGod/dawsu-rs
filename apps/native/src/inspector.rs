@@ -305,12 +305,16 @@ impl Inspector {
                     });
                     let can_up = !busy && modal.priority_index > 0;
                     let can_down = !busy && modal.priority_index + 1 < len;
-                    if button(ui, can_up, "Move up").clicked()
+                    if button(ui, can_up, "Move up")
+                        .on_disabled_hover_text(if busy { "Wait for the current task to finish" } else { "Already highest priority" })
+                        .clicked()
                         && let Some(next) = move_priority(&mut modal.value.priorities, modal.priority_index, -1)
                     {
                         modal.priority_index = next;
                     }
-                    if button(ui, can_down, "Move down").clicked()
+                    if button(ui, can_down, "Move down")
+                        .on_disabled_hover_text(if busy { "Wait for the current task to finish" } else { "Already lowest priority" })
+                        .clicked()
                         && let Some(next) = move_priority(&mut modal.value.priorities, modal.priority_index, 1)
                     {
                         modal.priority_index = next;
@@ -322,19 +326,21 @@ impl Inspector {
                 }
             });
             m.footer(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::chrome::primary_button(ui, "Apply", !busy).clicked() {
-                        apply = true;
-                    }
-                    if crate::chrome::secondary_button(ui, "Save preset…", !busy).clicked() {
-                        save = true;
-                    }
-                    if crate::chrome::secondary_button(ui, "Load preset…", !busy).clicked() {
+                ui.horizontal(|ui| {
+                    if crate::chrome::secondary_button(ui, "Load preset…", !busy).on_disabled_hover_text("Wait for the current task to finish").clicked() {
                         load = true;
                     }
-                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
-                        cancel = true;
+                    if crate::chrome::secondary_button(ui, "Save preset…", !busy).on_disabled_hover_text("Wait for the current task to finish").clicked() {
+                        save = true;
                     }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::chrome::primary_button(ui, "Apply", !busy).on_disabled_hover_text("Wait for the current task to finish").clicked() {
+                            apply = true;
+                        }
+                        if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                            cancel = true;
+                        }
+                    });
                 });
             });
         });

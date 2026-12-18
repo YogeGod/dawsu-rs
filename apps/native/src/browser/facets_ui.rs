@@ -46,9 +46,11 @@ fn item(ui: &mut egui::Ui, label: &str, count: usize, on: bool, color: Option<eg
     let mut job = egui::text::LayoutJob::simple_singleline(label.to_string(), FontId::proportional(11.5), ink);
     job.wrap = egui::text::TextWrapping::truncate_at_width((rect.right() - x - cg.size().x - 10.0).max(20.0));
     let g = ui.fonts_mut(|f| f.layout_job(job));
+    let elided = g.elided;
     ui.painter().galley(egui::pos2(x, rect.center().y - g.size().y * 0.5), g, ink);
     ui.painter().galley(egui::pos2(rect.right() - cg.size().x - 6.0, rect.center().y - cg.size().y * 0.5), cg, ink);
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, on, format!("{label} ({count})")));
+    let resp = if elided { resp.on_hover_text(format!("{label} ({count})")) } else { resp };
     resp.clicked()
 }
 
