@@ -99,14 +99,26 @@ impl TimeSignatures {
                 }
             });
             let mut close_now = false;
+            let busy = app.is_busy();
+            let can_clear = !self.text.trim().is_empty() && !busy;
             m.footer(|ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::chrome::primary_button(ui, "Apply", true).clicked() {
-                        apply = true;
+                ui.horizontal(|ui| {
+                    if crate::chrome::secondary_button(ui, "Clear", can_clear)
+                        .on_hover_text("Clear all custom time signatures")
+                        .on_disabled_hover_text("No time signatures to clear")
+                        .clicked()
+                    {
+                        self.text.clear();
+                        self.error.clear();
                     }
-                    if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
-                        close_now = true;
-                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::chrome::primary_button(ui, "Apply", !busy).on_disabled_hover_text("Wait for the current task to finish").clicked() {
+                            apply = true;
+                        }
+                        if crate::chrome::secondary_button(ui, "Cancel", true).clicked() {
+                            close_now = true;
+                        }
+                    });
                 });
             });
             if close_now {
